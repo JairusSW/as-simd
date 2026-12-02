@@ -147,17 +147,19 @@ const unarySubopcode = new Map([
     [binaryen.RelaxedTruncSVecF32x4ToVecI32x4, 257],
     [binaryen.RelaxedTruncUVecF32x4ToVecI32x4, 258],
 ]);
+const opNames = binaryen;
+const relaxedOp = (name) => opNames["Relaxed" + name] ?? opNames[name];
 const ternarySubopcode = new Map([
     [binaryen.BitselectVec128, 82],
     [binaryen.RelaxedMaddVecF32x4, 261],
     [binaryen.RelaxedNmaddVecF32x4, 262],
     [binaryen.RelaxedMaddVecF64x2, 263],
     [binaryen.RelaxedNmaddVecF64x2, 264],
-    [binaryen.RelaxedLaneselectI8x16, 265],
-    [binaryen.RelaxedLaneselectI16x8, 266],
-    [binaryen.RelaxedLaneselectI32x4, 267],
-    [binaryen.RelaxedLaneselectI64x2, 268],
-    [binaryen.RelaxedDotI8x16I7x16AddSToVecI32x4, 275],
+    [relaxedOp("LaneselectI8x16"), 265],
+    [relaxedOp("LaneselectI16x8"), 266],
+    [relaxedOp("LaneselectI32x4"), 267],
+    [relaxedOp("LaneselectI64x2"), 268],
+    [relaxedOp("DotI8x16I7x16AddSToVecI32x4"), 275],
 ]);
 const canonicalNames = new Map([
     [35, "i8x16.eq"],

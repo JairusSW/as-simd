@@ -159,17 +159,22 @@ const unarySubopcode = new Map<number, number>([
   [binaryen.RelaxedTruncUVecF32x4ToVecI32x4, 258],
 ]);
 
+// Binaryen added the Relaxed prefix to these five op names between the
+// versions shipped by AssemblyScript 0.28.18 and 0.28.20.
+const opNames = binaryen as unknown as Record<string, number>;
+const relaxedOp = (name: string) => opNames["Relaxed" + name] ?? opNames[name];
+
 const ternarySubopcode = new Map<number, number>([
   [binaryen.BitselectVec128, 82],
   [binaryen.RelaxedMaddVecF32x4, 261],
   [binaryen.RelaxedNmaddVecF32x4, 262],
   [binaryen.RelaxedMaddVecF64x2, 263],
   [binaryen.RelaxedNmaddVecF64x2, 264],
-  [binaryen.RelaxedLaneselectI8x16, 265],
-  [binaryen.RelaxedLaneselectI16x8, 266],
-  [binaryen.RelaxedLaneselectI32x4, 267],
-  [binaryen.RelaxedLaneselectI64x2, 268],
-  [binaryen.RelaxedDotI8x16I7x16AddSToVecI32x4, 275],
+  [relaxedOp("LaneselectI8x16"), 265],
+  [relaxedOp("LaneselectI16x8"), 266],
+  [relaxedOp("LaneselectI32x4"), 267],
+  [relaxedOp("LaneselectI64x2"), 268],
+  [relaxedOp("DotI8x16I7x16AddSToVecI32x4"), 275],
 ]);
 
 // Guest-visible names follow Wasm SIMD conventions at the widened lane count.
