@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-for (const stem of ["auto", "auto-packed"]) {
+const files = process.argv.slice(2);
+const suites = files.length ? [files] : ["auto", "auto-packed"].map(stem =>
+  ["plain", "0", "1", "jsc"].map(mode => "build/corpora/alu-mix/" + stem + "-" + mode + ".wasm"));
+for (const suite of suites) {
+  assert.ok(suite.length >= 2);
   const variants = [];
-  for (const mode of ["plain", "0", "1", "jsc"]) {
-    const path = "build/corpora/alu-mix/" + stem + "-" + mode + ".wasm";
+  for (const path of suite) {
     const {
       instance: { exports: api },
     } = await WebAssembly.instantiate(readFileSync(path));

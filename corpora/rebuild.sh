@@ -2,13 +2,14 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-export AS_SIMD_WORD_RECURRENCES=0 AS_SIMD_ARM_BITSELECT=0 AS_SIMD_MASKED_EXTREMA=0 AS_SIMD_LANE_MAGNITUDE=0 AS_SIMD_LANE_CLAMP=0 AS_SIMD_MANAGED_FIELDS=0 AS_SIMD_FLAG_COUNTS=0 AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0 AS_SIMD_PERMUTATIONS=0
+export AS_SIMD_PORTABLE_MIXED=0 AS_SIMD_JSC_MUL_PAIR=0 AS_SIMD_WORD_RECURRENCES=0 AS_SIMD_ARM_BITSELECT=0 AS_SIMD_MASKED_EXTREMA=0 AS_SIMD_LANE_MAGNITUDE=0 AS_SIMD_LANE_CLAMP=0 AS_SIMD_MANAGED_FIELDS=0 AS_SIMD_FLAG_COUNTS=0 AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0 AS_SIMD_PERMUTATIONS=0
 sh corpora/build.sh
 node corpora/pipeline/build.mjs
 node corpora/loop-constants/build.mjs
 node corpora/loop-constants/individual.mjs build
 node corpora/loop-constants/individual.mjs build-streams
 sh corpora/alu-mix/build.sh
+sh corpora/alu-mix/build-finalizers.sh
 sh corpora/nibble-gates/build.sh
 sh corpora/float-mix/build.sh
 sh corpora/frame-blend/build.sh
@@ -49,4 +50,5 @@ node corpora/loop-constants/individual.mjs build-current
 sh corpora/xxhash64/build.sh
 mkdir -p build/corpora/mix-attribution
 node corpora/alu-mix/attribution.mjs > build/corpora/mix-attribution/modules.jsonl
+node corpora/alu-mix/build-arm.mjs
 node corpora/verify-results.mjs

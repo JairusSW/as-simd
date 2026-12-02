@@ -892,6 +892,20 @@ node corpora/alu-mix/attribution.mjs > build/corpora/mix-attribution/modules.jso
 node corpora/alu-mix/check-attribution.mjs
 ```
 
+### Running identical schedules on M4 Max and Ryzen
+
+The default transform now uses mixed GP and SIMD iterations for eligible single-input word chains. For the three programs below, the portable build emits the exact mixed Wasm measured on both hosts. Each cell gives throughput relative to the schedule named in the column. All runs used 64 KiB and two fresh processes with reversed argument order. The M4 ran on battery with other applications active.
+
+| Kernel | M4 V8 mixed / SIMD | M4 JSC mixed / SIMD | M4 V8 GP / mixed | M4 JSC GP / mixed | Ryzen V8 GP / mixed | Ryzen JSC GP / mixed |
+|---|---:|---:|---:|---:|---:|---:|
+| One SplitMix64 finalizer | 1.96× | 1.69× | 0.80× | 0.98× | 0.91× | 1.30× |
+| Four finalizers | 1.98× | 1.59× | 1.05× | 1.49× | 0.78× | 1.38× |
+| Four xorshift advances | 1.30× | 1.32× | 0.68× | 0.70× | 0.44× | 0.86× |
+
+The ARM64 profile keeps the mixed schedule for one finalizer and for the shift chain. It selects all-GP for chains with eight or more 64-bit lane multiplies, as in four consecutive finalizers. The x64 V8 profile keeps the mixed schedule in all three cases. The x64 JSC profile uses all-GP for both multiply chains. In each case the rule schedules the unrolled main loop. These measurements concern throughput and instruction selection. [M4 V8 mixed](results/arm64-mix-attribution-node-forward.jsonl), [M4 JSC mixed](results/arm64-mix-attribution-bun-forward.jsonl), [M4 V8 all-GP](results/arm64-gp-attribution-node-forward.jsonl), [M4 JSC all-GP](results/arm64-gp-attribution-bun-forward.jsonl), [Ryzen V8 all-GP](results/hub-gp-attribution-node-forward.jsonl), [Ryzen JSC all-GP](results/hub-gp-attribution-bun-forward.jsonl).
+
+After generating `modules.jsonl` as above, run `node corpora/alu-mix/build-arm.mjs`. It checks module identity across targets and compares memory writes and traps. Under the host lock, run `node corpora/alu-mix/run-attribution.mjs forward PATH_TO_TWITTER_JSON gp` to compare all-GP against mixed. Omit `gp` for mixed against vector-only. Repeat with reversed arguments and with Bun. The verifier checks every receipt against the rebuilt modules.
+
 ### Batch hash finalization on JavaScriptCore
 
 For single-input loops with two 64-bit lane multiplications, the x64 JavaScriptCore profile now uses GP words throughout the unrolled loop. The ordinary SIMD sources apply the avalanche step from MurmurHash3 or XXH64 to independent 64-bit inputs. The handwritten version unrolls four blocks and computes both 64-bit words per block. [SIMD source](alu-mix/finalizers.ts), [handwritten GP](alu-mix/hand-finalizers.ts).

@@ -13,15 +13,20 @@ for (const r of rebuilt) for (const mode of ["default", "off"])
   assert.equal(r[mode], digest(root + r.name + "/" + mode + ".wasm"));
 const changed = rebuilt.filter(r => r.default !== r.off);
 const input = digest("../json-as/assembly/__benches__/payloads/twitter.min.json");
-for (const engine of ["node", "bun"]) {
+for (const [series, arch, modes] of [
+  ["hub-mix-attribution", "x64", ["off", "default"]],
+  ["arm64-mix-attribution", "arm64", ["arm-off", "arm-mixed"]],
+  ["hub-gp-attribution", "x64", ["arm-mixed", "arm-gp"]],
+  ["arm64-gp-attribution", "arm64", ["arm-mixed", "arm-gp"]],
+]) for (const engine of ["node", "bun"]) {
   const medians = [];
   for (const order of ["forward", "reverse"]) {
-    const rows = read(results + "hub-mix-attribution-" + engine + "-" + order + ".jsonl");
+    const rows = read(results + series + "-" + engine + "-" + order + ".jsonl");
     assert.deepEqual(rows.map(r => r.name), changed.map(r => r.name));
     medians.push(rows.map((r, i) => {
-      const pair = [changed[i].off, changed[i].default];
+      const pair = modes.map(mode => digest(root + changed[i].name + "/" + mode + ".wasm"));
       assert.deepEqual(r.moduleSha256, order === "reverse" ? pair.reverse() : pair);
-      assert.equal(r.arch, "x64");
+      assert.equal(r.arch, arch);
       assert.equal(r.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(r.length, 65536);
       assert.equal(r.callsPerRound, 2048);
@@ -36,5 +41,5 @@ for (const engine of ["node", "bun"]) {
     }));
   }
   for (const [i,r] of changed.entries())
-    console.log(engine, r.name, Math.sqrt(medians[0][i]/medians[1][i]).toFixed(3));
+    console.log(series, engine, r.name, Math.sqrt(medians[0][i]/medians[1][i]).toFixed(3));
 }
