@@ -33,6 +33,8 @@ sh corpora/bounded-lookup/build.sh
 sh corpora/tagged-lookup/build.sh
 node corpora/json-as/build-models.mjs canada citm_catalog twitter
 AS_SIMD_MODEL_VARIANTS=current,current-x64 node corpora/json-as/build-models.mjs canada citm_catalog twitter
+AS_SIMD_MODEL_VARIANTS=sample-x64 node corpora/json-as/build-models.mjs canada citm_catalog twitter
+sh corpora/json-as/decimal-block/build.sh
 sh corpora/json-as/string-entry/build.sh
 sh corpora/call-arity/build.sh
 sh corpora/literal-pairs/build.sh

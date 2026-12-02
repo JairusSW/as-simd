@@ -8,6 +8,12 @@ const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
   ...["node", "bun"].map(engine =>
+    ["hub-decimal-" + engine + "-native", "models/canada-native", "models/canada-decimal"]),
+  ...["node", "bun"].flatMap(engine => ["forward", "reverse"].map(order => {
+    const modules = ["models/canada-sample-x64", "models/canada-decimal"];
+    return ["hub-decimal-" + engine + "-" + order, ...(order === "forward" ? modules : modules.reverse())];
+  })),
+  ...["node", "bun"].map(engine =>
     ["hub-flags-" + engine + "-native", "flag-counts/simd", "flag-counts/simd-auto"]),
   ...["node", "bun"].flatMap(engine => ["plain", "hand", "simd"].map(base =>
     ["hub-flags-" + engine + "-" + base, "flag-counts/" + base, "flag-counts/auto"])),
@@ -431,6 +437,18 @@ for (const [receipt, baseline, candidate] of pairs) {
   const hashes = modules.map((module) =>
     createHash("sha256").update(module).digest("hex"),
   );
+  if (receipt.startsWith("hub-decimal-")) {
+    const phases = new Set(["parse", "serialize"]);
+    const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/canada.min.json"));
+    for (const row of rows) {
+      const ratios = row.samples.map(([a,b]) => a/b).sort((a,b) => a-b);
+      if (!phases.delete(row.phase) || ratios.length !== 9 || ratios[4] !== row.median ||
+          ratios.some(r => !Number.isFinite(r) || r <= 0) ||
+          row.inputSha256 !== createHash("sha256").update(payload).digest("hex"))
+        throw Error(receipt + " contains an invalid model measurement");
+    }
+    if (phases.size) throw Error(receipt + " is missing a phase");
+  }
   if (/^hub-(documents|spaced)-/.test(receipt)) {
     const names = new Set(["canada.min.json","citm_catalog.min.json","twitter.min.json","poet.min.json"]);
     for (const row of rows) {
@@ -588,3 +606,24 @@ for (const host of ["hub-balanced-node", "hub-balanced-bun", "arm64-balanced-nod
       resolve(build, "relative-pointers/plain.wasm"), resolve(build, "relative-pointers/" + variant + ".wasm"),
       resolve(corpus, "results", receipt), "--verify"], {cwd: resolve(corpus, ".."), stdio: "inherit"});
   }
+
+const ownedProfiles = readFileSync(resolve(corpus, "results/hub-owned-profiles.jsonl"), "utf8")
+  .trim().split("\n").map(line => JSON.parse(line));
+if (ownedProfiles.length !== 6) throw Error("Expected six owned-model profiles");
+for (const name of ["canada", "citm_catalog", "twitter"]) {
+  const path = resolve(build, "models", name + "-sample-x64");
+  const wat = readFileSync(path + ".wat", "utf8");
+  const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+  const inputHash = hash(readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", name + ".min.json")));
+  const moduleHash = hash(readFileSync(path + ".wasm"));
+  const functions = [...wat.matchAll(/^ \(import .*?\(func \$([^ ()\n]+)/gm),
+    ...wat.matchAll(/^ \(func \$([^ ()\n]+)/gm)].map(match => match[1]);
+  for (const phase of ["parse", "serialize"]) {
+    const row = ownedProfiles.find(r => r.inputSha256 === inputHash && r.phase === phase);
+    if (!row || row.moduleSha256 !== moduleHash || row.watSha256 !== hash(wat) ||
+        !row.wasmFunctions.length || row.wasmFunctions.some(f => functions[f.index] !== f.name ||
+          !Number.isSafeInteger(f.samples) || f.samples <= 0) ||
+        row.wasmFunctions.reduce((sum, f) => sum + f.samples, 0) > row.samples)
+      throw Error("Owned-model profile differs from " + name + " " + phase);
+  }
+}
