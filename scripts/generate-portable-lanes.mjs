@@ -11,7 +11,7 @@ for (const lane of ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]) {
   const count = Number(width);
   const names = Array.from({ length: count }, (_, i) => "a" + i);
   source +=
-    "\n@inline export function " +
+    "\nexport function " +
     lane +
     "(" +
     names.map((n) => n + ": " + type).join(", ") +
@@ -40,7 +40,7 @@ for (const lane of ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]) {
     if (/_u($|_zero$)/.test(name)) generic = generic.replace("i", "u");
     if (op.includes("swizzle")) generic = "";
     source +=
-      "  @inline export function " +
+      "  export function " +
       name +
       "(" +
       params.trim().replace(/v128/g, "V") +

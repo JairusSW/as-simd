@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+const verify = process.argv.includes("--verify");
 const modules = [];
-for (const path of process.argv.slice(2)) {
+for (const path of process.argv.slice(2).filter((x) => x !== "--verify")) {
   const {
     instance: { exports: e },
   } = await WebAssembly.instantiate(readFileSync(path), {
@@ -12,8 +13,8 @@ for (const path of process.argv.slice(2)) {
       },
     },
   });
-  const ptr = e.memory.grow(16) * 65536;
-  modules.push({ e, ptr, bytes: new Uint8Array(e.memory.buffer, ptr) });
+  const ptr = e.__pin(e.__new(1048576, 1));
+  modules.push({ e, ptr });
 }
 for (const seed of [
   "The quick brown fox jumps over the lazy dog. ",
@@ -23,19 +24,20 @@ for (const seed of [
   for (const decode of [true, false]) {
     const input = Buffer.from(text, decode ? "utf8" : "utf16le");
     const expected = Buffer.from(text, decode ? "utf16le" : "utf8");
-    const calls = modules.map(({ e, ptr, bytes }) => {
-      bytes.set(input);
+    const calls = modules.map(({ e, ptr }) => {
+      new Uint8Array(e.memory.buffer, ptr, input.length).set(input);
       const dst = 524288;
       const call = decode
         ? () => e.utf8_to_utf16le(ptr, input.length, ptr + dst)
         : () => e.utf16le_to_utf8(ptr, text.length, ptr + dst);
       assert.equal(call(), decode ? text.length : expected.length);
       assert.deepEqual(
-        Buffer.from(bytes.subarray(dst, dst + expected.length)),
+        Buffer.from(e.memory.buffer, ptr + dst, expected.length),
         expected,
       );
       return call;
     });
+    if (verify) continue;
     const samples = [];
     for (let r = -2; r < 9; r++) {
       const times = [];
@@ -57,3 +59,8 @@ for (const seed of [
     );
   }
 }
+
+if (verify)
+  console.log(
+    "All transcoders matched ASCII and multilingual inputs in both directions.",
+  );

@@ -25,8 +25,8 @@ export class V128Fallback {
     return new V128Fallback(lo, v128_swar.take_hi());
   }
 
-  // @ts-expect-error: decorator
-  @inline static splat<T>(x: T): V128Fallback {
+  // Keep a real call boundary for AssemblyScript global initializers.
+  static splat<T>(x: T): V128Fallback {
     return V128Fallback.pair(v128_swar.splat<T>(x));
   }
   // @ts-expect-error: decorator

@@ -11,7 +11,7 @@ export { i32x4_swar } from "./v128/lanes";
 export { i64x2_swar } from "./v128/lanes";
 export { v128_swar } from "./v128/value";
 export { V128Fallback } from "./v128/value";
-export { V128Fallback as v128 } from "./v128/value";
+export { v128 } from "./v128/portable";
 export { v256 } from "./v256/value";
 export { i8x32, i16x16, i32x8, i64x4, f32x8, f64x4 } from "./v256/lanes";
 export { v512 } from "./v512/value";
