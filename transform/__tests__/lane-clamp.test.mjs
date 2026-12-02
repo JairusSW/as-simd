@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import b from "assemblyscript/binaryen";
+import { VectorReductionRewriter } from "../lib/vector-reduction.js";
+
+function rewrite(a, c, mask, expected) {
+  const m = b.parseText(`(module (func $clamp (param v128 v128) (result v128)
+    (v128.bitselect ${a} ${c} ${mask})))`);
+  const original = b.getFunctionInfo(m.getFunction("clamp")).body;
+  const result = new VectorReductionRewriter(m).fuseExtremum(original);
+  if (expected === null) assert.equal(result, original);
+  else assert.equal(b.getExpressionInfo(result).op, expected);
+  m.dispose();
+}
+const a = "(local.get 0)",
+  c = "(local.get 1)";
+for (const [wat, op] of [
+  ["i8x16", "I8x16"],
+  ["i16x8", "I16x8"],
+  ["i32x4", "I32x4"],
+]) {
+  for (const pred of ["lt", "le", "gt", "ge"])
+    for (const sign of ["u", "s"]) {
+      const mask = `(${wat}.${pred}_${sign} ${a} ${c})`;
+      const smaller = pred.startsWith("l");
+      const names = ["Min", "Max"].map(
+        (p) => b[p + sign.toUpperCase() + "Vec" + op],
+      );
+      rewrite(a, c, mask, names[smaller ? 0 : 1]);
+      rewrite(c, a, mask, names[smaller ? 1 : 0]);
+    }
+}
+const cmp = `(i16x8.lt_s ${a} ${c})`;
+rewrite(a, "(local.tee 1 (local.tee 0 (v128.not (local.get 1))))", cmp, null);
+rewrite(a, c, `(f32x4.lt ${a} ${c})`, null);
+rewrite(a, c, `(i16x8.sub_sat_u ${a} ${c})`, null);
+rewrite(a, c, `(i8x16.gt_u ${a} ${a})`, null);

@@ -34,6 +34,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         process.env["AS_SIMD_BOUNDED_SWIZZLES"] !== "0";
     countMasks = simdTarget() === "x64" &&
         process.env["AS_SIMD_MASK_COUNTS"] !== "0";
+    laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
     composePermutations = process.env["AS_SIMD_PERMUTATIONS"] !== "0";
@@ -84,6 +85,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrite(expr) {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
+            case b.SIMDTernaryId:
+                if (this.laneClamp)
+                    rewritten = this.reduction.fuseExtremum(expr);
+                break;
             case b.StoreId: {
                 if (!this.nibbleTables)
                     break;

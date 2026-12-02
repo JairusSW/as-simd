@@ -3,10 +3,11 @@ import { fusePairwiseProduct } from "./dot-product.js";
 import b from "assemblyscript/binaryen";
 
 const extremum = new Map<number, number>();
+const reversedExtremum = new Map<number, number>();
 for (const [less, greater, min, max] of [
   [
     [b.LtUVecI8x16, b.LeUVecI8x16],
-    [b.GtUVecI8x16, b.GeUVecI8x16, b.SubSatUVecI8x16],
+    [b.GtUVecI8x16, b.GeUVecI8x16],
     b.MinUVecI8x16,
     b.MaxUVecI8x16,
   ],
@@ -18,7 +19,7 @@ for (const [less, greater, min, max] of [
   ],
   [
     [b.LtUVecI16x8, b.LeUVecI16x8],
-    [b.GtUVecI16x8, b.GeUVecI16x8, b.SubSatUVecI16x8],
+    [b.GtUVecI16x8, b.GeUVecI16x8],
     b.MinUVecI16x8,
     b.MaxUVecI16x8,
   ],
@@ -43,7 +44,12 @@ for (const [less, greater, min, max] of [
 ] as const) {
   for (const op of less) extremum.set(op, min);
   for (const op of greater) extremum.set(op, max);
+  for (const op of less) reversedExtremum.set(op, max);
+  for (const op of greater) reversedExtremum.set(op, min);
 }
+// Saturating subtraction acts as a predicate only under any_true.
+extremum.set(b.SubSatUVecI8x16, b.MaxUVecI8x16);
+extremum.set(b.SubSatUVecI16x8, b.MaxUVecI16x8);
 const raw = b as unknown as {
   _BinaryenBinary(
     module: number,
@@ -71,16 +77,91 @@ function sameThreshold(a: number, c: number): boolean {
   );
 }
 
+// Check whether evaluating the second arm can change the first arm's
+// saved value before the comparison reads it again.
+function preserves(expr: number, read: number): boolean {
+  const node = b.getExpressionInfo(expr);
+  const saved = b.getExpressionInfo(read);
+  if (saved.id === b.ConstId) return true;
+  switch (node.id) {
+    case b.ConstId:
+    case b.LocalGetId:
+    case b.GlobalGetId:
+      return true;
+    case b.LocalSetId: {
+      const set = node as b.LocalSetInfo;
+      return (
+        (saved.id !== b.LocalGetId ||
+          set.index !== (saved as b.LocalGetInfo).index) &&
+        preserves(set.value, read)
+      );
+    }
+    case b.LoadId:
+      return preserves((node as b.LoadInfo).ptr, read);
+    case b.BinaryId: {
+      const pair = node as b.BinaryInfo;
+      return preserves(pair.left, read) && preserves(pair.right, read);
+    }
+    default:
+      return false;
+  }
+}
+
 export class VectorReductionRewriter {
   private readonly fuseDots = simdTarget() === "x64";
 
   constructor(private readonly module: b.Module) {}
 
+  // The comparison mask selects an entire integer lane from one arm.
+  // Keep both original arms, including assignments that save a load.
+  fuseExtremum(expr: number): number {
+    const select = b.getExpressionInfo(expr) as b.SIMDTernaryInfo;
+    if (select.op !== b.BitselectVec128) return expr;
+    const compare = b.getExpressionInfo(select.c) as b.BinaryInfo;
+    if (compare.id !== b.BinaryId || !reversedExtremum.has(compare.op))
+      return expr;
+    const matches = (arm: number, operand: number) => {
+      if (sameThreshold(arm, operand)) return true;
+      const saved = b.getExpressionInfo(arm) as b.LocalSetInfo;
+      const read = b.getExpressionInfo(operand) as b.LocalGetInfo;
+      return (
+        saved.id === b.LocalSetId &&
+        saved.isTee &&
+        read.id === b.LocalGetId &&
+        saved.index === read.index
+      );
+    };
+    let op: number | undefined;
+    if (
+      matches(select.a, compare.left) &&
+      matches(select.b, compare.right) &&
+      preserves(select.b, compare.left)
+    )
+      op = extremum.get(compare.op);
+    else if (
+      matches(select.a, compare.right) &&
+      matches(select.b, compare.left) &&
+      preserves(select.b, compare.right)
+    )
+      op = reversedExtremum.get(compare.op);
+    if (op === undefined) return expr;
+    // Put the computed input first. The matching checks above prove the
+    // second arm preserves the earlier read of the threshold.
+    if (
+      b.getExpressionId(select.b) === b.LocalSetId &&
+      b.getExpressionId(select.a) !== b.LocalSetId
+    )
+      return raw._BinaryenBinary(this.module.ptr, op, select.b, select.a);
+    return raw._BinaryenBinary(this.module.ptr, op, select.a, select.b);
+  }
+
   rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.UnaryId) return expr;
     const test = b.getExpressionInfo(expr) as b.UnaryInfo;
     if (test.op !== b.AnyTrueVec128)
-      return this.fuseDots ? fusePairwiseProduct(this.module, test, expr) : expr;
+      return this.fuseDots
+        ? fusePairwiseProduct(this.module, test, expr)
+        : expr;
     const root = b.getExpressionInfo(test.value) as b.BinaryInfo;
     if (root.id !== b.BinaryId || root.op !== b.OrVec128) return expr;
     let predicate: b.BinaryInfo | undefined;

@@ -2,10 +2,11 @@ import { simdTarget } from "./target.js";
 import { fusePairwiseProduct } from "./dot-product.js";
 import b from "assemblyscript/binaryen";
 const extremum = new Map();
+const reversedExtremum = new Map();
 for (const [less, greater, min, max] of [
     [
         [b.LtUVecI8x16, b.LeUVecI8x16],
-        [b.GtUVecI8x16, b.GeUVecI8x16, b.SubSatUVecI8x16],
+        [b.GtUVecI8x16, b.GeUVecI8x16],
         b.MinUVecI8x16,
         b.MaxUVecI8x16,
     ],
@@ -17,7 +18,7 @@ for (const [less, greater, min, max] of [
     ],
     [
         [b.LtUVecI16x8, b.LeUVecI16x8],
-        [b.GtUVecI16x8, b.GeUVecI16x8, b.SubSatUVecI16x8],
+        [b.GtUVecI16x8, b.GeUVecI16x8],
         b.MinUVecI16x8,
         b.MaxUVecI16x8,
     ],
@@ -44,7 +45,13 @@ for (const [less, greater, min, max] of [
         extremum.set(op, min);
     for (const op of greater)
         extremum.set(op, max);
+    for (const op of less)
+        reversedExtremum.set(op, max);
+    for (const op of greater)
+        reversedExtremum.set(op, min);
 }
+extremum.set(b.SubSatUVecI8x16, b.MaxUVecI8x16);
+extremum.set(b.SubSatUVecI16x8, b.MaxUVecI16x8);
 const raw = b;
 function sameThreshold(a, c) {
     const x = b.getExpressionInfo(a), y = b.getExpressionInfo(c);
@@ -61,18 +68,79 @@ function sameThreshold(a, c) {
         Array.isArray(right) &&
         left.every((v, i) => v === right[i]));
 }
+function preserves(expr, read) {
+    const node = b.getExpressionInfo(expr);
+    const saved = b.getExpressionInfo(read);
+    if (saved.id === b.ConstId)
+        return true;
+    switch (node.id) {
+        case b.ConstId:
+        case b.LocalGetId:
+        case b.GlobalGetId:
+            return true;
+        case b.LocalSetId: {
+            const set = node;
+            return ((saved.id !== b.LocalGetId ||
+                set.index !== saved.index) &&
+                preserves(set.value, read));
+        }
+        case b.LoadId:
+            return preserves(node.ptr, read);
+        case b.BinaryId: {
+            const pair = node;
+            return preserves(pair.left, read) && preserves(pair.right, read);
+        }
+        default:
+            return false;
+    }
+}
 export class VectorReductionRewriter {
     module;
     fuseDots = simdTarget() === "x64";
     constructor(module) {
         this.module = module;
     }
+    fuseExtremum(expr) {
+        const select = b.getExpressionInfo(expr);
+        if (select.op !== b.BitselectVec128)
+            return expr;
+        const compare = b.getExpressionInfo(select.c);
+        if (compare.id !== b.BinaryId || !reversedExtremum.has(compare.op))
+            return expr;
+        const matches = (arm, operand) => {
+            if (sameThreshold(arm, operand))
+                return true;
+            const saved = b.getExpressionInfo(arm);
+            const read = b.getExpressionInfo(operand);
+            return (saved.id === b.LocalSetId &&
+                saved.isTee &&
+                read.id === b.LocalGetId &&
+                saved.index === read.index);
+        };
+        let op;
+        if (matches(select.a, compare.left) &&
+            matches(select.b, compare.right) &&
+            preserves(select.b, compare.left))
+            op = extremum.get(compare.op);
+        else if (matches(select.a, compare.right) &&
+            matches(select.b, compare.left) &&
+            preserves(select.b, compare.right))
+            op = reversedExtremum.get(compare.op);
+        if (op === undefined)
+            return expr;
+        if (b.getExpressionId(select.b) === b.LocalSetId &&
+            b.getExpressionId(select.a) !== b.LocalSetId)
+            return raw._BinaryenBinary(this.module.ptr, op, select.b, select.a);
+        return raw._BinaryenBinary(this.module.ptr, op, select.a, select.b);
+    }
     rewrite(expr) {
         if (b.getExpressionId(expr) !== b.UnaryId)
             return expr;
         const test = b.getExpressionInfo(expr);
         if (test.op !== b.AnyTrueVec128)
-            return this.fuseDots ? fusePairwiseProduct(this.module, test, expr) : expr;
+            return this.fuseDots
+                ? fusePairwiseProduct(this.module, test, expr)
+                : expr;
         const root = b.getExpressionInfo(test.value);
         if (root.id !== b.BinaryId || root.op !== b.OrVec128)
             return expr;
