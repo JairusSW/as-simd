@@ -7,6 +7,11 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => ["portable", "x64"].flatMap(profile => [
+    ["hub-folded-" + engine + "-" + profile, "index-current-" + (profile === "portable" ? "default" : profile), "index-folded-" + profile],
+    ...["native","handwritten"].map(base => ["hub-release-" + engine + "-" + profile + "-" + base, "index-" + base, "index-folded-" + profile]),
+  ])),
+  ...[1048576,16777216].map(length => ["hub-release-x64-" + length, "index-native","index-folded-x64"]),
   ...["node", "bun"].flatMap(engine => ["current", "current-x64"].flatMap(profile => [
     ["hub-utf-" + engine + "-" + profile, "installed-utf-native", "installed-utf-" + profile],
     ...["canada", "citm_catalog", "twitter"].map(name => ["hub-model-" + engine + "-" + profile + "-" + name, "models/" + name + "-native", "models/" + name + "-" + profile]),
@@ -387,6 +392,6 @@ for (const name of ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]
 
 for (const engine of ["node", "bun"]) for (const base of ["native", "hand"]) for (const profile of ["default", "x64"]) {
   const file = "hub-individual-" + engine + "-" + base + "-" + profile + ".jsonl";
-  execFileSync(process.execPath, ["corpora/loop-constants/individual.mjs", "verify", base, profile, resolve(corpus, "results", file)], {cwd: resolve(corpus, ".."), stdio:"inherit"});
+  execFileSync(process.execPath, ["corpora/loop-constants/individual.mjs", "verify", base, profile + "-before-fold", resolve(corpus, "results", file)], {cwd: resolve(corpus, ".."), stdio:"inherit"});
   console.log(file + " matched all 24 separately compiled module pairs and sample medians");
 }

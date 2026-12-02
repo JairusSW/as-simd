@@ -2,7 +2,7 @@ import { byteThresholdTable } from "../lib/byte-threshold-table.js";
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { ByteSetRewriter } from "../lib/byte-set.js";
-import { classifyByteRange } from "../lib/byte-range.js";
+import { classifyByteRange, classifyFoldedRanges } from "../lib/byte-range.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
@@ -38,6 +38,28 @@ assert.equal(
   ),
   0,
 );
+for (const [start, size, bit, restStart, restSize] of [
+  [65, 6, 32, 48, 10],
+  [16, 4, 128, 253, 5],
+  [8, 2, 64, 100, 3],
+]) {
+  const inRange = (x, lo, count) => ((x - lo) & 255) < count;
+  const set = Array.from(
+    { length: 256 },
+    (_, x) =>
+      inRange(x, start, size) ||
+      inRange(x ^ bit, start, size) ||
+      inRange(x, restStart, restSize),
+  );
+  const result = classifyFoldedRanges(m, set, () =>
+    m.i8x16.splat(m.local.get(0, b.i32)),
+  );
+  assert.ok(result);
+  const name = "test" + cases.length;
+  m.addFunction(name, b.i32, b.i32, [], m.i8x16.bitmask(result));
+  m.addFunctionExport(name, name);
+  cases.push(set);
+}
 const { instance } = await WebAssembly.instantiate(m.emitBinary());
 for (const [j, set] of cases.entries())
   for (let i = 0; i < 256; i++)

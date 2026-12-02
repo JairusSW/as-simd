@@ -1,6 +1,6 @@
 # AssemblyScript SIMD corpus
 
-Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/corpora/index-native.wasm` against `index-drop-in.wasm` (no target flag) or `index-current-x64.wasm` (AMD64 deployment). `index-handwritten.wasm` is the independent handwritten baseline. The full rebuild preserves the earlier measurements by explicitly selecting their previous compiler settings. [Current results and independent program builds](#keeping-vector-constants-in-registers).
+Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/corpora/index-native.wasm` against `index-drop-in.wasm` (no target flag) or `index-folded-x64.wasm` (AMD64 deployment). `index-handwritten.wasm` is the independent handwritten baseline. The full rebuild preserves the earlier measurements by explicitly selecting their previous compiler settings. [Current results and independent program builds](#keeping-vector-constants-in-registers).
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
@@ -510,3 +510,14 @@ The M4 x64 column uses the same measured x64 cohort binary as Ryzen. The smaller
 Compiling each of the 24 applications into its own Wasm file also gave 1.75× plain SIMD with the default profile and 1.84× with the x64 profile on Ryzen/V8. JavaScriptCore measured 1.71× and 1.90× respectively. Run `node corpora/loop-constants/individual.mjs build` after `sh corpora/build.sh`, then run `node corpora/loop-constants/individual.mjs run native default PATH_TO_TWITTER_JSON` under the host lock. Substitute `hand` for the baseline and `x64` for the profile to reproduce those comparisons. [V8 standalone](results/hub-individual-node-native-default.jsonl), [JSC standalone](results/hub-individual-bun-native-default.jsonl), [V8 vs hand](results/hub-individual-node-hand-x64.jsonl), [JSC vs hand](results/hub-individual-bun-hand-x64.jsonl).
 
 The full owned json-as models still spend much of their time outside these loops. Across Canada, CITM and Twitter on both Ryzen engines, default-profile parse and serialization ratios ranged from 0.97× to 1.08× plain SIMD. Installed utf-as conversions measured 1.00–1.27× on V8 and 0.98–1.24× on JavaScriptCore. The whole-model oracle checks all fields and exact serialized output. [V8 Twitter](results/hub-model-node-current-twitter.jsonl), [JSC Twitter](results/hub-model-bun-current-twitter.jsonl), [JSC Canada](results/hub-model-bun-current-canada.jsonl), [V8 utf-as](results/hub-utf-node-current.jsonl), [JSC utf-as](results/hub-utf-bun-current.jsonl).
+
+### Folding repeated ranges before testing byte membership
+
+For a byte set written as four or more comparisons, the compiler can partition the accepted bytes into pairs under a single-bit flip and a disjoint residual set. If both sets reduce to single masked ranges, it emits their two range tests. On hexadecimal text this automatically produces the case fold and the separate digit check that were present in the handwritten scanner. Across the paired profiles, the hex counter improved 1.41–1.49× over the preceding automatic classifier on Ryzen.
+
+| Final 24-program cohort, 64 KiB | Default vs plain | Default vs handwritten | x64 vs plain | x64 vs handwritten |
+|---|---:|---:|---:|---:|
+| Ryzen V8 | 1.79× | 1.44× | 1.91× | 1.49× |
+| Ryzen JavaScriptCore | 1.79× | 1.00× | 2.00× | 1.09× |
+
+At 1 MiB and 16 MiB the final x64 profile measured 1.81× and 1.78× plain SIMD on V8. The default binary is `index-drop-in.wasm`, produced with no architecture or optimizer environment settings. Set `AS_SIMD_FOLDED_RANGES=0` to isolate the range synthesis. [V8 default](results/hub-release-node-portable-native.jsonl), [JSC default](results/hub-release-bun-portable-native.jsonl), [V8 x64](results/hub-release-node-x64-native.jsonl), [JSC x64](results/hub-release-bun-x64-native.jsonl), [V8 x64 vs handwritten](results/hub-release-node-x64-handwritten.jsonl), [1 MiB](results/hub-release-x64-1048576.jsonl), [16 MiB](results/hub-release-x64-16777216.jsonl).

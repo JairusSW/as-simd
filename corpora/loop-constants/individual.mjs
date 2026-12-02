@@ -11,12 +11,20 @@ const names = WebAssembly.Module.exports(source)
   .filter((e) => e.kind === "function")
   .map((e) => e.name);
 assert.equal(names.length, 24);
+const variants = [
+  "native",
+  "hand",
+  "default-before-fold",
+  "x64-before-fold",
+  "default",
+  "x64",
+];
 const [mode, baseline, candidate, payload] = process.argv.slice(2);
 for (const name of names) {
   const dir = out + "/" + name;
   if (mode === "build") {
     mkdirSync(dir, { recursive: true });
-    for (const variant of ["native", "hand", "default", "x64"]) {
+    for (const variant of variants) {
       const entry = dir + "/" + (variant === "hand" ? "hand" : "app") + ".ts";
       const src = variant === "hand" ? "handwritten" : "applications";
       writeFileSync(
@@ -27,7 +35,7 @@ for (const name of names) {
           src +
           '/index";\n',
       );
-      const transform = ["default", "x64"].includes(variant)
+      const transform = !["native", "hand"].includes(variant)
         ? ["--transform", "./transform"]
         : [];
       execFileSync(
@@ -46,8 +54,9 @@ for (const name of names) {
         {
           env: {
             ...process.env,
-            AS_SIMD_TARGET: variant === "x64" ? "x64" : "",
+            AS_SIMD_TARGET: variant.startsWith("x64") ? "x64" : "",
             AS_SIMD_LOOP_CONSTANTS: "1",
+            AS_SIMD_FOLDED_RANGES: variant.endsWith("before-fold") ? "0" : "1",
           },
           stdio: "inherit",
         },
@@ -55,9 +64,7 @@ for (const name of names) {
     }
     execFileSync(process.execPath, [
       "corpora/check.mjs",
-      ...["native", "hand", "default", "x64"].map(
-        (v) => dir + "/" + v + ".wasm",
-      ),
+      ...variants.map((v) => dir + "/" + v + ".wasm"),
     ]);
   } else if (mode === "run") {
     const args = [

@@ -34,3 +34,18 @@ export function classifyByteRange(m, set, get) {
     const shifted = bias ? m.i8x16.add(input(), constant(bias)) : input();
     return m.i8x16.lt_s(shifted, constant(size - 128));
 }
+export function classifyFoldedRanges(m, set, get) {
+    for (let bit = 128; bit; bit >>>= 1) {
+        const paired = set.map((on, i) => on && set[i ^ bit]);
+        const rest = set.map((on, i) => on && !paired[i]);
+        if (!paired.some(Boolean) || !rest.some(Boolean))
+            continue;
+        const first = classifyByteRange(m, paired, get);
+        if (!first)
+            continue;
+        const second = classifyByteRange(m, rest, get);
+        if (second)
+            return m.v128.or(first, second);
+    }
+    return 0;
+}
