@@ -15,3 +15,6 @@ node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 -o 
 for mode in 0 1; do
   AS_SIMD_TARGET=x64 AS_SIMD_GROUP_SCANS="$mode" node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 --transform ./transform -o "build/corpora/json-string-x64-$mode.wasm"
 done
+src=corpora/first-match/json-token.ts
+node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 -o build/corpora/json-token-native.wasm
+AS_SIMD_TARGET=x64 node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 --transform ./transform -o build/corpora/json-token-x64.wasm

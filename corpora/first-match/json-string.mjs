@@ -6,7 +6,8 @@ import { performance } from "node:perf_hooks";
 
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 const variants = [];
-for (const file of process.argv.slice(2)) {
+const token = process.argv.includes("--token");
+for (const file of process.argv.slice(2).filter((x) => x !== "--token")) {
   const wasm = readFileSync(file);
   const {
     instance: { exports: api },
@@ -27,17 +28,23 @@ for (const [kind, value] of [
   ["lateEscape", "hello λ ".repeat(4000) + "\n"],
   ["frequentEscapes", "hello\n".repeat(5300)],
 ]) {
-  const input = Buffer.from(JSON.stringify(value), "utf16le");
+  const encoded = JSON.stringify(value);
+  const input = Buffer.from(token ? encoded + ",null" : encoded, "utf16le");
   const operations = variants.map(({ api }) => {
     const p = api.__pin(api.__new(input.length, 2));
     new Uint8Array(api.memory.buffer, p, input.length).set(input);
-    const run = () => api.decode(p, p + input.length);
+    const run = token
+      ? () => api.tokenEnd(p, p + input.length)
+      : () => api.decode(p, p + input.length);
     const result = run();
-    const size = new DataView(api.memory.buffer).getUint32(result - 4, true);
-    assert.equal(
-      Buffer.from(api.memory.buffer, result, size).toString("utf16le"),
-      value,
-    );
+    if (token) assert.equal(result, p + encoded.length * 2);
+    else {
+      const size = new DataView(api.memory.buffer).getUint32(result - 4, true);
+      assert.equal(
+        Buffer.from(api.memory.buffer, result, size).toString("utf16le"),
+        value,
+      );
+    }
     return { run, release: () => api.__unpin(p) };
   });
   const samples = [],

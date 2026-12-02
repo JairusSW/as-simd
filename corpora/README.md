@@ -115,3 +115,17 @@ The 64-byte cases measured 0.97–1.01× plain SIMD. [All paired samples](result
 The json-as comparison calls its actual UTF-16 string decoder at revision `303cab3377a6e383bdaa84df492fa0da6baa7652`. Long plain strings and strings with an early or late escape measured 1.14–1.15× plain SIMD. Short strings measured 1.01× and strings with frequent escapes measured 0.99×. Run `sh corpora/json-as/build.sh`, then `node corpora/first-match/json-string.mjs build/corpora/json-string-native.wasm build/corpora/json-string-x64-1.wasm` under the lock. Select `json-string-x64-0.wasm` for the baseline to isolate the pass. [Plain comparison](results/hub-json-string-scan.jsonl), [isolated pass](results/hub-json-string-scan-isolated.jsonl).
 
 Set `AS_SIMD_SCAN_GROUP=8` or `16` when building the x64 variants to reproduce the wider grouping experiment. For long non-ASCII misses on Hub the sixteen-block groups gained another 7% over four blocks. Long quote misses fell by 4%, and the wider groups gave no consistent gain in json-as. Four blocks remain the default. [Eight-block scans](results/scan-width-8.jsonl), [sixteen-block scans](results/scan-width-16.jsonl), [eight-block json-as](results/json-width-8.jsonl), [sixteen-block json-as](results/json-width-16.jsonl).
+
+Packing adjacent UTF-16 blocks before comparing them improved both upstream json-as scanners. The compiler proves that every needle is in the byte range 1–254 so signed-to-unsigned saturating narrowing cannot introduce a false match. A scanner that encounters an escape can restart grouped scanning once it reaches another clean block.
+
+| json-as input | Decode string vs plain SIMD | Find token end vs plain SIMD |
+| --- | ---: | ---: |
+| Short | 1.07× | 0.99× |
+| Long plain | 1.42× | 2.04× |
+| Early escape | 1.33× | 1.99× |
+| Late escape | 1.30× | 2.02× |
+| Frequent escapes | 1.01× | 1.02× |
+
+These samples use the same json-as revision and host as the four-block experiment. Decoding creates an AssemblyScript string. The token scan returns an end pointer and the test checks that it stops before the following comma. [Decode samples](results/hub-json-string-packed.jsonl), [token samples](results/hub-json-token-packed.jsonl). Isolating packing yielded 1.25× on long plain string decoding, and isolating scan restart yielded 2.01× for token scanning after an early escape. [Packing isolation](results/hub-json-string-packing-isolated.jsonl), [scan restart isolation](results/hub-json-token-resume-isolated.jsonl).
+
+Build both adapters with `sh corpora/json-as/build.sh`. Use the string decoder command above for decoding. Run `node corpora/first-match/json-string.mjs build/corpora/json-token-native.wasm build/corpora/json-token-x64.wasm --token` under the host lock for token scanning. Set `AS_SIMD_PACK_SCANS=0` to disable the narrowing rule independently of scan grouping.
