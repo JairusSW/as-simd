@@ -14,6 +14,7 @@ sh corpora/float-mix/build.sh
 sh corpora/frame-blend/build.sh
 sh corpora/frame-difference/build.sh
 sh corpora/byte-permutations/build.sh
+sh corpora/record-copy/build.sh
 sh corpora/saturating-mix/build.sh
 sh corpora/erasure/build.sh
 node corpora/stream-order/build.mjs

@@ -709,3 +709,18 @@ With the default loop scheduling, both kernels exceeded their handwritten single
 An alternative uses a two-input immediate shuffle with an all-zero second input. With identical loop settings it measured 0.82× and 0.55× the single-swizzle version on V8 and 0.97× and 0.91× on JavaScriptCore. The default emits a single swizzle. Set `AS_SIMD_PERMUTATIONS=shuffle` to try the immediate shuffle, or `AS_SIMD_PERMUTATIONS=0` to disable fusion. [V8 instruction comparison](results/hub-permutation-swizzle-node.jsonl), [JavaScriptCore instruction comparison](results/hub-permutation-swizzle-bun.jsonl).
 
 Build and check the kernels with `sh corpora/byte-permutations/build.sh`. Under the host lock, run `node corpora/applications/run.mjs build/corpora/byte-permutations/plain.wasm build/corpora/byte-permutations/auto.wasm corpora/byte-permutations/index.ts 65536 134217728`. Substitute `bun` for JavaScriptCore or `control.wasm` for the baseline to isolate fusion.
+
+### Copying inline fields between records
+
+These programs transfer a 16-byte vector field between 32-byte sample records and 48-byte frame records in either direction. The field sits at offset 16 in a sample and 32 in a frame. The other fields and padding keep their original bytes. Plain SIMD and automatic SWAR use the same generic AssemblyScript assignment. The handwritten SWAR implementation loads both words before storing either, which also preserves overlapping transfers.
+
+In a scalar build, the transform recognizes a call from a registered inline field getter directly into a registered setter. It evaluates both receivers in source order and uses two integer loads and two integer stores, including their original field offsets. The high-word store checks the destination before the low word can change. A boxed value that escapes this assignment still follows the ordinary field accessor path. For private temporary GC roots, the transform preserves the root slot and clears it after the reads. When the compiler initialized the only root of a leaf function to zero, the copy can skip the repeated clear.
+
+| Ryzen 7 7800X3D, 64 KiB spans | SWAR vs boxed, V8 / JSC | SWAR vs handwritten SWAR, V8 / JSC | SWAR vs native SIMD, V8 / JSC |
+|---|---:|---:|---:|
+| Expand frames | 46.89× / 39.18× | 1.00× / 1.07× | 0.87× / 0.97× |
+| Collect samples | 47.93× / 43.30× | 1.00× / 1.00× | 0.86× / 0.88× |
+
+Results are medians of nine paired rounds on Hub. Eliminating the repeated root clear gained 1.10–1.15× over keeping it. [Boxed V8](results/hub-final-inline-boxed-node.jsonl), [boxed JSC](results/hub-final-inline-boxed-bun.jsonl), [handwritten V8](results/hub-final-inline-hand-node.jsonl), [handwritten JSC](results/hub-final-inline-hand-bun.jsonl), [native V8](results/hub-final-inline-plain-node.jsonl), [native JSC](results/hub-final-inline-plain-bun.jsonl), [root clear V8](results/hub-final-inline-clear-node.jsonl), [root clear JSC](results/hub-final-inline-clear-bun.jsonl).
+
+Run `sh corpora/record-copy/build.sh` to build five baselines and variants plus the stub-runtime scalar build, and check the entire output span against a byte oracle. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/record-copy/plain.wasm build/corpora/record-copy/auto.wasm corpora/record-copy/index.ts 65536 8388608`. Substitute `hand.wasm`, `boxed.wasm` or `clear.wasm` for the first module to repeat the other comparisons. Set `AS_SIMD_FIELD_COPIES=0` to keep boxed transfers or `AS_SIMD_FIELD_COPIES=clear` to retain the repeated GC slot clear.

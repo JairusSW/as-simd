@@ -48,7 +48,7 @@ export default class AsSimdTransform extends Transform {
         if (this.fieldAccessors.reads.size && this.fieldAccessors.writes.size &&
             process.env["AS_SIMD_FIELD_COPIES"] !== "0" &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory)) &&
-            !module.getMemoryInfo().shared)
+            module.hasMemory() && !module.getMemoryInfo().shared)
             new FieldCopies(module, this.fieldAccessors).run();
         const useWideIntrinsics = wideIntrinsicsEnabled() &&
             this.fallbackSources === 0 &&
