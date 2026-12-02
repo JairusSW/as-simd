@@ -187,6 +187,10 @@ for (const name of ["v128-native", "v128-fallback"]) {
   assert.throws(() => api.packedBytes(-1));
   assert.throws(() => api.packedBytes(3));
   assert.equal(api.escapedBuffer(), 19);
+  for (const i of [0, 1, 2]) assert.equal(api.acrossCalls(i), 0x12345678);
+  assert.throws(() => api.acrossCalls(3));
+  assert.equal(api.acrossSecondCaller(), 0x12345678);
+  assert.equal(api.mixedCallers(), 47);
   const ptr = 4096;
   for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
   api.genericMemory(ptr + 32, ptr);

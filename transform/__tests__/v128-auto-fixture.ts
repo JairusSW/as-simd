@@ -59,3 +59,35 @@ export function booleanTree(dst: usize, a: usize, b: usize): void {
     v128.xor(v128.load(a), v128.load(dst)),
   ));
 }
+
+function storeAcross(data: StaticArray<v128>, index: i32): void {
+  data[index] = i32x4.splat(0x12345678);
+}
+function relayAcross(index: i32, data: StaticArray<v128>): u32 {
+  storeAcross(data, index);
+  __collect();
+  return load<u32>(changetype<usize>(data) + (usize(index) << 4));
+}
+
+export function acrossCalls(index: i32): u32 {
+  const data: StaticArray<v128> = new StaticArray<v128>(3);
+  return relayAcross(index, data);
+}
+
+export function acrossSecondCaller(): u32 {
+  const data = new StaticArray<v128>(2);
+  storeAcross(data, 1);
+  return load<u32>(changetype<usize>(data) + 16);
+}
+
+function fromUnknown(data: StaticArray<v128>): i32 {
+  return i32x4.extract_lane(data[0], 1);
+}
+export function publicBufferReader(data: StaticArray<v128>): i32 {
+  return fromUnknown(data);
+}
+export function mixedCallers(): i32 {
+  const data = new StaticArray<v128>(1);
+  data[0] = i32x4.splat(47);
+  return fromUnknown(data);
+}
