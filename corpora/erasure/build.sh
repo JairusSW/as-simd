@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+out=build/corpora/erasure
+mkdir -p "$out"
+for mode in plain 0 1 jsc jsc-trial; do
+  set --
+  if [ "$mode" != plain ]; then set -- --transform ./transform; fi
+  engine=$mode
+  trial=0
+  if [ "$mode" = jsc-trial ]; then engine=jsc; trial=1; fi
+  AS_SIMD_MIXED_TWO_LOADS="$trial" AS_SIMD_TARGET=x64 AS_SIMD_MIXED_LANES="$mode" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"
+done
+node corpora/erasure/check.mjs "$out"/*.wasm

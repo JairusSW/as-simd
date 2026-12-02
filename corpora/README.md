@@ -440,3 +440,9 @@ The automatic four-round field loop reached 1.02× the handwritten half-GP sched
 Build the transform and run `sh corpora/alu-mix/build.sh`. In the paired applications runner use `auto-plain.wasm` or `auto-packed-plain.wasm` first and the corresponding `-1.wasm` (V8) or `-jsc.wasm` second. All modules are under `build/corpora/alu-mix/`. The build also checks unaligned and overlapping buffers, loop tails and memory contents after either operand traps.
 
 On the battery-powered M4 Max, the automatic ARM64 profile reached **1.13× handwritten** across the same 24 programs at 64 KiB (geometric mean of per-program paired medians, Node 26.4.0). This measures the full profile. The x64 mixed GP/SIMD rule is disabled on ARM64. [M4 Max handwritten comparison](results/arm64-cohort-handwritten.jsonl).
+
+### Recovering two erased shards
+
+The erasure decoder takes the residual P and Q parity shards of a GF(16) code and recovers both missing source shards. Each byte carries two independent field elements. The build checks the output against an independent nibble-by-nibble encoder, including all 256 possible pairs of field elements. It also compares overlapping buffers, tails and partial progress on traps. Run `sh corpora/erasure/build.sh`. The application runner takes `65536 134217728 2` after the payload path to time recovery of both 64 KiB outputs.
+
+On Ryzen/V8 the two-input mixed schedule reached **1.19× same-source plain SIMD** and **1.16× the same optimizer with GP scheduling disabled**. On JavaScriptCore the experimental split fell to **0.80×** for both comparisons. The JSC profile keeps the SIMD path for two-input expressions. Rebuild the rejected variant with `AS_SIMD_MIXED_TWO_LOADS=1` and `AS_SIMD_ENGINE=jsc`. [V8 plain](results/hub-recovery-node-plain.jsonl), [V8 isolated](results/hub-recovery-node-0.jsonl), [JSC plain](results/hub-recovery-bun-plain.jsonl), [JSC isolated](results/hub-recovery-bun-0.jsonl).

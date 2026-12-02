@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 
 sh corpora/build.sh
 sh corpora/alu-mix/build.sh
+sh corpora/erasure/build.sh
 node corpora/stream-order/build.mjs
 sh corpora/bulk-memory/build.sh
 sh corpora/sign-counts/build.sh

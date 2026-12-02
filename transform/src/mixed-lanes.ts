@@ -119,9 +119,12 @@ export function mixedLaneStore(
         return false;
     }
   }
-  if (!supported(store.value) || loads !== 1 || (multiplies < 2 && shifts < 8))
+  if (!supported(store.value) || (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8))
     return;
   const jsc = process.env["AS_SIMD_ENGINE"] === "jsc";
+  // The extra source stream reversed the JSC gain in parity recovery.
+  if (loads === 2 && jsc && process.env["AS_SIMD_MIXED_TWO_LOADS"] !== "1")
+    return;
   let period = 2;
   if (!multiplies && (jsc ? masks > 0 : masks === 0)) period = 4;
   if (jsc && multiplies >= 4) period = 1;

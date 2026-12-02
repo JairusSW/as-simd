@@ -16,6 +16,8 @@ assert.ok(
 );
 const roundBytes = Number(process.argv[6] ?? 33554432);
 assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
+const outputSpans = Number(process.argv[7] ?? 1);
+assert.ok(outputSpans === 1 || outputSpans === 2);
 const callsPerRound = Math.max(1, Math.floor(roundBytes / length));
 assert.ok(corpus.length, "the benchmark payload is empty");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -36,7 +38,7 @@ for (const path of [baseline, candidate]) {
     },
   });
   const exports = instance.exports;
-  const capacity = 4 * length + 65536;
+  const capacity = (3 + outputSpans) * length + 65536;
   const base = exports.__new
     ? exports.__pin(exports.__new(capacity, 1))
     : exports.memory.grow(Math.ceil(capacity / 65536)) * 65536;
@@ -63,7 +65,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   );
   const outputs = variants.map(({ view }, i) => {
     view().fill(0, length * 3);
-    return [calls[i](), view().slice(length * 3, length * 4)];
+    return [calls[i](), view().slice(length * 3, length * (3 + outputSpans))];
   });
   assert.deepEqual(outputs[0], outputs[1], name);
   const samples = [];
