@@ -76,3 +76,8 @@ node corpora/check.mjs "$out/index-native.wasm" "$out/index-shift-aggressive.was
 AS_SIMD_TARGET=x64 AS_SIMD_COMPLEMENT_MASKS=0 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-pre-complement.wasm"
 "$asc" corpora/handwritten/index.ts --config none --enable simd -O3 -o "$out/index-handwritten.wasm"
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-handwritten.wasm" "$out/index-x64.wasm"
+for width in 8 16; do
+  AS_SIMD_TARGET=x64 AS_SIMD_STREAM_FACTOR="$width" "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-single-$width.wasm"
+done
+AS_SIMD_TARGET=x64 AS_SIMD_STREAM_FACTOR=16 AS_SIMD_STREAM_TAIL=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-single-tail.wasm"
+node corpora/check.mjs "$out/index-native.wasm" "$out/index-single-8.wasm" "$out/index-single-16.wasm" "$out/index-single-tail.wasm"

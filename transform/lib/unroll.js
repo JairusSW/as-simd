@@ -179,7 +179,7 @@ export class VectorLoopUnroller {
     constructor(module) {
         this.module = module;
     }
-    rewrite(expr, func) {
+    rewrite(expr, func, tail = false) {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)
             return expr;
@@ -244,12 +244,17 @@ export class VectorLoopUnroller {
             budget.stores &&
             budget.loads >= 2)
             return expr;
-        const requested = Number(process.env["AS_SIMD_UNROLL_FACTOR"] ?? 4);
+        const streamFactor = process.env["AS_SIMD_TARGET"] === "x64" &&
+            budget.loads === 1 &&
+            budget.stores === 1
+            ? Number(process.env["AS_SIMD_STREAM_FACTOR"] ?? 4)
+            : 4;
+        const requested = Number(tail ? 4 : (process.env["AS_SIMD_UNROLL_FACTOR"] ?? streamFactor));
         const factor = [2, 4, 8, 16].includes(requested) ? requested : 4;
         const m = this.module;
         const getCount = () => m.local.get(counterIndex, b.i32);
         let enough = () => m.i32.ge_u(getCount(), m.i32.const(factor));
-        const label = loop.name + "-as-simd-bulk";
+        const label = loop.name + (tail ? "-as-simd-tail" : "-as-simd-bulk");
         const copies = [];
         const strides = new Map();
         while (body.length) {
@@ -334,12 +339,19 @@ export class VectorLoopUnroller {
             copies.push(m.br(label, backedge ? backedge() : enough()));
         }
         const unrolled = m.loop(label, m.block(null, copies));
+        const remainder = !range &&
+            factor > 4 &&
+            budget.loads === 1 &&
+            budget.stores === 1 &&
+            process.env["AS_SIMD_STREAM_TAIL"] === "1"
+            ? this.rewrite(expr, func, true)
+            : expr;
         return m.block(null, [
             ...(bulk ? [bulk] : []),
             m.if(enough(), initializers.length
                 ? m.block(null, [...initializers, unrolled, ...cleanup])
                 : unrolled),
-            expr,
+            remainder,
         ]);
     }
 }

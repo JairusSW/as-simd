@@ -10,7 +10,7 @@ For the recorded modules use AssemblyScript 0.28.20 and TypeScript 5.9.3. From t
 
 ```sh
 shasum -a 256 build/corpora/index-native.wasm build/corpora/index-x64.wasm
-node -p 'JSON.parse(require("fs").readFileSync("corpora/results/hub-byte-range-final.jsonl","utf8").split("\n")[0]).moduleSha256'
+node -p 'JSON.parse(require("fs").readFileSync("corpora/results/hub-complement-index-native.jsonl","utf8").split("\n")[0]).moduleSha256'
 ```
 
 
@@ -308,3 +308,9 @@ On Ryzen at 64 KiB, the automatic x64 transform reached **1.29× plain SIMD** an
 The initial full comparison found the UTF-8 counter at 0.64× handwritten. For a mask such as `~bits & 0xffff`, the compiler now complements the byte membership set before synthesizing the predicate. A single threshold in signed-byte order needs one comparison. The resulting counter measured 2.23× plain SIMD, 1.53× the previous optimizer, and 0.98× handwritten. [Initial handwritten comparison](results/hub-cohort-auto-vs-hand.jsonl), [isolated rule](results/hub-complement-rows.jsonl).
 
 Run `sh corpora/build.sh` and use `index-native.wasm` or `index-handwritten.wasm` first, `index-x64.wasm` second, and the Twitter payload with `65536 134217728` in the applications runner under the measurement lock. The build emits `index-x64-pre-complement.wasm` with `AS_SIMD_COMPLEMENT_MASKS=0` for historical comparisons.
+
+### Single-input streaming loops
+
+For x64 loops with one vector load and one vector store per iteration, `AS_SIMD_STREAM_FACTOR=8` or `16` increases the number of ordered operations per backedge. At 64 KiB the sixteen-block schedule reached 1.299× plain SIMD and 1.028× hand across all 24 applications. The same-source native comparisons were 1.25× at 1 MiB and 1.24× at 16 MiB. The entire module grew from 7,761 to 10,461 bytes. [64 KiB](results/hub-stream-size-65536.jsonl), [handwritten](results/hub-stream-hand.jsonl), [1 MiB](results/hub-stream-size-1048576.jsonl), [16 MiB](results/hub-stream-size-16777216.jsonl).
+
+Across the seven affected kernels at 128 bytes, the sixteen-block schedule reached 0.947× the four-block default. Adding a four-block cleanup loop with `AS_SIMD_STREAM_TAIL=1` brought that to 1.063×, but at 256 bytes the same cleanup reached 0.953× the default. Both knobs remain opt-in. Use the applications runner with `index-x64.wasm` first and `index-single-8.wasm`, `index-single-16.wasm` or `index-single-tail.wasm` second to isolate these schedules. [128-byte wide](results/hub-stream-small-128.jsonl), [128-byte cleanup](results/hub-stream-tail-128.jsonl), [256-byte wide](results/hub-stream-small-256.jsonl), [256-byte cleanup](results/hub-stream-tail-256.jsonl).
