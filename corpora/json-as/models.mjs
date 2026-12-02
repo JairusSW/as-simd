@@ -37,11 +37,14 @@ for (const file of [baseline, candidate]) {
     try {
       const outputFile = path.join(temporary, "model.json");
       writeFileSync(outputFile, actual);
+      const schema =
+        options.find((arg) => arg.startsWith("--schema="))?.slice(9) ??
+        baseline.replace(/-native\.wasm$/, ".schema.json");
       execFileSync("python3", [
-        path.join(path.dirname(baseline), "check-model.py"),
+        path.join(path.dirname(schema), "check-model.py"),
         payload,
         outputFile,
-        baseline.replace(/-native\.wasm$/, ".schema.json"),
+        schema,
       ]);
     } finally {
       rmSync(temporary, { recursive: true, force: true });

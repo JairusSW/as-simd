@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["twitter", "citm_catalog", "canada"].flatMap((name) =>
+    ["fixed", "ranges"].map((variant) => [
+      "hub-short-copy-" + name + "-" + variant,
+      "short-copy/" + name + "-control",
+      "short-copy/" + name + "-" + variant,
+    ]),
+  ),
   ...["hand", "native", "swar-0"].map((mode) => [
     "hub-sign-auto-" + mode, "signs-" + mode, "signs-swar-1",
   ]),
