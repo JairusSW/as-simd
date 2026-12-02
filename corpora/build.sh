@@ -7,7 +7,7 @@ npm run build:transform
 asc=node_modules/.bin/asc
 src=corpora/applications/index.ts
 "$asc" "$src" --config none --enable simd -O3 -o "$out/index-native.wasm"
-"$asc" "$src" --config none -O3 --transform ./transform -o "$out/index-swar.wasm"
+"$asc" "$src" --config none --exportRuntime -O3 --transform ./transform -o "$out/index-swar.wasm"
 for target in portable arm64 x64; do
   AS_SIMD_TARGET="$target" "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-$target.wasm"
 done

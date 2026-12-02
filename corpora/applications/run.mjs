@@ -1,15 +1,45 @@
 import { createHash } from "node:crypto";
-import { cpus } from "node:os";
+import { cpus, loadavg } from "node:os";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 
 const [baseline, candidate, input] = process.argv.slice(2);
 const corpus = readFileSync(input);
-const length = 65536;
+const length = Number(process.argv[5] ?? 65536);
+assert.ok(
+  Number.isSafeInteger(length) &&
+    length >= 16 &&
+    length % 16 === 0 &&
+    length <= 0x10000000,
+  "choose a vector-aligned byte length up to 256 MiB",
+);
+const callsPerRound = Math.max(1, Math.floor(33554432 / length));
 assert.ok(corpus.length, "the benchmark payload is empty");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+function snapshot(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : undefined;
+}
+const processes = snapshot("ps", ["-A", "-o", "pcpu=,comm="])
+  ?.split("\n")
+  .map((line) => line.trim().match(/^([\d.]+)\s+(.+)$/))
+  .filter(Boolean)
+  .map(([, cpu, command]) => ({
+    cpu: Number(cpu),
+    command: command.split("/").pop(),
+  }))
+  .sort((a, b) => b.cpu - a.cpu)
+  .slice(0, 8);
 const provenance = {
+  started: new Date().toISOString(),
+  loadAverage: loadavg(),
+  processes,
+  power:
+    process.platform === "darwin"
+      ? snapshot("pmset", ["-g", "batt"])
+      : undefined,
   cpu: cpus()[0].model,
   node: process.version,
   v8: process.versions.v8,
@@ -28,7 +58,10 @@ for (const path of [baseline, candidate]) {
     },
   });
   const exports = instance.exports;
-  const base = exports.memory.grow(5) * 65536;
+  const capacity = 4 * length + 65536;
+  const base = exports.__new
+    ? exports.__pin(exports.__new(capacity, 1))
+    : exports.memory.grow(Math.ceil(capacity / 65536)) * 65536;
   const bytes = new Uint8Array(exports.memory.buffer, base);
   for (let i = 0; i < length * 2 + 16; i++)
     bytes[i] = corpus[i % corpus.length];
@@ -57,7 +90,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
     const elapsed = [];
     for (const i of round % 2 ? [1, 0] : [0, 1]) {
       const start = performance.now();
-      for (let k = 0; k < 512; k++) calls[i]();
+      for (let k = 0; k < callsPerRound; k++) calls[i]();
       elapsed[i] = performance.now() - start;
     }
     if (round >= 0) samples.push(elapsed);
@@ -67,6 +100,8 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
     JSON.stringify({
       name,
       arch: process.arch,
+      length,
+      callsPerRound,
       ...provenance,
       median: ratios[4],
       samples,

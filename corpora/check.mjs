@@ -12,7 +12,9 @@ for (const path of process.argv.slice(2)) {
       },
     },
   });
-  const base = api.memory.grow(1) * 65536;
+  const base = api.__new
+    ? api.__pin(api.__new(65536, 1))
+    : api.memory.grow(1) * 65536;
   variants.push({ api, base });
 }
 assert.ok(variants.length >= 2);
