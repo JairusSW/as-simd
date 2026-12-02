@@ -12,6 +12,7 @@ sh corpora/json-as/build.sh
 sh corpora/utf-as/build.sh
 sh corpora/utf-as/build-installed.sh
 sh corpora/bounded-lookup/build.sh
+sh corpora/tagged-lookup/build.sh
 node corpora/json-as/build-models.mjs canada citm_catalog twitter
 node corpora/short-copy/build.mjs
 node corpora/short-copy/check.mjs

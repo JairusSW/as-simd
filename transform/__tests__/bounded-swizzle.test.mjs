@@ -13,12 +13,17 @@ const verify = (index, safe) => {
   );
 };
 for (let k = 0; k < 256; k++) {
-  verify(m.v128.and(x, m.v128.const(Array(16).fill(k))), k < 16);
+  verify(m.v128.and(x, m.v128.const(Array(16).fill(k))), (k & 0x70) === 0);
+  verify(m.v128.or(x, m.v128.const(Array(16).fill(k))), k >= 128);
+  verify(m.v128.const([0, 15, ...Array(14).fill(k)]), k < 16 || k >= 128);
+  verify(m.i8x16.shr_s(x, m.i32.const(k)), (k & 7) >= 3);
   verify(m.i8x16.shr_u(x, m.i32.const(k)), (k & 7) >= 4);
 }
-verify(m.i8x16.shr_s(x, m.i32.const(4)), false);
+verify(m.v128.and(x, m.v128.const([16, ...Array(15).fill(143)])), false);
 verify(m.i16x8.shr_u(x, m.i32.const(4)), false);
 verify(m.i8x16.shr_u(x, m.local.get(1, b.i32)), false);
 verify(x, false);
 m.dispose();
-console.log("Only proven four-bit indices qualify for relaxed byte lookup.");
+console.log(
+  "Relaxed lookup preserved zeroing indices and rejected ambiguous indices for every byte.",
+);

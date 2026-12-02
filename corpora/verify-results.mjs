@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["plain", "hand", "auto-0"].map((mode) => [
+    "hub-tagged-" + mode, "tagged-lookup/" + mode, "tagged-lookup/auto-1",
+  ]),
   ...["node", "bun"].flatMap((engine) => [
     ...["plain", "hand", "auto-0"].map((mode) => [
       "hub-branch-shared-" + engine + "-" + mode,
