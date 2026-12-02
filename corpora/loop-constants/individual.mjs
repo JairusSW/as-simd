@@ -11,7 +11,8 @@ const names = WebAssembly.Module.exports(source)
   .filter((e) => e.kind === "function")
   .map((e) => e.name);
 assert.equal(names.length, 24);
-const variants = [
+const [mode, baseline, candidate, payload] = process.argv.slice(2);
+const variants = mode === "build-streams" ? ["streams"] : [
   "native",
   "hand",
   "default-before-fold",
@@ -19,10 +20,9 @@ const variants = [
   "default",
   "x64",
 ];
-const [mode, baseline, candidate, payload] = process.argv.slice(2);
 for (const name of names) {
   const dir = out + "/" + name;
-  if (mode === "build") {
+  if (mode === "build" || mode === "build-streams") {
     mkdirSync(dir, { recursive: true });
     for (const variant of variants) {
       const entry = dir + "/" + (variant === "hand" ? "hand" : "app") + ".ts";
@@ -56,6 +56,7 @@ for (const name of names) {
             ...process.env,
             AS_SIMD_TARGET: variant.startsWith("x64") ? "x64" : "",
             AS_SIMD_LOOP_CONSTANTS: "1",
+            AS_SIMD_PORTABLE_STREAMS: variant === "streams" ? "1" : "0",
             AS_SIMD_FOLDED_RANGES: variant.endsWith("before-fold") ? "0" : "1",
           },
           stdio: "inherit",
@@ -64,7 +65,7 @@ for (const name of names) {
     }
     execFileSync(process.execPath, [
       "corpora/check.mjs",
-      ...variants.map((v) => dir + "/" + v + ".wasm"),
+      ...(mode === "build-streams" ? ["native", "streams"] : variants).map((v) => dir + "/" + v + ".wasm"),
     ]);
   } else if (mode === "run") {
     const args = [

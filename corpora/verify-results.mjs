@@ -7,6 +7,16 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...[1048576, 16777216].map(bytes => [
+    "hub-portable-streams-" + bytes, "relative-pointers/cohort-plain", "relative-pointers/cohort-candidate",
+  ]),
+  ...["node", "bun"].flatMap(engine => ["plain", "hand", "control"].map(base => [
+    "hub-portable-streams-" + engine + "-" + base, "relative-pointers/cohort-" + base, "relative-pointers/cohort-candidate",
+  ])),
+  ...["hub-cursors-node", "hub-cursors-bun", "arm64-cursors-node"].flatMap(host =>
+    ["relative", "separate"].flatMap(layout => [2, 4, 8].map(factor => [
+      host + "-" + layout + "-" + factor, "relative-pointers/plain", "relative-pointers/" + layout + "-" + factor,
+    ]))),
   ...["node", "bun"].flatMap(engine => [
     ["hub-saturating-final-" + engine, "saturating-mix/plain", "saturating-mix/auto"],
     ["hub-stereo-tuned-" + engine, "saturating-mix/stereo-plain", "saturating-mix/stereo-" + (engine === "node" ? "v8" : "jsc")],
@@ -411,10 +421,10 @@ for (const [receipt, baseline, candidate] of pairs) {
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
   const fullCohort = [baseline, candidate].every((name) =>
-    /^(index-|scheduled-)/.test(name),
+    /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
@@ -482,6 +492,12 @@ for (const name of ["index-x64", "index-current-x64"]) {
     throw Error("Native CSV loop listing differs from rebuilt " + name);
 }
 
+for (const engine of ["node", "bun"]) for (const base of ["native", "hand"]) {
+  const file = "hub-standalone-streams-" + engine + "-" + base + ".jsonl";
+  execFileSync(process.execPath, ["corpora/loop-constants/individual.mjs", "verify", base, "streams",
+    resolve(corpus, "results", file)], {cwd: resolve(corpus, ".."), stdio:"inherit"});
+}
+
 const model = JSON.parse(readFileSync(resolve(corpus, "results/hub-zen4-loop-model.json"), "utf8"));
 for (const gp of [0, 2, 4]) {
   const module = "packed-" + gp + ".wasm";
@@ -501,3 +517,11 @@ for (const variant of ["plain", "default", "shuffle", "hand-shuffle"]) {
   if (module?.sha256 !== createHash("sha256").update(readFileSync(resolve(build, file))).digest("hex"))
     throw Error("Native PRESENT listing differs from rebuilt " + file);
 }
+
+for (const engine of ["node", "bun"])
+  for (const variant of ["plain", "separate-4", "relative-4"]) {
+    const receipt = "hub-balanced-" + engine + "-" + variant + ".jsonl";
+    execFileSync(process.execPath, ["corpora/relative-pointers/compare.mjs",
+      resolve(build, "relative-pointers/plain.wasm"), resolve(build, "relative-pointers/" + variant + ".wasm"),
+      resolve(corpus, "results", receipt), "--verify"], {cwd: resolve(corpus, ".."), stdio: "inherit"});
+  }

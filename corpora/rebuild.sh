@@ -7,6 +7,7 @@ sh corpora/build.sh
 node corpora/pipeline/build.mjs
 node corpora/loop-constants/build.mjs
 node corpora/loop-constants/individual.mjs build
+node corpora/loop-constants/individual.mjs build-streams
 sh corpora/alu-mix/build.sh
 sh corpora/nibble-gates/build.sh
 sh corpora/float-mix/build.sh
@@ -14,6 +15,7 @@ sh corpora/frame-blend/build.sh
 sh corpora/saturating-mix/build.sh
 sh corpora/erasure/build.sh
 node corpora/stream-order/build.mjs
+sh corpora/relative-pointers/build.sh
 sh corpora/bulk-memory/build.sh
 sh corpora/sign-counts/build.sh
 sh corpora/branch-masks/build.sh
