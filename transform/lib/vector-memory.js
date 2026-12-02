@@ -1,4 +1,5 @@
-import { CallExpression, IdentifierExpression, ImportStatement, NamedTypeNode, Node, Source, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { simpleType } from "./source-tree.js";
+import { CallExpression, IdentifierExpression, ImportStatement, IntegerLiteralExpression, NamedTypeNode, Node, Source, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 const primitive = new Set("bool i8 u8 i16 u16 i32 u32 i64 u64 isize usize f32 f64".split(" "));
 const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 function bindingNames(statements, names) {
@@ -22,6 +23,7 @@ function bindingNames(statements, names) {
 }
 export function lowerVectorMemory(source, direct, helper) {
     let usesHelper = false;
+    const loads = new WeakMap();
     const aliases = new Set(["v128"]);
     const pending = source.statements.filter((stmt) => stmt instanceof TypeDeclaration && !stmt.typeParameters?.length);
     for (let previous = 0; previous !== aliases.size;) {
@@ -101,7 +103,28 @@ export function lowerVectorMemory(source, direct, helper) {
                 }
                 else {
                     const call = (name, args) => Node.createCallExpression(member(name), node.typeArguments, args, node.range);
-                    return Node.createTernaryExpression(call("isVector", []), call(op === "load" ? "vectorLoad" : "vectorStore", node.args), node, node.range);
+                    let vector = call(op === "load" ? "vectorLoad" : "vectorStore", node.args);
+                    const load = op === "store" && loads.get(node.args[1]);
+                    if (load &&
+                        process.env["AS_SIMD_GENERIC_COPY"] !== "0" &&
+                        simpleType(t, t.name.identifier.text) &&
+                        simpleType(load.typeArguments?.[0], t.name.identifier.text) &&
+                        load.args.length <= 2 &&
+                        (node.args.length === 2 ||
+                            (node.args.length === 3 &&
+                                node.args[2] instanceof IntegerLiteralExpression))) {
+                        const zero = () => Node.createIntegerLiteralExpression(i64_new(0), node.range);
+                        vector = Node.createCallExpression(member("copy"), null, [
+                            node.args[0],
+                            load.args[0],
+                            load.args[1] ?? zero(),
+                            node.args[2] ?? zero(),
+                        ], node.range);
+                    }
+                    const result = Node.createTernaryExpression(call("isVector", []), vector, node, node.range);
+                    if (op === "load")
+                        loads.set(result, node);
+                    return result;
                 }
             }
         }

@@ -174,3 +174,6 @@ export function moveGenericDouble(dst: usize, src: usize): usize {
 export function moveGenericByte(dst: usize, src: usize): usize {
   return move<u8>(dst, src);
 }
+
+import { v128_swar } from "../../assembly/v128/fallback";
+export function lastHighWord(): u64 { return v128_swar.take_hi(); }

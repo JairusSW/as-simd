@@ -1,3 +1,4 @@
+export { copyVectorWords as copy } from "./fallback";
 import { V128Fallback } from "./value";
 
 @inline export function isVector<T>(): bool {

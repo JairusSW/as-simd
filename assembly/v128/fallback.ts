@@ -39,6 +39,17 @@ let __as_simd_v128_hi: u64 = 0;
   return usize(address);
 }
 
+// Retain the high half in a local across the store. Explicit callers of
+// take_hi still observe it, while a module with no such reader can drop
+// the scratch-global write entirely.
+@inline export function copyVectorWords(dst: usize, src: usize, readOffset: usize, writeOffset: usize): void {
+  const address = readOffset ? vectorAddress(src, readOffset) : src;
+  const lo = load<u64>(address);
+  const hi = highWord(address);
+  __as_simd_v128_hi = hi;
+  v128_swar.store(dst, lo, hi, writeOffset);
+}
+
 export function v128_swar(lo: u64, hi: u64): u64 {
   __as_simd_v128_hi = hi;
   return lo;

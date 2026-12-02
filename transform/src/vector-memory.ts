@@ -1,7 +1,9 @@
+import { simpleType } from "./source-tree.js";
 import {
   CallExpression,
   IdentifierExpression,
   ImportStatement,
+  IntegerLiteralExpression,
   NamedTypeNode,
   Node,
   Source,
@@ -36,6 +38,7 @@ export function lowerVectorMemory(
   helper: string,
 ): boolean {
   let usesHelper = false;
+  const loads = new WeakMap<Node, CallExpression>();
   // Top-level type declarations can refer forward. Follow non-generic alias
   // chains to the builtin only, and leave locally shadowed names to asc.
   const aliases = new Set(["v128"]);
@@ -148,12 +151,45 @@ export function lowerVectorMemory(
               args,
               node.range,
             );
-          return Node.createTernaryExpression(
+          let vector = call(
+            op === "load" ? "vectorLoad" : "vectorStore",
+            node.args,
+          );
+          const load = op === "store" && loads.get(node.args[1]);
+          if (
+            load &&
+            process.env["AS_SIMD_GENERIC_COPY"] !== "0" &&
+            simpleType(t, t.name.identifier.text) &&
+            simpleType(load.typeArguments?.[0], t.name.identifier.text) &&
+            load.args.length <= 2 &&
+            (node.args.length === 2 ||
+              (node.args.length === 3 &&
+                node.args[2] instanceof IntegerLiteralExpression))
+          ) {
+            // The store offset is constant. Evaluate dst then src, snapshot
+            // both words, and only then attempt the full-width destination.
+            const zero = () =>
+              Node.createIntegerLiteralExpression(i64_new(0), node.range);
+            vector = Node.createCallExpression(
+              member("copy"),
+              null,
+              [
+                node.args[0],
+                load.args[0],
+                load.args[1] ?? zero(),
+                node.args[2] ?? zero(),
+              ],
+              node.range,
+            );
+          }
+          const result = Node.createTernaryExpression(
             call("isVector", []),
-            call(op === "load" ? "vectorLoad" : "vectorStore", node.args),
+            vector,
             node,
             node.range,
           );
+          if (op === "load") loads.set(result, node);
+          return result;
         }
       }
     }
