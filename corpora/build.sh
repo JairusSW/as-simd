@@ -39,3 +39,5 @@ for mode in 0 1; do
   AS_SIMD_WORD_EXPRESSIONS="$mode" "$asc" corpora/bitmap/index.ts --config none --exportRuntime -O3 --transform ./transform -o "$out/bitmap-swar-$mode.wasm"
 done
 node corpora/check.mjs "$out/bitmap-native.wasm" "$out/bitmap-swar-0.wasm" "$out/bitmap-swar-1.wasm"
+"$asc" corpora/bitmap/hand.ts --config none --exportRuntime -O3 -o "$out/bitmap-hand.wasm"
+node corpora/check.mjs "$out/bitmap-hand.wasm" "$out/bitmap-swar-1.wasm"

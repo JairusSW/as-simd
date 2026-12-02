@@ -79,3 +79,5 @@ The `bitmap` corpus isolates the scalar fallback on the same AMD64 host. The mod
 | RAID parity | 146.45× | 0.41× |
 
 The ordinary fallback allocates managed objects for intermediate vectors. Word fusion keeps both halves in Wasm integer locals. The pure SIMD version remains faster on this host. [Fallback comparison](results/hub-word-fusion.jsonl), [hardware SIMD comparison](results/hub-word-vs-simd.jsonl).
+
+For the handwritten SWAR reference, build `corpora/bitmap/hand.ts` with the corpus script and compare `bitmap-hand.wasm` to `bitmap-swar-1.wasm` using the default 32 MiB per round. The automatic fallback matched the handwritten two-word implementation on all three programs to two decimal places. [Handwritten reference comparison](results/hub-word-vs-hand.jsonl).
