@@ -210,6 +210,11 @@ for (const name of ["v128-native", "v128-native-x64", "v128-fallback"]) {
   api.overlappingTransfer(ptr);
   assert.deepEqual(bytes.slice(ptr, ptr + 32), expected);
   for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
+  assert.equal(api.copyVectorAlias(ptr + 96, ptr), 21);
+  assert.deepEqual(
+    bytes.slice(ptr + 98, ptr + 114),
+    bytes.slice(ptr + 1, ptr + 17),
+  );
   api.genericMemory(ptr + 32, ptr);
   assert.deepEqual(
     bytes.slice(ptr + 34, ptr + 50),

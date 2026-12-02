@@ -148,3 +148,15 @@ export function overlappingTransfer(p: usize): void {
   v128.store(p, buffer[0]);
   v128.store(p + 16, buffer[1]);
 }
+
+type VectorBlock = VectorWord;
+type VectorWord = v128;
+
+function sizeOfParameter<VectorBlock>(): usize {
+  return sizeof<VectorBlock>();
+}
+
+export function copyVectorAlias(dst: usize, src: usize): usize {
+  store<VectorBlock>(dst, load<VectorWord>(src, 1), 2);
+  return sizeof<VectorBlock>() + alignof<VectorWord>() + sizeOfParameter<u8>();
+}

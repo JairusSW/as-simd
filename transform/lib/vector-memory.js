@@ -1,4 +1,4 @@
-import { CallExpression, IdentifierExpression, ImportStatement, NamedTypeNode, Node, Source, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, IdentifierExpression, ImportStatement, NamedTypeNode, Node, Source, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 function bindingNames(statements, names) {
     for (const stmt of statements) {
@@ -20,6 +20,21 @@ function bindingNames(statements, names) {
     }
 }
 export function lowerVectorMemory(source) {
+    const aliases = new Set(["v128"]);
+    const pending = source.statements.filter((stmt) => stmt instanceof TypeDeclaration && !stmt.typeParameters?.length);
+    for (let previous = 0; previous !== aliases.size;) {
+        previous = aliases.size;
+        for (const decl of pending) {
+            const t = decl.type;
+            if (t instanceof NamedTypeNode &&
+                !t.name.next &&
+                !t.isNullable &&
+                !t.typeArguments?.length &&
+                aliases.has(t.name.identifier.text)) {
+                aliases.add(decl.name.text);
+            }
+        }
+    }
     const visit = (node, outer) => {
         const scope = node;
         const names = new Set(outer);
@@ -40,7 +55,10 @@ export function lowerVectorMemory(source) {
                 builtins.has(op) &&
                 t instanceof NamedTypeNode &&
                 node.typeArguments?.length === 1 &&
-                t.name.identifier.text === "v128" &&
+                aliases.has(t.name.identifier.text) &&
+                !names.has(t.name.identifier.text) &&
+                !t.typeArguments?.length &&
+                !t.isNullable &&
                 !t.name.next) {
                 if (op === "load" || op === "store") {
                     node.expression = Node.createPropertyAccessExpression(Node.createIdentifierExpression("v128", node.expression.range), node.expression, node.expression.range);
@@ -67,6 +85,8 @@ export function lowerVectorMemory(source) {
     };
     const declared = new Set();
     bindingNames(source.statements, declared);
+    for (const alias of aliases)
+        declared.delete(alias);
     for (const statement of source.statements)
         visit(statement, declared);
 }

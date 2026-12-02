@@ -5,6 +5,7 @@ import {
   NamedTypeNode,
   Node,
   Source,
+  TypeDeclaration,
   VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
@@ -27,6 +28,28 @@ function bindingNames(statements: Node[], names: Set<string>): void {
 /** Rewrite only calls referring to the unshadowed builtins. Scalar memory
  * accesses and member calls keep their original AssemblyScript behavior. */
 export function lowerVectorMemory(source: Source): void {
+  // Top-level type declarations can refer forward. Follow non-generic alias
+  // chains to the builtin only, and leave locally shadowed names to asc.
+  const aliases = new Set(["v128"]);
+  const pending = source.statements.filter(
+    (stmt): stmt is TypeDeclaration =>
+      stmt instanceof TypeDeclaration && !stmt.typeParameters?.length,
+  );
+  for (let previous = 0; previous !== aliases.size; ) {
+    previous = aliases.size;
+    for (const decl of pending) {
+      const t = decl.type;
+      if (
+        t instanceof NamedTypeNode &&
+        !t.name.next &&
+        !t.isNullable &&
+        !t.typeArguments?.length &&
+        aliases.has(t.name.identifier.text)
+      ) {
+        aliases.add(decl.name.text);
+      }
+    }
+  }
   const visit = (node: Node, outer: Set<string>) => {
     const scope = node as Node & {
       statements?: Node[];
@@ -55,7 +78,10 @@ export function lowerVectorMemory(source: Source): void {
         builtins.has(op) &&
         t instanceof NamedTypeNode &&
         node.typeArguments?.length === 1 &&
-        t.name.identifier.text === "v128" &&
+        aliases.has(t.name.identifier.text) &&
+        !names.has(t.name.identifier.text) &&
+        !t.typeArguments?.length &&
+        !t.isNullable &&
         !t.name.next
       ) {
         if (op === "load" || op === "store") {
@@ -88,5 +114,6 @@ export function lowerVectorMemory(source: Source): void {
   };
   const declared = new Set<string>();
   bindingNames(source.statements, declared);
+  for (const alias of aliases) declared.delete(alias);
   for (const statement of source.statements) visit(statement, declared);
 }
