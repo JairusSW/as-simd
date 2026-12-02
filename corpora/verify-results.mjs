@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => ["swar", "vector"].flatMap(mode => [1, 2, 3].map(repeat => [
+    "hub-string-entry-" + engine + "-" + mode + "-" + repeat, "models/twitter-current-x64", "models/twitter-entry-" + mode,
+  ]))),
   ...["node", "bun"].flatMap(engine => [
     ...["indexed-plain", "bulk-hand", "indexed-unrolled"].map(base => [
       "hub-indexed-guard-" + engine + "-" + base, base, "indexed-auto",
@@ -378,6 +381,16 @@ for (const [receipt, baseline, candidate] of pairs) {
   const hashes = modules.map((module) =>
     createHash("sha256").update(module).digest("hex"),
   );
+  if (receipt.startsWith("hub-string-entry-")) {
+    const phases = new Set(["parse", "serialize"]);
+    for (const row of rows) {
+      const ratios = row.samples.map(([a, b]) => a / b).sort((a, b) => a - b);
+      if (!phases.delete(row.phase) || ratios.length !== 9 || ratios[4] !== row.median ||
+          ratios.some(r => !Number.isFinite(r) || r <= 0))
+        throw Error(receipt + " contains an invalid full model measurement");
+    }
+    if (phases.size) throw Error(receipt + " is missing a full model phase");
+  }
   if (/^hub-indexed-(?:guard|bulk)-/.test(receipt)) {
     const expected = new Set([64, 256, 4096, 65536].flatMap(length =>
       ["copy", "clear", "fill"].map(name => name + "/" + length)));
