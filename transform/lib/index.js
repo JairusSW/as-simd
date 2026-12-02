@@ -1,5 +1,6 @@
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "binaryen";
+import { ByteSetRewriter } from "./byte-set.js";
 import { VectorLoopUnroller } from "./unroll.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { optimizeSwarExpressions } from "./swar.js";
@@ -47,6 +48,10 @@ export default class AsSimdTransform extends Transform {
         }
         module.runPasses(EXPOSE_PASSES);
         module.updateMaps();
+        if ((process.env["AS_SIMD_BYTE_SET"] === "1" ||
+            process.env["AS_SIMD_TARGET"] === "x64") &&
+            module.getFeatures() & binaryen.Features.SIMD128)
+            new ByteSetRewriter(module).run();
         if (process.env["AS_SIMD_TARGET"] === "arm64" &&
             module.getFeatures() & binaryen.Features.SIMD128) {
             new SimdMaskRewriter(module).run();

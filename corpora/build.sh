@@ -13,3 +13,5 @@ done
 "$asc" corpora/applications/index.ts --config none -O3 --transform ./transform -o "$out/index-swar.wasm"
 AS_SIMD_UNROLL=1 "$asc" corpora/applications/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/index-unroll.wasm"
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-arm64.wasm" "$out/index-unroll.wasm" "$out/index-swar.wasm"
+AS_SIMD_TARGET=x64 "$asc" corpora/applications/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/index-x64.wasm"
+node corpora/check.mjs "$out/index-native.wasm" "$out/index-x64.wasm"
