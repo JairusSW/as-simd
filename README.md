@@ -277,11 +277,10 @@ npx asc assembly/index.ts --transform as-simd
 npx asc assembly/index.ts --transform as-simd --enable simd
 ```
 
-Set `AS_SIMD_AUTO_INJECT=0` to require explicit imports. The narrower
-`AS_SIMD_V128_FALLBACK=0` switch leaves an unimported `v128` native-only while
-continuing to inject the other widths. Lane-specific builtin namespaces such
-as `i8x16` remain native-only; portable source should use the generic width
-names or explicit `i8x16_swar` APIs.
+Set `AS_SIMD_AUTO_INJECT=0` to require explicit imports. Scalar builds
+normally inject the two-word fallback for `v128` and the six standard lane
+namespaces. Set `AS_SIMD_V128_FALLBACK=0` to disable that injection while
+keeping automatic imports for the other widths.
 
 The lowercase `v256` and `v512` value types store all four or eight scalar words
 directly in one immutable value object. For a strict zero-allocation low-level
@@ -578,6 +577,8 @@ The portable SIMD pipeline converts supported byte predicates to nibble-table lo
 The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten scheduling experiments, and adapters for json-as and utf-as. Use `AS_SIMD_BYTE_SET=0` and `AS_SIMD_UNROLL=0` to isolate passes. The plain-SIMD benchmark baseline uses the same source, compiler and optimization level with the as-simd transform omitted.
 
 Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot products for AMD64. The optimizer can also synthesize signed range checks and masked equality tests for byte predicates. In scalar builds, nested Boolean operations over vector loads from pointer parameters can compile to two integer expressions with allocation-free intermediate values. Set `AS_SIMD_WORD_EXPRESSIONS=0` to isolate this optimization.
+
+On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.
 
 The scalar fallback keeps `new StaticArray<v128>(length)` in inline storage when the compiler can follow each use through local aliases, parameters and returned values of private functions in the same file. Indexing, length and raw address access preserve the native 16-byte stride. Arrays with unknown callers or other escaping uses can use managed vector references. Code that observes their native byte layout needs separate verification.
 
