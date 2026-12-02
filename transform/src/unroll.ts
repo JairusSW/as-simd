@@ -331,7 +331,8 @@ export class VectorLoopUnroller {
     // loop beat four-way unrolling. JavaScriptCore favored the larger loop.
     if (budget.saturatingDifference && budget.loads === 1 && budget.stores === 1 &&
         process.env["AS_SIMD_TARGET"] === "x64" && process.env["AS_SIMD_ENGINE"] !== "jsc" &&
-        process.env["AS_SIMD_UNROLL_FACTOR"] === undefined) return expr;
+        process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+        process.env["AS_SIMD_STREAM_FACTOR"] === undefined) return expr;
     const streamFactor =
       process.env["AS_SIMD_TARGET"] === "x64" &&
       budget.loads === 1 &&
