@@ -70,3 +70,6 @@ done
 AS_SIMD_TARGET=x64 AS_SIMD_COUNT_GROUPS=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-groups.wasm"
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-x64-groups.wasm" "$out/scheduled-portable.wasm" "$out/scheduled-arm64.wasm"
 sh corpora/generic-memory/build.sh
+sh corpora/sparse-classes/build.sh
+AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_KEYS=aggressive "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-shift-aggressive.wasm"
+node corpora/check.mjs "$out/index-native.wasm" "$out/index-shift-aggressive.wasm"

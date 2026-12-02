@@ -284,3 +284,17 @@ Run `sh corpora/generic-memory/build.sh` after compiling the transform. Use the 
 Run `sh corpora/utf-as/build-installed.sh` with the pinned sibling utf-as checkout. The script creates a consumer in the build directory, imports the two transcoders using the package name, and invokes the optimizer using `--transform as-simd`. The dependency has its own older installation of as-simd. Injected imports resolve from the application so the native optimizer and scalar fallback both use the matching transform helpers.
 
 All three consumer builds matched Node's encoding lengths and output bytes for ASCII and multilingual text in both directions. On Ryzen the x64 optimizer reached 1.03× plain SIMD on multilingual UTF-8 decoding and 0.99–1.00× on the other three conversions. To reproduce, run `node corpora/utf-as/run.mjs build/corpora/installed-utf-native.wasm build/corpora/installed-utf-x64.wasm` under the shared lock. [Full conversion measurements](results/hub-installed-utf.jsonl).
+
+### Sparse punctuation sets
+
+For up to sixteen byte values, the x64 compiler searches for four bits that distinguish every member. If a simple bit slice has collisions, it tries XORing two overlapping slices. One SIMD shuffle then returns the expected full byte for each key. Comparing with the original byte rejects nonmembers, including all values that land in an empty slot. Tests cover all 65,536 possible adjacent-byte pairs.
+
+| 64 KiB on Ryzen | vs plain SIMD | vs previous optimizer | vs handwritten hash |
+| --- | ---: | ---: | ---: |
+| JSON structural punctuation | 1.85× | 1.60× | 0.97× |
+| Source-code brackets | 2.47× | 1.61× | 0.97× |
+| Operator bytes | 2.62× | 1.04× | 1.17× |
+
+These additional scans count punctuation, including punctuation inside strings. An earlier experiment enabled the rule for three comparisons, reaching 0.96× the previous HTTP delimiter counter on the original cohort. The shipped rule starts at four comparisons and preserves the original cohort's x64 binary. [Plain SIMD](results/hub-sparse-plain.jsonl), [isolated rule](results/hub-sparse-0.jsonl), [handwritten](results/hub-sparse-hand.jsonl), [aggressive schedule](results/hub-shift-rows.jsonl).
+
+Run `sh corpora/sparse-classes/build.sh` after compiling the transform. Use the applications runner with `sparse-1.wasm` second, one of `sparse-plain.wasm`, `sparse-0.wasm`, or `sparse-hand.wasm` first, and the Twitter payload with `65536 134217728`, under the host lock. Set `AS_SIMD_SPARSE_KEYS=0` to disable the rule or `aggressive` for the three-comparison experiment.
