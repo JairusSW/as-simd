@@ -47,6 +47,11 @@ for (const engine of ["node", "bun"])
     if (suite === "recurrence") modules.reverse();
     hashPairs.push([prefix + "-forward", ...modules], [prefix + "-reverse", ...modules.reverse()]);
   }
+for (const engine of ["node", "bun"]) for (const length of [16, 32, 256, 1048576]) {
+  const prefix = "hub-xxhsize-" + engine + "-" + length + "-";
+  hashPairs.push([prefix + "forward", "xxhash64/bench-simd", "xxhash64/bench-auto"],
+    [prefix + "reverse", "xxhash64/bench-auto", "xxhash64/bench-simd"]);
+}
 const pairs = [
   ...hashPairs,
   ...lanePairs,
@@ -559,10 +564,12 @@ for (const [receipt, baseline, candidate] of pairs) {
   if (baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
-    const length = receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
+    const sizedHash = receipt.startsWith("hub-xxhsize-");
+    const length = sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
+    const roundBytes = sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
-        r.callsPerRound !== 134217728 / length || r.engine !== (arm || receipt.includes("-node-") ? "V8" : "JavaScriptCore")))
+        r.callsPerRound !== roundBytes / length || r.engine !== (arm || receipt.includes("-node-") ? "V8" : "JavaScriptCore")))
       throw Error(receipt + " has unexpected benchmark settings");
   }
   if (receipt.startsWith("hub-flags-") || receipt.startsWith("hub-managed-final-") || receipt.startsWith("hub-clamp-") || receipt.startsWith("hub-magnitude-")) {
