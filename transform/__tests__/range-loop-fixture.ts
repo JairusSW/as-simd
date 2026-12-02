@@ -15,3 +15,20 @@ export function addInclusive(dst: usize, start: u32, end: u32): u32 {
   }
   return i;
 }
+
+// Each operation uses the induction variable, including the lane-memory
+// addresses, replacement value and shift count.
+export function updateLanes(dst: usize, src: usize, start: i32, end: i32): i32 {
+  let i = start;
+  for (; i < end; i += 16) {
+    const offset = i & 255;
+    const x = v128.load8x8_u(src + offset);
+    const y = v128.load16_lane(src + offset + 2, x, 3);
+    const z = i16x8.replace_lane(y, 6, <i16>i);
+    const bits = v128.bitselect(x, z, i16x8.splat(0xff));
+    const shifted = i16x8.shl(bits, i & 7);
+    store<i16>(dst + offset, i16x8.extract_lane_s(shifted, 6));
+    v128.store16_lane(dst + offset + 2, shifted, 3);
+  }
+  return i;
+}

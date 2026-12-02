@@ -36,6 +36,35 @@ function canCopy(expr, count, saved, budget) {
             const pair = n;
             return child(pair.left) && child(pair.right);
         }
+        case b.SIMDExtractId: {
+            const node = n;
+            return child(node.vec);
+        }
+        case b.SIMDReplaceId: {
+            const node = n;
+            return child(node.vec) && child(node.value);
+        }
+        case b.SIMDShiftId: {
+            const node = n;
+            return child(node.vec) && child(node.shift);
+        }
+        case b.SIMDTernaryId: {
+            const node = n;
+            return child(node.a) && child(node.b) && child(node.c);
+        }
+        case b.SIMDLoadId: {
+            const node = n;
+            budget.loads++;
+            return child(node.ptr);
+        }
+        case b.SIMDLoadStoreLaneId: {
+            const node = n;
+            if (node.type === b.none)
+                budget.stores++;
+            else
+                budget.loads++;
+            return child(node.ptr) && child(node.vec);
+        }
         case b.LoadId:
             if (n.type === b.v128)
                 budget.loads++;

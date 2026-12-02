@@ -31,6 +31,41 @@ export class ExpressionRewriter {
         if (process.env["AS_SIMD_OPTIMIZE_TRACE"] === "1")
             console.error("[as-simd:trace]", expr, info.id, info);
         switch (info.id) {
+            case binaryen.SIMDExtractId: {
+                const node = info;
+                raw._BinaryenSIMDExtractSetVec(expr, this.visit(node.vec));
+                break;
+            }
+            case binaryen.SIMDReplaceId: {
+                const node = info;
+                raw._BinaryenSIMDReplaceSetVec(expr, this.visit(node.vec));
+                raw._BinaryenSIMDReplaceSetValue(expr, this.visit(node.value));
+                break;
+            }
+            case binaryen.SIMDShiftId: {
+                const node = info;
+                raw._BinaryenSIMDShiftSetVec(expr, this.visit(node.vec));
+                raw._BinaryenSIMDShiftSetShift(expr, this.visit(node.shift));
+                break;
+            }
+            case binaryen.SIMDTernaryId: {
+                const node = info;
+                raw._BinaryenSIMDTernarySetA(expr, this.visit(node.a));
+                raw._BinaryenSIMDTernarySetB(expr, this.visit(node.b));
+                raw._BinaryenSIMDTernarySetC(expr, this.visit(node.c));
+                break;
+            }
+            case binaryen.SIMDLoadId: {
+                const node = info;
+                raw._BinaryenSIMDLoadSetPtr(expr, this.visit(node.ptr));
+                break;
+            }
+            case binaryen.SIMDLoadStoreLaneId: {
+                const node = info;
+                raw._BinaryenSIMDLoadStoreLaneSetPtr(expr, this.visit(node.ptr));
+                raw._BinaryenSIMDLoadStoreLaneSetVec(expr, this.visit(node.vec));
+                break;
+            }
             case binaryen.SIMDShuffleId: {
                 const shuffle = info;
                 raw._BinaryenSIMDShuffleSetLeft(expr, this.visit(shuffle.left));

@@ -21,3 +21,9 @@ for entry in ascii ascii-swar; do
 done
 AS_SIMD_TARGET=x64 "$asc" corpora/mixed/ascii.ts --config none --enable simd -O3 --transform ./transform -o "$out/ascii-auto.wasm"
 node corpora/check.mjs "$out/ascii.wasm" "$out/ascii-swar.wasm" "$out/ascii-auto.wasm"
+"$asc" corpora/pixels/expand.ts --config none --enable simd -O3 -o "$out/pixels-native.wasm"
+"$asc" corpora/pixels/hand.ts --config none --enable simd -O3 -o "$out/pixels-hand.wasm"
+for target in arm64 x64; do
+  AS_SIMD_TARGET="$target" "$asc" corpora/pixels/expand.ts --config none --enable simd -O3 --transform ./transform -o "$out/pixels-$target.wasm"
+done
+node corpora/check.mjs "$out/pixels-native.wasm" "$out/pixels-hand.wasm" "$out/pixels-arm64.wasm" "$out/pixels-x64.wasm"

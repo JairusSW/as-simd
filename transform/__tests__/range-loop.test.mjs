@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 const dir = "build/range-loop-tests";
 mkdirSync(dir, { recursive: true });
 const cases = [
+  ["updateLanes", 1, 240],
+  ["updateLanes", -31, 99],
   ["gain", 0, 0],
   ["gain", 35, 2],
   ["gain", -192, 32],
@@ -36,13 +38,20 @@ for (const factor of [0, 2, 4, 8, 16]) {
     {
       env: {
         ...process.env,
+        AS_SIMD_TARGET: "x64",
         AS_SIMD_UNROLL: "1",
         AS_SIMD_UNROLL_FACTOR: String(factor),
       },
     },
   );
-  if (factor)
-    assert.match(readFileSync(prefix + ".wat", "utf8"), /-as-simd-bulk/);
+  if (factor) {
+    const wat = readFileSync(prefix + ".wat", "utf8");
+    const offset = wat.indexOf(
+      "(func $transform/__tests__/range-loop-fixture/updateLanes ",
+    );
+    assert.notEqual(offset, -1);
+    assert.match(wat.slice(offset).split("\n (func ")[0], /-as-simd-bulk/);
+  }
   const {
     instance: { exports: api },
   } = await WebAssembly.instantiate(readFileSync(prefix + ".wasm"));
@@ -53,9 +62,9 @@ for (const [fn, start, end] of cases) {
     const memory = new Uint8Array(api.memory.buffer, base, 1024);
     for (let i = 0; i < memory.length; i++) memory[i] = i * 89;
     const index =
-      fn === "gain"
-        ? api.gain(base + 3, base, start, end)
-        : api.addInclusive(base, start, end);
+      fn === "addInclusive"
+        ? api[fn](base, start, end)
+        : api[fn](base + 3, base, start, end);
     return [index, memory.slice()];
   });
   for (const output of outputs.slice(1)) assert.deepEqual(output, outputs[0]);

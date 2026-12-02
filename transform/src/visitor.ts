@@ -4,6 +4,17 @@ type ExpressionRef = binaryen.ExpressionRef;
 type Module = binaryen.Module;
 
 interface RawBinaryen {
+  _BinaryenSIMDExtractSetVec(expr: number, child: number): void;
+  _BinaryenSIMDReplaceSetVec(expr: number, child: number): void;
+  _BinaryenSIMDReplaceSetValue(expr: number, child: number): void;
+  _BinaryenSIMDShiftSetVec(expr: number, child: number): void;
+  _BinaryenSIMDShiftSetShift(expr: number, child: number): void;
+  _BinaryenSIMDTernarySetA(expr: number, child: number): void;
+  _BinaryenSIMDTernarySetB(expr: number, child: number): void;
+  _BinaryenSIMDTernarySetC(expr: number, child: number): void;
+  _BinaryenSIMDLoadSetPtr(expr: number, child: number): void;
+  _BinaryenSIMDLoadStoreLaneSetPtr(expr: number, child: number): void;
+  _BinaryenSIMDLoadStoreLaneSetVec(expr: number, child: number): void;
   _BinaryenSIMDShuffleSetLeft(expr: number, child: number): void;
   _BinaryenSIMDShuffleSetRight(expr: number, child: number): void;
   _BinaryenBlockSetChildAt(
@@ -105,6 +116,41 @@ export abstract class ExpressionRewriter {
       console.error("[as-simd:trace]", expr, info.id, info);
 
     switch (info.id) {
+      case binaryen.SIMDExtractId: {
+        const node = info as binaryen.SIMDExtractInfo;
+        raw._BinaryenSIMDExtractSetVec(expr, this.visit(node.vec));
+        break;
+      }
+      case binaryen.SIMDReplaceId: {
+        const node = info as binaryen.SIMDReplaceInfo;
+        raw._BinaryenSIMDReplaceSetVec(expr, this.visit(node.vec));
+        raw._BinaryenSIMDReplaceSetValue(expr, this.visit(node.value));
+        break;
+      }
+      case binaryen.SIMDShiftId: {
+        const node = info as binaryen.SIMDShiftInfo;
+        raw._BinaryenSIMDShiftSetVec(expr, this.visit(node.vec));
+        raw._BinaryenSIMDShiftSetShift(expr, this.visit(node.shift));
+        break;
+      }
+      case binaryen.SIMDTernaryId: {
+        const node = info as binaryen.SIMDTernaryInfo;
+        raw._BinaryenSIMDTernarySetA(expr, this.visit(node.a));
+        raw._BinaryenSIMDTernarySetB(expr, this.visit(node.b));
+        raw._BinaryenSIMDTernarySetC(expr, this.visit(node.c));
+        break;
+      }
+      case binaryen.SIMDLoadId: {
+        const node = info as binaryen.SIMDLoadInfo;
+        raw._BinaryenSIMDLoadSetPtr(expr, this.visit(node.ptr));
+        break;
+      }
+      case binaryen.SIMDLoadStoreLaneId: {
+        const node = info as binaryen.SIMDLoadStoreLaneInfo;
+        raw._BinaryenSIMDLoadStoreLaneSetPtr(expr, this.visit(node.ptr));
+        raw._BinaryenSIMDLoadStoreLaneSetVec(expr, this.visit(node.vec));
+        break;
+      }
       case binaryen.SIMDShuffleId: {
         const shuffle = info as binaryen.SIMDShuffleInfo;
         raw._BinaryenSIMDShuffleSetLeft(expr, this.visit(shuffle.left));
