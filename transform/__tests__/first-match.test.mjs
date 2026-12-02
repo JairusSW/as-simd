@@ -69,3 +69,29 @@ for (let i = 0; i < 256; i++) {
   assert.equal(e.lastMask(p, p + 256), 1 << (i % 16));
   bytes[p + i] = 0;
 }
+
+const view = new DataView(e.memory.buffer);
+const end = p + 256;
+const wat = readFileSync(fixture + ".wat", "utf8");
+assert.match(wat, /i8x16\.narrow_i16x8_u/);
+for (const k of [0, 1, 34, 92, 254, 255]) {
+  for (let i = 0; i < 128; i++) {
+    bytes.fill(65, p, end);
+    view.setUint16(p + 2 * i, k, true);
+    assert.equal(
+      e.quoteOrSlash(p, end),
+      k === 34 || k === 92 ? p + 2 * i : end,
+    );
+    assert.equal(
+      e.endpointNeedles(p, end),
+      k === 0 || k === 255 ? p + 2 * i : end,
+    );
+  }
+}
+for (let k = 0; k < 65536; k++) {
+  view.setUint16(p + 96, k, true);
+  assert.equal(e.quoteOrSlash(p, end), k === 34 || k === 92 ? p + 96 : end);
+}
+for (let i = 0; i < 128; i++) view.setUint16(p + i * 2, 300 + i, true);
+for (let n = 0; n <= 16; n++)
+  assert.equal(e.observedVector(p, p + n * 16), n ? 300 + 8 * (n - 1) : 74);

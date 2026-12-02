@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { packScanNeedles } from "./scan-needles.js";
 function as(expr, id) {
     return expr && b.getExpressionId(expr) === id
         ? b.getExpressionInfo(expr)
@@ -12,6 +13,7 @@ const masks = new Set([
     b.AnyTrueVec128,
 ]);
 const vectorBinary = new Set([
+    b.SubVecI16x8,
     b.AndVec128,
     b.OrVec128,
     b.XorVec128,
@@ -68,7 +70,9 @@ function scanBody(work) {
     const branch = as(check, b.IfId);
     if (branch?.ifFalse)
         return;
-    if (work.children.length === 2 && branch) {
+    if (work.children.length >= 2 &&
+        branch &&
+        as(branch.condition, b.BinaryId)?.op === b.EqInt32) {
         const cont = as(branch.ifTrue, b.BlockId);
         const zero = as(branch.condition, b.BinaryId);
         if (cont?.children.length !== 2 ||
@@ -76,8 +80,9 @@ function scanBody(work) {
             as(zero.right, b.ConstId)?.value !== 0)
             return;
         return {
+            resume: work.children.length > 2 ? branch.ifTrue : 0,
             condition: zero.left,
-            hit: second,
+            hit: work.children.length === 2 ? second : 0,
             advance: cont.children[0],
             again: cont.children[1],
         };
@@ -92,7 +97,13 @@ function scanBody(work) {
     if (nonzero?.op === b.NeInt32 &&
         as(nonzero.right, b.ConstId)?.value === 0)
         condition = nonzero.left;
-    return { condition, hit: branch?.ifTrue ?? 0, advance: second, again: third };
+    return {
+        resume: 0,
+        condition,
+        hit: branch?.ifTrue ?? 0,
+        advance: second,
+        again: third,
+    };
 }
 export function groupFirstMatch(m, expr) {
     const loop = as(expr, b.LoopId);
@@ -137,7 +148,8 @@ export function groupFirstMatch(m, expr) {
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
         m.getMemoryInfo().shared)
         return expr;
-    let loads = 0, budget = 16;
+    let loads = 0, budget = 40;
+    const readLocals = new Set();
     const copy = (e, offset) => {
         if (--budget < 0)
             return 0;
@@ -153,10 +165,21 @@ export function groupFirstMatch(m, expr) {
                 return 0;
             return m.v128.load(offset, load.align, m.copyExpression(load.ptr));
         }
+        if (n.id === b.LocalSetId) {
+            const tee = n;
+            if (!tee.isTee ||
+                n.type !== b.v128 ||
+                readLocals.has(tee.index) ||
+                b.getExpressionId(tee.value) !== b.LoadId)
+                return 0;
+            const v = copy(tee.value, offset);
+            return v ? m.local.tee(tee.index, v, b.v128) : 0;
+        }
         if (n.id === b.ConstId)
             return m.copyExpression(e);
         if (n.id === b.LocalGetId) {
             const index = n.index;
+            readLocals.add(index);
             return index === p || index === saved?.index ? 0 : m.copyExpression(e);
         }
         if (n.id === b.GlobalGetId &&
@@ -182,15 +205,20 @@ export function groupFirstMatch(m, expr) {
     const width = Number(process.env["AS_SIMD_SCAN_GROUP"] ?? 4);
     const group = width === 8 || width === 16 ? width : 4;
     const span = group * 16;
-    let vectors = [];
-    for (let i = 0; i < group; i++) {
-        loads = 0;
-        budget = 16;
-        const v = copy(mask.value, i * 16);
-        if (!v || loads !== 1)
-            return expr;
-        vectors.push(v);
-    }
+    const packed = process.env["AS_SIMD_PACK_SCANS"] !== "0"
+        ? packScanNeedles(m, mask, p, group)
+        : undefined;
+    let vectors = packed?.vectors ?? [];
+    if (!packed)
+        for (let i = 0; i < group; i++) {
+            loads = 0;
+            budget = 40;
+            readLocals.clear();
+            const v = copy(mask.value, i * 16);
+            if (!v || loads !== 1)
+                return expr;
+            vectors.push(v);
+        }
     while (vectors.length > 1) {
         const pairs = [];
         for (let i = 0; i < vectors.length; i += 2)
@@ -199,26 +227,29 @@ export function groupFirstMatch(m, expr) {
     }
     const union = vectors[0];
     const test = as(mask.value, b.BinaryId);
-    const groupMask = mask.op === b.BitmaskVecI16x8 &&
-        test &&
-        [
-            b.EqVecI16x8,
-            b.NeVecI16x8,
-            b.LtSVecI16x8,
-            b.LtUVecI16x8,
-            b.LeSVecI16x8,
-            b.LeUVecI16x8,
-            b.GtSVecI16x8,
-            b.GtUVecI16x8,
-            b.GeSVecI16x8,
-            b.GeUVecI16x8,
-        ].includes(test.op)
+    const groupMask = packed ||
+        (mask.op === b.BitmaskVecI16x8 &&
+            test &&
+            [
+                b.EqVecI16x8,
+                b.NeVecI16x8,
+                b.LtSVecI16x8,
+                b.LtUVecI16x8,
+                b.LeSVecI16x8,
+                b.LeUVecI16x8,
+                b.GtSVecI16x8,
+                b.GtUVecI16x8,
+                b.GeSVecI16x8,
+                b.GeUVecI16x8,
+            ].includes(test.op))
         ? b.BitmaskVecI8x16
         : mask.op;
     const noMatch = m.i32.eqz(raw._BinaryenUnary(m.ptr, groupMask, union));
     const ptr = () => m.local.get(p, b.i32), limit = () => m.local.get(end, b.i32);
     const label = loop.name + "-as-simd-scan";
     const updates = [m.local.set(p, m.i32.add(ptr(), m.i32.const(span)))];
+    if (packed?.restore)
+        updates.unshift(packed.restore);
     if (saved)
         updates.push(m.local.set(saved.index, m.i32.const(0)));
     updates.push(m.br(label));
@@ -234,10 +265,11 @@ export function groupFirstMatch(m, expr) {
             ])),
         ]
         : [];
-    return m.block(null, [
-        ...first,
-        m.if(valid, m.loop(label, m.if(enough, m.if(noMatch, m.block(null, updates))))),
-        expr,
-    ]);
+    const bulk = m.if(valid, m.loop(label, m.if(enough, m.if(noMatch, m.block(null, updates)))));
+    if (body.resume) {
+        raw._BinaryenBlockSetChildAt(body.resume, 1, m.block(null, [bulk, again]));
+        return m.block(null, [expr]);
+    }
+    return m.block(null, [...first, bulk, expr]);
 }
 const raw = b;
