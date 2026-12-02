@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-export AS_SIMD_MANAGED_FIELDS=0 AS_SIMD_FLAG_COUNTS=0 AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0 AS_SIMD_PERMUTATIONS=0
+export AS_SIMD_LANE_CLAMP=0 AS_SIMD_MANAGED_FIELDS=0 AS_SIMD_FLAG_COUNTS=0 AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0 AS_SIMD_PERMUTATIONS=0
 sh corpora/build.sh
 node corpora/pipeline/build.mjs
 node corpora/loop-constants/build.mjs
@@ -13,6 +13,7 @@ sh corpora/nibble-gates/build.sh
 sh corpora/float-mix/build.sh
 sh corpora/frame-blend/build.sh
 sh corpora/frame-difference/build.sh
+sh corpora/lane-clamp/build.sh
 sh corpora/byte-permutations/build.sh
 sh corpora/record-copy/build.sh
 sh corpora/managed-records/build.sh

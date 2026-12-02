@@ -29,7 +29,14 @@ for (const engine of ["node", "bun"]) for (const base of ["boxed", "inline", "na
   managedRecordPairs.push([receipt + "forward", ...modules]);
   if (base === "hand" || base === "native" || base === "simd") managedRecordPairs.push([receipt + "reverse", ...modules.reverse()]);
 }
+const clampPairs = [];
+for (const engine of ["node", "bun"]) for (const base of ["plain","hand","control"]) {
+  const receipt = "hub-clamp-" + engine + "-" + base + "-";
+  clampPairs.push([receipt + "forward", "lane-clamp/" + base, "lane-clamp/auto"],
+    [receipt + "reverse", "lane-clamp/auto", "lane-clamp/" + base]);
+}
 const pairs = [
+  ...clampPairs,
   ...managedRecordPairs,
   ...collectorPairs,
   ...["node", "bun"].map(engine =>
@@ -522,7 +529,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (receipt.startsWith("hub-flags-") || receipt.startsWith("hub-managed-final-")) {
+  if (receipt.startsWith("hub-flags-") || receipt.startsWith("hub-managed-final-") || receipt.startsWith("hub-clamp-")) {
     const input = readFileSync(resolve(corpus, "frame-blend/plain.ts"));
     const hash = createHash("sha256").update(input).digest("hex");
     if (rows.some(row => row.inputSha256 !== hash)) throw Error(receipt + " payload differs");
@@ -531,7 +538,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
