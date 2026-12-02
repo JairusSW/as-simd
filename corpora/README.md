@@ -2,7 +2,7 @@
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
-The original 24-program, 64 KiB cohort measured **1.23×** plain SIMD on the Ryzen 7 7800X3D and **1.52×** on the Apple M4 Max, using the geometric mean of the per-program median throughput ratios. The Mac coordination document records a power-saving configuration. The additional scanner, buffer and owned-model experiments below have their own baselines. [AMD64 samples](results/hub-cohort-table-schedule.jsonl), [ARM64 samples](results/arm64-byte-range.jsonl).
+The original 24-program, 64 KiB cohort measured **1.25×** plain SIMD on the Ryzen 7 7800X3D and **1.52×** on the Apple M4 Max, using the geometric mean of the per-program median throughput ratios. The Mac coordination document records a power-saving configuration. The additional scanner, buffer and owned-model experiments below have their own baselines. [AMD64 samples](results/hub-row-threshold-native.jsonl), [ARM64 samples](results/arm64-byte-range.jsonl).
 
 On the same Ryzen, adding only `--transform ./transform` to the SIMD build, with no target environment variable, measured **1.17×** plain SIMD across the 24 programs. This default build was byte-identical to the explicit portable build. [Default target samples](results/hub-default-target.jsonl).
 
@@ -201,3 +201,11 @@ On the Ryzen 7 7800X3D at 64 KiB, the x64 transform build reached **1.58× plain
 Compiling the same source for scalar-only engines reached **1.34× plain hardware SIMD**, 39.75× the scalar build with direct transfers disabled and 0.79× handwritten SWAR. This is an additional workload outside the original 24-program mean. [Scalar versus plain SIMD](results/hub-record-vs-native.jsonl), [isolated scalar transfer lowering](results/hub-record-transfers.jsonl), [scalar versus handwritten](results/hub-record-vs-hand.jsonl).
 
 Run `sh corpora/packed-records/build.sh` to build all six variants and check a byte-by-byte oracle on unaligned and overlapping buffers. Under the host lock, run `node corpora/applications/run.mjs build/corpora/records-native.wasm build/corpora/records-x64.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 33554432` for the native transform comparison. Substitute `records-swar-1.wasm` for the second module to reproduce the scalar-versus-native comparison.
+
+### Rotated byte thresholds
+
+On AMD64 the transform recognizes predicates whose 256-byte truth table can be split into sixteen rows, each containing a prefix or suffix of matches. It tries rotating the row boundaries and uses a SIMD lookup to obtain a byte bias. Adding the bias puts membership in the sign bit. For a vector-valued predicate the transform expands the sign to the full lane mask.
+
+On Hub, hexadecimal classification measured 1.56× plain SIMD, 1.43× the previous optimizer and 1.18× a handwritten four-block case-folding implementation. The original 24-program geometric mean measured 1.25× plain SIMD at 64 KiB, 1.24× at 1 MiB and 1.19× at 16 MiB. Set `AS_SIMD_ROW_THRESHOLDS=0` to isolate this change. [64 KiB cohort](results/hub-row-threshold-native.jsonl), [isolated rule](results/hub-row-threshold-isolated.jsonl), [handwritten comparison](results/hub-row-threshold-vs-hand.jsonl), [1 MiB cohort](results/hub-row-threshold-1mib.jsonl), [16 MiB cohort](results/hub-row-threshold-16mib.jsonl).
+
+A separate scheduling experiment combined the 16-bit masks from two blocks before population counting. Across ten text classifiers its geometric mean was 0.995× counting the two masks independently. The transform keeps separate counts for this pattern. The corpus build generates both AssemblyScript variants from the original classifier predicates. Compare `mask-separate.wasm` to `mask-paired.wasm` using the applications runner. [Paired samples](results/hub-paired-byte-masks.jsonl).

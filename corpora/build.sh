@@ -54,3 +54,5 @@ for variant in plain hand; do
 done
 AS_SIMD_TARGET=x64 "$asc" corpora/first-match/plain.ts --config none --enable simd -O3 --transform ./transform -o "$out/first-match-x64.wasm"
 node corpora/first-match/run.mjs "$out/first-match-plain.wasm" "$out/first-match-hand.wasm" "$out/first-match-x64.wasm" --verify
+"$asc" corpora/hex/hand.ts --config none --enable simd -O3 -o "$out/hex-hand.wasm"
+node corpora/mask-pairs/build.mjs
