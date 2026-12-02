@@ -10,6 +10,9 @@ import { substitute as lookup } from "./hand";
   x = swap(x, 3, 0x0a0a0a0a0a0a0a0a);
   x = swap(x, 6, 0x00cc00cc00cc00cc);
   x = swap(x, 12, 0x0000f0f00000f0f0);
+  if (isDefined(HAND_SHUFFLE) && HAND_SHUFFLE) {
+    return i8x16.shuffle(x, x, 0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15);
+  }
   return swap(x, 24, 0x00000000ff00ff00);
 }
 

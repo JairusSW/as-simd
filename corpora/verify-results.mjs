@@ -7,6 +7,24 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => [1,2,3].map(repeat => [
+    "hub-model-literal-" + engine + "-" + repeat, "models/twitter-current-x64", "models/twitter-literal",
+  ])),
+  ...["hub", "arm64"].flatMap(host => ["node", "bun"].flatMap(engine => ["plain", "hand"].map(base => [
+    host + "-key-" + engine + "-" + base, "nibble-gates/key-" + base,
+    "nibble-gates/key-" + (host === "hub" ? "default" : "arm64"),
+  ]))),
+  ...["node", "bun"].flatMap(engine => [
+    ["hub-swar-gate-" + engine, "nibble-gates/swar-plain", "nibble-gates/swar-x64"],
+    ...["", "cipher-"].map(prefix => ["hub-gate-shift-" + prefix + engine,
+      "nibble-gates/" + (prefix ? "cipher-shuffle" : "default"), "nibble-gates/" + prefix + "byte"]),
+  ]),
+  ...["shift", "jsc"].flatMap(engine => ["", "cipher-"].flatMap(prefix =>
+    ["plain", prefix ? "hand-shuffle" : "hand", prefix ? "shuffle" : "default"].map(base => [
+      "arm64-gate-" + engine + "-" + prefix + base, "nibble-gates/" + prefix + base, "nibble-gates/" + prefix + "byte",
+    ]))),
+  ...["hub-byte-swap-node-", "hub-byte-swap-bun-", "arm64-byte-swap-"].flatMap(host =>
+    ["plain", "default", "hand-shuffle"].map(base => [host + base, "nibble-gates/cipher-" + base, "nibble-gates/cipher-shuffle"])),
   ...["node", "bun"].map(engine => ["hub-field-lookup-" + engine, "alu-mix/packed-2", "nibble-gates/field"]),
   ...["", "cipher-"].flatMap(prefix => ["plain", "hand"].flatMap(base => [
     ["arm64-nibble-gates-" + prefix + base, "nibble-gates/" + prefix + base, "nibble-gates/" + prefix + "default"],
@@ -425,4 +443,12 @@ for (const gp of [0, 2, 4]) {
         createHash("sha256").update(Buffer.from(rows[0].loopBytes, "hex")).digest("hex") !== rows[0].loopSha256)
       throw Error("Zen 4 model differs from rebuilt " + module + " for " + name);
   }
+}
+
+const presentCode = JSON.parse(readFileSync(resolve(corpus, "results/hub-present-code.json"), "utf8"));
+for (const variant of ["plain", "default", "shuffle", "hand-shuffle"]) {
+  const file = "nibble-gates/cipher-" + variant + ".wasm";
+  const module = presentCode.modules.find(m => m.path === "build/corpora/" + file);
+  if (module?.sha256 !== createHash("sha256").update(readFileSync(resolve(build, file))).digest("hex"))
+    throw Error("Native PRESENT listing differs from rebuilt " + file);
 }

@@ -1,0 +1,196 @@
+{
+  "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "arch": "x64",
+  "node": "v26.10.0",
+  "v8": "14.6.202.34-node.34",
+  "flags": [
+    "--no-liftoff",
+    "--no-wasm-lazy-compilation",
+    "--print-wasm-code"
+  ],
+  "modules": [
+    {
+      "path": "build/corpora/nibble-gates/cipher-plain.wasm",
+      "sha256": "8360adced4bc14cf4cd3abf00d52da55ba4cf362a636963c387cc4ee3e6978a7",
+      "functions": [
+        {
+          "name": "encrypt",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 25,
+            "subq": 1,
+            "jmp": 5,
+            "nop": 14,
+            "leal": 3,
+            "vmovddup": 2,
+            "vpxor": 35,
+            "movl": 19,
+            "vmovdqu": 2,
+            "addl": 3,
+            "cmpb": 2,
+            "jnz": 2,
+            "testl": 1,
+            "jz": 1,
+            "xorl": 1,
+            "vmovq": 9,
+            "vpunpcklqdq": 10,
+            "vpand": 22,
+            "vpsrlw": 3,
+            "vmovd": 7,
+            "vpshufd": 6,
+            "vpsllw": 3,
+            "vpor": 3,
+            "vpsrlq": 4,
+            "vpsllq": 4,
+            "cmpl": 1,
+            "jge": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 2,
+            "vmovups": 2
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/nibble-gates/cipher-default.wasm",
+      "sha256": "edbc8e296d26ce36fcabe0f5ef8ee9a22915cb824753f5a5e059f2d95b184cea",
+      "functions": [
+        {
+          "name": "encrypt",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 50,
+            "subq": 1,
+            "xorl": 3,
+            "jmp": 5,
+            "nop": 14,
+            "leal": 5,
+            "vmovddup": 4,
+            "vpxor": 40,
+            "movl": 15,
+            "vmovdqu": 2,
+            "addl": 5,
+            "cmpb": 2,
+            "jnz": 2,
+            "testl": 1,
+            "jz": 1,
+            "vmovq": 21,
+            "vpinsrq": 6,
+            "vpunpcklqdq": 18,
+            "vpand": 18,
+            "vpaddusb": 6,
+            "vpshufb": 6,
+            "vpsrlw": 3,
+            "vpor": 3,
+            "vpsrlq": 12,
+            "vpsllq": 12,
+            "vmovd": 3,
+            "cmpl": 3,
+            "jge": 3,
+            "pop": 1,
+            "retl": 1,
+            "call": 2,
+            "vmovups": 2
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/nibble-gates/cipher-shuffle.wasm",
+      "sha256": "418252191ce2e41bfe9904256bee573c1d97bb420c290a767b308db5ba671346",
+      "functions": [
+        {
+          "name": "encrypt",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 56,
+            "subq": 1,
+            "xorl": 3,
+            "jmp": 5,
+            "nop": 14,
+            "leal": 5,
+            "vmovddup": 4,
+            "vpxor": 31,
+            "movl": 12,
+            "vmovdqu": 2,
+            "addl": 5,
+            "cmpb": 2,
+            "jnz": 2,
+            "testl": 1,
+            "jz": 1,
+            "vmovq": 24,
+            "vpinsrq": 9,
+            "vpunpcklqdq": 15,
+            "vpand": 15,
+            "vpaddusb": 6,
+            "vpshufb": 9,
+            "vpsrlw": 3,
+            "vpor": 3,
+            "vpsrlq": 9,
+            "vpsllq": 9,
+            "cmpl": 3,
+            "jge": 3,
+            "pop": 1,
+            "retl": 1,
+            "call": 2,
+            "vmovups": 2
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/nibble-gates/cipher-hand-shuffle.wasm",
+      "sha256": "1763d6fcfc20a68426df86c394961e110c3a8028ee607ea0fffc0eb9897ced62",
+      "functions": [
+        {
+          "name": "encrypt",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 53,
+            "subq": 1,
+            "xorl": 3,
+            "jmp": 5,
+            "nop": 13,
+            "leal": 5,
+            "vmovddup": 4,
+            "vpxor": 31,
+            "movl": 15,
+            "vmovdqu": 2,
+            "addl": 5,
+            "cmpb": 2,
+            "jnz": 2,
+            "testl": 1,
+            "jz": 1,
+            "vmovq": 21,
+            "vpinsrq": 9,
+            "vpunpcklqdq": 12,
+            "vpand": 15,
+            "vpaddusb": 6,
+            "vpshufb": 9,
+            "vpsrlw": 3,
+            "vmovd": 3,
+            "vpshufd": 3,
+            "vpor": 3,
+            "vpsrlq": 9,
+            "vpsllq": 9,
+            "cmpl": 3,
+            "jge": 3,
+            "pop": 1,
+            "retl": 1,
+            "call": 2,
+            "vmovups": 2
+          }
+        }
+      ]
+    }
+  ]
+}
