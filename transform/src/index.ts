@@ -1,6 +1,7 @@
 import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser } from "assemblyscript/dist/assemblyscript.js";
 import binaryen from "binaryen";
+import { VectorReductionRewriter } from "./vector-reduction.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import { VectorLoopUnroller } from "./unroll.js";
 import { SimdMaskRewriter } from "./simd.js";
@@ -72,6 +73,7 @@ export default class AsSimdTransform extends Transform {
     if (module.getFeatures() & binaryen.Features.SIMD128) {
       // The build host may differ from the eventual Wasm engine. Select the
       // portable pipeline unless the caller identifies the deployment target.
+      new VectorReductionRewriter(module).run();
       const arm64 = process.env["AS_SIMD_TARGET"] === "arm64";
       const useTables = process.env["AS_SIMD_BYTE_SET"];
       if (useTables === "1" || (useTables !== "0" && !arm64)) {
