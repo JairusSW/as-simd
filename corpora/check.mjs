@@ -23,7 +23,7 @@ const input = Uint8Array.from(
   (_, i) => (i * 73 + (i >> 3)) & 255,
 );
 for (const [name, fn] of Object.entries(variants[0].api)) {
-  if (typeof fn !== "function") continue;
+  if (typeof fn !== "function" || name.startsWith("__")) continue;
   for (const blocks of [0, 1, 2, 3, 4, 5, 7, 8, 9, 16, 31, 32]) {
     for (const dst of [3, 1024]) {
       const outputs = variants.map(({ api, base }) => {

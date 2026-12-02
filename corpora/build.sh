@@ -34,3 +34,8 @@ for target in arm64 x64; do
   AS_SIMD_TARGET="$target" "$asc" corpora/dot/expand.ts --config none --enable simd -O3 --transform ./transform -o "$out/dot-$target.wasm"
 done
 node corpora/check.mjs "$out/dot-expand.wasm" "$out/dot-hand.wasm" "$out/dot-arm64.wasm" "$out/dot-x64.wasm"
+"$asc" corpora/bitmap/index.ts --config none --enable simd --exportRuntime -O3 -o "$out/bitmap-native.wasm"
+for mode in 0 1; do
+  AS_SIMD_WORD_EXPRESSIONS="$mode" "$asc" corpora/bitmap/index.ts --config none --exportRuntime -O3 --transform ./transform -o "$out/bitmap-swar-$mode.wasm"
+done
+node corpora/check.mjs "$out/bitmap-native.wasm" "$out/bitmap-swar-0.wasm" "$out/bitmap-swar-1.wasm"

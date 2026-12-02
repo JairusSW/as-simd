@@ -22,7 +22,9 @@ function compile(mode) {
   if (mode === "simd" || mode === "native" || mode === "relaxed")
     args.push("--enable", "simd");
   if (mode === "relaxed") args.push("--enable", "relaxed-simd");
-  const env = { ...process.env };
+  // These counts check one iteration of each lowering. The loop scheduling
+  // suite separately checks duplicated bodies and their cleanup loops.
+  const env = { ...process.env, AS_SIMD_UNROLL: "0" };
   delete env.WAGO_PLUGINS;
   if (mode === "native") env.WAGO_PLUGINS = "wide";
   execFileSync("node_modules/.bin/asc", args, { env, stdio: "inherit" });

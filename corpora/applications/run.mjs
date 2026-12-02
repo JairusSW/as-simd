@@ -15,7 +15,9 @@ assert.ok(
     length <= 0x10000000,
   "choose a vector-aligned byte length up to 256 MiB",
 );
-const callsPerRound = Math.max(1, Math.floor(33554432 / length));
+const roundBytes = Number(process.argv[6] ?? 33554432);
+assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
+const callsPerRound = Math.max(1, Math.floor(roundBytes / length));
 assert.ok(corpus.length, "the benchmark payload is empty");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function snapshot(command, args) {
@@ -62,13 +64,14 @@ for (const path of [baseline, candidate]) {
   const base = exports.__new
     ? exports.__pin(exports.__new(capacity, 1))
     : exports.memory.grow(Math.ceil(capacity / 65536)) * 65536;
-  const bytes = new Uint8Array(exports.memory.buffer, base);
+  const view = () => new Uint8Array(exports.memory.buffer, base, capacity);
+  const bytes = view();
   for (let i = 0; i < length * 2 + 16; i++)
     bytes[i] = corpus[i % corpus.length];
-  variants.push({ exports, base, bytes });
+  variants.push({ exports, base, view });
 }
 for (const [name, fn] of Object.entries(variants[0].exports)) {
-  if (typeof fn !== "function") continue;
+  if (typeof fn !== "function" || name.startsWith("__")) continue;
   const calls = variants.map(({ exports, base }) =>
     fn.length === 2
       ? () => exports[name](base, length / 16)
@@ -80,9 +83,9 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
             length / 16,
           ),
   );
-  const outputs = variants.map(({ bytes }, i) => {
-    bytes.fill(0, length * 3);
-    return [calls[i](), bytes.slice(length * 3)];
+  const outputs = variants.map(({ view }, i) => {
+    view().fill(0, length * 3);
+    return [calls[i](), view().slice(length * 3, length * 4)];
   });
   assert.deepEqual(outputs[0], outputs[1], name);
   const samples = [];

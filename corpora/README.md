@@ -67,3 +67,15 @@ To inspect the generated machine code on Node 26, compile the corpus and run the
 node --no-liftoff --no-wasm-lazy-compilation --print-wasm-code \
   -e 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))' build/corpora/dot-x64.wasm
 ```
+
+The repeat ARM64 24-kernel run with range synthesis measured 1.52× plain SIMD at 64 KiB. [ARM64 measurements](results/arm64-byte-range.jsonl).
+
+The `bitmap` corpus isolates the scalar fallback on the same AMD64 host. The modules export the runtime so the runner can pin their buffers. The 64 KiB tests used 16 calls per round. To reproduce, run `sh corpora/build.sh`, then run the applications runner with `bitmap-swar-0.wasm` (ordinary fallback), `bitmap-swar-1.wasm` (word fusion), the Twitter payload path and `65536 1048576`. Repeat with `bitmap-native.wasm` as the baseline to compare against hardware SIMD.
+
+| Program | Fused vs ordinary SWAR | Fused SWAR vs plain SIMD |
+| --- | ---: | ---: |
+| Bitmap selection | 133.62× | 0.55× |
+| Bitmap difference | 119.99× | 0.58× |
+| RAID parity | 146.45× | 0.41× |
+
+The ordinary fallback allocates managed objects for intermediate vectors. Word fusion keeps both halves in Wasm integer locals. The pure SIMD version remains faster on this host. [Fallback comparison](results/hub-word-fusion.jsonl), [hardware SIMD comparison](results/hub-word-vs-simd.jsonl).
