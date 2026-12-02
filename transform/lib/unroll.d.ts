@@ -2,5 +2,5 @@ import b from "assemblyscript/binaryen";
 export declare class VectorLoopUnroller {
     private readonly module;
     constructor(module: b.Module);
-    rewrite(expr: number): number;
+    rewrite(expr: number, func: number): number;
 }

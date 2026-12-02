@@ -32,3 +32,21 @@ export function updateLanes(dst: usize, src: usize, start: i32, end: i32): i32 {
   }
   return i;
 }
+
+export function copyStreams(dst: usize, src: usize, offset: usize, blocks: u32): usize {
+  while (blocks--) {
+    v128.store(dst + offset, v128.load(src + offset, 1));
+    offset += 16;
+  }
+  return offset;
+}
+
+// The source changes conditionally; only the destination has an invariant base.
+export function movingBase(dst: usize, src: usize, offset: usize, blocks: u32): usize {
+  while (blocks--) {
+    v128.store(dst + offset, v128.load(src + offset));
+    src ^= offset & 16;
+    offset += 16;
+  }
+  return offset;
+}

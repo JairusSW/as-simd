@@ -72,3 +72,35 @@ for (const [fn, start, end] of cases) {
 console.log(
   "Range loops agree for signed and unsigned bounds, overlapping memory and all unroll factors.",
 );
+
+for (const name of ["copyStreams", "movingBase"]) {
+  for (const [dst, src, start, blocks] of [
+    [35, 38, -32, 0],
+    [35, 38, -32, 1],
+    [35, 38, -32, 21],
+    [30, 17, 8, 64],
+    [17, 30, 8, 64],
+    [517, 133, 47, 17],
+    [650, 65510, 0, 8],
+    [65515, 70, 0, 8],
+  ]) {
+    const results = variants.map(({ api, base }) => {
+      const memory = new Uint8Array(api.memory.buffer, base, 65536);
+      for (let i = 0; i < memory.length; i++)
+        memory[i] = (i * 47 + (i % 17)) & 255;
+      let result;
+      try {
+        result = api[name](base + dst, base + src, start, blocks);
+      } catch (error) {
+        assert.ok(error instanceof WebAssembly.RuntimeError);
+        result = "trap";
+      }
+      return [result, memory.slice()];
+    });
+    for (const result of results.slice(1))
+      assert.deepEqual(result, results[0], name);
+  }
+}
+console.log(
+  "Stream cursors preserved wrapping offsets, moving bases, overlap and writes before traps.",
+);

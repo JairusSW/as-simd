@@ -13,6 +13,7 @@ function canCopy(
     nodes: number;
     packed: boolean;
     loads: number;
+    indexed: boolean;
     stores: number;
     writes: Map<number, number>;
   },
@@ -97,10 +98,12 @@ function canCopy(
       return child(node.ptr) && child(node.vec);
     }
     case b.LoadId:
+      budget.indexed ||= indexedAddress((n as b.LoadInfo).ptr);
       if (n.type === b.v128) budget.loads++;
       return child((n as b.LoadInfo).ptr);
     case b.StoreId: {
       const store = n as b.StoreInfo;
+      budget.indexed ||= indexedAddress(store.ptr);
       if (store.bytes === 16) budget.stores++;
       return child(store.ptr) && child(store.value);
     }
@@ -116,6 +119,82 @@ function node<T extends b.ExpressionInfo>(
   return expr && b.getExpressionId(expr) === id
     ? (b.getExpressionInfo(expr) as T)
     : undefined;
+}
+
+function indexedAddress(ptr: number): boolean {
+  const add = node<b.BinaryInfo>(ptr, b.BinaryId);
+  return (
+    add?.op === b.AddInt32 &&
+    b.getExpressionId(add.left) === b.LocalGetId &&
+    b.getExpressionId(add.right) === b.LocalGetId
+  );
+}
+
+/** Strength-reduce base + induction to a separate cursor per memory stream.
+ * Both expressions use wrapping i32 arithmetic. Each load/store keeps its
+ * original static offset and position, including when buffers overlap. */
+class StreamCursors extends ExpressionRewriter {
+  readonly initializers: number[] = [];
+  readonly steps = new Map<number, number>();
+  private readonly locals = new Map<string, number>();
+
+  constructor(
+    module: b.Module,
+    private readonly func: number,
+    private readonly strides: Map<number, number>,
+    private readonly writes: Map<number, number>,
+  ) {
+    super(module);
+  }
+
+  copy(expr: number): number {
+    return this.visit(this.module.copyExpression(expr));
+  }
+
+  protected rewrite(expr: number): number {
+    const access = b.getExpressionInfo(expr);
+    if (access.id !== b.LoadId && access.id !== b.StoreId) return expr;
+    const address = node<b.BinaryInfo>(
+      (access as b.LoadInfo | b.StoreInfo).ptr,
+      b.BinaryId,
+    );
+    if (address?.op !== b.AddInt32) return expr;
+    const left = node<b.LocalGetInfo>(address.left, b.LocalGetId);
+    const right = node<b.LocalGetInfo>(address.right, b.LocalGetId);
+    if (!left || !right) return expr;
+    const [index, base] = this.strides.has(left.index)
+      ? [left.index, right.index]
+      : [right.index, left.index];
+    const step = this.strides.get(index);
+    if (!step || this.writes.has(base)) return expr;
+    const key = base + ":" + index;
+    let local = this.locals.get(key);
+    if (local === undefined) {
+      const raw = b as unknown as {
+        _BinaryenFunctionAddVar(func: number, type: number): number;
+      };
+      local = raw._BinaryenFunctionAddVar(this.func, b.i32);
+      this.locals.set(key, local);
+      this.steps.set(local, step);
+      this.initializers.push(
+        this.module.local.set(
+          local,
+          this.module.i32.add(
+            this.module.local.get(base, b.i32),
+            this.module.local.get(index, b.i32),
+          ),
+        ),
+      );
+    }
+    const raw = b as unknown as {
+      _BinaryenLoadSetPtr(e: number, p: number): void;
+      _BinaryenStoreSetPtr(e: number, p: number): void;
+    };
+    const ptr = this.module.local.get(local, b.i32);
+    if (access.id === b.LoadId) raw._BinaryenLoadSetPtr(expr, ptr);
+    else raw._BinaryenStoreSetPtr(expr, ptr);
+    return expr;
+  }
 }
 
 class InductionOffsets extends ExpressionRewriter {
@@ -146,7 +225,7 @@ class InductionOffsets extends ExpressionRewriter {
 export class VectorLoopUnroller {
   constructor(private readonly module: b.Module) {}
 
-  rewrite(expr: number): number {
+  rewrite(expr: number, func: number): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
     const header = node<b.BlockInfo>(loop.body, b.BlockId);
@@ -198,6 +277,7 @@ export class VectorLoopUnroller {
       nodes: 128,
       packed: false,
       loads: 0,
+      indexed: false,
       stores: 0,
       writes: new Map<number, number>(),
     };
@@ -272,9 +352,22 @@ export class VectorLoopUnroller {
       process.env["AS_SIMD_BULK_MEMORY"] !== "0"
         ? bulkVectorMemory(m, body, strides, counterIndex, range)
         : 0;
+    let template = body;
+    const initializers: number[] = [];
+    if (
+      budget.indexed &&
+      strides.size &&
+      process.env["AS_SIMD_TARGET"] === "x64" &&
+      process.env["AS_SIMD_STREAM_CURSORS"] !== "0"
+    ) {
+      const cursors = new StreamCursors(m, func, strides, budget.writes);
+      template = body.map((expr) => cursors.copy(expr));
+      for (const [local, step] of cursors.steps) strides.set(local, step);
+      initializers.push(...cursors.initializers);
+    }
     for (let i = 0; i < factor; i++) {
       const offsets = new InductionOffsets(m, strides, i);
-      for (const x of body)
+      for (const x of template)
         copies.push(i && strides.size ? offsets.copy(x) : m.copyExpression(x));
     }
     for (const [index, stride] of strides)
@@ -290,9 +383,18 @@ export class VectorLoopUnroller {
       );
     copies.push(m.br(label, enough()));
     // Execute the original header on exit, including its final post-decrement.
+    const unrolled = m.loop(label, m.block(null, copies));
     return m.block(null, [
       ...(bulk ? [bulk] : []),
-      m.if(enough(), m.loop(label, m.block(null, copies))),
+      m.if(
+        enough(),
+        initializers.length
+          ? m.block(null, [
+              ...initializers,
+              m.loop(label, m.block(null, copies)),
+            ])
+          : unrolled,
+      ),
       expr,
     ]);
   }

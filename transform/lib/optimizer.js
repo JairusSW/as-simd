@@ -54,7 +54,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (this.scan)
                     rewritten = groupFirstMatch(this.module, expr);
                 if (rewritten === expr && this.unroll)
-                    rewritten = this.loops.rewrite(expr);
+                    rewritten = this.loops.rewrite(expr, this.currentFunction);
                 break;
         }
         if (rewritten === expr &&

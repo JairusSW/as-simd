@@ -74,11 +74,13 @@ function canCopy(expr, count, saved, budget) {
             return child(node.ptr) && child(node.vec);
         }
         case b.LoadId:
+            budget.indexed ||= indexedAddress(n.ptr);
             if (n.type === b.v128)
                 budget.loads++;
             return child(n.ptr);
         case b.StoreId: {
             const store = n;
+            budget.indexed ||= indexedAddress(store.ptr);
             if (store.bytes === 16)
                 budget.stores++;
             return child(store.ptr) && child(store.value);
@@ -91,6 +93,63 @@ function node(expr, id) {
     return expr && b.getExpressionId(expr) === id
         ? b.getExpressionInfo(expr)
         : undefined;
+}
+function indexedAddress(ptr) {
+    const add = node(ptr, b.BinaryId);
+    return (add?.op === b.AddInt32 &&
+        b.getExpressionId(add.left) === b.LocalGetId &&
+        b.getExpressionId(add.right) === b.LocalGetId);
+}
+class StreamCursors extends ExpressionRewriter {
+    func;
+    strides;
+    writes;
+    initializers = [];
+    steps = new Map();
+    locals = new Map();
+    constructor(module, func, strides, writes) {
+        super(module);
+        this.func = func;
+        this.strides = strides;
+        this.writes = writes;
+    }
+    copy(expr) {
+        return this.visit(this.module.copyExpression(expr));
+    }
+    rewrite(expr) {
+        const access = b.getExpressionInfo(expr);
+        if (access.id !== b.LoadId && access.id !== b.StoreId)
+            return expr;
+        const address = node(access.ptr, b.BinaryId);
+        if (address?.op !== b.AddInt32)
+            return expr;
+        const left = node(address.left, b.LocalGetId);
+        const right = node(address.right, b.LocalGetId);
+        if (!left || !right)
+            return expr;
+        const [index, base] = this.strides.has(left.index)
+            ? [left.index, right.index]
+            : [right.index, left.index];
+        const step = this.strides.get(index);
+        if (!step || this.writes.has(base))
+            return expr;
+        const key = base + ":" + index;
+        let local = this.locals.get(key);
+        if (local === undefined) {
+            const raw = b;
+            local = raw._BinaryenFunctionAddVar(this.func, b.i32);
+            this.locals.set(key, local);
+            this.steps.set(local, step);
+            this.initializers.push(this.module.local.set(local, this.module.i32.add(this.module.local.get(base, b.i32), this.module.local.get(index, b.i32))));
+        }
+        const raw = b;
+        const ptr = this.module.local.get(local, b.i32);
+        if (access.id === b.LoadId)
+            raw._BinaryenLoadSetPtr(expr, ptr);
+        else
+            raw._BinaryenStoreSetPtr(expr, ptr);
+        return expr;
+    }
 }
 class InductionOffsets extends ExpressionRewriter {
     strides;
@@ -116,7 +175,7 @@ export class VectorLoopUnroller {
     constructor(module) {
         this.module = module;
     }
-    rewrite(expr) {
+    rewrite(expr, func) {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)
             return expr;
@@ -164,6 +223,7 @@ export class VectorLoopUnroller {
             nodes: 128,
             packed: false,
             loads: 0,
+            indexed: false,
             stores: 0,
             writes: new Map(),
         };
@@ -220,9 +280,21 @@ export class VectorLoopUnroller {
         const bulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0"
             ? bulkVectorMemory(m, body, strides, counterIndex, range)
             : 0;
+        let template = body;
+        const initializers = [];
+        if (budget.indexed &&
+            strides.size &&
+            process.env["AS_SIMD_TARGET"] === "x64" &&
+            process.env["AS_SIMD_STREAM_CURSORS"] !== "0") {
+            const cursors = new StreamCursors(m, func, strides, budget.writes);
+            template = body.map((expr) => cursors.copy(expr));
+            for (const [local, step] of cursors.steps)
+                strides.set(local, step);
+            initializers.push(...cursors.initializers);
+        }
         for (let i = 0; i < factor; i++) {
             const offsets = new InductionOffsets(m, strides, i);
-            for (const x of body)
+            for (const x of template)
                 copies.push(i && strides.size ? offsets.copy(x) : m.copyExpression(x));
         }
         for (const [index, stride] of strides)
@@ -230,9 +302,15 @@ export class VectorLoopUnroller {
         if (!range)
             copies.push(m.local.set(counterIndex, m.i32.sub(getCount(), m.i32.const(factor))));
         copies.push(m.br(label, enough()));
+        const unrolled = m.loop(label, m.block(null, copies));
         return m.block(null, [
             ...(bulk ? [bulk] : []),
-            m.if(enough(), m.loop(label, m.block(null, copies))),
+            m.if(enough(), initializers.length
+                ? m.block(null, [
+                    ...initializers,
+                    m.loop(label, m.block(null, copies)),
+                ])
+                : unrolled),
             expr,
         ]);
     }
