@@ -1,6 +1,6 @@
 import { inlineVectorFields } from "./vector-fields.js";
 import { simdTarget } from "./target.js";
-import { CallExpression, FieldDeclaration, Global, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, ExportStatement, FieldDeclaration, Global, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
@@ -139,7 +139,12 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             let alias = "__as_simd_PackedVectorBuffer";
             while (source.text.includes(alias))
                 alias += "_";
-            if (lowerPackedBuffers(source, alias, globalTargets)) {
+            const rawEntry = source === entry && !parser.options?.bindingsHint &&
+                sources.filter(s => s.sourceKind === 1).length === 1 &&
+                !parser.sources.some(s => s !== entry && s.statements.some(stmt => (stmt instanceof ImportStatement || stmt instanceof ExportStatement) &&
+                    (stmt.internalPath === entry.internalPath ||
+                        stmt.internalPath + "/index" === entry.internalPath)));
+            if (lowerPackedBuffers(source, alias, globalTargets, false, rawEntry)) {
                 const module = specifier.replace(/index$/, "v128/packed-buffer");
                 source.statements.unshift(parseImport(parser, `import { PackedVectorBuffer as ${alias} } from "${module}";`, importOwner));
             }

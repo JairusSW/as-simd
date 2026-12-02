@@ -27,6 +27,7 @@ import {
 import { walk, simpleType } from "./source-tree.js";
 
 type Binding = VariableDeclaration | ParameterNode;
+type Slot = Binding | FunctionDeclaration;
 
 function vectorArray(type: Node | null): type is NamedTypeNode {
   return (
@@ -148,8 +149,9 @@ export function lowerPackedBuffers(
   alias: string,
   globalTargets: Set<string>,
   native = false,
+  rawEntry = false,
 ): boolean {
-  return lowerGroups([source], alias, native, globalTargets);
+  return lowerGroups([source], alias, native, globalTargets, undefined, undefined, rawEntry);
 }
 
 type ImportedUse = {
@@ -243,6 +245,31 @@ export function lowerImportedBuffers(
   return changed;
 }
 
+// A raw Wasm caller can pair any producer with any consumer. Only change
+// the ABI when every exported buffer signature is visible and understood.
+function publicBufferSlots(source: Source): Set<Slot> {
+  const slots = new Set<Slot>();
+  const scalar = /^(?:void|bool|[iu](?:8|16|32|64|size)|f(?:32|64))$/;
+  for (const stmt of source.statements) {
+    if (stmt instanceof ImportStatement) {
+      if (stmt.declarations?.some(d => scalar.test(d.name.text))) return new Set();
+      continue;
+    }
+    if (!(stmt instanceof FunctionDeclaration)) return new Set();
+    if (!(stmt.flags & CommonFlags.Export)) continue;
+    const sig = stmt.signature;
+    for (const type of [sig.returnType, ...sig.parameters.map(p => p.type)]) {
+      if (vectorArray(type)) continue;
+      if (!(type instanceof NamedTypeNode) || type.name.next ||
+          type.typeArguments?.length || !scalar.test(type.name.identifier.text)) return new Set();
+    }
+    if (vectorArray(sig.returnType)) slots.add(stmt);
+    for (const param of sig.parameters)
+      if (vectorArray(param.type)) slots.add(param);
+  }
+  return slots;
+}
+
 function lowerGroups(
   sources: Source[],
   alias: string,
@@ -250,6 +277,7 @@ function lowerGroups(
   globalTargets: Set<string>,
   linked?: Map<FunctionDeclaration, ImportedUse[]>,
   changedSources?: Set<Source>,
+  rawEntry = false,
 ): boolean {
   const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
   const functions: FunctionDeclaration[] = [];
@@ -319,7 +347,6 @@ function lowerGroups(
   }
   if (shadowed) return false;
 
-  type Slot = Binding | FunctionDeclaration;
   const edges = new Map<Slot, Set<Slot>>();
   const invalid = new Set<Slot>();
   const inputs = new Map<Node, Slot>();
@@ -329,13 +356,19 @@ function lowerGroups(
     edges.get(a)!.add(b);
     edges.get(b)!.add(a);
   };
+  // The backing allocation has its own runtime type ID. A module exporting
+  // type IDs for host allocations must retain its original allocation contract.
+  const publicSlots = rawEntry && !moduleRefs.get(sources[0])!.has("idof")
+    ? publicBufferSlots(sources[0]) : new Set<Slot>();
   for (const fn of functions) {
     const owner = owners.get(fn);
     const imports = linked?.get(fn);
+    const publicBuffer = publicSlots.size > 0 &&
+      (publicSlots.has(fn) || fn.signature.parameters.some(p => publicSlots.has(p)));
     if (
       !owner ||
       globalTargets.has(owner.internalPath + "/" + fn.name.text) ||
-      (fn.flags & CommonFlags.Export && !imports) ||
+      (fn.flags & CommonFlags.Export && !imports && !publicBuffer) ||
       fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
       fn.typeParameters?.length
     )
@@ -373,6 +406,15 @@ function lowerGroups(
         if (arg) inputs.set(arg, param);
         else invalid.add(param);
       }
+    }
+  }
+
+  if (publicSlots.size) {
+    const [first, ...others] = publicSlots;
+    if (edges.has(first) && others.every(slot => edges.has(slot))) {
+      for (const slot of others) connect(first, slot);
+    } else {
+      for (const slot of publicSlots) invalid.add(slot);
     }
   }
 
@@ -517,7 +559,7 @@ function lowerGroups(
     if (
       (linked && !group.some((b) => externalSlots.has(b))) ||
       group.some((b) => invalid.has(b)) ||
-      !group.some((b) => constructors.has(b))
+      !group.some((b) => constructors.has(b) || publicSlots.has(b))
     )
       continue;
     for (const binding of group) {

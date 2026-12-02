@@ -84,8 +84,8 @@ function fuseArrayTransfers(statements, packed, alias, changedSources) {
     }
     return changed;
 }
-export function lowerPackedBuffers(source, alias, globalTargets, native = false) {
-    return lowerGroups([source], alias, native, globalTargets);
+export function lowerPackedBuffers(source, alias, globalTargets, native = false, rawEntry = false) {
+    return lowerGroups([source], alias, native, globalTargets, undefined, undefined, rawEntry);
 }
 export function lowerImportedBuffers(sources, allSources, alias, globalTargets) {
     const linked = new Map();
@@ -148,7 +148,36 @@ export function lowerImportedBuffers(sources, allSources, alias, globalTargets) 
         lowerGroups([...participants], alias, false, globalTargets, linked, changed);
     return changed;
 }
-function lowerGroups(sources, alias, native, globalTargets, linked, changedSources) {
+function publicBufferSlots(source) {
+    const slots = new Set();
+    const scalar = /^(?:void|bool|[iu](?:8|16|32|64|size)|f(?:32|64))$/;
+    for (const stmt of source.statements) {
+        if (stmt instanceof ImportStatement) {
+            if (stmt.declarations?.some(d => scalar.test(d.name.text)))
+                return new Set();
+            continue;
+        }
+        if (!(stmt instanceof FunctionDeclaration))
+            return new Set();
+        if (!(stmt.flags & 2))
+            continue;
+        const sig = stmt.signature;
+        for (const type of [sig.returnType, ...sig.parameters.map(p => p.type)]) {
+            if (vectorArray(type))
+                continue;
+            if (!(type instanceof NamedTypeNode) || type.name.next ||
+                type.typeArguments?.length || !scalar.test(type.name.identifier.text))
+                return new Set();
+        }
+        if (vectorArray(sig.returnType))
+            slots.add(stmt);
+        for (const param of sig.parameters)
+            if (vectorArray(param.type))
+                slots.add(param);
+    }
+    return slots;
+}
+function lowerGroups(sources, alias, native, globalTargets, linked, changedSources, rawEntry = false) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
     const functions = [];
     const statements = [];
@@ -222,12 +251,16 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
         edges.get(a).add(b);
         edges.get(b).add(a);
     };
+    const publicSlots = rawEntry && !moduleRefs.get(sources[0]).has("idof")
+        ? publicBufferSlots(sources[0]) : new Set();
     for (const fn of functions) {
         const owner = owners.get(fn);
         const imports = linked?.get(fn);
+        const publicBuffer = publicSlots.size > 0 &&
+            (publicSlots.has(fn) || fn.signature.parameters.some(p => publicSlots.has(p)));
         if (!owner ||
             globalTargets.has(owner.internalPath + "/" + fn.name.text) ||
-            (fn.flags & 2 && !imports) ||
+            (fn.flags & 2 && !imports && !publicBuffer) ||
             fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
             fn.typeParameters?.length)
             continue;
@@ -265,6 +298,17 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                 else
                     invalid.add(param);
             }
+        }
+    }
+    if (publicSlots.size) {
+        const [first, ...others] = publicSlots;
+        if (edges.has(first) && others.every(slot => edges.has(slot))) {
+            for (const slot of others)
+                connect(first, slot);
+        }
+        else {
+            for (const slot of publicSlots)
+                invalid.add(slot);
         }
     }
     const packed = new Set();
@@ -408,7 +452,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             }
         if ((linked && !group.some((b) => externalSlots.has(b))) ||
             group.some((b) => invalid.has(b)) ||
-            !group.some((b) => constructors.has(b)))
+            !group.some((b) => constructors.has(b) || publicSlots.has(b)))
             continue;
         for (const binding of group) {
             changedSources?.add(binding.range.source);
