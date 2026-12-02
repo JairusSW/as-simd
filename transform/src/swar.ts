@@ -42,6 +42,7 @@ const raw = binaryen as unknown as {
 
 class SwarRewriter extends ExpressionRewriter {
   rewrites = 0;
+  private readonly wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
   private readonly flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
 
   protected rewrite(expr: ExpressionRef): ExpressionRef {
@@ -67,6 +68,7 @@ class SwarRewriter extends ExpressionRewriter {
     if (!width) return expr;
 
     return (
+      (this.wordPopcount && op === shrUOp(width) && this.softwarePopcount(expr, width)) ||
       (this.flagCounts && this.sumLaneFlags(expr, op, width)) ||
       this.fuseZeroLaneComparison(expr, op, width) ||
       this.fuseExpandedLaneReduction(expr, op, width) ||
@@ -77,6 +79,61 @@ class SwarRewriter extends ExpressionRewriter {
       this.fuseBitselect(expr, op, width) ||
       expr
     );
+  }
+
+  /** Recognize the parallel 2-, 4- and 8-bit sums, followed by a horizontal
+   * byte sum. Keep intermediate assignments for reads outside the expression. */
+  private softwarePopcount(expr: ExpressionRef, width: Width): ExpressionRef | null {
+    const final = binary(expr);
+    if (integerConstantValue(final.right, width) !== BigInt(width - 8)) return null;
+    const full = (1n << BigInt(width)) - 1n;
+    const product = valueAndConstantOp(final.left, width, mulOp(width));
+    if (!product || product.constant !== full / 255n) return null;
+    const untee = (e: number) => {
+      const n = info(e) as binaryen.LocalSetInfo;
+      return n.id === binaryen.LocalSetId && n.isTee ? n.value : e;
+    };
+    const masked = (e: number, divisor: bigint) => {
+      const pair = valueAndConstantOp(e, width, andOp(width));
+      return pair?.constant === full / divisor ? pair.value : 0;
+    };
+    const shiftedCopy = (e: number, original: number, distance: number) => {
+      const n = info(e) as binaryen.BinaryInfo;
+      if (n.id !== binaryen.BinaryId || n.op !== shrUOp(width) ||
+          integerConstantValue(n.right, width) !== BigInt(distance)) return false;
+      const source = info(original) as binaryen.LocalSetInfo;
+      const read = info(n.left) as binaryen.LocalGetInfo;
+      return (source.id === binaryen.LocalGetId || (source.id === binaryen.LocalSetId && source.isTee)) &&
+        read.id === binaryen.LocalGetId && read.index === source.index;
+    };
+    const stage = (e: number, op: number) => {
+      const n = info(untee(e)) as binaryen.BinaryInfo;
+      return n.id === binaryen.BinaryId && n.op === op ? n : null;
+    };
+    const bytes = masked(untee(product.value), 17n);
+    const nibbles = bytes && stage(bytes, addOp(width));
+    if (!nibbles || !shiftedCopy(nibbles.right, nibbles.left, 4)) return null;
+    const halves = stage(nibbles.left, addOp(width));
+    if (!halves) return null;
+    const pairs = masked(halves.left, 5n);
+    const shifted = masked(halves.right, 5n);
+    if (!pairs || !shifted || !shiftedCopy(shifted, pairs, 2)) return null;
+    const difference = stage(pairs, subOp(width));
+    const odd = difference && masked(difference.right, 3n);
+    if (!difference || !odd || !shiftedCopy(odd, difference.left, 1)) return null;
+
+    const m = this.module;
+    const type = width === 32 ? binaryen.i32 : binaryen.i64;
+    const api = binaryen as unknown as {
+      _BinaryenFunctionAddVar(f: number, type: number): number;
+      _BinaryenBinarySetLeft(e: number, value: number): void;
+    };
+    const saved = api._BinaryenFunctionAddVar(this.currentFunction, type);
+    api._BinaryenBinarySetLeft(untee(pairs), m.local.tee(saved, difference.left, type));
+    const value = m.local.get(saved, type);
+    return this.changed(m.block(null, [
+      m.drop(product.value), width === 32 ? m.i32.popcnt(value) : m.i64.popcnt(value),
+    ], type));
   }
 
   private sumLaneFlags(

@@ -3,6 +3,7 @@ import { ExpressionRewriter } from "./visitor.js";
 const raw = binaryen;
 class SwarRewriter extends ExpressionRewriter {
     rewrites = 0;
+    wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
     flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
     rewrite(expr) {
         const nodeInfo = info(expr);
@@ -25,7 +26,8 @@ class SwarRewriter extends ExpressionRewriter {
         const width = widthOf(op);
         if (!width)
             return expr;
-        return ((this.flagCounts && this.sumLaneFlags(expr, op, width)) ||
+        return ((this.wordPopcount && op === shrUOp(width) && this.softwarePopcount(expr, width)) ||
+            (this.flagCounts && this.sumLaneFlags(expr, op, width)) ||
             this.fuseZeroLaneComparison(expr, op, width) ||
             this.fuseExpandedLaneReduction(expr, op, width) ||
             this.fuseExpandedLaneMask(expr, op, width) ||
@@ -34,6 +36,61 @@ class SwarRewriter extends ExpressionRewriter {
             this.fuseShiftMasks(expr, op, width) ||
             this.fuseBitselect(expr, op, width) ||
             expr);
+    }
+    softwarePopcount(expr, width) {
+        const final = binary(expr);
+        if (integerConstantValue(final.right, width) !== BigInt(width - 8))
+            return null;
+        const full = (1n << BigInt(width)) - 1n;
+        const product = valueAndConstantOp(final.left, width, mulOp(width));
+        if (!product || product.constant !== full / 255n)
+            return null;
+        const untee = (e) => {
+            const n = info(e);
+            return n.id === binaryen.LocalSetId && n.isTee ? n.value : e;
+        };
+        const masked = (e, divisor) => {
+            const pair = valueAndConstantOp(e, width, andOp(width));
+            return pair?.constant === full / divisor ? pair.value : 0;
+        };
+        const shiftedCopy = (e, original, distance) => {
+            const n = info(e);
+            if (n.id !== binaryen.BinaryId || n.op !== shrUOp(width) ||
+                integerConstantValue(n.right, width) !== BigInt(distance))
+                return false;
+            const source = info(original);
+            const read = info(n.left);
+            return (source.id === binaryen.LocalGetId || (source.id === binaryen.LocalSetId && source.isTee)) &&
+                read.id === binaryen.LocalGetId && read.index === source.index;
+        };
+        const stage = (e, op) => {
+            const n = info(untee(e));
+            return n.id === binaryen.BinaryId && n.op === op ? n : null;
+        };
+        const bytes = masked(untee(product.value), 17n);
+        const nibbles = bytes && stage(bytes, addOp(width));
+        if (!nibbles || !shiftedCopy(nibbles.right, nibbles.left, 4))
+            return null;
+        const halves = stage(nibbles.left, addOp(width));
+        if (!halves)
+            return null;
+        const pairs = masked(halves.left, 5n);
+        const shifted = masked(halves.right, 5n);
+        if (!pairs || !shifted || !shiftedCopy(shifted, pairs, 2))
+            return null;
+        const difference = stage(pairs, subOp(width));
+        const odd = difference && masked(difference.right, 3n);
+        if (!difference || !odd || !shiftedCopy(odd, difference.left, 1))
+            return null;
+        const m = this.module;
+        const type = width === 32 ? binaryen.i32 : binaryen.i64;
+        const api = binaryen;
+        const saved = api._BinaryenFunctionAddVar(this.currentFunction, type);
+        api._BinaryenBinarySetLeft(untee(pairs), m.local.tee(saved, difference.left, type));
+        const value = m.local.get(saved, type);
+        return this.changed(m.block(null, [
+            m.drop(product.value), width === 32 ? m.i32.popcnt(value) : m.i64.popcnt(value),
+        ], type));
     }
     sumLaneFlags(expr, op, width) {
         if (op !== shrUOp(width))
