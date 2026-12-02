@@ -1,0 +1,49 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const corpus = fileURLToPath(new URL(".", import.meta.url));
+const build = resolve(corpus, "../build/corpora");
+const pairs = [
+  ["hub-cohort-threshold", "index-native", "index-x64"],
+  ["arm64-byte-range", "index-native", "index-arm64"],
+  ["hub-json-string-packed", "json-string-native", "json-string-x64-1"],
+  ["hub-json-token-packed", "json-token-native", "json-token-x64"],
+  ["hub-utf-length-threshold", "length-native", "length-x64-1"],
+  ["hub-bulk-memory", "bulk-native", "bulk-x64"],
+  ["hub-bulk-memory-hand", "bulk-hand", "bulk-x64"],
+  ...["canada", "citm_catalog", "twitter"].map((name) => [
+    "hub-owned-" + name + "-scans",
+    "models/" + name + "-native",
+    "models/" + name + "-x64",
+  ]),
+];
+for (const [receipt, baseline, candidate] of pairs) {
+  const rows = readFileSync(
+    resolve(corpus, "results", receipt + ".jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const hashes = [baseline, candidate].map((name) =>
+    createHash("sha256")
+      .update(readFileSync(resolve(build, name + ".wasm")))
+      .digest("hex"),
+  );
+  if (
+    !rows.every(
+      (row) =>
+        row.moduleSha256.length === 2 &&
+        hashes.every((h, i) => h === row.moduleSha256[i]),
+    )
+  ) {
+    console.error(receipt + " differs from the rebuilt modules", hashes);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      receipt + " matched both rebuilt modules in all " + rows.length + " rows",
+    );
+  }
+}

@@ -165,3 +165,16 @@ Three additional programs copy a span, zero a span and fill it with a byte. The 
 Build and verify with `sh corpora/bulk-memory/build.sh`. Run `node corpora/bulk-memory/run.mjs build/corpora/bulk-native.wasm build/corpora/bulk-x64.wasm` under the host lock. For the handwritten comparison use `bulk-hand.wasm` first. The original 24-program geometric mean excludes these three programs. [Paired measurements](results/hub-bulk-memory.jsonl), [handwritten comparison](results/hub-bulk-memory-hand.jsonl).
 
 Varying loop unrolling alone on the 24-program Ryzen cohort gave geometric means of 0.974×, 1.001× and 1.002× the four-iteration default for factors of two, eight and sixteen. Sixteen helped buffer kernels by 1.3% on average and cost text kernels 1.1%. The default stays at four. Set `AS_SIMD_UNROLL_FACTOR` when compiling to repeat the comparison. [Two vs four](results/hub-unroll-2-vs-4.jsonl), [eight vs four](results/hub-unroll-8-vs-4.jsonl), [sixteen vs four](results/hub-unroll-16-vs-4.jsonl).
+
+To check the published module hashes from a clean build, use the pinned compiler versions above and place json-as at `303cab3377a6e383bdaa84df492fa0da6baa7652` and utf-as at `ed2a0b277ac90850c644b6d5f99c4f6c139a0345` in sibling directories. With their dependencies and transforms built, run the following from the as-simd repository root.
+
+```sh
+sh corpora/build.sh
+sh corpora/bulk-memory/build.sh
+sh corpora/json-as/build.sh
+sh corpora/utf-as/build.sh
+node corpora/json-as/build-models.mjs canada citm_catalog twitter
+node corpora/verify-results.mjs
+```
+
+The final command verifies the SHA-256 of both Wasm modules against every row of the current full-cohort, owned-model, long-string, UTF-length and bulk-memory receipts. Timings depend on the host.
