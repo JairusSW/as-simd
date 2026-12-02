@@ -24,4 +24,5 @@ src=corpora/packed-records/methods.ts
 for mode in 0 1; do
   AS_SIMD_PACKED_METHODS="$mode" "$asc" "$src" --config none --exportRuntime -O3 --transform ./transform -o "$out/methods-swar-$mode.wasm"
 done
+AS_SIMD_PACKED_AT=0 "$asc" "$src" --config none --exportRuntime -O3 --transform ./transform -o "$out/methods-packed.wasm"
 node corpora/check.mjs "$out"/methods-*.wasm

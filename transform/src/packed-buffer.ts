@@ -109,6 +109,19 @@ function fuseArrayTransfers(
       method = "copyTo";
       const element = expr.args[1];
       args = [expr.args[0], element.expression, element.elementExpression];
+    } else if (
+      vectorCall(expr, "store", 2) &&
+      expr.args[1] instanceof CallExpression &&
+      packed.has(expr.args[1]) &&
+      expr.args[1].expression instanceof PropertyAccessExpression
+    ) {
+      const at = expr.args[1];
+      method = "copyAtTo";
+      args = [
+        expr.args[0],
+        (at.expression as PropertyAccessExpression).expression,
+        at.args[0],
+      ];
     } else continue;
     const id = (s: string) => Node.createIdentifierExpression(s, expr.range);
     changed = true;
@@ -134,6 +147,7 @@ export function lowerPackedBuffers(
   const statements: ExpressionStatement[] = [];
   const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
   const methodReceivers = new Set<Node>();
+  const atCalls = new Map<Node, CallExpression>();
   const identifiers = new Map<string, [IdentifierExpression, Node | null][]>();
   let shadowed = false;
   for (const statement of source.statements)
@@ -155,6 +169,13 @@ export function lowerPackedBuffers(
               method === "copyWithin"))
         ) {
           methodReceivers.add(node.expression.expression);
+          if (
+            method === "at" &&
+            process.env["AS_SIMD_PACKED_AT"] !== "0" &&
+            node.args.length === 1 &&
+            !node.typeArguments?.length
+          )
+            atCalls.set(node.expression.expression, node);
         }
       }
       if (node instanceof FunctionDeclaration && node.body)
@@ -274,14 +295,13 @@ export function lowerPackedBuffers(
     for (const [node, parent] of refs) {
       // Native vector arrays always use inline 16-byte elements, including
       // parameters whose allocation site belongs to another module.
-      if (
-        native &&
-        node instanceof IdentifierExpression &&
-        parent instanceof ElementAccessExpression &&
-        parent.expression === node
-      ) {
+      const access =
+        parent instanceof ElementAccessExpression && parent.expression === node
+          ? parent
+          : atCalls.get(node);
+      if (native && access && node instanceof IdentifierExpression) {
         const list = bindings.get(node.text);
-        if (list?.length === 1 && vectorArray(list[0].type)) packed.add(parent);
+        if (list?.length === 1 && vectorArray(list[0].type)) packed.add(access);
       }
       const target = inputs.get(node);
       if (target && vectorConstructor(node)) {
@@ -304,9 +324,9 @@ export function lowerPackedBuffers(
         resolved.add(node);
       } else if (!methodReceivers.has(node) && !safeUse(node, parent))
         invalid.add(producer);
-      else if (parent instanceof ElementAccessExpression) {
+      else if (access) {
         const uses = elements.get(producer) ?? [];
-        uses.push(parent);
+        uses.push(access);
         elements.set(producer, uses);
       }
     }

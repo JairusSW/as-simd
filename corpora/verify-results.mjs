@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-methods-native", "methods-native", "methods-packed"],
+  ["hub-methods-swar-0", "methods-swar-0", "methods-packed"],
+  ["hub-methods-fused-native", "methods-native", "methods-swar-1"],
+  ["hub-methods-fused-swar-0", "methods-swar-0", "methods-swar-1"],
+  ["hub-methods-fused-swar-1", "methods-packed", "methods-swar-1"],
   ...[1, 2, 3].flatMap((n) => [
     ["hub-confirm-bun-" + n, "index-native", "index-jsc"],
     ["hub-confirm-node-" + n, "index-native", "index-x64"],

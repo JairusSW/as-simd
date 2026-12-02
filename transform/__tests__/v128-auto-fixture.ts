@@ -189,3 +189,10 @@ export function mutateRecords(n: i32, target: i32, start: i32, end: i32, index: 
   for (let j = 0; j < n * 2; j++) hash = hash * 31 + load<u64>(raw + (usize(j) << 3));
   return hash;
 }
+
+export function readRelative(dst: usize, index: i32): void {
+  const records = new StaticArray<v128>(3);
+  records[0] = i64x2(10, 20);
+  records[2] = i64x2(30, 40);
+  v128.store(dst, records.at(index));
+}

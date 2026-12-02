@@ -9,3 +9,7 @@ import { checkedAddress } from "./record-address";
   const src = checkedAddress(changetype<usize>(buffer), index);
   v128.store(dst, v128.load(src));
 }
+
+@inline export function copyAtTo(dst: usize, buffer: StaticArray<v128>, index: i32): void {
+  copyTo(dst, buffer, index < 0 ? buffer.length + index : index);
+}

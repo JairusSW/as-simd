@@ -184,7 +184,23 @@ for (const name of ["v128-native", "v128-native-x64", "v128-fallback"]) {
     readFileSync(output + "/" + name + ".wasm"),
     imports,
   );
+  const address = api.memory.grow(1) * 65536;
   const bytes = new Uint8Array(api.memory.buffer);
+  const record = new BigUint64Array(api.memory.buffer, address, 2);
+  for (const [i, first, second] of [
+    [-3, 10n, 20n],
+    [-2, 0n, 0n],
+    [-1, 30n, 40n],
+    [2, 30n, 40n],
+  ]) {
+    api.readRelative(address, i);
+    assert.deepEqual([...record], [first, second]);
+  }
+  for (const i of [-4, 3, -2147483648]) {
+    record.fill(77n);
+    assert.throws(() => api.readRelative(address, i));
+    assert.deepEqual([...record], [77n, 77n]);
+  }
   assert.equal(api.packedBytes(0), 3);
   assert.equal(api.packedBytes(1), 0x12345678 ^ 3);
   assert.equal(api.packedBytes(2), 0x123456ff ^ 3);
