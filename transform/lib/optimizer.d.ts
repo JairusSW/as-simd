@@ -1,0 +1,13 @@
+import { ExpressionRewriter } from "./visitor.js";
+export declare class VectorOptimizer extends ExpressionRewriter {
+    rewrites: number;
+    private readonly arm64;
+    private readonly tables;
+    private readonly unroll;
+    private readonly bytes;
+    private readonly masks;
+    private readonly reduction;
+    private readonly loops;
+    protected visit(expr: number): number;
+    protected rewrite(expr: number): number;
+}

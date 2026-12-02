@@ -1,5 +1,4 @@
 import b from "binaryen";
-import { ExpressionRewriter } from "./visitor.js";
 
 const extremum = new Map<number, number>();
 for (const [less, greater, min, max] of [
@@ -70,8 +69,10 @@ function sameThreshold(a: number, c: number): boolean {
   );
 }
 
-export class VectorReductionRewriter extends ExpressionRewriter {
-  protected rewrite(expr: number): number {
+export class VectorReductionRewriter {
+  constructor(private readonly module: b.Module) {}
+
+  rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.UnaryId) return expr;
     const test = b.getExpressionInfo(expr) as b.UnaryInfo;
     if (test.op !== b.AnyTrueVec128) return expr;

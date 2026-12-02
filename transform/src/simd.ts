@@ -1,5 +1,4 @@
 import binaryen from "binaryen";
-import { ExpressionRewriter } from "./visitor.js";
 
 const masks = new Set([
   binaryen.BitmaskVecI8x16,
@@ -9,10 +8,12 @@ const masks = new Set([
 ]);
 
 /** Combine lane predicates before transferring their sign bits to a GP register. */
-export class SimdMaskRewriter extends ExpressionRewriter {
+export class SimdMaskRewriter {
+  constructor(private readonly module: binaryen.Module) {}
+
   rewrites = 0;
 
-  protected rewrite(expr: binaryen.ExpressionRef): binaryen.ExpressionRef {
+  rewrite(expr: binaryen.ExpressionRef): binaryen.ExpressionRef {
     if (binaryen.getExpressionId(expr) !== binaryen.BinaryId) return expr;
     const pair = binaryen.getExpressionInfo(expr) as binaryen.BinaryInfo;
     const vector = this.module.v128;

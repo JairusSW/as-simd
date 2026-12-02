@@ -82,8 +82,10 @@ class InductionOffsets extends ExpressionRewriter {
   }
 }
 
-export class VectorLoopUnroller extends ExpressionRewriter {
-  protected rewrite(expr: number): number {
+export class VectorLoopUnroller {
+  constructor(private readonly module: b.Module) {}
+
+  rewrite(expr: number): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
     const header = node<b.BlockInfo>(loop.body, b.BlockId);

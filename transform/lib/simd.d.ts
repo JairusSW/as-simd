@@ -1,6 +1,7 @@
 import binaryen from "binaryen";
-import { ExpressionRewriter } from "./visitor.js";
-export declare class SimdMaskRewriter extends ExpressionRewriter {
+export declare class SimdMaskRewriter {
+    private readonly module;
+    constructor(module: binaryen.Module);
     rewrites: number;
-    protected rewrite(expr: binaryen.ExpressionRef): binaryen.ExpressionRef;
+    rewrite(expr: binaryen.ExpressionRef): binaryen.ExpressionRef;
 }

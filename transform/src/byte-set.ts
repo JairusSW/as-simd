@@ -1,5 +1,4 @@
 import b from "binaryen";
-import { ExpressionRewriter } from "./visitor.js";
 
 const compare = new Map<number, (a: number, b: number) => boolean>([
   [b.EqVecI8x16, (a, b) => a === b],
@@ -40,12 +39,10 @@ function splat(module: b.Module, expr: number): number | undefined {
 }
 
 /** Compile unions and intersections of byte comparisons into nibble lookups. */
-export class ByteSetRewriter extends ExpressionRewriter {
-  protected rewrite(expr: number): number {
-    return expr;
-  }
+export class ByteSetRewriter {
+  constructor(private readonly module: b.Module) {}
 
-  protected visit(expr: number): number {
+  rewrite(expr: number): number {
     if (expr && b.getExpressionId(expr) === b.BinaryId) {
       const root = b.getExpressionInfo(expr) as b.BinaryInfo;
       if ([b.OrInt32, b.AndInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
@@ -53,7 +50,7 @@ export class ByteSetRewriter extends ExpressionRewriter {
         if (table) return table;
       }
     }
-    return super.visit(expr);
+    return expr;
   }
 
   private compileSet(root: b.BinaryInfo, expr: number): number {

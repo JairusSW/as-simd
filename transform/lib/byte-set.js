@@ -1,5 +1,4 @@
 import b from "binaryen";
-import { ExpressionRewriter } from "./visitor.js";
 const compare = new Map([
     [b.EqVecI8x16, (a, b) => a === b],
     [b.NeVecI8x16, (a, b) => a !== b],
@@ -34,11 +33,12 @@ function splat(module, expr) {
         return c.value & 255;
     return undefined;
 }
-export class ByteSetRewriter extends ExpressionRewriter {
-    rewrite(expr) {
-        return expr;
+export class ByteSetRewriter {
+    module;
+    constructor(module) {
+        this.module = module;
     }
-    visit(expr) {
+    rewrite(expr) {
         if (expr && b.getExpressionId(expr) === b.BinaryId) {
             const root = b.getExpressionInfo(expr);
             if ([b.OrInt32, b.AndInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
@@ -47,7 +47,7 @@ export class ByteSetRewriter extends ExpressionRewriter {
                     return table;
             }
         }
-        return super.visit(expr);
+        return expr;
     }
     compileSet(root, expr) {
         let budget = 80;

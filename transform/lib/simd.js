@@ -1,12 +1,15 @@
 import binaryen from "binaryen";
-import { ExpressionRewriter } from "./visitor.js";
 const masks = new Set([
     binaryen.BitmaskVecI8x16,
     binaryen.BitmaskVecI16x8,
     binaryen.BitmaskVecI32x4,
     binaryen.BitmaskVecI64x2,
 ]);
-export class SimdMaskRewriter extends ExpressionRewriter {
+export class SimdMaskRewriter {
+    module;
+    constructor(module) {
+        this.module = module;
+    }
     rewrites = 0;
     rewrite(expr) {
         if (binaryen.getExpressionId(expr) !== binaryen.BinaryId)

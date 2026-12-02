@@ -60,7 +60,11 @@ class InductionOffsets extends ExpressionRewriter {
             : expr;
     }
 }
-export class VectorLoopUnroller extends ExpressionRewriter {
+export class VectorLoopUnroller {
+    module;
+    constructor(module) {
+        this.module = module;
+    }
     rewrite(expr) {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)

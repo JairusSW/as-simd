@@ -1,0 +1,46 @@
+import b from "binaryen";
+import { ExpressionRewriter } from "./visitor.js";
+import { ByteSetRewriter } from "./byte-set.js";
+import { SimdMaskRewriter } from "./simd.js";
+import { VectorReductionRewriter } from "./vector-reduction.js";
+import { VectorLoopUnroller } from "./unroll.js";
+export class VectorOptimizer extends ExpressionRewriter {
+    rewrites = 0;
+    arm64 = process.env["AS_SIMD_TARGET"] === "arm64";
+    tables = process.env["AS_SIMD_BYTE_SET"] === "1" ||
+        (!this.arm64 && process.env["AS_SIMD_BYTE_SET"] !== "0");
+    unroll = process.env["AS_SIMD_UNROLL"] !== "0";
+    bytes = new ByteSetRewriter(this.module);
+    masks = new SimdMaskRewriter(this.module);
+    reduction = new VectorReductionRewriter(this.module);
+    loops = new VectorLoopUnroller(this.module);
+    visit(expr) {
+        if (expr && this.tables && b.getExpressionId(expr) === b.BinaryId) {
+            const rewritten = this.bytes.rewrite(expr);
+            if (rewritten !== expr) {
+                this.rewrites++;
+                return super.visit(rewritten);
+            }
+        }
+        return super.visit(expr);
+    }
+    rewrite(expr) {
+        let rewritten = expr;
+        switch (b.getExpressionId(expr)) {
+            case b.UnaryId:
+                rewritten = this.reduction.rewrite(expr);
+                break;
+            case b.BinaryId:
+                if (this.arm64)
+                    rewritten = this.masks.rewrite(expr);
+                break;
+            case b.LoopId:
+                if (this.unroll)
+                    rewritten = this.loops.rewrite(expr);
+                break;
+        }
+        if (rewritten !== expr)
+            this.rewrites++;
+        return rewritten;
+    }
+}

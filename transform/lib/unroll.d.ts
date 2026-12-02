@@ -1,4 +1,6 @@
-import { ExpressionRewriter } from "./visitor.js";
-export declare class VectorLoopUnroller extends ExpressionRewriter {
-    protected rewrite(expr: number): number;
+import b from "binaryen";
+export declare class VectorLoopUnroller {
+    private readonly module;
+    constructor(module: b.Module);
+    rewrite(expr: number): number;
 }
