@@ -10,20 +10,6 @@ export class PackedVectorBuffer {
     return changetype<PackedVectorBuffer>(new StaticArray<u64>(length << 1));
   }
 
-  @inline initialize(index: i32, value: V128Fallback): PackedVectorBuffer {
-    this.set(index, value);
-    return this;
-  }
-
-  static fromLiteral(values: StaticArray<V128Fallback>): PackedVectorBuffer {
-    const buffer = new PackedVectorBuffer(values.length);
-    for (let i = 0; i < values.length; ++i) {
-      const value = unchecked(values[i]);
-      if (changetype<usize>(value)) buffer.write(i, value);
-    }
-    return buffer;
-  }
-
   @inline get length(): i32 {
     return lengthAt(changetype<usize>(this));
   }
@@ -104,6 +90,20 @@ export class PackedVectorBuffer {
 
   @inline static copyAtTo(dst: usize, buffer: PackedVectorBuffer, index: i32): void {
     PackedVectorBuffer.copyTo(dst, buffer, index < 0 ? buffer.length + index : index);
+  }
+
+  @inline initialize(index: i32, value: V128Fallback): PackedVectorBuffer {
+    this.set(index, value);
+    return this;
+  }
+
+  static fromLiteral(values: StaticArray<V128Fallback>): PackedVectorBuffer {
+    const buffer = new PackedVectorBuffer(values.length);
+    for (let i = 0; i < values.length; ++i) {
+      const value = unchecked(values[i]);
+      if (changetype<usize>(value)) buffer.write(i, value);
+    }
+    return buffer;
   }
 }
 
