@@ -24,7 +24,7 @@ import {
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
-import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
+import { lowerImportedBuffers, lowerPackedBuffers, normalizeBindingReturns } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
@@ -242,6 +242,16 @@ export function injectPortableVectors(
     }
     if (!needed.length) continue;
     if (needed.includes("v128") && source.text.includes("StaticArray")) {
+      if (source.sourceKind === SourceKind.UserEntry && parser.options?.bindingsHint &&
+          !parser.options.globalAliases?.has("StaticArray")) {
+        let helper = "__as_simd_bindingVectors";
+        while (source.text.includes(helper)) helper += "_";
+        if (normalizeBindingReturns(source, helper)) {
+          const module = specifier.replace(/index$/, "v128/generic-memory");
+          source.statements.unshift(parseImport(parser,
+            `import { bindingVectors as ${helper} } from "${module}";`, importOwner));
+        }
+      }
       let alias = "__as_simd_PackedVectorBuffer";
       while (source.text.includes(alias)) alias += "_";
       const rawEntry = source === entry && !parser.options?.bindingsHint &&

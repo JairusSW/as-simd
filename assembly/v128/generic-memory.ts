@@ -65,3 +65,15 @@ import { v128_swar } from "./fallback";
   }
   return value;
 }
+
+
+// Generated JS bindings lift each element directly from Wasm memory. Give
+// unwritten lanes the same zero value that collectionLoad returns inside Wasm.
+export function bindingVectors(values: StaticArray<V128Fallback>): StaticArray<V128Fallback> {
+  const ptr = changetype<usize>(values);
+  for (let i = 0; i < values.length; ++i) {
+    if (!load<usize>(ptr + (usize(i) << alignof<usize>())))
+      unchecked(values[i] = zeroVector);
+  }
+  return values;
+}

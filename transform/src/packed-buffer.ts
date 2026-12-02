@@ -42,6 +42,30 @@ function vectorArray(type: Node | null): type is NamedTypeNode {
   );
 }
 
+export function normalizeBindingReturns(source: Source, helper: string): boolean {
+  if (source.statements.some(s =>
+    (s instanceof DeclarationStatement && s.name.text === "StaticArray") ||
+    (s instanceof ImportStatement && (s.namespaceName?.text === "StaticArray" ||
+      s.declarations?.some(d => d.name.text === "StaticArray"))))) return false;
+  let changed = false;
+  for (const fn of source.statements) {
+    if (!(fn instanceof FunctionDeclaration) || !(fn.flags & CommonFlags.Export) ||
+        !fn.body || fn.typeParameters?.length || !vectorArray(fn.signature.returnType)) continue;
+    const nested = new Set<Node>();
+    walk(fn.body, (node, parent) => {
+      if (node instanceof FunctionDeclaration || (parent && nested.has(parent))) {
+        nested.add(node);
+      } else if (node instanceof ReturnStatement && node.value) {
+        node.value = Node.createCallExpression(
+          Node.createIdentifierExpression(helper, node.range), null, [node.value], node.range,
+        );
+        changed = true;
+      }
+    });
+  }
+  return changed;
+}
+
 function vectorConstructor(init: Node): init is NewExpression {
   if (
     init instanceof NewExpression &&

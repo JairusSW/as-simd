@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const dir = "build/transform-tests/public-buffer";
@@ -68,4 +70,16 @@ const { instance: { exports: opaque } } = await WebAssembly.instantiate(
 );
 assert.equal(opaque.read(opaque.allocate(1), 0), 13n);
 assert.equal(opaque.read(opaque.identity(opaque.opaqueProducer()), 0), 89n);
+execFileSync("node_modules/.bin/asc", [
+  "transform/__tests__/public-buffer-fixture.ts", "--config", "none", "--bindings", "esm",
+  "--transform", "./transform", "-O3", "-o", dir + "/bound.wasm",
+]);
+const bound = await import(pathToFileURL(resolve(dir, "bound.js")).href);
+for (const [buffer, index, expected] of [
+  [bound.allocate(3), 0, 0n], [bound.allocate(3), 2, 13n],
+  [bound.literal(true), 1, 0n], [bound.longLiteral(), 16, 5n],
+]) {
+  assert.equal(bound.read(buffer, index), expected);
+  assert.equal(bound.read(bound.identity(buffer), index), expected);
+}
 console.log("Exported vector buffers preserved inline bytes, identity and bounds across three runtimes.");
