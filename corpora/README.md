@@ -262,3 +262,11 @@ Reserving the remainder before entering an unrolled loop lets its backedge decre
 The imported record workload allocates an array in one AssemblyScript module and passes it into two public functions in another module. On AMD64, an explicit `StaticArray<v128>` parameter gives the transform enough information to fuse checked reads and writes using the native 16-byte element layout. The optimized reversal measured 1.58× plain SIMD, 1.57× the x64 build with transfer fusion disabled, and 0.93× the handwritten two-word implementation. [Plain SIMD](results/hub-imported-records-native.jsonl), [isolated change](results/hub-imported-records-isolated.jsonl), [handwritten comparison](results/hub-imported-records-hand.jsonl).
 
 Run `sh corpora/packed-records/build.sh`. The applications runner accepts `imported-records-native.wasm imported-records-x64.wasm` with the Twitter payload and `65536 33554432` under the host lock.
+
+### Scheduling bounded windows in utf-as
+
+The x64 loop unroller also accepts bounds such as `pos + 16 <= length`. It computes how many full groups fit using the distance from the original wrapped guard expression to the bound. For power-of-two group strides it derives a stop position once, compares against that position on the backedge, and retains the original loop for the tail.
+
+On Ryzen, upstream `utf16_length_from_utf8` reached 1.03× plain SIMD on both multilingual BMP and supplementary-character UTF-8 input. Its ASCII-only path was already specialized upstream and measured 1.02×. In the opposite direction, `utf8_length_from_utf16` measured 1.24× on BMP, 1.17× on supplementary text and 1.00× on ASCII. [UTF-8 input](results/hub-utf-sentinel-native.jsonl), [direct backedge comparison](results/hub-utf-sentinel-window-1.jsonl), [UTF-16 input](results/hub-utf-sentinel-reverse.jsonl).
+
+Run `sh corpora/utf-as/build.sh`, then use `node corpora/utf-length/run.mjs build/corpora/length-native.wasm build/corpora/length-x64-1.wasm --from-utf8` under the host lock. Omit the direction flag for UTF-16 input. Rebuilding with `AS_SIMD_WINDOW_LOOPS=0` or `AS_SIMD_WINDOW_SENTINEL=0` isolates the new loop shape and stop position. [Window without stop position](results/hub-utf-window-native.jsonl), [isolated window recognition](results/hub-utf-window-window-0.jsonl).

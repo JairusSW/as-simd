@@ -6,7 +6,10 @@ import { performance } from "node:perf_hooks";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const variants = [];
-for (const file of process.argv.slice(2)) {
+const fromUtf8 = process.argv.includes("--from-utf8");
+for (const file of process.argv
+  .slice(2)
+  .filter((arg) => arg !== "--from-utf8")) {
   const bytes = readFileSync(file);
   const {
     instance: { exports: api },
@@ -24,11 +27,13 @@ for (const [kind, seed] of [
   ["supplementary", "hi🎶漢🎵!"],
 ]) {
   const text = seed.repeat(Math.ceil(32768 / seed.length));
-  const input = Buffer.from(text, "utf16le");
+  const input = Buffer.from(text, fromUtf8 ? "utf8" : "utf16le");
   const calls = variants.map(({ api, base }) => {
     new Uint8Array(api.memory.buffer, base, input.length).set(input);
-    const f = () => api.utf8_length_from_utf16(base, text.length);
-    assert.equal(f(), Buffer.byteLength(text));
+    const f = fromUtf8
+      ? () => api.utf16_length_from_utf8(base, input.length)
+      : () => api.utf8_length_from_utf16(base, text.length);
+    assert.equal(f(), fromUtf8 ? text.length : Buffer.byteLength(text));
     return f;
   });
   const samples = [];
@@ -44,6 +49,7 @@ for (const [kind, seed] of [
   console.log(
     JSON.stringify({
       kind,
+      direction: fromUtf8 ? "utf8-to-utf16" : "utf16-to-utf8",
       arch: process.arch,
       cpu: cpus()[0].model,
       node: process.version,

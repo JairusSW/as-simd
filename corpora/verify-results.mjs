@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-utf-window-native", "length-native", "length-window-1"],
+  ["hub-utf-window-window-0", "length-window-0", "length-window-1"],
+  ["hub-utf-sentinel-native", "length-native", "length-x64-1"],
+  ["hub-utf-sentinel-window-1", "length-window-1", "length-x64-1"],
+  ["hub-utf-sentinel-reverse", "length-native", "length-x64-1"],
   [
     "hub-imported-records-native",
     "imported-records-native",
@@ -63,7 +68,7 @@ const pairs = [
   ["arm64-byte-range", "index-native", "index-arm64"],
   ["hub-json-string-packed", "json-string-native", "json-string-x64-1"],
   ["hub-json-token-packed", "json-token-native", "json-token-x64"],
-  ["hub-utf-length-threshold", "length-native", "length-x64-1"],
+  ["hub-utf-length-threshold", "length-native", "length-window-0"],
   ["hub-bulk-memory", "bulk-native", "bulk-x64"],
   ["hub-bulk-memory-hand", "bulk-hand", "bulk-x64"],
   ...["canada", "citm_catalog", "twitter"].map((name) => [

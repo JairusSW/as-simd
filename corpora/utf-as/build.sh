@@ -15,3 +15,5 @@ node_modules/.bin/asc "$length_src" --config none -O3 --enable simd -o build/cor
 for mode in 0 1; do
   AS_SIMD_MASK_COUNTS="$mode" AS_SIMD_TARGET=x64 node_modules/.bin/asc "$length_src" --config none -O3 --enable simd --transform ./transform -o "build/corpora/length-x64-$mode.wasm"
 done
+AS_SIMD_WINDOW_LOOPS=0 AS_SIMD_TARGET=x64 "$PWD/node_modules/.bin/asc" "$length_src" --config none -O3 --enable simd --transform ./transform -o build/corpora/length-window-0.wasm
+AS_SIMD_WINDOW_SENTINEL=0 AS_SIMD_TARGET=x64 "$PWD/node_modules/.bin/asc" "$length_src" --config none -O3 --enable simd --transform ./transform -o build/corpora/length-window-1.wasm
