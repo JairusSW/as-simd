@@ -359,3 +359,21 @@ export function escapingAssignment(): i64 {
   current[1] = i64x2(1, 33);
   return i64x2.extract_lane(escapedRecords![1], 1);
 }
+
+function chooseBuffer(which: i32, first: StaticArray<v128>): StaticArray<v128> {
+  return which < 1 ? first : (which == 1 ? new StaticArray<v128>(2) : new StaticArray<v128>(3));
+}
+
+export function conditionalBuffer(which: i32): i64 {
+  const first = new StaticArray<v128>(1);
+  const buffer = which < 0 ? first : chooseBuffer(which, first);
+  const i = buffer.length - 1;
+  buffer[i] = i64x2(7, 43 + i);
+  return load<i64>(changetype<usize>(buffer) + (usize(i) << 4) + 8);
+}
+
+export function conditionalEscape(external: bool): i32 {
+  const buffer = external ? escapingFactory() : new StaticArray<v128>(1);
+  if (!external) buffer[0] = i32x4.splat(51);
+  return publicBufferReader(buffer);
+}

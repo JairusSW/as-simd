@@ -1,4 +1,4 @@
-import { BinaryExpression, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ExportStatement, ImportStatement, NamedTypeNode, NewExpression, Node, ParameterNode, PropertyAccessExpression, ReturnStatement, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ExportStatement, ImportStatement, NamedTypeNode, NewExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, TernaryExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
 import { walk, simpleType } from "./source-tree.js";
 function vectorArray(type) {
     return (type instanceof NamedTypeNode &&
@@ -292,6 +292,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             if (node instanceof IdentifierExpression ||
                 node instanceof CallExpression ||
                 node instanceof NewExpression ||
+                node instanceof TernaryExpression ||
+                node instanceof ParenthesizedExpression ||
                 node instanceof ReturnStatement)
                 refs.push([node, parent]);
         });
@@ -300,7 +302,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                 if (binding instanceof VariableDeclaration &&
                     (!binding.type || vectorArray(binding.type)) && binding.initializer) {
                     const source = origin(binding.initializer);
-                    if (vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression) {
+                    if (vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression ||
+                        source instanceof TernaryExpression || source instanceof ParenthesizedExpression) {
                         edges.set(binding, new Set());
                         inputs.set(binding.initializer, binding);
                     }
@@ -342,6 +345,16 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     packed.add(access);
             }
             const target = inputs.get(value);
+            if (target && (node instanceof TernaryExpression || node instanceof ParenthesizedExpression)) {
+                if (node instanceof TernaryExpression) {
+                    inputs.set(node.ifThen, target);
+                    inputs.set(node.ifElse, target);
+                }
+                else
+                    inputs.set(node.expression, target);
+                resolved.add(value);
+                continue;
+            }
             if (target && vectorConstructor(node)) {
                 const list = constructors.get(target) ?? [];
                 list.push(node);
