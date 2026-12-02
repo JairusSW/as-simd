@@ -196,18 +196,24 @@ export function groupFirstMatch(m: b.Module, expr: number): number {
       c = copy(op.right, offset);
     return a && c ? raw._BinaryenBinary(m.ptr, op.op, a, c) : 0;
   };
-  const vectors: number[] = [];
-  for (let i = 0; i < 4; i++) {
+  const width = Number(process.env["AS_SIMD_SCAN_GROUP"] ?? 4);
+  const group = width === 8 || width === 16 ? width : 4;
+  const span = group * 16;
+  let vectors: number[] = [];
+  for (let i = 0; i < group; i++) {
     loads = 0;
     budget = 16;
     const v = copy(mask.value, i * 16);
     if (!v || loads !== 1) return expr;
     vectors.push(v);
   }
-  const union = m.v128.or(
-    m.v128.or(vectors[0], vectors[1]),
-    m.v128.or(vectors[2], vectors[3]),
-  );
+  while (vectors.length > 1) {
+    const pairs = [];
+    for (let i = 0; i < vectors.length; i += 2)
+      pairs.push(m.v128.or(vectors[i], vectors[i + 1]));
+    vectors = pairs;
+  }
+  const union = vectors[0];
   const test = as<b.BinaryInfo>(mask.value, b.BinaryId);
   // Comparison bits repeat in both bytes of each i16 lane. A zero test can
   // use the native byte movemask without compressing its alternating bits.
@@ -232,13 +238,13 @@ export function groupFirstMatch(m: b.Module, expr: number): number {
   const ptr = () => m.local.get(p, b.i32),
     limit = () => m.local.get(end, b.i32);
   const label = loop.name + "-as-simd-scan";
-  const updates = [m.local.set(p, m.i32.add(ptr(), m.i32.const(64)))];
+  const updates = [m.local.set(p, m.i32.add(ptr(), m.i32.const(span)))];
   if (saved) updates.push(m.local.set(saved.index, m.i32.const(0)));
   updates.push(m.br(label));
-  const enough = m.i32.le_u(ptr(), m.i32.sub(limit(), m.i32.const(64)));
+  const enough = m.i32.le_u(ptr(), m.i32.sub(limit(), m.i32.const(span)));
   const bytes = m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
   const valid = m.i32.and(
-    m.i32.ge_u(limit(), m.i32.const(64)),
+    m.i32.ge_u(limit(), m.i32.const(span)),
     m.i64.le_u(m.i64.extend_u(limit()), bytes),
   );
   // Preserve the first-block hit path before checking bulk bounds.
