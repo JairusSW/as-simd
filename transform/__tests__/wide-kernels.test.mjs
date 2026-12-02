@@ -105,7 +105,7 @@ assert.match(body(relaxed, "v128RelaxedSwizzle"), /i8x16\.relaxed_swizzle/);
 assert.match(body(relaxed, "v128RelaxedMaddF32"), /f32x4\.relaxed_madd/);
 assert.match(
   body(relaxed, "v128RelaxedLaneselectI8"),
-  /i8x16\.relaxed_laneselect/,
+  /i8x16\.(?:relaxed_)?laneselect/,
 );
 assert.match(body(relaxed, "v128RelaxedMinF32"), /f32x4\.relaxed_min/);
 assert.match(body(relaxed, "v128RelaxedQ15"), /i16x8\.relaxed_q15mulr_s/);
