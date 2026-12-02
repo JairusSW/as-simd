@@ -1,6 +1,7 @@
 import { byteThresholdTable } from "../lib/byte-threshold-table.js";
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
+import { ByteSetRewriter } from "../lib/byte-set.js";
 import { classifyByteRange } from "../lib/byte-range.js";
 
 const m = new b.Module();
@@ -92,4 +93,65 @@ for (const { name, set, signsOnly } of tables)
 rows.dispose();
 console.log(
   "Rotated threshold tables matched every byte in scalar masks and complete vector lanes.",
+);
+
+const sparse = new b.Module();
+sparse.setFeatures(b.Features.SIMD128);
+sparse.setMemory(1, 1, "memory");
+const punctuation = ["{}[],:", "[](){}<>", "+*/%=<>"].map(
+  (s) => new Set(Array.from(s, (c) => c.charCodeAt(0))),
+);
+punctuation.push(new Set([0, 16, 34, 128, 255]));
+process.env.AS_SIMD_TARGET = "x64";
+process.env.AS_SIMD_ROW_THRESHOLDS = "0";
+for (const [i, set] of punctuation.entries()) {
+  const mask = [...set]
+    .map((k) =>
+      sparse.i8x16.bitmask(
+        sparse.i8x16.eq(
+          sparse.local.get(1, b.v128),
+          sparse.v128.const(Array(16).fill(k)),
+        ),
+      ),
+    )
+    .reduce((left, right) => sparse.i32.or(left, right));
+  const classified = new ByteSetRewriter(sparse).rewrite(mask);
+  assert.notEqual(classified, mask);
+  sparse.addFunction(
+    "sparse" + i,
+    b.i32,
+    b.i32,
+    [b.v128],
+    sparse.block(
+      null,
+      [
+        sparse.local.set(1, sparse.v128.load(0, 1, sparse.local.get(0, b.i32))),
+        classified,
+      ],
+      b.i32,
+    ),
+  );
+  sparse.addFunctionExport("sparse" + i, "sparse" + i);
+}
+assert.match(sparse.emitText(), /i16x8.shr_u/);
+assert.match(sparse.emitText(), /v128.xor/);
+const {
+  instance: { exports: sparseApi },
+} = await WebAssembly.instantiate(sparse.emitBinary());
+const input = new Uint8Array(sparseApi.memory.buffer, 1, 16);
+for (let word = 0; word < 65536; word++) {
+  for (let lane = 0; lane < 16; lane += 2) {
+    input[lane] = word + lane;
+    input[lane + 1] = (word >> 8) - lane;
+  }
+  for (const [i, set] of punctuation.entries()) {
+    let expected = 0;
+    for (let lane = 0; lane < 16; lane++)
+      if (set.has(input[lane])) expected |= 1 << lane;
+    assert.equal(sparseApi["sparse" + i](1), expected);
+  }
+}
+sparse.dispose();
+console.log(
+  "Sparse byte classifiers matched every adjacent byte pair and rejected colliding nonmembers.",
 );

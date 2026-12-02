@@ -103,6 +103,13 @@ export class ByteSetRewriter {
             process.env["AS_SIMD_ROW_THRESHOLDS"] !== "0") {
             classified = byteThresholdTable(m, set, get, root.type !== b.v128);
         }
+        if (!classified &&
+            comparisons >= 4 &&
+            members.length <= 16 &&
+            process.env["AS_SIMD_TARGET"] === "x64" &&
+            process.env["AS_SIMD_SPARSE_KEYS"] !== "0") {
+            classified = sparseByteTable(m, members, get);
+        }
         if (!classified) {
             const rows = Array.from({ length: 16 }, (_, i) => set
                 .slice(i * 16, i * 16 + 16)
@@ -120,4 +127,23 @@ export class ByteSetRewriter {
             ? m.block(null, [...operands.map((x) => m.drop(x)), result], root.type)
             : result;
     }
+}
+function sparseByteTable(m, members, get) {
+    for (const fold of [false, true]) {
+        for (let shift = 1; shift <= 4; shift++) {
+            const key = (x) => ((x >> shift) ^ (fold ? x : 0)) & 15;
+            if (new Set(members.map(key)).size !== members.length)
+                continue;
+            const keys = Array(16).fill(0);
+            keys[0] = 1 << shift;
+            for (const byte of members)
+                keys[key(byte)] = byte;
+            let indices = m.i16x8.shr_u(get(), m.i32.const(shift));
+            if (fold)
+                indices = m.v128.xor(get(), indices);
+            indices = m.v128.and(indices, m.v128.const(Array(16).fill(15)));
+            return m.i8x16.eq(get(), m.i8x16.swizzle(m.v128.const(keys), indices));
+        }
+    }
+    return 0;
 }
