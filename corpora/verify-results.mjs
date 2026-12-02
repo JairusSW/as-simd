@@ -241,6 +241,7 @@ const pairs = [
   ["hub-swar-load-reuse", "index-swar-boxed-loads", "index-swar"],
   ["hub-swar-reuse-vs-unfused", "index-swar-unfused", "index-swar"],
   ["hub-swar-reuse-vs-simd", "index-native", "index-swar"],
+  ...["portable", "arm64"].map(mode => ["arm64-scheduler-" + mode, "index-" + mode, "scheduled-" + mode]),
   ["arm64-cohort-handwritten", "index-handwritten", "index-arm64"],
   ["arm64-byte-range", "index-native", "index-arm64"],
   ["hub-json-string-packed", "json-string-native", "json-string-x64-1"],
