@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
+import { bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
@@ -224,6 +225,10 @@ export class VectorLoopUnroller {
       strides.set(set.index, step);
       body.pop();
     }
+    const bulk =
+      !range && process.env["AS_SIMD_BULK_MEMORY"] !== "0"
+        ? bulkVectorMemory(m, body, strides, counterIndex)
+        : 0;
     if (range) {
       const { left, right, op } = range;
       const induction = node<b.LocalGetInfo>(left, b.LocalGetId);
@@ -274,6 +279,7 @@ export class VectorLoopUnroller {
     copies.push(m.br(label, enough()));
     // Execute the original header on exit, including its final post-decrement.
     return m.block(null, [
+      ...(bulk ? [bulk] : []),
       m.if(enough(), m.loop(label, m.block(null, copies))),
       expr,
     ]);

@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
+import { bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
@@ -188,6 +189,9 @@ export class VectorLoopUnroller {
             strides.set(set.index, step);
             body.pop();
         }
+        const bulk = !range && process.env["AS_SIMD_BULK_MEMORY"] !== "0"
+            ? bulkVectorMemory(m, body, strides, counterIndex)
+            : 0;
         if (range) {
             const { left, right, op } = range;
             const induction = node(left, b.LocalGetId);
@@ -220,6 +224,7 @@ export class VectorLoopUnroller {
             copies.push(m.local.set(counterIndex, m.i32.sub(getCount(), m.i32.const(factor))));
         copies.push(m.br(label, enough()));
         return m.block(null, [
+            ...(bulk ? [bulk] : []),
             m.if(enough(), m.loop(label, m.block(null, copies))),
             expr,
         ]);
