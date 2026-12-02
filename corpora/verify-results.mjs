@@ -6,6 +6,22 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...[1048576, 16777216].map((n) => [
+    "hub-jsc-tuned-" + n,
+    "index-native",
+    "index-jsc",
+  ]),
+  ...["canada", "citm_catalog", "twitter"].map((name) => [
+    "hub-jsc-tuned-" + name,
+    "models/" + name + "-native",
+    "models/" + name + "-jsc",
+  ]),
+  ["hub-jsc-tuned-utf", "installed-utf-native", "installed-utf-jsc"],
+  ...["bun", "node"].flatMap((engine) => [
+    ["hub-merge-" + engine + "-native", "index-native", "index-jsc"],
+    ["hub-merge-" + engine + "-handwritten", "index-handwritten", "index-jsc"],
+    ["hub-merge-" + engine + "-complement", "index-x64", "index-jsc"],
+  ]),
   ["hub-jsc-native", "index-native", "index-x64"],
   ["hub-jsc-handwritten", "index-handwritten", "index-x64"],
   ...["index-portable", "scheduled-portable"].map((mode) => [

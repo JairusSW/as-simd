@@ -14,7 +14,10 @@ import { VectorLoopUnroller } from "./unroll.js";
  * then simplify their consumers and schedule the enclosing loop last. */
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
-  private readonly arm64 = process.env["AS_SIMD_TARGET"] === "arm64";
+  private readonly mergeMasks =
+    process.env["AS_SIMD_TARGET"] === "arm64" ||
+    (process.env["AS_SIMD_TARGET"] === "x64" &&
+      process.env["AS_SIMD_ENGINE"] === "jsc");
   private readonly tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
   private readonly scalar =
     process.env["AS_SIMD_TARGET"] === "x64" ||
@@ -61,8 +64,8 @@ export class VectorOptimizer extends ExpressionRewriter {
       case b.BinaryId:
         if (this.relaxSwizzles) rewritten = boundedSwizzle(this.module, expr);
         if (rewritten !== expr) break;
-        if (this.arm64) rewritten = this.masks.rewrite(expr);
-        else if (this.countMasks)
+        if (this.mergeMasks) rewritten = this.masks.rewrite(expr);
+        if (rewritten === expr && this.countMasks)
           rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
         break;
       case b.LoopId:

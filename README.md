@@ -580,6 +580,8 @@ Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot p
 
 With `--enable relaxed-simd`, the x64 optimizer can select a relaxed swizzle for masked or shifted indices proven to fit in four bits.
 
+For AMD64 deployments on Bun/JavaScriptCore, set `AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc` when compiling. This groups Boolean operations on same-width lane masks before extracting their bits into an integer register. The x64 default retains a schedule measured on V8.
+
 On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.
 
 Scalar builds also specialize generic memory helpers for `v128`. For example, `load<T>`, `store<T>`, `sizeof<T>()` and `alignof<T>()` use vector layout when called with a vector alias from another module. SIMD code in AssemblyScript packages imported from `node_modules` uses the same fallback as application source.

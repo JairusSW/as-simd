@@ -41,7 +41,7 @@ for (const { name, source, root: type } of workloads) {
       type +
       ">(value); }\n",
   );
-  for (const variant of ["native", "portable", "arm64", "x64"]) {
+  for (const variant of ["native", "portable", "arm64", "x64", "jsc"]) {
     execFileSync(
       "node_modules/.bin/asc",
       [
@@ -65,7 +65,8 @@ for (const { name, source, root: type } of workloads) {
         stdio: "inherit",
         env: {
           ...process.env,
-          AS_SIMD_TARGET: variant,
+          AS_SIMD_TARGET: variant === "jsc" ? "x64" : variant,
+          AS_SIMD_ENGINE: variant === "jsc" ? "jsc" : "",
           JSON_MODE: "SIMD",
           JSON_STRICT: "true",
           JSON_CACHE: "0",

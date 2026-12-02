@@ -11,7 +11,9 @@ import { VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
-    arm64 = process.env["AS_SIMD_TARGET"] === "arm64";
+    mergeMasks = process.env["AS_SIMD_TARGET"] === "arm64" ||
+        (process.env["AS_SIMD_TARGET"] === "x64" &&
+            process.env["AS_SIMD_ENGINE"] === "jsc");
     tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
     scalar = process.env["AS_SIMD_TARGET"] === "x64" ||
         process.env["AS_SIMD_GP_REDUCTIONS"] === "1";
@@ -53,9 +55,9 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = boundedSwizzle(this.module, expr);
                 if (rewritten !== expr)
                     break;
-                if (this.arm64)
+                if (this.mergeMasks)
                     rewritten = this.masks.rewrite(expr);
-                else if (this.countMasks)
+                if (rewritten === expr && this.countMasks)
                     rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
                 break;
             case b.LoopId:

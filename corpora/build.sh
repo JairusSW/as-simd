@@ -81,3 +81,5 @@ for width in 8 16; do
 done
 AS_SIMD_TARGET=x64 AS_SIMD_STREAM_FACTOR=16 AS_SIMD_STREAM_TAIL=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-single-tail.wasm"
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-single-8.wasm" "$out/index-single-16.wasm" "$out/index-single-tail.wasm"
+AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-jsc.wasm"
+node corpora/check.mjs "$out/index-native.wasm" "$out/index-jsc.wasm"
