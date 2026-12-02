@@ -846,3 +846,21 @@ Four kernels compute the magnitude of signed samples at byte, halfword, word, an
 Each ratio combines nine paired rounds in each of two fresh processes with opposite module order. Enabling the magnitude rewrite alone improved throughput by 1.10–3.48× on V8 and 1.42–2.52× on JavaScriptCore. The handwritten and automatically rewritten sources produce byte-identical Wasm under the same transform. [V8 plain](results/hub-magnitude-node-plain-forward.jsonl), [V8 reversed](results/hub-magnitude-node-plain-reverse.jsonl), [JSC plain](results/hub-magnitude-bun-plain-forward.jsonl), [JSC reversed](results/hub-magnitude-bun-plain-reverse.jsonl), [V8 isolated](results/hub-magnitude-node-control-forward.jsonl), [JSC isolated](results/hub-magnitude-bun-control-forward.jsonl).
 
 Run `npm run build:transform && sh corpora/lane-magnitude/build.sh` to compile, check all four kernels against a scalar oracle, and verify binary equality. The checks include signed extrema, unaligned input and overlapping output. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/lane-magnitude/plain.wasm build/corpora/lane-magnitude/auto.wasm corpora/frame-blend/plain.ts 65536 134217728`. Substitute `bun` for JavaScriptCore and swap the modules for the reversed run. Set `AS_SIMD_LANE_MAGNITUDE=0` to disable the rewrite.
+
+### Selecting lane extrema with Boolean masks
+
+For integer vectors, `x ^ ((x ^ y) & (x < y))` takes the larger lane from the two inputs. Reversing the comparison takes the smaller lane. The portable transform recognizes signed and unsigned 8-, 16- and 32-bit lanes and preserves the original input evaluations. The three standalone functions in [extrema.ts](bit-select/extrema.ts) compile to the **same Wasm bytes** as the hand-written minimum or maximum with no transform. With the rule disabled, the output matches the plain Boolean implementation byte-for-byte.
+
+| 64 KiB kernel | Ryzen/V8 vs plain | Ryzen/JavaScriptCore vs plain |
+|---|---:|---:|
+| Pixel maximum, unsigned bytes | 1.48× | 1.30× |
+| Sample minimum, signed 16-bit | 1.19× | 1.15× |
+| Counter maximum, unsigned 32-bit | 1.42× | 1.30× |
+
+Each entry combines the paired medians from two separate processes with opposite module orders. The identical-binary control for sample minimum measured 0.91× on JavaScriptCore, so small timing differences are uncertain. The simpler substitution of a single `v128.bitselect` for Boolean arithmetic on arbitrary masks averaged 0.98–1.00× across the two orders for both kernels and engines. We kept that substitution out of the default profile. [V8 forward](results/hub-masked-extrema-node-plain-forward.jsonl), [V8 reverse](results/hub-masked-extrema-node-plain-reverse.jsonl), [JavaScriptCore forward](results/hub-masked-extrema-bun-plain-forward.jsonl), [JavaScriptCore reverse](results/hub-masked-extrema-bun-plain-reverse.jsonl), [handwritten control](results/hub-masked-extrema-bun-hand-forward.jsonl).
+
+Run `npm run build:transform && sh corpora/bit-select/build.sh` to compile and check both experiments. Under the host timing lock, invoke the paired runner as follows. Repeat with the two module paths exchanged and with Bun for JavaScriptCore.
+
+```sh
+node corpora/applications/run.mjs build/corpora/bit-select/plain.wasm build/corpora/bit-select/auto.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728
+```

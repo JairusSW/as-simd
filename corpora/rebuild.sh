@@ -15,6 +15,7 @@ sh corpora/frame-blend/build.sh
 sh corpora/frame-difference/build.sh
 sh corpora/lane-clamp/build.sh
 sh corpora/lane-magnitude/build.sh
+sh corpora/bit-select/build.sh
 sh corpora/byte-permutations/build.sh
 sh corpora/record-copy/build.sh
 sh corpora/managed-records/build.sh

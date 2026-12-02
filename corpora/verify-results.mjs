@@ -38,6 +38,14 @@ for (const rule of ["clamp","magnitude"]) for (const engine of ["node", "bun"]) 
 }
 const pairs = [
   ...lanePairs,
+  ...["node", "bun"].flatMap(engine => [
+    ...[0, 1].map(a => ["hub-bit-select-" + engine + "-" + a, "bit-select/" + a, "bit-select/" + (1-a)]),
+    ...["plain", "hand", "control"].flatMap(base => {
+      const prefix = "hub-masked-extrema-" + engine + "-" + base;
+      return [[prefix + "-forward", "bit-select/" + base, "bit-select/auto"],
+        [prefix + "-reverse", "bit-select/auto", "bit-select/" + base]];
+    }),
+  ]),
   ...managedRecordPairs,
   ...collectorPairs,
   ...["node", "bun"].map(engine =>
@@ -530,6 +538,13 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
+  if (baseline.startsWith("bit-select/")) {
+    const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
+    const hash = createHash("sha256").update(payload).digest("hex");
+    if (rows.some(r => r.arch !== "x64" || r.inputSha256 !== hash || r.length !== 65536 ||
+        r.callsPerRound !== 2048 || r.engine !== (receipt.includes("-node-") ? "V8" : "JavaScriptCore")))
+      throw Error(receipt + " has unexpected benchmark settings");
+  }
   if (receipt.startsWith("hub-flags-") || receipt.startsWith("hub-managed-final-") || receipt.startsWith("hub-clamp-") || receipt.startsWith("hub-magnitude-")) {
     const input = readFileSync(resolve(corpus, "frame-blend/plain.ts"));
     const hash = createHash("sha256").update(input).digest("hex");
@@ -539,7 +554,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|bit-select|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
