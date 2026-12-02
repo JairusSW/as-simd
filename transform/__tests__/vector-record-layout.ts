@@ -66,3 +66,14 @@ export function interleavedRead(ptr: usize): i64 {
   const saved = v128_swar.take_hi();
   return saved + i64x2.extract_lane(snapshot, 0);
 }
+
+let receivers: u32 = 0;
+@inline function receiver(ptr: usize, id: u32): Header {
+  receivers = receivers * 10 + id;
+  return changetype<Header>(ptr);
+}
+export function moveWithReceivers(dst: usize, src: usize): u32 {
+  receivers = 0;
+  receiver(dst, 1).samples = receiver(src, 2).samples;
+  return receivers;
+}

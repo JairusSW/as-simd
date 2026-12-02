@@ -50,6 +50,9 @@ for (const mode of ["native", "fallback", "unoptimized"]) {
   assert.equal(data.getBigInt64(ptr + 24, true), -9n);
   data.setBigInt64(ptr + 24, 733n, true);
   assert.equal(api.readRecord(ptr), 733n);
+  assert.equal(api.moveWithReceivers(ptr + 7, ptr), 12);
+  assert.equal(data.getBigInt64(ptr + 23, true), 0x1234567812345678n);
+  assert.equal(data.getBigInt64(ptr + 31, true), 733n);
   for (const bad of [data.byteLength - 24, -16]) {
     const before = new Uint8Array(api.memory.buffer).slice(-16);
     assert.throws(

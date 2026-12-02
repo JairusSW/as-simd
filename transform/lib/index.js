@@ -31,6 +31,8 @@ export default class AsSimdTransform extends Transform {
     fieldAccessors = new FieldAccessors();
     fallbackSources = 0;
     afterParse(parser) {
+        this.fieldAccessors = new FieldAccessors();
+        this.fallbackSources = 0;
         if (process.env["AS_SIMD_AUTO_INJECT"] === "0")
             return;
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&

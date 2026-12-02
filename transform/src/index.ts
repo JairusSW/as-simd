@@ -36,10 +36,12 @@ function wideIntrinsicsEnabled(): boolean {
 }
 
 export default class AsSimdTransform extends Transform {
-  private readonly fieldAccessors = new FieldAccessors();
+  private fieldAccessors = new FieldAccessors();
   private fallbackSources = 0;
 
   afterParse(parser: Parser): void {
+    this.fieldAccessors = new FieldAccessors();
+    this.fallbackSources = 0;
     if (process.env["AS_SIMD_AUTO_INJECT"] === "0") return;
     const injectV128 =
       process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
