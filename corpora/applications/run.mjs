@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { cpus } from "node:os";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
@@ -5,9 +7,20 @@ import { performance } from "node:perf_hooks";
 const [baseline, candidate, input] = process.argv.slice(2);
 const corpus = readFileSync(input);
 const length = 65536;
+assert.ok(corpus.length, "the benchmark payload is empty");
+const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const provenance = {
+  cpu: cpus()[0].model,
+  node: process.version,
+  v8: process.versions.v8,
+  inputSha256: hash(corpus),
+  moduleSha256: [],
+};
 const variants = [];
 for (const path of [baseline, candidate]) {
-  const { instance } = await WebAssembly.instantiate(readFileSync(path), {
+  const wasm = readFileSync(path);
+  provenance.moduleSha256.push(hash(wasm));
+  const { instance } = await WebAssembly.instantiate(wasm, {
     env: {
       abort() {
         throw Error("AssemblyScript abort");
@@ -54,7 +67,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
     JSON.stringify({
       name,
       arch: process.arch,
-      node: process.version,
+      ...provenance,
       median: ratios[4],
       samples,
     }),

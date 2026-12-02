@@ -5,16 +5,14 @@ out=build/corpora
 mkdir -p "$out"
 npm run build:transform
 asc=node_modules/.bin/asc
-for entry in applications/index json-scan/hand; do
-  name=$(basename "$entry")
-  "$asc" "corpora/$entry.ts" --config none --enable simd -O3 -o "$out/$name-native.wasm"
-  AS_SIMD_TARGET=arm64 "$asc" "corpora/$entry.ts" --config none --enable simd -O3 --transform ./transform -o "$out/$name-arm64.wasm"
+src=corpora/applications/index.ts
+"$asc" "$src" --config none --enable simd -O3 -o "$out/index-native.wasm"
+"$asc" "$src" --config none -O3 --transform ./transform -o "$out/index-swar.wasm"
+for target in portable arm64 x64; do
+  AS_SIMD_TARGET="$target" "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-$target.wasm"
 done
-"$asc" corpora/applications/index.ts --config none -O3 --transform ./transform -o "$out/index-swar.wasm"
-AS_SIMD_UNROLL=1 "$asc" corpora/applications/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/index-unroll.wasm"
-node corpora/check.mjs "$out/index-native.wasm" "$out/index-arm64.wasm" "$out/index-unroll.wasm" "$out/index-swar.wasm"
-AS_SIMD_TARGET=x64 "$asc" corpora/applications/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/index-x64.wasm"
-node corpora/check.mjs "$out/index-native.wasm" "$out/index-x64.wasm"
+node corpora/check.mjs "$out/index-native.wasm" "$out/index-arm64.wasm" "$out/index-x64.wasm" "$out/index-portable.wasm" "$out/index-swar.wasm"
+"$asc" corpora/json-scan/hand.ts --config none --enable simd -O3 -o "$out/hand-native.wasm"
 for variant in native bitmap; do
   "$asc" "corpora/mixed/$variant.ts" --config none --enable simd -O3 -o "$out/mixed-$variant.wasm"
 done

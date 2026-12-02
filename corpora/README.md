@@ -1,6 +1,6 @@
 # AssemblyScript SIMD corpus
 
-Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, ARM64 mask-fused SIMD, and scalar fallback modules in `build/corpora/`. Both SIMD configurations use the same compiler and optimization level.
+Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
 The applications module exports 24 kernels. The input classifier kernels return counts. The image, audio, bitmap and numeric kernels write output spans. The separate handwritten JSON scanner unrolls four blocks and skips mask extraction when a group contains no escapes.
 
