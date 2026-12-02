@@ -125,18 +125,21 @@ export function maskedExtremum(m: b.Module, expr: number): number {
   if (outer.op !== b.XorVec128) return expr;
   const mask = b.getExpressionInfo(outer.right) as b.BinaryInfo;
   if (mask.id !== b.BinaryId || mask.op !== b.AndVec128) return expr;
-  const delta = b.getExpressionInfo(mask.left) as b.BinaryInfo;
-  const compare = b.getExpressionInfo(mask.right) as b.BinaryInfo;
-  if (delta.id !== b.BinaryId || delta.op !== b.XorVec128 ||
-      compare.id !== b.BinaryId || !reversedExtremum.has(compare.op)) return expr;
-  for (const [read, y] of [[delta.left, delta.right], [delta.right, delta.left]]) {
+  const first = b.getExpressionInfo(mask.left) as b.BinaryInfo;
+  const second = b.getExpressionInfo(mask.right) as b.BinaryInfo;
+  if (first.id !== b.BinaryId || second.id !== b.BinaryId) return expr;
+  const compareFirst = first.op !== b.XorVec128;
+  const comparison = compareFirst ? first.op : second.op;
+  if ((compareFirst && second.op !== b.XorVec128) || !reversedExtremum.has(comparison)) return expr;
+  // Keep the original x and the first evaluation of y. The other reads must
+  // refer to those same values after any assignments made while evaluating y.
+  for (const [read, y] of [[first.left, first.right], [first.right, first.left]]) {
     if (!matchesSaved(outer.left, read) || !preserves(y, read)) continue;
-    let op: number | undefined;
-    if (sameThreshold(read, compare.left) && matchesSaved(y, compare.right))
-      op = reversedExtremum.get(compare.op);
-    else if (sameThreshold(read, compare.right) && matchesSaved(y, compare.left))
-      op = extremum.get(compare.op);
-    if (op !== undefined) return raw._BinaryenBinary(m.ptr, op, outer.left, y);
+    const xOnLeft = sameThreshold(read, second.left) && matchesSaved(y, second.right);
+    if (!xOnLeft && !(sameThreshold(read, second.right) && matchesSaved(y, second.left))) continue;
+    const xComparedFirst = compareFirst ? read === first.left : xOnLeft;
+    const op = (xComparedFirst ? reversedExtremum : extremum).get(comparison)!;
+    return raw._BinaryenBinary(m.ptr, op, outer.left, y);
   }
   return expr;
 }

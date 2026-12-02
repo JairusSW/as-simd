@@ -9,13 +9,16 @@ function rewrite(a, c, mask, expected) {
   const result = new VectorReductionRewriter(m).fuseExtremum(original);
   if (expected === null) assert.equal(result, original);
   else assert.equal(b.getExpressionInfo(result).op, expected);
-  const delta = b.parseText(`(module (func $blend (param v128 v128) (result v128)
-    (v128.xor ${c} (v128.and (v128.xor ${c} ${a}) ${mask}))))`);
-  const blend = b.getFunctionInfo(delta.getFunction("blend")).body;
-  const fused = maskedExtremum(delta, blend);
-  if (expected === null) assert.equal(fused, blend);
-  else assert.equal(b.getExpressionInfo(fused).op, expected);
-  delta.dispose();
+  const xor = `(v128.xor ${c} ${a})`;
+  for (const bits of [`${xor} ${mask}`, `${mask} ${xor}`]) {
+    const delta = b.parseText(`(module (func $blend (param v128 v128) (result v128)
+      (v128.xor ${c} (v128.and ${bits}))))`);
+    const blend = b.getFunctionInfo(delta.getFunction("blend")).body;
+    const fused = maskedExtremum(delta, blend);
+    if (expected === null) assert.equal(fused, blend);
+    else assert.equal(b.getExpressionInfo(fused).op, expected);
+    delta.dispose();
+  }
   m.dispose();
 }
 const a = "(local.get 0)",
