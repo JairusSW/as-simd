@@ -107,6 +107,40 @@ function preserves(expr: number, read: number): boolean {
   }
 }
 
+function matchesSaved(arm: number, operand: number): boolean {
+  if (sameThreshold(arm, operand)) return true;
+  const saved = b.getExpressionInfo(arm) as b.LocalSetInfo;
+  const read = b.getExpressionInfo(operand) as b.LocalGetInfo;
+  return (
+    saved.id === b.LocalSetId &&
+    saved.isTee &&
+    read.id === b.LocalGetId &&
+    saved.index === read.index
+  );
+}
+
+// x ^ ((x ^ y) & cmp(x, y)) picks y where the comparison holds.
+export function maskedExtremum(m: b.Module, expr: number): number {
+  const outer = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (outer.op !== b.XorVec128) return expr;
+  const mask = b.getExpressionInfo(outer.right) as b.BinaryInfo;
+  if (mask.id !== b.BinaryId || mask.op !== b.AndVec128) return expr;
+  const delta = b.getExpressionInfo(mask.left) as b.BinaryInfo;
+  const compare = b.getExpressionInfo(mask.right) as b.BinaryInfo;
+  if (delta.id !== b.BinaryId || delta.op !== b.XorVec128 ||
+      compare.id !== b.BinaryId || !reversedExtremum.has(compare.op)) return expr;
+  for (const [read, y] of [[delta.left, delta.right], [delta.right, delta.left]]) {
+    if (!matchesSaved(outer.left, read) || !preserves(y, read)) continue;
+    let op: number | undefined;
+    if (sameThreshold(read, compare.left) && matchesSaved(y, compare.right))
+      op = reversedExtremum.get(compare.op);
+    else if (sameThreshold(read, compare.right) && matchesSaved(y, compare.left))
+      op = extremum.get(compare.op);
+    if (op !== undefined) return raw._BinaryenBinary(m.ptr, op, outer.left, y);
+  }
+  return expr;
+}
+
 export class VectorReductionRewriter {
   private readonly fuseDots = simdTarget() === "x64";
 
@@ -120,27 +154,16 @@ export class VectorReductionRewriter {
     const compare = b.getExpressionInfo(select.c) as b.BinaryInfo;
     if (compare.id !== b.BinaryId || !reversedExtremum.has(compare.op))
       return expr;
-    const matches = (arm: number, operand: number) => {
-      if (sameThreshold(arm, operand)) return true;
-      const saved = b.getExpressionInfo(arm) as b.LocalSetInfo;
-      const read = b.getExpressionInfo(operand) as b.LocalGetInfo;
-      return (
-        saved.id === b.LocalSetId &&
-        saved.isTee &&
-        read.id === b.LocalGetId &&
-        saved.index === read.index
-      );
-    };
     let op: number | undefined;
     if (
-      matches(select.a, compare.left) &&
-      matches(select.b, compare.right) &&
+      matchesSaved(select.a, compare.left) &&
+      matchesSaved(select.b, compare.right) &&
       preserves(select.b, compare.left)
     )
       op = extremum.get(compare.op);
     else if (
-      matches(select.a, compare.right) &&
-      matches(select.b, compare.left) &&
+      matchesSaved(select.a, compare.right) &&
+      matchesSaved(select.b, compare.left) &&
       preserves(select.b, compare.right)
     )
       op = reversedExtremum.get(compare.op);

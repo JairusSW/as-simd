@@ -94,6 +94,41 @@ function preserves(expr, read) {
             return false;
     }
 }
+function matchesSaved(arm, operand) {
+    if (sameThreshold(arm, operand))
+        return true;
+    const saved = b.getExpressionInfo(arm);
+    const read = b.getExpressionInfo(operand);
+    return (saved.id === b.LocalSetId &&
+        saved.isTee &&
+        read.id === b.LocalGetId &&
+        saved.index === read.index);
+}
+export function maskedExtremum(m, expr) {
+    const outer = b.getExpressionInfo(expr);
+    if (outer.op !== b.XorVec128)
+        return expr;
+    const mask = b.getExpressionInfo(outer.right);
+    if (mask.id !== b.BinaryId || mask.op !== b.AndVec128)
+        return expr;
+    const delta = b.getExpressionInfo(mask.left);
+    const compare = b.getExpressionInfo(mask.right);
+    if (delta.id !== b.BinaryId || delta.op !== b.XorVec128 ||
+        compare.id !== b.BinaryId || !reversedExtremum.has(compare.op))
+        return expr;
+    for (const [read, y] of [[delta.left, delta.right], [delta.right, delta.left]]) {
+        if (!matchesSaved(outer.left, read) || !preserves(y, read))
+            continue;
+        let op;
+        if (sameThreshold(read, compare.left) && matchesSaved(y, compare.right))
+            op = reversedExtremum.get(compare.op);
+        else if (sameThreshold(read, compare.right) && matchesSaved(y, compare.left))
+            op = extremum.get(compare.op);
+        if (op !== undefined)
+            return raw._BinaryenBinary(m.ptr, op, outer.left, y);
+    }
+    return expr;
+}
 export class VectorReductionRewriter {
     module;
     fuseDots = simdTarget() === "x64";
@@ -107,23 +142,13 @@ export class VectorReductionRewriter {
         const compare = b.getExpressionInfo(select.c);
         if (compare.id !== b.BinaryId || !reversedExtremum.has(compare.op))
             return expr;
-        const matches = (arm, operand) => {
-            if (sameThreshold(arm, operand))
-                return true;
-            const saved = b.getExpressionInfo(arm);
-            const read = b.getExpressionInfo(operand);
-            return (saved.id === b.LocalSetId &&
-                saved.isTee &&
-                read.id === b.LocalGetId &&
-                saved.index === read.index);
-        };
         let op;
-        if (matches(select.a, compare.left) &&
-            matches(select.b, compare.right) &&
+        if (matchesSaved(select.a, compare.left) &&
+            matchesSaved(select.b, compare.right) &&
             preserves(select.b, compare.left))
             op = extremum.get(compare.op);
-        else if (matches(select.a, compare.right) &&
-            matches(select.b, compare.left) &&
+        else if (matchesSaved(select.a, compare.right) &&
+            matchesSaved(select.b, compare.left) &&
             preserves(select.b, compare.right))
             op = reversedExtremum.get(compare.op);
         if (op === undefined)

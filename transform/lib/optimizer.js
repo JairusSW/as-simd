@@ -15,7 +15,7 @@ import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
-import { VectorReductionRewriter } from "./vector-reduction.js";
+import { maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
@@ -36,6 +36,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     countMasks = simdTarget() === "x64" &&
         process.env["AS_SIMD_MASK_COUNTS"] !== "0";
     laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
+    maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
@@ -131,6 +132,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.maskedExtrema)
+                    rewritten = maskedExtremum(this.module, expr);
+                if (rewritten !== expr)
+                    break;
                 rewritten = fusePackedArithmetic(this.module, expr);
                 if (rewritten !== expr)
                     break;
