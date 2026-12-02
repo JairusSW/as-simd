@@ -661,3 +661,7 @@ for (const name of ["canada", "citm_catalog", "twitter"]) {
       throw Error("Owned-model profile differs from " + name + " " + phase);
   }
 }
+
+execFileSync(process.execPath, ["corpora/loop-constants/current-report.mjs"], {
+  cwd: resolve(corpus, ".."),
+});

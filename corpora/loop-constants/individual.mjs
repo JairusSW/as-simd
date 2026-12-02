@@ -12,7 +12,8 @@ const names = WebAssembly.Module.exports(source)
   .map((e) => e.name);
 assert.equal(names.length, 24);
 const [mode, baseline, candidate, payload] = process.argv.slice(2);
-const variants = mode === "build-streams" ? ["streams"] : [
+const current = mode === "build-current";
+const variants = current ? ["native", "hand", "current-portable", "current-x64"] : mode === "build-streams" ? ["streams"] : [
   "native",
   "hand",
   "default-before-fold",
@@ -22,7 +23,7 @@ const variants = mode === "build-streams" ? ["streams"] : [
 ];
 for (const name of names) {
   const dir = out + "/" + name;
-  if (mode === "build" || mode === "build-streams") {
+  if (current || mode === "build" || mode === "build-streams") {
     mkdirSync(dir, { recursive: true });
     for (const variant of variants) {
       const entry = dir + "/" + (variant === "hand" ? "hand" : "app") + ".ts";
@@ -52,7 +53,11 @@ for (const name of names) {
           dir + "/" + variant + ".wasm",
         ],
         {
-          env: {
+          env: current ? {
+            ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+              !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS")),
+            ...(variant === "current-x64" ? {AS_SIMD_TARGET: "x64"} : {}),
+          } : {
             ...process.env,
             AS_SIMD_TARGET: variant.startsWith("x64") ? "x64" : "",
             AS_SIMD_LOOP_CONSTANTS: "1",

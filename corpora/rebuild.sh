@@ -44,4 +44,5 @@ sh corpora/call-arity/build.sh
 sh corpora/literal-pairs/build.sh
 node corpora/short-copy/build.mjs
 node corpora/short-copy/check.mjs
+node corpora/loop-constants/individual.mjs build-current
 node corpora/verify-results.mjs
