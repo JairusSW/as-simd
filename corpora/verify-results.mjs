@@ -6,6 +6,15 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...[0, 4].flatMap((base) => [
+    ...["node", "bun"].flatMap((engine) => [1, 2, 3].map((gp) => [
+      "hub-packed-alu-" + engine + "-" + base + "-" + gp,
+      "alu-mix/packed-" + base, "alu-mix/packed-" + gp,
+    ])),
+    ...[1, 2, 3].map((r) => [
+      "hub-packed-confirm-" + base + "-" + r, "alu-mix/packed-" + base, "alu-mix/packed-2",
+    ]),
+  ]),
   ...["node", "bun"].flatMap((engine) => [
     ...[1, 2, 3, 4].map((gp) => [
       "hub-alu-" + engine + "-" + gp, "alu-mix/gp-0", "alu-mix/gp-" + gp,
