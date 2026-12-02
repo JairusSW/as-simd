@@ -292,19 +292,22 @@ for (const [receipt, baseline, candidate] of pairs) {
   const fullCohort = [baseline, candidate].every((name) =>
     /^(index-|scheduled-)/.test(name),
   );
-  if (fullCohort) {
+  const experiment = [baseline, candidate].every(name =>
+    /^(?:alu-mix|float-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+  );
+  if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
       .filter((item) => item.kind === "function" && !item.name.startsWith("__"))
       .map((item) => item.name);
     const observed = new Set(rows.map((row) => row.name));
     if (
-      names.length !== 24 ||
+      (fullCohort && names.length !== 24) ||
+      !names.length ||
       rows.length !== names.length ||
       !names.every((name) => observed.has(name))
     ) {
       throw Error(
-        receipt +
-          " must contain one measurement for each of the 24 program exports",
+        receipt + " must contain one measurement for each benchmark export",
       );
     }
     for (const row of rows) {
