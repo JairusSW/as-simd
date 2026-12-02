@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const output = "build/transform-tests";
@@ -48,6 +48,16 @@ function compileVectors(name, fixtureName, simd, extra = []) {
   execFileSync("node_modules/.bin/asc", [...args, ...extra], {
     stdio: "inherit",
   });
+}
+
+for (const features of [[], ["--enable", "simd"]]) {
+  const result = spawnSync("node_modules/.bin/asc", [
+    "transform/__tests__/invalid-generic-field.ts", "--config", "none",
+    "--transform", "./transform", "--noEmit", ...features,
+  ], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /TS2564:.*RecordValue.*#first/);
+  assert.match(result.stderr, /TS2540:.*#previous/);
 }
 
 compile("v128-fallback", false);
@@ -423,3 +433,9 @@ for (const { exports: api } of [native, fallback]) {
 
 for (const { exports: api } of [native, fallback])
   assert.equal(api.arrayScalars(-9.5, 270), 4.5);
+
+for (const { exports: api } of [native, fallback]) {
+  assert.equal(api.genericFieldDefault(91n), 91n);
+  assert.equal(api.genericFieldDefault(-27n), -27n);
+  assert.equal(api.ordinaryGenericFields(), 8);
+}

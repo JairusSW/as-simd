@@ -163,7 +163,7 @@ export function lowerVectorMemory(
       names.add(param.name.text);
     for (const type of scope.typeParameters ?? []) names.add(type.name.text);
     if (node instanceof InterfaceDeclaration) return node;
-    if (direct && (node instanceof FieldDeclaration ||
+    if (direct && ((node instanceof FieldDeclaration && (node.flags & CommonFlags.Static)) ||
         (node instanceof VariableDeclaration && globals.has(node))) &&
         !node.initializer && !(node.flags & (CommonFlags.Ambient | CommonFlags.Declare | CommonFlags.Abstract)) &&
         node.type instanceof NamedTypeNode) {

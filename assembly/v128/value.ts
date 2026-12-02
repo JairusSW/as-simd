@@ -647,3 +647,10 @@ export class V128Fallback {
     );
   }
 }
+
+// Native globals and object fields begin with all 128 bits clear.
+function makeZero(): V128Fallback {
+  return new V128Fallback(0, 0);
+}
+
+@lazy export const zeroVector = makeZero();

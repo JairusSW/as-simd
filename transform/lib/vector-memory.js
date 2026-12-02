@@ -113,7 +113,7 @@ export function lowerVectorMemory(source, direct, helper) {
             names.add(type.name.text);
         if (node instanceof InterfaceDeclaration)
             return node;
-        if (direct && (node instanceof FieldDeclaration ||
+        if (direct && ((node instanceof FieldDeclaration && (node.flags & 32)) ||
             (node instanceof VariableDeclaration && globals.has(node))) &&
             !node.initializer && !(node.flags & (32768 | 4 | 128)) &&
             node.type instanceof NamedTypeNode) {

@@ -147,6 +147,42 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
     }
     return rewritten;
 }
+export function initializeVectorFields(program, baseDir) {
+    const defaults = new Map();
+    for (const file of program.filesByName.values()) {
+        const path = file.source.normalizedPath;
+        if (!path.endsWith("/v128/value.ts") || !isAsSimdSource(path, baseDir))
+            continue;
+        const prefix = file.source.internalPath;
+        const vector = program.lookup(prefix + "/V128Fallback");
+        const zero = program.lookup(prefix + "/zeroVector");
+        if (vector && zero)
+            defaults.set(vector, zero.internalName);
+    }
+    if (!defaults.size)
+        return;
+    const resolve = program.resolver.resolveProperty;
+    program.resolver.resolveProperty = function (bound, mode) {
+        const property = resolve.call(this, bound, mode);
+        const field = bound.fieldDeclaration;
+        if (!property || !field || field.initializer || field.parameterIndex >= 0 ||
+            property.type.isNullableReference)
+            return property;
+        const type = property.type.getClass();
+        const zero = type && defaults.get(type.prototype);
+        if (!zero)
+            return property;
+        const initializer = Node.createIdentifierExpression(zero, field.range);
+        bound.fieldDeclaration = Node.createFieldDeclaration(field.name, field.decorators, field.flags, field.type, initializer, field.range);
+        if (field.flags & 64) {
+            property.flags |= 16384;
+        }
+        else {
+            property.declaration = bound.fieldDeclaration;
+        }
+        return property;
+    };
+}
 function isAsSimdSource(sourcePath, baseDir) {
     const normalized = sourcePath.replaceAll("\\", "/");
     return (path

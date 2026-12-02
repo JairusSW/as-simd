@@ -286,3 +286,17 @@ export function arrayScalars(x: f64, y: i32): f64 {
   const words: StaticArray<u8> = [u8(y)];
   return doubles[0] + words[0];
 }
+
+import { Child, Pair, ReadonlyPair } from "./generic-fields";
+export function genericFieldDefault(value: i64): i64 {
+  const box = new Child<DefaultVector>();
+  const old = box.replace(i64x2.splat(value));
+  const fixed = new ReadonlyPair<DefaultVector>(box.first);
+  return i64x2.extract_lane(old, 1) + i64x2.extract_lane(box.initial, 0)
+    + i64x2.extract_lane(fixed.previous, 1);
+}
+export function ordinaryGenericFields(): i32 {
+  const boxed = new Pair<i32>();
+  const nullable = new Pair<CollectionObject | null>();
+  return boxed.initial + boxed.replace(7) + boxed.first + i32(nullable.initial == null);
+}

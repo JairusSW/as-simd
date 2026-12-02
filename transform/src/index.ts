@@ -1,10 +1,10 @@
 import { Transform } from "assemblyscript/dist/transform.js";
-import { Feature, Parser } from "assemblyscript/dist/assemblyscript.js";
+import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { optimizeSwarExpressions } from "./swar.js";
-import { injectPortableVectors } from "./v128.js";
+import { initializeVectorFields, injectPortableVectors } from "./v128.js";
 import {
   insertJSONEscapeCopyIntrinsic,
   insertWideIntrinsicKernels,
@@ -49,6 +49,11 @@ export default class AsSimdTransform extends Transform {
       this.program.options.hasFeature(Feature.Simd) &&
         !this.program.options.hasFeature(Feature.Threads),
     );
+  }
+
+  afterInitialize(program: Program): void {
+    if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(Feature.Simd))
+      initializeVectorFields(program, this.baseDir);
   }
 
   afterCompile(module: binaryen.Module): void {

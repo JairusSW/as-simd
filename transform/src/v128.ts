@@ -1,9 +1,12 @@
 import {
   CallExpression,
+  CommonFlags,
+  Element,
   IdentifierExpression,
   ImportStatement,
   Node,
   Parser,
+  Program,
   Source,
   SourceKind,
   Statement,
@@ -254,6 +257,42 @@ export function injectPortableVectors(
     rewritten++;
   }
   return rewritten;
+}
+
+/** AssemblyScript binds a field prototype to each concrete instantiation
+ * before compiling its constructor. Specialize the default only after the
+ * field's actual type is known, including imported aliases and inherited T. */
+export function initializeVectorFields(program: Program, baseDir: string): void {
+  const defaults = new Map<Element, string>();
+  for (const file of program.filesByName.values()) {
+    const path = file.source.normalizedPath;
+    if (!path.endsWith("/v128/value.ts") || !isAsSimdSource(path, baseDir)) continue;
+    const prefix = file.source.internalPath;
+    const vector = program.lookup(prefix + "/V128Fallback");
+    const zero = program.lookup(prefix + "/zeroVector");
+    if (vector && zero) defaults.set(vector, zero.internalName);
+  }
+  if (!defaults.size) return;
+  const resolve = program.resolver.resolveProperty;
+  program.resolver.resolveProperty = function (bound, mode) {
+    const property = resolve.call(this, bound, mode);
+    const field = bound.fieldDeclaration;
+    if (!property || !field || field.initializer || field.parameterIndex >= 0 ||
+        property.type.isNullableReference) return property;
+    const type = property.type.getClass();
+    const zero = type && defaults.get(type.prototype);
+    if (!zero) return property;
+    const initializer = Node.createIdentifierExpression(zero, field.range);
+    bound.fieldDeclaration = Node.createFieldDeclaration(
+      field.name, field.decorators, field.flags, field.type, initializer, field.range);
+    if (field.flags & CommonFlags.Readonly) {
+      // The original declaration permits assignments inside the constructor.
+      property.flags |= CommonFlags.DefinitelyAssigned;
+    } else {
+      property.declaration = bound.fieldDeclaration;
+    }
+    return property;
+  };
 }
 
 function isAsSimdSource(sourcePath: string, baseDir: string): boolean {

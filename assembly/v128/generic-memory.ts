@@ -1,5 +1,6 @@
 export { copyVectorWords as copy } from "./fallback";
-import { V128Fallback } from "./value";
+import { V128Fallback, zeroVector } from "./value";
+export { zeroVector };
 
 @inline export function isVector<T>(): bool {
   return isManaged<T>() && idof<T>() == idof<V128Fallback>();
@@ -54,13 +55,6 @@ import { v128_swar } from "./fallback";
     : sizeof<T>() == 4 ? 0x8000000080000000 : 0x8000000000000000;
   return i32(popcnt((lo & sign) | ((hi & sign) >> 1)));
 }
-
-// Native globals and object fields begin with all 128 bits clear.
-function makeZero(): V128Fallback {
-  return new V128Fallback(0, 0);
-}
-
-@lazy export const zeroVector = makeZero();
 
 // Unwritten elements of a reference-backed fallback collection contain null.
 // A native vector array exposes 128 zero bits when that element is read.
