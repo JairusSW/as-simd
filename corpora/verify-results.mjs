@@ -7,6 +7,12 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node","bun"].flatMap(engine => [
+    ...["plain","hand-shuffle","control","swizzle"].map(base => ["hub-permutation-" + base + "-" + engine,
+      "byte-permutations/" + (base === "swizzle" ? "auto" : base), "byte-permutations/shuffle"]),
+    ...["plain","hand","hand-shuffle","control"].map(base => ["hub-final-permutation-" + base + "-" + engine,
+      "byte-permutations/" + base, "byte-permutations/auto"]),
+  ]),
   ...["node", "bun"].flatMap(engine => [
     ["hub-documents-default-" + engine, "installed-utf-native", "utf-pack-portable-1"],
     ...["native", "auto"].flatMap(base => [
@@ -467,7 +473,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

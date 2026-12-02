@@ -694,3 +694,18 @@ Four complete JSON documents from the pinned json-as corpus also serve as transc
 Two experimental schedules retry grouped packing after a successful 16-unit store. With `AS_SIMD_PACK_PLACEMENT=resume` the x64 build retries immediately. With `spaced` it lets the original loop advance at least another 128 code units between attempts. Against plain SIMD, spaced retries reached 2.16×/1.70× on CITM and 1.46×/1.18× on Twitter (V8/JavaScriptCore). Poetry measured 1.10×/0.93×. The portable default continues to probe at loop entry. [Immediate retries, V8](results/hub-documents-native-node.jsonl), [immediate retries, JavaScriptCore](results/hub-documents-native-bun.jsonl), [spaced, V8](results/hub-spaced-native-node.jsonl), [spaced, JavaScriptCore](results/hub-spaced-native-bun.jsonl).
 
 To repeat a document comparison under the timing lock, run `node corpora/utf-as/ascii-prefix/documents.mjs build/corpora/installed-utf-native.wasm build/corpora/utf-pack-portable-1.wasm ../json-as/assembly/__benches__/payloads/{canada,citm_catalog,twitter,poet}.min.json` from a shell supporting brace expansion. Substitute `utf-ascii-resume.wasm` or `utf-ascii-spaced.wasm` for the second module to reproduce the experimental schedules.
+
+### Composing fixed byte permutations
+
+Mirroring BGRA pixels while converting them to RGBA normally takes two rearrangements. Unpacking four big-endian 24-bit fields from a 16-byte record into little-endian 32-bit fields also takes two steps, including zero padding. The transform composes consecutive strict swizzles with constant indices. Each result lane selects its original input byte or zero, and the input expression executes once. An identity permutation returns the original input.
+
+| Ryzen 7 7800X3D, 64 KiB | V8 vs plain SIMD | V8 vs fusion disabled | JavaScriptCore vs plain SIMD | JavaScriptCore vs fusion disabled |
+|---|---:|---:|---:|---:|
+| Mirror and convert pixels | 2.11× | 1.25× | 1.11× | 1.09× |
+| Unpack 24-bit fields | 2.11× | 1.27× | 1.11× | 1.08× |
+
+With the default loop scheduling, both kernels exceeded their handwritten single-swizzle implementations by 1.25–1.28× on V8 and 1.03–1.15× on JavaScriptCore. Timings are nine paired rounds with other desktop processes active. [V8 plain](results/hub-final-permutation-plain-node.jsonl), [JavaScriptCore plain](results/hub-final-permutation-plain-bun.jsonl), [V8 isolated](results/hub-final-permutation-control-node.jsonl), [JavaScriptCore isolated](results/hub-final-permutation-control-bun.jsonl), [V8 handwritten](results/hub-final-permutation-hand-node.jsonl), [JavaScriptCore handwritten](results/hub-final-permutation-hand-bun.jsonl).
+
+An alternative uses a two-input immediate shuffle with an all-zero second input. With identical loop settings it measured 0.82× and 0.55× the single-swizzle version on V8 and 0.97× and 0.91× on JavaScriptCore. The default emits a single swizzle. Set `AS_SIMD_PERMUTATIONS=shuffle` to try the immediate shuffle, or `AS_SIMD_PERMUTATIONS=0` to disable fusion. [V8 instruction comparison](results/hub-permutation-swizzle-node.jsonl), [JavaScriptCore instruction comparison](results/hub-permutation-swizzle-bun.jsonl).
+
+Build and check the kernels with `sh corpora/byte-permutations/build.sh`. Under the host lock, run `node corpora/applications/run.mjs build/corpora/byte-permutations/plain.wasm build/corpora/byte-permutations/auto.wasm corpora/byte-permutations/index.ts 65536 134217728`. Substitute `bun` for JavaScriptCore or `control.wasm` for the baseline to isolate fusion.
