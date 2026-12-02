@@ -25,3 +25,9 @@ export function autoV128Memory(ptr: usize, a: i32, b: i32): i32 {
 export function genericMemory(dst: usize, src: usize): void {
   store<v128>(dst, load<v128>(src, 1), 2);
 }
+
+export function secondVector(dst: usize, src: usize): usize {
+  const offset = sizeof<v128>();
+  store<v128>(dst, load<v128>(src + offset));
+  return alignof<v128>();
+}

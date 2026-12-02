@@ -8,7 +8,7 @@ import {
   VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
-const builtins = new Set(["load", "store"]);
+const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 
 function bindingNames(statements: Node[], names: Set<string>): void {
   for (const stmt of statements) {
@@ -65,6 +65,16 @@ export function lowerVectorMemory(source: Source): void {
             node.expression.range,
           );
           node.typeArguments = null;
+        } else if (node.args.length === 0 && !names.has("usize")) {
+          const value = op === "sizeof" ? 16 : 4;
+          node.expression = Node.createIdentifierExpression(
+            "usize",
+            node.expression.range,
+          );
+          node.typeArguments = null;
+          node.args = [
+            Node.createIntegerLiteralExpression(i64_new(value), node.range),
+          ];
         }
       }
     }

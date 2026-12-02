@@ -37,7 +37,8 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
             new RegExp(`\\b${name}\\b`).test(source.text));
         if (!needed.length)
             continue;
-        if (needed.includes("v128") && /\b(?:load|store)\s*</.test(source.text))
+        if (needed.includes("v128") &&
+            /\b(?:load|store|sizeof|alignof)\s*</.test(source.text))
             lowerVectorMemory(source);
         const specifier = computeVectorImportSpecifier(source.normalizedPath, baseDir);
         source.statements.unshift(parseImport(parser, `import { ${needed.join(", ")} } from "${specifier}";`, source));

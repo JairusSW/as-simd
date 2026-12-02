@@ -188,6 +188,11 @@ for (const name of ["v128-native", "v128-fallback"]) {
     bytes.slice(ptr + 34, ptr + 50),
     bytes.slice(ptr + 1, ptr + 17),
   );
+  assert.equal(api.secondVector(ptr + 64, ptr), 4);
+  assert.deepEqual(
+    bytes.slice(ptr + 64, ptr + 80),
+    bytes.slice(ptr + 16, ptr + 32),
+  );
   bytes.fill(0x55, bytes.length - 8);
   assert.throws(
     () => api.genericMemory(bytes.length - 10, ptr),

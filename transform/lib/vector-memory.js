@@ -1,5 +1,5 @@
 import { CallExpression, IdentifierExpression, ImportStatement, NamedTypeNode, Node, Source, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
-const builtins = new Set(["load", "store"]);
+const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 function bindingNames(statements, names) {
     for (const stmt of statements) {
         if (stmt instanceof ImportStatement) {
@@ -45,6 +45,14 @@ export function lowerVectorMemory(source) {
                 if (op === "load" || op === "store") {
                     node.expression = Node.createPropertyAccessExpression(Node.createIdentifierExpression("v128", node.expression.range), node.expression, node.expression.range);
                     node.typeArguments = null;
+                }
+                else if (node.args.length === 0 && !names.has("usize")) {
+                    const value = op === "sizeof" ? 16 : 4;
+                    node.expression = Node.createIdentifierExpression("usize", node.expression.range);
+                    node.typeArguments = null;
+                    node.args = [
+                        Node.createIntegerLiteralExpression(i64_new(value), node.range),
+                    ];
                 }
             }
         }
