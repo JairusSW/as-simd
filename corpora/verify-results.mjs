@@ -19,6 +19,7 @@ const pairs = [
     ["hub-utf-pack-control-" + engine, "utf-ascii-control", "utf-ascii-auto"],
     ["hub-utf-pack-native-" + engine, "installed-utf-native", "utf-ascii-auto"],
     ["hub-utf-pack-hand-" + engine, "utf-ascii-prefix", "utf-ascii-auto"],
+    ["arm64-residual-" + engine, "frame-difference/plain", "frame-difference/auto"],
     ["hub-residual-" + engine, "frame-difference/plain", "frame-difference/auto"],
     ["hub-residual-saturated-" + engine, "frame-difference/saturated", "frame-difference/auto"],
   ]),

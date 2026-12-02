@@ -664,6 +664,8 @@ On Hub's Ryzen 7 7800X3D, 64 KiB buffers yielded the following throughput ratios
 | Unsigned halfword | 1.45× | 1.47× |
 | Signed halfword | 1.52× | 1.61× |
 
+On the M4 Max, the same four kernels reached 1.25–1.26× on V8 and 1.89–1.91× on JavaScriptCore. The host reported AC power under its power-saving policy. VM and build processes were active during the measurements. [M4 V8](results/arm64-residual-node.jsonl), [M4 JavaScriptCore](results/arm64-residual-bun.jsonl).
+
 A second handwritten implementation performs two unsigned saturating subtractions and ORs the results. Signed inputs first require a sign-bit bias. Relative to this version, extrema and subtraction delivered 1.01× for unsigned and 1.55× for signed inputs on V8, and 1.10–1.11× across all four on JavaScriptCore. Desktop applications were active during the Hub runs. [V8 saturation comparison](results/hub-residual-saturated-node.jsonl), [JavaScriptCore saturation comparison](results/hub-residual-saturated-bun.jsonl).
 
 Build with `sh corpora/frame-difference/build.sh`. Under the timing lock, run `node corpora/applications/run.mjs build/corpora/frame-difference/plain.wasm build/corpora/frame-difference/auto.wasm corpora/frame-difference/index.ts 65536 134217728`. Use `bun` for JavaScriptCore or `saturated.wasm` for the alternate implementation.
