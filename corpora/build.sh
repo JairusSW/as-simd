@@ -60,3 +60,5 @@ AS_SIMD_TARGET=x64 AS_SIMD_ROW_THRESHOLDS=0 "$asc" "$src" --config none --enable
 node corpora/check.mjs "$out/hex-hand.wasm" "$out/index-native.wasm" "$out/index-x64.wasm"
 node corpora/check.mjs "$out/mask-paired.wasm" "$out/mask-separate.wasm" "$out/index-native.wasm"
 sh corpora/utf16-classes/build.sh
+node corpora/byte-count/build.mjs
+node corpora/byte-count/check.mjs
