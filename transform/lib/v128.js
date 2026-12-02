@@ -1,3 +1,4 @@
+import { inlineVectorFields } from "./vector-fields.js";
 import { simdTarget } from "./target.js";
 import { CallExpression, FieldDeclaration, Global, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
@@ -162,6 +163,7 @@ export function initializeVectorDefaults(program, baseDir) {
     }
     if (!defaults.size)
         return;
+    inlineVectorFields(program, defaults);
     for (const global of program.elementsByName.values()) {
         if (!(global instanceof Global))
             continue;

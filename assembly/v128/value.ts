@@ -654,3 +654,13 @@ function makeZero(): V128Fallback {
 }
 
 @lazy export const zeroVector = makeZero();
+
+// Field accessors pass their receiver by reference so a source expression
+// that produces the receiver is evaluated only once.
+@inline export function readInlineField<T>(owner: T, offset: usize): V128Fallback {
+  return V128Fallback.load(changetype<usize>(owner), offset);
+}
+
+@inline export function writeInlineField<T>(owner: T, offset: usize, value: V128Fallback): void {
+  V128Fallback.store(changetype<usize>(owner), value, offset);
+}

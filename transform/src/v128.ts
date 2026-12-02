@@ -1,3 +1,4 @@
+import { inlineVectorFields } from "./vector-fields.js";
 import { simdTarget } from "./target.js";
 import {
   CallExpression,
@@ -277,6 +278,7 @@ export function initializeVectorDefaults(program: Program, baseDir: string): voi
     if (vector && zero) defaults.set(vector, zero.internalName);
   }
   if (!defaults.size) return;
+  inlineVectorFields(program, defaults);
   // Globals include static fields. Resolve their annotations in the declaring
   // scope so imports, namespace qualification and type aliases follow asc.
   for (const global of program.elementsByName.values()) {
