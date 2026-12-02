@@ -1,5 +1,5 @@
 import { simpleType } from "./source-tree.js";
-import { CallExpression, FieldDeclaration, InterfaceDeclaration, NamespaceDeclaration, VariableDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, NamedTypeNode, Node, PropertyAccessExpression, Source, TypeName, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, InterfaceDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, NamedTypeNode, Node, PropertyAccessExpression, Source, TypeName, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 const primitive = new Set("bool i8 u8 i16 u16 i32 u32 i64 u64 isize usize f32 f64".split(" "));
 const traits = new Map([
     ["isVector", ["isVector", "vectorValue"]],
@@ -88,18 +88,6 @@ export function lowerVectorMemory(source, direct, helper) {
             }
         }
     }
-    const globals = new Set();
-    const collectGlobals = (statements) => {
-        for (const statement of statements) {
-            if (statement instanceof VariableStatement)
-                for (const decl of statement.declarations)
-                    globals.add(decl);
-            else if (statement instanceof NamespaceDeclaration)
-                collectGlobals(statement.members);
-        }
-    };
-    if (direct)
-        collectGlobals(source.statements);
     const visit = (node, outer) => {
         const scope = node;
         const names = new Set(outer);
@@ -113,16 +101,6 @@ export function lowerVectorMemory(source, direct, helper) {
             names.add(type.name.text);
         if (node instanceof InterfaceDeclaration)
             return node;
-        if (direct && ((node instanceof FieldDeclaration && (node.flags & 32)) ||
-            (node instanceof VariableDeclaration && globals.has(node))) &&
-            !node.initializer && !(node.flags & (32768 | 4 | 128)) &&
-            node.type instanceof NamedTypeNode) {
-            const name = node.type.name.identifier.text;
-            if (aliases.has(name) && !names.has(name) && simpleType(node.type, name)) {
-                node.initializer = Node.createPropertyAccessExpression(Node.createIdentifierExpression(helper, node.range), Node.createIdentifierExpression("zeroVector", node.range), node.range);
-                usesHelper = true;
-            }
-        }
         for (const [key, value] of Object.entries(node)) {
             if (value instanceof Node && !(value instanceof Source)) {
                 const child = visit(value, names);

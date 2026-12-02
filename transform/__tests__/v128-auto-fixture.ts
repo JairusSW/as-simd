@@ -322,3 +322,20 @@ export function escapeChain(): i64 {
   escapedRecords![1] = i64x2(37, 41);
   return i64x2.extract_lane(records.at(1), 1);
 }
+
+import { exchangeLast } from "./imported-defaults";
+import { Block as ImportedBlock } from "./vector-alias";
+
+namespace ImportedDefaults {
+  export let current: ImportedBlock;
+}
+class ImportedState {
+  static previous: ImportedBlock;
+}
+export function exchangeImportedDefaults(value: i64): i64 {
+  const sum = i64x2.extract_lane(ImportedDefaults.current, 0)
+    + i64x2.extract_lane(ImportedState.previous, 1);
+  ImportedState.previous = ImportedDefaults.current;
+  ImportedDefaults.current = i64x2.splat(value);
+  return sum + i64x2.extract_lane(exchangeLast(i64x2.splat(value)), 0);
+}

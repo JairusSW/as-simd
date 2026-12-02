@@ -1,5 +1,5 @@
 import { simdTarget } from "./target.js";
-import { CallExpression, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, FieldDeclaration, Global, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
@@ -148,7 +148,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
     }
     return rewritten;
 }
-export function initializeVectorFields(program, baseDir) {
+export function initializeVectorDefaults(program, baseDir) {
     const defaults = new Map();
     for (const file of program.filesByName.values()) {
         const path = file.source.normalizedPath;
@@ -162,6 +162,20 @@ export function initializeVectorFields(program, baseDir) {
     }
     if (!defaults.size)
         return;
+    for (const global of program.elementsByName.values()) {
+        if (!(global instanceof Global))
+            continue;
+        const decl = global.declaration;
+        if (!(decl instanceof VariableDeclaration || decl instanceof FieldDeclaration) ||
+            !decl.type || decl.initializer ||
+            decl.flags & (32768 | 4 | 128))
+            continue;
+        const type = program.resolver.resolveType(decl.type, null, global.parent, null, 1);
+        const cls = type && !type.isNullableReference && type.getClass();
+        const zero = cls && defaults.get(cls.prototype);
+        if (zero)
+            decl.initializer = Node.createIdentifierExpression(zero, decl.range);
+    }
     const resolve = program.resolver.resolveProperty;
     program.resolver.resolveProperty = function (bound, mode) {
         const property = resolve.call(this, bound, mode);

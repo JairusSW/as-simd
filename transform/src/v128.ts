@@ -3,15 +3,19 @@ import {
   CallExpression,
   CommonFlags,
   Element,
+  FieldDeclaration,
+  Global,
   IdentifierExpression,
   ImportStatement,
   Node,
   Parser,
   Program,
+  ReportMode,
   Source,
   SourceKind,
   Statement,
   Tokenizer,
+  VariableDeclaration,
   VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
@@ -260,10 +264,9 @@ export function injectPortableVectors(
   return rewritten;
 }
 
-/** AssemblyScript binds a field prototype to each concrete instantiation
- * before compiling its constructor. Specialize the default only after the
- * field's actual type is known, including imported aliases and inherited T. */
-export function initializeVectorFields(program: Program, baseDir: string): void {
+/** Initialize zero-valued vector storage using the resolved AssemblyScript
+ * type, including imported aliases and inherited generic fields. */
+export function initializeVectorDefaults(program: Program, baseDir: string): void {
   const defaults = new Map<Element, string>();
   for (const file of program.filesByName.values()) {
     const path = file.source.normalizedPath;
@@ -274,6 +277,20 @@ export function initializeVectorFields(program: Program, baseDir: string): void 
     if (vector && zero) defaults.set(vector, zero.internalName);
   }
   if (!defaults.size) return;
+  // Globals include static fields. Resolve their annotations in the declaring
+  // scope so imports, namespace qualification and type aliases follow asc.
+  for (const global of program.elementsByName.values()) {
+    if (!(global instanceof Global)) continue;
+    const decl = global.declaration;
+    if (!(decl instanceof VariableDeclaration || decl instanceof FieldDeclaration) ||
+        !decl.type || decl.initializer ||
+        decl.flags & (CommonFlags.Ambient | CommonFlags.Declare | CommonFlags.Abstract)) continue;
+    const type = program.resolver.resolveType(decl.type, null, global.parent, null, ReportMode.Swallow);
+    const cls = type && !type.isNullableReference && type.getClass();
+    const zero = cls && defaults.get(cls.prototype);
+    if (zero) decl.initializer = Node.createIdentifierExpression(zero, decl.range);
+  }
+  // Instance fields acquire their concrete type when asc binds the class.
   const resolve = program.resolver.resolveProperty;
   program.resolver.resolveProperty = function (bound, mode) {
     const property = resolve.call(this, bound, mode);

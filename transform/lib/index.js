@@ -3,7 +3,7 @@ import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { optimizeSwarExpressions } from "./swar.js";
-import { initializeVectorFields, injectPortableVectors } from "./v128.js";
+import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import { insertJSONEscapeCopyIntrinsic, insertWideIntrinsicKernels, } from "./wide-intrinsics.js";
 const CLEANUP_PASSES = [
     "precompute",
@@ -38,7 +38,7 @@ export default class AsSimdTransform extends Transform {
     }
     afterInitialize(program) {
         if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))
-            initializeVectorFields(program, this.baseDir);
+            initializeVectorDefaults(program, this.baseDir);
     }
     afterCompile(module) {
         if (process.env["AS_SIMD_OPTIMIZE"] === "0")

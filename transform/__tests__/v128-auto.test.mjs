@@ -58,6 +58,7 @@ for (const features of [[], ["--enable", "simd"]]) {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /TS2564:.*RecordValue.*#first/);
   assert.match(result.stderr, /TS2540:.*#previous/);
+  assert.match(result.stderr, /TS2454: Variable .value. is used before being assigned/);
 }
 
 compile("v128-fallback", false);
@@ -447,6 +448,9 @@ for (const { exports: api } of [native, fallback])
   assert.equal(api.arrayScalars(-9.5, 270), 4.5);
 
 for (const { exports: api } of [native, fallback]) {
+  assert.equal(api.exchangeImportedDefaults(13n), 0n);
+  assert.equal(api.exchangeImportedDefaults(29n), 26n);
+  assert.equal(api.exchangeImportedDefaults(5n), 71n);
   assert.equal(api.genericFieldDefault(91n), 91n);
   assert.equal(api.genericFieldDefault(-27n), -27n);
   assert.equal(api.ordinaryGenericFields(), 8);
