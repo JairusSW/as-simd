@@ -7,6 +7,14 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => [
+    ...["indexed-plain", "bulk-hand", "indexed-unrolled"].map(base => [
+      "hub-indexed-guard-" + engine + "-" + base, base, "indexed-auto",
+    ]),
+    ...["indexed-plain", "bulk-hand"].map(base => [
+      "hub-indexed-bulk-" + engine + "-" + base, base, "indexed-unrolled",
+    ]),
+  ]),
   ...["node", "bun"].flatMap(engine => ["native", "hand", "swar-0"].map(base => [
     "hub-chains-" + engine + "-" + base, "chains-" + base, "chains-swar-1",
   ])),
@@ -370,6 +378,17 @@ for (const [receipt, baseline, candidate] of pairs) {
   const hashes = modules.map((module) =>
     createHash("sha256").update(module).digest("hex"),
   );
+  if (/^hub-indexed-(?:guard|bulk)-/.test(receipt)) {
+    const expected = new Set([64, 256, 4096, 65536].flatMap(length =>
+      ["copy", "clear", "fill"].map(name => name + "/" + length)));
+    for (const row of rows) {
+      const ratios = row.samples.map(([a, b]) => a / b).sort((a, b) => a - b);
+      if (!expected.delete(row.name + "/" + row.length) || ratios.length !== 11 ||
+          ratios.some(r => !Number.isFinite(r) || r <= 0) || ratios[5] !== row.median)
+        throw Error(receipt + " contains an invalid indexed-loop measurement");
+    }
+    if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
+  }
   const fullCohort = [baseline, candidate].every((name) =>
     /^(index-|scheduled-)/.test(name),
   );
