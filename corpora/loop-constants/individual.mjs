@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const out = "build/corpora/individual";
+const source = new WebAssembly.Module(
+  readFileSync("build/corpora/index-native.wasm"),
+);
+const names = WebAssembly.Module.exports(source)
+  .filter((e) => e.kind === "function")
+  .map((e) => e.name);
+assert.equal(names.length, 24);
+const [mode, baseline, candidate, payload] = process.argv.slice(2);
+for (const name of names) {
+  const dir = out + "/" + name;
+  if (mode === "build") {
+    mkdirSync(dir, { recursive: true });
+    for (const variant of ["native", "hand", "default", "x64"]) {
+      const entry = dir + "/" + (variant === "hand" ? "hand" : "app") + ".ts";
+      const src = variant === "hand" ? "handwritten" : "applications";
+      writeFileSync(
+        entry,
+        "export { " +
+          name +
+          ' } from "../../../../corpora/' +
+          src +
+          '/index";\n',
+      );
+      const transform = ["default", "x64"].includes(variant)
+        ? ["--transform", "./transform"]
+        : [];
+      execFileSync(
+        "node_modules/.bin/asc",
+        [
+          entry,
+          "--config",
+          "none",
+          "--enable",
+          "simd",
+          "-O3",
+          ...transform,
+          "-o",
+          dir + "/" + variant + ".wasm",
+        ],
+        {
+          env: {
+            ...process.env,
+            AS_SIMD_TARGET: variant === "x64" ? "x64" : "",
+            AS_SIMD_LOOP_CONSTANTS: "1",
+          },
+          stdio: "inherit",
+        },
+      );
+    }
+    execFileSync(process.execPath, [
+      "corpora/check.mjs",
+      ...["native", "hand", "default", "x64"].map(
+        (v) => dir + "/" + v + ".wasm",
+      ),
+    ]);
+  } else if (mode === "run") {
+    const args = [
+      dir + "/" + baseline + ".wasm",
+      dir + "/" + candidate + ".wasm",
+      payload,
+      "65536",
+      "134217728",
+    ];
+    process.stdout.write(
+      execFileSync(process.execPath, ["corpora/applications/run.mjs", ...args]),
+    );
+  } else if (mode === "verify") {
+    const rows = readFileSync(payload, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse);
+    assert.equal(rows.length, names.length);
+    const row = rows.find((r) => r.name === name);
+    assert.deepEqual(
+      row.moduleSha256,
+      [baseline, candidate].map((v) =>
+        createHash("sha256")
+          .update(readFileSync(dir + "/" + v + ".wasm"))
+          .digest("hex"),
+      ),
+    );
+    const ratios = row.samples.map(([a, b]) => a / b).sort((a, b) => a - b);
+    assert.equal(ratios.length, 9);
+    assert.ok(ratios.every((r) => Number.isFinite(r) && r > 0));
+    assert.equal(row.median, ratios[4]);
+  } else throw Error("Expected build, run or verify");
+}

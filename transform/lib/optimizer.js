@@ -1,3 +1,4 @@
+import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
@@ -16,7 +17,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
     x64 = process.env["AS_SIMD_TARGET"] === "x64";
     unrollNibbleStores = this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
-    mergeMasks = process.env["AS_SIMD_TARGET"] === "arm64" ||
+    mergeMasks = commonBytePredicates() ||
+        process.env["AS_SIMD_TARGET"] === "arm64" ||
         (process.env["AS_SIMD_TARGET"] === "x64" &&
             process.env["AS_SIMD_ENGINE"] === "jsc");
     tables = process.env["AS_SIMD_BYTE_SET"] !== "0";

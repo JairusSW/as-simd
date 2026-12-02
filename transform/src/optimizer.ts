@@ -1,3 +1,4 @@
+import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
@@ -25,6 +26,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly unrollNibbleStores =
     this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
   private readonly mergeMasks =
+    commonBytePredicates() ||
     process.env["AS_SIMD_TARGET"] === "arm64" ||
     (process.env["AS_SIMD_TARGET"] === "x64" &&
       process.env["AS_SIMD_ENGINE"] === "jsc");

@@ -1,3 +1,4 @@
+import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 import { nibbleTableStore } from "./nibble-tables.js";
@@ -30,14 +31,16 @@ function canCopy(
       // Byte-set synthesis may wrap saved inputs and their mask in a block.
       return (
         (process.env["AS_SIMD_TARGET"] === "x64" ||
-          process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
+          process.env["AS_SIMD_PREDICATE_LOOPS"] === "1" ||
+          commonBytePredicates()) &&
         n.type !== b.none &&
         (n as b.BlockInfo).children.every(child)
       );
     case b.DropId:
       return (
         (process.env["AS_SIMD_TARGET"] === "x64" ||
-          process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
+          process.env["AS_SIMD_PREDICATE_LOOPS"] === "1" ||
+          commonBytePredicates()) &&
         child((n as b.DropInfo).value)
       );
     case b.GlobalGetId:

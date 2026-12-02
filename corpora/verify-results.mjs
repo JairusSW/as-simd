@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -6,6 +7,26 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => ["current", "current-x64"].flatMap(profile => [
+    ["hub-utf-" + engine + "-" + profile, "installed-utf-native", "installed-utf-" + profile],
+    ...["canada", "citm_catalog", "twitter"].map(name => ["hub-model-" + engine + "-" + profile + "-" + name, "models/" + name + "-native", "models/" + name + "-" + profile]),
+  ])),
+  ...["portable", "arm64"].flatMap(profile => ["native", "handwritten"].map(base =>
+    ["arm64-invariants-" + profile + "-" + base, "index-" + base, "index-invariants-" + profile])),
+  ...["native", "arm64", "handwritten"].map(base =>
+    ["arm64-invariants-cross-" + base, "index-" + base, "index-invariants-jsc"]),
+  ...["native", "handwritten"].map(base => ["arm64-common-" + base, "index-" + base, "index-current-default"]),
+  ...["native", "x64", "handwritten"].map(base => ["hub-anchored-" + base, "index-" + base, "index-invariants-x64"]),
+  ...[16, 64, 1024, 1048576, 16777216].flatMap(size => ["native", "x64"].map(base =>
+    ["hub-anchored-" + size + "-" + base, "index-" + base, "index-invariants-x64"])),
+  ...[1048576, 16777216].map(size => ["hub-common-x64-" + size, "index-native", "index-current-x64"]),
+  ...["node", "bun"].flatMap(engine => [
+    ["hub-hand-hoist-" + engine, "invariant-hand", "index-current-x64"],
+    ...["native", "handwritten"].flatMap(base => [
+      ["hub-common-" + engine + "-" + base, "index-" + base, "index-current-default"],
+      ...["portable", "jsc"].map(profile => ["hub-invariants-" + engine + "-" + profile + "-" + base, "index-" + base, "index-invariants-" + profile]),
+    ]),
+  ]),
   ...["native", "handwritten"].map(base => ["hub-revec-" + base, "index-" + base, "index-x64"]),
   ...["node", "bun"].flatMap(engine => [2, 6].map(limit => {
     const profile = engine === "node" ? "x64" : "jsc";
@@ -362,4 +383,10 @@ for (const name of ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]
   const wasm = readFileSync(resolve(build, name + ".wasm"));
   if (record?.sha256 !== createHash("sha256").update(wasm).digest("hex"))
     throw Error("Native instruction listing differs from rebuilt " + name);
+}
+
+for (const engine of ["node", "bun"]) for (const base of ["native", "hand"]) for (const profile of ["default", "x64"]) {
+  const file = "hub-individual-" + engine + "-" + base + "-" + profile + ".jsonl";
+  execFileSync(process.execPath, ["corpora/loop-constants/individual.mjs", "verify", base, profile, resolve(corpus, "results", file)], {cwd: resolve(corpus, ".."), stdio:"inherit"});
+  console.log(file + " matched all 24 separately compiled module pairs and sample medians");
 }

@@ -1,3 +1,4 @@
+import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 import { nibbleTableStore } from "./nibble-tables.js";
@@ -14,12 +15,14 @@ function canCopy(expr, count, saved, budget) {
     switch (n.id) {
         case b.BlockId:
             return ((process.env["AS_SIMD_TARGET"] === "x64" ||
-                process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
+                process.env["AS_SIMD_PREDICATE_LOOPS"] === "1" ||
+                commonBytePredicates()) &&
                 n.type !== b.none &&
                 n.children.every(child));
         case b.DropId:
             return ((process.env["AS_SIMD_TARGET"] === "x64" ||
-                process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
+                process.env["AS_SIMD_PREDICATE_LOOPS"] === "1" ||
+                commonBytePredicates()) &&
                 child(n.value));
         case b.GlobalGetId:
             return budget.windowed;

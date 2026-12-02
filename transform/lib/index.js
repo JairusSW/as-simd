@@ -1,5 +1,6 @@
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "assemblyscript/binaryen";
+import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { injectPortableVectors } from "./v128.js";
@@ -62,6 +63,12 @@ export default class AsSimdTransform extends Transform {
         if (wideKernels) {
             module.optimize();
             module.updateMaps();
+        }
+        if (process.env["AS_SIMD_LOOP_CONSTANTS"] !== "0" &&
+            module.getFeatures() & binaryen.Features.SIMD128) {
+            const count = hoistLoopConstants(module);
+            if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+                console.error(`[as-simd] hoisted vector constants in ${count} functions`);
         }
         if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error(`[as-simd] auto-injected vectors in ${this.fallbackSources} source(s); ` +

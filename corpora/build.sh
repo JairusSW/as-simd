@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+# Rebuild historical comparison modules with their original scheduling policy.
+export AS_SIMD_LOOP_CONSTANTS=0
 out=build/corpora
 mkdir -p "$out"
 npm run build:transform
@@ -85,3 +87,5 @@ AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc "$asc" "$src" --config none --enable simd 
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-jsc.wasm"
 "$asc" corpora/handwritten/text.ts --config none --enable simd --use AS_SIMD_SPLIT_COUNTS=1 -O3 -o "$out/hand-independent.wasm"
 node corpora/check.mjs "$out/hand-independent.wasm" "$out/index-native.wasm" "$out/index-handwritten.wasm"
+
+sh corpora/loop-constants/build-current.sh

@@ -2,9 +2,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+export AS_SIMD_LOOP_CONSTANTS=0
 sh corpora/build.sh
 node corpora/pipeline/build.mjs
 node corpora/loop-constants/build.mjs
+node corpora/loop-constants/individual.mjs build
 sh corpora/alu-mix/build.sh
 sh corpora/float-mix/build.sh
 sh corpora/erasure/build.sh
@@ -19,6 +21,7 @@ sh corpora/utf-as/build-installed.sh
 sh corpora/bounded-lookup/build.sh
 sh corpora/tagged-lookup/build.sh
 node corpora/json-as/build-models.mjs canada citm_catalog twitter
+AS_SIMD_MODEL_VARIANTS=current,current-x64 node corpora/json-as/build-models.mjs canada citm_catalog twitter
 node corpora/short-copy/build.mjs
 node corpora/short-copy/check.mjs
 node corpora/verify-results.mjs

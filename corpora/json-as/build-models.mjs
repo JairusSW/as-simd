@@ -51,7 +51,7 @@ for (const { name, source, root: type } of workloads) {
   ];
   for (const variant of variants) {
     if (
-      !["native", "portable", "arm64", "x64", "jsc", "shared-mask"].includes(
+      !["native", "portable", "arm64", "x64", "jsc", "shared-mask", "current", "current-x64"].includes(
         variant,
       )
     )
@@ -79,10 +79,11 @@ for (const { name, source, root: type } of workloads) {
         stdio: "inherit",
         env: {
           ...process.env,
-          AS_SIMD_TARGET:
-            variant === "jsc" || variant === "shared-mask" ? "x64" : variant,
+          AS_SIMD_TARGET: variant === "current" ? "" :
+            ["jsc", "shared-mask", "current-x64"].includes(variant) ? "x64" : variant,
+          AS_SIMD_LOOP_CONSTANTS: variant.startsWith("current") ? "1" : "0",
           AS_SIMD_ENGINE: variant === "jsc" ? "jsc" : "",
-          AS_SIMD_SHARED_MASKS: variant === "shared-mask" ? "1" : "0",
+          AS_SIMD_SHARED_MASKS: variant.startsWith("current") ? "" : variant === "shared-mask" ? "1" : "0",
           JSON_MODE: "SIMD",
           JSON_STRICT: "true",
           JSON_CACHE: "0",
