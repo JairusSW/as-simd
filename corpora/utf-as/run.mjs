@@ -1,12 +1,16 @@
+import { createHash } from "node:crypto";
+import { hostSnapshot } from "../host-snapshot.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const verify = process.argv.includes("--verify");
 const modules = [];
 for (const path of process.argv.slice(2).filter((x) => x !== "--verify")) {
+  const bytes = readFileSync(path);
   const {
     instance: { exports: e },
-  } = await WebAssembly.instantiate(readFileSync(path), {
+  } = await WebAssembly.instantiate(bytes, {
     env: {
       abort() {
         throw Error("abort");
@@ -14,8 +18,9 @@ for (const path of process.argv.slice(2).filter((x) => x !== "--verify")) {
     },
   });
   const ptr = e.__pin(e.__new(1048576, 1));
-  modules.push({ e, ptr });
+  modules.push({ e, ptr, moduleHash: hash(bytes) });
 }
+const host = verify ? {} : hostSnapshot();
 for (const seed of [
   "The quick brown fox jumps over the lazy dog. ",
   "Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ",
@@ -50,6 +55,10 @@ for (const seed of [
     }
     console.log(
       JSON.stringify({
+        ...host,
+        inputSha256: hash(input),
+        moduleSha256: modules.map((module) => module.moduleHash),
+        callsPerRound: 128,
         decode,
         seed,
         arch: process.arch,
