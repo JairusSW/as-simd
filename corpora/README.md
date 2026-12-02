@@ -587,7 +587,7 @@ The `present80.ts` entry point takes the original ten-byte master key. Every mea
 | M4 Max V8, ARM64 target | 1.91× | 0.99× |
 | M4 Max JavaScriptCore, ARM64 target | 1.92× | 1.00× |
 
-The ARM64 results were recorded under the Mac's power-saving policy, on AC power. [Ryzen V8](results/hub-key-node-plain.jsonl), [Ryzen JavaScriptCore](results/hub-key-bun-plain.jsonl), [M4 V8](results/arm64-key-node-plain.jsonl), [M4 JavaScriptCore](results/arm64-key-bun-plain.jsonl), [Ryzen V8 handwritten](results/hub-key-node-hand.jsonl), [Ryzen JavaScriptCore handwritten](results/hub-key-bun-hand.jsonl), [M4 V8 handwritten](results/arm64-key-node-hand.jsonl), [M4 JavaScriptCore handwritten](results/arm64-key-bun-hand.jsonl).
+The ARM64 results were recorded under the Mac's power-saving policy, on AC power. Host snapshots include concurrent activity from other processes, including macOS media analysis and a virtual machine. [Ryzen V8](results/hub-key-node-plain.jsonl), [Ryzen JavaScriptCore](results/hub-key-bun-plain.jsonl), [M4 V8](results/arm64-key-node-plain.jsonl), [M4 JavaScriptCore](results/arm64-key-bun-plain.jsonl), [Ryzen V8 handwritten](results/hub-key-node-hand.jsonl), [Ryzen JavaScriptCore handwritten](results/hub-key-bun-hand.jsonl), [M4 V8 handwritten](results/arm64-key-node-hand.jsonl), [M4 JavaScriptCore handwritten](results/arm64-key-bun-hand.jsonl).
 
 ### Consecutive key comparisons in json-as
 
