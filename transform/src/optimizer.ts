@@ -1,3 +1,4 @@
+import { packPrefix } from "./pack-prefix.js";
 import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
@@ -64,6 +65,13 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly loops = new VectorLoopUnroller(this.module);
 
   protected visit(expr: number): number {
+    if (expr && b.getExpressionId(expr) === b.LoopId && process.env["AS_SIMD_PACK_PREFIX"] === "1") {
+      const prefix = packPrefix(this.module, this.currentFunction, expr);
+      if (prefix) {
+        this.rewrites++;
+        return this.module.block(null, [prefix, super.visit(expr)]);
+      }
+    }
     if (expr && this.nibbleTables && b.getExpressionId(expr) === b.BlockId) {
       const replacement = nibbleTableBlock(
         this.module,
