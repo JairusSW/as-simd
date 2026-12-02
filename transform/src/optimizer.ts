@@ -1,3 +1,4 @@
+import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
 import { simdTarget } from "./target.js";
@@ -48,6 +49,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
   private readonly laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
+  private readonly wordRecurrences = this.x64 && process.env["AS_SIMD_WORD_RECURRENCES"] !== "0";
   private readonly armSelect = simdTarget() === "arm64" && process.env["AS_SIMD_ARM_BITSELECT"] !== "0";
   private readonly maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
   private readonly laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
@@ -178,6 +180,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
         break;
       case b.LoopId:
+        if (this.wordRecurrences) rewritten = lowerWordRecurrences(this.module, this.currentFunction, expr);
+        if (rewritten !== expr) break;
         if (this.scan) rewritten = groupFirstMatch(this.module, expr);
         if (rewritten === expr && this.unroll)
           rewritten = this.loops.rewrite(expr, this.currentFunction);
