@@ -4,6 +4,8 @@ type ExpressionRef = binaryen.ExpressionRef;
 type Module = binaryen.Module;
 
 interface RawBinaryen {
+  _BinaryenSIMDShuffleSetLeft(expr: number, child: number): void;
+  _BinaryenSIMDShuffleSetRight(expr: number, child: number): void;
   _BinaryenBlockSetChildAt(
     expr: ExpressionRef,
     index: number,
@@ -103,6 +105,12 @@ export abstract class ExpressionRewriter {
       console.error("[as-simd:trace]", expr, info.id, info);
 
     switch (info.id) {
+      case binaryen.SIMDShuffleId: {
+        const shuffle = info as binaryen.SIMDShuffleInfo;
+        raw._BinaryenSIMDShuffleSetLeft(expr, this.visit(shuffle.left));
+        raw._BinaryenSIMDShuffleSetRight(expr, this.visit(shuffle.right));
+        break;
+      }
       case binaryen.BlockId: {
         const node = info as binaryen.BlockInfo;
         for (let i = 0; i < node.children.length; i++)

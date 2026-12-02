@@ -7,7 +7,7 @@ function canCopy(
   expr: number,
   count: number,
   saved: number,
-  budget: { nodes: number; vector: boolean },
+  budget: { nodes: number; vector: boolean; writes: Map<number, number> },
 ): boolean {
   if (--budget.nodes < 0) return false;
   const n = b.getExpressionInfo(expr);
@@ -19,6 +19,11 @@ function canCopy(
     case b.LocalGetId:
     case b.LocalSetId: {
       const local = n as b.LocalSetInfo;
+      if (n.id === b.LocalSetId)
+        budget.writes.set(
+          local.index,
+          (budget.writes.get(local.index) ?? 0) + 1,
+        );
       return (
         local.index !== count &&
         local.index !== saved &&
@@ -50,6 +55,31 @@ function node<T extends b.ExpressionInfo>(
   return expr && b.getExpressionId(expr) === id
     ? (b.getExpressionInfo(expr) as T)
     : undefined;
+}
+
+class InductionOffsets extends ExpressionRewriter {
+  constructor(
+    module: b.Module,
+    private readonly strides: Map<number, number>,
+    private readonly iteration: number,
+  ) {
+    super(module);
+  }
+
+  copy(expr: number): number {
+    return this.visit(this.module.copyExpression(expr));
+  }
+
+  protected rewrite(expr: number): number {
+    const local = node<b.LocalGetInfo>(expr, b.LocalGetId);
+    const stride = local && this.strides.get(local.index);
+    return stride
+      ? this.module.i32.add(
+          expr,
+          this.module.i32.const(stride * this.iteration),
+        )
+      : expr;
+  }
 }
 
 export class VectorLoopUnroller extends ExpressionRewriter {
@@ -85,7 +115,11 @@ export class VectorLoopUnroller extends ExpressionRewriter {
     if (!jump || jump.name !== loop.name || jump.condition || jump.value)
       return expr;
     const body = work.children.slice(0, -1);
-    const budget = { nodes: 128, vector: false };
+    const budget = {
+      nodes: 128,
+      vector: false,
+      writes: new Map<number, number>(),
+    };
     if (
       !body.every((x) => canCopy(x, counter.index, saved.index, budget)) ||
       !budget.vector
@@ -97,8 +131,33 @@ export class VectorLoopUnroller extends ExpressionRewriter {
     const enough = () => m.i32.ge_u(getCount(), m.i32.const(4));
     const label = loop.name + "-as-simd-bulk";
     const copies = [];
-    for (let i = 0; i < 4; i++)
-      for (const x of body) copies.push(m.copyExpression(x));
+    const strides = new Map<number, number>();
+    while (body.length) {
+      const set = node<b.LocalSetInfo>(body[body.length - 1], b.LocalSetId);
+      if (!set || budget.writes.get(set.index) !== 1) break;
+      const add = node<b.BinaryInfo>(set.value, b.BinaryId);
+      if (
+        add?.op !== b.AddInt32 ||
+        node<b.LocalGetInfo>(add.left, b.LocalGetId)?.index !== set.index
+      )
+        break;
+      const step = node<b.ConstInfo>(add.right, b.ConstId)?.value;
+      if (typeof step !== "number") break;
+      strides.set(set.index, step);
+      body.pop();
+    }
+    for (let i = 0; i < 4; i++) {
+      const offsets = new InductionOffsets(m, strides, i);
+      for (const x of body)
+        copies.push(i && strides.size ? offsets.copy(x) : m.copyExpression(x));
+    }
+    for (const [index, stride] of strides)
+      copies.push(
+        m.local.set(
+          index,
+          m.i32.add(m.local.get(index, b.i32), m.i32.const(stride * 4)),
+        ),
+      );
     copies.push(
       m.local.set(counter.index, m.i32.sub(getCount(), m.i32.const(4))),
       m.br(label, enough()),

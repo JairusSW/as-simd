@@ -31,6 +31,12 @@ export class ExpressionRewriter {
         if (process.env["AS_SIMD_OPTIMIZE_TRACE"] === "1")
             console.error("[as-simd:trace]", expr, info.id, info);
         switch (info.id) {
+            case binaryen.SIMDShuffleId: {
+                const shuffle = info;
+                raw._BinaryenSIMDShuffleSetLeft(expr, this.visit(shuffle.left));
+                raw._BinaryenSIMDShuffleSetRight(expr, this.visit(shuffle.right));
+                break;
+            }
             case binaryen.BlockId: {
                 const node = info;
                 for (let i = 0; i < node.children.length; i++)
