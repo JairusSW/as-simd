@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-cursors-offset", "shared-offset", "shared-cursors"],
+  ["hub-cursors-hand", "shared-cursors", "index-x64"],
+  ["hub-shared-offset", "shared-offset", "index-x64"],
   ...["masks", "scalar", "vector"].map((mode) => [
     "hub-byte-count-" + mode,
     "byte-count-" + mode,

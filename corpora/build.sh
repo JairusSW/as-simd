@@ -62,3 +62,5 @@ node corpora/check.mjs "$out/mask-paired.wasm" "$out/mask-separate.wasm" "$out/i
 sh corpora/utf16-classes/build.sh
 node corpora/byte-count/build.mjs
 node corpora/byte-count/check.mjs
+node corpora/shared-offset/build.mjs
+node corpora/check.mjs "$out/shared-offset.wasm" "$out/shared-cursors.wasm" "$out/index-native.wasm" "$out/index-x64.wasm"
