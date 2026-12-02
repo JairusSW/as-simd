@@ -348,14 +348,25 @@ export class VectorLoopUnroller {
 
     // ARM64 throughput regressed when a wider loop fed several input
     // streams into a vector store. Keep the smaller loop for portable builds.
-    if (
+    const compact =
       simdTarget() !== "x64" &&
       budget.stores &&
       budget.loads >= 2 &&
       !(process.env["AS_SIMD_PORTABLE_STREAMS"] === "1" && !range &&
-        budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId)
-    )
+        budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId);
+    if (compact && process.env["AS_SIMD_COMPACT_CURSOR"] !== "1") {
+      if (header && process.env["AS_SIMD_COMPACT_BACKEDGE"] === "1") {
+        const m = this.module;
+        const update = header.children[0];
+        return m.block(null, [
+          m.copyExpression(update),
+          m.if(m.copyExpression(guard.condition), m.loop(loop.name, m.block(null, [
+            ...body, update, m.br(loop.name, guard.condition),
+          ]))),
+        ]);
+      }
       return expr;
+    }
     // On Ryzen/V8 a compact load, saturated difference and saturated sum
     // loop beat four-way unrolling. JavaScriptCore favored the larger loop.
     if (budget.saturatingDifference && budget.loads === 1 && budget.stores === 1 &&
@@ -391,6 +402,43 @@ export class VectorLoopUnroller {
       if (typeof step !== "number") break;
       strides.set(set.index, step);
       body.pop();
+    }
+    if (compact) {
+      const store = body.length === 1 && node<b.StoreInfo>(body[0], b.StoreId);
+      const dst = store ? node<b.LocalGetInfo>(store.ptr, b.LocalGetId)?.index : undefined;
+      if (!header || dst === undefined || !strides.has(dst) || strides.size < 2 ||
+          ![...strides.values()].every(step => step === 16)) return expr;
+      const api = b as unknown as { _BinaryenFunctionAddVar(f: number, t: number): number };
+      const local = () => api._BinaryenFunctionAddVar(func, b.i32);
+      const ptr = (i: number) => m.local.get(i, b.i32);
+      const deltas = new Map<number, number>();
+      const init = [], restore = [];
+      for (const index of strides.keys()) {
+        if (index === dst) continue;
+        const delta = local();
+        deltas.set(index, delta);
+        init.push(m.local.set(delta, m.i32.sub(ptr(index), ptr(dst))));
+        restore.push(m.local.set(index, m.i32.add(ptr(dst), ptr(delta))));
+      }
+      const n = local(), stop = local();
+      const chunk = loop.name + "-as-simd-chunk";
+      const relative = new RelativePointers(m, dst, deltas);
+      // Limit each chunk to less than one full address-space traversal.
+      const max = () => m.i32.const(0x0fffffff);
+      return m.block(null, [
+        m.if(getCount(), m.block(null, [...init, m.loop(chunk, m.block(null, [
+          m.local.set(n, m.select(m.i32.lt_u(getCount(), max()), getCount(), max())),
+          m.local.set(stop, m.i32.add(ptr(dst), m.i32.shl(ptr(n), m.i32.const(4)))),
+          m.loop(loop.name, m.block(null, [
+            relative.copy(body[0]),
+            m.local.set(dst, m.i32.add(ptr(dst), m.i32.const(16))),
+            m.br(loop.name, m.i32.ne(ptr(dst), ptr(stop))),
+          ])),
+          m.br(chunk, m.local.tee(counterIndex, m.i32.sub(getCount(), ptr(n)), b.i32)),
+        ])), ...restore])),
+        m.local.set(savedIndex, m.i32.const(0)),
+        m.local.set(counterIndex, m.i32.const(-1)),
+      ]);
     }
     const initializers: number[] = [];
     let backedge: (() => number) | undefined;
