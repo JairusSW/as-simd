@@ -14,3 +14,8 @@ for mode in 0 1; do
 done
 "$asc" corpora/packed-records/hand.ts --config none --exportRuntime -O3 -o "$out/records-hand.wasm"
 node corpora/packed-records/check.mjs "$out/records-native.wasm" "$out/records-x64.wasm" "$out/records-x64-unfused.wasm" "$out/records-swar-0.wasm" "$out/records-swar-1.wasm" "$out/records-hand.wasm"
+src=corpora/packed-records/imported.ts
+"$asc" "$src" --config none --exportRuntime --enable simd -O3 -o "$out/imported-records-native.wasm"
+AS_SIMD_TARGET=x64 AS_SIMD_PACKED_TRANSFERS=0 "$asc" "$src" --config none --exportRuntime --enable simd -O3 --transform ./transform -o "$out/imported-records-isolated.wasm"
+AS_SIMD_TARGET=x64 "$asc" "$src" --config none --exportRuntime --enable simd -O3 --transform ./transform -o "$out/imported-records-x64.wasm"
+node corpora/packed-records/check.mjs "$out"/imported-records-*.wasm

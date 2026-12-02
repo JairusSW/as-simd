@@ -256,3 +256,9 @@ Run `node corpora/shared-offset/build.mjs` after compiling the transform. Use th
 ### Unrolled loop counter experiment
 
 Reserving the remainder before entering an unrolled loop lets its backedge decrement a group count and branch directly on zero. With `AS_SIMD_COUNT_GROUPS=1`, this schedule measured 0.996× the regular x64 transform across the 24 applications on Ryzen. The compiler keeps its ordinary block counter by default. To reproduce, feed `index-x64.wasm index-x64-groups.wasm`, the Twitter payload, and `65536 134217728` to the applications runner under the lock. [All paired samples](results/hub-count-groups.jsonl).
+
+### Native transfers across module boundaries
+
+The imported record workload allocates an array in one AssemblyScript module and passes it into two public functions in another module. On AMD64, an explicit `StaticArray<v128>` parameter gives the transform enough information to fuse checked reads and writes using the native 16-byte element layout. The optimized reversal measured 1.58× plain SIMD, 1.57× the x64 build with transfer fusion disabled, and 0.93× the handwritten two-word implementation. [Plain SIMD](results/hub-imported-records-native.jsonl), [isolated change](results/hub-imported-records-isolated.jsonl), [handwritten comparison](results/hub-imported-records-hand.jsonl).
+
+Run `sh corpora/packed-records/build.sh`. The applications runner accepts `imported-records-native.wasm imported-records-x64.wasm` with the Twitter payload and `65536 33554432` under the host lock.
