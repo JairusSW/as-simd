@@ -104,7 +104,8 @@ export class ByteSetRewriter {
     }
     if (
       !classified &&
-      comparisons >= 4 &&
+      (comparisons >= 4 ||
+        process.env["AS_SIMD_SPARSE_KEYS"] === "aggressive") &&
       members.length <= 16 &&
       process.env["AS_SIMD_TARGET"] === "x64" &&
       process.env["AS_SIMD_SPARSE_KEYS"] !== "0"
@@ -150,7 +151,7 @@ function sparseByteTable(
       if (new Set(members.map(key)).size !== members.length) continue;
       // Empty slots must contain a byte that can never index that slot.
       const keys: number[] = Array(16).fill(0);
-      keys[0] = 1 << shift;
+      keys[0] = fold ? 1 << shift : 255;
       for (const byte of members) keys[key(byte)] = byte;
       let indices = m.i16x8.shr_u(get(), m.i32.const(shift));
       if (fold) indices = m.v128.xor(get(), indices);
