@@ -1,0 +1,314 @@
+{
+  "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "arch": "x64",
+  "node": "v26.10.0",
+  "v8": "14.6.202.34-node.34",
+  "flags": [
+    "--no-liftoff",
+    "--no-wasm-lazy-compilation",
+    "--print-wasm-code"
+  ],
+  "modules": [
+    {
+      "path": "build/corpora/bit-select/0.wasm",
+      "sha256": "f40df5991f36e9a78c5ae62a42cf35fe73794c647a424d1c7f0c8efad0099b76",
+      "functions": [
+        {
+          "name": "replaceNegative",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpxor": 4,
+            "vpcmpgtw": 4,
+            "vpand": 4,
+            "vandnps": 4,
+            "vpor": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jle": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 1,
+            "subl": 1,
+            "jg": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        },
+        {
+          "name": "mergeBitPlanes",
+          "index": 1,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 14,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 6,
+            "vmovdqu": 12,
+            "vmovq": 4,
+            "vpunpcklqdq": 4,
+            "vpxor": 8,
+            "vpand": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jle": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 1,
+            "subl": 1,
+            "jg": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/bit-select/1.wasm",
+      "sha256": "1eeea4925dcc12e37f2cec5c14a326a17e2d95aa5a259d6324bf70aea19db2b3",
+      "functions": [
+        {
+          "name": "replaceNegative",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpxor": 4,
+            "vpcmpgtw": 4,
+            "vpandn": 4,
+            "vpand": 4,
+            "vpor": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jle": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 1,
+            "subl": 1,
+            "jg": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        },
+        {
+          "name": "mergeBitPlanes",
+          "index": 1,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 14,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 6,
+            "vmovdqu": 12,
+            "vmovq": 4,
+            "vpunpcklqdq": 4,
+            "vpandn": 4,
+            "vpand": 4,
+            "vpor": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jle": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 1,
+            "subl": 1,
+            "jg": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/bit-select/plain.wasm",
+      "sha256": "0a4d517324eab8ad402f020cd04ee5c827e249956a1fd683bc58d6bcb0c8c6a8",
+      "functions": [
+        {
+          "name": "peakPixels",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpxor": 12,
+            "vpmaxub": 4,
+            "vpcmpeqb": 8,
+            "vpand": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jz": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 2,
+            "subl": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        },
+        {
+          "name": "peakCounters",
+          "index": 1,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpxor": 12,
+            "vpmaxud": 4,
+            "vpcmpeqd": 8,
+            "vpand": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jz": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 2,
+            "subl": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        },
+        {
+          "name": "floorSamples",
+          "index": 2,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpxor": 8,
+            "vpcmpgtw": 4,
+            "vpand": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jz": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 2,
+            "subl": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/bit-select/auto.wasm",
+      "sha256": "8461a72d46d7cd0fccc2a9289cd0aa67548f9590f7b0d6b1eb5911eb2f06d84f",
+      "functions": [
+        {
+          "name": "peakPixels",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpmaxub": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jz": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 2,
+            "subl": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        },
+        {
+          "name": "peakCounters",
+          "index": 1,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpmaxud": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jz": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 2,
+            "subl": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        },
+        {
+          "name": "floorSamples",
+          "index": 2,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 10,
+            "subq": 1,
+            "jmp": 2,
+            "nop": 7,
+            "vmovdqu": 12,
+            "vpminsw": 4,
+            "addl": 12,
+            "leal": 3,
+            "testl": 4,
+            "jz": 3,
+            "movl": 8,
+            "cmpb": 1,
+            "jnz": 2,
+            "subl": 1,
+            "pop": 1,
+            "retl": 1,
+            "call": 1
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -600,12 +600,17 @@ for (const [receipt, baseline, candidate] of pairs) {
   }
 }
 
-const nativeListing = JSON.parse(readFileSync(resolve(corpus, "results/hub-v8-native-instructions.json"), "utf8"));
-for (const name of ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]) {
-  const record = nativeListing.modules.find(m => m.path === "build/corpora/" + name + ".wasm");
-  const wasm = readFileSync(resolve(build, name + ".wasm"));
-  if (record?.sha256 !== createHash("sha256").update(wasm).digest("hex"))
-    throw Error("Native instruction listing differs from rebuilt " + name);
+for (const [file, modules] of [
+  ["hub-v8-native-instructions", ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]],
+  ["hub-masked-extrema-code", ["bit-select/0", "bit-select/1", "bit-select/plain", "bit-select/auto"]],
+]) {
+  const listing = JSON.parse(readFileSync(resolve(corpus, "results", file + ".json"), "utf8"));
+  for (const name of modules) {
+    const record = listing.modules.find(m => m.path === "build/corpora/" + name + ".wasm");
+    const wasm = readFileSync(resolve(build, name + ".wasm"));
+    if (record?.sha256 !== createHash("sha256").update(wasm).digest("hex"))
+      throw Error("Native instruction listing differs from rebuilt " + name);
+  }
 }
 
 for (const engine of ["node", "bun"]) for (const base of ["native", "hand"]) for (const profile of ["default", "x64"]) {
