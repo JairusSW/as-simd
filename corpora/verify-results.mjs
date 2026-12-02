@@ -8,6 +8,7 @@ const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
   ...["node","bun"].flatMap(engine => [
+    ["hub-inline-bulk-" + engine, "record-copy/bulk", "record-copy/auto"],
     ...["plain","hand","boxed"].map(base => ["hub-inline-copy-" + base + "-" + engine, "record-copy/" + base, "record-copy/clear"]),
     ...["plain","hand","clear","boxed"].map(base => ["hub-final-inline-" + base + "-" + engine, "record-copy/" + base, "record-copy/auto"]),
   ]),

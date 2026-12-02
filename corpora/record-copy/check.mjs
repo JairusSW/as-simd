@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const dir = "build/corpora/record-copy/";
-for (const mode of ["plain", "hand", "auto", "clear", "boxed", "stub"]) {
+for (const mode of ["plain", "hand", "auto", "clear", "boxed", "stub", "bulk"]) {
   const {
     instance: { exports: api },
   } = await WebAssembly.instantiate(readFileSync(dir + mode + ".wasm"), {
