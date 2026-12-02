@@ -10,6 +10,12 @@ const pairs = [
   ["hub-table-schedule-1mib", "index-native", "index-x64"],
   ["hub-table-schedule-16mib", "index-native", "index-x64"],
   ["hub-default-target", "index-native", "index-portable"],
+  [
+    "arm64-grouped-json-string",
+    "json-string-native",
+    "json-string-arm64-grouped",
+  ],
+  ["arm64-grouped-json-token", "json-token-native", "json-token-arm64-grouped"],
   ["arm64-bulk-memory", "bulk-native", "bulk-arm64"],
   ["arm64-bulk-memory-hand", "bulk-hand", "bulk-arm64"],
   ["hub-swar-load-reuse", "index-swar-boxed-loads", "index-swar"],
