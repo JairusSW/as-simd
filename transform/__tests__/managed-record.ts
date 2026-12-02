@@ -70,3 +70,27 @@ export function fill(dst: usize, n: i32): void {
 }
 import { v128_swar } from "../../assembly/v128/fallback";
 export function saved(): u64 { return v128_swar.take_hi(); }
+
+let events: u32 = 0;
+let received: RecordBase | null;
+function destination(): RecordBase {
+  events = events * 10 + 1;
+  const r = new RecordBase();
+  received = r;
+  return r;
+}
+function source(): RecordBase {
+  events = events * 10 + 2;
+  const r = new RecordBase();
+  r.vector = i64x2(-77, 612);
+  __collect();
+  return r;
+}
+export function orderedCopy(): i64 {
+  events = 0;
+  destination().vector = source().vector;
+  const saved = received!.vector;
+  received!.vector = i64x2.splat(0);
+  __collect();
+  return i64(events) * 1000 + i64x2.extract_lane(saved, 1);
+}

@@ -108,6 +108,7 @@ for (const runtime of ["incremental", "minimal", "stub"]) {
       assert.throws(() => e.copy(bad, p), WebAssembly.RuntimeError);
       assert.deepEqual(bytes.slice(-32), tail);
     }
+    assert.equal(e.orderedCopy(), 12612n);
     e.__unpin(pinned);
     e.__collect();
   }
