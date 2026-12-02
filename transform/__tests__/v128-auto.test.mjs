@@ -191,6 +191,11 @@ for (const name of ["v128-native", "v128-fallback"]) {
   assert.throws(() => api.acrossCalls(3));
   assert.equal(api.acrossSecondCaller(), 0x12345678);
   assert.equal(api.mixedCallers(), 47);
+  for (const i of [0, 1, 2]) assert.equal(api.returnedBuffer(i), 0x12345678);
+  assert.throws(() => api.returnedBuffer(3));
+  assert.equal(api.directBuffer(), 0x12345678);
+  assert.equal(api.readMixedFactory(), 73);
+  assert.equal(api.publicBufferReader(api.escapingFactory()), 73);
   const ptr = 4096;
   for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
   api.genericMemory(ptr + 32, ptr);

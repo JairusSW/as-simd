@@ -579,7 +579,7 @@ The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten schedu
 
 Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot products for AMD64. The optimizer can also synthesize signed range checks and masked equality tests for byte predicates. In scalar builds, nested Boolean operations over vector loads from pointer parameters can compile to two integer expressions with allocation-free intermediate values. Set `AS_SIMD_WORD_EXPRESSIONS=0` to isolate this optimization.
 
-The scalar fallback keeps `new StaticArray<v128>(length)` in inline storage when the compiler can follow each use through local constants and private functions in the same file. Indexing, length and raw address access preserve the native 16-byte stride. Arrays with unknown callers or other escaping uses can use managed vector references. Code that observes their native byte layout needs separate verification.
+The scalar fallback keeps `new StaticArray<v128>(length)` in inline storage when the compiler can follow each use through local aliases, parameters and returned values of private functions in the same file. Indexing, length and raw address access preserve the native 16-byte stride. Arrays with unknown callers or other escaping uses can use managed vector references. Code that observes their native byte layout needs separate verification.
 
 On x64 the transform also groups first-match scans over private memory. It checks the full read-ahead range and uses the original loop to locate the exact lane. For UTF-16 equality predicates it can narrow adjacent blocks before comparing when the byte values preserve the original matches. Set `AS_SIMD_GROUP_SCANS=0` or `AS_SIMD_PACK_SCANS=0` to isolate these optimizations.
 

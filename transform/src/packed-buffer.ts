@@ -2,6 +2,7 @@ import {
   CallExpression,
   CommonFlags,
   DeclarationStatement,
+  DecoratorKind,
   ElementAccessExpression,
   FunctionDeclaration,
   IdentifierExpression,
@@ -11,6 +12,7 @@ import {
   Node,
   ParameterNode,
   PropertyAccessExpression,
+  ReturnStatement,
   Source,
   VariableDeclaration,
 } from "assemblyscript/dist/assemblyscript.js";
@@ -29,14 +31,7 @@ function vectorArray(type: Node | null): type is NamedTypeNode {
   );
 }
 
-function constructorOf(binding: Binding): NewExpression | undefined {
-  if (
-    !(binding instanceof VariableDeclaration) ||
-    !(binding.flags & CommonFlags.Const) ||
-    (binding.type && !vectorArray(binding.type))
-  )
-    return;
-  const init = binding.initializer;
+function vectorConstructor(init: Node): init is NewExpression {
   if (
     init instanceof NewExpression &&
     init.typeName.identifier.text === "StaticArray" &&
@@ -44,11 +39,11 @@ function constructorOf(binding: Binding): NewExpression | undefined {
     init.typeArguments?.length === 1 &&
     simpleType(init.typeArguments[0], "v128")
   )
-    return init;
-  return undefined;
+    return true;
+  return false;
 }
 
-function safeUse(id: IdentifierExpression, parent: Node | null): boolean {
+function safeUse(id: Node, parent: Node | null): boolean {
   return (
     (parent instanceof ElementAccessExpression && parent.expression === id) ||
     (parent instanceof PropertyAccessExpression &&
@@ -64,7 +59,7 @@ function safeUse(id: IdentifierExpression, parent: Node | null): boolean {
   );
 }
 
-/** Change a whole group of locals and private function parameters together.
+/** Lower connected local aliases, private parameters and return types together.
  * An unknown caller or escaping value keeps the group's original array ABI. */
 export function lowerPackedBuffers(source: Source, alias: string): boolean {
   const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
@@ -89,14 +84,21 @@ export function lowerPackedBuffers(source: Source, alias: string): boolean {
     });
   if (shadowed) return false;
 
-  const edges = new Map<Binding, Set<Binding>>();
-  const invalid = new Set<Binding>();
-  const argumentsToParameters = new Map<Node, ParameterNode>();
+  type Slot = Binding | FunctionDeclaration;
+  const edges = new Map<Slot, Set<Slot>>();
+  const invalid = new Set<Slot>();
+  const inputs = new Map<Node, Slot>();
+  const results = new Map<Node, FunctionDeclaration>();
+  const constructors = new Map<Slot, NewExpression[]>();
+  const connect = (a: Slot, b: Slot) => {
+    edges.get(a)!.add(b);
+    edges.get(b)!.add(a);
+  };
   for (const fn of functions) {
     if (
       !source.statements.includes(fn) ||
       fn.flags & CommonFlags.Export ||
-      fn.decorators?.length ||
+      fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
       fn.typeParameters?.length
     )
       continue;
@@ -109,27 +111,32 @@ export function lowerPackedBuffers(source: Source, alias: string): boolean {
       )
     )
       continue;
-    for (const [i, param] of fn.signature.parameters.entries()) {
+    const calls = uses
+      .filter(([id]) => id !== fn.name)
+      .map(([, p]) => p as CallExpression);
+    if (vectorArray(fn.signature.returnType)) {
+      edges.set(fn, new Set());
+      for (const call of calls) results.set(call, fn);
+    }
+    for (const [index, param] of fn.signature.parameters.entries()) {
       if (!vectorArray(param.type) || param.initializer) continue;
       edges.set(param, new Set());
-      for (const [id, parent] of uses) {
-        if (id === fn.name) continue;
-        const arg = (parent as CallExpression).args[i];
-        if (arg instanceof IdentifierExpression)
-          argumentsToParameters.set(arg, param);
+      for (const call of calls) {
+        const arg = call.args[index];
+        if (arg) inputs.set(arg, param);
         else invalid.add(param);
       }
     }
   }
 
   const resolved = new Set<Node>();
+  const inspectedCalls = new Set<Node>();
   for (const fn of functions) {
     const bindings = new Map<string, Binding[]>();
-    const refs: [IdentifierExpression, Node | null][] = [];
+    const refs: [Node, Node | null][] = [];
     let nested = false;
     walk(fn, (node, parent) => {
       if (node instanceof FunctionDeclaration && node !== fn) nested = true;
-      if (node instanceof IdentifierExpression) refs.push([node, parent]);
       if (
         node instanceof VariableDeclaration ||
         node instanceof ParameterNode
@@ -138,36 +145,74 @@ export function lowerPackedBuffers(source: Source, alias: string): boolean {
         list.push(node);
         bindings.set(node.name.text, list);
       }
+      if (
+        node instanceof IdentifierExpression ||
+        node instanceof CallExpression ||
+        node instanceof NewExpression ||
+        node instanceof ReturnStatement
+      )
+        refs.push([node, parent]);
     });
     for (const list of bindings.values()) {
       for (const binding of list) {
-        if (constructorOf(binding)) edges.set(binding, new Set());
+        if (
+          binding instanceof VariableDeclaration &&
+          binding.flags & CommonFlags.Const &&
+          (!binding.type || vectorArray(binding.type)) &&
+          binding.initializer &&
+          (vectorConstructor(binding.initializer) ||
+            results.has(binding.initializer) ||
+            binding.initializer instanceof IdentifierExpression)
+        ) {
+          edges.set(binding, new Set());
+          inputs.set(binding.initializer, binding);
+        }
         if (edges.has(binding) && (nested || list.length !== 1))
           invalid.add(binding);
       }
     }
-    if (nested) continue;
-    for (const [id, parent] of refs) {
-      const list = bindings.get(id.text);
-      if (list?.length !== 1) continue;
-      const binding = list[0];
-      if (!edges.has(binding) || binding.name === id) continue;
-      const param = argumentsToParameters.get(id);
-      if (param) {
-        edges.get(binding)!.add(param);
-        edges.get(param)!.add(binding);
-        resolved.add(id);
-      } else if (!safeUse(id, parent)) invalid.add(binding);
+    if (nested) {
+      invalid.add(fn);
+      continue;
+    }
+    if (edges.has(fn)) {
+      for (const [node] of refs)
+        if (node instanceof ReturnStatement && node.value)
+          inputs.set(node.value, fn);
+    }
+    for (const [node, parent] of refs) {
+      const target = inputs.get(node);
+      if (target && vectorConstructor(node)) {
+        const list = constructors.get(target) ?? [];
+        list.push(node);
+        constructors.set(target, list);
+        resolved.add(node);
+        continue;
+      }
+      let producer: Slot | undefined = results.get(node);
+      if (producer) inspectedCalls.add(node);
+      if (node instanceof IdentifierExpression) {
+        const list = bindings.get(node.text);
+        if (list?.length === 1 && list[0].name !== node && edges.has(list[0]))
+          producer = list[0];
+      }
+      if (!producer) continue;
+      if (target) {
+        connect(producer, target);
+        resolved.add(node);
+      } else if (!safeUse(node, parent)) invalid.add(producer);
     }
   }
-  for (const [arg, param] of argumentsToParameters)
-    if (!resolved.has(arg)) invalid.add(param);
+  for (const [arg, target] of inputs)
+    if (!resolved.has(arg)) invalid.add(target);
+  for (const [call, fn] of results)
+    if (!inspectedCalls.has(call)) invalid.add(fn);
 
-  const seen = new Set<Binding>();
+  const seen = new Set<Slot>();
   let changed = false;
   for (const start of edges.keys()) {
     if (seen.has(start)) continue;
-    const group: Binding[] = [start];
+    const group: Slot[] = [start];
     seen.add(start);
     for (const binding of group)
       for (const other of edges.get(binding)!) {
@@ -178,24 +223,27 @@ export function lowerPackedBuffers(source: Source, alias: string): boolean {
       }
     if (
       group.some((b) => invalid.has(b)) ||
-      !group.some((b) => constructorOf(b))
+      !group.some((b) => constructors.has(b))
     )
       continue;
     for (const binding of group) {
-      const init = constructorOf(binding);
-      if (init) {
+      for (const init of constructors.get(binding) ?? []) {
         init.typeName.identifier = Node.createIdentifierExpression(
           alias,
           init.typeName.range,
         );
         init.typeArguments = null;
       }
-      if (vectorArray(binding.type)) {
-        binding.type.name.identifier = Node.createIdentifierExpression(
+      const type =
+        binding instanceof FunctionDeclaration
+          ? binding.signature.returnType
+          : binding.type;
+      if (vectorArray(type)) {
+        type.name.identifier = Node.createIdentifierExpression(
           alias,
-          binding.type.name.range,
+          type.name.range,
         );
-        binding.type.typeArguments = null;
+        type.typeArguments = null;
       }
     }
     changed = true;

@@ -95,3 +95,39 @@ export function mixedCallers(): i32 {
 export function genericTree(dst: usize, src: usize): void {
   v128.store(dst, v128.add_sat<u8>(v128.load(src, 1), v128.splat<i8>(24)));
 }
+
+@inline function allocateVectors(n: i32): StaticArray<v128> {
+  return new StaticArray<v128>(n);
+}
+
+function identityVectors(input: StaticArray<v128>, recurse: bool): StaticArray<v128> {
+  const alias: StaticArray<v128> = input;
+  if (recurse) return identityVectors(alias, false);
+  return alias;
+}
+
+export function returnedBuffer(index: i32): u32 {
+  const first = allocateVectors(3);
+  const second = first;
+  const buffer: StaticArray<v128> = identityVectors(second, true);
+  buffer[index] = i32x4.splat(0x12345678);
+  __collect();
+  return load<u32>(changetype<usize>(first) + (usize(index) << 4));
+}
+
+export function directBuffer(): u32 {
+  return relayAcross(2, identityVectors(new StaticArray<v128>(3), true));
+}
+
+function mixedFactory(): StaticArray<v128> {
+  const data = new StaticArray<v128>(1);
+  data[0] = i32x4.splat(73);
+  return data;
+}
+
+export function escapingFactory(): StaticArray<v128> {
+  return mixedFactory();
+}
+export function readMixedFactory(): i32 {
+  return i32x4.extract_lane(mixedFactory()[0], 2);
+}
