@@ -1,3 +1,4 @@
+import { fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
 import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
@@ -34,6 +35,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         process.env["AS_SIMD_BOUNDED_SWIZZLES"] !== "0";
     countMasks = simdTarget() === "x64" &&
         process.env["AS_SIMD_MASK_COUNTS"] !== "0";
+    laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
@@ -111,6 +113,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                     this.rewrites++;
                 break;
             case b.BlockId:
+                if (this.laneMagnitude && fuseLaneMagnitude(this.module, expr))
+                    this.rewrites++;
                 if (this.byteSwaps && shuffleByteSwap(this.module, expr))
                     this.rewrites++;
                 if (this.sharedMasks) {
