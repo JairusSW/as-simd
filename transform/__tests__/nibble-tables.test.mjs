@@ -21,6 +21,7 @@ function make(value) {
 }
 
 for (const unsupported of [
+  (x) => `(i8x16.add ${x} (local.get $saved))`,
   (x) => `(i64x2.shl ${x} (i32.const 4))`,
   (x) => `(v128.or ${x} (i64x2.shr_u (local.get $saved) (i32.const 3)))`,
   (x) => `(v128.xor ${x} (v128.const i32x4 0 0 1 0))`,

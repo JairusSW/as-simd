@@ -97,22 +97,34 @@ export function nibbleTableStore(m, func, expr) {
             }
             case b.SIMDShiftId: {
                 const s = n;
-                if (![b.ShlVecI64x2, b.ShrUVecI64x2].includes(s.op) ||
+                if (![
+                    b.ShlVecI64x2,
+                    b.ShrUVecI64x2,
+                    b.ShlVecI8x16,
+                    b.ShrUVecI8x16,
+                    b.ShrSVecI8x16,
+                ].includes(s.op) ||
                     b.getExpressionId(s.shift) !== b.ConstId)
                     return;
                 const v = evaluate(s.vec);
                 if (!v)
                     return;
-                const count = b.getExpressionInfo(s.shift).value & 63;
+                const width = s.op === b.ShlVecI64x2 || s.op === b.ShrUVecI64x2 ? 64 : 8;
+                const count = b.getExpressionInfo(s.shift).value &
+                    (width - 1);
+                const left = s.op === b.ShlVecI64x2 || s.op === b.ShlVecI8x16;
                 shifts++;
                 return bits((i) => {
-                    const j = i + (s.op === b.ShlVecI64x2 ? -count : count);
-                    return i >> 6 === j >> 6 ? v[j] : 0n;
+                    const j = i + (left ? -count : count);
+                    const start = i & -width;
+                    if (j >= start && j < start + width)
+                        return v[j];
+                    return s.op === b.ShrSVecI8x16 ? v[start + width - 1] : 0n;
                 });
             }
             case b.BinaryId: {
                 const s = n;
-                if (![b.AndVec128, b.OrVec128, b.XorVec128].includes(s.op))
+                if (![b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI8x16].includes(s.op))
                     return;
                 const x = evaluate(s.left);
                 if (!x)
@@ -120,6 +132,12 @@ export function nibbleTableStore(m, func, expr) {
                 const y = evaluate(s.right);
                 if (!y)
                     return;
+                if (s.op === b.AddVecI8x16) {
+                    if (!x.every((bit, i) => bit === y[i]))
+                        return;
+                    shifts++;
+                    return bits((i) => ((i & 7) === 0 ? 0n : x[i - 1]));
+                }
                 const out = [];
                 for (let i = 0; i < 128; i++) {
                     const a = x[i], c = y[i];
@@ -141,7 +159,7 @@ export function nibbleTableStore(m, func, expr) {
         }
     }
     const v = evaluate(store.value);
-    if (!v || !anchor || shifts < 8)
+    if (!v || !anchor || shifts < 6)
         return 0;
     const output = tables(v);
     if (!output)

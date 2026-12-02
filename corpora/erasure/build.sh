@@ -24,14 +24,17 @@ for mode in off on; do
 done
 node corpora/erasure/check.mjs "$out"/*.wasm
 
-out=build/corpora/erasure-bytes
-mkdir -p "$out"
-for mode in plain hand v8 jsc; do
-  set --
-  case "$mode" in
-    hand) set -- --use AS_SIMD_HAND_NIBBLES=1 ;;
-    v8|jsc) set -- --transform ./transform ;;
-  esac
-  AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$mode" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --use AS_SIMD_GF256=1 "$@" -o "$out/$mode.wasm"
+for form in bytes lanes; do
+  out=build/corpora/erasure-$form
+  mkdir -p "$out"
+  for mode in plain hand v8 jsc; do
+    set -- --use AS_SIMD_GF256=1
+    if [ "$form" = lanes ]; then set -- "$@" --use AS_SIMD_BYTE_LANES=1; fi
+    case "$mode" in
+      hand) set -- "$@" --use AS_SIMD_HAND_NIBBLES=1 ;;
+      v8|jsc) set -- "$@" --transform ./transform ;;
+    esac
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$mode" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"
+  done
+  node corpora/erasure/check.mjs --bytes "$out"/*.wasm
 done
-node corpora/erasure/check.mjs --bytes "$out"/*.wasm

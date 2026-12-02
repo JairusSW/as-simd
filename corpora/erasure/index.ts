@@ -2,6 +2,10 @@
 // In GF(16) modulo x^4 + x + 1, (1 + 2)^-1 = 14.
 @inline function twice(x: v128): v128 {
   if (isDefined(AS_SIMD_GF256)) {
+    if (isDefined(AS_SIMD_BYTE_LANES)) {
+      const reduction = v128.and(i8x16.shr_s(x, 7), i8x16.splat(29));
+      return v128.xor(i8x16.add(x, x), reduction);
+    }
     const carry = v128.and(i64x2.shr_u(x, 7), i8x16.splat(1));
     const reduction = v128.or(v128.or(carry, i64x2.shl(carry, 2)),
       v128.or(i64x2.shl(carry, 3), i64x2.shl(carry, 4)));
