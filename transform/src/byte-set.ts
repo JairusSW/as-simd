@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 
 import { integerSplat } from "./integer-splat.js";
+import { byteThresholdTable } from "./byte-threshold-table.js";
 import { classifyByteRange } from "./byte-range.js";
 
 const compare = new Map<number, (a: number, b: number) => boolean>([
@@ -93,7 +94,15 @@ export class ByteSetRewriter {
         get(),
         m.i8x16.swizzle(m.v128.const(table), low()),
       );
-    } else if (!classified) {
+    } else if (
+      !classified &&
+      comparisons >= 4 &&
+      process.env["AS_SIMD_TARGET"] === "x64" &&
+      process.env["AS_SIMD_ROW_THRESHOLDS"] !== "0"
+    ) {
+      classified = byteThresholdTable(m, set, get, root.type !== b.v128);
+    }
+    if (!classified) {
       const rows = Array.from({ length: 16 }, (_, i) =>
         set
           .slice(i * 16, i * 16 + 16)
