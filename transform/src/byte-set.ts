@@ -1,5 +1,7 @@
 import b from "assemblyscript/binaryen";
 
+import { classifyByteRange } from "./byte-range.js";
+
 const compare = new Map<number, (a: number, b: number) => boolean>([
   [b.EqVecI8x16, (a, b) => a === b],
   [b.NeVecI8x16, (a, b) => a !== b],
@@ -98,20 +100,24 @@ export class ByteSetRewriter {
       return Array.from({ length: 256 }, (_, i) => predicate(i, k));
     };
     const set = parse(expr);
-    if (!set || comparisons < 3 || !aliases.size) return 0;
+    if (!set || comparisons < 2 || !aliases.size) return 0;
     const m = this.module;
     const get = () => m.local.get(aliases.values().next().value!, b.v128);
     const low = () => m.v128.and(get(), m.v128.const(Array(16).fill(15)));
     const table = Array.from({ length: 16 }, (_, i) => (i + 1) & 15);
     const members = set.flatMap((v, i) => (v ? [i] : []));
-    let classified: number;
-    if (new Set(members.map((i) => i & 15)).size === members.length) {
+    let classified = classifyByteRange(m, set, get);
+    if (!classified && comparisons < 3) return 0;
+    if (
+      !classified &&
+      new Set(members.map((i) => i & 15)).size === members.length
+    ) {
       for (const i of members) table[i & 15] = i;
       classified = m.i8x16.eq(
         get(),
         m.i8x16.swizzle(m.v128.const(table), low()),
       );
-    } else {
+    } else if (!classified) {
       const rows = Array.from({ length: 16 }, (_, i) =>
         set
           .slice(i * 16, i * 16 + 16)
