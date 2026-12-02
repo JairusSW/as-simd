@@ -10,6 +10,13 @@ function canCopy(expr, count, saved, budget) {
         budget.packed = true;
     const child = (x) => canCopy(x, count, saved, budget);
     switch (n.id) {
+        case b.BlockId:
+            return (process.env["AS_SIMD_TARGET"] === "x64" &&
+                n.type !== b.none &&
+                n.children.every(child));
+        case b.DropId:
+            return (process.env["AS_SIMD_TARGET"] === "x64" &&
+                child(n.value));
         case b.ConstId: {
             if (n.type === b.i64) {
                 const value = integerConstantValue(expr, 64);

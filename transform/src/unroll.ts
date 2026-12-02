@@ -22,6 +22,18 @@ function canCopy(
   if (n.type === b.v128) budget.packed = true;
   const child = (x: number) => canCopy(x, count, saved, budget);
   switch (n.id) {
+    case b.BlockId:
+      // Byte-set synthesis may wrap saved inputs and their mask in a block.
+      return (
+        process.env["AS_SIMD_TARGET"] === "x64" &&
+        n.type !== b.none &&
+        (n as b.BlockInfo).children.every(child)
+      );
+    case b.DropId:
+      return (
+        process.env["AS_SIMD_TARGET"] === "x64" &&
+        child((n as b.DropInfo).value)
+      );
     case b.ConstId: {
       if (n.type === b.i64) {
         // Recognize repeated byte masks used in packed integer arithmetic.
