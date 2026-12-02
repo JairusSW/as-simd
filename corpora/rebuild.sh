@@ -8,6 +8,7 @@ node corpora/pipeline/build.mjs
 node corpora/loop-constants/build.mjs
 node corpora/loop-constants/individual.mjs build
 sh corpora/alu-mix/build.sh
+sh corpora/nibble-gates/build.sh
 sh corpora/float-mix/build.sh
 sh corpora/erasure/build.sh
 node corpora/stream-order/build.mjs

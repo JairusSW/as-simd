@@ -7,6 +7,14 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].map(engine => ["hub-field-lookup-" + engine, "alu-mix/packed-2", "nibble-gates/field"]),
+  ...["", "cipher-"].flatMap(prefix => ["plain", "hand"].flatMap(base => [
+    ["arm64-nibble-gates-" + prefix + base, "nibble-gates/" + prefix + base, "nibble-gates/" + prefix + "default"],
+    ...["node", "bun"].flatMap(engine => ["default", "x64"].map(profile => [
+      "hub-nibble-gates-" + prefix + engine + "-" + profile + "-" + base,
+      "nibble-gates/" + prefix + base, "nibble-gates/" + prefix + profile,
+    ])),
+  ])),
   ...[0, 4].map(base => ["hub-mca-" + base, "alu-mix/packed-" + base, "alu-mix/packed-2"]),
   ...["node", "bun"].map(engine => ["hub-model-arity-" + engine, "models/twitter-current-x64", "models/twitter-arity"]),
   ...["native", "handwritten", "current-default"].map(base => ["arm64-folded-" + base, "index-" + base, "index-folded-portable"]),

@@ -556,3 +556,18 @@ python3 corpora/alu-mix/model-loops.py build/mca/listings
 ```
 
 For the timed comparison, use the applications runner with `node --no-wasm-async-compilation --no-liftoff --no-wasm-lazy-compilation`, the corresponding packed modules, the Twitter input and `65536 134217728`.
+
+### Nonlinear nibble circuits and PRESENT-80
+
+A SIMD bit circuit can implement a nonlinear four-bit substitution across every nibble of a register. The transform represents each output bit as an XOR of four-input truth tables. It evaluates AND and OR within a single input nibble, and proves the final map repeats across every byte before emitting two register lookups. It also recognizes a substitution embedded inside a larger expression and preserves local values used later in the function.
+
+The PRESENT-80 bulk encryptor runs all 31 substitution and permutation rounds and the final key XOR. Each vector carries two independent 64-bit blocks. All three implementations use the same permutation and pre-expanded round keys. The plain implementation expresses the substitution as Boolean equations. The handwritten comparison uses two explicit SIMD lookups. The checker expands 80-bit keys independently, permutes individual bits according to the specification, verifies the published zero-key ciphertext and checks all 256 possible substitution bytes. [PRESENT specification and test vectors](https://www.iacr.org/archive/ches2007/47270450/47270450.pdf).
+
+| 64 KiB workload, default transform | Ryzen V8 vs plain / hand | Ryzen JavaScriptCore vs plain / hand | M4 Max V8 vs plain / hand |
+|---|---:|---:|---:|
+| Substitution only | 3.03× / 0.98× | 5.32× / 1.13× | 2.78× / 0.94× |
+| Bulk encryption, expanded keys | 1.48× / 1.00× | 1.61× / 1.07× | 1.42× / 0.95× |
+
+The AMD64 runs used Hub’s Ryzen 7 7800X3D. The M4 Max ran under the host’s power-saving policy. Figures are medians of nine paired rounds. [V8 cipher](results/hub-nibble-gates-cipher-node-default-plain.jsonl), [JavaScriptCore cipher](results/hub-nibble-gates-cipher-bun-default-plain.jsonl), [M4 cipher](results/arm64-nibble-gates-cipher-plain.jsonl), [V8 handwritten](results/hub-nibble-gates-cipher-node-default-hand.jsonl), [JavaScriptCore handwritten](results/hub-nibble-gates-cipher-bun-default-hand.jsonl), [M4 handwritten](results/arm64-nibble-gates-cipher-hand.jsonl).
+
+Run `npm run build:transform`, `sh corpora/alu-mix/build.sh` and `sh corpora/nibble-gates/build.sh`. In the applications runner, pass `build/corpora/nibble-gates/cipher-plain.wasm` or `cipher-hand.wasm` first and `cipher-default.wasm` second, followed by the Twitter payload and `65536 4194304`. For the standalone substitution remove the `cipher-` prefix and use `65536 134217728`.
