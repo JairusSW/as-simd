@@ -134,7 +134,10 @@ export function mixedLaneStore(
   const singleStreamProducts = loads === 1 && multiplies >= 2 &&
     process.env["AS_SIMD_JSC_MUL_PAIR"] !== "0";
   if (jsc && (multiplies >= 4 || singleStreamProducts)) period = 1;
-  if (target === "arm64" && process.env["AS_SIMD_ARM_SCHEDULE"] === "gp") period = 1;
+  if (target === "arm64") {
+    const schedule = process.env["AS_SIMD_ARM_SCHEDULE"];
+    if (schedule === "gp" || (schedule !== "mixed" && multiplies >= 8)) period = 1;
+  }
   const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);
   const binary = (op: number, a: number, c: number) =>
     raw._BinaryenBinary(m.ptr, op, a, c);
