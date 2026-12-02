@@ -99,3 +99,19 @@ The `utf-length` kernel combines two UTF-16 lane counts into a UTF-8 byte length
 The upstream `utf8_length_from_utf16` function handles surrogate pairs and ASCII shortcuts. Measured against upstream plain SIMD on the same host, throughput ratios were 0.99× on ASCII, 1.15× on multilingual BMP text and 1.13× on text containing supplementary characters. With the rest of the transform enabled in both builds, turning on just the mask-count pass yielded 1.00×, 1.16× and 1.13×, respectively. The runner checks each result against Node's UTF-8 encoder. [Plain comparison](results/hub-utf-length.jsonl), [isolated pass](results/hub-utf-length-isolated.jsonl).
 
 Run `sh corpora/utf-as/build.sh`, then run `node corpora/utf-length/run.mjs build/corpora/length-native.wasm build/corpora/length-x64-1.wasm` under the host lock. Use `length-x64-0.wasm` as the first module to isolate the pass.
+
+### First-match scans
+
+The x64 pass tests four 16-byte blocks together, then uses the original loop to locate the matching lane. It checks the memory bounds before reading ahead. The first-block probe avoids most of the overhead when the input starts with a match. With 64 KiB spans on Hub, throughput relative to plain SIMD was:
+
+| Scan | Match at beginning | Match halfway through | No match | No match vs handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| JSON quote | 1.01× | 1.13× | 1.14× | 1.00× |
+| Non-ASCII byte | 1.00× | 2.41× | 2.32× | 1.01× |
+| UTF-16 NUL | 1.01× | 2.33× | 2.20× | 1.00× |
+
+The 64-byte cases measured 0.97–1.01× plain SIMD. [All paired samples](results/hub-first-match.jsonl), [handwritten comparison](results/hub-first-match-hand.jsonl). Run `sh corpora/build.sh` then compare `build/corpora/first-match-plain.wasm` and `build/corpora/first-match-x64.wasm` using `node corpora/first-match/run.mjs` under the host lock. The build checks every match position on unaligned spans and verifies that an early match can return before a later out-of-bounds block.
+
+The json-as comparison calls its actual UTF-16 string decoder at revision `303cab3377a6e383bdaa84df492fa0da6baa7652`. Long plain strings and strings with an early or late escape measured 1.14–1.15× plain SIMD. Short strings measured 1.01× and strings with frequent escapes measured 0.99×. Run `sh corpora/json-as/build.sh`, then `node corpora/first-match/json-string.mjs build/corpora/json-string-native.wasm build/corpora/json-string-x64-1.wasm` under the lock. Select `json-string-x64-0.wasm` for the baseline to isolate the pass. [Plain comparison](results/hub-json-string-scan.jsonl), [isolated pass](results/hub-json-string-scan-isolated.jsonl).
+
+Set `AS_SIMD_SCAN_GROUP=8` or `16` when building the x64 variants to reproduce the wider grouping experiment. For long non-ASCII misses on Hub the sixteen-block groups gained another 7% over four blocks. Long quote misses fell by 4%, and the wider groups gave no consistent gain in json-as. Four blocks remain the default. [Eight-block scans](results/scan-width-8.jsonl), [sixteen-block scans](results/scan-width-16.jsonl), [eight-block json-as](results/json-width-8.jsonl), [sixteen-block json-as](results/json-width-16.jsonl).

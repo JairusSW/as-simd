@@ -10,3 +10,8 @@ for variant in native arm64 x64; do
     node_modules/.bin/asc corpora/json-as/index.ts --config none --enable simd \
     --transform ../json-as/transform "$@" --exportRuntime -O3 -o "build/corpora/json-$variant.wasm"
 done
+src=corpora/first-match/json-string.ts
+node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 -o build/corpora/json-string-native.wasm
+for mode in 0 1; do
+  AS_SIMD_TARGET=x64 AS_SIMD_GROUP_SCANS="$mode" node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 --transform ./transform -o "build/corpora/json-string-x64-$mode.wasm"
+done

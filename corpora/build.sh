@@ -47,3 +47,8 @@ for entry in plain hand; do
 done
 AS_SIMD_TARGET=x64 "$asc" corpora/utf-length/plain.ts --config none --enable simd -O3 --transform ./transform -o "$out/bmp-auto.wasm"
 node corpora/check.mjs "$out/bmp-plain.wasm" "$out/bmp-hand.wasm" "$out/bmp-auto.wasm"
+for variant in plain hand; do
+  "$asc" "corpora/first-match/$variant.ts" --config none --enable simd -O3 -o "$out/first-match-$variant.wasm"
+done
+AS_SIMD_TARGET=x64 "$asc" corpora/first-match/plain.ts --config none --enable simd -O3 --transform ./transform -o "$out/first-match-x64.wasm"
+node corpora/first-match/run.mjs "$out/first-match-plain.wasm" "$out/first-match-hand.wasm" "$out/first-match-x64.wasm" --verify
