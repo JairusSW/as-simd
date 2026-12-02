@@ -42,6 +42,7 @@ const raw = binaryen as unknown as {
 
 class SwarRewriter extends ExpressionRewriter {
   rewrites = 0;
+  private readonly flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
 
   protected rewrite(expr: ExpressionRef): ExpressionRef {
     const nodeInfo = info(expr);
@@ -66,6 +67,7 @@ class SwarRewriter extends ExpressionRewriter {
     if (!width) return expr;
 
     return (
+      (this.flagCounts && this.sumLaneFlags(expr, op, width)) ||
       this.fuseZeroLaneComparison(expr, op, width) ||
       this.fuseExpandedLaneReduction(expr, op, width) ||
       this.fuseExpandedLaneMask(expr, op, width) ||
@@ -74,6 +76,112 @@ class SwarRewriter extends ExpressionRewriter {
       this.fuseShiftMasks(expr, op, width) ||
       this.fuseBitselect(expr, op, width) ||
       expr
+    );
+  }
+
+  private sumLaneFlags(
+    expr: ExpressionRef,
+    op: BinaryOp,
+    width: Width,
+  ): ExpressionRef | null {
+    if (op !== shrUOp(width)) return null;
+    const shift = binary(expr);
+    const product = valueAndConstantOp(shift.left, width, mulOp(width));
+    if (!product) return null;
+    const top = integerConstantValue(shift.right, width);
+    if (top === null) return null;
+    const lane = BigInt(width) - top;
+    if (lane !== 8n && lane !== 16n && !(lane === 32n && width === 64))
+      return null;
+    const ones = ((1n << BigInt(width)) - 1n) / ((1n << lane) - 1n);
+    if (product.constant !== ones) return null;
+    const flags = valueAndConstant(product.value, width);
+    if (!flags || (flags.constant & ~ones) !== 0n) return null;
+
+    // Each digit is zero or one. Multiplying by repeated ones sums every
+    // digit in the top lane, and even eight flags cannot carry out of a byte.
+    let bits = product.value;
+    const source = info(flags.value) as binaryen.BinaryInfo;
+    if (
+      source.id === binaryen.BinaryId &&
+      (source.op === shrUOp(width) || source.op === shlOp(width))
+    ) {
+      const amount = integerConstantValue(source.right, width);
+      if (amount !== null) {
+        const n = amount % BigInt(width);
+        const mask =
+          source.op === shrUOp(width)
+            ? flags.constant << n
+            : flags.constant >> n;
+        bits = makeBinary(
+          this.module,
+          andOp(width),
+          source.left,
+          integerConstant(this.module, width, mask),
+        );
+      }
+    }
+    if (
+      source.id === binaryen.BinaryId &&
+      [andOp(width), orOp(width), xorOp(width)].includes(source.op)
+    ) {
+      bits = this.alignFlagTests(source, flags.constant, width) || bits;
+    }
+    return this.changed(
+      width === 32
+        ? this.module.i32.popcnt(bits)
+        : this.module.i64.popcnt(bits),
+    );
+  }
+
+  private alignFlagTests(
+    source: binaryen.BinaryInfo,
+    mask: bigint,
+    width: Width,
+  ): ExpressionRef | null {
+    const shifted = (expr: ExpressionRef) => {
+      const inverted = isComplement(expr, width);
+      const shift = info(
+        inverted ? complementValue(expr) : expr,
+      ) as binaryen.BinaryInfo;
+      if (shift.id !== binaryen.BinaryId || shift.op !== shrUOp(width))
+        return null;
+      const amount = integerConstantValue(shift.right, width);
+      return amount === null
+        ? null
+        : { value: shift.left, n: amount % BigInt(width), inverted };
+    };
+    const left = shifted(source.left);
+    const right = shifted(source.right);
+    if (!left || !right) return null;
+    const n = left.n > right.n ? left.n : right.n;
+    const alignedMask = mask << n;
+    // Every selected bit must survive relocation, including complemented zeros.
+    if (alignedMask >> BigInt(width) !== 0n) return null;
+    const align = (operand: typeof left) => {
+      let value = operand.value;
+      if (n !== operand.n)
+        value = makeBinary(
+          this.module,
+          shlOp(width),
+          value,
+          integerConstant(this.module, width, n - operand.n),
+        );
+      if (operand.inverted)
+        value = makeBinary(
+          this.module,
+          xorOp(width),
+          value,
+          integerConstant(this.module, width, -1n),
+        );
+      return value;
+    };
+    const tests = makeBinary(this.module, source.op, align(left), align(right));
+    return makeBinary(
+      this.module,
+      andOp(width),
+      tests,
+      integerConstant(this.module, width, alignedMask),
     );
   }
 
