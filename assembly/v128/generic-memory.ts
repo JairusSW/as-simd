@@ -61,3 +61,13 @@ function makeZero(): V128Fallback {
 }
 
 @lazy export const zeroVector = makeZero();
+
+// Unwritten elements of a reference-backed fallback collection contain null.
+// A native vector array exposes 128 zero bits when that element is read.
+@inline export function collectionLoad<T>(ptr: usize): T {
+  const value = load<T>(ptr);
+  if (isVector<T>()) {
+    if (!changetype<usize>(value)) return changetype<T>(zeroVector);
+  }
+  return value;
+}

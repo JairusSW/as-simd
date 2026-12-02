@@ -259,3 +259,30 @@ export function defaultVectorLane(value: i64): i64 {
   return previous + i64x2.extract_lane(second.value, 1)
     + i64x2.extract_lane(VectorDefaults.value, 0);
 }
+
+const escapedStatic: StaticArray<v128> = [, ,];
+const escapedDynamic: v128[] = [, ,];
+export function collectionLane(kind: i32, lane: i32): i64 {
+  let value: v128;
+  if (kind == 0) value = escapedStatic[lane];
+  else if (kind == 1) value = escapedDynamic.at(lane);
+  else if (kind == 2) value = unchecked(escapedStatic[lane]);
+  else if (kind == 3) {
+    escapedDynamic[5] = i64x2.splat(73);
+    value = escapedDynamic[lane];
+  } else {
+    return escapedDynamic.reduce<i64>((sum, element) =>
+      sum + i64x2.extract_lane(element, 1), 0);
+  }
+  return i64x2.extract_lane(value, 1);
+}
+class CollectionObject {}
+export function readEmptyReference(): bool {
+  return new Array<CollectionObject>(2)[0] instanceof CollectionObject;
+}
+
+export function arrayScalars(x: f64, y: i32): f64 {
+  const doubles: f64[] = [x];
+  const words: StaticArray<u8> = [u8(y)];
+  return doubles[0] + words[0];
+}

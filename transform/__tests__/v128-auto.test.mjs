@@ -409,3 +409,17 @@ for (const { exports: api } of [native, fallback]) {
   assert.equal(api.defaultVectorLane(-11n), 37n);
   assert.equal(api.defaultVectorLane(0n), -11n);
 }
+
+for (const { exports: api } of [native, fallback]) {
+  assert.equal(api.collectionLane(0, 0), 0n);
+  assert.equal(api.collectionLane(1, -1), 0n);
+  assert.equal(api.collectionLane(2, 1), 0n);
+  assert.equal(api.collectionLane(3, 4), 0n);
+  assert.equal(api.collectionLane(3, 5), 73n);
+  assert.equal(api.collectionLane(4, 0), 73n);
+  assert.throws(() => api.collectionLane(0, 2));
+  assert.throws(() => api.readEmptyReference());
+}
+
+for (const { exports: api } of [native, fallback])
+  assert.equal(api.arrayScalars(-9.5, 270), 4.5);

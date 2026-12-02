@@ -1,5 +1,8 @@
 import {
+  CallExpression,
+  IdentifierExpression,
   ImportStatement,
+  Node,
   Parser,
   Source,
   SourceKind,
@@ -12,6 +15,7 @@ import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
+import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
 import {
   computeVectorImportSpecifier,
@@ -66,6 +70,46 @@ export function injectPortableVectors(
     sources.some((source) =>
       /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text),
     );
+  if (hasVectors && entry) {
+    const helper = "__as_simd_collectionLoad";
+    const module = computeVectorImportSpecifier(
+      entry.normalizedPath,
+      baseDir,
+    ).replace(/index$/, "v128/generic-memory");
+    for (const source of parser.sources) {
+      if (
+        source.internalPath !== libraryPrefix + "array" &&
+        source.internalPath !== libraryPrefix + "staticarray"
+      )
+        continue;
+      let changed = false;
+      for (const statement of source.statements)
+        walk(statement, (node) => {
+          if (
+            node instanceof CallExpression &&
+            node.expression instanceof IdentifierExpression &&
+            node.expression.text === "load" &&
+            node.args.length === 1 &&
+            node.typeArguments?.length === 1 &&
+            simpleType(node.typeArguments[0], "T")
+          ) {
+            node.expression = Node.createIdentifierExpression(
+              helper,
+              node.expression.range,
+            );
+            changed = true;
+          }
+        });
+      if (changed)
+        source.statements.unshift(
+          parseImport(
+            parser,
+            `import { collectionLoad as ${helper} } from "${module}";`,
+            entry,
+          ),
+        );
+    }
+  }
   const globalTargets = new Set(parser.options?.globalAliases?.values());
   let linkedAlias = "__as_simd_linked_buffer";
   while (sources.some((s) => s.text.includes(linkedAlias))) linkedAlias += "_";
