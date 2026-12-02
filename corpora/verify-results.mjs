@@ -7,6 +7,8 @@ const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
   ["hub-cohort-table-schedule", "index-native", "index-x64"],
+  ["hub-table-schedule-1mib", "index-native", "index-x64"],
+  ["hub-table-schedule-16mib", "index-native", "index-x64"],
   ["arm64-byte-range", "index-native", "index-arm64"],
   ["hub-json-string-packed", "json-string-native", "json-string-x64-1"],
   ["hub-json-token-packed", "json-token-native", "json-token-x64"],

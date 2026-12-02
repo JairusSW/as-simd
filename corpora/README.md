@@ -180,3 +180,5 @@ node corpora/verify-results.mjs
 The final command verifies the SHA-256 of both Wasm modules against every row of the current full-cohort, owned-model, long-string, UTF-length and bulk-memory receipts. Timings depend on the host.
 
 On AMD64, scheduling the saved inputs and the synthesized byte predicate together let the loop unroller handle the remaining text classifiers. The 24-program geometric mean reached 1.23× plain SIMD. UTF-8 codepoint counting measured 1.45×, canonical DNA base counting 1.52× and CSV scanning 1.50×. [Full cohort](results/hub-cohort-table-schedule.jsonl), [isolated scheduling change](results/hub-table-schedule-isolated.jsonl).
+
+With the same AMD64 modules at larger working sets, the 24-program geometric mean was 1.21× at 1 MiB and 1.18× at 16 MiB. At 16 MiB RAID parity measured 0.93×, bitmap difference 0.95× and luma blend 0.95×. Pass the stream size in bytes as the fourth argument to the applications runner. [1 MiB samples](results/hub-table-schedule-1mib.jsonl), [16 MiB samples](results/hub-table-schedule-16mib.jsonl).
