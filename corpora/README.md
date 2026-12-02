@@ -592,3 +592,11 @@ The ARM64 results were recorded under the Mac's power-saving policy, on AC power
 ### Consecutive key comparisons in json-as
 
 An experimental pass joined 316 pairs of adjacent 64-bit literal comparisons in the Twitter model into 16-byte SIMD comparisons. It uses the original short-circuit tests at a memory-page boundary so a mismatch cannot introduce an out-of-bounds trap. In three independent nine-round comparisons against the existing x64 optimizer, whole-model parsing reached 0.99–1.00× on V8 and 0.97–1.01× on JavaScriptCore. This pass remains a buildable experiment. With the pinned model sources available, run `sh corpora/literal-pairs/build.sh` and compare `twitter-current-x64.wasm` to `twitter-literal.wasm` in the model runner. [V8 samples](results/hub-model-literal-node-2.jsonl), [JavaScriptCore samples](results/hub-model-literal-bun-2.jsonl).
+
+### Rounded frame blending
+
+The frame-blend kernels compute the rounded midpoint of two unsigned image planes with 8- or 16-bit samples. The plain SIMD code avoids overflow with OR, XOR, a logical shift and subtraction. The transform recognizes this expression and emits one unsigned rounding-average instruction per vector. Both functions together produce a Wasm module byte-identical to the handwritten version. The build checks every byte pair and every halfword against boundary values and its complement using widened scalar arithmetic.
+
+On Hub's Ryzen 7 7800X3D, the 8-bit blend measured **1.53×** plain SIMD on V8 and **1.67×** on JavaScriptCore. The 16-bit blend measured **1.20×** and **1.46×** respectively. Each ratio is the median of nine paired throughput samples over 64 KiB planes. The identical-module control measured 1.00× for both functions on V8 and 1.11× and 1.07× on JavaScriptCore, showing the size of timing variation in this run. [V8 baseline](results/hub-blend-node-plain.jsonl), [JavaScriptCore baseline](results/hub-blend-bun-plain.jsonl), [V8 control](results/hub-blend-node-hand.jsonl), [JavaScriptCore control](results/hub-blend-bun-hand.jsonl).
+
+Run `sh corpora/frame-blend/build.sh`. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/frame-blend/plain.wasm build/corpora/frame-blend/auto.wasm corpora/frame-blend/plain.ts 65536 134217728`. Use `bun` for JavaScriptCore or `hand.wasm` as the first module to repeat the control.
