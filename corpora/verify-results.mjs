@@ -237,6 +237,7 @@ const pairs = [
   ["hub-swar-load-reuse", "index-swar-boxed-loads", "index-swar"],
   ["hub-swar-reuse-vs-unfused", "index-swar-unfused", "index-swar"],
   ["hub-swar-reuse-vs-simd", "index-native", "index-swar"],
+  ["arm64-cohort-handwritten", "index-handwritten", "index-arm64"],
   ["arm64-byte-range", "index-native", "index-arm64"],
   ["hub-json-string-packed", "json-string-native", "json-string-x64-1"],
   ["hub-json-token-packed", "json-token-native", "json-token-x64"],
