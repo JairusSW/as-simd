@@ -26,3 +26,7 @@ for mode in 0 1; do
 done
 AS_SIMD_PACKED_AT=0 "$asc" "$src" --config none --exportRuntime -O3 --transform ./transform -o "$out/methods-packed.wasm"
 node corpora/check.mjs "$out"/methods-*.wasm
+for mode in 0 1; do
+  AS_SIMD_LINKED_BUFFERS="$mode" "$asc" corpora/packed-records/imported.ts --config none --exportRuntime -O3 --transform ./transform -o "$out/linked-records-$mode.wasm"
+done
+node corpora/packed-records/check.mjs "$out"/linked-records-*.wasm

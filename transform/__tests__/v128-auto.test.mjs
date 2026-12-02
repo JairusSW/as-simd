@@ -357,3 +357,25 @@ for (const { exports } of [native, fallback]) {
   assert.equal(exports.evaluatedTraits(), 31);
   assert.equal(exports.shadowedTrait(), 1);
 }
+
+for (const mode of ["swar", "native"]) {
+  const name = "linked-arrays-" + mode;
+  compileVectors(name, "linked-arrays/entry.ts", mode === "native");
+  const {
+    instance: { exports: api },
+  } = await WebAssembly.instantiate(
+    readFileSync(output + "/" + name + ".wasm"),
+    imports,
+  );
+  assert.equal(api.linkedHigh(0), 1000);
+  assert.equal(api.linkedHigh(1), 99);
+  assert.equal(api.linkedHigh(2), 1002);
+  assert.equal(api.freshArgument(), 0);
+  const at = api.memory.grow(1) * 65536;
+  api.directRead(at);
+  assert.deepEqual(
+    [...new BigUint64Array(api.memory.buffer, at, 2)],
+    [11n, 1001n],
+  );
+  assert.equal(api.publicRead(api.escaped()), 65535);
+}

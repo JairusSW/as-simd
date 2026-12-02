@@ -2,7 +2,7 @@ import { ImportStatement, Source, Tokenizer, VariableStatement, } from "assembly
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
-import { lowerPackedBuffers } from "./packed-buffer.js";
+import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import path from "node:path";
 import { computeVectorImportSpecifier, packageRootFromTransform, } from "./imports.js";
@@ -33,6 +33,12 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
     const entry = sources.find((source) => source.sourceKind === 1);
     const hasVectors = injectV128 &&
         sources.some((source) => /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text));
+    let linkedAlias = "__as_simd_linked_buffer";
+    while (sources.some((s) => s.text.includes(linkedAlias)))
+        linkedAlias += "_";
+    const linked = hasVectors && process.env["AS_SIMD_LINKED_BUFFERS"] !== "0"
+        ? lowerImportedBuffers(sources, linkedAlias)
+        : new Set();
     for (const source of sources) {
         const dependency = source.internalPath.startsWith(libraryPrefix);
         const declared = declaredNames(source);
@@ -49,10 +55,17 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             source.text.includes("v128");
         const inspectMemory = hasVectors &&
             /\b(?:(?:load|store|sizeof|alignof)\s*<|(?:isVector|isManaged|isReference)\s*[<(])/.test(source.text);
-        if (!needed.length && !optimizeArrays && !inspectMemory)
+        if (!needed.length &&
+            !optimizeArrays &&
+            !inspectMemory &&
+            !linked.has(source))
             continue;
         const importOwner = dependency && entry ? entry : source;
         const specifier = computeVectorImportSpecifier(importOwner.normalizedPath, baseDir);
+        if (linked.has(source)) {
+            const module = specifier.replace(/index$/, "v128/packed-buffer");
+            source.statements.unshift(parseImport(parser, `import { PackedVectorBuffer as ${linkedAlias} } from "${module}";`, importOwner));
+        }
         if (inspectMemory) {
             let alias = "__as_simd_memory";
             while (source.text.includes(alias))

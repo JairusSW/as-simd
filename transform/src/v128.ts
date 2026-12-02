@@ -10,7 +10,7 @@ import {
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
-import { lowerPackedBuffers } from "./packed-buffer.js";
+import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import path from "node:path";
 import {
@@ -66,6 +66,12 @@ export function injectPortableVectors(
     sources.some((source) =>
       /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text),
     );
+  let linkedAlias = "__as_simd_linked_buffer";
+  while (sources.some((s) => s.text.includes(linkedAlias))) linkedAlias += "_";
+  const linked =
+    hasVectors && process.env["AS_SIMD_LINKED_BUFFERS"] !== "0"
+      ? lowerImportedBuffers(sources, linkedAlias)
+      : new Set<Source>();
   for (const source of sources) {
     const dependency = source.internalPath.startsWith(libraryPrefix);
     const declared = declaredNames(source);
@@ -89,7 +95,13 @@ export function injectPortableVectors(
       /\b(?:(?:load|store|sizeof|alignof)\s*<|(?:isVector|isManaged|isReference)\s*[<(])/.test(
         source.text,
       );
-    if (!needed.length && !optimizeArrays && !inspectMemory) continue;
+    if (
+      !needed.length &&
+      !optimizeArrays &&
+      !inspectMemory &&
+      !linked.has(source)
+    )
+      continue;
     // Resolve the transform's own helpers from the application. A vector
     // dependency can carry an older nested as-simd in its node_modules.
     const importOwner = dependency && entry ? entry : source;
@@ -97,6 +109,16 @@ export function injectPortableVectors(
       importOwner.normalizedPath,
       baseDir,
     );
+    if (linked.has(source)) {
+      const module = specifier.replace(/index$/, "v128/packed-buffer");
+      source.statements.unshift(
+        parseImport(
+          parser,
+          `import { PackedVectorBuffer as ${linkedAlias} } from "${module}";`,
+          importOwner,
+        ),
+      );
+    }
     if (inspectMemory) {
       let alias = "__as_simd_memory";
       while (source.text.includes(alias)) alias += "_";

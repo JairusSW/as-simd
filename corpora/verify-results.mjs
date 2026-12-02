@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["linked-records-0", "imported-records-native", "records-hand"].map(
+    (mode) => ["hub-linked-" + mode, mode, "linked-records-1"],
+  ),
   ["hub-methods-native", "methods-native", "methods-packed"],
   ["hub-methods-swar-0", "methods-swar-0", "methods-packed"],
   ["hub-methods-fused-native", "methods-native", "methods-swar-1"],

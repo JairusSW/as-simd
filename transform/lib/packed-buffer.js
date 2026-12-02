@@ -1,4 +1,4 @@
-import { BinaryExpression, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, NamedTypeNode, NewExpression, Node, ParameterNode, PropertyAccessExpression, ReturnStatement, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ExportStatement, ImportStatement, NamedTypeNode, NewExpression, Node, ParameterNode, PropertyAccessExpression, ReturnStatement, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
 import { walk, simpleType } from "./source-tree.js";
 function vectorArray(type) {
     return (type instanceof NamedTypeNode &&
@@ -39,7 +39,7 @@ function vectorCall(expr, name, arity) {
         expr.expression.expression instanceof IdentifierExpression &&
         expr.expression.expression.text === "v128");
 }
-function fuseArrayTransfers(statements, packed, alias) {
+function fuseArrayTransfers(statements, packed, alias, changedSources) {
     let changed = false;
     for (const stmt of statements) {
         const expr = stmt.expression;
@@ -79,55 +79,124 @@ function fuseArrayTransfers(statements, packed, alias) {
             continue;
         const id = (s) => Node.createIdentifierExpression(s, expr.range);
         changed = true;
+        changedSources?.add(stmt.range.source);
         stmt.expression = Node.createCallExpression(Node.createPropertyAccessExpression(id(alias), id(method), expr.range), null, args, expr.range);
     }
     return changed;
 }
 export function lowerPackedBuffers(source, alias, native = false) {
+    return lowerGroups([source], alias, native);
+}
+export function lowerImportedBuffers(sources, alias) {
+    const linked = new Map();
+    const participants = new Set();
+    const changed = new Set();
+    for (const source of sources) {
+        if (source.sourceKind !== 0 ||
+            !source.text.includes("StaticArray"))
+            continue;
+        const providers = source.statements.filter((s) => s instanceof FunctionDeclaration &&
+            !!(s.flags & 2) &&
+            (vectorArray(s.signature.returnType) ||
+                s.signature.parameters.some((p) => vectorArray(p.type))));
+        if (!providers.length)
+            continue;
+        const imports = new Map(providers.map((fn) => [fn.name.text, []]));
+        let opaque = false;
+        for (const owner of sources) {
+            for (const stmt of owner.statements) {
+                if (!(stmt instanceof ImportStatement || stmt instanceof ExportStatement) ||
+                    !stmt.internalPath ||
+                    (stmt.internalPath !== source.internalPath &&
+                        stmt.internalPath + "/index" !== source.internalPath))
+                    continue;
+                if (!(stmt instanceof ImportStatement) ||
+                    !stmt.declarations ||
+                    stmt.internalPath !== source.internalPath) {
+                    opaque = true;
+                    break;
+                }
+                for (const decl of stmt.declarations)
+                    imports.get(decl.foreignName.text)?.push({
+                        source: owner,
+                        name: decl.name,
+                        foreign: decl.foreignName,
+                    });
+            }
+            if (opaque)
+                break;
+        }
+        if (opaque)
+            continue;
+        for (const fn of providers) {
+            const uses = imports.get(fn.name.text);
+            if (!uses.length)
+                continue;
+            linked.set(fn, uses);
+            participants.add(source);
+            for (const use of uses)
+                participants.add(use.source);
+        }
+    }
+    if (linked.size)
+        lowerGroups([...participants], alias, false, linked, changed);
+    return changed;
+}
+function lowerGroups(sources, alias, native, linked, changedSources) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
     const functions = [];
     const statements = [];
     const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
     const methodReceivers = new Set();
     const atCalls = new Map();
-    const identifiers = new Map();
+    const moduleRefs = new Map();
+    const owners = new Map();
+    const externalSlots = new Set();
     let shadowed = false;
-    for (const statement of source.statements)
-        walk(statement, (node, parent) => {
-            if (node instanceof ExpressionStatement)
-                statements.push(node);
-            if (packedMethods &&
-                node instanceof CallExpression &&
-                node.expression instanceof PropertyAccessExpression) {
-                const method = node.expression.property.text;
-                if (method === "at" ||
-                    (parent instanceof ExpressionStatement &&
-                        ((method === "fill" && node.args.length === 1) ||
-                            method === "reverse" ||
-                            method === "copyWithin"))) {
-                    methodReceivers.add(node.expression.expression);
-                    if (method === "at" &&
-                        process.env["AS_SIMD_PACKED_AT"] !== "0" &&
-                        node.args.length === 1 &&
-                        !node.typeArguments?.length)
-                        atCalls.set(node.expression.expression, node);
+    for (const source of sources) {
+        const identifiers = new Map();
+        moduleRefs.set(source, identifiers);
+        for (const statement of source.statements) {
+            if (statement instanceof FunctionDeclaration)
+                owners.set(statement, source);
+            walk(statement, (node, parent) => {
+                if (node instanceof ExpressionStatement)
+                    statements.push(node);
+                if (packedMethods &&
+                    node instanceof CallExpression &&
+                    node.expression instanceof PropertyAccessExpression) {
+                    const method = node.expression.property.text;
+                    if (method === "at" ||
+                        (parent instanceof ExpressionStatement &&
+                            ((method === "fill" && node.args.length === 1) ||
+                                method === "reverse" ||
+                                method === "copyWithin"))) {
+                        methodReceivers.add(node.expression.expression);
+                        if (method === "at" &&
+                            process.env["AS_SIMD_PACKED_AT"] !== "0" &&
+                            node.args.length === 1 &&
+                            !node.typeArguments?.length)
+                            atCalls.set(node.expression.expression, node);
+                    }
                 }
-            }
-            if (node instanceof FunctionDeclaration && node.body)
-                functions.push(node);
-            if (node instanceof DeclarationStatement || node instanceof ParameterNode)
-                shadowed ||= reserved.has(node.name.text);
-            if (node instanceof ImportStatement && node.namespaceName)
-                shadowed ||= reserved.has(node.namespaceName.text);
-            const params = node.typeParameters;
-            if (params?.some((p) => reserved.has(p.name.text)))
-                shadowed = true;
-            if (node instanceof IdentifierExpression) {
-                const refs = identifiers.get(node.text) ?? [];
-                refs.push([node, parent]);
-                identifiers.set(node.text, refs);
-            }
-        });
+                if (node instanceof FunctionDeclaration && node.body)
+                    functions.push(node);
+                if (node instanceof DeclarationStatement ||
+                    node instanceof ParameterNode)
+                    shadowed ||= reserved.has(node.name.text);
+                if (node instanceof ImportStatement && node.namespaceName)
+                    shadowed ||= reserved.has(node.namespaceName.text);
+                const params = node.typeParameters;
+                if (params?.some((p) => reserved.has(p.name.text)))
+                    shadowed = true;
+                if (node instanceof IdentifierExpression) {
+                    const refs = identifiers.get(node.text) ?? [];
+                    refs.push([node, parent]);
+                    identifiers.set(node.text, refs);
+                }
+            });
+        }
+    }
     if (shadowed)
         return false;
     const edges = new Map();
@@ -140,20 +209,31 @@ export function lowerPackedBuffers(source, alias, native = false) {
         edges.get(b).add(a);
     };
     for (const fn of functions) {
-        if (!source.statements.includes(fn) ||
-            fn.flags & 2 ||
+        const owner = owners.get(fn);
+        const imports = linked?.get(fn);
+        if (!owner ||
+            (fn.flags & 2 && !imports) ||
             fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
             fn.typeParameters?.length)
             continue;
-        const uses = identifiers.get(fn.name.text);
-        if (!uses.every(([id, parent]) => id === fn.name ||
-            (parent instanceof CallExpression && parent.expression === id)))
+        const calls = [];
+        const directCalls = (source, name, foreign) => {
+            for (const [id, parent] of moduleRefs.get(source).get(name.text) ?? []) {
+                if (id === name || id === foreign)
+                    continue;
+                if (!(parent instanceof CallExpression) || parent.expression !== id)
+                    return false;
+                calls.push(parent);
+            }
+            return true;
+        };
+        if (!directCalls(owner, fn.name) ||
+            imports?.some((i) => !directCalls(i.source, i.name, i.foreign)))
             continue;
-        const calls = uses
-            .filter(([id]) => id !== fn.name)
-            .map(([, p]) => p);
         if (vectorArray(fn.signature.returnType)) {
             edges.set(fn, new Set());
+            if (imports)
+                externalSlots.add(fn);
             for (const call of calls)
                 results.set(call, fn);
         }
@@ -161,6 +241,8 @@ export function lowerPackedBuffers(source, alias, native = false) {
             if (!vectorArray(param.type) || param.initializer)
                 continue;
             edges.set(param, new Set());
+            if (imports)
+                externalSlots.add(param);
             for (const call of calls) {
                 const arg = call.args[index];
                 if (arg)
@@ -278,15 +360,18 @@ export function lowerPackedBuffers(source, alias, native = false) {
                     group.push(other);
                 }
             }
-        if (group.some((b) => invalid.has(b)) ||
+        if ((linked && !group.some((b) => externalSlots.has(b))) ||
+            group.some((b) => invalid.has(b)) ||
             !group.some((b) => constructors.has(b)))
             continue;
         for (const binding of group) {
+            changedSources?.add(binding.range.source);
             for (const use of elements.get(binding) ?? [])
                 packed.add(use);
             if (native)
                 continue;
             for (const init of constructors.get(binding) ?? []) {
+                changedSources?.add(init.range.source);
                 init.typeName.identifier = Node.createIdentifierExpression(alias, init.typeName.range);
                 init.typeArguments = null;
             }
@@ -302,6 +387,6 @@ export function lowerPackedBuffers(source, alias, native = false) {
     }
     if ((changed || packed.size) &&
         process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")
-        return fuseArrayTransfers(statements, packed, alias) || !native;
+        return (fuseArrayTransfers(statements, packed, alias, changedSources) || !native);
     return changed && !native;
 }
