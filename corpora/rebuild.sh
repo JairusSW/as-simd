@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 sh corpora/build.sh
+sh corpora/alu-mix/build.sh
 node corpora/stream-order/build.mjs
 sh corpora/bulk-memory/build.sh
 sh corpora/sign-counts/build.sh

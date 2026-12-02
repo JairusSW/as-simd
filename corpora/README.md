@@ -406,3 +406,18 @@ Run `sh corpora/branch-masks/build.sh` after building the transform. Use `branch
 For builds that enable relaxed SIMD, the x64 transform recognizes indices in 0–15 or 128–255. The high-bit range selects zero under both strict and relaxed semantics. This permits one byte shuffle for tagged palette indices and signed quantization buckets. Indices with a possible value in 16–127 retain strict semantics. [WebAssembly numerical instructions](https://webassembly.github.io/spec/core/exec/numerics.html#op-ivrelaxed-swizzle-lane).
 
 On Ryzen/V8 the tagged palette and positive-level lookup measured **1.09× and 1.43×** same-source plain SIMD. Against the previous transform they measured **1.05× and 1.41×**. Against handwritten relaxed swizzles they measured 0.98× each. Bun 1.3.14 rejected the relaxed opcode on Hub. Build with `sh corpora/tagged-lookup/build.sh`, then run the applications runner with `tagged-lookup/auto-1.wasm` second and `65536 134217728`. [Plain SIMD](results/hub-tagged-plain.jsonl), [isolated change](results/hub-tagged-auto-0.jsonl), [handwritten](results/hub-tagged-hand.jsonl).
+
+### Splitting independent blocks across SIMD and GP registers
+
+The five handwritten schedules in `alu-mix` process identical data in four-block groups. Each schedule assigns zero, one, two, three or four blocks to scalar 64-bit operations and the rest to paired SIMD lanes. All use the same rounds, pointer progression and output. The GP implementation processes two independent 64-bit words per block. These hash and PRNG experiments measure GP/SIMD scheduling. Each GP word holds one logical 64-bit lane.
+
+At 64 KiB on the Ryzen 7 7800X3D, these 50:50 splits beat **both** pure schedules in three fresh processes per baseline. Values are ranges of per-process median throughput ratios.
+
+| Workload | Engine | vs 100% SIMD | vs 100% GP |
+| --- | --- | ---: | ---: |
+| Four SplitMix64 finalizers | V8 | 1.857–1.860× | 1.164–1.170× |
+| Four xorshift64 advances | JavaScriptCore | 1.355–1.357× | 1.219–1.223× |
+
+The same split on one xorshift advance measured 0.643–0.649× pure SIMD on V8. On JavaScriptCore the four-finalizer split reached about 1.50× pure SIMD and 0.71× pure GP. The most efficient mix depends on the operations and JIT. The host blocked unprivileged performance counters, so the samples establish throughput and do not identify same-cycle issue. [V8 vs SIMD](results/hub-alu-confirm-node-0-2.jsonl), [V8 vs GP](results/hub-alu-confirm-node-4-2.jsonl), [JavaScriptCore vs SIMD](results/hub-alu-confirm-bun-0-2.jsonl), [JavaScriptCore vs GP](results/hub-alu-confirm-bun-4-2.jsonl).
+
+Build with `sh corpora/alu-mix/build.sh`. Pass the applications runner `alu-mix/gp-0.wasm` or `alu-mix/gp-4.wasm` first, `alu-mix/gp-2.wasm` second, the Twitter payload, and `65536 134217728`.
