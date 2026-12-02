@@ -42,3 +42,8 @@ done
 node corpora/check.mjs "$out/bitmap-native.wasm" "$out/bitmap-swar-0.wasm" "$out/bitmap-swar-1.wasm"
 "$asc" corpora/bitmap/hand.ts --config none --exportRuntime -O3 -o "$out/bitmap-hand.wasm"
 node corpora/check.mjs "$out/bitmap-hand.wasm" "$out/bitmap-swar-1.wasm"
+for entry in plain hand; do
+  "$asc" "corpora/utf-length/$entry.ts" --config none --enable simd -O3 -o "$out/bmp-$entry.wasm"
+done
+AS_SIMD_TARGET=x64 "$asc" corpora/utf-length/plain.ts --config none --enable simd -O3 --transform ./transform -o "$out/bmp-auto.wasm"
+node corpora/check.mjs "$out/bmp-plain.wasm" "$out/bmp-hand.wasm" "$out/bmp-auto.wasm"

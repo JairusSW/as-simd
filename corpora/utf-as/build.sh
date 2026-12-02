@@ -10,3 +10,8 @@ for variant in native arm64 x64 swar; do
   if [ "$variant" = swar ]; then set -- --transform ./transform; fi
   AS_SIMD_TARGET="$variant" node_modules/.bin/asc "$src" --config none --exportRuntime -O3 "$@" -o "build/corpora/utf-$variant.wasm"
 done
+length_src=${UTF_AS_DIR:-../utf-as}/assembly/utf/length.ts
+node_modules/.bin/asc "$length_src" --config none -O3 --enable simd -o build/corpora/length-native.wasm
+for mode in 0 1; do
+  AS_SIMD_MASK_COUNTS="$mode" AS_SIMD_TARGET=x64 node_modules/.bin/asc "$length_src" --config none -O3 --enable simd --transform ./transform -o "build/corpora/length-x64-$mode.wasm"
+done
