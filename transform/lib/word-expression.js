@@ -270,6 +270,7 @@ export function lowerWordExpressions(source, prefix, injected) {
             }
             node.expression = IdentifierExpression.createIdentifierExpression(helper, node.range);
             node.args = args;
+            node.typeArguments = null;
         });
     }
     return definitions;

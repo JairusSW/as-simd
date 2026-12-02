@@ -325,6 +325,7 @@ export function lowerWordExpressions(
         node.range,
       );
       node.args = args;
+      node.typeArguments = null;
     });
   }
   return definitions;
