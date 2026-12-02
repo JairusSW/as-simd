@@ -1,0 +1,234 @@
+import b from "assemblyscript/binaryen";
+function as(expr, id) {
+    return expr && b.getExpressionId(expr) === id
+        ? b.getExpressionInfo(expr)
+        : undefined;
+}
+const masks = new Set([
+    b.BitmaskVecI8x16,
+    b.BitmaskVecI16x8,
+    b.BitmaskVecI32x4,
+    b.BitmaskVecI64x2,
+    b.AnyTrueVec128,
+]);
+const vectorBinary = new Set([
+    b.AndVec128,
+    b.OrVec128,
+    b.XorVec128,
+    b.AndNotVec128,
+    b.EqVecI8x16,
+    b.NeVecI8x16,
+    b.LtUVecI8x16,
+    b.LtSVecI8x16,
+    b.LeUVecI8x16,
+    b.LeSVecI8x16,
+    b.GtUVecI8x16,
+    b.GtSVecI8x16,
+    b.GeUVecI8x16,
+    b.GeSVecI8x16,
+    b.EqVecI16x8,
+    b.NeVecI16x8,
+    b.LtUVecI16x8,
+    b.LtSVecI16x8,
+    b.LeUVecI16x8,
+    b.LeSVecI16x8,
+    b.GtUVecI16x8,
+    b.GtSVecI16x8,
+    b.GeUVecI16x8,
+    b.GeSVecI16x8,
+    b.EqVecI32x4,
+    b.NeVecI32x4,
+    b.EqVecI64x2,
+    b.NeVecI64x2,
+]);
+const vectorUnary = new Set([
+    b.NotVec128,
+    b.SplatVecI8x16,
+    b.SplatVecI16x8,
+    b.SplatVecI32x4,
+    b.SplatVecI64x2,
+]);
+function scalarReturn(expr) {
+    if (!expr)
+        return true;
+    const n = b.getExpressionInfo(expr);
+    if (n.id === b.LocalGetId || n.id === b.ConstId)
+        return true;
+    if (n.id === b.CallId)
+        return n.operands.every(scalarReturn);
+    if (n.id === b.UnaryId)
+        return scalarReturn(n.value);
+    if (n.id !== b.BinaryId)
+        return false;
+    const pair = n;
+    return scalarReturn(pair.left) && scalarReturn(pair.right);
+}
+function scanBody(work) {
+    const [check, second, third] = work.children;
+    const branch = as(check, b.IfId);
+    if (branch?.ifFalse)
+        return;
+    if (work.children.length === 2 && branch) {
+        const cont = as(branch.ifTrue, b.BlockId);
+        const zero = as(branch.condition, b.BinaryId);
+        if (cont?.children.length !== 2 ||
+            zero?.op !== b.EqInt32 ||
+            as(zero.right, b.ConstId)?.value !== 0)
+            return;
+        return {
+            condition: zero.left,
+            hit: second,
+            advance: cont.children[0],
+            again: cont.children[1],
+        };
+    }
+    if (work.children.length !== 3)
+        return;
+    const exit = as(check, b.BreakId);
+    if (!branch && (!exit?.condition || exit.value || exit.name !== work.name))
+        return;
+    let condition = branch ? branch.condition : exit.condition;
+    const nonzero = as(condition, b.BinaryId);
+    if (nonzero?.op === b.NeInt32 &&
+        as(nonzero.right, b.ConstId)?.value === 0)
+        condition = nonzero.left;
+    return { condition, hit: branch?.ifTrue ?? 0, advance: second, again: third };
+}
+export function groupFirstMatch(m, expr) {
+    const loop = as(expr, b.LoopId);
+    if (!loop || loop.type !== b.none)
+        return expr;
+    const guard = as(loop.body, b.IfId);
+    if (!guard || guard.ifFalse)
+        return expr;
+    const bound = as(guard.condition, b.BinaryId);
+    if (!bound || (bound.op !== b.LtUInt32 && bound.op !== b.LeUInt32))
+        return expr;
+    const p = as(bound.left, b.LocalGetId)?.index;
+    const end = as(bound.right, b.LocalGetId)?.index;
+    if (p === undefined || end === undefined || p === end)
+        return expr;
+    const work = as(guard.ifTrue, b.BlockId);
+    const body = work && scanBody(work);
+    if (!body)
+        return expr;
+    const { condition, hit, advance, again } = body;
+    const jump = as(again, b.BreakId);
+    const step = as(advance, b.LocalSetId);
+    if (!jump ||
+        jump.name !== loop.name ||
+        jump.condition ||
+        jump.value ||
+        !step ||
+        step.isTee ||
+        step.index !== p)
+        return expr;
+    const add = as(step.value, b.BinaryId);
+    if (add?.op !== b.AddInt32 ||
+        as(add.left, b.LocalGetId)?.index !== p ||
+        as(add.right, b.ConstId)?.value !== 16)
+        return expr;
+    const saved = as(condition, b.LocalSetId);
+    if (saved && (!saved.isTee || saved.index === p || saved.index === end))
+        return expr;
+    const mask = as(saved?.value ?? condition, b.UnaryId);
+    if (!mask ||
+        !masks.has(mask.op) ||
+        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
+        m.getMemoryInfo().shared)
+        return expr;
+    let loads = 0, budget = 16;
+    const copy = (e, offset) => {
+        if (--budget < 0)
+            return 0;
+        const n = b.getExpressionInfo(e);
+        if (n.id === b.LoadId) {
+            const load = n;
+            if (++loads > 1 ||
+                load.type !== b.v128 ||
+                load.bytes !== 16 ||
+                load.offset ||
+                load.isAtomic ||
+                as(load.ptr, b.LocalGetId)?.index !== p)
+                return 0;
+            return m.v128.load(offset, load.align, m.copyExpression(load.ptr));
+        }
+        if (n.id === b.ConstId)
+            return m.copyExpression(e);
+        if (n.id === b.LocalGetId) {
+            const index = n.index;
+            return index === p || index === saved?.index ? 0 : m.copyExpression(e);
+        }
+        if (n.id === b.GlobalGetId &&
+            !b.getGlobalInfo(m.getGlobal(n.name)).mutable)
+            return m.copyExpression(e);
+        if (n.type !== b.v128)
+            return 0;
+        if (n.id === b.UnaryId) {
+            const u = n;
+            if (!vectorUnary.has(u.op))
+                return 0;
+            const v = copy(u.value, offset);
+            return v ? raw._BinaryenUnary(m.ptr, u.op, v) : 0;
+        }
+        if (n.id !== b.BinaryId)
+            return 0;
+        const op = n;
+        if (!vectorBinary.has(op.op))
+            return 0;
+        const a = copy(op.left, offset), c = copy(op.right, offset);
+        return a && c ? raw._BinaryenBinary(m.ptr, op.op, a, c) : 0;
+    };
+    const vectors = [];
+    for (let i = 0; i < 4; i++) {
+        loads = 0;
+        budget = 16;
+        const v = copy(mask.value, i * 16);
+        if (!v || loads !== 1)
+            return expr;
+        vectors.push(v);
+    }
+    const union = m.v128.or(m.v128.or(vectors[0], vectors[1]), m.v128.or(vectors[2], vectors[3]));
+    const test = as(mask.value, b.BinaryId);
+    const groupMask = mask.op === b.BitmaskVecI16x8 &&
+        test &&
+        [
+            b.EqVecI16x8,
+            b.NeVecI16x8,
+            b.LtSVecI16x8,
+            b.LtUVecI16x8,
+            b.LeSVecI16x8,
+            b.LeUVecI16x8,
+            b.GtSVecI16x8,
+            b.GtUVecI16x8,
+            b.GeSVecI16x8,
+            b.GeUVecI16x8,
+        ].includes(test.op)
+        ? b.BitmaskVecI8x16
+        : mask.op;
+    const noMatch = m.i32.eqz(raw._BinaryenUnary(m.ptr, groupMask, union));
+    const ptr = () => m.local.get(p, b.i32), limit = () => m.local.get(end, b.i32);
+    const label = loop.name + "-as-simd-scan";
+    const updates = [m.local.set(p, m.i32.add(ptr(), m.i32.const(64)))];
+    if (saved)
+        updates.push(m.local.set(saved.index, m.i32.const(0)));
+    updates.push(m.br(label));
+    const enough = m.i32.le_u(ptr(), m.i32.sub(limit(), m.i32.const(64)));
+    const bytes = m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
+    const valid = m.i32.and(m.i32.ge_u(limit(), m.i32.const(64)), m.i64.le_u(m.i64.extend_u(limit()), bytes));
+    const immediate = as(hit, b.ReturnId);
+    const first = immediate && scalarReturn(immediate.value)
+        ? [
+            m.if(m.copyExpression(guard.condition), m.block(null, [
+                m.if(m.copyExpression(condition), m.copyExpression(hit)),
+                m.copyExpression(advance),
+            ])),
+        ]
+        : [];
+    return m.block(null, [
+        ...first,
+        m.if(valid, m.loop(label, m.if(enough, m.if(noMatch, m.block(null, updates))))),
+        expr,
+    ]);
+}
+const raw = b;

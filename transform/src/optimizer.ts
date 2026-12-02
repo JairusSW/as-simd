@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { ByteSetRewriter } from "./byte-set.js";
+import { groupFirstMatch } from "./first-match.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { VectorReductionRewriter } from "./vector-reduction.js";
@@ -19,6 +20,9 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly countMasks =
     process.env["AS_SIMD_TARGET"] === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
+  private readonly scan =
+    process.env["AS_SIMD_TARGET"] === "x64" &&
+    process.env["AS_SIMD_GROUP_SCANS"] !== "0";
   private readonly unroll = process.env["AS_SIMD_UNROLL"] !== "0";
   private readonly bytes = new ByteSetRewriter(this.module);
   private readonly masks = new SimdMaskRewriter(this.module);
@@ -47,7 +51,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         else if (this.countMasks) rewritten = fuseMaskCounts(this.module, expr);
         break;
       case b.LoopId:
-        if (this.unroll) rewritten = this.loops.rewrite(expr);
+        if (this.scan) rewritten = groupFirstMatch(this.module, expr);
+        if (rewritten === expr && this.unroll)
+          rewritten = this.loops.rewrite(expr);
         break;
     }
     if (
