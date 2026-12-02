@@ -7,6 +7,14 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => [
+    ["hub-saturating-final-" + engine, "saturating-mix/plain", "saturating-mix/auto"],
+    ["hub-stereo-tuned-" + engine, "saturating-mix/stereo-plain", "saturating-mix/stereo-" + (engine === "node" ? "v8" : "jsc")],
+    ...["plain", "hand"].map(base => ["hub-stereo-" + engine + "-" + base,
+      "saturating-mix/stereo-" + base, "saturating-mix/stereo-auto"]),
+    ...[1, 2, 3].map(repeat => ["hub-stereo-" + engine + "-compact-" + repeat,
+      "saturating-mix/stereo-v8", "saturating-mix/stereo-auto"]),
+  ]),
   ...["node", "bun"].flatMap(engine => ["swar", "vector"].flatMap(mode => [1, 2, 3].map(repeat => [
     "hub-string-entry-" + engine + "-" + mode + "-" + repeat, "models/twitter-current-x64", "models/twitter-entry-" + mode,
   ]))),
@@ -406,7 +414,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
