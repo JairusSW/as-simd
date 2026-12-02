@@ -1,5 +1,6 @@
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "binaryen";
+import { VectorLoopUnroller } from "./unroll.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { injectPortableVectors } from "./v128.js";
@@ -50,6 +51,9 @@ export default class AsSimdTransform extends Transform {
             module.getFeatures() & binaryen.Features.SIMD128) {
             new SimdMaskRewriter(module).run();
         }
+        if (process.env["AS_SIMD_UNROLL"] === "1" &&
+            module.getFeatures() & binaryen.Features.SIMD128)
+            new VectorLoopUnroller(module).run();
         const stats = optimizeSwarExpressions(module);
         module.runPasses(CLEANUP_PASSES);
         if (useWideIntrinsics) {
