@@ -24,7 +24,7 @@ const shared = source.replace(
 );
 assert.equal(kernels, 13);
 writeFileSync(out + "/shared-offset.ts", shared);
-for (const mode of ["offset", "cursors"])
+for (const mode of ["native", "offset", "cursors"])
   execFileSync(
     "node_modules/.bin/asc",
     [
@@ -34,8 +34,7 @@ for (const mode of ["offset", "cursors"])
       "--enable",
       "simd",
       "-O3",
-      "--transform",
-      "./transform",
+      ...(mode === "native" ? [] : ["--transform", "./transform"]),
       "-o",
       out + "/shared-" + mode + ".wasm",
     ],

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-cursors-plain", "shared-native", "shared-cursors"],
   ["hub-utf-window-native", "length-native", "length-window-1"],
   ["hub-utf-window-window-0", "length-window-0", "length-window-1"],
   ["hub-utf-sentinel-native", "length-native", "length-x64-1"],
