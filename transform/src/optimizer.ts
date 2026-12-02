@@ -19,7 +19,7 @@ import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
-import { fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
+import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 
 /** Schedule vector rules in one tree walk. Match whole byte predicates first,
@@ -48,6 +48,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
   private readonly laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
+  private readonly armSelect = simdTarget() === "arm64" && process.env["AS_SIMD_ARM_BITSELECT"] !== "0";
   private readonly maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
   private readonly laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
   private readonly thresholds =
@@ -165,6 +166,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         break;
       case b.BinaryId:
         if (this.maskedExtrema) rewritten = maskedExtremum(this.module, expr);
+        if (rewritten !== expr) break;
+        if (this.armSelect) rewritten = armBitselect(this.module, expr);
         if (rewritten !== expr) break;
         rewritten = fusePackedArithmetic(this.module, expr);
         if (rewritten !== expr) break;

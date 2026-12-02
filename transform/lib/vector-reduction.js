@@ -131,6 +131,33 @@ export function maskedExtremum(m, expr) {
     }
     return expr;
 }
+export function armBitselect(m, expr) {
+    const root = b.getExpressionInfo(expr);
+    if (root.op === b.OrVec128) {
+        const yes = b.getExpressionInfo(root.left);
+        const no = b.getExpressionInfo(root.right);
+        if (yes.id !== b.BinaryId || yes.op !== b.AndVec128 ||
+            no.id !== b.BinaryId || no.op !== b.AndNotVec128 ||
+            b.getExpressionId(yes.right) !== b.LocalSetId || !matchesSaved(yes.right, no.right) || !preserves(no.left, no.right))
+            return expr;
+        const other = m.block(null, [m.drop(yes.right), no.left], b.v128);
+        return m.v128.bitselect(yes.left, other, no.right);
+    }
+    if (root.op !== b.XorVec128)
+        return expr;
+    const mask = b.getExpressionInfo(root.right);
+    if (mask.id !== b.BinaryId || mask.op !== b.AndVec128 ||
+        ![b.LocalGetId, b.ConstId].includes(b.getExpressionId(mask.left)))
+        return expr;
+    const delta = b.getExpressionInfo(mask.right);
+    if (delta.id !== b.BinaryId || delta.op !== b.XorVec128 ||
+        !matchesSaved(root.left, delta.right) || !preserves(delta.left, delta.right) ||
+        !preserves(delta.left, mask.left))
+        return expr;
+    return m.block(null, [
+        m.drop(root.left), m.v128.bitselect(delta.left, delta.right, mask.left),
+    ], b.v128);
+}
 export function fuseMaskedStore(m, block) {
     const { children } = b.getExpressionInfo(block);
     let changed = false;

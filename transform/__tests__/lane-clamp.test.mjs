@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "../lib/vector-reduction.js";
+import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "../lib/vector-reduction.js";
 
 function rewrite(a, c, mask, expected) {
   const m = b.parseText(`(module (func $clamp (param v128 v128) (result v128)
@@ -75,3 +75,17 @@ function maskedStore(maskIndex, addr, matches) {
 maskedStore(2, "(i32.const 16)", true);
 maskedStore(0, "(i32.const 16)", false);
 maskedStore(2, "(block (result i32) (local.set 0 (local.get 1)) (i32.const 16))", false);
+
+function armBlend(expression, expected) {
+  const m = b.parseText(`(module (func $blend (param v128 v128 v128) (result v128) ${expression}))`);
+  const original = b.getFunctionInfo(m.getFunction("blend")).body;
+  const result = armBitselect(m, original);
+  assert.equal(result !== original, expected);
+  m.dispose();
+}
+const maskRead = "(local.get 2)";
+const saveMask = "(local.tee 2 (i16x8.lt_s (local.get 0) (local.get 1)))";
+armBlend(`(v128.or (v128.and ${a} ${saveMask}) (v128.andnot ${c} ${maskRead}))`, true);
+armBlend(`(v128.or (v128.and ${a} ${saveMask}) (v128.andnot (local.tee 2 ${c}) ${maskRead}))`, false);
+armBlend(`(v128.xor ${c} (v128.and ${maskRead} (v128.xor ${a} ${c})))`, true);
+armBlend(`(v128.xor ${c} (v128.and ${maskRead} (v128.xor (local.tee 2 ${a}) ${c})))`, false);
