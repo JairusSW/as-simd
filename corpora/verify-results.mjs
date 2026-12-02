@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => [
+    ["hub-residual-" + engine, "frame-difference/plain", "frame-difference/auto"],
+    ["hub-residual-saturated-" + engine, "frame-difference/saturated", "frame-difference/auto"],
+  ]),
   ...[1048576, 16777216].map(bytes => [
     "hub-portable-streams-" + bytes, "relative-pointers/cohort-plain", "relative-pointers/cohort-candidate",
   ]),
@@ -424,7 +428,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

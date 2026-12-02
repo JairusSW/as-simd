@@ -650,3 +650,20 @@ The portable candidate is available with `AS_SIMD_PORTABLE_STREAMS=1`. With each
 On the M4 Max, separate pointers with two-, four- and eight-way unrolling reached **0.71×, 0.74× and 0.73×** plain SIMD over the six affected loops. The measurements used Node on AC power under the host's power-saving policy. The portable build retains the compact schedule, while the x64 target uses four-way unrolling. Use `AS_SIMD_TARGET=native` for deployment on the same architecture as the compiler process. [M4 two-way](results/arm64-cursors-node-separate-2.jsonl), [M4 four-way](results/arm64-cursors-node-separate-4.jsonl), [M4 eight-way](results/arm64-cursors-node-separate-8.jsonl).
 
 The balanced M4 confirmation measured **0.733×** for four-way unrolling and **1.004×** for the identical-binary control. The host was on AC power with concurrent virtual-machine, media analysis and indexing activity. Both module orders and all four trials are included in each result. [Balanced M4 schedule](results/arm64-balanced-node-separate-4.jsonl), [M4 control](results/arm64-balanced-node-plain.jsonl).
+
+### Frame differences for signed and unsigned samples
+
+The frame-difference kernels compute the magnitude of the difference between corresponding image or audio samples. Widening preserves the difference across the entire signed range, including the distance from −32768 to 32767. The transform recognizes the two widened absolute differences followed by unsigned narrowing. It emits a maximum, minimum and subtraction in the original lane width. Signed samples use signed extrema and the result fits the unsigned output lane. The four functions compile to the same Wasm bytes as their handwritten counterparts.
+
+On Hub's Ryzen 7 7800X3D, 64 KiB buffers yielded the following throughput ratios against the original widened SIMD, each from nine paired rounds. The build checks every byte pair and every halfword value against seven boundary or complementary inputs. [V8 samples](results/hub-residual-node.jsonl), [JavaScriptCore samples](results/hub-residual-bun.jsonl).
+
+| Sample type | V8 | JavaScriptCore |
+|---|---:|---:|
+| Unsigned byte | 1.47× | 1.47× |
+| Signed byte | 1.55× | 1.63× |
+| Unsigned halfword | 1.45× | 1.47× |
+| Signed halfword | 1.52× | 1.61× |
+
+A second handwritten implementation performs two unsigned saturating subtractions and ORs the results. Signed inputs first require a sign-bit bias. Relative to this version, extrema and subtraction delivered 1.01× for unsigned and 1.55× for signed inputs on V8, and 1.10–1.11× across all four on JavaScriptCore. Desktop applications were active during the Hub runs. [V8 saturation comparison](results/hub-residual-saturated-node.jsonl), [JavaScriptCore saturation comparison](results/hub-residual-saturated-bun.jsonl).
+
+Build with `sh corpora/frame-difference/build.sh`. Under the timing lock, run `node corpora/applications/run.mjs build/corpora/frame-difference/plain.wasm build/corpora/frame-difference/auto.wasm corpora/frame-difference/index.ts 65536 134217728`. Use `bun` for JavaScriptCore or `saturated.wasm` for the alternate implementation.
