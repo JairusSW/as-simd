@@ -23,6 +23,10 @@ for mode in plain hand control auto hand-auto mask-first and-not; do
     hand-auto) hand=1; set -- --transform ./transform ;;
   esac
   AS_SIMD_MASKED_EXTREMA=$fuse "$asc" corpora/bit-select/extrema.ts --config none --enable simd -O3 --use "HAND=$hand" --use "MASK_FIRST=$first" --use "AND_NOT=$andnot" "$@" -o "$out/$mode.wasm" -t "$out/$mode.wat"
+  case $mode in
+    plain|auto|hand|control)
+      AS_SIMD_MASKED_EXTREMA=$fuse "$asc" corpora/bit-select/median.ts --config none --enable simd -O3 --use "HAND=$hand" "$@" -o "$out/median-$mode.wasm" ;;
+  esac
 done
 cmp "$out/auto.wasm" "$out/hand-auto.wasm"
 cmp "$out/auto.wasm" "$out/hand.wasm"
@@ -31,3 +35,6 @@ cmp "$out/auto.wasm" "$out/and-not.wasm"
 cmp "$out/control.wasm" "$out/plain.wasm"
 node corpora/check.mjs "$out/0.wasm" "$out/1.wasm"
 node corpora/check.mjs "$out/plain.wasm" "$out/auto.wasm" "$out/control.wasm" "$out/hand.wasm"
+cmp "$out/median-auto.wasm" "$out/median-hand.wasm"
+cmp "$out/median-control.wasm" "$out/median-plain.wasm"
+node corpora/bit-select/check-median.mjs

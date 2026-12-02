@@ -39,6 +39,10 @@ for (const rule of ["clamp","magnitude"]) for (const engine of ["node", "bun"]) 
 const pairs = [
   ...lanePairs,
   ...["node", "bun"].flatMap(engine => [
+    ...[65536, 1048576].flatMap(length => ["plain", "auto"].map(a => [
+      "hub-median-" + engine + "-" + length + "-" + a, "bit-select/median-" + a,
+      "bit-select/median-" + (a === "auto" ? "plain" : "auto"),
+    ])),
     ...[0, 1].map(a => ["hub-bit-select-" + engine + "-" + a, "bit-select/" + a, "bit-select/" + (1-a)]),
     ...["plain", "hand", "control"].flatMap(base => {
       const prefix = "hub-masked-extrema-" + engine + "-" + base;
@@ -541,8 +545,9 @@ for (const [receipt, baseline, candidate] of pairs) {
   if (baseline.startsWith("bit-select/")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
-    if (rows.some(r => r.arch !== "x64" || r.inputSha256 !== hash || r.length !== 65536 ||
-        r.callsPerRound !== 2048 || r.engine !== (receipt.includes("-node-") ? "V8" : "JavaScriptCore")))
+    const length = receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
+    if (rows.some(r => r.arch !== "x64" || r.inputSha256 !== hash || r.length !== length ||
+        r.callsPerRound !== 134217728 / length || r.engine !== (receipt.includes("-node-") ? "V8" : "JavaScriptCore")))
       throw Error(receipt + " has unexpected benchmark settings");
   }
   if (receipt.startsWith("hub-flags-") || receipt.startsWith("hub-managed-final-") || receipt.startsWith("hub-clamp-") || receipt.startsWith("hub-magnitude-")) {
