@@ -52,6 +52,13 @@ for (const engine of ["node", "bun"]) for (const length of [16, 32, 256, 1048576
   hashPairs.push([prefix + "forward", "xxhash64/bench-simd", "xxhash64/bench-auto"],
     [prefix + "reverse", "xxhash64/bench-auto", "xxhash64/bench-simd"]);
 }
+for (const engine of ["node", "bun"]) for (const length of [256, 65536]) {
+  for (const base of ["portable-disabled", "gp"]) {
+    const prefix = ["arm64", "xxh64", engine, length, base].join("-");
+    const modules = [base, "portable-enabled"].map(mode => "xxhash64/bench-" + mode);
+    hashPairs.push([prefix + "-forward", ...modules], [prefix + "-reverse", ...modules.reverse()]);
+  }
+}
 const pairs = [
   ...hashPairs,
   ...lanePairs,
@@ -565,11 +572,12 @@ for (const [receipt, baseline, candidate] of pairs) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
     const sizedHash = receipt.startsWith("hub-xxhsize-");
-    const length = sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
-    const roundBytes = sizedHash && length <= 256 ? 8388608 : 134217728;
+    const portable = receipt.startsWith("arm64-xxh64-");
+    const length = portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
+    const roundBytes = portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
-        r.callsPerRound !== roundBytes / length || r.engine !== (arm || receipt.includes("-node-") ? "V8" : "JavaScriptCore")))
+        r.callsPerRound !== roundBytes / length || r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))
       throw Error(receipt + " has unexpected benchmark settings");
   }
   if (receipt.startsWith("hub-flags-") || receipt.startsWith("hub-managed-final-") || receipt.startsWith("hub-clamp-") || receipt.startsWith("hub-magnitude-")) {
