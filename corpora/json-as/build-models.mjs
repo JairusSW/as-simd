@@ -41,7 +41,7 @@ for (const { name, source, root: type } of workloads) {
       type +
       ">(value); }\n",
   );
-  for (const variant of ["native", "portable", "arm64"]) {
+  for (const variant of ["native", "portable", "arm64", "x64"]) {
     execFileSync(
       "node_modules/.bin/asc",
       [

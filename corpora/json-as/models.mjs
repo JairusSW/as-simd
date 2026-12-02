@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -5,14 +6,19 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 const [baseline, candidate, payload, ...options] = process.argv.slice(2);
-const text = readFileSync(payload, "utf8");
+const bytes = readFileSync(payload);
+const text = bytes.toString("utf8");
+const hash = (data) => createHash("sha256").update(data).digest("hex");
+const moduleSha256 = [];
 const encoded = Buffer.from(text, "utf16le");
 const variants = [];
 let reference;
 for (const file of [baseline, candidate]) {
+  const wasm = readFileSync(file);
+  moduleSha256.push(hash(wasm));
   const {
     instance: { exports: e },
-  } = await WebAssembly.instantiate(readFileSync(file), {
+  } = await WebAssembly.instantiate(wasm, {
     env: {
       abort() {
         throw Error("AssemblyScript abort in " + file);
@@ -80,6 +86,10 @@ if (options.includes("--verify")) {
         phase,
         arch: process.arch,
         node: process.version,
+        cpu: os.cpus()[0].model,
+        v8: process.versions.v8,
+        inputSha256: hash(bytes),
+        moduleSha256,
         calls,
         median: samples.map(([a, b]) => a / b).sort((a, b) => a - b)[4],
         samples,
