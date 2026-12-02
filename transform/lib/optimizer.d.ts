@@ -4,6 +4,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly arm64;
     private readonly tables;
     private readonly scalar;
+    private readonly relaxSwizzles;
     private readonly countMasks;
     private readonly thresholds;
     private readonly scan;

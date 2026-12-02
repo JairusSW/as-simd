@@ -176,6 +176,8 @@ sh corpora/bulk-memory/build.sh
 sh corpora/packed-records/build.sh
 sh corpora/json-as/build.sh
 sh corpora/utf-as/build.sh
+sh corpora/utf-as/build-installed.sh
+sh corpora/bounded-lookup/build.sh
 node corpora/json-as/build-models.mjs canada citm_catalog twitter
 node corpora/verify-results.mjs
 ```
@@ -320,3 +322,11 @@ Across the seven affected kernels at 128 bytes, the sixteen-block schedule reach
 When a vector load uses an address such as `src + offset` with `usize` locals, the scalar build can keep intermediate values in two 64-bit words. This applies to nested additions and subtractions. Addresses that call functions or read memory retain their original evaluation order.
 
 On Ryzen, the 13 indexed buffer kernels measured **27.68× the previous scalar fallback** and **0.13× plain hardware SIMD** at 64 KiB. Eleven kernels improved by 24× to 119× against the fallback. Complex conjugation and the byte shuffle remained within 1% of their prior throughput. Run `node corpora/shared-offset/build.mjs` after building the transform. The paired captures used `shared-swar-0.wasm` or `shared-native.wasm` first, `shared-swar-1.wasm` second, and `65536 1048576` in the applications runner. [Isolated change](results/hub-indexed-words-swar-0.jsonl), [plain SIMD](results/hub-indexed-words-native.jsonl).
+
+### Bounded byte lookups on x64
+
+With relaxed SIMD enabled in the input feature profile, the transform can select a relaxed byte swizzle when every index is provably in 0–15. Both instructions select the same byte throughout this interval. The compiler recognizes constant byte masks and unsigned byte shifts and retains strict swizzles for unproven inputs.
+
+On Ryzen, upstream utf-as UTF-8 validation reached **1.045× plain SIMD** and **1.048× the optimizer with this rule disabled** on the Twitter corpus. For the original 24 programs, the rule added 0.35% in the geometric mean. URI, hex and Base64 classification improved about 5% each, while several single-table classifiers lost 2–3%. Both the plain and handwritten cohort baselines compiled to identical bytes with or without the extra feature. [Upstream validation](results/hub-validate-bounded-plain.jsonl), [isolated validation](results/hub-validate-bounded-0.jsonl), [isolated cohort](results/hub-bounded-relaxed-0.jsonl), [plain cohort](results/hub-bounded-native.jsonl).
+
+Run `npm run build:transform && sh corpora/bounded-lookup/build.sh` with the pinned utf-as checkout. The build checks the validators against Node on valid and malformed UTF-8 across vector boundaries. Use the applications runner and the Twitter payload with `65536 134217728`. Use `validate-relaxed-plain.wasm` or `validate-relaxed-0.wasm` first and `validate-relaxed-1.wasm` second. The shift-only variant isolates the contribution of constant masks.

@@ -576,7 +576,9 @@ The portable SIMD pipeline converts supported byte predicates to nibble-table lo
 
 The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten scheduling experiments, and adapters for json-as and utf-as. Use `AS_SIMD_BYTE_SET=0` and `AS_SIMD_UNROLL=0` to isolate passes. The plain-SIMD benchmark baseline uses the same source, compiler and optimization level with the as-simd transform omitted.
 
-Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot products for AMD64. The optimizer can also synthesize signed range checks and masked equality tests for byte predicates. In scalar builds, nested Boolean operations over vector loads from pointer parameters can compile to two integer expressions with allocation-free intermediate values. Set `AS_SIMD_WORD_EXPRESSIONS=0` to isolate this optimization.
+Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot products for AMD64. The optimizer can also synthesize signed range checks and masked equality tests for byte predicates. In scalar builds, Boolean and lane operations over vector loads can keep intermediate values in two integer words, including loads addressed by sums and differences of `usize` locals. Set `AS_SIMD_WORD_EXPRESSIONS=0` to isolate this optimization.
+
+With `--enable relaxed-simd`, the x64 optimizer can select a relaxed swizzle for masked or shifted indices proven to fit in four bits.
 
 On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.
 
