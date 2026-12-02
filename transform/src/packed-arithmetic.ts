@@ -50,14 +50,14 @@ export function fusePackedArithmetic(m: b.Module, expr: number): number {
       sub.op === b.NarrowSVecI16x8ToVecI8x16 ||
       sub.op === b.NarrowSVecI32x4ToVecI16x8;
     const lane = bytesOut ? m.i8x16 : m.i16x8;
-    const lo = b.getExpressionInfo(sub.left) as b.BinaryInfo;
+    const lo = b.getExpressionInfo(sub.left) as b.BinaryInfo | b.UnaryInfo;
     if (lo.id === b.BinaryId) {
       const add = lo.op === (bytesOut ? b.AddVecI16x8 : b.AddVecI32x4);
       if (!add && lo.op !== (bytesOut ? b.SubVecI16x8 : b.SubVecI32x4))
         return expr;
       const hi = b.getExpressionInfo(sub.right) as b.BinaryInfo;
       if (hi.id !== b.BinaryId || hi.op !== lo.op) return expr;
-      const low = extendedInputs(lo, bytesOut, signed, false);
+      const low = extendedInputs(lo as b.BinaryInfo, bytesOut, signed, false);
       const high = extendedInputs(hi, bytesOut, signed, true);
       if (!low || !high || !sameInputs(...low, ...high, add)) return expr;
       if (add)
@@ -67,6 +67,25 @@ export function fusePackedArithmetic(m: b.Module, expr: number): number {
       return signed ? lane.sub_saturate_s(...low) : lane.sub_saturate_u(...low);
     }
     if (signed) return expr;
+    if (lo.id === b.UnaryId && lo.op === (bytesOut ? b.AbsVecI16x8 : b.AbsVecI32x4)) {
+      const hi = b.getExpressionInfo(sub.right) as b.UnaryInfo;
+      if (hi.id !== b.UnaryId || hi.op !== lo.op) return expr;
+      const a = b.getExpressionInfo((lo as b.UnaryInfo).value) as b.BinaryInfo;
+      const c = b.getExpressionInfo(hi.value) as b.BinaryInfo;
+      if (a.id !== b.BinaryId || c.id !== b.BinaryId ||
+          a.op !== (bytesOut ? b.SubVecI16x8 : b.SubVecI32x4) || c.op !== a.op) return expr;
+      for (const signedInput of [false, true]) {
+        const low = extendedInputs(a, bytesOut, signedInput, false);
+        const high = extendedInputs(c, bytesOut, signedInput, true);
+        if (low && high && sameInputs(...low, ...high, true)) {
+          // max - min fits the original unsigned lane, even for signed samples.
+          const max = signedInput ? lane.max_s(...low) : lane.max_u(...low);
+          const min = signedInput ? lane.min_s(...high) : lane.min_u(...high);
+          return lane.sub(max, min);
+        }
+      }
+      return expr;
+    }
     const low = widenedHalf(m, sub.left, bytesOut, false);
     if (!low) return expr;
     const high = widenedHalf(m, sub.right, bytesOut, true);

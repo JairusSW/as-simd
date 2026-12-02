@@ -60,6 +60,26 @@ export function fusePackedArithmetic(m, expr) {
         }
         if (signed)
             return expr;
+        if (lo.id === b.UnaryId && lo.op === (bytesOut ? b.AbsVecI16x8 : b.AbsVecI32x4)) {
+            const hi = b.getExpressionInfo(sub.right);
+            if (hi.id !== b.UnaryId || hi.op !== lo.op)
+                return expr;
+            const a = b.getExpressionInfo(lo.value);
+            const c = b.getExpressionInfo(hi.value);
+            if (a.id !== b.BinaryId || c.id !== b.BinaryId ||
+                a.op !== (bytesOut ? b.SubVecI16x8 : b.SubVecI32x4) || c.op !== a.op)
+                return expr;
+            for (const signedInput of [false, true]) {
+                const low = extendedInputs(a, bytesOut, signedInput, false);
+                const high = extendedInputs(c, bytesOut, signedInput, true);
+                if (low && high && sameInputs(...low, ...high, true)) {
+                    const max = signedInput ? lane.max_s(...low) : lane.max_u(...low);
+                    const min = signedInput ? lane.min_s(...high) : lane.min_u(...high);
+                    return lane.sub(max, min);
+                }
+            }
+            return expr;
+        }
         const low = widenedHalf(m, sub.left, bytesOut, false);
         if (!low)
             return expr;

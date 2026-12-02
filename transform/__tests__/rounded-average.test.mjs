@@ -64,6 +64,19 @@ for (const rejected of [
   saturated(w.add, w.add, false, true),
 ])
   assert.equal(fusePackedArithmetic(m, rejected), rejected);
+// Only a full unsigned output lane can represent the largest residual.
+const difference = (extend, x = 0, y = 1) => w.abs(w.sub(extend(get(x)), extend(get(y))));
+const lowDiff = difference(w.extend_low_i8x16_s);
+const highDiff = difference(w.extend_high_i8x16_s, 1, 0);
+const residual = m.i8x16.narrow_i16x8_u(lowDiff, highDiff);
+assert.notEqual(fusePackedArithmetic(m, residual), residual);
+for (const rejected of [
+  m.i8x16.narrow_i16x8_s(lowDiff, highDiff),
+  m.i8x16.narrow_i16x8_u(lowDiff, difference(w.extend_high_i8x16_u)),
+  m.i8x16.narrow_i16x8_u(lowDiff, difference(w.extend_high_i8x16_s, 0, 2)),
+  m.i8x16.narrow_i16x8_u(lowDiff, lowDiff),
+])
+  assert.equal(fusePackedArithmetic(m, rejected), rejected);
 m.dispose();
 console.log(
   "Rounded-average fusion preserved local writes, lane widths and shift semantics.",
