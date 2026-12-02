@@ -19,6 +19,7 @@ function canCopy(
     indexed: boolean;
     windowed: boolean;
     stores: number;
+    saturatingDifference: boolean;
     writes: Map<number, number>;
   },
 ): boolean {
@@ -78,6 +79,13 @@ function canCopy(
     case b.BinaryId:
     case b.SIMDShuffleId: {
       const pair = n as b.BinaryInfo;
+      if (n.id === b.BinaryId && pair.op === b.AddSatSVecI16x8) {
+        const hasDifference = (expr: number) => {
+          const saved = node<b.LocalSetInfo>(expr, b.LocalSetId);
+          return node<b.BinaryInfo>(saved?.value ?? expr, b.BinaryId)?.op === b.SubSatSVecI16x8;
+        };
+        budget.saturatingDifference ||= hasDifference(pair.left) || hasDifference(pair.right);
+      }
       return child(pair.left) && child(pair.right);
     }
     case b.SIMDExtractId: {
@@ -302,6 +310,7 @@ export class VectorLoopUnroller {
       indexed: false,
       windowed,
       stores: 0,
+      saturatingDifference: false,
       writes: new Map<number, number>(),
     };
     if (
@@ -318,6 +327,11 @@ export class VectorLoopUnroller {
       budget.loads >= 2
     )
       return expr;
+    // On Ryzen/V8 a compact load, saturated difference and saturated sum
+    // loop beat four-way unrolling. JavaScriptCore favored the larger loop.
+    if (budget.saturatingDifference && budget.loads === 1 && budget.stores === 1 &&
+        process.env["AS_SIMD_TARGET"] === "x64" && process.env["AS_SIMD_ENGINE"] !== "jsc" &&
+        process.env["AS_SIMD_UNROLL_FACTOR"] === undefined) return expr;
     const streamFactor =
       process.env["AS_SIMD_TARGET"] === "x64" &&
       budget.loads === 1 &&

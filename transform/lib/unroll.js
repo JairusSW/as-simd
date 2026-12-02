@@ -51,6 +51,13 @@ function canCopy(expr, count, saved, budget) {
         case b.BinaryId:
         case b.SIMDShuffleId: {
             const pair = n;
+            if (n.id === b.BinaryId && pair.op === b.AddSatSVecI16x8) {
+                const hasDifference = (expr) => {
+                    const saved = node(expr, b.LocalSetId);
+                    return node(saved?.value ?? expr, b.BinaryId)?.op === b.SubSatSVecI16x8;
+                };
+                budget.saturatingDifference ||= hasDifference(pair.left) || hasDifference(pair.right);
+            }
             return child(pair.left) && child(pair.right);
         }
         case b.SIMDExtractId: {
@@ -243,6 +250,7 @@ export class VectorLoopUnroller {
             indexed: false,
             windowed,
             stores: 0,
+            saturatingDifference: false,
             writes: new Map(),
         };
         if (!body.every((x) => canCopy(x, counterIndex, savedIndex, budget)) ||
@@ -251,6 +259,10 @@ export class VectorLoopUnroller {
         if (process.env["AS_SIMD_TARGET"] !== "x64" &&
             budget.stores &&
             budget.loads >= 2)
+            return expr;
+        if (budget.saturatingDifference && budget.loads === 1 && budget.stores === 1 &&
+            process.env["AS_SIMD_TARGET"] === "x64" && process.env["AS_SIMD_ENGINE"] !== "jsc" &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined)
             return expr;
         const streamFactor = process.env["AS_SIMD_TARGET"] === "x64" &&
             budget.loads === 1 &&

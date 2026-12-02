@@ -48,6 +48,15 @@ console.log(
   "All eight saturating operations match scalar clamping and the handwritten module.",
 );
 
+for (const [profile, reference] of [
+  ["v8", "hand"],
+  ["jsc", "auto"],
+]) {
+  assert.deepEqual(
+    readFileSync(dir + "stereo-" + profile + ".wasm"),
+    readFileSync(dir + "stereo-" + reference + ".wasm"),
+  );
+}
 const stereoWat = readFileSync(dir + "stereo-auto.wat", "utf8");
 assert.match(stereoWat, /i16x8\.sub_sat_s/);
 assert.match(stereoWat, /i16x8\.add_sat_s/);
