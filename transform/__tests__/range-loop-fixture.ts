@@ -50,3 +50,24 @@ export function movingBase(dst: usize, src: usize, offset: usize, blocks: u32): 
   }
   return offset;
 }
+
+// The guard performs wrapping addition before the signed comparison.
+export function windowEnd(dst:usize, src:usize, start:i32, end:i32):i32 {
+  let i=start;
+  while (i+16 <= end) {
+    const offset=i & 255;
+    v128.store(dst+offset, i8x16.add(v128.load(src+offset), i8x16.splat(1)));
+    i+=16;
+  }
+  return i;
+}
+
+export function unsignedWindowEnd(dst:usize, src:usize, start:u32, end:u32):u32 {
+  let i=start;
+  while (i+16 < end) {
+    const offset=i & 255;
+    v128.store(dst+offset, i8x16.add(v128.load(src+offset), i8x16.splat(1)));
+    i+=16;
+  }
+  return i;
+}

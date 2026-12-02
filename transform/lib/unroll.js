@@ -19,6 +19,8 @@ function canCopy(expr, count, saved, budget) {
             return ((process.env["AS_SIMD_TARGET"] === "x64" ||
                 process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
                 child(n.value));
+        case b.GlobalGetId:
+            return budget.windowed;
         case b.ConstId: {
             if (n.type === b.i64) {
                 const value = integerConstantValue(expr, 64);
@@ -221,11 +223,17 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        const window = range && node(range.left, b.BinaryId);
+        const windowed = window?.op === b.AddInt32 &&
+            !!node(window.right, b.ConstId) &&
+            process.env["AS_SIMD_TARGET"] === "x64" &&
+            process.env["AS_SIMD_WINDOW_LOOPS"] !== "0";
         const budget = {
             nodes: 128,
             packed: false,
             loads: 0,
             indexed: false,
+            windowed,
             stores: 0,
             writes: new Map(),
         };
@@ -258,9 +266,11 @@ export class VectorLoopUnroller {
             strides.set(set.index, step);
             body.pop();
         }
+        const initializers = [];
+        let backedge;
         if (range) {
             const { left, right, op } = range;
-            const induction = node(left, b.LocalGetId);
+            const induction = node(windowed ? window.left : left, b.LocalGetId);
             const bound = node(right, b.LocalGetId);
             if (!induction ||
                 (bound
@@ -271,19 +281,30 @@ export class VectorLoopUnroller {
             if (!step || step < 0 || step > Math.floor(0x7fffffff / factor))
                 return expr;
             const inclusive = op === b.LeSInt32 || op === b.LeUInt32;
+            const distance = () => m.i32.sub(m.copyExpression(right), m.copyExpression(left));
+            const lookahead = (factor - 1) * step;
             enough = () => {
-                const distance = m.i32.sub(m.copyExpression(right), m.copyExpression(left));
-                const lookahead = m.i32.const((factor - 1) * step);
                 return m.i32.and(m.copyExpression(guard.condition), inclusive
-                    ? m.i32.ge_u(distance, lookahead)
-                    : m.i32.gt_u(distance, lookahead));
+                    ? m.i32.ge_u(distance(), m.i32.const(lookahead))
+                    : m.i32.gt_u(distance(), m.i32.const(lookahead)));
             };
+            const groupBytes = factor * step;
+            if (windowed &&
+                (groupBytes & (groupBytes - 1)) === 0 &&
+                process.env["AS_SIMD_WINDOW_SENTINEL"] !== "0") {
+                const raw = b;
+                const stop = raw._BinaryenFunctionAddVar(func, b.i32);
+                const remaining = m.i32.sub(distance(), m.i32.const(lookahead + (inclusive ? 0 : 1)));
+                const additional = m.i32.and(remaining, m.i32.const(-groupBytes));
+                const pos = () => m.local.get(induction.index, b.i32);
+                initializers.push(m.local.set(stop, m.i32.add(pos(), m.i32.add(m.i32.const(groupBytes), additional))));
+                backedge = () => m.i32.ne(pos(), m.local.get(stop, b.i32));
+            }
         }
         const bulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0"
             ? bulkVectorMemory(m, body, strides, counterIndex, range)
             : 0;
         let template = body;
-        const initializers = [];
         if (budget.indexed &&
             strides.size &&
             process.env["AS_SIMD_TARGET"] === "x64" &&
@@ -310,7 +331,7 @@ export class VectorLoopUnroller {
         else {
             if (!range)
                 copies.push(m.local.set(counterIndex, m.i32.sub(getCount(), m.i32.const(factor))));
-            copies.push(m.br(label, enough()));
+            copies.push(m.br(label, backedge ? backedge() : enough()));
         }
         const unrolled = m.loop(label, m.block(null, copies));
         return m.block(null, [

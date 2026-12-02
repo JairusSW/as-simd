@@ -4,6 +4,14 @@ import { mkdirSync, readFileSync } from "node:fs";
 const dir = "build/range-loop-tests";
 mkdirSync(dir, { recursive: true });
 const cases = [
+  ["windowEnd", -256, 64],
+  ["windowEnd", 33, 48],
+  ["windowEnd", 33, 49],
+  ["windowEnd", 2147483640, -2147483521],
+  ["windowEnd", 2147483430, 2147483620],
+  ["unsignedWindowEnd", 0xfffffff8, 127],
+  ["unsignedWindowEnd", 0xfffffe10, 0xffffffde],
+  ["unsignedWindowEnd", 1, 17],
   ["updateLanes", 1, 240],
   ["updateLanes", -31, 99],
   ["gain", 0, 0],
