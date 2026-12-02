@@ -1,5 +1,15 @@
+import { OBJECT, TOTAL_OVERHEAD } from "rt/common";
 import { v128_swar } from "./fallback";
 import { V128Fallback } from "./value";
+
+@inline function lengthAt(ptr: usize): i32 {
+  return changetype<OBJECT>(ptr - TOTAL_OVERHEAD).rtSize >>> 4;
+}
+
+@inline function checkedAddress(ptr: usize, index: i32): usize {
+  if (u32(index) >= u32(lengthAt(ptr))) throw new RangeError("Index out of range");
+  return ptr + (usize(index) << 4);
+}
 
 /** Inline vector storage backed by a pointer-free, GC-managed allocation. */
 @final
@@ -9,24 +19,23 @@ export class PackedVectorBuffer {
     return changetype<PackedVectorBuffer>(new StaticArray<u64>(length << 1));
   }
 
-  get length(): i32 {
-    return changetype<StaticArray<u64>>(this).length >>> 1;
-  }
-
-  @inline private address(index: i32): usize {
-    if (u32(index) >= u32(this.length)) throw new RangeError("Index out of range");
-    return changetype<usize>(this) + (usize(index) << 4);
+  @inline get length(): i32 {
+    return lengthAt(changetype<usize>(this));
   }
 
   @inline static copyFrom(buffer: PackedVectorBuffer, index: i32, src: usize): void {
-    const lo = v128_swar.load(src);
-    const hi = v128_swar.take_hi();
-    v128_swar.store(buffer.address(index), lo, hi);
+    const lo = load<u64>(src);
+    const hi = load<u64>(src, 8);
+    v128_swar(0, hi);
+    v128_swar.store(checkedAddress(changetype<usize>(buffer), index), lo, hi);
   }
 
   @inline static copyTo(dst: usize, buffer: PackedVectorBuffer, index: i32): void {
-    const lo = v128_swar.load(buffer.address(index));
-    v128_swar.store(dst, lo, v128_swar.take_hi());
+    const src = checkedAddress(changetype<usize>(buffer), index);
+    const lo = load<u64>(src);
+    const hi = load<u64>(src, 8);
+    v128_swar(0, hi);
+    v128_swar.store(dst, lo, hi);
   }
 
   @operator("[]") private get(index: i32): V128Fallback {
