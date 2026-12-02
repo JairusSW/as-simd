@@ -61,6 +61,11 @@ for (const engine of ["node", "bun"]) for (const length of [256, 65536]) {
 }
 const pairs = [
   ...hashPairs,
+  ...["node", "bun"].flatMap(engine => ["plain", "off", "hand"].flatMap(base => {
+    const prefix = "hub-chacha20-" + engine + "-" + base + "-";
+    return [[prefix + "forward", "chacha20/" + base, "chacha20/auto"],
+      [prefix + "reverse", "chacha20/auto", "chacha20/" + base]];
+  })),
   ...["plain", "mixed", "hand"].flatMap(base => {
     const prefix = "hub-finalizers-bun-" + base + "-";
     const modes = [base, "gp"].map(mode => "alu-mix/finalizers-" + mode);
@@ -573,13 +578,13 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-")) {
+  if (baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
     const sizedHash = receipt.startsWith("hub-xxhsize-");
     const portable = receipt.startsWith("arm64-xxh64-");
     const length = portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
-    const roundBytes = portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
+    const roundBytes = receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
         r.callsPerRound !== roundBytes / length || r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))
@@ -594,7 +599,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

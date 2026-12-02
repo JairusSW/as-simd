@@ -938,3 +938,11 @@ Run `npm run build:transform && sh corpora/xxhash64/build.sh` to build the varia
 ```sh
 node corpora/applications/run.mjs build/corpora/xxhash64/bench-simd.wasm build/corpora/xxhash64/bench-auto.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728
 ```
+
+### ChaCha20 block function
+
+Two complementary shifts of the same vector followed by OR or XOR can rotate each integer lane. When the rotation is byte-aligned, the x64 JavaScriptCore profile emits a fixed byte shuffle. The ChaCha20 block function uses this for its 8- and 16-bit rotations and keeps shifts for its 7- and 12-bit rotations. The build checks 4,096 blocks from each variant against OpenSSL and tests overlapping and unaligned spans. [Source](chacha20/index.ts), [OpenSSL check](chacha20/check.mjs).
+
+At 64 KiB on the Ryzen 7 7800X3D, the generated shuffle implementation reached **1.20× plain SIMD on JavaScriptCore**, **1.19× with the rule disabled**, and **1.00× handwritten shuffles**. The same rewrite reached **0.95× plain SIMD on V8**, so the x64 V8 profile preserves the shifts. Both process orders agreed. [JavaScriptCore vs plain](results/hub-chacha20-bun-plain-forward.jsonl), [JSC vs handwritten](results/hub-chacha20-bun-hand-forward.jsonl), [V8 vs plain](results/hub-chacha20-node-plain-forward.jsonl).
+
+Run `sh corpora/chacha20/build.sh` after building the transform. The script checks that the default x64 profiles emit the measured binaries. To reproduce under the host lock, pass `build/corpora/chacha20/plain.wasm`, `build/corpora/chacha20/auto.wasm`, the Twitter payload, and `65536 33554432` to `corpora/applications/run.mjs` with Node or Bun. Repeat with the Wasm arguments reversed.
