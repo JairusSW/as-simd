@@ -5,7 +5,10 @@ import path from "node:path";
 const root = path.resolve("../json-as");
 const out = path.resolve("build/corpora/models");
 mkdirSync(out, { recursive: true });
-copyFileSync(path.join(root,"bench/simdjson/check-model.py"),path.join(out,"check-model.py"));
+copyFileSync(
+  path.join(root, "bench/simdjson/check-model.py"),
+  path.join(out, "check-model.py"),
+);
 const workloads = JSON.parse(
   readFileSync(path.join(root, "bench/simdjson/workloads.json"), "utf8"),
 ).corpora;
@@ -16,7 +19,10 @@ for (const name of selected)
 for (const { name, source, root: type } of workloads) {
   if (selected.length && !selected.includes(name)) continue;
   const classes = readSchema(path.join(root, source));
-  writeFileSync(path.join(out,name+".schema.json"),JSON.stringify({root:type,classes}));
+  writeFileSync(
+    path.join(out, name + ".schema.json"),
+    JSON.stringify({ root: type, classes }),
+  );
   const fixture = path.join(out, name + ".ts");
   writeFileSync(
     fixture,

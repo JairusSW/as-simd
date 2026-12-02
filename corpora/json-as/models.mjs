@@ -1,7 +1,8 @@
+import os from "node:os";
 import path from "node:path";
-import {execFileSync} from "node:child_process";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 const [baseline, candidate, payload, ...options] = process.argv.slice(2);
 const text = readFileSync(payload, "utf8");
@@ -25,7 +26,19 @@ for (const file of [baseline, candidate]) {
   const len = new DataView(e.memory.buffer).getUint32(output - 4, true);
   const actual = Buffer.from(e.memory.buffer, output, len).toString("utf16le");
   if (reference === undefined) {
-    execFileSync("python3", [path.join(path.dirname(baseline),"check-model.py"),payload,"/dev/stdin",baseline.replace(/-native\.wasm$/, ".schema.json")],{input:actual});
+    const temporary = mkdtempSync(path.join(os.tmpdir(), "as-simd-model-"));
+    try {
+      const outputFile = path.join(temporary, "model.json");
+      writeFileSync(outputFile, actual);
+      execFileSync("python3", [
+        path.join(path.dirname(baseline), "check-model.py"),
+        payload,
+        outputFile,
+        baseline.replace(/-native\.wasm$/, ".schema.json"),
+      ]);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
     reference = actual;
   } else assert.equal(actual, reference);
   const retained = new Uint32Array(8);
