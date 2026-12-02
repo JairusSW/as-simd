@@ -1,29 +1,6 @@
 import b from "assemblyscript/binaryen";
 
-function asciiNeedle(module: b.Module, expr: number): number {
-  let n = b.getExpressionInfo(expr);
-  if (n.id === b.GlobalGetId) {
-    const g = b.getGlobalInfo(module.getGlobal((n as b.GlobalGetInfo).name));
-    if (g.mutable || !g.init) return 0;
-    n = b.getExpressionInfo(g.init);
-  }
-  let k: number;
-  if (n.id === b.ConstId) {
-    const bytes = (n as b.ConstInfo).value;
-    if (
-      !Array.isArray(bytes) ||
-      !bytes.every((x, i) => x === (i % 2 ? 0 : bytes[0]))
-    )
-      return 0;
-    k = bytes[0];
-  } else if (n.id === b.UnaryId && (n as b.UnaryInfo).op === b.SplatVecI16x8) {
-    const c = b.getExpressionInfo((n as b.UnaryInfo).value) as b.ConstInfo;
-    if (c.id !== b.ConstId || typeof c.value !== "number") return 0;
-    k = c.value & 65535;
-  } else return 0;
-  // Negative signed lanes saturate to zero, large positive ones to 255.
-  return k > 0 && k < 255 ? k : 0;
-}
+import { integerSplat } from "./integer-splat.js";
 
 /** Saturating narrowing preserves equality to every interior byte value.
  * Pack adjacent UTF-16 blocks before testing the whole set of needles. */
@@ -42,8 +19,8 @@ export function packScanNeedles(
     if (n.id !== b.BinaryId) return false;
     if (n.op === b.OrVec128) return parse(n.left) && parse(n.right);
     if (n.op !== b.EqVecI16x8 || needles.length >= 8) return false;
-    const k = asciiNeedle(m, n.right);
-    if (!k) return false;
+    const k = integerSplat(m, n.right, 16);
+    if (!k || k >= 255) return false;
     let input = b.getExpressionInfo(n.left);
     if (!needles.length) {
       if (input.id === b.LocalSetId) {

@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 
+import { integerSplat } from "./integer-splat.js";
 import { classifyByteRange } from "./byte-range.js";
 
 const compare = new Map<number, (a: number, b: number) => boolean>([
@@ -14,31 +15,6 @@ const compare = new Map<number, (a: number, b: number) => boolean>([
   [b.GtUVecI8x16, (a, b) => a > b],
   [b.LtUVecI8x16, (a, b) => a < b],
 ]);
-
-function splat(module: b.Module, expr: number): number | undefined {
-  const n = b.getExpressionInfo(expr);
-  if (n.id === b.GlobalGetId) {
-    const global = b.getGlobalInfo(
-      module.getGlobal((n as b.GlobalGetInfo).name),
-    );
-    if (
-      !global.mutable &&
-      global.init &&
-      b.getExpressionId(global.init) !== b.GlobalGetId
-    )
-      return splat(module, global.init);
-    return;
-  }
-  if (n.id === b.ConstId) {
-    const bytes = (n as b.ConstInfo).value;
-    if (Array.isArray(bytes) && bytes.every((x) => x === bytes[0]))
-      return bytes[0];
-  }
-  if (n.id !== b.UnaryId || (n as b.UnaryInfo).op !== b.SplatVecI8x16) return;
-  const c = b.getExpressionInfo((n as b.UnaryInfo).value) as b.ConstInfo;
-  if (c.id === b.ConstId && typeof c.value === "number") return c.value & 255;
-  return undefined;
-}
 
 /** Compile unions and intersections of byte comparisons into nibble lookups. */
 export class ByteSetRewriter {
@@ -78,7 +54,7 @@ export class ByteSetRewriter {
       }
       const predicate = compare.get(p.op);
       if (!predicate) return;
-      const k = splat(this.module, p.right);
+      const k = integerSplat(this.module, p.right, 8);
       if (!predicate || k === undefined) return;
       let input = p.left;
       const defined: number[] = [];

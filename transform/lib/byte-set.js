@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { integerSplat } from "./integer-splat.js";
 import { classifyByteRange } from "./byte-range.js";
 const compare = new Map([
     [b.EqVecI8x16, (a, b) => a === b],
@@ -12,28 +13,6 @@ const compare = new Map([
     [b.GtUVecI8x16, (a, b) => a > b],
     [b.LtUVecI8x16, (a, b) => a < b],
 ]);
-function splat(module, expr) {
-    const n = b.getExpressionInfo(expr);
-    if (n.id === b.GlobalGetId) {
-        const global = b.getGlobalInfo(module.getGlobal(n.name));
-        if (!global.mutable &&
-            global.init &&
-            b.getExpressionId(global.init) !== b.GlobalGetId)
-            return splat(module, global.init);
-        return;
-    }
-    if (n.id === b.ConstId) {
-        const bytes = n.value;
-        if (Array.isArray(bytes) && bytes.every((x) => x === bytes[0]))
-            return bytes[0];
-    }
-    if (n.id !== b.UnaryId || n.op !== b.SplatVecI8x16)
-        return;
-    const c = b.getExpressionInfo(n.value);
-    if (c.id === b.ConstId && typeof c.value === "number")
-        return c.value & 255;
-    return undefined;
-}
 export class ByteSetRewriter {
     module;
     constructor(module) {
@@ -77,7 +56,7 @@ export class ByteSetRewriter {
             const predicate = compare.get(p.op);
             if (!predicate)
                 return;
-            const k = splat(this.module, p.right);
+            const k = integerSplat(this.module, p.right, 8);
             if (!predicate || k === undefined)
                 return;
             let input = p.left;

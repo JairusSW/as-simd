@@ -1,30 +1,5 @@
 import b from "assemblyscript/binaryen";
-function asciiNeedle(module, expr) {
-    let n = b.getExpressionInfo(expr);
-    if (n.id === b.GlobalGetId) {
-        const g = b.getGlobalInfo(module.getGlobal(n.name));
-        if (g.mutable || !g.init)
-            return 0;
-        n = b.getExpressionInfo(g.init);
-    }
-    let k;
-    if (n.id === b.ConstId) {
-        const bytes = n.value;
-        if (!Array.isArray(bytes) ||
-            !bytes.every((x, i) => x === (i % 2 ? 0 : bytes[0])))
-            return 0;
-        k = bytes[0];
-    }
-    else if (n.id === b.UnaryId && n.op === b.SplatVecI16x8) {
-        const c = b.getExpressionInfo(n.value);
-        if (c.id !== b.ConstId || typeof c.value !== "number")
-            return 0;
-        k = c.value & 65535;
-    }
-    else
-        return 0;
-    return k > 0 && k < 255 ? k : 0;
-}
+import { integerSplat } from "./integer-splat.js";
 export function packScanNeedles(m, mask, pointer, group) {
     if (mask.op !== b.BitmaskVecI16x8)
         return;
@@ -38,8 +13,8 @@ export function packScanNeedles(m, mask, pointer, group) {
             return parse(n.left) && parse(n.right);
         if (n.op !== b.EqVecI16x8 || needles.length >= 8)
             return false;
-        const k = asciiNeedle(m, n.right);
-        if (!k)
+        const k = integerSplat(m, n.right, 16);
+        if (!k || k >= 255)
             return false;
         let input = b.getExpressionInfo(n.left);
         if (!needles.length) {

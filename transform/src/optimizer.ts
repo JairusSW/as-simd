@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { ByteSetRewriter } from "./byte-set.js";
+import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
@@ -20,9 +21,13 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly countMasks =
     process.env["AS_SIMD_TARGET"] === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
-  private readonly scan =
+  private readonly thresholds =
     process.env["AS_SIMD_TARGET"] === "x64" &&
-    process.env["AS_SIMD_GROUP_SCANS"] !== "0";
+    process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
+  private readonly scan =
+    process.env["AS_SIMD_GROUP_SCANS"] === "1" ||
+    (process.env["AS_SIMD_TARGET"] === "x64" &&
+      process.env["AS_SIMD_GROUP_SCANS"] !== "0");
   private readonly unroll = process.env["AS_SIMD_UNROLL"] !== "0";
   private readonly bytes = new ByteSetRewriter(this.module);
   private readonly masks = new SimdMaskRewriter(this.module);
@@ -45,6 +50,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     switch (b.getExpressionId(expr)) {
       case b.UnaryId:
         rewritten = this.reduction.rewrite(expr);
+        if (this.thresholds && rewritten === expr)
+          rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
         if (this.arm64) rewritten = this.masks.rewrite(expr);
