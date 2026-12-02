@@ -22,3 +22,5 @@ for engine in v8 jsc; do
 done
 cmp "$out/v8.wasm" "$out/off.wasm"
 cmp "$out/jsc.wasm" "$out/auto.wasm"
+node_modules/.bin/asc corpora/chacha20/index.ts --config none --exportRuntime -O3 --use HAND=0 --transform ./transform -o "$out/swar.wasm"
+node corpora/chacha20/check.mjs "$out/swar.wasm"
