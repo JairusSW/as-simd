@@ -50,8 +50,9 @@ for (const { name, source, root: type } of workloads) {
     "shared-mask",
   ];
   for (const variant of variants) {
+    const sample = variant === "sample-x64";
     if (
-      !["native", "portable", "arm64", "x64", "jsc", "shared-mask", "current", "current-x64"].includes(
+      !["native", "portable", "arm64", "x64", "jsc", "shared-mask", "current", "current-x64", "sample-x64"].includes(
         variant,
       )
     )
@@ -69,7 +70,7 @@ for (const { name, source, root: type } of workloads) {
         "--transform",
         path.join(root, "transform"),
         ...(variant === "native" ? [] : ["--transform", "./transform"]),
-        ...(process.env.AS_SIMD_MODEL_WAT === "1"
+        ...(sample || process.env.AS_SIMD_MODEL_WAT === "1"
           ? ["-t", path.join(out, name + "-" + variant + ".wat")]
           : []),
         "-o",
@@ -79,11 +80,12 @@ for (const { name, source, root: type } of workloads) {
         stdio: "inherit",
         env: {
           ...process.env,
+          ...(sample ? {AS_SIMD_PACK_PREFIX: "", AS_SIMD_PERMUTATIONS: "", AS_SIMD_FLAG_COUNTS: ""} : {}),
           AS_SIMD_TARGET: variant === "current" ? "" :
-            ["jsc", "shared-mask", "current-x64"].includes(variant) ? "x64" : variant,
-          AS_SIMD_LOOP_CONSTANTS: variant.startsWith("current") ? "1" : "0",
+            ["jsc", "shared-mask", "current-x64", "sample-x64"].includes(variant) ? "x64" : variant,
+          AS_SIMD_LOOP_CONSTANTS: (variant.startsWith("current") || sample) ? "1" : "0",
           AS_SIMD_ENGINE: variant === "jsc" ? "jsc" : "",
-          AS_SIMD_SHARED_MASKS: variant.startsWith("current") ? "" : variant === "shared-mask" ? "1" : "0",
+          AS_SIMD_SHARED_MASKS: (variant.startsWith("current") || sample) ? "" : variant === "shared-mask" ? "1" : "0",
           JSON_MODE: "SIMD",
           JSON_STRICT: "true",
           JSON_CACHE: "0",
