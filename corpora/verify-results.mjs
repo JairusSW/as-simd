@@ -13,6 +13,7 @@ const pairs = [
       ["hub-documents-" + base + "-" + engine, base === "native" ? "installed-utf-native" : "utf-ascii-auto", "utf-ascii-resume"],
       ["hub-spaced-" + base + "-" + engine, base === "native" ? "installed-utf-native" : "utf-ascii-auto", "utf-ascii-spaced"],
     ]),
+    ["arm64-utf-pack-" + engine, "utf-pack-portable-0", "utf-pack-portable-1"],
     ["hub-utf-ascii-" + engine, "utf-ascii-control", "utf-ascii-prefix"],
     ["hub-utf-pack-portable-forward-" + engine, "installed-utf-native", "utf-pack-portable-1"],
     ["hub-utf-pack-portable-reverse-" + engine, "utf-pack-portable-1", "installed-utf-native"],

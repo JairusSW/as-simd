@@ -576,6 +576,8 @@ For loops with repeated vector literals, the transform can materialize up to six
 
 The portable SIMD pipeline converts supported byte predicates to nibble-table lookups and groups straight-line iterations of counted vector loops. It combines induction-variable updates while preserving the order of memory accesses, including overlapping buffers. Set `AS_SIMD_TARGET=arm64` for an ARM64 deployment to fuse sign-mask extraction after lane-wise Boolean operations. A single Wasm build can still run on any SIMD-capable engine.
 
+The default transform groups masked vector tests and narrowing stores in eligible packing loops. In the installed utf-as UTF-16-to-UTF-8 encoder, this reached 2.76× plain SIMD for ASCII text on Ryzen/V8 and 1.82–1.94× on Ryzen/JavaScriptCore. Mixed-text results vary by input and engine. Set `AS_SIMD_PACK_PREFIX=0` to compare the scheduling rule in isolation. [Complete document timings and reproduction commands](corpora/README.md#grouped-packing-in-the-installed-utf-as-encoder).
+
 The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten scheduling experiments, and adapters for json-as and utf-as. Use `AS_SIMD_BYTE_SET=0` and `AS_SIMD_UNROLL=0` to isolate passes. The plain-SIMD benchmark baseline uses the same source, compiler and optimization level with the as-simd transform omitted.
 
 For a same-host build, set `AS_SIMD_TARGET=native` to select the architecture of the process running the compiler. An x64 process selects the x64 profile and an ARM64 process selects the ARM64 profile. Leave the target unset for a portable deployment, or specify the deployment architecture when cross-compiling.
