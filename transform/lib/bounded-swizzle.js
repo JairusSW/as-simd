@@ -15,6 +15,32 @@ function literal(m, expr) {
     const bytes = value.value;
     return Array.isArray(bytes) ? bytes : undefined;
 }
+export function composeSwizzles(m, expr) {
+    let current = b.getExpressionInfo(expr);
+    if (current.op !== b.SwizzleVecI8x16 ||
+        b.getExpressionId(current.left) !== b.BinaryId ||
+        b.getExpressionInfo(current.left).op !== b.SwizzleVecI8x16)
+        return 0;
+    let mask;
+    let depth = 0;
+    while (current.id === b.BinaryId && current.op === b.SwizzleVecI8x16) {
+        const bytes = literal(m, current.right);
+        if (!bytes)
+            break;
+        const indices = mask ?? Array.from({ length: 16 }, (_, i) => i);
+        mask = indices.map((i) => (i < 16 ? bytes[i % bytes.length] : 255));
+        depth++;
+        expr = current.left;
+        current = b.getExpressionInfo(expr);
+    }
+    if (depth < 2 || !mask)
+        return 0;
+    if (mask.every((value, i) => value === i))
+        return expr;
+    if (process.env["AS_SIMD_PERMUTATIONS"] !== "shuffle")
+        return m.i8x16.swizzle(expr, m.v128.const(mask));
+    return m.i8x16.shuffle(expr, m.v128.const(new Array(16).fill(0)), mask.map((i) => Math.min(i, 16)));
+}
 function safeIndices(m, expr, signed) {
     const n = b.getExpressionInfo(expr);
     if (n.id === b.SIMDShiftId) {

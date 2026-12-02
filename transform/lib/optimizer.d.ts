@@ -11,6 +11,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly relaxSwizzles;
     private readonly countMasks;
     private readonly thresholds;
+    private readonly composePermutations;
     private readonly packPrefixes;
     private readonly scan;
     private readonly sharedMasks;

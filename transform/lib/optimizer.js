@@ -7,7 +7,7 @@ import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
-import { boundedSwizzle } from "./bounded-swizzle.js";
+import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import { firstLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared-mask.js";
 import { signThreshold } from "./sign-threshold.js";
@@ -36,6 +36,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         process.env["AS_SIMD_MASK_COUNTS"] !== "0";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
+    composePermutations = process.env["AS_SIMD_PERMUTATIONS"] !== "0";
     packPrefixes = process.env["AS_SIMD_PACK_PREFIX"] !== "0";
     scan = process.env["AS_SIMD_GROUP_SCANS"] === "1" ||
         (simdTarget() === "x64" &&
@@ -62,6 +63,13 @@ export class VectorOptimizer extends ExpressionRewriter {
             if (replacement) {
                 this.rewrites++;
                 return super.visit(replacement);
+            }
+        }
+        if (this.composePermutations && expr && b.getExpressionId(expr) === b.BinaryId) {
+            const composed = composeSwizzles(this.module, expr);
+            if (composed) {
+                this.rewrites++;
+                return this.visit(composed);
             }
         }
         if (expr && this.tables && b.getExpressionId(expr) === b.BinaryId) {

@@ -18,6 +18,38 @@ function literal(m: b.Module, expr: number): number[] | undefined {
   return Array.isArray(bytes) ? bytes : undefined;
 }
 
+// A strict swizzle selects one byte from its input or produces zero.
+// Compose the maps before other rules can change an inner swizzle to relaxed.
+export function composeSwizzles(m: b.Module, expr: number): number {
+  let current = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (
+    current.op !== b.SwizzleVecI8x16 ||
+    b.getExpressionId(current.left) !== b.BinaryId ||
+    (b.getExpressionInfo(current.left) as b.BinaryInfo).op !== b.SwizzleVecI8x16
+  )
+    return 0;
+  let mask: number[] | undefined;
+  let depth = 0;
+  while (current.id === b.BinaryId && current.op === b.SwizzleVecI8x16) {
+    const bytes = literal(m, current.right);
+    if (!bytes) break;
+    const indices: number[] = mask ?? Array.from({ length: 16 }, (_, i) => i);
+    mask = indices.map((i) => (i < 16 ? bytes[i % bytes.length] : 255));
+    depth++;
+    expr = current.left;
+    current = b.getExpressionInfo(expr) as b.BinaryInfo;
+  }
+  if (depth < 2 || !mask) return 0;
+  if (mask.every((value, i) => value === i)) return expr;
+  if (process.env["AS_SIMD_PERMUTATIONS"] !== "shuffle")
+    return m.i8x16.swizzle(expr, m.v128.const(mask));
+  return m.i8x16.shuffle(
+    expr,
+    m.v128.const(new Array(16).fill(0)),
+    mask.map((i) => Math.min(i, 16)),
+  );
+}
+
 // Relaxed swizzles agree with strict swizzles for indices 0..15 and
 // 128..255. The latter select zero on every conforming implementation.
 function safeIndices(m: b.Module, expr: number, signed: boolean): boolean {
