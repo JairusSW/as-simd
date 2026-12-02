@@ -24,6 +24,7 @@ sh corpora/tagged-lookup/build.sh
 node corpora/json-as/build-models.mjs canada citm_catalog twitter
 AS_SIMD_MODEL_VARIANTS=current,current-x64 node corpora/json-as/build-models.mjs canada citm_catalog twitter
 sh corpora/call-arity/build.sh
+sh corpora/literal-pairs/build.sh
 node corpora/short-copy/build.mjs
 node corpora/short-copy/check.mjs
 node corpora/verify-results.mjs
