@@ -6,6 +6,13 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => [1048576, 16777216].flatMap(length =>
+    ["plain", "hand"].map(base => [
+      "hub-recovery-size-" + engine + "-" + length + "-" + base,
+      base === "plain" ? "erasure-lanes/plain" : "erasure-bytes/hand",
+      "erasure-lanes/" + (engine === "node" ? "v8" : "jsc"),
+    ]),
+  )),
   ...["node", "bun"].flatMap(engine => [1, 2, 12, 111, 222].map(schedule => [
     "hub-float-" + engine + "-" + schedule, "float-mix/0", "float-mix/" + schedule,
   ])),
