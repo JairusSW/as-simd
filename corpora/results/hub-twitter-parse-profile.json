@@ -1,0 +1,208 @@
+{
+  "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "node": "v26.10.0",
+  "v8": "14.6.202.34-node.34",
+  "moduleSha256": "c714895dab3098868efc0e75fbee2a93123bc58ba13c53b2c85f1a56a1d953a8",
+  "inputSha256": "584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392",
+  "phase": "parse",
+  "iterations": 4000,
+  "retainedOutputs": 8,
+  "totalTicks": 1708,
+  "wasmFunctions": [
+    {
+      "functionIndex": 254,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/TweetUser,i32>@varargs",
+      "ticks": 265
+    },
+    {
+      "functionIndex": 177,
+      "name": "../json-as/assembly/deserialize/cursor/readCursorString",
+      "ticks": 264
+    },
+    {
+      "functionIndex": 7,
+      "name": "~lib/rt/itcms/__json_as_sweep_interrupt",
+      "ticks": 224
+    },
+    {
+      "functionIndex": 203,
+      "name": "build/corpora/models/twitter/Status#__DESERIALIZE_CURSOR<build/corpora/models/twitter/Status,i32>@varargs",
+      "ticks": 158
+    },
+    {
+      "functionIndex": 11,
+      "name": "~lib/rt/itcms/__visit",
+      "ticks": 127
+    },
+    {
+      "functionIndex": 103,
+      "name": "~lib/rt/tlsf/insertBlock",
+      "ticks": 121
+    },
+    {
+      "functionIndex": 106,
+      "name": "~lib/rt/itcms/Object#unlink",
+      "ticks": 73
+    },
+    {
+      "functionIndex": 87,
+      "name": "~lib/rt/tlsf/removeBlock",
+      "ticks": 56
+    },
+    {
+      "functionIndex": 89,
+      "name": "~lib/rt/__visit_members",
+      "ticks": 33
+    },
+    {
+      "functionIndex": 251,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/UserEntities,i32>@varargs",
+      "ticks": 28
+    },
+    {
+      "functionIndex": 28,
+      "name": "../json-as/assembly/deserialize/cursor/readCursorNumber<i32>",
+      "ticks": 23
+    },
+    {
+      "functionIndex": 32,
+      "name": "../json-as/assembly/deserialize/cursor/readCursorNumber<i64>",
+      "ticks": 20
+    },
+    {
+      "functionIndex": 255,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/TweetMetadata,i32>@varargs",
+      "ticks": 20
+    },
+    {
+      "functionIndex": 57,
+      "name": "../json-as/assembly/deserialize/cursor/readCursorLiteral",
+      "ticks": 19
+    },
+    {
+      "functionIndex": 68,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<~lib/array/Array<i32>,i32>@varargs",
+      "ticks": 15
+    },
+    {
+      "functionIndex": 269,
+      "name": "build/corpora/models/twitter/Mention#__DESERIALIZE_CURSOR<build/corpora/models/twitter/Mention,i32>@varargs",
+      "ticks": 15
+    },
+    {
+      "functionIndex": 44,
+      "name": "../json-as/assembly/deserialize/cursor/scanCursorString",
+      "ticks": 13
+    },
+    {
+      "functionIndex": 246,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<~lib/array/Array<build/corpora/models/twitter/Mention>,i32>@varargs",
+      "ticks": 11
+    },
+    {
+      "functionIndex": 140,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<~lib/array/Array<build/corpora/models/twitter/UrlEntity>,i32>@varargs",
+      "ticks": 11
+    },
+    {
+      "functionIndex": 101,
+      "name": "~lib/rt/tlsf/searchBlock",
+      "ticks": 11
+    },
+    {
+      "functionIndex": 245,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<~lib/array/Array<build/corpora/models/twitter/Status>,i32>@varargs",
+      "ticks": 10
+    },
+    {
+      "functionIndex": 5,
+      "name": "~lib/rt/tlsf/allocateBlock",
+      "ticks": 9
+    },
+    {
+      "functionIndex": 253,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/UrlList,i32>@varargs",
+      "ticks": 9
+    },
+    {
+      "functionIndex": 243,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<~lib/array/Array<~lib/string/String>,i32>@varargs",
+      "ticks": 7
+    },
+    {
+      "functionIndex": 141,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/GeoJSON|null,i32>@varargs",
+      "ticks": 7
+    },
+    {
+      "functionIndex": 105,
+      "name": "~lib/rt/itcms/step",
+      "ticks": 7
+    },
+    {
+      "functionIndex": 86,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<../json-as/assembly/index/JSON.Box<i64>|null,i32>@varargs",
+      "ticks": 5
+    },
+    {
+      "functionIndex": 267,
+      "name": "build/corpora/models/twitter/UrlEntity#__DESERIALIZE_CURSOR<build/corpora/models/twitter/UrlEntity,i32>@varargs",
+      "ticks": 5
+    },
+    {
+      "functionIndex": 248,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<~lib/array/Array<build/corpora/models/twitter/Hashtag>,i32>@varargs",
+      "ticks": 4
+    },
+    {
+      "functionIndex": 195,
+      "name": "build/corpora/models/twitter/UrlList#__DESERIALIZE_CURSOR<build/corpora/models/twitter/UrlList,i32>@varargs",
+      "ticks": 4
+    },
+    {
+      "functionIndex": 143,
+      "name": "~lib/rt/tlsf/checkUsedBlock",
+      "ticks": 4
+    },
+    {
+      "functionIndex": 48,
+      "name": "../json-as/lib/as-bs/bs.ensureSize",
+      "ticks": 3
+    },
+    {
+      "functionIndex": 270,
+      "name": "build/corpora/models/twitter/Media#__DESERIALIZE_CURSOR<build/corpora/models/twitter/Media,i32>@varargs",
+      "ticks": 3
+    },
+    {
+      "functionIndex": 259,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<../json-as/assembly/index/JSON.Box<i32>|null,i32>@varargs",
+      "ticks": 2
+    },
+    {
+      "functionIndex": 258,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/MediaSizes,i32>@varargs",
+      "ticks": 2
+    },
+    {
+      "functionIndex": 74,
+      "name": "~lib/rt/itcms/__json_as_allocate_output_string",
+      "ticks": 1
+    },
+    {
+      "functionIndex": 69,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/Size,i32>@varargs",
+      "ticks": 1
+    },
+    {
+      "functionIndex": 40,
+      "name": "build/corpora/models/twitter/Status#__FINALIZE_CURSOR",
+      "ticks": 1
+    },
+    {
+      "functionIndex": 257,
+      "name": "../json-as/assembly/deserialize/cursor-value/readCursorValue<build/corpora/models/twitter/Place|null,i32>@varargs",
+      "ticks": 1
+    }
+  ]
+}

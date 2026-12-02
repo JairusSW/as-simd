@@ -133,3 +133,15 @@ Build both adapters with `sh corpora/json-as/build.sh`. Use the string decoder c
 At transform revision `7712792`, the upstream json-as owned-model runner on Hub checked complete models against the upstream oracle. Twitter parsing measured 1.07× and serialization 1.04× plain SIMD. Canada measured 1.01× and 1.05×; CITM catalog measured 1.00× and 1.02×. These measurements use all fields and include allocation and serialization work outside the string scanners. [Twitter](results/hub-owned-twitter-scans.jsonl), [Canada](results/hub-owned-canada-scans.jsonl), [CITM catalog](results/hub-owned-citm_catalog-scans.jsonl).
 
 On AMD64 the compiler can move unsigned thresholds onto the lane sign bit with a saturating add or subtract when the only consumer is a bitmask. In utf-as this brought UTF-8 byte-length throughput to 1.25× on BMP text, 1.17× on supplementary text and 1.00× on ASCII against plain SIMD. [Upstream comparison](results/hub-utf-length-threshold.jsonl), [isolated threshold rule](results/hub-utf-length-threshold-isolated.jsonl). The 24-program 64 KiB geometric mean measured 1.22× plain SIMD. JSON escape counting gained 14% against the previous transform. Use `AS_SIMD_SIGN_THRESHOLDS=0` to isolate this pass. [Full cohort](results/hub-cohort-threshold.jsonl), [isolated corpus samples](results/hub-cohort-threshold-isolated.jsonl).
+
+A V8 statistical profile of 4,000 owned Twitter parses on Hub attributed 265 of 1,708 samples to the generated TweetUser reader and 264 to the string reader. The collector's sweep interrupt accounted for 224 samples and its visitor for 127. The TLSF allocator's block insertion, unlink and removal functions accounted for another 250. This profile measures where execution time was sampled. It does not measure execution-port utilization. [Per-function counts and binary hash](results/hub-twitter-parse-profile.json).
+
+To reproduce the profile, set `AS_SIMD_MODEL_WAT=1` when running the model builder. Run these commands on the deployment host using its timing lock for the capture. Use the import and function declaration order in the matching WAT to resolve V8's Wasm function indices.
+
+```sh
+python3 ~/benchmark-lock.py --wait --owner "as-simd: Twitter parse profile" -- \
+  node --prof --no-logfile-per-isolate --logfile=build/twitter-parse.v8.log \
+  corpora/json-as/profile-model.mjs build/corpora/models/twitter-x64.wasm \
+  ../json-as/assembly/__benches__/payloads/twitter.min.json parse
+node --prof-process build/twitter-parse.v8.log > build/twitter-parse.txt
+```

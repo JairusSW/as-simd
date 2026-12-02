@@ -55,6 +55,9 @@ for (const { name, source, root: type } of workloads) {
         "--transform",
         path.join(root, "transform"),
         ...(variant === "native" ? [] : ["--transform", "./transform"]),
+        ...(process.env.AS_SIMD_MODEL_WAT === "1"
+          ? ["-t", path.join(out, name + "-" + variant + ".wat")]
+          : []),
         "-o",
         path.join(out, name + "-" + variant + ".wasm"),
       ],
