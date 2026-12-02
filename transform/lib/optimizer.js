@@ -2,6 +2,7 @@ import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
+import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
@@ -14,6 +15,7 @@ import { VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
+    byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
     nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
     x64 = process.env["AS_SIMD_TARGET"] === "x64";
     unrollNibbleStores = this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
@@ -85,6 +87,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                     this.rewrites++;
                 break;
             case b.BlockId:
+                if (this.byteSwaps && shuffleByteSwap(this.module, expr))
+                    this.rewrites++;
                 if (this.sharedMasks) {
                     const { children } = b.getExpressionInfo(expr);
                     for (let i = 1; i < children.length; i++)
