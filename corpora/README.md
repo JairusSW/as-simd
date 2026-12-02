@@ -29,3 +29,16 @@ node corpora/json-as/models.mjs build/corpora/models/twitter-native.wasm build/c
 ```
 
 The upstream Python model oracle checks every field, optional default and wide integer. The runner also requires identical serialized bytes between builds and retains eight owned outputs during measurement.
+
+### Recorded target-specific results
+
+Each figure below is the geometric mean of the 24 per-kernel median throughput ratios on the 64 KiB workload. The paired modules were produced with the transform at `9ae3312`, AssemblyScript 0.28.20 and `-O3`. The scheduled results include the input and module hashes in each record.
+
+| Deployment target | Runtime | Geometric mean | Fastest kernel |
+| --- | --- | ---: | --- |
+| ARM64 | Node 26.4.0 | 1.54× | URI classification, 4.52× |
+| AMD64, Ryzen 7 7800X3D | Node 26.10.0 | 1.20× | URI classification, 1.78× |
+
+See [ARM64 samples](results/arm64-scheduled.jsonl) and [AMD64 samples](results/hub-scheduled.jsonl) for every kernel, including ties and regressions. The cohort contains 11 text classifiers and 13 buffer kernels.
+
+On Hub, the automatically lowered and unrolled ASCII block counter measured 1.22× the throughput of the hand-written two-word SWAR version. The earlier mixed SIMD/SWAR bitmap experiment measured 0.76× plain SIMD. The owned Twitter model measured 1.06× for parsing and 1.03× for serialization. utf-as ranged from 1.00× to 1.03× across four conversions. These application measurements used earlier transform revisions during development. [Handwritten comparison](results/hub-handwritten.jsonl), [owned model](results/hub-owned-twitter.jsonl), [utf-as](results/hub-utf.jsonl).
