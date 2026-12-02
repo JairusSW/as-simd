@@ -349,3 +349,7 @@ The transform can combine Boolean operations on lane masks in vector registers a
 Against plain SIMD, the JavaScriptCore schedule measured 1.97× at 64 KiB, 1.86× at 1 MiB and 1.83× at 16 MiB. At 64 KiB it reached 1.07× handwritten across the cohort. Hex counting remained at 0.64× handwritten. [64 KiB](results/hub-merge-bun-native.jsonl), [1 MiB](results/hub-jsc-tuned-1048576.jsonl), [16 MiB](results/hub-jsc-tuned-16777216.jsonl), [handwritten](results/hub-merge-bun-handwritten.jsonl).
 
 Complete json-as model parsing and serialization ranged from 0.99× to 1.09× plain SIMD. Installed utf-as UTF-8 decoding measured 1.21× on ASCII and 1.04× on multilingual text. Encoding measured 1.00× and 0.99×. [Canada](results/hub-jsc-tuned-canada.jsonl), [Twitter](results/hub-jsc-tuned-twitter.jsonl), [CITM](results/hub-jsc-tuned-citm_catalog.jsonl), [utf-as](results/hub-jsc-tuned-utf.jsonl).
+
+### Independent scalar accumulators
+
+In nine handwritten text classifiers, putting the four population counts into independent scalar accumulators measured 1.010× the original handwritten schedule and 0.984× the automatic x64 schedule on Ryzen/V8 at 64 KiB. UTF-8 codepoint counting dropped 6% and Markdown marker counting improved 7% against hand. The build emits `hand-independent.wasm` with `--use AS_SIMD_SPLIT_COUNTS=1`. Use that module first and the handwritten or automatic full cohort second. The reported speedups are reciprocals of the runner's ratios. [Handwritten](results/hub-independent-handwritten.jsonl), [automatic](results/hub-independent-complement.jsonl).

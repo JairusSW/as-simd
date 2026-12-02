@@ -69,12 +69,20 @@
 
 @inline function count(p: usize, blocks: u32, kind: i32): u32 {
   let n: u32 = 0;
+  let b: u32 = 0, c: u32 = 0, d: u32 = 0;
   while (blocks >= 4) {
-    n +=
-      popcnt(mask(p, kind)) +
-      popcnt(mask(p + 16, kind)) +
-      popcnt(mask(p + 32, kind)) +
-      popcnt(mask(p + 48, kind));
+    if (isDefined(AS_SIMD_SPLIT_COUNTS)) {
+      n += popcnt(mask(p, kind));
+      b += popcnt(mask(p + 16, kind));
+      c += popcnt(mask(p + 32, kind));
+      d += popcnt(mask(p + 48, kind));
+    } else {
+      n +=
+        popcnt(mask(p, kind)) +
+        popcnt(mask(p + 16, kind)) +
+        popcnt(mask(p + 32, kind)) +
+        popcnt(mask(p + 48, kind));
+    }
     p += 64;
     blocks -= 4;
   }
@@ -82,7 +90,7 @@
     n += popcnt(mask(p, kind));
     p += 16;
   }
-  return n;
+  return (n + b) + (c + d);
 }
 export function csvSpecials(p: usize, blocks: u32): u32 {
   return count(p, blocks, 0);
