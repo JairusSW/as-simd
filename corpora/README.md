@@ -800,3 +800,18 @@ The three kernels clamp video bytes, signed PCM samples, and fixed-point coordin
 With the rest of the transform enabled in both builds, the clamp rule alone measured 2.16–2.72× on V8 and 1.62–2.32× on JavaScriptCore. Against explicit handwritten min/max compiled with plain ASC, the automatic version measured 0.97–0.99× on V8 and 1.44–1.51× on JavaScriptCore. Compiling both sources with as-simd produced byte-identical Wasm. Each throughput ratio combines two fresh processes with opposite module order, taking the geometric mean of their paired medians oriented toward the candidate. [V8 plain](results/hub-clamp-node-plain-forward.jsonl), [V8 reversed](results/hub-clamp-node-plain-reverse.jsonl), [JSC plain](results/hub-clamp-bun-plain-forward.jsonl), [JSC reversed](results/hub-clamp-bun-plain-reverse.jsonl), [V8 isolated](results/hub-clamp-node-control-forward.jsonl), [JSC isolated](results/hub-clamp-bun-control-forward.jsonl).
 
 Run `npm run build:transform && sh corpora/lane-clamp/build.sh` to build all variants, compare the automatic and handwritten modules byte-for-byte, and check overlapping and unaligned buffers against a scalar oracle. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/lane-clamp/plain.wasm build/corpora/lane-clamp/auto.wasm corpora/frame-blend/plain.ts 65536 134217728`. Substitute `bun` for JavaScriptCore and swap module order for the reverse pair. Set `AS_SIMD_LANE_CLAMP=0` to disable the rule.
+
+### Signed integer magnitude
+
+Four kernels compute the magnitude of signed samples at byte, halfword, word, and doubleword width. For a sign mask `s = x >> (width - 1)`, the integer expressions `(x ^ s) - s` and `(x + s) ^ s` implement wrapping absolute value. The transform replaces the arithmetic with the corresponding SIMD `abs` instruction. It retains any observable input assignment and any subsequent use of the sign mask. The most-negative lane keeps its original bit pattern.
+
+| Ryzen 7 7800X3D, 64 KiB | vs plain SIMD, V8 / JSC | vs handwritten abs compiled with plain ASC, V8 / JSC |
+| --- | ---: | ---: |
+| Byte gradients | 3.47× / 2.71× | 1.18× / 1.64× |
+| 16-bit PCM | 1.39× / 2.15× | 1.21× / 1.71× |
+| 32-bit coefficients | 1.46× / 2.21× | 1.26× / 1.77× |
+| 64-bit coefficients | 1.89× / 2.68× | 1.30× / 1.60× |
+
+Each ratio combines nine paired rounds in each of two fresh processes with opposite module order. Enabling the magnitude rewrite alone improved throughput by 1.10–3.48× on V8 and 1.42–2.52× on JavaScriptCore. The handwritten and automatically rewritten sources produce byte-identical Wasm under the same transform. [V8 plain](results/hub-magnitude-node-plain-forward.jsonl), [V8 reversed](results/hub-magnitude-node-plain-reverse.jsonl), [JSC plain](results/hub-magnitude-bun-plain-forward.jsonl), [JSC reversed](results/hub-magnitude-bun-plain-reverse.jsonl), [V8 isolated](results/hub-magnitude-node-control-forward.jsonl), [JSC isolated](results/hub-magnitude-bun-control-forward.jsonl).
+
+Run `npm run build:transform && sh corpora/lane-magnitude/build.sh` to compile, check all four kernels against a scalar oracle, and verify binary equality. The checks include signed extrema, unaligned input and overlapping output. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/lane-magnitude/plain.wasm build/corpora/lane-magnitude/auto.wasm corpora/frame-blend/plain.ts 65536 134217728`. Substitute `bun` for JavaScriptCore and swap the modules for the reversed run. Set `AS_SIMD_LANE_MAGNITUDE=0` to disable the rewrite.
