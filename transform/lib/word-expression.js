@@ -1,4 +1,4 @@
-import { CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, PropertyAccessExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, PropertyAccessExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
 import { wordLanes } from "./word-lanes.js";
 import { simpleType, walk } from "./source-tree.js";
 const operations = new Map([
@@ -84,6 +84,16 @@ function reduction(expr, injected) {
     }
     return undefined;
 }
+function pureAddress(expr, pointers) {
+    if (expr instanceof IdentifierExpression)
+        return pointers.has(expr.text);
+    if (expr instanceof IntegerLiteralExpression)
+        return true;
+    return (expr instanceof BinaryExpression &&
+        (expr.operator === 81 || expr.operator === 82) &&
+        pureAddress(expr.left, pointers) &&
+        pureAddress(expr.right, pointers));
+}
 export function lowerWordExpressions(source, prefix, injected) {
     const reserved = new Set([
         ...injected,
@@ -133,6 +143,7 @@ export function lowerWordExpressions(source, prefix, injected) {
                 simpleType(p.type, p.type.name.identifier.text))
                 scalars.set(p.name.text, p.type.name.identifier.text);
         }
+        const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
         let nested = false;
         walk(fn.body, (n) => {
             if (n instanceof FunctionDeclaration)
@@ -142,6 +153,8 @@ export function lowerWordExpressions(source, prefix, injected) {
                 if (seen.has(name))
                     ambiguous.add(name);
                 seen.add(name);
+                if (indexed && simpleType(n.type ?? undefined, "usize"))
+                    pointers.add(name);
                 if (simpleType(n.type ?? undefined, "v128") ||
                     (!n.type && n.initializer && operation(n.initializer) === "load"))
                     vectors.add(name);
@@ -185,7 +198,9 @@ export function lowerWordExpressions(source, prefix, injected) {
                 if (op === "load" &&
                     (expr.args.length === 1 || expr.args.length === 2)) {
                     const ptr = expr.args[0];
-                    if (!(ptr instanceof IdentifierExpression) || !pointers.has(ptr.text))
+                    if (indexed
+                        ? !pureAddress(ptr, pointers)
+                        : !(ptr instanceof IdentifierExpression && pointers.has(ptr.text)))
                         return;
                     low = prefix + ".low(p" + args.length + ")";
                     high = prefix + ".high(p" + args.length + ")";

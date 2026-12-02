@@ -60,3 +60,18 @@ export function recursive(p: usize, depth: i32): i32 {
   }
   return result;
 }
+
+let addressCalls: i32;
+function observeAddress(ptr: usize): usize {
+  addressCalls++;
+  return ptr;
+}
+export function observed(): i32 {
+  return addressCalls;
+}
+export function orderedLoads(dst: usize, a: usize, offset: usize): void {
+  v128.store(dst, v128.xor(v128.load(a + offset), v128.load(observeAddress(dst))));
+}
+export function indexedCopy(dst: usize, a: usize, offset: usize): void {
+  v128.store(dst, v128.load(a + offset));
+}

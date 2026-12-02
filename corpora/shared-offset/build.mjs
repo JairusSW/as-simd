@@ -46,3 +46,30 @@ for (const mode of ["native", "offset", "cursors"])
       },
     },
   );
+
+for (const enabled of ["0", "1"])
+  execFileSync(
+    "node_modules/.bin/asc",
+    [
+      out + "/shared-offset.ts",
+      "--config",
+      "none",
+      "--exportRuntime",
+      "-O3",
+      "--transform",
+      "./transform",
+      "-o",
+      out + "/shared-swar-" + enabled + ".wasm",
+    ],
+    { env: { ...process.env, AS_SIMD_WORD_ADDRESSES: enabled } },
+  );
+execFileSync(
+  process.execPath,
+  [
+    "corpora/check.mjs",
+    ...["native", "swar-0", "swar-1"].map(
+      (mode) => out + "/shared-" + mode + ".wasm",
+    ),
+  ],
+  { stdio: "inherit" },
+);

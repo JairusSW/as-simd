@@ -1,4 +1,5 @@
 import {
+  BinaryExpression,
   CallExpression,
   DeclarationStatement,
   Expression,
@@ -10,6 +11,7 @@ import {
   NamedTypeNode,
   PropertyAccessExpression,
   Source,
+  Token,
   VariableDeclaration,
 } from "assemblyscript/dist/assemblyscript.js";
 import { wordLanes } from "./word-lanes.js";
@@ -118,8 +120,20 @@ function reduction(
   return undefined;
 }
 
-/** Emit two integer expressions for a tree whose only inputs are vector loads
- * from pointer parameters. Materialize the inputs in order before storing. */
+// These address expressions may be evaluated before an earlier load. Restrict
+// them to non-trapping arithmetic on unshadowed primitive locals.
+function pureAddress(expr: Expression, pointers: Set<string>): boolean {
+  if (expr instanceof IdentifierExpression) return pointers.has(expr.text);
+  if (expr instanceof IntegerLiteralExpression) return true;
+  return (
+    expr instanceof BinaryExpression &&
+    (expr.operator === Token.Plus || expr.operator === Token.Minus) &&
+    pureAddress(expr.left, pointers) &&
+    pureAddress(expr.right, pointers)
+  );
+}
+
+/** Materialize vector inputs in source order before storing or reducing. */
 export function lowerWordExpressions(
   source: Source,
   prefix: string,
@@ -181,6 +195,7 @@ export function lowerWordExpressions(
       )
         scalars.set(p.name.text, p.type.name.identifier.text);
     }
+    const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
     let nested = false;
     walk(fn.body!, (n) => {
       if (n instanceof FunctionDeclaration) nested = true;
@@ -188,6 +203,8 @@ export function lowerWordExpressions(
         const name = n.name.text;
         if (seen.has(name)) ambiguous.add(name);
         seen.add(name);
+        if (indexed && simpleType(n.type ?? undefined, "usize"))
+          pointers.add(name);
         if (
           simpleType(n.type ?? undefined, "v128") ||
           (!n.type && n.initializer && operation(n.initializer) === "load")
@@ -232,7 +249,11 @@ export function lowerWordExpressions(
           (expr.args.length === 1 || expr.args.length === 2)
         ) {
           const ptr = expr.args[0];
-          if (!(ptr instanceof IdentifierExpression) || !pointers.has(ptr.text))
+          if (
+            indexed
+              ? !pureAddress(ptr, pointers)
+              : !(ptr instanceof IdentifierExpression && pointers.has(ptr.text))
+          )
             return;
           low = prefix + ".low(p" + args.length + ")";
           high = prefix + ".high(p" + args.length + ")";

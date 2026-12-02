@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["swar-0", "native"].map((mode) => [
+    "hub-indexed-words-" + mode,
+    "shared-" + mode,
+    "shared-swar-1",
+  ]),
   ...[8, 16].map((n) => [
     "hub-single-stream-" + n,
     "index-x64",

@@ -49,6 +49,17 @@ for (const api of [native, boxed, reused]) {
     () => api.repeat(api.memory.buffer.byteLength - 16, 1),
     WebAssembly.RuntimeError,
   );
+  const end = api.memory.buffer.byteLength;
+  const before = bytes.slice(p, p + 16);
+  assert.throws(
+    () => api.orderedLoads(p, end - 9, 1),
+    WebAssembly.RuntimeError,
+  );
+  assert.equal(api.observed(), 0);
+  assert.throws(() => api.indexedCopy(p, end - 9, 1), WebAssembly.RuntimeError);
+  assert.deepEqual(bytes.slice(p, p + 16), before);
+  api.indexedCopy(p + 16, -1, p + 1);
+  assert.deepEqual(bytes.slice(p + 16, p + 32), before);
   const start = api.memory.buffer.byteLength;
   assert.equal(api.repeat(p, 100000), 100000);
   if (api === reused) assert.ok(api.memory.buffer.byteLength <= start + 65536);
