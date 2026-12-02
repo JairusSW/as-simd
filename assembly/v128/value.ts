@@ -1,4 +1,4 @@
-import { v128_swar } from "./fallback";
+import { vectorAddress, v128_swar } from "./fallback";
 
 export { v128_swar } from "./fallback";
 
@@ -658,7 +658,10 @@ function makeZero(): V128Fallback {
 // Field accessors pass their receiver by reference so a source expression
 // that produces the receiver is evaluated only once.
 @inline export function readInlineField<T>(owner: T, offset: usize): V128Fallback {
-  return V128Fallback.load(changetype<usize>(owner), offset);
+  const base = changetype<usize>(owner);
+  const ptr = offset ? vectorAddress(base, offset) : base;
+  // An ordinary field read preserves the explicit SWAR API's high word.
+  return new V128Fallback(load<u64>(ptr), load<u64>(ptr, 8));
 }
 
 @inline export function writeInlineField<T>(owner: T, offset: usize, value: V128Fallback): void {

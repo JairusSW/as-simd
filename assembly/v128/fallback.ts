@@ -32,7 +32,7 @@ let __as_simd_v128_hi: u64 = 0;
 }
 
 // A native vector access checks its full effective address before writing.
-@inline function vectorAddress(ptr: usize, offset: usize): usize {
+@inline export function vectorAddress(ptr: usize, offset: usize): usize {
   const limit = u64(memory.size()) << 16;
   const address = u64(ptr) + u64(offset);
   if (address < u64(ptr) || limit < 16 || address > limit - 16) unreachable();

@@ -55,3 +55,14 @@ export function firstLane(): i64 {
   retained = new Slot<Block>();
   return i64x2.extract_lane(retained!.value, 0);
 }
+
+import { v128_swar } from "../../assembly/v128/fallback";
+
+export function interleavedRead(ptr: usize): i64 {
+  const slot = changetype<Header>(ptr);
+  slot.samples = i64x2(3, 9);
+  v128_swar(4, 53);
+  const snapshot = slot.samples;
+  const saved = v128_swar.take_hi();
+  return saved + i64x2.extract_lane(snapshot, 0);
+}

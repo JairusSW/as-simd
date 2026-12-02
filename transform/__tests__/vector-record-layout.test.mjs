@@ -43,6 +43,7 @@ for (const mode of ["native", "fallback", "unoptimized"]) {
   assert.equal(api.constructed(), 88n);
   assert.equal(api.firstLane(), 0n);
   const ptr = api.memory.grow(1) * 65536 + 13;
+  assert.equal(api.interleavedRead(ptr), 56n);
   api.storeRecord(ptr, 0x1234567812345678n, -9n);
   const data = new DataView(api.memory.buffer);
   assert.equal(data.getBigInt64(ptr + 16, true), 0x1234567812345678n);
