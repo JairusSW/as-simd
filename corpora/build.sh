@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+out=build/corpora
+mkdir -p "$out"
+npm run build:transform
+asc=node_modules/.bin/asc
+for entry in applications/index json-scan/hand; do
+  name=$(basename "$entry")
+  "$asc" "corpora/$entry.ts" --config none --enable simd -O3 -o "$out/$name-native.wasm"
+  AS_SIMD_TARGET=arm64 "$asc" "corpora/$entry.ts" --config none --enable simd -O3 --transform ./transform -o "$out/$name-arm64.wasm"
+done
+"$asc" corpora/applications/index.ts --config none -O3 --transform ./transform -o "$out/index-swar.wasm"
