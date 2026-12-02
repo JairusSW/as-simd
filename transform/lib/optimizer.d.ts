@@ -1,6 +1,8 @@
 import { ExpressionRewriter } from "./visitor.js";
 export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
+    private readonly popcountInputs;
+    private readonly lanePopcounts;
     private readonly byteRotates;
     private readonly byteSwaps;
     private readonly nibbleTables;

@@ -7,6 +7,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
+import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { rotateBytes } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
@@ -21,6 +22,9 @@ import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter 
 import { VectorLoopUnroller } from "./unroll.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
+    popcountInputs = new Map();
+    lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
+        (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
     byteRotates = process.env["AS_SIMD_ROTATE_BYTES"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
             process.env["AS_SIMD_ROTATE_BYTES"] !== "0");
@@ -100,6 +104,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = this.reduction.fuseExtremum(expr);
                 break;
             case b.StoreId: {
+                if (this.lanePopcounts && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0")
+                    rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs);
+                if (rewritten !== expr)
+                    break;
                 if (!this.nibbleTables)
                     break;
                 const bytes = b.getExpressionInfo(expr).bytes;
@@ -141,6 +149,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.lanePopcounts)
+                    rewritten = lanePopcount(this.module, this.currentFunction, expr, this.popcountInputs);
+                if (rewritten !== expr)
+                    break;
                 if (this.byteRotates)
                     rewritten = rotateBytes(this.module, expr);
                 if (rewritten !== expr)
