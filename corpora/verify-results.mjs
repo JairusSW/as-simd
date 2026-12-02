@@ -9,6 +9,8 @@ const build = resolve(corpus, "../build/corpora");
 const pairs = [
   ...["node", "bun"].flatMap(engine => [
     ["hub-utf-ascii-" + engine, "utf-ascii-control", "utf-ascii-prefix"],
+    ["hub-utf-pack-portable-forward-" + engine, "installed-utf-native", "utf-pack-portable-1"],
+    ["hub-utf-pack-portable-reverse-" + engine, "utf-pack-portable-1", "installed-utf-native"],
     ["hub-utf-pack-control-" + engine, "utf-ascii-control", "utf-ascii-auto"],
     ["hub-utf-pack-native-" + engine, "installed-utf-native", "utf-ascii-auto"],
     ["hub-utf-pack-hand-" + engine, "utf-ascii-prefix", "utf-ascii-auto"],
@@ -407,6 +409,19 @@ for (const [receipt, baseline, candidate] of pairs) {
   const hashes = modules.map((module) =>
     createHash("sha256").update(module).digest("hex"),
   );
+  if (receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
+    const directions = new Set();
+    for (const row of rows) {
+      const ratios = row.samples.map(([a, b]) => a / b).sort((a,b) => a-b);
+      const encoded = Buffer.from(row.seed.repeat(1024), row.decode ? "utf8" : "utf16le");
+      if (ratios.length !== 9 || ratios[4] !== row.median ||
+          ratios.some(r => !Number.isFinite(r) || r <= 0) ||
+          row.inputSha256 !== createHash("sha256").update(encoded).digest("hex"))
+        throw Error(receipt + " contains an invalid conversion measurement");
+      directions.add(String(row.decode) + "/" + row.seed);
+    }
+    if (rows.length !== 4 || directions.size !== 4) throw Error(receipt + " is missing conversions");
+  }
   if (receipt.startsWith("hub-string-entry-")) {
     const phases = new Set(["parse", "serialize"]);
     for (const row of rows) {

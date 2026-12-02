@@ -26,3 +26,8 @@ for mode in auto prefix; do
   node "$root/corpora/utf-as/ascii-prefix/check.mjs" ../utf-ascii-control.wasm "../utf-ascii-$mode.wasm"
 done
 node "$root/corpora/utf-as/ascii-prefix/check.mjs" ../utf-pack-portable-0.wasm ../utf-pack-portable-1.wasm
+(
+  unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_PACK_PREFIX AS_SIMD_LOOP_CONSTANTS
+  "$root/node_modules/.bin/asc" index.ts --config none --enable simd --exportRuntime -O3 --transform as-simd -o ../utf-pack-drop-in.wasm
+  cmp ../utf-pack-drop-in.wasm ../utf-pack-portable-1.wasm
+)

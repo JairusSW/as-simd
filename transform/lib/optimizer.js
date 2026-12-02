@@ -36,6 +36,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         process.env["AS_SIMD_MASK_COUNTS"] !== "0";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
+    packPrefixes = process.env["AS_SIMD_PACK_PREFIX"] !== "0";
     scan = process.env["AS_SIMD_GROUP_SCANS"] === "1" ||
         (simdTarget() === "x64" &&
             process.env["AS_SIMD_GROUP_SCANS"] !== "0");
@@ -49,7 +50,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     reduction = new VectorReductionRewriter(this.module);
     loops = new VectorLoopUnroller(this.module);
     visit(expr) {
-        if (expr && b.getExpressionId(expr) === b.LoopId && process.env["AS_SIMD_PACK_PREFIX"] === "1") {
+        if (this.packPrefixes && expr && b.getExpressionId(expr) === b.LoopId) {
             const prefix = packPrefix(this.module, this.currentFunction, expr);
             if (prefix) {
                 this.rewrites++;

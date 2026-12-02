@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+# Reproduce the conversion modules recorded before grouped vector packing.
+export AS_SIMD_PACK_PREFIX=0
 cd "$(dirname "$0")/../.."
 root=$PWD
 pkg=$(cd "${UTF_AS_DIR:-../utf-as}" && pwd)
