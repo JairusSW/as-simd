@@ -122,16 +122,19 @@ export function mixedLaneStore(
   }
   if (!supported(store.value) || (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8))
     return;
-  const jsc = process.env["AS_SIMD_ENGINE"] === "jsc";
+  const target = simdTarget();
+  // Only single-stream, unmasked word chains qualified on both architectures.
+  if (target !== "x64" && (loads !== 1 || masks !== 0)) return;
+  const jsc = target === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc";
   // The extra source stream reversed the JSC gain in parity recovery.
   if (loads === 2 && jsc && process.env["AS_SIMD_MIXED_TWO_LOADS"] !== "1")
     return;
   let period = 2;
   if (!multiplies && (jsc ? masks > 0 : masks === 0)) period = 4;
   const singleStreamProducts = loads === 1 && multiplies >= 2 &&
-    simdTarget() === "x64" && process.env["AS_SIMD_JSC_MUL_PAIR"] !== "0";
+    process.env["AS_SIMD_JSC_MUL_PAIR"] !== "0";
   if (jsc && (multiplies >= 4 || singleStreamProducts)) period = 1;
-  if (simdTarget() === "arm64" && process.env["AS_SIMD_ARM_SCHEDULE"] === "gp") period = 1;
+  if (target === "arm64" && process.env["AS_SIMD_ARM_SCHEDULE"] === "gp") period = 1;
   const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);
   const binary = (op: number, a: number, c: number) =>
     raw._BinaryenBinary(m.ptr, op, a, c);

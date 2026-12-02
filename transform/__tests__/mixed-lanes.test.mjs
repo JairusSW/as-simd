@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { mixedLaneStore } from "../lib/mixed-lanes.js";
 
+process.env.AS_SIMD_TARGET = "x64";
 process.env.AS_SIMD_ENGINE = "jsc";
 const k = "(v128.const i64x2 729631897 628294729)";
 let expression = "(v128.load (local.get $src))";

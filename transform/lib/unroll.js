@@ -398,11 +398,12 @@ export class VectorLoopUnroller {
             : 0;
         if (lookup)
             template = [lookup];
+        const target = simdTarget();
+        const portableMix = (!target || target === "arm64") && process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
         const mixed = template.length === 1 &&
             factor >= 4 &&
             !tail &&
-            (simdTarget() === "x64" || (simdTarget() === "arm64" &&
-                ["mixed", "gp"].includes(process.env["AS_SIMD_ARM_SCHEDULE"] ?? ""))) &&
+            (target === "x64" || portableMix) &&
             process.env["AS_SIMD_MIXED_LANES"] !== "0"
             ? mixedLaneStore(m, func, template[0])
             : undefined;
