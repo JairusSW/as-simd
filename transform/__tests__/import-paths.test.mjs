@@ -162,11 +162,16 @@ try {
     mkdirSync(path.join(modulesDir, pkg), { recursive: true });
   }
   writeFileSync(
+    path.join(modulesDir, "stream-kernel/names.ts"),
+    "export const i8x16: i32 = 65;",
+  );
+  writeFileSync(
     path.join(modulesDir, "stream-kernel/index.ts"),
     `
+    import { i8x16 as asciiA } from "./names";
     export function matches(p:usize):i32 {
       const x = v128.load(p);
-      return i8x16.bitmask(i8x16.eq(x,i8x16.splat(65)));
+      return i8x16.bitmask(i8x16.eq(x,i8x16.splat(asciiA)));
     }
   `,
   );

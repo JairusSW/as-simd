@@ -123,8 +123,6 @@ function declaredNames(source) {
             for (const declaration of statement.declarations ?? []) {
                 if (VECTOR_NAMES.includes(declaration.name.text))
                     declared.add(declaration.name.text);
-                if (VECTOR_NAMES.includes(declaration.foreignName.text))
-                    declared.add(declaration.foreignName.text);
             }
         }
     }

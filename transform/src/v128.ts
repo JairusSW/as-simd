@@ -180,8 +180,6 @@ function declaredNames(source: Source): Set<VectorName> {
       for (const declaration of statement.declarations ?? []) {
         if (VECTOR_NAMES.includes(declaration.name.text as VectorName))
           declared.add(declaration.name.text as VectorName);
-        if (VECTOR_NAMES.includes(declaration.foreignName.text as VectorName))
-          declared.add(declaration.foreignName.text as VectorName);
       }
     }
   }
