@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  readFileSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -155,6 +156,74 @@ try {
     ],
     { cwd: consumerDir, stdio: "pipe" },
   );
+  // Both a barrel and its SIMD dependency resolve as ~lib sources. The
+  // application never mentions a vector type and imports no portable facade.
+  for (const pkg of ["stream-kernel", "@scope/pipeline"]) {
+    mkdirSync(path.join(modulesDir, pkg), { recursive: true });
+  }
+  writeFileSync(
+    path.join(modulesDir, "stream-kernel/index.ts"),
+    `
+    export function matches(p:usize):i32 {
+      const x = v128.load(p);
+      return i8x16.bitmask(i8x16.eq(x,i8x16.splat(65)));
+    }
+  `,
+  );
+  writeFileSync(
+    path.join(modulesDir, "@scope/pipeline/index.ts"),
+    'export {matches} from "stream-kernel/index";',
+  );
+  writeFileSync(
+    path.join(consumerDir, "index.ts"),
+    'export {matches} from "@scope/pipeline/index";',
+  );
+  for (const simd of [false, true]) {
+    const wasm = path.join(consumerDir, "dep.wasm");
+    const wat = path.join(consumerDir, "dep.wat");
+    execFileSync(
+      path.join(
+        packageDir,
+        "node_modules",
+        ".bin",
+        process.platform === "win32" ? "asc.cmd" : "asc",
+      ),
+      [
+        "index.ts",
+        "--config",
+        "none",
+        "--transform",
+        path.join(packageDir, "transform"),
+        "--initialMemory",
+        "1",
+        "-O3",
+        ...(simd ? ["--enable", "simd"] : []),
+        "-o",
+        wasm,
+        "-t",
+        wat,
+      ],
+      { cwd: consumerDir, stdio: "pipe" },
+    );
+    const {
+      instance: { exports: api },
+    } = await WebAssembly.instantiate(readFileSync(wasm), {
+      env: {
+        abort() {
+          throw Error("abort");
+        },
+      },
+    });
+    const addr = api.memory.grow(1) * 65536 + 3;
+    const bytes = new Uint8Array(api.memory.buffer, addr, 16);
+    for (let mask = 0; mask < 65536; mask++) {
+      for (let lane = 0; lane < 16; lane++)
+        bytes[lane] = (mask >> lane) & 1 ? 65 : 255;
+      assert.equal(api.matches(addr), mask);
+    }
+    const instructions = /(?:^|[\s(])(?:v128|i8x16)\./m;
+    assert.equal(instructions.test(readFileSync(wat, "utf8")), simd);
+  }
 } finally {
   rmSync(consumerDir, { recursive: true, force: true });
 }

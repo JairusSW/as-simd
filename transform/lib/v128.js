@@ -1,4 +1,5 @@
 import { ImportStatement, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerPackedBuffers } from "./packed-buffer.js";
@@ -28,8 +29,9 @@ const VECTOR_NAMES = [
 export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) {
     let rewritten = 0;
     for (const source of parser.sources) {
-        if (source.sourceKind !== 0 &&
-            source.sourceKind !== 1)
+        const dependency = source.internalPath.startsWith(libraryPrefix);
+        if (dependency &&
+            Object.hasOwn(libraryFiles, source.internalPath.slice(libraryPrefix.length)))
             continue;
         if (isAsSimdSource(source.normalizedPath, baseDir))
             continue;
@@ -50,7 +52,9 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
         if (needed.includes("v128") &&
             /\b(?:load|store|sizeof|alignof)\s*</.test(source.text))
             lowerVectorMemory(source);
-        const specifier = computeVectorImportSpecifier(source.normalizedPath, baseDir);
+        const specifier = dependency
+            ? "as-simd/assembly/index"
+            : computeVectorImportSpecifier(source.normalizedPath, baseDir);
         if (needed.includes("v128") &&
             /\b(?:store|bitmask|all_true|any_true)\b/.test(source.text) &&
             process.env["AS_SIMD_OPTIMIZE"] !== "0" &&

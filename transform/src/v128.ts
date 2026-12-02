@@ -6,6 +6,7 @@ import {
   Statement,
   Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
+import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerPackedBuffers } from "./packed-buffer.js";
@@ -38,7 +39,7 @@ const VECTOR_NAMES = [
 ] as const;
 type VectorName = (typeof VECTOR_NAMES)[number];
 
-/** Inject portable vector imports into user sources that have not imported them. */
+/** Inject into application and dependency sources, leaving compiler builtins intact. */
 export function injectPortableVectors(
   parser: Parser,
   injectV128: boolean,
@@ -47,9 +48,13 @@ export function injectPortableVectors(
 ): number {
   let rewritten = 0;
   for (const source of parser.sources) {
+    const dependency = source.internalPath.startsWith(libraryPrefix);
     if (
-      source.sourceKind !== SourceKind.User &&
-      source.sourceKind !== SourceKind.UserEntry
+      dependency &&
+      Object.hasOwn(
+        libraryFiles,
+        source.internalPath.slice(libraryPrefix.length),
+      )
     )
       continue;
     if (isAsSimdSource(source.normalizedPath, baseDir)) continue;
@@ -75,10 +80,9 @@ export function injectPortableVectors(
       /\b(?:load|store|sizeof|alignof)\s*</.test(source.text)
     )
       lowerVectorMemory(source);
-    const specifier = computeVectorImportSpecifier(
-      source.normalizedPath,
-      baseDir,
-    );
+    const specifier = dependency
+      ? "as-simd/assembly/index"
+      : computeVectorImportSpecifier(source.normalizedPath, baseDir);
     if (
       needed.includes("v128") &&
       /\b(?:store|bitmask|all_true|any_true)\b/.test(source.text) &&
