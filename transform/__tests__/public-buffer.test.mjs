@@ -28,15 +28,38 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
     assert.equal(api.identity(ptr), ptr);
     assert.throws(() => api.read(ptr, 3));
     api.__unpin(ptr);
+    const literal = api.__pin(api.literal(true));
+    assert.equal(bytes.getUint32(literal - 4, true), 48);
+    assert.equal(bytes.getBigInt64(literal, true), 55n);
+    assert.equal(api.read(literal, 1), 0n);
+    assert.equal(api.read(literal, 2), 21n);
+    api.update(literal, 2);
+    assert.equal(bytes.getBigInt64(literal + 40, true), 34n);
+    assert.equal(api.read(api.literal(false), 0), 34n);
+    api.__unpin(literal);
+    const long = api.longLiteral();
+    assert.equal(bytes.getUint32(long - 4, true), 17 * 16);
+    assert.equal(api.read(long, 8), 0n);
+    assert.equal(api.read(long, 16), 5n);
+    const scratch = api.__pin(api.allocate(1));
+    bytes.setInt32(scratch, 0, true);
+    const ordered = api.orderedLiteral(scratch);
+    assert.equal(bytes.getInt32(scratch, true), 123);
+    assert.deepEqual([0, 16, 32].map(i => bytes.getInt32(ordered + i, true)), [1, 2, 3]);
+    api.__unpin(scratch);
   }
 }
 // A caller can pass either producer's pointer to any consumer. One unsupported
 // producer must keep the whole interface on a mutually compatible representation.
 const opaqueFixture = dir + "/opaque.ts";
 writeFileSync(opaqueFixture, readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8") + `
-export function literal(): StaticArray<v128> {
-  return [i64x2(55, 89)];
+export function opaqueProducer(): StaticArray<v128> {
+  const values = new StaticArray<v128>(1);
+  values[0] = i64x2(55, 89);
+  // A generic identity has a representation that the array analysis cannot change.
+  return identityGeneric<StaticArray<v128>>(values);
 }
+function identityGeneric<T>(value: T): T { return value; }
 `);
 execFileSync("node_modules/.bin/asc", [opaqueFixture, "--config", "none",
   "--transform", "./transform", "-O3", "-o", dir + "/opaque.wasm"]);
@@ -44,5 +67,5 @@ const { instance: { exports: opaque } } = await WebAssembly.instantiate(
   readFileSync(dir + "/opaque.wasm"), { env: { abort() { throw Error("abort"); } } },
 );
 assert.equal(opaque.read(opaque.allocate(1), 0), 13n);
-assert.equal(opaque.read(opaque.identity(opaque.literal()), 0), 89n);
+assert.equal(opaque.read(opaque.identity(opaque.opaqueProducer()), 0), 89n);
 console.log("Exported vector buffers preserved inline bytes, identity and bounds across three runtimes.");

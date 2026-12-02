@@ -1,4 +1,5 @@
 import {
+  ArrayLiteralExpression,
   BinaryExpression,
   CallExpression,
   CommonFlags,
@@ -14,6 +15,7 @@ import {
   NamedTypeNode,
   NewExpression,
   Node,
+  OmittedExpression,
   ParameterNode,
   ParenthesizedExpression,
   PropertyAccessExpression,
@@ -270,6 +272,51 @@ function publicBufferSlots(source: Source): Set<Slot> {
   return slots;
 }
 
+// Literal expressions receive their element type from their surrounding slot.
+function packedLiteral(parent: Node | null, literal: ArrayLiteralExpression, alias: string): (() => void) | null {
+  const range = literal.range;
+  const id = (name: string) => Node.createIdentifierExpression(name, range);
+  const wrap = (): Expression => {
+    const elements = literal.elementExpressions;
+    const integer = (n: number) => Node.createIntegerLiteralExpression(i64_new(n), range);
+    // Keep the generated AST shallow for large literals. Small literals write
+    // directly into the result in source order without a temporary array.
+    if (elements.length > 16)
+      return Node.createCallExpression(
+        Node.createPropertyAccessExpression(id(alias), id("fromLiteral"), range),
+        null, [literal], range,
+      );
+    let buffer: Expression = Node.createNewExpression(
+      Node.createSimpleTypeName(alias, range), null, [integer(elements.length)], range,
+    );
+    for (const [i, element] of elements.entries()) {
+      if (!element || element instanceof OmittedExpression) continue;
+      buffer = Node.createCallExpression(
+        Node.createPropertyAccessExpression(buffer, id("initialize"), range),
+        null, [integer(i), element], range,
+      );
+    }
+    return buffer;
+  };
+  if (parent instanceof ReturnStatement && parent.value === literal)
+    return () => { parent.value = wrap(); };
+  if (parent instanceof VariableDeclaration && parent.initializer === literal)
+    return () => { parent.initializer = wrap(); };
+  if (parent instanceof BinaryExpression && parent.right === literal)
+    return () => { parent.right = wrap(); };
+  if (parent instanceof ParenthesizedExpression)
+    return () => { parent.expression = wrap(); };
+  if (parent instanceof TernaryExpression && parent.ifThen === literal)
+    return () => { parent.ifThen = wrap(); };
+  if (parent instanceof TernaryExpression && parent.ifElse === literal)
+    return () => { parent.ifElse = wrap(); };
+  if (parent instanceof CallExpression) {
+    const index = parent.args.indexOf(literal);
+    if (index >= 0) return () => { parent.args[index] = wrap(); };
+  }
+  return null;
+}
+
 function lowerGroups(
   sources: Source[],
   alias: string,
@@ -352,6 +399,7 @@ function lowerGroups(
   const inputs = new Map<Node, Slot>();
   const results = new Map<Node, FunctionDeclaration>();
   const constructors = new Map<Slot, NewExpression[]>();
+  const literals = new Map<Slot, (() => void)[]>();
   const connect = (a: Slot, b: Slot) => {
     edges.get(a)!.add(b);
     edges.get(b)!.add(a);
@@ -445,6 +493,7 @@ function lowerGroups(
         node instanceof IdentifierExpression ||
         node instanceof CallExpression ||
         node instanceof NewExpression ||
+        node instanceof ArrayLiteralExpression ||
         node instanceof TernaryExpression ||
         node instanceof ParenthesizedExpression ||
         node instanceof ReturnStatement
@@ -456,7 +505,8 @@ function lowerGroups(
         if (binding instanceof VariableDeclaration &&
             (!binding.type || vectorArray(binding.type)) && binding.initializer) {
           const source = origin(binding.initializer);
-          if (vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression ||
+          if ((vectorArray(binding.type) && source instanceof ArrayLiteralExpression) ||
+              vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression ||
               source instanceof TernaryExpression || source instanceof ParenthesizedExpression) {
             edges.set(binding, new Set());
             inputs.set(binding.initializer, binding);
@@ -510,6 +560,21 @@ function lowerGroups(
         resolved.add(value);
         continue;
       }
+      if (target && node instanceof ArrayLiteralExpression && (
+        target instanceof FunctionDeclaration || vectorArray(target.type)
+      )) {
+        const rewrite = packedLiteral(directParent, node, alias);
+        if (rewrite) {
+          const list = literals.get(target) ?? [];
+          list.push(() => {
+            rewrite();
+            changedSources?.add(node.range.source);
+          });
+          literals.set(target, list);
+          resolved.add(value);
+        }
+        continue;
+      }
       if (target && vectorConstructor(node)) {
         const list = constructors.get(target) ?? [];
         list.push(node);
@@ -559,13 +624,14 @@ function lowerGroups(
     if (
       (linked && !group.some((b) => externalSlots.has(b))) ||
       group.some((b) => invalid.has(b)) ||
-      !group.some((b) => constructors.has(b) || publicSlots.has(b))
+      !group.some((b) => constructors.has(b) || literals.has(b) || publicSlots.has(b))
     )
       continue;
     for (const binding of group) {
       changedSources?.add(binding.range.source);
       for (const use of elements.get(binding) ?? []) packed.add(use);
       if (native) continue;
+      for (const rewrite of literals.get(binding) ?? []) rewrite();
       for (const init of constructors.get(binding) ?? []) {
         changedSources?.add(init.range.source);
         init.typeName.identifier = Node.createIdentifierExpression(

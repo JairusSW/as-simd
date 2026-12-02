@@ -19,3 +19,23 @@ export function update(buffer: StaticArray<v128>, index: i32): void {
 export function identity(buffer: StaticArray<v128>): StaticArray<v128> {
   return buffer;
 }
+
+export function literal(which: bool): StaticArray<v128> {
+  if (which) return [i64x2(55, 89), , i64x2(13, 21)];
+  const other: StaticArray<v128> = [i64x2(8, 34)];
+  return other;
+}
+
+export function longLiteral(): StaticArray<v128> {
+  return [
+    i64x2(1, 2), , , , , , , , , , , , , , , , i64x2(3, 5),
+  ];
+}
+
+function record(ptr: usize, value: i32): v128 {
+  store<i32>(ptr, load<i32>(ptr) * 10 + value);
+  return i32x4.splat(value);
+}
+export function orderedLiteral(ptr: usize): StaticArray<v128> {
+  return [record(ptr, 1), record(ptr, 2), record(ptr, 3)];
+}
