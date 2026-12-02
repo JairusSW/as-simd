@@ -49,7 +49,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
   private readonly laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
-  private readonly wordRecurrences = this.x64 && process.env["AS_SIMD_WORD_RECURRENCES"] !== "0";
+  private readonly wordRecurrences = process.env["AS_SIMD_WORD_RECURRENCES"] !== "0";
   private readonly armSelect = simdTarget() === "arm64" && process.env["AS_SIMD_ARM_BITSELECT"] !== "0";
   private readonly maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
   private readonly laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
