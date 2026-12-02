@@ -19,7 +19,7 @@ import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
-import { maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
+import { fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 
 /** Schedule vector rules in one tree walk. Match whole byte predicates first,
@@ -139,6 +139,7 @@ export class VectorOptimizer extends ExpressionRewriter {
           this.rewrites++;
         break;
       case b.BlockId:
+        if (this.maskedExtrema && fuseMaskedStore(this.module, expr)) this.rewrites++;
         if (this.laneMagnitude && fuseLaneMagnitude(this.module, expr)) this.rewrites++;
         if (this.byteSwaps && shuffleByteSwap(this.module, expr))
           this.rewrites++;

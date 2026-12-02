@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { maskedExtremum, VectorReductionRewriter } from "../lib/vector-reduction.js";
+import { fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "../lib/vector-reduction.js";
 
 function rewrite(a, c, mask, expected) {
   const m = b.parseText(`(module (func $clamp (param v128 v128) (result v128)
@@ -53,3 +53,25 @@ const changed = b.parseText(`(module (func $blend (param v128 v128) (result v128
 const original = b.getFunctionInfo(changed.getFunction("blend")).body;
 assert.equal(maskedExtremum(changed, original), original);
 changed.dispose();
+
+function maskedStore(maskIndex, addr, matches) {
+  const m = b.parseText(`(module (memory 1)
+    (func $keep (param v128 v128 v128) (result v128)
+      (local.set ${maskIndex} (i16x8.lt_s (local.get 0) (local.get 1)))
+      (v128.store ${addr}
+        (v128.or (v128.and (local.get ${maskIndex}) (local.get 1))
+          (v128.andnot (local.get 0) (local.get ${maskIndex}))))
+      (local.get ${maskIndex})))`);
+  const body = b.getFunctionInfo(m.getFunction("keep")).body;
+  assert.equal(fuseMaskedStore(m, body), matches);
+  if (matches) {
+    const {children} = b.getExpressionInfo(body);
+    assert.equal(b.getExpressionInfo(b.getExpressionInfo(children[0]).value).op, b.LtSVecI16x8);
+    assert.equal(b.getExpressionInfo(b.getExpressionInfo(children[1]).value).op, b.MaxSVecI16x8);
+    assert.equal(b.getExpressionInfo(children[2]).index, maskIndex);
+  }
+  m.dispose();
+}
+maskedStore(2, "(i32.const 16)", true);
+maskedStore(0, "(i32.const 16)", false);
+maskedStore(2, "(block (result i32) (local.set 0 (local.get 1)) (i32.const 16))", false);

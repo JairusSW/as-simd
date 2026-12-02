@@ -4,6 +4,7 @@
     const x = v128.load(a), y = v128.load(b);
     const mask = isSigned<T>() ? v128.gt<T>(x, y) : v128.lt<T>(x, y);
     const value = HAND ? (isSigned<T>() ? v128.min<T>(x, y) : v128.max<T>(x, y))
+      : AND_NOT ? v128.or(v128.and(y, mask), v128.andnot(x, mask))
       : MASK_FIRST ? v128.xor(x, v128.and(mask, v128.xor(x, y)))
       : v128.xor(x, v128.and(v128.xor(x, y), mask));
     v128.store(dst, value);

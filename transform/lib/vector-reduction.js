@@ -131,6 +131,52 @@ export function maskedExtremum(m, expr) {
     }
     return expr;
 }
+export function fuseMaskedStore(m, block) {
+    const { children } = b.getExpressionInfo(block);
+    let changed = false;
+    for (let i = 1; i < children.length; i++) {
+        if (b.getExpressionId(children[i]) !== b.StoreId ||
+            b.getExpressionId(children[i - 1]) !== b.LocalSetId)
+            continue;
+        const store = b.getExpressionInfo(children[i]);
+        if (store.bytes !== 16 || ![b.ConstId, b.LocalGetId, b.GlobalGetId].includes(b.getExpressionId(store.ptr)))
+            continue;
+        const save = b.getExpressionInfo(children[i - 1]);
+        const cmp = b.getExpressionInfo(save.value);
+        if (save.isTee || cmp.id !== b.BinaryId || !reversedExtremum.has(cmp.op))
+            continue;
+        const either = b.getExpressionInfo(store.value);
+        if (either.id !== b.BinaryId || either.op !== b.OrVec128)
+            continue;
+        let yes = b.getExpressionInfo(either.left);
+        let no = b.getExpressionInfo(either.right);
+        if (yes.op === b.AndNotVec128)
+            [yes, no] = [no, yes];
+        if (yes.id !== b.BinaryId || no.id !== b.BinaryId ||
+            yes.op !== b.AndVec128 || no.op !== b.AndNotVec128)
+            continue;
+        const mask = b.getExpressionInfo(no.right);
+        if (mask.id !== b.LocalGetId || mask.index !== save.index)
+            continue;
+        const maskOnLeft = sameThreshold(yes.left, no.right);
+        if (!maskOnLeft && !sameThreshold(yes.right, no.right))
+            continue;
+        const a = maskOnLeft ? yes.right : yes.left;
+        const c = no.left;
+        if (sameThreshold(a, no.right) || sameThreshold(c, no.right))
+            continue;
+        const direct = matchesSaved(cmp.left, a) && matchesSaved(cmp.right, c);
+        const first = direct ? a : c, second = direct ? c : a;
+        if (!direct && !(matchesSaved(cmp.left, c) && matchesSaved(cmp.right, a)))
+            continue;
+        if (!preserves(cmp.right, first))
+            continue;
+        const op = (direct ? extremum : reversedExtremum).get(cmp.op);
+        raw._BinaryenStoreSetValue(children[i], raw._BinaryenBinary(m.ptr, op, first, second));
+        changed = true;
+    }
+    return changed;
+}
 export class VectorReductionRewriter {
     module;
     fuseDots = simdTarget() === "x64";

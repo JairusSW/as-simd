@@ -51,6 +51,7 @@ for (const [less, greater, min, max] of [
 extremum.set(b.SubSatUVecI8x16, b.MaxUVecI8x16);
 extremum.set(b.SubSatUVecI16x8, b.MaxUVecI16x8);
 const raw = b as unknown as {
+  _BinaryenStoreSetValue(expr: number, value: number): void;
   _BinaryenBinary(
     module: number,
     op: number,
@@ -142,6 +143,44 @@ export function maskedExtremum(m: b.Module, expr: number): number {
     return raw._BinaryenBinary(m.ptr, op, outer.left, y);
   }
   return expr;
+}
+
+// A comparison used twice often remains in a local before its masked store.
+// Keep its definition intact for live mask users and side effects of both arms.
+export function fuseMaskedStore(m: b.Module, block: number): boolean {
+  const { children } = b.getExpressionInfo(block) as b.BlockInfo;
+  let changed = false;
+  for (let i = 1; i < children.length; i++) {
+    if (b.getExpressionId(children[i]) !== b.StoreId ||
+        b.getExpressionId(children[i - 1]) !== b.LocalSetId) continue;
+    const store = b.getExpressionInfo(children[i]) as b.StoreInfo;
+    if (store.bytes !== 16 || ![b.ConstId, b.LocalGetId, b.GlobalGetId].includes(b.getExpressionId(store.ptr))) continue;
+    const save = b.getExpressionInfo(children[i - 1]) as b.LocalSetInfo;
+    const cmp = b.getExpressionInfo(save.value) as b.BinaryInfo;
+    if (save.isTee || cmp.id !== b.BinaryId || !reversedExtremum.has(cmp.op)) continue;
+    const either = b.getExpressionInfo(store.value) as b.BinaryInfo;
+    if (either.id !== b.BinaryId || either.op !== b.OrVec128) continue;
+    let yes = b.getExpressionInfo(either.left) as b.BinaryInfo;
+    let no = b.getExpressionInfo(either.right) as b.BinaryInfo;
+    if (yes.op === b.AndNotVec128) [yes, no] = [no, yes];
+    if (yes.id !== b.BinaryId || no.id !== b.BinaryId ||
+        yes.op !== b.AndVec128 || no.op !== b.AndNotVec128) continue;
+    const mask = b.getExpressionInfo(no.right) as b.LocalGetInfo;
+    if (mask.id !== b.LocalGetId || mask.index !== save.index) continue;
+    const maskOnLeft = sameThreshold(yes.left, no.right);
+    if (!maskOnLeft && !sameThreshold(yes.right, no.right)) continue;
+    const a = maskOnLeft ? yes.right : yes.left;
+    const c = no.left;
+    if (sameThreshold(a, no.right) || sameThreshold(c, no.right)) continue;
+    const direct = matchesSaved(cmp.left, a) && matchesSaved(cmp.right, c);
+    const first = direct ? a : c, second = direct ? c : a;
+    if (!direct && !(matchesSaved(cmp.left, c) && matchesSaved(cmp.right, a))) continue;
+    if (!preserves(cmp.right, first)) continue;
+    const op = (direct ? extremum : reversedExtremum).get(cmp.op)!;
+    raw._BinaryenStoreSetValue(children[i], raw._BinaryenBinary(m.ptr, op, first, second));
+    changed = true;
+  }
+  return changed;
 }
 
 export class VectorReductionRewriter {
