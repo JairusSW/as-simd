@@ -54,7 +54,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             source.text.includes("StaticArray") &&
             source.text.includes("v128");
         const inspectMemory = hasVectors &&
-            /\b(?:(?:load|store|sizeof|alignof)\s*<|(?:isVector|isManaged|isReference)\s*[<(])/.test(source.text);
+            /\b(?:(?:load|store|sizeof|alignof)\s*<|(?:isVector|isManaged|isReference|popcnt)\s*[<(])/.test(source.text);
         if (!needed.length &&
             !optimizeArrays &&
             !inspectMemory &&

@@ -379,3 +379,15 @@ for (const mode of ["swar", "native"]) {
   );
   assert.equal(api.publicRead(api.escaped()), 65535);
 }
+
+for (const { exports: api } of [native, fallback]) {
+  const at = api.memory.grow(1) * 65536;
+  const bytes = new Uint8Array(api.memory.buffer);
+  bytes.fill(0x80, at, at + 19);
+  assert.equal(api.countSignsAt(at + 1), 552);
+  assert.equal(api.shadowedCount(at + 1), 65535 + 17);
+  bytes[at + 18] = 0;
+  assert.equal(api.countSignsAt(at + 1), 535);
+  for (const p of [bytes.length - 17, 0xffffffff])
+    assert.throws(() => api.countSignsAt(p), WebAssembly.RuntimeError);
+}

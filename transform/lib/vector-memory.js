@@ -1,5 +1,5 @@
 import { simpleType } from "./source-tree.js";
-import { CallExpression, IdentifierExpression, ImportStatement, IntegerLiteralExpression, NamedTypeNode, Node, Source, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, IdentifierExpression, ImportStatement, IntegerLiteralExpression, NamedTypeNode, Node, PropertyAccessExpression, Source, TypeName, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 const primitive = new Set("bool i8 u8 i16 u16 i32 u32 i64 u64 isize usize f32 f64".split(" "));
 const traits = new Map([
     ["isVector", ["isVector", "vectorValue"]],
@@ -25,6 +25,50 @@ function bindingNames(statements, names) {
                 names.add(id.text);
         }
     }
+}
+function loadedSignCount(call, names, helper) {
+    const mask = call.args[0];
+    if (call.args.length !== 1 ||
+        call.typeArguments?.length ||
+        !(mask instanceof CallExpression) ||
+        mask.args.length !== 1 ||
+        !(mask.expression instanceof PropertyAccessExpression) ||
+        mask.expression.property.text !== "bitmask" ||
+        !(mask.expression.expression instanceof IdentifierExpression))
+        return false;
+    const namespace = mask.expression.expression.text;
+    const load = mask.args[0];
+    if (names.has(namespace) ||
+        names.has("v128") ||
+        !(load instanceof CallExpression) ||
+        load.typeArguments?.length ||
+        load.args.length < 1 ||
+        load.args.length > 3 ||
+        !(load.expression instanceof PropertyAccessExpression) ||
+        load.expression.property.text !== "load" ||
+        !(load.expression.expression instanceof IdentifierExpression) ||
+        load.expression.expression.text !== "v128")
+        return false;
+    let types = mask.typeArguments;
+    const id = (name) => Node.createIdentifierExpression(name, call.range);
+    if (namespace === "v128") {
+        if (types?.length !== 1)
+            return false;
+    }
+    else {
+        if (types?.length || !/^i(8x16|16x8|32x4|64x2)$/.test(namespace))
+            return false;
+        const lane = namespace.split("x")[0];
+        if (names.has(lane))
+            return false;
+        types = [
+            Node.createNamedType(new TypeName(id(lane), null, call.range), null, false, call.range),
+        ];
+    }
+    call.expression = Node.createPropertyAccessExpression(id(helper), id("countLoadedSigns"), call.range);
+    call.typeArguments = types;
+    call.args = load.args;
+    return true;
 }
 export function lowerVectorMemory(source, direct, helper) {
     let usesHelper = false;
@@ -71,6 +115,15 @@ export function lowerVectorMemory(source, direct, helper) {
             node.expression instanceof IdentifierExpression) {
             const op = node.expression.text;
             const t = node.typeArguments?.[0];
+            if (direct &&
+                op === "popcnt" &&
+                !names.has(op) &&
+                process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
+                process.env["AS_SIMD_WORD_COUNTS"] !== "0" &&
+                loadedSignCount(node, names, helper)) {
+                usesHelper = true;
+                return node;
+            }
             const trait = traits.get(op);
             if (trait &&
                 !names.has(op) &&

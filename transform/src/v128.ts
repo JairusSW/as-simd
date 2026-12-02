@@ -92,7 +92,7 @@ export function injectPortableVectors(
       source.text.includes("v128");
     const inspectMemory =
       hasVectors &&
-      /\b(?:(?:load|store|sizeof|alignof)\s*<|(?:isVector|isManaged|isReference)\s*[<(])/.test(
+      /\b(?:(?:load|store|sizeof|alignof)\s*<|(?:isVector|isManaged|isReference|popcnt)\s*[<(])/.test(
         source.text,
       );
     if (

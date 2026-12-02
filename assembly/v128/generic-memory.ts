@@ -43,3 +43,14 @@ import { V128Fallback } from "./value";
 @inline export function managedValue<T>(value: T): bool {
   return managedType<T>();
 }
+
+import { v128_swar } from "./fallback";
+
+@inline export function countLoadedSigns<T>(ptr: usize, offset: usize = 0, align: usize = 1): i32 {
+  const lo = v128_swar.load(ptr, offset, align);
+  const hi = v128_swar.take_hi();
+  const sign: u64 = sizeof<T>() == 1 ? 0x8080808080808080
+    : sizeof<T>() == 2 ? 0x8000800080008000
+    : sizeof<T>() == 4 ? 0x8000000080000000 : 0x8000000000000000;
+  return i32(popcnt((lo & sign) | ((hi & sign) >> 1)));
+}

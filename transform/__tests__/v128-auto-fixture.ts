@@ -225,3 +225,18 @@ function shadowTrait(isManaged: (n: i32) => bool): bool {
   return isManaged(3);
 }
 export function shadowedTrait(): bool { return shadowTrait((n: i32): bool => n == 3); }
+
+let countReads: i32;
+function countAddress(p: usize): usize { countReads++; return p; }
+export function countSignsAt(p: usize): i32 {
+  countReads = 0;
+  const a = popcnt(i16x8.bitmask(v128.load(countAddress(p), 2, 1)));
+  const b = popcnt(v128.bitmask<i64>(load<v128>(countAddress(p), 2, 1)));
+  return a + 16 * b + 256 * countReads;
+}
+function customCount(popcnt: (x: i32) => i32, p: usize): i32 {
+  return popcnt(i8x16.bitmask(v128.load(p)));
+}
+export function shadowedCount(p: usize): i32 {
+  return customCount((x: i32): i32 => x + 17, p);
+}
