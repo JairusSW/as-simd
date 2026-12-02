@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseRoundedAverage } from "../lib/rounded-average.js";
+import { fusePackedArithmetic } from "../lib/packed-arithmetic.js";
 
 const m = new b.Module();
 const get = (index) => m.local.get(index, b.v128);
@@ -20,7 +20,7 @@ function expression({
   );
 }
 const valid = expression();
-assert.notEqual(fuseRoundedAverage(m, valid), valid);
+assert.notEqual(fusePackedArithmetic(m, valid), valid);
 for (const invalid of [
   expression({ second: tee(1, tee(0, get(2))) }),
   expression({ second: tee(0, get(2)) }),
@@ -28,7 +28,7 @@ for (const invalid of [
   expression({ shift: 2 }),
   expression({ signed: true }),
 ])
-  assert.equal(fuseRoundedAverage(m, invalid), invalid);
+  assert.equal(fusePackedArithmetic(m, invalid), invalid);
 const w = m.i16x8;
 function half(extend, bias, second = get(1)) {
   return w.shr_u(
@@ -39,7 +39,7 @@ function half(extend, bias, second = get(1)) {
 const lower = () => half(w.extend_low_i8x16_u, 1);
 const narrow = (hi) => m.i8x16.narrow_i16x8_u(lower(), hi);
 const widened = narrow(half(w.extend_high_i8x16_u, 1));
-assert.notEqual(fuseRoundedAverage(m, widened), widened);
+assert.notEqual(fusePackedArithmetic(m, widened), widened);
 for (const invalid of [
   narrow(half(w.extend_high_i8x16_u, 0)),
   narrow(half(w.extend_high_i8x16_s, 1)),
@@ -47,7 +47,23 @@ for (const invalid of [
   narrow(half(w.extend_high_i8x16_u, 1, get(2))),
   m.i8x16.narrow_i16x8_s(lower(), half(w.extend_high_i8x16_u, 1)),
 ])
-  assert.equal(fuseRoundedAverage(m, invalid), invalid);
+  assert.equal(fusePackedArithmetic(m, invalid), invalid);
+// Addition permits reversed high-half operands; subtraction requires the same order.
+function saturated(op, highOp, reverse = false, signedHigh = false) {
+  const high = signedHigh ? w.extend_high_i8x16_s : w.extend_high_i8x16_u;
+  return m.i8x16.narrow_i16x8_u(
+    op(w.extend_low_i8x16_u(get(0)), w.extend_low_i8x16_u(get(1))),
+    highOp(high(get(reverse ? 1 : 0)), high(get(reverse ? 0 : 1))),
+  );
+}
+for (const accepted of [saturated(w.add, w.add, true), saturated(w.sub, w.sub)])
+  assert.notEqual(fusePackedArithmetic(m, accepted), accepted);
+for (const rejected of [
+  saturated(w.sub, w.sub, true),
+  saturated(w.add, w.sub),
+  saturated(w.add, w.add, false, true),
+])
+  assert.equal(fusePackedArithmetic(m, rejected), rejected);
 m.dispose();
 console.log(
   "Rounded-average fusion preserved local writes, lane widths and shift semantics.",

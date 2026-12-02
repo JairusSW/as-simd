@@ -9,7 +9,7 @@ function local(expr: number): number {
   return -1;
 }
 
-function readsOnly(expr: number): boolean {
+function preservesLocal(expr: number, index: number): boolean {
   const n = b.getExpressionInfo(expr);
   switch (n.id) {
     case b.LocalGetId:
@@ -17,33 +17,64 @@ function readsOnly(expr: number): boolean {
       return true;
     case b.LoadId:
     case b.SIMDLoadId:
-      return readsOnly((n as b.LoadInfo).ptr);
+      return preservesLocal((n as b.LoadInfo).ptr, index);
     case b.UnaryId:
-      return readsOnly((n as b.UnaryInfo).value);
+      return preservesLocal((n as b.UnaryInfo).value, index);
+    case b.LocalSetId: {
+      const set = n as b.LocalSetInfo;
+      return set.index !== index && preservesLocal(set.value, index);
+    }
+    case b.SIMDShuffleId:
     case b.BinaryId: {
       const { left, right } = n as b.BinaryInfo;
-      return readsOnly(left) && readsOnly(right);
+      return preservesLocal(left, index) && preservesLocal(right, index);
     }
     default:
       return false;
   }
 }
 
-// ceil((a+b)/2) = (a|b) - ((a^b) >> 1), without widening either lane.
-export function fuseRoundedAverage(m: b.Module, expr: number): number {
+// A saturated narrowing after widening arithmetic can often be performed at
+// the original lane width. The low and high halves must read the same inputs.
+export function fusePackedArithmetic(m: b.Module, expr: number): number {
   const sub = b.getExpressionInfo(expr) as b.BinaryInfo;
-  if (
+  const bytesOut =
     sub.op === b.NarrowUVecI16x8ToVecI8x16 ||
-    sub.op === b.NarrowUVecI32x4ToVecI16x8
+    sub.op === b.NarrowSVecI16x8ToVecI8x16;
+  if (
+    bytesOut ||
+    sub.op === b.NarrowUVecI32x4ToVecI16x8 ||
+    sub.op === b.NarrowSVecI32x4ToVecI16x8
   ) {
-    const bytes = sub.op === b.NarrowUVecI16x8ToVecI8x16;
-    const low = widenedHalf(m, sub.left, bytes, false);
+    const signed =
+      sub.op === b.NarrowSVecI16x8ToVecI8x16 ||
+      sub.op === b.NarrowSVecI32x4ToVecI16x8;
+    const lane = bytesOut ? m.i8x16 : m.i16x8;
+    const lo = b.getExpressionInfo(sub.left) as b.BinaryInfo;
+    if (lo.id === b.BinaryId) {
+      const add = lo.op === (bytesOut ? b.AddVecI16x8 : b.AddVecI32x4);
+      if (!add && lo.op !== (bytesOut ? b.SubVecI16x8 : b.SubVecI32x4))
+        return expr;
+      const hi = b.getExpressionInfo(sub.right) as b.BinaryInfo;
+      if (hi.id !== b.BinaryId || hi.op !== lo.op) return expr;
+      const low = extendedInputs(lo, bytesOut, signed, false);
+      const high = extendedInputs(hi, bytesOut, signed, true);
+      if (!low || !high || !sameInputs(...low, ...high, add)) return expr;
+      if (add)
+        return signed
+          ? lane.add_saturate_s(...low)
+          : lane.add_saturate_u(...low);
+      return signed ? lane.sub_saturate_s(...low) : lane.sub_saturate_u(...low);
+    }
+    if (signed) return expr;
+    const low = widenedHalf(m, sub.left, bytesOut, false);
     if (!low) return expr;
-    const high = widenedHalf(m, sub.right, bytes, true);
-    return high
-      ? averageRepeatedInputs(m, bytes, low[0], low[1], high[0], high[1], expr)
+    const high = widenedHalf(m, sub.right, bytesOut, true);
+    return high && sameInputs(...low, ...high, true)
+      ? lane.avgr_u(...low)
       : expr;
   }
+  // ceil((a+b)/2) = (a|b) - ((a^b) >> 1), without widening either lane.
   const bytes = sub.op === b.SubVecI8x16;
   if (!bytes && sub.op !== b.SubVecI16x8) return expr;
   const union = b.getExpressionInfo(sub.left) as b.BinaryInfo;
@@ -64,31 +95,23 @@ export function fuseRoundedAverage(m: b.Module, expr: number): number {
     diff.op !== b.XorVec128
   )
     return expr;
-  return averageRepeatedInputs(
-    m,
-    bytes,
-    union.left,
-    union.right,
-    diff.left,
-    diff.right,
-    expr,
-  );
+  return sameInputs(union.left, union.right, diff.left, diff.right, true)
+    ? (bytes ? m.i8x16 : m.i16x8).avgr_u(union.left, union.right)
+    : expr;
 }
 
-function averageRepeatedInputs(
-  m: b.Module,
-  bytes: boolean,
+function sameInputs(
   left: number,
   right: number,
   repeatedLeft: number,
   repeatedRight: number,
-  original: number,
-): number {
+  commutative: boolean,
+): boolean {
   if (
     b.getExpressionId(repeatedLeft) !== b.LocalGetId ||
     b.getExpressionId(repeatedRight) !== b.LocalGetId
   )
-    return original;
+    return false;
   const a = local(left),
     c = local(right);
   const x = local(repeatedLeft),
@@ -97,14 +120,14 @@ function averageRepeatedInputs(
     a < 0 ||
     c < 0 ||
     a === c ||
-    !((a === x && c === y) || (a === y && c === x))
+    !((a === x && c === y) || (commutative && a === y && c === x))
   )
-    return original;
+    return false;
   // A nested assignment in the second operand could change the first local
   // before the second use. Keep both original tees and their load order.
   const second = b.getExpressionInfo(right) as b.LocalSetInfo;
-  if (second.id === b.LocalSetId && !readsOnly(second.value)) return original;
-  return (bytes ? m.i8x16 : m.i16x8).avgr_u(left, right);
+  if (second.id === b.LocalSetId && !preservesLocal(second.value, a)) return false;
+  return true;
 }
 
 // Match (extend(a) + extend(b) + 1) >> 1 in one half of the vector.
@@ -133,11 +156,30 @@ function widenedHalf(
   else return;
   const sum = b.getExpressionInfo(pair) as b.BinaryInfo;
   if (sum.id !== b.BinaryId || sum.op !== add) return;
-  const extend = bytes
-    ? high
+  return extendedInputs(sum, bytes, false, high);
+}
+
+function extendedInputs(
+  sum: b.BinaryInfo,
+  bytes: boolean,
+  signed: boolean,
+  high: boolean,
+): [number, number] | undefined {
+  let extend: number;
+  if (bytes && signed)
+    extend = high
+      ? b.ExtendHighSVecI8x16ToVecI16x8
+      : b.ExtendLowSVecI8x16ToVecI16x8;
+  else if (bytes)
+    extend = high
       ? b.ExtendHighUVecI8x16ToVecI16x8
-      : b.ExtendLowUVecI8x16ToVecI16x8
-    : high
+      : b.ExtendLowUVecI8x16ToVecI16x8;
+  else if (signed)
+    extend = high
+      ? b.ExtendHighSVecI16x8ToVecI32x4
+      : b.ExtendLowSVecI16x8ToVecI32x4;
+  else
+    extend = high
       ? b.ExtendHighUVecI16x8ToVecI32x4
       : b.ExtendLowUVecI16x8ToVecI32x4;
   const a = b.getExpressionInfo(sum.left) as b.UnaryInfo;
