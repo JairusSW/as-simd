@@ -1,15 +1,6 @@
-import { OBJECT, TOTAL_OVERHEAD } from "rt/common";
+import { lengthAt, checkedAddress } from "./record-address";
 import { v128_swar } from "./fallback";
 import { V128Fallback } from "./value";
-
-@inline function lengthAt(ptr: usize): i32 {
-  return changetype<OBJECT>(ptr - TOTAL_OVERHEAD).rtSize >>> 4;
-}
-
-@inline function checkedAddress(ptr: usize, index: i32): usize {
-  if (u32(index) >= u32(lengthAt(ptr))) throw new RangeError("Index out of range");
-  return ptr + (usize(index) << 4);
-}
 
 /** Inline vector storage backed by a pointer-free, GC-managed allocation. */
 @final

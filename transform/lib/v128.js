@@ -25,7 +25,7 @@ const VECTOR_NAMES = [
     "f32x16",
     "f64x8",
 ];
-export function injectPortableVectors(parser, injectV128, baseDir) {
+export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) {
     let rewritten = 0;
     for (const source of parser.sources) {
         if (source.sourceKind !== 0 &&
@@ -38,7 +38,14 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
             (name !== "v128" && !LANES.some((lane) => lane === name))) &&
             !declared.has(name) &&
             new RegExp(`\\b${name}\\b`).test(source.text));
-        if (!needed.length)
+        const optimizeArrays = privateSimd &&
+            !declared.has("v128") &&
+            process.env["AS_SIMD_TARGET"] === "x64" &&
+            process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
+            process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0" &&
+            source.text.includes("StaticArray") &&
+            source.text.includes("v128");
+        if (!needed.length && !optimizeArrays)
             continue;
         if (needed.includes("v128") &&
             /\b(?:load|store|sizeof|alignof)\s*</.test(source.text))
@@ -61,6 +68,17 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
                     source.statements.push(parseStatement(parser, helper, source));
             }
         }
+        if (optimizeArrays) {
+            let alias = "__as_simd_native_records";
+            while (source.text.includes(alias))
+                alias += "_";
+            if (lowerPackedBuffers(source, alias, true)) {
+                const module = specifier.replace(/index$/, "v128/native-records");
+                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, source));
+            }
+        }
+        if (!needed.length)
+            continue;
         if (needed.includes("v128") && source.text.includes("StaticArray")) {
             let alias = "__as_simd_PackedVectorBuffer";
             while (source.text.includes(alias))

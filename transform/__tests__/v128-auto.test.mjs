@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const output = "build/transform-tests";
 const fixture = "transform/__tests__/v128-auto-fixture.ts";
 
-function compile(name, simd) {
+function compile(name, simd, target = "portable") {
   const args = [
     fixture,
     "--config",
@@ -22,7 +22,10 @@ function compile(name, simd) {
     `${output}/${name}.wat`,
   ];
   if (simd) args.push("--enable", "simd");
-  execFileSync("node_modules/.bin/asc", args, { stdio: "inherit" });
+  execFileSync("node_modules/.bin/asc", args, {
+    stdio: "inherit",
+    env: { ...process.env, AS_SIMD_TARGET: target },
+  });
 }
 
 function compileVectors(name, fixtureName, simd) {
@@ -47,6 +50,7 @@ function compileVectors(name, fixtureName, simd) {
 
 compile("v128-fallback", false);
 compile("v128-native", true);
+compile("v128-native-x64", true, "x64");
 
 const fallbackWat = readFileSync(`${output}/v128-fallback.wat`, "utf8");
 const nativeWat = readFileSync(`${output}/v128-native.wat`, "utf8");
@@ -173,7 +177,7 @@ console.log(
   "explicit and auto-injected generic/lane vector namespace parity tests passed",
 );
 
-for (const name of ["v128-native", "v128-fallback"]) {
+for (const name of ["v128-native", "v128-native-x64", "v128-fallback"]) {
   const {
     instance: { exports: api },
   } = await WebAssembly.instantiate(

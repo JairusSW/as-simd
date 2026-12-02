@@ -40,6 +40,7 @@ function vectorCall(expr, name, arity) {
         expr.expression.expression.text === "v128");
 }
 function fuseArrayTransfers(statements, packed, alias) {
+    let changed = false;
     for (const stmt of statements) {
         const expr = stmt.expression;
         let method, args;
@@ -65,10 +66,12 @@ function fuseArrayTransfers(statements, packed, alias) {
         else
             continue;
         const id = (s) => Node.createIdentifierExpression(s, expr.range);
+        changed = true;
         stmt.expression = Node.createCallExpression(Node.createPropertyAccessExpression(id(alias), id(method), expr.range), null, args, expr.range);
     }
+    return changed;
 }
-export function lowerPackedBuffers(source, alias) {
+export function lowerPackedBuffers(source, alias, native = false) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
     const functions = [];
     const statements = [];
@@ -241,6 +244,8 @@ export function lowerPackedBuffers(source, alias) {
         for (const binding of group) {
             for (const use of elements.get(binding) ?? [])
                 packed.add(use);
+            if (native)
+                continue;
             for (const init of constructors.get(binding) ?? []) {
                 init.typeName.identifier = Node.createIdentifierExpression(alias, init.typeName.range);
                 init.typeArguments = null;
@@ -256,6 +261,6 @@ export function lowerPackedBuffers(source, alias) {
         changed = true;
     }
     if (changed && process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")
-        fuseArrayTransfers(statements, packed, alias);
-    return changed;
+        return fuseArrayTransfers(statements, packed, alias) || !native;
+    return changed && !native;
 }

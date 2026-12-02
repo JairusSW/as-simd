@@ -83,7 +83,8 @@ function fuseArrayTransfers(
   statements: ExpressionStatement[],
   packed: Set<Node>,
   alias: string,
-): void {
+): boolean {
+  let changed = false;
   for (const stmt of statements) {
     const expr = stmt.expression;
     let method: string, args: Expression[];
@@ -110,6 +111,7 @@ function fuseArrayTransfers(
       args = [expr.args[0], element.expression, element.elementExpression];
     } else continue;
     const id = (s: string) => Node.createIdentifierExpression(s, expr.range);
+    changed = true;
     stmt.expression = Node.createCallExpression(
       Node.createPropertyAccessExpression(id(alias), id(method), expr.range),
       null,
@@ -117,11 +119,16 @@ function fuseArrayTransfers(
       expr.range,
     );
   }
+  return changed;
 }
 
 /** Lower connected local aliases, private parameters and return types together.
  * An unknown caller or escaping value keeps the group's original array ABI. */
-export function lowerPackedBuffers(source: Source, alias: string): boolean {
+export function lowerPackedBuffers(
+  source: Source,
+  alias: string,
+  native = false,
+): boolean {
   const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
   const functions: FunctionDeclaration[] = [];
   const statements: ExpressionStatement[] = [];
@@ -297,6 +304,7 @@ export function lowerPackedBuffers(source: Source, alias: string): boolean {
       continue;
     for (const binding of group) {
       for (const use of elements.get(binding) ?? []) packed.add(use);
+      if (native) continue;
       for (const init of constructors.get(binding) ?? []) {
         init.typeName.identifier = Node.createIdentifierExpression(
           alias,
@@ -319,6 +327,6 @@ export function lowerPackedBuffers(source: Source, alias: string): boolean {
     changed = true;
   }
   if (changed && process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")
-    fuseArrayTransfers(statements, packed, alias);
-  return changed;
+    return fuseArrayTransfers(statements, packed, alias) || !native;
+  return changed && !native;
 }

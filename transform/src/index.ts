@@ -45,6 +45,8 @@ export default class AsSimdTransform extends Transform {
       parser,
       injectV128,
       this.baseDir,
+      this.program.options.hasFeature(Feature.Simd) &&
+        !this.program.options.hasFeature(Feature.Threads),
     );
   }
 

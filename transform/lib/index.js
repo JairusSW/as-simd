@@ -32,7 +32,8 @@ export default class AsSimdTransform extends Transform {
             return;
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
             !this.program.options.hasFeature(16);
-        this.fallbackSources = injectPortableVectors(parser, injectV128, this.baseDir);
+        this.fallbackSources = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
+            !this.program.options.hasFeature(32));
     }
     afterCompile(module) {
         if (process.env["AS_SIMD_OPTIMIZE"] === "0")
