@@ -4,7 +4,38 @@ Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/c
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
-With the current default transform, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. In the installed utf-as encoder, grouped packing reached 2.76× plain SIMD on V8 and 1.82–1.94× on JavaScriptCore for ASCII input. [Full encoder results and build instructions](#grouped-packing-in-the-installed-utf-as-encoder).
+In the earlier folded-range run, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. In the installed utf-as encoder, grouped packing reached 2.76× plain SIMD on V8 and 1.82–1.94× on JavaScriptCore for ASCII input. [Full encoder results and build instructions](#grouped-packing-in-the-installed-utf-as-encoder).
+
+### Current standalone comparison
+
+The Ryzen 7 7800X3D gave the following geometric means across all 24 programs. The last two columns count programs meeting each throughput threshold against plain SIMD. System snapshots recorded concurrent Helldivers 2 activity. Small differences near parity can be sensitive to this background load.
+
+| Profile | Engine | vs plain SIMD | vs handwritten | ≥1.30× | ≥1.50× |
+|---|---|---:|---:|---:|---:|
+| Portable | V8 | 1.83× | 1.47× | 16 | 15 |
+| Portable | JavaScriptCore | 1.85× | 1.03× | 18 | 13 |
+| x64 | V8 | 1.92× | 1.55× | 16 | 15 |
+| x64 | JavaScriptCore | 1.98× | 1.12× | 23 | 13 |
+
+The x64 profile beat plain SIMD on every program on both engines. Its slowest speedups were 1.11× on V8 and 1.21× on JavaScriptCore, both on horizontal morphology. Against handwritten code, the x64 profile reached parity or better on 19 programs on V8 and 15 on JavaScriptCore. The portable profile's largest shortfall against handwritten code was luma blending at 0.81× on V8 and 0.72× on JavaScriptCore. These runs measure the combined optimizer. The [mixed scheduling experiments](#automatic-gpsimd-scheduling) isolate the effect of using GP registers.
+
+Each of the 24 programs has four independently compiled modules. Plain SIMD and the portable transform compile the same application source. The x64 build adds only `AS_SIMD_TARGET=x64`. The fourth module compiles the handwritten implementation without the transform. The build compares return values and memory across twelve block counts, including unaligned and overlapping inputs.
+
+From the repository root with dependencies installed, build the programs and run both engines. Supply the same Twitter payload to both runs. On Hub, release the host reservation between engine runs and observe its handoff window.
+
+```sh
+npm run build:transform
+mkdir -p build/corpora
+node_modules/.bin/asc corpora/applications/index.ts --config none --enable simd -O3 -o build/corpora/index-native.wasm
+node corpora/loop-constants/individual.mjs build-current
+payload=../json-as/assembly/__benches__/payloads/twitter.min.json
+python3 ~/benchmark-lock.py --wait --owner as-simd-node -- sh corpora/loop-constants/current.sh node "$payload" build/current-results
+sleep 10
+python3 ~/benchmark-lock.py --wait --owner as-simd-bun -- sh corpora/loop-constants/current.sh bun "$payload" build/current-results
+node corpora/loop-constants/current-report.mjs "$payload" build/current-results
+```
+
+Each input is 64 KiB. Each process alternates module order across nine measured rounds after warmup. Reversing the two arguments in a fresh process gives a second estimate. The report combines the two order-specific median speedups using their geometric mean and weights all programs equally. To verify the checked-in measurements against rebuilt modules and the payload, run `node corpora/loop-constants/current-report.mjs`.
 
 ### Earlier baselines
 
