@@ -2,7 +2,7 @@ import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
-import { nibbleTableStore } from "./nibble-tables.js";
+import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import {
@@ -60,6 +60,17 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly loops = new VectorLoopUnroller(this.module);
 
   protected visit(expr: number): number {
+    if (expr && this.nibbleTables && b.getExpressionId(expr) === b.BlockId) {
+      const replacement = nibbleTableBlock(
+        this.module,
+        this.currentFunction,
+        expr,
+      );
+      if (replacement) {
+        this.rewrites++;
+        return super.visit(replacement);
+      }
+    }
     if (expr && this.tables && b.getExpressionId(expr) === b.BinaryId) {
       const rewritten = this.bytes.rewrite(expr);
       if (rewritten !== expr) {

@@ -1,42 +1,43 @@
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 
-// Each output bit is an affine expression over the 128 input bits. The
-// extra bit represents the constant 1. Reject nonlinear operations unless
-// their operands simplify exactly, e.g. OR with a known zero.
-const one = 1n << 128n;
+// A bit is the XOR of 32 four-input truth tables and one bias bit. Each
+// table is zero at input 0, so the representation is canonical. XOR can
+// combine nibbles freely; a nonlinear gate needs both operands in one nibble.
+const one = 1n << 512n;
+const nibbleMask = 0xffffn;
 const bits = (f: (i: number) => bigint) =>
   Array.from({ length: 128 }, (_, i) => f(i));
-const identity = bits((i) => 1n << BigInt(i));
+const planes = [0xaaaan, 0xccccn, 0xf0f0n, 0xff00n];
+const identity = bits((i) => planes[i & 3] << BigInt((i >>> 2) * 16));
+
+function nibbleGate(a: bigint, b: bigint, or: boolean): bigint | undefined {
+  const inputs = (a | b) & ~one;
+  const shift = BigInt(((inputs.toString(16).length - 1) >>> 2) * 16);
+  const mask = nibbleMask << shift;
+  if (inputs & ~mask) return;
+  const av = ((a & mask) >> shift) ^ (a & one ? nibbleMask : 0n);
+  const bv = ((b & mask) >> shift) ^ (b & one ? nibbleMask : 0n);
+  const out = or ? av | bv : av & bv;
+  return out & 1n ? one | ((out ^ nibbleMask) << shift) : out << shift;
+}
 
 function tables(value: bigint[]): number[][] | undefined {
   const result = [new Array<number>(16).fill(0), new Array<number>(16).fill(0)];
   for (let i = 0; i < 128; i++) {
-    const start = i & ~7;
+    const shift = BigInt((i >>> 3) * 32);
     const inputs = value[i] & ~one;
-    if (inputs & ~(255n << BigInt(start))) return;
-    const mask = Number(inputs >> BigInt(start));
-    const invert = Number(!!(value[i] & one));
-    // Every byte must implement the same pair of lookup tables.
+    if (inputs & ~(0xffffffffn << shift)) return;
+    const normalized = (inputs >> shift) | (value[i] & one);
     if (i >= 8) {
-      const first = value[i % 8];
-      if (
-        (first & one) !== (value[i] & one) ||
-        (first & ~one) << BigInt(i & ~7) !== inputs
-      )
-        return;
+      if (normalized !== value[i & 7]) return;
       continue;
     }
-    for (let x = 0; x < 16; x++) {
-      // The low and high input nibbles contribute independently under XOR.
-      // Put the affine bias in just one table, at the natural nibble position.
-      for (let half = 0; half < 2; half++) {
-        let p = x & (mask >>> (half * 4));
-        p ^= p >>> 2;
-        p ^= p >>> 1;
-        const bias = half === i >>> 2 ? invert : 0;
-        result[half][x] |= ((p & 1) ^ bias) << i;
-      }
+    for (let half = 0; half < 2; half++) {
+      const table = Number((inputs >> BigInt(16 * half)) & nibbleMask);
+      const bias = half === i >>> 2 && value[i] & one ? 1 : 0;
+      for (let x = 0; x < 16; x++)
+        result[half][x] |= (((table >>> x) & 1) ^ bias) << i;
     }
   }
   return result;
@@ -65,16 +66,81 @@ export function nibbleTableStore(
   const scalar =
     store.bytes === 8 && b.getExpressionType(store.value) === b.i64;
   if (!scalar && store.bytes !== 16) return 0;
+  const value = synthesize(m, func, store.value, scalar, false);
+  if (!value) return 0;
+  const copy = m.copyExpression(expr);
+  (
+    b as unknown as { _BinaryenStoreSetValue(e: number, v: number): void }
+  )._BinaryenStoreSetValue(copy, value);
+  return copy;
+}
+
+function simpleAddress(expr: number): boolean {
+  const n = b.getExpressionInfo(expr);
+  if (n.type !== b.i32) return false;
+  if (n.id === b.LocalGetId || n.id === b.ConstId) return true;
+  if (n.id !== b.BinaryId) return false;
+  const s = n as b.BinaryInfo;
+  return (
+    (s.op === b.AddInt32 || s.op === b.ShlInt32) &&
+    simpleAddress(s.left) &&
+    simpleAddress(s.right)
+  );
+}
+
+function inputValue(expr: number): boolean {
+  const n = b.getExpressionInfo(expr);
+  if (n.type !== b.v128) return false;
+  if (n.id === b.LocalGetId) return true;
+  if (n.id === b.LoadId || n.id === b.SIMDLoadId)
+    return simpleAddress((n as b.LoadInfo | b.SIMDLoadInfo).ptr);
+  return false;
+}
+
+/** Inline SIMD helpers often leave a value-typed block inside a larger
+ * expression. Preserve every local write and evaluate its input once. */
+export function nibbleTableBlock(
+  m: b.Module,
+  func: number,
+  expr: number,
+): number {
+  if (b.getExpressionType(expr) !== b.v128) return 0;
+  return synthesize(m, func, expr, false, true);
+}
+
+function synthesize(
+  m: b.Module,
+  func: number,
+  root: number,
+  scalar: boolean,
+  block: boolean,
+): number {
   const xor = scalar ? b.XorInt64 : b.XorVec128;
   const and = scalar ? b.AndInt64 : b.AndVec128;
   const or = scalar ? b.OrInt64 : b.OrVec128;
   let anchor = 0,
     shifts = 0;
+  let nonlinear = false;
   const locals = new Map<number, bigint[]>();
+  let inputLocal = -1;
   let remaining = 256;
   function evaluate(expr: number): bigint[] | undefined {
     if (--remaining < 0) return;
     const n = b.getExpressionInfo(expr);
+    if (
+      block &&
+      !anchor &&
+      !locals.size &&
+      (inputValue(expr) ||
+        (n.id === b.BinaryId &&
+          (n as b.BinaryInfo).op === xor &&
+          inputValue((n as b.BinaryInfo).left) &&
+          inputValue((n as b.BinaryInfo).right)))
+    ) {
+      anchor = expr;
+      if (n.id === b.LocalGetId) inputLocal = (n as b.LocalGetInfo).index;
+      return identity;
+    }
     if (
       n.id === b.LoadId ||
       (n.id === b.BinaryId &&
@@ -96,7 +162,10 @@ export function nibbleTableStore(
         return v;
       }
       case b.LocalGetId:
-        return locals.get((n as b.LocalGetInfo).index);
+        return (
+          locals.get((n as b.LocalGetInfo).index) ??
+          ((n as b.LocalGetInfo).index === inputLocal ? identity : undefined)
+        );
       case b.LocalSetId: {
         const s = n as b.LocalSetInfo;
         const v = evaluate(s.value);
@@ -186,7 +255,12 @@ export function nibbleTableStore(
           else if (a === 0n || c === 0n) out.push(s.op === and ? 0n : a | c);
           else if (a === one || c === one)
             out.push(s.op === or ? one : a === one ? c : a);
-          else return;
+          else {
+            const exact = nibbleGate(a, c, s.op === or);
+            if (exact === undefined) return;
+            nonlinear = true;
+            out.push(exact);
+          }
         }
         return out;
       }
@@ -195,8 +269,9 @@ export function nibbleTableStore(
     }
   }
 
-  const v = evaluate(store.value);
-  if (!v || !anchor || shifts < 6) return 0;
+  const v = evaluate(root);
+  if (block && !nonlinear) return 0;
+  if (!v || !anchor || (shifts < 6 && !(nonlinear && shifts >= 3))) return 0;
   const output = tables(v);
   if (!output) return 0;
   const saved = [];
@@ -239,9 +314,5 @@ export function nibbleTableStore(
     ],
     scalar ? b.i64 : b.v128,
   );
-  const copy = m.copyExpression(expr);
-  (
-    b as unknown as { _BinaryenStoreSetValue(e: number, v: number): void }
-  )._BinaryenStoreSetValue(copy, value);
-  return copy;
+  return value;
 }

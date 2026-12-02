@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { nibbleTableStore } from "../lib/nibble-tables.js";
+import { nibbleTableStore, nibbleTableBlock } from "../lib/nibble-tables.js";
 
 function make(value) {
   let x = "(local.tee $saved (v128.load (local.get $src)))";
@@ -54,3 +54,55 @@ for (let i = 0; i < 256; i++) {
 console.log(
   "Nibble lookup synthesis preserved affine constants and live locals and rejected cross-byte dependencies.",
 );
+
+// This is a value inside a larger expression. The saved bit plane is read
+// after the substitution, and the input parameter can be used repeatedly.
+function circuit(distance) {
+  const operand = `(v128.and
+    (i8x16.shr_u (local.get $x) (i32.const ${distance}))
+    (v128.const i32x4 0x11111111 0x11111111 0x11111111 0x11111111))`;
+  const m = b.parseText(`(module (memory (export "memory") 1)
+    (func $work (param $x v128) (result v128) (local $plane v128)
+      (v128.xor
+        (block (result v128)
+          (local.set $plane (i8x16.shr_u (local.get $x) (i32.const 1)))
+          (i8x16.shl
+            (v128.or ${operand}
+              (v128.and (local.get $plane)
+                (v128.const i32x4 0x11111111 0x11111111 0x11111111 0x11111111)))
+            (i32.const 1)))
+        (local.get $plane)))
+    (func (export "apply") (v128.store (i32.const 0)
+      (call $work (v128.load (i32.const 0))))))`);
+  m.setFeatures(b.Features.SIMD128);
+  return m;
+}
+for (const distance of [2, 4]) {
+  const m = circuit(distance);
+  const f = m.getFunction("work");
+  const outer = b.getFunctionInfo(f).body;
+  const block = b.getExpressionInfo(outer).left;
+  const replacement = nibbleTableBlock(m, f, block);
+  if (distance === 4) {
+    // Each output would mix bits 1 and 4 nonlinearly across nibbles.
+    assert.equal(replacement, 0);
+  } else {
+    assert.ok(replacement);
+    const original = (await WebAssembly.instantiate(m.emitBinary())).instance
+      .exports;
+    b._BinaryenBinarySetLeft(outer, replacement);
+    assert.ok(m.validate());
+    const optimized = (await WebAssembly.instantiate(m.emitBinary())).instance
+      .exports;
+    for (let offset = 0; offset < 256; offset += 16) {
+      const outputs = [original, optimized].map((api) => {
+        const bytes = new Uint8Array(api.memory.buffer, 0, 16);
+        bytes.set(Array.from({ length: 16 }, (_, i) => offset + i));
+        api.apply();
+        return bytes.slice();
+      });
+      assert.deepEqual(...outputs);
+    }
+  }
+  m.dispose();
+}
