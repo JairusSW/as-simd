@@ -6,6 +6,24 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-jsc-native", "index-native", "index-x64"],
+  ["hub-jsc-handwritten", "index-handwritten", "index-x64"],
+  ...["index-portable", "scheduled-portable"].map((mode) => [
+    "hub-jsc-" + mode,
+    "index-native",
+    mode,
+  ]),
+  ...[65536, 1048576, 16777216].map((n) => [
+    "hub-jsc-size-" + n,
+    "index-native",
+    "index-x64",
+  ]),
+  ...["canada", "citm_catalog", "twitter"].map((name) => [
+    "hub-jsc-model-" + name,
+    "models/" + name + "-native",
+    "models/" + name + "-x64",
+  ]),
+  ["hub-jsc-utf", "installed-utf-native", "installed-utf-x64"],
   ["hub-stream-order-native", "stream-order", "index-native"],
   ["hub-stream-order-handwritten", "stream-order", "index-handwritten"],
   ["hub-stream-order-complement", "stream-order", "index-x64"],

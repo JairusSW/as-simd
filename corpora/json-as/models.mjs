@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import os from "node:os";
+import { hostSnapshot } from "../host-snapshot.mjs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -68,6 +69,7 @@ if (options.includes("--verify")) {
     "Both typed model round trips agree with the input and serialize identically.",
   );
 } else {
+  const host = hostSnapshot();
   const calls = Math.max(2, Math.min(32, Math.ceil(4194304 / encoded.length)));
   for (const phase of ["parse", "serialize"]) {
     const samples = [];
@@ -85,9 +87,7 @@ if (options.includes("--verify")) {
         payload,
         phase,
         arch: process.arch,
-        node: process.version,
-        cpu: os.cpus()[0].model,
-        v8: process.versions.v8,
+        ...host,
         inputSha256: hash(bytes),
         moduleSha256,
         calls,
