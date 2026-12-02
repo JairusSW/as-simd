@@ -160,3 +160,17 @@ export function copyVectorAlias(dst: usize, src: usize): usize {
   store<VectorBlock>(dst, load<VectorWord>(src, 1), 2);
   return sizeof<VectorBlock>() + alignof<VectorWord>() + sizeOfParameter<u8>();
 }
+
+import { move } from "./generic-memory-fixture";
+
+export function moveGenericVector(dst: usize, src: usize): usize {
+  return move<VectorBlock>(dst, src);
+}
+
+export function moveGenericDouble(dst: usize, src: usize): usize {
+  return move<f64>(dst, src);
+}
+
+export function moveGenericByte(dst: usize, src: usize): usize {
+  return move<u8>(dst, src);
+}

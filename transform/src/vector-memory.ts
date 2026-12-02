@@ -9,6 +9,9 @@ import {
   VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
+const primitive = new Set(
+  "bool i8 u8 i16 u16 i32 u32 i64 u64 isize usize f32 f64".split(" "),
+);
 const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 
 function bindingNames(statements: Node[], names: Set<string>): void {
@@ -27,7 +30,12 @@ function bindingNames(statements: Node[], names: Set<string>): void {
 
 /** Rewrite only calls referring to the unshadowed builtins. Scalar memory
  * accesses and member calls keep their original AssemblyScript behavior. */
-export function lowerVectorMemory(source: Source): void {
+export function lowerVectorMemory(
+  source: Source,
+  direct: boolean,
+  helper: string,
+): boolean {
+  let usesHelper = false;
   // Top-level type declarations can refer forward. Follow non-generic alias
   // chains to the builtin only, and leave locally shadowed names to asc.
   const aliases = new Set(["v128"]);
@@ -50,7 +58,7 @@ export function lowerVectorMemory(source: Source): void {
       }
     }
   }
-  const visit = (node: Node, outer: Set<string>) => {
+  const visit = (node: Node, outer: Set<string>): Node => {
     const scope = node as Node & {
       statements?: Node[];
       members?: Node[];
@@ -66,6 +74,16 @@ export function lowerVectorMemory(source: Source): void {
     for (const param of scope.signature?.parameters ?? [])
       names.add(param.name.text);
     for (const type of scope.typeParameters ?? []) names.add(type.name.text);
+    for (const [key, value] of Object.entries(node)) {
+      if (value instanceof Node && !(value instanceof Source)) {
+        const child = visit(value, names);
+        if (child !== value)
+          (node as unknown as Record<string, Node>)[key] = child;
+      } else if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++)
+          if (value[i] instanceof Node) value[i] = visit(value[i], names);
+      }
+    }
     if (
       node instanceof CallExpression &&
       node.expression instanceof IdentifierExpression
@@ -73,6 +91,7 @@ export function lowerVectorMemory(source: Source): void {
       const op = node.expression.text;
       const t = node.typeArguments?.[0];
       if (
+        direct &&
         !names.has("v128") &&
         !names.has(op) &&
         builtins.has(op) &&
@@ -102,18 +121,47 @@ export function lowerVectorMemory(source: Source): void {
             Node.createIntegerLiteralExpression(i64_new(value), node.range),
           ];
         }
+      } else if (
+        builtins.has(op) &&
+        !names.has(op) &&
+        t instanceof NamedTypeNode &&
+        node.typeArguments?.length === 1 &&
+        !primitive.has(t.name.identifier.text) &&
+        (op === "load" || op === "store" || node.args.length === 0)
+      ) {
+        // Let asc resolve generic parameters, imported aliases, and user
+        // classes. Preserve the original scalar builtin and its immediates.
+        usesHelper = true;
+        const member = (name: string) =>
+          Node.createPropertyAccessExpression(
+            Node.createIdentifierExpression(helper, node.range),
+            Node.createIdentifierExpression(name, node.range),
+            node.range,
+          );
+        if (op === "sizeof" || op === "alignof") {
+          node.expression = member(op === "sizeof" ? "size" : "alignment");
+        } else {
+          const call = (name: string, args: typeof node.args) =>
+            Node.createCallExpression(
+              member(name),
+              node.typeArguments,
+              args,
+              node.range,
+            );
+          return Node.createTernaryExpression(
+            call("isVector", []),
+            call(op === "load" ? "vectorLoad" : "vectorStore", node.args),
+            node,
+            node.range,
+          );
+        }
       }
     }
-    for (const value of Object.values(node)) {
-      if (value instanceof Node && !(value instanceof Source))
-        visit(value, names);
-      else if (Array.isArray(value))
-        for (const child of value)
-          if (child instanceof Node) visit(child, names);
-    }
+    return node;
   };
   const declared = new Set<string>();
   bindingNames(source.statements, declared);
-  for (const alias of aliases) declared.delete(alias);
+  if (direct) for (const alias of aliases) declared.delete(alias);
   for (const statement of source.statements) visit(statement, declared);
+  return usesHelper;
 }

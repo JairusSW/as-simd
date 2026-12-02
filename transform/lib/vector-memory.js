@@ -1,4 +1,5 @@
 import { CallExpression, IdentifierExpression, ImportStatement, NamedTypeNode, Node, Source, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+const primitive = new Set("bool i8 u8 i16 u16 i32 u32 i64 u64 isize usize f32 f64".split(" "));
 const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 function bindingNames(statements, names) {
     for (const stmt of statements) {
@@ -19,7 +20,8 @@ function bindingNames(statements, names) {
         }
     }
 }
-export function lowerVectorMemory(source) {
+export function lowerVectorMemory(source, direct, helper) {
+    let usesHelper = false;
     const aliases = new Set(["v128"]);
     const pending = source.statements.filter((stmt) => stmt instanceof TypeDeclaration && !stmt.typeParameters?.length);
     for (let previous = 0; previous !== aliases.size;) {
@@ -46,11 +48,24 @@ export function lowerVectorMemory(source) {
             names.add(param.name.text);
         for (const type of scope.typeParameters ?? [])
             names.add(type.name.text);
+        for (const [key, value] of Object.entries(node)) {
+            if (value instanceof Node && !(value instanceof Source)) {
+                const child = visit(value, names);
+                if (child !== value)
+                    node[key] = child;
+            }
+            else if (Array.isArray(value)) {
+                for (let i = 0; i < value.length; i++)
+                    if (value[i] instanceof Node)
+                        value[i] = visit(value[i], names);
+            }
+        }
         if (node instanceof CallExpression &&
             node.expression instanceof IdentifierExpression) {
             const op = node.expression.text;
             const t = node.typeArguments?.[0];
-            if (!names.has("v128") &&
+            if (direct &&
+                !names.has("v128") &&
                 !names.has(op) &&
                 builtins.has(op) &&
                 t instanceof NamedTypeNode &&
@@ -73,20 +88,31 @@ export function lowerVectorMemory(source) {
                     ];
                 }
             }
+            else if (builtins.has(op) &&
+                !names.has(op) &&
+                t instanceof NamedTypeNode &&
+                node.typeArguments?.length === 1 &&
+                !primitive.has(t.name.identifier.text) &&
+                (op === "load" || op === "store" || node.args.length === 0)) {
+                usesHelper = true;
+                const member = (name) => Node.createPropertyAccessExpression(Node.createIdentifierExpression(helper, node.range), Node.createIdentifierExpression(name, node.range), node.range);
+                if (op === "sizeof" || op === "alignof") {
+                    node.expression = member(op === "sizeof" ? "size" : "alignment");
+                }
+                else {
+                    const call = (name, args) => Node.createCallExpression(member(name), node.typeArguments, args, node.range);
+                    return Node.createTernaryExpression(call("isVector", []), call(op === "load" ? "vectorLoad" : "vectorStore", node.args), node, node.range);
+                }
+            }
         }
-        for (const value of Object.values(node)) {
-            if (value instanceof Node && !(value instanceof Source))
-                visit(value, names);
-            else if (Array.isArray(value))
-                for (const child of value)
-                    if (child instanceof Node)
-                        visit(child, names);
-        }
+        return node;
     };
     const declared = new Set();
     bindingNames(source.statements, declared);
-    for (const alias of aliases)
-        declared.delete(alias);
+    if (direct)
+        for (const alias of aliases)
+            declared.delete(alias);
     for (const statement of source.statements)
         visit(statement, declared);
+    return usesHelper;
 }

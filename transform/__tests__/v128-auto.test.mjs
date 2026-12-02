@@ -210,6 +210,23 @@ for (const name of ["v128-native", "v128-native-x64", "v128-fallback"]) {
   api.overlappingTransfer(ptr);
   assert.deepEqual(bytes.slice(ptr, ptr + 32), expected);
   for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
+  for (const [name, width, layout] of [
+    ["moveGenericVector", 16, 20],
+    ["moveGenericDouble", 8, 11],
+    ["moveGenericByte", 1, 1],
+  ]) {
+    const expected = bytes.slice(ptr, ptr + 32);
+    expected.copyWithin(5, 1, 1 + width);
+    assert.equal(api[name](ptr + 3, ptr), layout);
+    assert.deepEqual(bytes.slice(ptr, ptr + 32), expected, name);
+    for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
+  }
+  const beforeFault = bytes.slice(ptr, ptr + 32);
+  assert.throws(
+    () => api.moveGenericVector(ptr, bytes.length - 9),
+    WebAssembly.RuntimeError,
+  );
+  assert.deepEqual(bytes.slice(ptr, ptr + 32), beforeFault);
   assert.equal(api.copyVectorAlias(ptr + 96, ptr), 21);
   assert.deepEqual(
     bytes.slice(ptr + 98, ptr + 114),

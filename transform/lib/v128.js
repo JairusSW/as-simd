@@ -28,13 +28,12 @@ const VECTOR_NAMES = [
 ];
 export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) {
     let rewritten = 0;
-    for (const source of parser.sources) {
+    const sources = parser.sources.filter((source) => !(source.internalPath.startsWith(libraryPrefix) &&
+        Object.hasOwn(libraryFiles, source.internalPath.slice(libraryPrefix.length))) && !isAsSimdSource(source.normalizedPath, baseDir));
+    const hasVectors = injectV128 &&
+        sources.some((source) => /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text));
+    for (const source of sources) {
         const dependency = source.internalPath.startsWith(libraryPrefix);
-        if (dependency &&
-            Object.hasOwn(libraryFiles, source.internalPath.slice(libraryPrefix.length)))
-            continue;
-        if (isAsSimdSource(source.normalizedPath, baseDir))
-            continue;
         const declared = declaredNames(source);
         const needed = VECTOR_NAMES.filter((name) => (injectV128 ||
             (name !== "v128" && !LANES.some((lane) => lane === name))) &&
@@ -47,14 +46,21 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0" &&
             source.text.includes("StaticArray") &&
             source.text.includes("v128");
-        if (!needed.length && !optimizeArrays)
+        const inspectMemory = hasVectors && /\b(?:load|store|sizeof|alignof)\s*</.test(source.text);
+        if (!needed.length && !optimizeArrays && !inspectMemory)
             continue;
-        if (needed.includes("v128") &&
-            /\b(?:load|store|sizeof|alignof)\s*</.test(source.text))
-            lowerVectorMemory(source);
         const specifier = dependency
             ? "as-simd/assembly/index"
             : computeVectorImportSpecifier(source.normalizedPath, baseDir);
+        if (inspectMemory) {
+            let alias = "__as_simd_memory";
+            while (source.text.includes(alias))
+                alias += "_";
+            if (lowerVectorMemory(source, needed.includes("v128"), alias)) {
+                const module = specifier.replace(/index$/, "v128/generic-memory");
+                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, source));
+            }
+        }
         if (needed.includes("v128") &&
             /\b(?:store|bitmask|all_true|any_true)\b/.test(source.text) &&
             process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
