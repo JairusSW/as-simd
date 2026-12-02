@@ -27,3 +27,10 @@ for target in arm64 x64; do
   AS_SIMD_TARGET="$target" "$asc" corpora/pixels/expand.ts --config none --enable simd -O3 --transform ./transform -o "$out/pixels-$target.wasm"
 done
 node corpora/check.mjs "$out/pixels-native.wasm" "$out/pixels-hand.wasm" "$out/pixels-arm64.wasm" "$out/pixels-x64.wasm"
+for entry in expand hand; do
+  "$asc" "corpora/dot/$entry.ts" --config none --enable simd -O3 -o "$out/dot-$entry.wasm"
+done
+for target in arm64 x64; do
+  AS_SIMD_TARGET="$target" "$asc" corpora/dot/expand.ts --config none --enable simd -O3 --transform ./transform -o "$out/dot-$target.wasm"
+done
+node corpora/check.mjs "$out/dot-expand.wasm" "$out/dot-hand.wasm" "$out/dot-arm64.wasm" "$out/dot-x64.wasm"

@@ -1,3 +1,4 @@
+import { fusePairwiseProduct } from "./dot-product.js";
 import b from "assemblyscript/binaryen";
 
 const extremum = new Map<number, number>();
@@ -75,7 +76,8 @@ export class VectorReductionRewriter {
   rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.UnaryId) return expr;
     const test = b.getExpressionInfo(expr) as b.UnaryInfo;
-    if (test.op !== b.AnyTrueVec128) return expr;
+    if (test.op !== b.AnyTrueVec128)
+      return fusePairwiseProduct(this.module, test, expr);
     const root = b.getExpressionInfo(test.value) as b.BinaryInfo;
     if (root.id !== b.BinaryId || root.op !== b.OrVec128) return expr;
     let predicate: b.BinaryInfo | undefined;
