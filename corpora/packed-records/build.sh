@@ -19,6 +19,9 @@ src=corpora/packed-records/imported.ts
 AS_SIMD_TARGET=x64 AS_SIMD_PACKED_TRANSFERS=0 "$asc" "$src" --config none --exportRuntime --enable simd -O3 --transform ./transform -o "$out/imported-records-isolated.wasm"
 AS_SIMD_TARGET=x64 "$asc" "$src" --config none --exportRuntime --enable simd -O3 --transform ./transform -o "$out/imported-records-x64.wasm"
 node corpora/packed-records/check.mjs "$out"/imported-records-*.wasm
+# These receipts predate zero-vector normalization in escaping arrays.
+# Both benchmarks explicitly initialize every element before reading it.
+export AS_SIMD_LEGACY_ARRAY_READS=1
 src=corpora/packed-records/methods.ts
 "$asc" "$src" --config none --enable simd --exportRuntime -O3 -o "$out/methods-native.wasm"
 for mode in 0 1; do

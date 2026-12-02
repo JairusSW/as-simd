@@ -70,7 +70,11 @@ export function injectPortableVectors(
     sources.some((source) =>
       /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text),
     );
-  if (hasVectors && entry) {
+  if (
+    hasVectors &&
+    entry &&
+    process.env["AS_SIMD_LEGACY_ARRAY_READS"] !== "1"
+  ) {
     const helper = "__as_simd_collectionLoad";
     const module = computeVectorImportSpecifier(
       entry.normalizedPath,
