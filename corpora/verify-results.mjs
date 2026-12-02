@@ -350,3 +350,11 @@ for (const [receipt, baseline, candidate] of pairs) {
     );
   }
 }
+
+const nativeListing = JSON.parse(readFileSync(resolve(corpus, "results/hub-v8-native-instructions.json"), "utf8"));
+for (const name of ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]) {
+  const record = nativeListing.modules.find(m => m.path === "build/corpora/" + name + ".wasm");
+  const wasm = readFileSync(resolve(build, name + ".wasm"));
+  if (record?.sha256 !== createHash("sha256").update(wasm).digest("hex"))
+    throw Error("Native instruction listing differs from rebuilt " + name);
+}
