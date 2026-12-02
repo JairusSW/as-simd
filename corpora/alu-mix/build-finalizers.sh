@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/corpora/alu-mix
 mkdir -p "$out"
+unset AS_SIMD_LOOP_CONSTANTS AS_SIMD_MIXED_LANES
 for mode in plain mixed gp; do
   set --
   rule=0
