@@ -29,3 +29,10 @@ for mode in off auto; do
   AS_SIMD_TARGET= AS_SIMD_COMPACT_CURSOR=$flag AS_SIMD_PORTABLE_STREAMS=0 node_modules/.bin/asc corpora/compact-backedge/live.ts --config none --enable simd -O3 --transform ./transform -o "$out/live-$mode.wasm"
 done
 node corpora/compact-backedge/live.mjs
+for mode in group x64; do
+  flag=0
+  if [ "$mode" = group ]; then flag=1; fi
+  AS_SIMD_TARGET=x64 AS_SIMD_GROUP_CURSOR=$flag node_modules/.bin/asc corpora/relative-pointers/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/$mode.wasm"
+done
+node corpora/check.mjs "$out/off.wasm" "$out/group.wasm" "$out/x64.wasm"
+node corpora/compact-backedge/check.mjs "$out/off.wasm" "$out/group.wasm" "$out/x64.wasm"

@@ -211,6 +211,51 @@ class InductionOffsets extends ExpressionRewriter {
             : expr;
     }
 }
+function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterIndex, savedIndex, groupedCursor }) {
+    const loop = b.getExpressionInfo(expr);
+    const getCount = () => m.local.get(counterIndex, b.i32);
+    const api = b;
+    const local = () => api._BinaryenFunctionAddVar(func, b.i32);
+    const ptr = (i) => m.local.get(i, b.i32);
+    const deltas = new Map();
+    const init = [], restore = [];
+    for (const index of strides.keys()) {
+        if (index === dst)
+            continue;
+        const delta = local();
+        deltas.set(index, delta);
+        init.push(m.local.set(delta, m.i32.sub(ptr(index), ptr(dst))));
+        restore.push(m.local.set(index, m.i32.add(ptr(dst), ptr(delta))));
+    }
+    const n = local(), stop = local();
+    const label = loop.name + "-as-simd-bulk";
+    const chunk = loop.name + "-as-simd-chunk";
+    const relative = new RelativePointers(m, dst, deltas);
+    const max = () => m.i32.const(0x0fffffff);
+    const iterations = groupedCursor ? 4 : 1;
+    const template = relative.copy(store);
+    const operations = [template];
+    const cursorStride = new Map([[dst, 16]]);
+    for (let i = 1; i < iterations; ++i)
+        operations.push(new InductionOffsets(m, cursorStride, i).copy(template));
+    const hasChunk = () => groupedCursor ? m.i32.ge_u(getCount(), m.i32.const(4)) : getCount();
+    const bounded = m.select(m.i32.lt_u(getCount(), max()), getCount(), max());
+    return m.block(null, [
+        m.if(hasChunk(), m.block(null, [...init, m.loop(chunk, m.block(null, [
+                m.local.set(n, groupedCursor ? m.i32.and(bounded, m.i32.const(-4)) : bounded),
+                m.local.set(stop, m.i32.add(ptr(dst), m.i32.shl(ptr(n), m.i32.const(4)))),
+                m.loop(label, m.block(null, [
+                    ...operations,
+                    m.local.set(dst, m.i32.add(ptr(dst), m.i32.const(16 * iterations))),
+                    m.br(label, m.i32.ne(ptr(dst), ptr(stop))),
+                ])),
+                m.local.set(counterIndex, m.i32.sub(getCount(), ptr(n))),
+                m.br(chunk, hasChunk()),
+            ])), ...restore])),
+        ...(groupedCursor ? [expr] : [m.local.set(savedIndex, m.i32.const(0)),
+            m.local.set(counterIndex, m.i32.const(-1))]),
+    ]);
+}
 export class VectorLoopUnroller {
     module;
     constructor(module) {
@@ -328,43 +373,19 @@ export class VectorLoopUnroller {
             strides.set(set.index, step);
             body.pop();
         }
-        if (compact) {
+        const groupedCursor = !range && simdTarget() === "x64" && budget.loads >= 2 &&
+            budget.stores === 1 && factor === 4 && process.env["AS_SIMD_GROUP_CURSOR"] === "1";
+        if (compact || groupedCursor) {
             const store = body.length === 1 && node(body[0], b.StoreId);
             const dst = store ? node(store.ptr, b.LocalGetId)?.index : undefined;
-            if (!header || dst === undefined || !strides.has(dst) || strides.size < 2 ||
-                ![...strides.values()].every(step => step === 16))
-                return expr;
-            const api = b;
-            const local = () => api._BinaryenFunctionAddVar(func, b.i32);
-            const ptr = (i) => m.local.get(i, b.i32);
-            const deltas = new Map();
-            const init = [], restore = [];
-            for (const index of strides.keys()) {
-                if (index === dst)
-                    continue;
-                const delta = local();
-                deltas.set(index, delta);
-                init.push(m.local.set(delta, m.i32.sub(ptr(index), ptr(dst))));
-                restore.push(m.local.set(index, m.i32.add(ptr(dst), ptr(delta))));
+            if (header && dst !== undefined && strides.has(dst) && strides.size >= 2 &&
+                [...strides.values()].every(step => step === 16)) {
+                return pointerTerminatedLoop(m, func, expr, body[0], strides, {
+                    dst, counterIndex, savedIndex, groupedCursor,
+                });
             }
-            const n = local(), stop = local();
-            const chunk = loop.name + "-as-simd-chunk";
-            const relative = new RelativePointers(m, dst, deltas);
-            const max = () => m.i32.const(0x0fffffff);
-            return m.block(null, [
-                m.if(getCount(), m.block(null, [...init, m.loop(chunk, m.block(null, [
-                        m.local.set(n, m.select(m.i32.lt_u(getCount(), max()), getCount(), max())),
-                        m.local.set(stop, m.i32.add(ptr(dst), m.i32.shl(ptr(n), m.i32.const(4)))),
-                        m.loop(loop.name, m.block(null, [
-                            relative.copy(body[0]),
-                            m.local.set(dst, m.i32.add(ptr(dst), m.i32.const(16))),
-                            m.br(loop.name, m.i32.ne(ptr(dst), ptr(stop))),
-                        ])),
-                        m.br(chunk, m.local.tee(counterIndex, m.i32.sub(getCount(), ptr(n)), b.i32)),
-                    ])), ...restore])),
-                m.local.set(savedIndex, m.i32.const(0)),
-                m.local.set(counterIndex, m.i32.const(-1)),
-            ]);
+            if (compact)
+                return expr;
         }
         const initializers = [];
         let backedge;
