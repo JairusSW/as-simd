@@ -22,3 +22,24 @@ import { V128Fallback } from "./value";
 @inline export function alignment<T>(): usize {
   return isVector<T>() ? 4 : alignof<T>();
 }
+
+// Separate value forms let asc infer T and evaluate the argument once.
+@inline export function vectorValue<T>(value: T): bool {
+  return isVector<T>();
+}
+
+@inline export function referenceType<T>(): bool {
+  return isReference<T>() && !isVector<T>();
+}
+
+@inline export function referenceValue<T>(value: T): bool {
+  return referenceType<T>();
+}
+
+@inline export function managedType<T>(): bool {
+  return isManaged<T>() && !isVector<T>();
+}
+
+@inline export function managedValue<T>(value: T): bool {
+  return managedType<T>();
+}

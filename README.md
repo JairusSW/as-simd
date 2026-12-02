@@ -584,7 +584,7 @@ For AMD64 deployments on Bun/JavaScriptCore, set `AS_SIMD_TARGET=x64 AS_SIMD_ENG
 
 On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.
 
-Scalar builds also specialize generic memory helpers for `v128`. For example, `load<T>`, `store<T>`, `sizeof<T>()` and `alignof<T>()` use vector layout when called with a vector alias from another module. SIMD code in AssemblyScript packages imported from `node_modules` uses the same fallback as application source.
+Scalar builds also specialize generic memory helpers for `v128`. For example, `load<T>`, `store<T>`, `sizeof<T>()` and `alignof<T>()` use vector layout when called with a vector alias from another module. Generic `isVector`, `isManaged` and `isReference` predicates classify the fallback as a native vector, including when the compiler infers the type from a value. SIMD code in AssemblyScript packages imported from `node_modules` uses the same fallback as application source.
 
 The x64 transform can turn `src + offset` and `dst + offset` into independent stream pointers inside unrolled loops. For loops guarded by `pos + width <= length`, it can compute a stop position for full groups and use the original loop for the tail. The corpus includes indexed and handwritten pointer versions of thirteen buffer kernels.
 

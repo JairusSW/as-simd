@@ -85,7 +85,10 @@ export function injectPortableVectors(
       source.text.includes("StaticArray") &&
       source.text.includes("v128");
     const inspectMemory =
-      hasVectors && /\b(?:load|store|sizeof|alignof)\s*</.test(source.text);
+      hasVectors &&
+      /\b(?:(?:load|store|sizeof|alignof)\s*<|(?:isVector|isManaged|isReference)\s*[<(])/.test(
+        source.text,
+      );
     if (!needed.length && !optimizeArrays && !inspectMemory) continue;
     // Resolve the transform's own helpers from the application. A vector
     // dependency can carry an older nested as-simd in its node_modules.

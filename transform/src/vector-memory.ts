@@ -14,6 +14,11 @@ import {
 const primitive = new Set(
   "bool i8 u8 i16 u16 i32 u32 i64 u64 isize usize f32 f64".split(" "),
 );
+const traits = new Map([
+  ["isVector", ["isVector", "vectorValue"]],
+  ["isReference", ["referenceType", "referenceValue"]],
+  ["isManaged", ["managedType", "managedValue"]],
+]);
 const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 
 function bindingNames(statements: Node[], names: Set<string>): void {
@@ -93,6 +98,23 @@ export function lowerVectorMemory(
     ) {
       const op = node.expression.text;
       const t = node.typeArguments?.[0];
+      const trait = traits.get(op);
+      if (
+        trait &&
+        !names.has(op) &&
+        node.args.length <= 1 &&
+        (node.typeArguments?.length === 1 ||
+          (!node.typeArguments?.length && node.args.length === 1)) &&
+        !(t instanceof NamedTypeNode && primitive.has(t.name.identifier.text))
+      ) {
+        usesHelper = true;
+        node.expression = Node.createPropertyAccessExpression(
+          Node.createIdentifierExpression(helper, node.range),
+          Node.createIdentifierExpression(trait[node.args.length], node.range),
+          node.range,
+        );
+        return node;
+      }
       if (
         direct &&
         !names.has("v128") &&

@@ -196,3 +196,32 @@ export function readRelative(dst: usize, index: i32): void {
   records[2] = i64x2(30, 40);
   v128.store(dst, records.at(index));
 }
+
+import { byType, byValue } from "./vector-traits-generic";
+
+class TraitRecord { value: i32; }
+@unmanaged class PlainTraitRecord { value: i32; }
+
+export function typeTraits(kind: i32): i32 {
+  if (kind == 0) return byType<v128>() + (byValue(i8x16.splat(0)) << 3);
+  if (kind == 1) return byType<i32>() + (byValue(15) << 3);
+  if (kind == 2) return byType<TraitRecord>() + (byValue(new TraitRecord()) << 3);
+  if (kind == 3) return byType<PlainTraitRecord>() + (byValue(changetype<PlainTraitRecord>(8)) << 3);
+  return byType<TraitRecord | null>() + (byValue<TraitRecord | null>(null) << 3);
+}
+
+let traitCalls: i32;
+function nextVector(): v128 { traitCalls++; return i8x16.splat(1); }
+
+export function evaluatedTraits(): i32 {
+  traitCalls = 0;
+  const a = isVector<v128>(nextVector());
+  const b = isReference(nextVector());
+  const c = isManaged(nextVector());
+  return traitCalls * 10 + i32(a) + 2 * i32(b) + 4 * i32(c);
+}
+
+function shadowTrait(isManaged: (n: i32) => bool): bool {
+  return isManaged(3);
+}
+export function shadowedTrait(): bool { return shadowTrait((n: i32): bool => n == 3); }

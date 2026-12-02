@@ -1,6 +1,11 @@
 import { simpleType } from "./source-tree.js";
 import { CallExpression, IdentifierExpression, ImportStatement, IntegerLiteralExpression, NamedTypeNode, Node, Source, TypeDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 const primitive = new Set("bool i8 u8 i16 u16 i32 u32 i64 u64 isize usize f32 f64".split(" "));
+const traits = new Map([
+    ["isVector", ["isVector", "vectorValue"]],
+    ["isReference", ["referenceType", "referenceValue"]],
+    ["isManaged", ["managedType", "managedValue"]],
+]);
 const builtins = new Set(["load", "store", "sizeof", "alignof"]);
 function bindingNames(statements, names) {
     for (const stmt of statements) {
@@ -66,6 +71,17 @@ export function lowerVectorMemory(source, direct, helper) {
             node.expression instanceof IdentifierExpression) {
             const op = node.expression.text;
             const t = node.typeArguments?.[0];
+            const trait = traits.get(op);
+            if (trait &&
+                !names.has(op) &&
+                node.args.length <= 1 &&
+                (node.typeArguments?.length === 1 ||
+                    (!node.typeArguments?.length && node.args.length === 1)) &&
+                !(t instanceof NamedTypeNode && primitive.has(t.name.identifier.text))) {
+                usesHelper = true;
+                node.expression = Node.createPropertyAccessExpression(Node.createIdentifierExpression(helper, node.range), Node.createIdentifierExpression(trait[node.args.length], node.range), node.range);
+                return node;
+            }
             if (direct &&
                 !names.has("v128") &&
                 !names.has(op) &&

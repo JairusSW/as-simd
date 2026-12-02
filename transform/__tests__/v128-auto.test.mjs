@@ -347,3 +347,13 @@ for (const n of [0, 1, 2, 5, 8])
         JSON.stringify([n, target, start, end, i]),
       );
     }
+
+for (let kind = 0; kind < 5; kind++) {
+  const expected = [9, 0, 54, 36, 54][kind];
+  assert.equal(native.exports.typeTraits(kind), expected);
+  assert.equal(fallback.exports.typeTraits(kind), expected);
+}
+for (const { exports } of [native, fallback]) {
+  assert.equal(exports.evaluatedTraits(), 31);
+  assert.equal(exports.shadowedTrait(), 1);
+}
