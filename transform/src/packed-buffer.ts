@@ -198,6 +198,7 @@ export function lowerPackedBuffers(
     }
   }
 
+  const packed = new Set<Node>();
   const elements = new Map<Slot, Node[]>();
   const resolved = new Set<Node>();
   const inspectedCalls = new Set<Node>();
@@ -251,6 +252,17 @@ export function lowerPackedBuffers(
           inputs.set(node.value, fn);
     }
     for (const [node, parent] of refs) {
+      // Native vector arrays always use inline 16-byte elements, including
+      // parameters whose allocation site belongs to another module.
+      if (
+        native &&
+        node instanceof IdentifierExpression &&
+        parent instanceof ElementAccessExpression &&
+        parent.expression === node
+      ) {
+        const list = bindings.get(node.text);
+        if (list?.length === 1 && vectorArray(list[0].type)) packed.add(parent);
+      }
       const target = inputs.get(node);
       if (target && vectorConstructor(node)) {
         const list = constructors.get(target) ?? [];
@@ -284,7 +296,6 @@ export function lowerPackedBuffers(
     if (!inspectedCalls.has(call)) invalid.add(fn);
 
   const seen = new Set<Slot>();
-  const packed = new Set<Node>();
   let changed = false;
   for (const start of edges.keys()) {
     if (seen.has(start)) continue;
@@ -326,7 +337,10 @@ export function lowerPackedBuffers(
     }
     changed = true;
   }
-  if (changed && process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")
+  if (
+    (changed || packed.size) &&
+    process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0"
+  )
     return fuseArrayTransfers(statements, packed, alias) || !native;
   return changed && !native;
 }

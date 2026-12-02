@@ -138,6 +138,7 @@ export function lowerPackedBuffers(source, alias, native = false) {
             }
         }
     }
+    const packed = new Set();
     const elements = new Map();
     const resolved = new Set();
     const inspectedCalls = new Set();
@@ -186,6 +187,14 @@ export function lowerPackedBuffers(source, alias, native = false) {
                     inputs.set(node.value, fn);
         }
         for (const [node, parent] of refs) {
+            if (native &&
+                node instanceof IdentifierExpression &&
+                parent instanceof ElementAccessExpression &&
+                parent.expression === node) {
+                const list = bindings.get(node.text);
+                if (list?.length === 1 && vectorArray(list[0].type))
+                    packed.add(parent);
+            }
             const target = inputs.get(node);
             if (target && vectorConstructor(node)) {
                 const list = constructors.get(target) ?? [];
@@ -224,7 +233,6 @@ export function lowerPackedBuffers(source, alias, native = false) {
         if (!inspectedCalls.has(call))
             invalid.add(fn);
     const seen = new Set();
-    const packed = new Set();
     let changed = false;
     for (const start of edges.keys()) {
         if (seen.has(start))
@@ -260,7 +268,8 @@ export function lowerPackedBuffers(source, alias, native = false) {
         }
         changed = true;
     }
-    if (changed && process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")
+    if ((changed || packed.size) &&
+        process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")
         return fuseArrayTransfers(statements, packed, alias) || !native;
     return changed && !native;
 }
