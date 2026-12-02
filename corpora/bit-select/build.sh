@@ -8,6 +8,10 @@ asc=node_modules/.bin/asc
 for hand in 0 1; do
   "$asc" corpora/bit-select/index.ts --config none --enable simd -O3 --use "HAND=$hand" -o "$out/$hand.wasm"
 done
+for fuse in 0 1; do
+  AS_SIMD_TARGET=arm64 AS_SIMD_ARM_BITSELECT=$fuse "$asc" corpora/bit-select/index.ts --config none --enable simd -O3 --use HAND=0 --transform ./transform -o "$out/arm-$fuse.wasm"
+  cmp "$out/arm-$fuse.wasm" "$out/$fuse.wasm"
+done
 for mode in plain hand control auto hand-auto mask-first and-not; do
   set --
   hand=0
