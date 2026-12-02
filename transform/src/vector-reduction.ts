@@ -71,13 +71,15 @@ function sameThreshold(a: number, c: number): boolean {
 }
 
 export class VectorReductionRewriter {
+  private readonly fuseDots = process.env["AS_SIMD_TARGET"] === "x64";
+
   constructor(private readonly module: b.Module) {}
 
   rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.UnaryId) return expr;
     const test = b.getExpressionInfo(expr) as b.UnaryInfo;
     if (test.op !== b.AnyTrueVec128)
-      return fusePairwiseProduct(this.module, test, expr);
+      return this.fuseDots ? fusePairwiseProduct(this.module, test, expr) : expr;
     const root = b.getExpressionInfo(test.value) as b.BinaryInfo;
     if (root.id !== b.BinaryId || root.op !== b.OrVec128) return expr;
     let predicate: b.BinaryInfo | undefined;
