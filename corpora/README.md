@@ -147,3 +147,17 @@ node --prof-process build/twitter-parse.v8.log > build/twitter-parse.txt
 ```
 
 A handwritten escape counter tried four independent byte-lane accumulators and combined 64 blocks before reducing to a scalar sum. On the Ryzen it reached 0.95× plain SIMD and 0.84× the x64 optimizer on uniformly distributed bytes. This schedule stays experimental. Compare `index-native.wasm` or `index-x64.wasm` to `blocked-native.wasm` with `corpora/json-scan/run.mjs`. [Plain comparison](results/hub-block-count-plain.json), [optimizer comparison](results/hub-block-count-auto.json).
+
+### Whole-buffer copy and fill
+
+Three additional programs copy a span, zero a span and fill it with a byte. The transform recognizes ordinary counted loops using `v128.load`, `v128.store` and `i8x16.splat`. At 1 KiB and above it can use the engine's bulk-memory fast path. It checks both bounds and the direction of overlapping copies so observable writes on a trap still match the source. Shared memories retain their vector access order.
+
+| Ryzen 7 7800X3D | Copy | Clear | Fill |
+| --- | ---: | ---: | ---: |
+| 64 B vs plain SIMD | 0.92× | 0.95× | 1.30× |
+| 256 B vs plain SIMD | 0.92× | 0.95× | 1.21× |
+| 4 KiB vs plain SIMD | 1.60× | 1.49× | 1.57× |
+| 64 KiB vs plain SIMD | 1.55× | 2.13× | 2.22× |
+| 64 KiB vs handwritten bulk operation | 1.00× | 0.98× | 1.00× |
+
+Build and verify with `sh corpora/bulk-memory/build.sh`. Run `node corpora/bulk-memory/run.mjs build/corpora/bulk-native.wasm build/corpora/bulk-x64.wasm` under the host lock. For the handwritten comparison use `bulk-hand.wasm` first. The original 24-program geometric mean excludes these three programs. [Paired measurements](results/hub-bulk-memory.jsonl), [handwritten comparison](results/hub-bulk-memory-hand.jsonl).
