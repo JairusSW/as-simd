@@ -14,6 +14,26 @@ const compare = new Map([
     [b.GtUVecI8x16, (a, b) => a > b],
     [b.LtUVecI8x16, (a, b) => a < b],
 ]);
+function operandWithConstant(expr, op, constant) {
+    const n = b.getExpressionInfo(expr);
+    if (n.id !== b.BinaryId || n.op !== op)
+        return 0;
+    for (const [value, other] of [
+        [n.right, n.left],
+        [n.left, n.right],
+    ]) {
+        const literal = b.getExpressionInfo(value);
+        if (literal.id === b.ConstId && literal.value === constant)
+            return other;
+    }
+    return 0;
+}
+function complementedMask(expr) {
+    const low = operandWithConstant(expr, b.AndInt32, 65535);
+    return low
+        ? operandWithConstant(low, b.XorInt32, -1)
+        : operandWithConstant(expr, b.XorInt32, 65535);
+}
 export class ByteSetRewriter {
     module;
     constructor(module) {
@@ -22,7 +42,7 @@ export class ByteSetRewriter {
     rewrite(expr) {
         if (expr && b.getExpressionId(expr) === b.BinaryId) {
             const root = b.getExpressionInfo(expr);
-            if ([b.OrInt32, b.AndInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
+            if ([b.OrInt32, b.AndInt32, b.XorInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
                 const table = this.compileSet(root, expr);
                 if (table)
                     return table;
@@ -80,7 +100,13 @@ export class ByteSetRewriter {
             comparisons++;
             return Array.from({ length: 256 }, (_, i) => predicate(i, k));
         };
-        const set = parse(expr);
+        const inverse = root.type === b.i32 &&
+            process.env["AS_SIMD_TARGET"] === "x64" &&
+            process.env["AS_SIMD_COMPLEMENT_MASKS"] !== "0"
+            ? complementedMask(expr)
+            : 0;
+        const original = parse(inverse || expr);
+        const set = inverse ? original?.map((on) => !on) : original;
         if (!set || comparisons < 2 || !aliases.size)
             return 0;
         const m = this.module;
@@ -88,7 +114,24 @@ export class ByteSetRewriter {
         const low = () => m.v128.and(get(), m.v128.const(Array(16).fill(15)));
         const table = Array.from({ length: 16 }, (_, i) => (i + 1) & 15);
         const members = set.flatMap((v, i) => (v ? [i] : []));
-        let classified = classifyByteRange(m, set, get);
+        let classified = 0;
+        if (inverse) {
+            const start = set[128];
+            let edge = 1;
+            while (edge < 256 && set[(edge + 128) & 255] === start)
+                edge++;
+            let end = edge;
+            while (end < 256 && set[(end + 128) & 255] !== start)
+                end++;
+            if (edge < 256 && end === 256) {
+                const threshold = m.v128.const(Array(16).fill((edge + 128) & 255));
+                classified = start
+                    ? m.i8x16.lt_s(get(), threshold)
+                    : m.i8x16.ge_s(get(), threshold);
+            }
+        }
+        if (!classified)
+            classified = classifyByteRange(m, set, get);
         if (!classified && comparisons < 3)
             return 0;
         if (!classified &&

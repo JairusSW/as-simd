@@ -17,6 +17,30 @@ const compare = new Map<number, (a: number, b: number) => boolean>([
   [b.LtUVecI8x16, (a, b) => a < b],
 ]);
 
+function operandWithConstant(
+  expr: number,
+  op: number,
+  constant: number,
+): number {
+  const n = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (n.id !== b.BinaryId || n.op !== op) return 0;
+  for (const [value, other] of [
+    [n.right, n.left],
+    [n.left, n.right],
+  ]) {
+    const literal = b.getExpressionInfo(value) as b.ConstInfo;
+    if (literal.id === b.ConstId && literal.value === constant) return other;
+  }
+  return 0;
+}
+
+function complementedMask(expr: number): number {
+  const low = operandWithConstant(expr, b.AndInt32, 65535);
+  return low
+    ? operandWithConstant(low, b.XorInt32, -1)
+    : operandWithConstant(expr, b.XorInt32, 65535);
+}
+
 /** Compile unions and intersections of byte comparisons into nibble lookups. */
 export class ByteSetRewriter {
   constructor(private readonly module: b.Module) {}
@@ -24,7 +48,11 @@ export class ByteSetRewriter {
   rewrite(expr: number): number {
     if (expr && b.getExpressionId(expr) === b.BinaryId) {
       const root = b.getExpressionInfo(expr) as b.BinaryInfo;
-      if ([b.OrInt32, b.AndInt32, b.OrVec128, b.AndVec128].includes(root.op)) {
+      if (
+        [b.OrInt32, b.AndInt32, b.XorInt32, b.OrVec128, b.AndVec128].includes(
+          root.op,
+        )
+      ) {
         const table = this.compileSet(root, expr);
         if (table) return table;
       }
@@ -76,14 +104,37 @@ export class ByteSetRewriter {
       comparisons++;
       return Array.from({ length: 256 }, (_, i) => predicate(i, k));
     };
-    const set = parse(expr);
+    const inverse =
+      root.type === b.i32 &&
+      process.env["AS_SIMD_TARGET"] === "x64" &&
+      process.env["AS_SIMD_COMPLEMENT_MASKS"] !== "0"
+        ? complementedMask(expr)
+        : 0;
+    const original = parse(inverse || expr);
+    const set = inverse ? original?.map((on) => !on) : original;
     if (!set || comparisons < 2 || !aliases.size) return 0;
     const m = this.module;
     const get = () => m.local.get(aliases.values().next().value!, b.v128);
     const low = () => m.v128.and(get(), m.v128.const(Array(16).fill(15)));
     const table = Array.from({ length: 16 }, (_, i) => (i + 1) & 15);
     const members = set.flatMap((v, i) => (v ? [i] : []));
-    let classified = classifyByteRange(m, set, get);
+    let classified = 0;
+    if (inverse) {
+      // Walk the signed-byte order: a single transition needs one signed
+      // comparison and avoids complementing the extracted bits in GP registers.
+      const start = set[128];
+      let edge = 1;
+      while (edge < 256 && set[(edge + 128) & 255] === start) edge++;
+      let end = edge;
+      while (end < 256 && set[(end + 128) & 255] !== start) end++;
+      if (edge < 256 && end === 256) {
+        const threshold = m.v128.const(Array(16).fill((edge + 128) & 255));
+        classified = start
+          ? m.i8x16.lt_s(get(), threshold)
+          : m.i8x16.ge_s(get(), threshold);
+      }
+    }
+    if (!classified) classified = classifyByteRange(m, set, get);
     if (!classified && comparisons < 3) return 0;
     if (
       !classified &&

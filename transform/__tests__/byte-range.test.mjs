@@ -155,3 +155,70 @@ sparse.dispose();
 console.log(
   "Sparse byte classifiers matched every adjacent byte pair and rejected colliding nonmembers.",
 );
+
+const complements = new b.Module();
+complements.setFeatures(b.Features.SIMD128);
+complements.setMemory(1, 1, "memory");
+for (const end of [0, 1, 63, 127, 128, 129, 191, 192, 254, 255]) {
+  for (const form of ["clamped", "xor", "upper"]) {
+    const lanes = () => complements.local.get(1, b.v128);
+    const k = (n) => complements.i8x16.splat(complements.i32.const(n));
+    const lower = complements.i8x16.bitmask(
+      complements.i8x16.ge_u(lanes(), k(128)),
+    );
+    const upper = complements.i8x16.bitmask(
+      complements.i8x16.le_u(lanes(), k(end)),
+    );
+    const between = complements.i32.and(lower, upper);
+    const complement = complements.i32.xor(
+      complements.i32.const(form === "xor" ? 65535 : -1),
+      between,
+    );
+    const expr =
+      form === "clamped"
+        ? complements.i32.and(complements.i32.const(65535), complement)
+        : complement;
+    const rewritten = new ByteSetRewriter(complements).rewrite(expr);
+    if (end === 191 && form !== "upper") assert.notEqual(rewritten, expr);
+    const name = form + end;
+    complements.addFunction(
+      name,
+      b.i32,
+      b.i32,
+      [b.v128],
+      complements.block(
+        null,
+        [
+          complements.local.set(
+            1,
+            complements.v128.load(0, 1, complements.local.get(0, b.i32)),
+          ),
+          rewritten,
+        ],
+        b.i32,
+      ),
+    );
+    complements.addFunctionExport(name, name);
+  }
+}
+const {
+  instance: { exports: inverseApi },
+} = await WebAssembly.instantiate(complements.emitBinary());
+const mixed = new Uint8Array(inverseApi.memory.buffer, 1, 16);
+for (let byte = 0; byte < 256; byte++) {
+  for (let i = 0; i < 16; i++) mixed[i] = byte + 37 * i;
+  for (const end of [0, 1, 63, 127, 128, 129, 191, 192, 254, 255]) {
+    let expected = 0;
+    for (let i = 0; i < 16; i++)
+      if (mixed[i] < 128 || mixed[i] > end) expected |= 1 << i;
+    for (const form of ["xor", "clamped", "upper"])
+      assert.equal(
+        inverseApi[form + end](1),
+        form === "upper" ? expected | -65536 : expected,
+      );
+  }
+}
+complements.dispose();
+console.log(
+  "Complemented predicates preserved every byte classification and all observable upper mask bits.",
+);
