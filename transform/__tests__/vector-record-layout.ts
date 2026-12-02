@@ -49,3 +49,9 @@ export function constructed(): i64 {
   box.value = i64x2.splat(91);
   return i64x2.extract_lane(copy, 1) + load<i64>(changetype<usize>(box) + offsetof<Slot<v128>>("value"));
 }
+
+let retained: Slot<Block> | null;
+export function firstLane(): i64 {
+  retained = new Slot<Block>();
+  return i64x2.extract_lane(retained!.value, 0);
+}

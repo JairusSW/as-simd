@@ -164,20 +164,6 @@ export function initializeVectorDefaults(program, baseDir) {
     if (!defaults.size)
         return;
     inlineVectorFields(program, defaults);
-    for (const global of program.elementsByName.values()) {
-        if (!(global instanceof Global))
-            continue;
-        const decl = global.declaration;
-        if (!(decl instanceof VariableDeclaration || decl instanceof FieldDeclaration) ||
-            !decl.type || decl.initializer ||
-            decl.flags & (32768 | 4 | 128))
-            continue;
-        const type = program.resolver.resolveType(decl.type, null, global.parent, null, 1);
-        const cls = type && !type.isNullableReference && type.getClass();
-        const zero = cls && defaults.get(cls.prototype);
-        if (zero)
-            decl.initializer = Node.createIdentifierExpression(zero, decl.range);
-    }
     const resolve = program.resolver.resolveProperty;
     program.resolver.resolveProperty = function (bound, mode) {
         const property = resolve.call(this, bound, mode);
@@ -199,6 +185,20 @@ export function initializeVectorDefaults(program, baseDir) {
         }
         return property;
     };
+    for (const global of program.elementsByName.values()) {
+        if (!(global instanceof Global))
+            continue;
+        const decl = global.declaration;
+        if (!(decl instanceof VariableDeclaration || decl instanceof FieldDeclaration) ||
+            !decl.type || decl.initializer ||
+            decl.flags & (32768 | 4 | 128))
+            continue;
+        const type = program.resolver.resolveType(decl.type, null, global.parent, null, 1);
+        const cls = type && !type.isNullableReference && type.getClass();
+        const zero = cls && defaults.get(cls.prototype);
+        if (zero)
+            decl.initializer = Node.createIdentifierExpression(zero, decl.range);
+    }
 }
 function isAsSimdSource(sourcePath, baseDir) {
     const normalized = sourcePath.replaceAll("\\", "/");

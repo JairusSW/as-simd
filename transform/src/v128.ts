@@ -279,19 +279,6 @@ export function initializeVectorDefaults(program: Program, baseDir: string): voi
   }
   if (!defaults.size) return;
   inlineVectorFields(program, defaults);
-  // Globals include static fields. Resolve their annotations in the declaring
-  // scope so imports, namespace qualification and type aliases follow asc.
-  for (const global of program.elementsByName.values()) {
-    if (!(global instanceof Global)) continue;
-    const decl = global.declaration;
-    if (!(decl instanceof VariableDeclaration || decl instanceof FieldDeclaration) ||
-        !decl.type || decl.initializer ||
-        decl.flags & (CommonFlags.Ambient | CommonFlags.Declare | CommonFlags.Abstract)) continue;
-    const type = program.resolver.resolveType(decl.type, null, global.parent, null, ReportMode.Swallow);
-    const cls = type && !type.isNullableReference && type.getClass();
-    const zero = cls && defaults.get(cls.prototype);
-    if (zero) decl.initializer = Node.createIdentifierExpression(zero, decl.range);
-  }
   // Instance fields acquire their concrete type when asc binds the class.
   const resolve = program.resolver.resolveProperty;
   program.resolver.resolveProperty = function (bound, mode) {
@@ -313,6 +300,22 @@ export function initializeVectorDefaults(program: Program, baseDir: string): voi
     }
     return property;
   };
+  // Resolving a global annotation can instantiate a generic record. Its
+  // properties must already use the specialized vector defaults.
+  // Globals include static fields. Resolve their annotations in the declaring
+  // scope so imports, namespace qualification and type aliases follow asc.
+  for (const global of program.elementsByName.values()) {
+    if (!(global instanceof Global)) continue;
+    const decl = global.declaration;
+    if (!(decl instanceof VariableDeclaration || decl instanceof FieldDeclaration) ||
+        !decl.type || decl.initializer ||
+        decl.flags & (CommonFlags.Ambient | CommonFlags.Declare | CommonFlags.Abstract)) continue;
+    const type = program.resolver.resolveType(decl.type, null, global.parent, null, ReportMode.Swallow);
+    const cls = type && !type.isNullableReference && type.getClass();
+    const zero = cls && defaults.get(cls.prototype);
+    if (zero) decl.initializer = Node.createIdentifierExpression(zero, decl.range);
+  }
+
 }
 
 function isAsSimdSource(sourcePath: string, baseDir: string): boolean {

@@ -41,6 +41,7 @@ for (const mode of ["native", "fallback", "unoptimized"]) {
     [16, 32, 36, 48, 64, 66, 16, 33, 9],
   );
   assert.equal(api.constructed(), 88n);
+  assert.equal(api.firstLane(), 0n);
   const ptr = api.memory.grow(1) * 65536 + 13;
   api.storeRecord(ptr, 0x1234567812345678n, -9n);
   const data = new DataView(api.memory.buffer);
