@@ -7,6 +7,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
+import { rotateBytes } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
@@ -27,6 +28,9 @@ import { VectorLoopUnroller } from "./unroll.js";
  * then simplify their consumers and schedule the enclosing loop last. */
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
+  private readonly byteRotates = process.env["AS_SIMD_ROTATE_BYTES"] === "1" ||
+    (simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
+      process.env["AS_SIMD_ROTATE_BYTES"] !== "0");
   private readonly byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
   private readonly nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
   private readonly x64 = simdTarget() === "x64";
@@ -167,6 +171,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
+        if (this.byteRotates) rewritten = rotateBytes(this.module, expr);
+        if (rewritten !== expr) break;
         if (this.maskedExtrema) rewritten = maskedExtremum(this.module, expr);
         if (rewritten !== expr) break;
         if (this.armSelect) rewritten = armBitselect(this.module, expr);
