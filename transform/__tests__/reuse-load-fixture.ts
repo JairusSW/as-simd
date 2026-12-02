@@ -41,3 +41,22 @@ export function snapshot(p: usize, n: i32): i32 {
 export function buffer(): usize {
   return memory.data(64);
 }
+
+export function escapeDefaultOnly(p: usize): i32 {
+  for (let i = 0; i < 4; i++) {
+    const value = v128.load(p);
+    retainDefault(value, i);
+    p += 16;
+  }
+  return i8x16.bitmask(retained);
+}
+
+export function recursive(p: usize, depth: i32): i32 {
+  let result = 0;
+  for (let i = 0; i < 2; i++) {
+    const value = v128.load(p);
+    if (depth) result += recursive(p + 16, depth - 1);
+    result += countMask(value);
+  }
+  return result;
+}

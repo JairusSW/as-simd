@@ -42,6 +42,8 @@ for (const api of [native, boxed, reused]) {
   bytes[p + 1] = 128;
   assert.equal(api.escape(p, false), 2);
   assert.equal(api.escape(p, true), 2);
+  assert.equal(api.escapeDefaultOnly(p), 2);
+  assert.equal(api.recursive(p, 2), 2);
   assert.equal(api.snapshot(p, 4), 10);
   assert.throws(
     () => api.repeat(api.memory.buffer.byteLength - 16, 1),
