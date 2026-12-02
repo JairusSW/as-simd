@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].map(engine => ["hub-model-arity-" + engine, "models/twitter-current-x64", "models/twitter-arity"]),
   ...["native", "handwritten", "current-default"].map(base => ["arm64-folded-" + base, "index-" + base, "index-folded-portable"]),
   ...["node", "bun"].flatMap(engine => ["portable", "x64"].flatMap(profile => [
     ["hub-folded-" + engine + "-" + profile, "index-current-" + (profile === "portable" ? "default" : profile), "index-folded-" + profile],

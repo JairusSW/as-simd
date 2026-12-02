@@ -4,6 +4,10 @@ Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/c
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
+With the current default transform, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. The full model and transcoder measurements below cover end-to-end application behavior.
+
+### Earlier baselines
+
 Under Node/V8, the original 24-program, 64 KiB cohort measured **1.29×** plain SIMD on the Ryzen 7 7800X3D and **1.52×** on the Apple M4 Max, using the geometric mean of the per-program median throughput ratios. The Mac coordination document records a power-saving configuration. The additional scanner, buffer and owned-model experiments below have their own baselines. [AMD64 samples](results/hub-complement-index-native.jsonl), [ARM64 samples](results/arm64-byte-range.jsonl).
 
 In Bun 1.3.14 (JavaScriptCore) on the same Ryzen, selecting `AS_SIMD_ENGINE=jsc` with `AS_SIMD_TARGET=x64` reached **1.97× plain SIMD** and **1.07× handwritten**. [Plain SIMD](results/hub-merge-bun-native.jsonl), [handwritten](results/hub-merge-bun-handwritten.jsonl).
@@ -527,3 +531,7 @@ In the final standalone build, with one entry point per Wasm file, portable V8 m
 The no-hint M4 Max run measured 1.65× plain SIMD and 1.20× handwritten. Folding the two ranges slowed its hex scan to 0.87× the preceding threshold-table implementation. The explicit ARM64 profile therefore retains the threshold-table lowering, and `AS_SIMD_FOLDED_RANGES=1` enables the alternative for experiments. [M4 plain](results/arm64-folded-native.jsonl), [M4 handwritten](results/arm64-folded-handwritten.jsonl), [isolated ARM change](results/arm64-folded-current-default.jsonl).
 
 TurboFan on Ryzen emitted 24 GP-to-vector `vmovq` sites in the CSV scanner's main loop before hoisting and zero after hoisting. The two static loop listings contain different unrolled bodies. The counts establish that the JIT removed a recurring transfer, while the timing comparisons measure the net throughput change. Reproduce the disassembly under the host lock with `node corpora/loop-constants/native.mjs build/corpora/index-x64.wasm build/corpora/index-current-x64.wasm`. [Machine-code counts and module hashes](results/hub-loop-registers.json).
+
+### Specializing optional arguments in the Twitter model
+
+The experimental transform in `corpora/call-arity/` specialized 191 direct calls across 28 function and argument-count combinations. It resolves the first read of AssemblyScript's argument-count global on entry to a cloned function. The original function handles other calls. Both versions passed the upstream model round-trip check and serialized identically. Relative to the existing x64 optimizer, Ryzen/V8 measured 1.014× for parsing and 1.010× for serialization. JavaScriptCore measured 0.967× and 1.006× respectively. The ordinary transform omits this pass. To reproduce, build the pinned Twitter model as above, run `sh corpora/call-arity/build.sh`, and compare `twitter-current-x64.wasm` with `twitter-arity.wasm` using the model runner and its explicit schema option. [V8 samples](results/hub-model-arity-node.jsonl), [JavaScriptCore samples](results/hub-model-arity-bun.jsonl).
