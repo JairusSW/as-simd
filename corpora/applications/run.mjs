@@ -51,13 +51,15 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
   const calls = variants.map(({ exports, base }) =>
     fn.length === 2
       ? () => exports[name](base, length / 16)
-      : () =>
-          exports[name](
-            base + length * 3,
-            base,
-            base + length + 16,
-            length / 16,
-          ),
+      : fn.length === 3
+        ? () => exports[name](base + length * 3, base, length / 16)
+        : () =>
+            exports[name](
+              base + length * 3,
+              base,
+              base + length + 16,
+              length / 16,
+            ),
   );
   const outputs = variants.map(({ view }, i) => {
     view().fill(0, length * 3);

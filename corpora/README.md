@@ -173,6 +173,7 @@ To check the published module hashes from a clean build, use the pinned compiler
 ```sh
 sh corpora/build.sh
 sh corpora/bulk-memory/build.sh
+sh corpora/packed-records/build.sh
 sh corpora/json-as/build.sh
 sh corpora/utf-as/build.sh
 node corpora/json-as/build-models.mjs canada citm_catalog twitter
@@ -190,3 +191,11 @@ The M4 Max automatic bulk-memory pass reached 1.91× for copying, 3.50× for cle
 For scalar-only deployments, the compiler can reuse storage for a loop's `v128.load` when it proves every reader consumes its words without retaining the vector. Each recursive invocation owns its own storage. On the Ryzen the 24-program scalar throughput improved 1.66× over the previous fused fallback. The eleven classifiers improved 1.76–4.43×. The full cohort reached 23.89× the unfused scalar implementation and 0.109× plain hardware SIMD. Rebuild with `sh corpora/build.sh` and compare `index-swar-boxed-loads.wasm` to `index-swar.wasm` with the applications runner, using 65536 bytes per span and 1048576 bytes per round. [Isolated comparison](results/hub-swar-load-reuse.jsonl), [unfused scalar baseline](results/hub-swar-reuse-vs-unfused.jsonl), [hardware SIMD baseline](results/hub-swar-reuse-vs-simd.jsonl).
 
 On the M4 Max, opt-in grouped scanning measured 1.34× plain SIMD for decoding a long plain string and 1.70–1.71× for finding a long token boundary on plain and sparsely escaped text. With frequent escapes, token scanning fell to 0.86×. Spotlight indexing was active during both captures. These preliminary results leave grouped scanning opt-in on ARM64. The json-as build script produces `json-string-arm64-grouped.wasm` and `json-token-arm64-grouped.wasm` with `AS_SIMD_GROUP_SCANS=1`. Use the corresponding native module as the baseline with the string runner. [Decode samples and host snapshot](results/arm64-grouped-json-string.jsonl), [token samples and host snapshot](results/arm64-grouped-json-token.jsonl).
+
+### Reversing fixed-size records
+
+The `packed-records` program snapshots 16-byte records into a `StaticArray<v128>` returned by a private factory and writes them out in reverse order. The same program handles overlapping and disjoint spans. In the scalar build the transform keeps the array inline and moves both halves of each record without allocating a vector object.
+
+On the Ryzen 7 7800X3D at 64 KiB, the scalar build reached **1.34× plain hardware SIMD** and **39.81× the same scalar build with direct array transfers disabled**. It reached 0.79× the handwritten two-word SWAR implementation. The transformed hardware SIMD build measured 0.99× plain SIMD. This is an additional workload outside the original 24-program mean. [Scalar versus plain SIMD](results/hub-record-vs-native.jsonl), [isolated transfer lowering](results/hub-record-transfers.jsonl), [handwritten comparison](results/hub-record-vs-hand.jsonl), [native SIMD transform](results/hub-record-simd.jsonl).
+
+Run `sh corpora/packed-records/build.sh` to build all five variants and check a byte-by-byte oracle on unaligned and overlapping buffers. Under the host lock, run `node corpora/applications/run.mjs build/corpora/records-native.wasm build/corpora/records-swar-1.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 1048576` to reproduce the scalar-versus-native comparison.
