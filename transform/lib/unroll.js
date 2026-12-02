@@ -167,6 +167,27 @@ class StreamCursors extends ExpressionRewriter {
         return expr;
     }
 }
+class RelativePointers extends ExpressionRewriter {
+    anchor;
+    deltas;
+    constructor(module, anchor, deltas) {
+        super(module);
+        this.anchor = anchor;
+        this.deltas = deltas;
+    }
+    copy(expr) {
+        return this.visit(this.module.copyExpression(expr));
+    }
+    rewrite(expr) {
+        const get = node(expr, b.LocalGetId);
+        if (!get)
+            return expr;
+        const delta = this.deltas.get(get.index);
+        if (delta === undefined)
+            return expr;
+        return this.module.i32.add(this.module.local.get(this.anchor, b.i32), this.module.local.get(delta, b.i32));
+    }
+}
 class InductionOffsets extends ExpressionRewriter {
     strides;
     iteration;
@@ -343,6 +364,29 @@ export class VectorLoopUnroller {
                 strides.set(local, step);
             initializers.push(...cursors.initializers);
         }
+        const restorePointers = [];
+        if (process.env["AS_SIMD_RELATIVE_POINTERS"] === "1" && !range &&
+            budget.loads >= 2 && body.length === 1 && strides.size >= 2 &&
+            [...strides.values()].every(step => step === 16)) {
+            const store = node(body[0], b.StoreId);
+            const anchor = store && node(store.ptr, b.LocalGetId)?.index;
+            if (anchor !== undefined && strides.has(anchor)) {
+                const raw = b;
+                const deltas = new Map();
+                const ptr = (index) => m.local.get(index, b.i32);
+                for (const index of strides.keys()) {
+                    if (index === anchor)
+                        continue;
+                    const delta = raw._BinaryenFunctionAddVar(func, b.i32);
+                    deltas.set(index, delta);
+                    initializers.push(m.local.set(delta, m.i32.sub(ptr(index), ptr(anchor))));
+                    restorePointers.push(m.local.set(index, m.i32.add(ptr(anchor), ptr(delta))));
+                    strides.delete(index);
+                }
+                const relative = new RelativePointers(m, anchor, deltas);
+                template = body.map(expr => relative.copy(expr));
+            }
+        }
         const lookup = template.length === 1 &&
             process.env["AS_SIMD_ENGINE"] === "jsc" &&
             process.env["AS_SIMD_TARGET"] === "x64" &&
@@ -365,7 +409,7 @@ export class VectorLoopUnroller {
         }
         for (const [index, stride] of strides)
             copies.push(m.local.set(index, m.i32.add(m.local.get(index, b.i32), m.i32.const(stride * factor))));
-        const cleanup = [];
+        const cleanup = restorePointers;
         if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
             initializers.push(m.local.set(savedIndex, m.i32.and(getCount(), m.i32.const(factor - 1))), m.local.set(counterIndex, m.i32.shr_u(getCount(), m.i32.const(Math.log2(factor)))));
             copies.push(m.br(label, m.local.tee(counterIndex, m.i32.sub(getCount(), m.i32.const(1)), b.i32)));

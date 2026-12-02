@@ -215,6 +215,32 @@ class StreamCursors extends ExpressionRewriter {
   }
 }
 
+// Keep a constant modular difference between each input and the output.
+class RelativePointers extends ExpressionRewriter {
+  constructor(
+    module: b.Module,
+    private readonly anchor: number,
+    private readonly deltas: Map<number, number>,
+  ) {
+    super(module);
+  }
+
+  copy(expr: number): number {
+    return this.visit(this.module.copyExpression(expr));
+  }
+
+  protected rewrite(expr: number): number {
+    const get = node<b.LocalGetInfo>(expr, b.LocalGetId);
+    if (!get) return expr;
+    const delta = this.deltas.get(get.index);
+    if (delta === undefined) return expr;
+    return this.module.i32.add(
+      this.module.local.get(this.anchor, b.i32),
+      this.module.local.get(delta, b.i32),
+    );
+  }
+}
+
 class InductionOffsets extends ExpressionRewriter {
   constructor(
     module: b.Module,
@@ -440,6 +466,28 @@ export class VectorLoopUnroller {
       for (const [local, step] of cursors.steps) strides.set(local, step);
       initializers.push(...cursors.initializers);
     }
+    const restorePointers: number[] = [];
+    if (process.env["AS_SIMD_RELATIVE_POINTERS"] === "1" && !range &&
+        budget.loads >= 2 && body.length === 1 && strides.size >= 2 &&
+        [...strides.values()].every(step => step === 16)) {
+      const store = node<b.StoreInfo>(body[0], b.StoreId);
+      const anchor = store && node<b.LocalGetInfo>(store.ptr, b.LocalGetId)?.index;
+      if (anchor !== undefined && strides.has(anchor)) {
+        const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
+        const deltas = new Map<number, number>();
+        const ptr = (index: number) => m.local.get(index, b.i32);
+        for (const index of strides.keys()) {
+          if (index === anchor) continue;
+          const delta = raw._BinaryenFunctionAddVar(func, b.i32);
+          deltas.set(index, delta);
+          initializers.push(m.local.set(delta, m.i32.sub(ptr(index), ptr(anchor))));
+          restorePointers.push(m.local.set(index, m.i32.add(ptr(anchor), ptr(delta))));
+          strides.delete(index);
+        }
+        const relative = new RelativePointers(m, anchor, deltas);
+        template = body.map(expr => relative.copy(expr));
+      }
+    }
     const lookup =
       template.length === 1 &&
       process.env["AS_SIMD_ENGINE"] === "jsc" &&
@@ -468,7 +516,7 @@ export class VectorLoopUnroller {
           m.i32.add(m.local.get(index, b.i32), m.i32.const(stride * factor)),
         ),
       );
-    const cleanup: number[] = [];
+    const cleanup: number[] = restorePointers;
     if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
       // savedIndex is only used by the original post-decrement header.
       // Reserve the tail there so the hot backedge can branch on --groups.
