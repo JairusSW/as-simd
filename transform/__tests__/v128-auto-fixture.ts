@@ -177,3 +177,15 @@ export function moveGenericByte(dst: usize, src: usize): usize {
 
 import { v128_swar } from "../../assembly/v128/fallback";
 export function lastHighWord(): u64 { return v128_swar.take_hi(); }
+
+export function mutateRecords(n: i32, target: i32, start: i32, end: i32, index: i32): u64 {
+  const data = new StaticArray<v128>(n);
+  data.fill(i64x2(910, 129));
+  for (let i = 1; i < n; i++) data[i] = i64x2(i + 11, i + 71);
+  data.copyWithin(target, start, end);
+  data.reverse();
+  const raw = changetype<usize>(data);
+  let hash: u64 = u64(i64x2.extract_lane(data.at(index), 1));
+  for (let j = 0; j < n * 2; j++) hash = hash * 31 + load<u64>(raw + (usize(j) << 3));
+  return hash;
+}

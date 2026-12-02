@@ -75,12 +75,26 @@ export function lowerPackedBuffers(source, alias, native = false) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
     const functions = [];
     const statements = [];
+    const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
+    const methodReceivers = new Set();
     const identifiers = new Map();
     let shadowed = false;
     for (const statement of source.statements)
         walk(statement, (node, parent) => {
             if (node instanceof ExpressionStatement)
                 statements.push(node);
+            if (packedMethods &&
+                node instanceof CallExpression &&
+                node.expression instanceof PropertyAccessExpression) {
+                const method = node.expression.property.text;
+                if (method === "at" ||
+                    (parent instanceof ExpressionStatement &&
+                        ((method === "fill" && node.args.length === 1) ||
+                            method === "reverse" ||
+                            method === "copyWithin"))) {
+                    methodReceivers.add(node.expression.expression);
+                }
+            }
             if (node instanceof FunctionDeclaration && node.body)
                 functions.push(node);
             if (node instanceof DeclarationStatement || node instanceof ParameterNode)
@@ -217,7 +231,7 @@ export function lowerPackedBuffers(source, alias, native = false) {
                 connect(producer, target);
                 resolved.add(node);
             }
-            else if (!safeUse(node, parent))
+            else if (!methodReceivers.has(node) && !safeUse(node, parent))
                 invalid.add(producer);
             else if (parent instanceof ElementAccessExpression) {
                 const uses = elements.get(producer) ?? [];

@@ -132,11 +132,31 @@ export function lowerPackedBuffers(
   const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
   const functions: FunctionDeclaration[] = [];
   const statements: ExpressionStatement[] = [];
+  const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
+  const methodReceivers = new Set<Node>();
   const identifiers = new Map<string, [IdentifierExpression, Node | null][]>();
   let shadowed = false;
   for (const statement of source.statements)
     walk(statement, (node, parent) => {
       if (node instanceof ExpressionStatement) statements.push(node);
+      if (
+        packedMethods &&
+        node instanceof CallExpression &&
+        node.expression instanceof PropertyAccessExpression
+      ) {
+        const method = node.expression.property.text;
+        // The mutators return the array itself. Only discardable results can
+        // enter this local representation without exposing a different ABI.
+        if (
+          method === "at" ||
+          (parent instanceof ExpressionStatement &&
+            ((method === "fill" && node.args.length === 1) ||
+              method === "reverse" ||
+              method === "copyWithin"))
+        ) {
+          methodReceivers.add(node.expression.expression);
+        }
+      }
       if (node instanceof FunctionDeclaration && node.body)
         functions.push(node);
       if (node instanceof DeclarationStatement || node instanceof ParameterNode)
@@ -282,7 +302,8 @@ export function lowerPackedBuffers(
       if (target) {
         connect(producer, target);
         resolved.add(node);
-      } else if (!safeUse(node, parent)) invalid.add(producer);
+      } else if (!methodReceivers.has(node) && !safeUse(node, parent))
+        invalid.add(producer);
       else if (parent instanceof ElementAccessExpression) {
         const uses = elements.get(producer) ?? [];
         uses.push(parent);

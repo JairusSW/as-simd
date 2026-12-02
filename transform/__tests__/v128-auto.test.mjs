@@ -307,3 +307,27 @@ assert.doesNotMatch(
   ),
   /call .*?(?:V128Fallback|__new)/,
 );
+
+for (const n of [0, 1, 2, 5, 8])
+  for (const [target, start, end] of [
+    [0, 0, 3],
+    [1, 0, 4],
+    [-4, -3, -1],
+    [2, 2, 2],
+    [0, 3, 1],
+    [20, -40, 60],
+  ])
+    for (const i of [-n - 1, -n, -1, 0, n - 1, n]) {
+      function call(api) {
+        try {
+          return api.exports.mutateRecords(n, target, start, end, i);
+        } catch (error) {
+          return error.constructor.name;
+        }
+      }
+      assert.equal(
+        call(fallback),
+        call(native),
+        JSON.stringify([n, target, start, end, i]),
+      );
+    }

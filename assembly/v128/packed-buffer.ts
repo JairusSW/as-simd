@@ -2,6 +2,10 @@ import { lengthAt, checkedAddress } from "./record-address";
 import { v128_swar } from "./fallback";
 import { V128Fallback } from "./value";
 
+@inline function relativeIndex(index: i32, length: i32): i32 {
+  return index < 0 ? max(length + index, 0) : min(index, length);
+}
+
 /** Inline vector storage backed by a pointer-free, GC-managed allocation. */
 @final
 export class PackedVectorBuffer {
@@ -12,6 +16,46 @@ export class PackedVectorBuffer {
 
   @inline get length(): i32 {
     return lengthAt(changetype<usize>(this));
+  }
+
+  at(index: i32): V128Fallback {
+    return this.get(index < 0 ? this.length + index : index);
+  }
+
+  fill(value: V128Fallback): PackedVectorBuffer {
+    const length = this.length;
+    const lo = value.lo;
+    const hi = value.hi;
+    for (let i = 0; i < length; i++) {
+      const ptr = changetype<usize>(this) + (usize(i) << 4);
+      store<u64>(ptr, lo);
+      store<u64>(ptr, hi, 8);
+    }
+    return this;
+  }
+
+  copyWithin(target: i32, start: i32, end: i32 = i32.MAX_VALUE): PackedVectorBuffer {
+    const length = this.length;
+    changetype<StaticArray<u64>>(this).copyWithin(
+      relativeIndex(target, length) << 1,
+      relativeIndex(start, length) << 1,
+      relativeIndex(end, length) << 1,
+    );
+    return this;
+  }
+
+  reverse(): PackedVectorBuffer {
+    const ptr = changetype<usize>(this);
+    for (let i = 0, j = this.length - 1; i < j; i++, j--) {
+      const front = ptr + (usize(i) << 4);
+      const back = ptr + (usize(j) << 4);
+      const lo = load<u64>(front);
+      const hi = load<u64>(front, 8);
+      memory.copy(front, back, 16);
+      store<u64>(back, lo);
+      store<u64>(back, hi, 8);
+    }
+    return this;
   }
 
   @inline static copyFrom(buffer: PackedVectorBuffer, index: i32, src: usize): void {
