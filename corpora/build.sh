@@ -59,3 +59,4 @@ node corpora/mask-pairs/build.mjs
 AS_SIMD_TARGET=x64 AS_SIMD_ROW_THRESHOLDS=0 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-no-rows.wasm"
 node corpora/check.mjs "$out/hex-hand.wasm" "$out/index-native.wasm" "$out/index-x64.wasm"
 node corpora/check.mjs "$out/mask-paired.wasm" "$out/mask-separate.wasm" "$out/index-native.wasm"
+sh corpora/utf16-classes/build.sh

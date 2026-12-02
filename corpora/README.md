@@ -209,3 +209,26 @@ On AMD64 the transform recognizes predicates whose 256-byte truth table can be s
 On Hub, hexadecimal classification measured 1.56× plain SIMD, 1.43× the previous optimizer and 1.18× a handwritten four-block case-folding implementation. The original 24-program geometric mean measured 1.25× plain SIMD at 64 KiB, 1.24× at 1 MiB and 1.19× at 16 MiB. Set `AS_SIMD_ROW_THRESHOLDS=0` to isolate this change. [64 KiB cohort](results/hub-row-threshold-native.jsonl), [isolated rule](results/hub-row-threshold-isolated.jsonl), [handwritten comparison](results/hub-row-threshold-vs-hand.jsonl), [1 MiB cohort](results/hub-row-threshold-1mib.jsonl), [16 MiB cohort](results/hub-row-threshold-16mib.jsonl).
 
 A separate scheduling experiment combined the 16-bit masks from two blocks before population counting. Across ten text classifiers its geometric mean was 0.995× counting the two masks independently. The transform keeps separate counts for this pattern. The corpus build generates both AssemblyScript variants from the original classifier predicates. Compare `mask-separate.wasm` to `mask-paired.wasm` using the applications runner. [Paired samples](results/hub-paired-byte-masks.jsonl).
+
+### UTF-16 classification before mask extraction
+
+The x64 transform recognizes two counts of the same halfword predicate. It packs the inputs with signed saturation, classifies all sixteen bytes together, and extracts one mask for the population count. Comparisons with constants from −127 through 126 preserve their truth values in both signed and unsigned order. The optimizer leaves wider constants and the saturation endpoints alone. The corpus checks both halves and the odd-block tail against a scalar oracle for all 65,536 UTF-16 values.
+
+| Ryzen 7 7800X3D, 64 KiB | vs plain SIMD | vs transform with packing disabled | vs hand-packed SIMD |
+| --- | ---: | ---: | ---: |
+| JSON escapes | 1.94× | 1.90× | 1.00× |
+| JSON whitespace | 2.82× | 2.74× | 1.05× |
+| Hex digits | 3.59× | 3.47× | 1.27× |
+
+These additional scans use the json-as Twitter payload encoded as UTF-16LE. The original 24-program mean excludes them. Each ratio is the median of nine paired rounds. [Plain SIMD](results/hub-utf16-classes-native.jsonl), [isolated rule](results/hub-utf16-classes-isolated.jsonl), [handwritten SIMD](results/hub-utf16-classes-hand.jsonl).
+
+From the repository root, rebuild and run the comparison under the measuring host's shared benchmark lock. Substitute `classes-isolated.wasm` or `classes-hand.wasm` for the first module to reproduce the other columns.
+
+```sh
+npm run build:transform
+sh corpora/utf16-classes/build.sh
+node -e 'const fs=require("node:fs"); fs.writeFileSync("build/corpora/twitter-utf16le.bin",Buffer.from(fs.readFileSync("../json-as/assembly/__benches__/payloads/twitter.min.json","utf8"),"utf16le"))'
+python3 ~/benchmark-lock.py --wait --owner as-simd-utf16-classes -- \
+  node corpora/applications/run.mjs build/corpora/classes-native.wasm \
+  build/corpora/classes-x64.wasm build/corpora/twitter-utf16le.bin 65536 134217728
+```
