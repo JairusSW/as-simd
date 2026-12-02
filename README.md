@@ -578,6 +578,8 @@ The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten schedu
 
 Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot products for AMD64. The optimizer can also synthesize signed range checks and masked equality tests for byte predicates. In scalar builds, Boolean and lane operations over vector loads can keep intermediate values in two integer words, including loads addressed by sums and differences of `usize` locals. Set `AS_SIMD_WORD_EXPRESSIONS=0` to isolate this optimization.
 
+For long integer shift, mask and multiply chains, the x64 profile can assign independent iterations to SIMD and general-purpose registers. It also recognizes byte-wise arithmetic whose output bits are XORs of selected input bits and constants. When two small lookup tables can represent that mapping exactly, it synthesizes their contents and replaces the chain with SIMD shuffles. This applies to ordinary SIMD stores and to eligible eight-byte SWAR stores in a SIMD-enabled module. The compiler checks byte boundaries, sign extension and live local values before rewriting. To isolate the two optimizations, use `AS_SIMD_MIXED_LANES=0` and `AS_SIMD_NIBBLE_TABLES=0`. [Reproducible two-shard recovery benchmarks](corpora/README.md#synthesizing-lookup-tables-from-arithmetic).
+
 With `--enable relaxed-simd`, the x64 optimizer can select a relaxed swizzle for masked or shifted indices proven to fit in four bits.
 
 For AMD64 deployments on Bun/JavaScriptCore, set `AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc` when compiling. This groups Boolean operations on same-width lane masks before extracting their bits into an integer register. The x64 default retains a schedule measured on V8.
