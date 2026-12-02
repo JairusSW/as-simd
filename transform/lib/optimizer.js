@@ -48,7 +48,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (this.arm64)
                     rewritten = this.masks.rewrite(expr);
                 else if (this.countMasks)
-                    rewritten = fuseMaskCounts(this.module, expr);
+                    rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
                 break;
             case b.LoopId:
                 if (this.scan)

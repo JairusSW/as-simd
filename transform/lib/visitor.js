@@ -3,6 +3,7 @@ const raw = binaryen;
 export class ExpressionRewriter {
     module;
     expressions = 0;
+    currentFunction = 0;
     constructor(module) {
         this.module = module;
     }
@@ -12,7 +13,9 @@ export class ExpressionRewriter {
             const body = binaryen.getFunctionInfo(func).body;
             if (!body)
                 continue;
+            this.currentFunction = func;
             raw._BinaryenFunctionSetBody(func, this.visit(body));
+            this.currentFunction = 0;
         }
     }
     visit(expr) {

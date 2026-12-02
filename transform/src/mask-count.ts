@@ -1,5 +1,7 @@
 import b from "assemblyscript/binaryen";
 
+import { packedPredicate } from "./packed-predicate.js";
+
 function countedSigns(expr: number): number {
   const count = b.getExpressionInfo(expr) as b.UnaryInfo;
   if (count.id !== b.UnaryId || count.op !== b.PopcntInt32) return 0;
@@ -11,7 +13,7 @@ function countedSigns(expr: number): number {
 
 /** Signed saturation preserves every sign bit. Concatenating two narrowed
  * vectors lets the GP side count sixteen lanes with a single popcount. */
-export function fuseMaskCounts(m: b.Module, expr: number): number {
+export function fuseMaskCounts(m: b.Module, expr: number, func = 0): number {
   const sum = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (sum.op !== b.AddInt32) return expr;
   const right = countedSigns(sum.right);
@@ -25,7 +27,10 @@ export function fuseMaskCounts(m: b.Module, expr: number): number {
     if (!left) return expr;
     accumulator = partial.left;
   }
-  const packed = m.i8x16.narrow_i16x8_s(left, right);
+  const shared =
+    process.env["AS_SIMD_PACK_PREDICATES"] !== "0" &&
+    packedPredicate(m, func, left, right);
+  const packed = shared || m.i8x16.narrow_i16x8_s(left, right);
   const count = m.i32.popcnt(m.i8x16.bitmask(packed));
   return accumulator ? m.i32.add(accumulator, count) : count;
 }

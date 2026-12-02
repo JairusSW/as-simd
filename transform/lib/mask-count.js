@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { packedPredicate } from "./packed-predicate.js";
 function countedSigns(expr) {
     const count = b.getExpressionInfo(expr);
     if (count.id !== b.UnaryId || count.op !== b.PopcntInt32)
@@ -8,7 +9,7 @@ function countedSigns(expr) {
         ? mask.value
         : 0;
 }
-export function fuseMaskCounts(m, expr) {
+export function fuseMaskCounts(m, expr, func = 0) {
     const sum = b.getExpressionInfo(expr);
     if (sum.op !== b.AddInt32)
         return expr;
@@ -25,7 +26,9 @@ export function fuseMaskCounts(m, expr) {
             return expr;
         accumulator = partial.left;
     }
-    const packed = m.i8x16.narrow_i16x8_s(left, right);
+    const shared = process.env["AS_SIMD_PACK_PREDICATES"] !== "0" &&
+        packedPredicate(m, func, left, right);
+    const packed = shared || m.i8x16.narrow_i16x8_s(left, right);
     const count = m.i32.popcnt(m.i8x16.bitmask(packed));
     return accumulator ? m.i32.add(accumulator, count) : count;
 }

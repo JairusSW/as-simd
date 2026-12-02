@@ -86,6 +86,7 @@ const raw = binaryen as unknown as RawBinaryen;
 /** Bottom-up Binaryen tree visitor. Unknown proposal nodes are safe barriers. */
 export abstract class ExpressionRewriter {
   expressions = 0;
+  protected currentFunction = 0;
 
   constructor(protected readonly module: Module) {}
 
@@ -94,7 +95,9 @@ export abstract class ExpressionRewriter {
       const func = this.module.getFunctionByIndex(i);
       const body = binaryen.getFunctionInfo(func).body;
       if (!body) continue; // Imported function.
+      this.currentFunction = func;
       raw._BinaryenFunctionSetBody(func, this.visit(body));
+      this.currentFunction = 0;
     }
   }
 
