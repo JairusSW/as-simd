@@ -2,10 +2,11 @@
 ╠═╣ ╚═╗ ══ ╚═╗ ║ ║║║ ║ ║
 ╩ ╩ ╚═╝    ╚═╝ ╩ ╩ ╩ ╩═╝</pre></h1>
 
-`as-simd` is a portable vector layer and AssemblyScript transform. Write one
-`v64`/`v128`/`v256`/`v512` code path; builds with `--enable simd` select measured
-native WebAssembly SIMD kernels, while builds without it use allocation-free
-SWAR fallbacks.
+`as-simd` is a portable vector layer and AssemblyScript transform. Compile existing AssemblyScript
+`v128` and lane intrinsics with `--transform as-simd`. Builds with
+`--enable simd` optimize native WebAssembly SIMD. Scalar builds use SWAR,
+and the transform can keep intermediate vectors in integer registers.
+The package also provides portable `v64`, `v256` and `v512` APIs.
 
 <details>
 <summary>Table of Contents</summary>
@@ -235,8 +236,9 @@ npx asc assembly/index.ts --transform as-simd --enable simd
 ```
 
 Without explicit SIMD opt-in, imported `as-simd` APIs compile to strict SWAR.
-The transform also redirects the generic AssemblyScript `v128` API as
-described below; lane-specific native globals still require `--enable simd`.
+The transform also redirects AssemblyScript’s generic `v128` API and its six
+standard lane namespaces, including `i8x16` and `f32x4`, to SWAR. The same
+source can use the native intrinsics when compiled with `--enable simd`.
 
 ### Portable vector imports and automatic injection
 
