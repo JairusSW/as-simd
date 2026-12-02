@@ -31,7 +31,9 @@ for (const [name, fn] of Object.entries(variants[0].api)) {
         const result =
           fn.length === 2
             ? api[name](base + 1, blocks)
-            : api[name](base + dst, base + 1, base + 513, blocks);
+            : fn.length === 3
+              ? api[name](base + dst, base + 1, blocks)
+              : api[name](base + dst, base + 1, base + 513, blocks);
         return [
           result,
           new Uint8Array(api.memory.buffer, base, input.length).slice(),
