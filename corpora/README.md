@@ -2,7 +2,7 @@
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
-The original 24-program, 64 KiB cohort measured **1.25×** plain SIMD on the Ryzen 7 7800X3D and **1.52×** on the Apple M4 Max, using the geometric mean of the per-program median throughput ratios. The Mac coordination document records a power-saving configuration. The additional scanner, buffer and owned-model experiments below have their own baselines. [AMD64 samples](results/hub-row-threshold-native.jsonl), [ARM64 samples](results/arm64-byte-range.jsonl).
+The original 24-program, 64 KiB cohort measured **1.29×** plain SIMD on the Ryzen 7 7800X3D and **1.52×** on the Apple M4 Max, using the geometric mean of the per-program median throughput ratios. The Mac coordination document records a power-saving configuration. The additional scanner, buffer and owned-model experiments below have their own baselines. [AMD64 samples](results/hub-complement-index-native.jsonl), [ARM64 samples](results/arm64-byte-range.jsonl).
 
 On the same Ryzen, adding only `--transform ./transform` to the SIMD build, with no target environment variable, measured **1.17×** plain SIMD across the 24 programs. This default build was byte-identical to the explicit portable build. [Default target samples](results/hub-default-target.jsonl).
 
@@ -298,3 +298,13 @@ For up to sixteen byte values, the x64 compiler searches for four bits that dist
 These additional scans count punctuation, including punctuation inside strings. An earlier experiment enabled the rule for three comparisons, reaching 0.96× the previous HTTP delimiter counter on the original cohort. The shipped rule starts at four comparisons and preserves the original cohort's x64 binary. [Plain SIMD](results/hub-sparse-plain.jsonl), [isolated rule](results/hub-sparse-0.jsonl), [handwritten](results/hub-sparse-hand.jsonl), [aggressive schedule](results/hub-shift-rows.jsonl).
 
 Run `sh corpora/sparse-classes/build.sh` after compiling the transform. Use the applications runner with `sparse-1.wasm` second, one of `sparse-plain.wasm`, `sparse-0.wasm`, or `sparse-hand.wasm` first, and the Twitter payload with `65536 134217728`, under the host lock. Set `AS_SIMD_SPARSE_KEYS=0` to disable the rule or `aggressive` for the three-comparison experiment.
+
+### Original cohort against handwritten code
+
+The `handwritten` module provides a plain AssemblyScript SIMD reference for all 24 original exports. Its buffer kernels use four ordered transfers per loop and independent stream pointers. The text kernels use manual lookup tables, a signed continuation-byte test, and four-block counting schedules. The module also reuses the handwritten JSON escape and hexadecimal scanners.
+
+On Ryzen at 64 KiB, the automatic x64 transform reached **1.29× plain SIMD** and **1.02× the handwritten reference** across all 24 programs. Individual automatic-to-hand ratios ranged from 0.97× to 1.21×. The same-source plain comparison measured 1.25× at 1 MiB and 1.22× at 16 MiB. The aggregate uses a geometric mean of median per-kernel throughput ratios. [Plain SIMD](results/hub-complement-index-native.jsonl), [handwritten](results/hub-complement-index-handwritten.jsonl), [1 MiB](results/hub-complement-1048576.jsonl), [16 MiB](results/hub-complement-16777216.jsonl).
+
+The initial full comparison found the UTF-8 counter at 0.64× handwritten. For a mask such as `~bits & 0xffff`, the compiler now complements the byte membership set before synthesizing the predicate. A single threshold in signed-byte order needs one comparison. The resulting counter measured 2.23× plain SIMD, 1.53× the previous optimizer, and 0.98× handwritten. [Initial handwritten comparison](results/hub-cohort-auto-vs-hand.jsonl), [isolated rule](results/hub-complement-rows.jsonl).
+
+Run `sh corpora/build.sh` and use `index-native.wasm` or `index-handwritten.wasm` first, `index-x64.wasm` second, and the Twitter payload with `65536 134217728` in the applications runner under the measurement lock. The build emits `index-x64-pre-complement.wasm` with `AS_SIMD_COMPLEMENT_MASKS=0` for historical comparisons.

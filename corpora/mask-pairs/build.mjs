@@ -47,6 +47,7 @@ for (const schedule of ["paired", "separate"]) {
       env: {
         ...process.env,
         AS_SIMD_TARGET: "x64",
+        AS_SIMD_COMPLEMENT_MASKS: "0",
         AS_SIMD_ROW_THRESHOLDS: "0",
       },
     },

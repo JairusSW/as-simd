@@ -56,7 +56,7 @@ AS_SIMD_TARGET=x64 "$asc" corpora/first-match/plain.ts --config none --enable si
 node corpora/first-match/run.mjs "$out/first-match-plain.wasm" "$out/first-match-hand.wasm" "$out/first-match-x64.wasm" --verify
 "$asc" corpora/hex/hand.ts --config none --enable simd -O3 -o "$out/hex-hand.wasm"
 node corpora/mask-pairs/build.mjs
-AS_SIMD_TARGET=x64 AS_SIMD_ROW_THRESHOLDS=0 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-no-rows.wasm"
+AS_SIMD_COMPLEMENT_MASKS=0 AS_SIMD_TARGET=x64 AS_SIMD_ROW_THRESHOLDS=0 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-no-rows.wasm"
 node corpora/check.mjs "$out/hex-hand.wasm" "$out/index-native.wasm" "$out/index-x64.wasm"
 node corpora/check.mjs "$out/mask-paired.wasm" "$out/mask-separate.wasm" "$out/index-native.wasm"
 sh corpora/utf16-classes/build.sh
@@ -67,9 +67,12 @@ node corpora/check.mjs "$out/shared-native.wasm" "$out/shared-offset.wasm" "$out
 for target in arm64 portable; do
   AS_SIMD_TARGET="$target" AS_SIMD_PREDICATE_LOOPS=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/scheduled-$target.wasm"
 done
-AS_SIMD_TARGET=x64 AS_SIMD_COUNT_GROUPS=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-groups.wasm"
+AS_SIMD_COMPLEMENT_MASKS=0 AS_SIMD_TARGET=x64 AS_SIMD_COUNT_GROUPS=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-groups.wasm"
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-x64-groups.wasm" "$out/scheduled-portable.wasm" "$out/scheduled-arm64.wasm"
 sh corpora/generic-memory/build.sh
 sh corpora/sparse-classes/build.sh
-AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_KEYS=aggressive "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-shift-aggressive.wasm"
+AS_SIMD_COMPLEMENT_MASKS=0 AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_KEYS=aggressive "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-shift-aggressive.wasm"
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-shift-aggressive.wasm"
+AS_SIMD_TARGET=x64 AS_SIMD_COMPLEMENT_MASKS=0 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-pre-complement.wasm"
+"$asc" corpora/handwritten/index.ts --config none --enable simd -O3 -o "$out/index-handwritten.wasm"
+node corpora/check.mjs "$out/index-native.wasm" "$out/index-handwritten.wasm" "$out/index-x64.wasm"
