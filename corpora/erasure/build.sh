@@ -22,6 +22,8 @@ for mode in off on; do
   if [ "$mode" = on ]; then flag=1; fi
   AS_SIMD_NIBBLE_TABLES="$flag" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/portable-$mode.wasm"
 done
+node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/default.wasm"
+cmp "$out/default.wasm" "$out/portable-on.wasm"
 node corpora/erasure/check.mjs "$out"/*.wasm
 
 for form in bytes lanes; do

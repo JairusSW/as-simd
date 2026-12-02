@@ -13,10 +13,9 @@ import { VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
-    nibbleStores = process.env["AS_SIMD_ENGINE"] !== "jsc" &&
-        (process.env["AS_SIMD_NIBBLE_TABLES"] === "1" ||
-            (process.env["AS_SIMD_TARGET"] === "x64" &&
-                process.env["AS_SIMD_NIBBLE_TABLES"] !== "0"));
+    nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
+    x64 = process.env["AS_SIMD_TARGET"] === "x64";
+    unrollNibbleStores = this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
     mergeMasks = process.env["AS_SIMD_TARGET"] === "arm64" ||
         (process.env["AS_SIMD_TARGET"] === "x64" &&
             process.env["AS_SIMD_ENGINE"] === "jsc");
@@ -55,14 +54,16 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrite(expr) {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
-            case b.StoreId:
-                if (this.nibbleStores ||
-                    (process.env["AS_SIMD_TARGET"] === "x64" &&
-                        process.env["AS_SIMD_NIBBLE_TABLES"] !== "0" &&
-                        b.getExpressionInfo(expr).bytes === 8))
+            case b.StoreId: {
+                if (!this.nibbleTables)
+                    break;
+                const bytes = b.getExpressionInfo(expr).bytes;
+                if ((bytes === 16 && !this.unrollNibbleStores) ||
+                    (bytes === 8 && this.x64))
                     rewritten =
                         nibbleTableStore(this.module, this.currentFunction, expr) || expr;
                 break;
+            }
             case b.SelectId:
             case b.BreakId:
                 if (this.sharedMasks &&

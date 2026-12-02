@@ -1,7 +1,9 @@
 import { ExpressionRewriter } from "./visitor.js";
 export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
-    private readonly nibbleStores;
+    private readonly nibbleTables;
+    private readonly x64;
+    private readonly unrollNibbleStores;
     private readonly mergeMasks;
     private readonly tables;
     private readonly scalar;
