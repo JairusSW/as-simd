@@ -423,3 +423,18 @@ The same split on one xorshift advance measured 0.643–0.649× pure SIMD on V8.
 Build with `sh corpora/alu-mix/build.sh`. Pass the applications runner `alu-mix/gp-0.wasm` or `alu-mix/gp-4.wasm` first, `alu-mix/gp-2.wasm` second, the Twitter payload, and `65536 134217728`.
 
 The packed variant uses **sixteen independent four-bit elements inside each 64-bit GP register** for multiplication by two in GF(16). It also tests population counting within eight byte lanes. On Ryzen/V8, four consecutive field doublings with half the blocks processed by SWAR reached **1.347–1.351× pure SIMD and 1.387–1.389× pure SWAR** in three fresh paired runs against each endpoint. A single doubling reached 0.945–0.956× pure SIMD, and byte population counting reached 0.599–0.608×. On JavaScriptCore, four field doublings peaked at 1.06× pure SIMD with one GP block per group of four. Use the same build and runner with `packed-0.wasm`, `packed-2.wasm` and `packed-4.wasm` in place of the 64-bit-lane modules. [Four-bit lanes vs SIMD](results/hub-packed-confirm-0-2.jsonl), [vs SWAR](results/hub-packed-confirm-4-2.jsonl), [JavaScriptCore](results/hub-packed-alu-bun-0-1.jsonl).
+
+### Automatic GP/SIMD scheduling
+
+The plain inputs in `alu-mix/automatic.ts` and `alu-mix/automatic-packed.ts` use SIMD throughout. For an eligible x64 loop the transform splits the 128-bit expression into two 64-bit words on selected iterations. It recognizes lane-local arithmetic, shifts, Boolean operations, constants and intermediate locals. It limits the rewrite to a single source load and destination store in private memory. Both words are computed before storing, including when the source overlaps the destination.
+
+| Automatic vs same-source plain SIMD, Ryzen 64 KiB | V8 | JavaScriptCore |
+| --- | ---: | ---: |
+| One 64-bit hash finalizer | 1.33× | 1.43× |
+| Four hash finalizers | 1.84× | 2.07× |
+| Four xorshift64 advances | 1.19× | 1.37× |
+| Four packed GF(16) doublings | 1.38× | 1.09× |
+
+The automatic four-round field loop reached 1.02× the handwritten half-GP schedule on V8. For four hash finalizers on JavaScriptCore, it selected GP arithmetic throughout the main unrolled loop and measured 0.99× the pure-GP handwritten version. Single field doublings and byte population counts retained SIMD. The ordinary unroller can also affect the comparison to plain SIMD. Set `AS_SIMD_MIXED_LANES=0` to isolate the GP scheduling change. [V8 plain](results/hub-auto-plain-node-auto.jsonl), [JavaScriptCore plain](results/hub-auto-plain-bun-auto.jsonl), [packed plain](results/hub-auto-plain-node-auto-packed.jsonl), [handwritten packed](results/hub-auto-mix-node-packed-2.jsonl), [handwritten GP](results/hub-auto-mix-bun-gp-4.jsonl), [V8 schedule alone](results/hub-auto-mix-node-auto-packed-0.jsonl).
+
+Build the transform and run `sh corpora/alu-mix/build.sh`. In the paired applications runner use `auto-plain.wasm` or `auto-packed-plain.wasm` first and the corresponding `-1.wasm` (V8) or `-jsc.wasm` second. All modules are under `build/corpora/alu-mix/`. The build also checks unaligned and overlapping buffers, loop tails and memory contents after either operand traps.

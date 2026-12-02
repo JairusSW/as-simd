@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
+import { mixedLaneStore } from "./mixed-lanes.js";
 import { bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
 
@@ -216,8 +217,12 @@ class InductionOffsets extends ExpressionRewriter {
   }
 
   protected rewrite(expr: number): number {
+    const block = node<b.BlockInfo>(expr, b.BlockId);
+    // canCopy accepted only branch-free value blocks. Their labels need
+    // not survive cloning and Binaryen requires labels to be unique.
+    if (block?.name) return this.module.block(null, block.children, block.type);
     const local = node<b.LocalGetInfo>(expr, b.LocalGetId);
-    const stride = local && this.strides.get(local.index);
+    const stride = this.iteration && local && this.strides.get(local.index);
     return stride
       ? this.module.i32.add(
           expr,
@@ -415,10 +420,18 @@ export class VectorLoopUnroller {
       for (const [local, step] of cursors.steps) strides.set(local, step);
       initializers.push(...cursors.initializers);
     }
+    const mixed =
+      template.length === 1 &&
+      factor >= 4 &&
+      !tail &&
+      process.env["AS_SIMD_TARGET"] === "x64" &&
+      process.env["AS_SIMD_MIXED_LANES"] !== "0"
+        ? mixedLaneStore(m, func, template[0])
+        : undefined;
     for (let i = 0; i < factor; i++) {
       const offsets = new InductionOffsets(m, strides, i);
-      for (const x of template)
-        copies.push(i && strides.size ? offsets.copy(x) : m.copyExpression(x));
+      for (const x of mixed && i % mixed.period === 0 ? [mixed.body] : template)
+        copies.push(offsets.copy(x));
     }
     for (const [index, stride] of strides)
       copies.push(
