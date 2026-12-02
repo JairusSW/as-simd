@@ -5,8 +5,8 @@ function localIndex(expr) {
         return info.index;
     return undefined;
 }
-export function bulkVectorMemory(m, body, strides, counter) {
-    if (counter < 0 ||
+export function bulkVectorMemory(m, body, strides, counter, range) {
+    if ((range && range.op !== b.LtUInt32 && range.op !== b.LeUInt32) ||
         body.length !== 1 ||
         !(m.getFeatures() & b.Features.BulkMemory) ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -21,7 +21,12 @@ export function bulkVectorMemory(m, body, strides, counter) {
     if (dst === undefined || strides.get(dst) !== 16)
         return 0;
     const get = (i) => m.local.get(i, b.i32);
-    const length = () => m.i32.shl(get(counter), m.i32.const(4));
+    const induction = range && localIndex(range.left);
+    if (range && (induction === undefined || strides.get(induction) !== 16))
+        return 0;
+    const length = range
+        ? () => m.i32.and(m.i32.sub(m.copyExpression(range.right), get(induction)), m.i32.const(-16))
+        : () => m.i32.shl(get(counter), m.i32.const(4));
     const memoryBytes = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const inBounds = (i) => m.i64.le_u(m.i64.add(m.i64.extend_u(get(i)), m.i64.extend_u(length())), memoryBytes());
     const value = b.getExpressionInfo(store.value);
@@ -61,11 +66,14 @@ export function bulkVectorMemory(m, body, strides, counter) {
             return 0;
         operation = m.memory.fill(get(dst), byte, length());
     }
-    const updates = Array.from(strides.keys(), (i) => m.local.set(i, m.i32.add(get(i), length())));
-    const eligible = m.i32.and(m.i32.ge_u(get(counter), m.i32.const(64)), m.i32.le_u(get(counter), m.i32.const(0x0fffffff)));
-    return m.if(m.i32.and(eligible, valid), m.block(null, [
-        operation,
-        ...updates,
-        m.local.set(counter, m.i32.const(0)),
-    ]));
+    const pointers = [...strides.keys()].filter((i) => i !== induction);
+    if (induction !== undefined)
+        pointers.push(induction);
+    const updates = pointers.map((i) => m.local.set(i, m.i32.add(get(i), length())));
+    if (!range)
+        updates.push(m.local.set(counter, m.i32.const(0)));
+    const eligible = range
+        ? m.i32.and(m.i32.lt_u(get(induction), m.copyExpression(range.right)), m.i32.ge_u(length(), m.i32.const(1024)))
+        : m.i32.and(m.i32.ge_u(get(counter), m.i32.const(64)), m.i32.le_u(get(counter), m.i32.const(0x0fffffff)));
+    return m.if(m.i32.and(eligible, valid), m.block(null, [operation, ...updates]));
 }

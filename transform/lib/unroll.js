@@ -189,9 +189,6 @@ export class VectorLoopUnroller {
             strides.set(set.index, step);
             body.pop();
         }
-        const bulk = !range && process.env["AS_SIMD_BULK_MEMORY"] !== "0"
-            ? bulkVectorMemory(m, body, strides, counterIndex)
-            : 0;
         if (range) {
             const { left, right, op } = range;
             const induction = node(left, b.LocalGetId);
@@ -213,6 +210,9 @@ export class VectorLoopUnroller {
                     : m.i32.gt_u(distance, lookahead));
             };
         }
+        const bulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0"
+            ? bulkVectorMemory(m, body, strides, counterIndex, range)
+            : 0;
         for (let i = 0; i < factor; i++) {
             const offsets = new InductionOffsets(m, strides, i);
             for (const x of body)

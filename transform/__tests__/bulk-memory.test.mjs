@@ -4,12 +4,12 @@ import { mkdirSync, readFileSync } from "node:fs";
 
 const out = "build/bulk-memory-tests";
 mkdirSync(out, { recursive: true });
-function compile(name, flags) {
+function compile(name, flags, src = "corpora/bulk-memory/plain.ts") {
   const path = out + "/" + name;
   execFileSync(
     "node_modules/.bin/asc",
     [
-      "corpora/bulk-memory/plain.ts",
+      src,
       "--config",
       "none",
       "--enable",
@@ -51,3 +51,45 @@ execFileSync(
   ],
   { stdio: "inherit" },
 );
+
+const rangeFixture = "transform/__tests__/bulk-range-fixture.ts";
+compile("range-plain", [], rangeFixture);
+const rangeWat = compile("range-auto", flags, rangeFixture);
+assert.match(rangeWat, /memory\.copy/);
+assert.match(rangeWat, /memory\.fill/);
+const inputs = Uint8Array.from({ length: 65536 }, (_, i) => i * 41 + (i >>> 8));
+const instances = await Promise.all(
+  ["range-plain", "range-auto"].map(async (name) => {
+    const {
+      instance: { exports: api },
+    } = await WebAssembly.instantiate(readFileSync(out + "/" + name + ".wasm"));
+    api.memory.grow(1);
+    return api;
+  }),
+);
+for (const delta of [-17, 0, 1, 1023, 1024, 1025, 4096, 65533]) {
+  for (const [dst, src] of [
+    [3, 57],
+    [57, 3],
+    [7, 7],
+    [65472, 23],
+    [29, 65472],
+  ]) {
+    for (const name of ["copy", "fill"]) {
+      const results = instances.map((api) => {
+        const bytes = new Uint8Array(api.memory.buffer);
+        bytes.set(inputs);
+        const p = name === "fill" ? dst : src;
+        let result;
+        try {
+          result = api[name](dst, name === "fill" ? 243 : src, p + delta);
+        } catch (err) {
+          if (!(err instanceof WebAssembly.RuntimeError)) throw err;
+          result = "trap";
+        }
+        return [result, Buffer.from(bytes)];
+      });
+      assert.deepEqual(results[0], results[1], name + " " + [dst, src, delta]);
+    }
+  }
+}
