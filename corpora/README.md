@@ -178,7 +178,7 @@ To check the published module hashes from a clean build, use the pinned compiler
 sh corpora/rebuild.sh
 ```
 
-The final command verifies the SHA-256 of both Wasm modules against every row of the current full-cohort, owned-model, long-string, UTF-length and bulk-memory receipts. Timings depend on the host.
+The rebuild verifies both Wasm hashes on every registered receipt. For full-cohort runs it also checks the 24 export names and recalculates the median from each set of nine paired timings. To print the per-program ratios, geometric mean and counts meeting the 1.30× and 1.50× goals, run `node corpora/report.mjs corpora/results/hub-merge-bun-native.jsonl corpora/results/hub-complement-index-native.jsonl corpora/results/arm64-byte-range.jsonl`. The report also accepts fresh output from the applications runner.
 
 On AMD64, scheduling the saved inputs and the synthesized byte predicate together let the loop unroller handle the remaining text classifiers. The 24-program geometric mean reached 1.23× plain SIMD. UTF-8 codepoint counting measured 1.45×, canonical DNA base counting 1.52× and CSV scanning 1.50×. [Full cohort](results/hub-cohort-table-schedule.jsonl), [isolated scheduling change](results/hub-table-schedule-isolated.jsonl).
 
