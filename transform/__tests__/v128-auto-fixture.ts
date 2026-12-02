@@ -300,3 +300,25 @@ export function ordinaryGenericFields(): i32 {
   const nullable = new Pair<CollectionObject | null>();
   return boxed.initial + boxed.replace(7) + boxed.first + i32(nullable.initial == null);
 }
+
+function fillRange(data: StaticArray<v128>, start: i32, end: i32): StaticArray<v128> {
+  return data.reverse().fill(i64x2(13, 21), start, end);
+}
+
+export function chainedRecords(start: i32, end: i32): i64 {
+  const records = new StaticArray<v128>(4).fill(i64x2(3, 5));
+  const changed = fillRange(records, start, end).copyWithin(1, 3).reverse();
+  changed[1] = i64x2(37, 41);
+  const ptr = changetype<usize>(records);
+  let hash: i64 = 0;
+  for (let i = 0; i < 8; i++) hash = hash * 31 + load<i64>(ptr + (usize(i) << 3));
+  return hash;
+}
+
+let escapedRecords: StaticArray<v128> | null;
+export function escapeChain(): i64 {
+  const records = new StaticArray<v128>(4);
+  escapedRecords = records.fill(i64x2(13, 21)).reverse();
+  escapedRecords![1] = i64x2(37, 41);
+  return i64x2.extract_lane(records.at(1), 1);
+}

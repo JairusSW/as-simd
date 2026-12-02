@@ -51,11 +51,12 @@ export class PackedVectorBuffer {
     return this.get(index < 0 ? this.length + index : index);
   }
 
-  fill(value: V128Fallback): PackedVectorBuffer {
+  fill(value: V128Fallback, start: i32 = 0, end: i32 = i32.MAX_VALUE): PackedVectorBuffer {
     const length = this.length;
     const lo = value.lo;
     const hi = value.hi;
-    for (let i = 0; i < length; i++) {
+    const limit = relativeIndex(end, length);
+    for (let i = relativeIndex(start, length); i < limit; i++) {
       const ptr = changetype<usize>(this) + (usize(i) << 4);
       store<u64>(ptr, lo);
       store<u64>(ptr, hi, 8);

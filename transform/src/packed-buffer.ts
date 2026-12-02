@@ -253,7 +253,13 @@ function lowerGroups(
   const functions: FunctionDeclaration[] = [];
   const statements: ExpressionStatement[] = [];
   const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
-  const methodReceivers = new Set<Node>();
+  const atReceivers = new Set<Node>();
+  const chained = new Map<Node, [CallExpression, Node | null]>();
+  const receivers = new Map<Node, Node>();
+  function origin(value: Node): Node {
+    while (receivers.has(value)) value = receivers.get(value)!;
+    return value;
+  }
   const atCalls = new Map<Node, CallExpression>();
   type Refs = Map<string, [IdentifierExpression, Node | null][]>;
   const moduleRefs = new Map<Source, Refs>();
@@ -274,23 +280,20 @@ function lowerGroups(
           node.expression instanceof PropertyAccessExpression
         ) {
           const method = node.expression.property.text;
-          // The mutators return the array itself. Only discardable results can
-          // enter this local representation without exposing a different ABI.
-          if (
-            method === "at" ||
-            (parent instanceof ExpressionStatement &&
-              ((method === "fill" && node.args.length === 1) ||
-                method === "reverse" ||
-                method === "copyWithin"))
-          ) {
-            methodReceivers.add(node.expression.expression);
-            if (
-              method === "at" &&
-              process.env["AS_SIMD_PACKED_AT"] !== "0" &&
-              node.args.length === 1 &&
-              !node.typeArguments?.length
-            )
-              atCalls.set(node.expression.expression, node);
+          const receiver = node.expression.expression;
+          const argc = node.args.length;
+          if (!node.typeArguments?.length && method === "at" && argc === 1) {
+            atReceivers.add(receiver);
+            if (process.env["AS_SIMD_PACKED_AT"] !== "0") atCalls.set(receiver, node);
+          } else if (!node.typeArguments?.length && (
+            (method === "fill" && argc >= 1 && argc <= 3) ||
+            (method === "reverse" && argc === 0) ||
+            (method === "copyWithin" && argc >= 2 && argc <= 3)
+          )) {
+            // Each of these methods returns its receiver. Follow that value
+            // through aliases and calls, including a final escape.
+            chained.set(receiver, [node, parent]);
+            receivers.set(node, receiver);
           }
         }
         if (node instanceof FunctionDeclaration && node.body)
@@ -399,17 +402,14 @@ function lowerGroups(
     });
     for (const list of bindings.values()) {
       for (const binding of list) {
-        if (
-          binding instanceof VariableDeclaration &&
-          binding.flags & CommonFlags.Const &&
-          (!binding.type || vectorArray(binding.type)) &&
-          binding.initializer &&
-          (vectorConstructor(binding.initializer) ||
-            results.has(binding.initializer) ||
-            binding.initializer instanceof IdentifierExpression)
-        ) {
-          edges.set(binding, new Set());
-          inputs.set(binding.initializer, binding);
+        if (binding instanceof VariableDeclaration &&
+            binding.flags & CommonFlags.Const &&
+            (!binding.type || vectorArray(binding.type)) && binding.initializer) {
+          const source = origin(binding.initializer);
+          if (vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression) {
+            edges.set(binding, new Set());
+            inputs.set(binding.initializer, binding);
+          }
         }
         if (edges.has(binding) && (nested || list.length !== 1))
           invalid.add(binding);
@@ -424,23 +424,27 @@ function lowerGroups(
         if (node instanceof ReturnStatement && node.value)
           inputs.set(node.value, fn);
     }
-    for (const [node, parent] of refs) {
+    for (const [node, directParent] of refs) {
+      if (receivers.has(node)) continue; // Account for the entire chain at its receiver.
+      let value = node;
+      let parent = directParent;
+      while (chained.has(value)) [value, parent] = chained.get(value)!;
       // Native vector arrays always use inline 16-byte elements, including
       // parameters whose allocation site belongs to another module.
       const access =
-        parent instanceof ElementAccessExpression && parent.expression === node
+        parent instanceof ElementAccessExpression && parent.expression === value
           ? parent
-          : atCalls.get(node);
+          : atCalls.get(value);
       if (native && access && node instanceof IdentifierExpression) {
         const list = bindings.get(node.text);
         if (list?.length === 1 && vectorArray(list[0].type)) packed.add(access);
       }
-      const target = inputs.get(node);
+      const target = inputs.get(value);
       if (target && vectorConstructor(node)) {
         const list = constructors.get(target) ?? [];
         list.push(node);
         constructors.set(target, list);
-        resolved.add(node);
+        resolved.add(value);
         continue;
       }
       let producer: Slot | undefined = results.get(node);
@@ -453,8 +457,9 @@ function lowerGroups(
       if (!producer) continue;
       if (target) {
         connect(producer, target);
-        resolved.add(node);
-      } else if (!methodReceivers.has(node) && !safeUse(node, parent))
+        resolved.add(value);
+      } else if (!atReceivers.has(value) && !safeUse(value, parent) &&
+          !(node !== value && parent instanceof ExpressionStatement))
         invalid.add(producer);
       else if (access) {
         const uses = elements.get(producer) ?? [];

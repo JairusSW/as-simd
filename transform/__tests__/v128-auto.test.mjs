@@ -360,6 +360,18 @@ for (const n of [0, 1, 2, 5, 8])
       );
     }
 
+for (const [start, end] of [[0, 4], [1, 3], [-3, -1], [4, 1], [-2147483648, 2147483647]]) {
+  const elements = new Array(4).fill([3n, 5n]);
+  elements.fill([13n, 21n], start, end).copyWithin(1, 3).reverse();
+  elements[1] = [37n, 41n];
+  const expected = elements.flat().reduce((h, lane) => BigInt.asIntN(64, h * 31n + lane), 0n);
+  assert.equal(fallback.exports.chainedRecords(start, end), expected);
+  // The pinned native FILL implementation mixes usize length with signed start.
+  // A start below -length can wrap before the allocation.
+  if (start >= -elements.length) assert.equal(native.exports.chainedRecords(start, end), expected);
+}
+for (const api of [native, fallback]) assert.equal(api.exports.escapeChain(), 41n);
+
 for (let kind = 0; kind < 5; kind++) {
   const expected = [9, 0, 54, 36, 54][kind];
   assert.equal(native.exports.typeTraits(kind), expected);
