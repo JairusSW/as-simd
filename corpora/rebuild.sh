@@ -17,6 +17,7 @@ sh corpora/bulk-memory/build.sh
 sh corpora/sign-counts/build.sh
 sh corpora/branch-masks/build.sh
 sh corpora/packed-records/build.sh
+sh corpora/packed-records/build-chains.sh
 sh corpora/json-as/build.sh
 sh corpora/utf-as/build.sh
 sh corpora/utf-as/build-installed.sh

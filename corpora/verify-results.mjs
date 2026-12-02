@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => ["native", "hand", "swar-0"].map(base => [
+    "hub-chains-" + engine + "-" + base, "chains-" + base, "chains-swar-1",
+  ])),
   ...["node", "bun"].map(engine => [
     "hub-widened-" + engine, "frame-blend/widened", "frame-blend/widened-auto",
   ]),
