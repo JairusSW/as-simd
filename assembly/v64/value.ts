@@ -720,15 +720,15 @@ export namespace v64 {
       return isSigned<T>() ? i32x2.max_s(a, b) : i32x2.max_u(a, b);
     return ((a as i64) > (b as i64) ? a : b) as v64;
   }
-  /** Computes pseudo-minimum (alias of `min`). */
+  /** Computes pseudo-minimum, retaining the first operand on an unordered comparison or tie. */
   // @ts-expect-error: decorator
   @inline export function pmin<T>(a: v64, b: v64): v64 {
-    return min<T>(a, b);
+    return bitselect(b, a, lt<T>(b, a));
   }
-  /** Computes pseudo-maximum (alias of `max`). */
+  /** Computes pseudo-maximum, retaining the first operand on an unordered comparison or tie. */
   // @ts-expect-error: decorator
   @inline export function pmax<T>(a: v64, b: v64): v64 {
-    return max<T>(a, b);
+    return bitselect(b, a, gt<T>(b, a));
   }
   /** Computes pairwise dot products for i16 lanes into i32 lanes. */
   // @ts-expect-error: decorator
@@ -857,6 +857,12 @@ export namespace v64 {
   /** Computes lane-wise less-than-or-equal mask. */
   // @ts-expect-error: decorator
   @inline export function le<T>(a: v64, b: v64): v64 {
+    if (isFloat<T>()) {
+      if (sizeof<T>() == 4)
+        return i32x2(f32_lane(a, 0) <= f32_lane(b, 0) ? -1 : 0,
+                     f32_lane(a, 1) <= f32_lane(b, 1) ? -1 : 0);
+      return (f64_lane(a) <= f64_lane(b) ? -1 : 0) as v64;
+    }
     if (sizeof<T>() == 1)
       return isSigned<T>() ? i8x8.le_s(a, b) : i8x8.le_u(a, b);
     if (sizeof<T>() == 2)

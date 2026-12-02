@@ -799,11 +799,11 @@ export namespace v128_swar {
   }
   // @ts-expect-error: decorator
   @inline export function pmin<T>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
-    return min<T>(aLo, aHi, bLo, bHi);
+    return set_pair(v64.pmin<T>(aLo, bLo), v64.pmin<T>(aHi, bHi));
   }
   // @ts-expect-error: decorator
   @inline export function pmax<T>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
-    return max<T>(aLo, aHi, bLo, bHi);
+    return set_pair(v64.pmax<T>(aLo, bLo), v64.pmax<T>(aHi, bHi));
   }
   // @ts-expect-error: decorator
   @inline export function dot<T extends i16>(
@@ -989,6 +989,7 @@ export namespace v128_swar {
         i64x2_swar.le_s(aLo, aHi, bLo, bHi),
         i64x2_swar.take_hi(),
       );
+    if (isFloat<T>()) return set_pair(v64.le<T>(aLo,bLo),v64.le<T>(aHi,bHi));
     return not(lt<T>(bLo, bHi, aLo, aHi), take_hi());
   }
   // @ts-expect-error: decorator
