@@ -50,7 +50,7 @@ compile("v128-native", true);
 
 const fallbackWat = readFileSync(`${output}/v128-fallback.wat`, "utf8");
 const nativeWat = readFileSync(`${output}/v128-native.wat`, "utf8");
-assert.doesNotMatch(fallbackWat, /v128\.|i8x16\.|i32x4\./);
+assert.doesNotMatch(fallbackWat, /(?:^\s*|\()(?:v128|i8x16|i32x4)\./m);
 assert.match(nativeWat, /i8x16\.|i32x4\./);
 
 const imports = {
@@ -181,6 +181,12 @@ for (const name of ["v128-native", "v128-fallback"]) {
     imports,
   );
   const bytes = new Uint8Array(api.memory.buffer);
+  assert.equal(api.packedBytes(0), 3);
+  assert.equal(api.packedBytes(1), 0x12345678 ^ 3);
+  assert.equal(api.packedBytes(2), 0x123456ff ^ 3);
+  assert.throws(() => api.packedBytes(-1));
+  assert.throws(() => api.packedBytes(3));
+  assert.equal(api.escapedBuffer(), 19);
   const ptr = 4096;
   for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
   api.genericMemory(ptr + 32, ptr);

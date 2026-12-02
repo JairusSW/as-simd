@@ -31,3 +31,23 @@ export function secondVector(dst: usize, src: usize): usize {
   store<v128>(dst, load<v128>(src + offset));
   return alignof<v128>();
 }
+
+export function packedBytes(index: i32): u32 {
+  const data = new StaticArray<v128>(3);
+  data[1] = i32x4.splat(0x12345678);
+  unchecked(data[2] = data[1]);
+  __collect();
+  const ptr = changetype<usize>(data);
+  store<u8>(ptr + 32, 0xff);
+  return u32(i32x4.extract_lane(data[index], 0)) ^ u32(data.length);
+}
+
+function readEscaped(data: StaticArray<v128>): i32 {
+  return i32x4.extract_lane(data[0], 0);
+}
+
+export function escapedBuffer(): i32 {
+  const data = new StaticArray<v128>(1);
+  data[0] = i32x4.splat(19);
+  return readEscaped(data);
+}

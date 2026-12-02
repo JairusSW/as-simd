@@ -1,4 +1,5 @@
 import { ImportStatement, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import path from "node:path";
 import { computeVectorImportSpecifier, packageRootFromTransform, } from "./imports.js";
@@ -41,6 +42,15 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
             /\b(?:load|store|sizeof|alignof)\s*</.test(source.text))
             lowerVectorMemory(source);
         const specifier = computeVectorImportSpecifier(source.normalizedPath, baseDir);
+        if (needed.includes("v128") && source.text.includes("StaticArray")) {
+            let alias = "__as_simd_PackedVectorBuffer";
+            while (source.text.includes(alias))
+                alias += "_";
+            if (lowerPackedBuffers(source, alias)) {
+                const module = specifier.replace(/index$/, "v128/packed-buffer");
+                source.statements.unshift(parseImport(parser, `import { PackedVectorBuffer as ${alias} } from "${module}";`, source));
+            }
+        }
         source.statements.unshift(parseImport(parser, `import { ${needed.join(", ")} } from "${specifier}";`, source));
         rewritten++;
     }
