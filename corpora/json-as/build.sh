@@ -18,3 +18,6 @@ done
 src=corpora/first-match/json-token.ts
 node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 -o build/corpora/json-token-native.wasm
 AS_SIMD_TARGET=x64 node_modules/.bin/asc "$src" --config none --enable simd --exportRuntime -O3 --transform ./transform -o build/corpora/json-token-x64.wasm
+for adapter in string token; do
+  AS_SIMD_TARGET=arm64 AS_SIMD_GROUP_SCANS=1 "$PWD/node_modules/.bin/asc" "corpora/first-match/json-$adapter.ts" --config none --enable simd --exportRuntime -O3 --transform ./transform -o "build/corpora/json-$adapter-arm64-grouped.wasm"
+done

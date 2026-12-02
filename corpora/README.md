@@ -2,6 +2,8 @@
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
+The original 24-program, 64 KiB cohort measured **1.22×** plain SIMD on the Ryzen 7 7800X3D and **1.52×** on the Apple M4 Max, using the geometric mean of the per-program median throughput ratios. The Mac coordination document records a power-saving configuration. The additional scanner, buffer and owned-model experiments below have their own baselines. [AMD64 samples](results/hub-cohort-threshold.jsonl), [ARM64 samples](results/arm64-byte-range.jsonl).
+
 For the recorded modules use AssemblyScript 0.28.20 and TypeScript 5.9.3. From the repository root, `npm install --no-save --package-lock=false assemblyscript@0.28.20 typescript@5.9.3` selects those compiler versions. The json-as and utf-as adapters below give their upstream revisions. Each benchmark host must use its own timing lock. Verify a rebuilt module pair against a receipt with the following command, substituting the matching filenames for other programs.
 
 ```sh
