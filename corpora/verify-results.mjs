@@ -6,6 +6,23 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap((engine) => [
+    ...["plain", "hand", "auto-0"].map((mode) => [
+      "hub-branch-shared-" + engine + "-" + mode,
+      "branch-masks/" + mode,
+      "branch-masks/shared",
+    ]),
+    ...["plain", "hand", "shared", "best"].map((mode) => [
+      "hub-branch-sentinel-" + engine + "-" + mode,
+      "branch-masks/" + (mode === "best" ? "hand-sentinel" : mode),
+      "branch-masks/auto-1",
+    ]),
+    ...["canada", "citm_catalog", "twitter"].map((name) => [
+      "hub-model-share-" + engine + "-" + name,
+      "models/" + name + "-x64",
+      "models/" + name + "-shared-mask",
+    ]),
+  ]),
   ...["twitter", "citm_catalog", "canada"].flatMap((name) =>
     ["fixed", "ranges"].map((variant) => [
       "hub-short-copy-" + name + "-" + variant,
@@ -14,10 +31,14 @@ const pairs = [
     ]),
   ),
   ...["hand", "native", "swar-0"].map((mode) => [
-    "hub-sign-auto-" + mode, "signs-" + mode, "signs-swar-1",
+    "hub-sign-auto-" + mode,
+    "signs-" + mode,
+    "signs-swar-1",
   ]),
   ...["separate", "native", "swar-0"].map((mode) => [
-    "hub-sign-hand-" + mode, "signs-" + mode, "signs-hand",
+    "hub-sign-hand-" + mode,
+    "signs-" + mode,
+    "signs-hand",
   ]),
   ...["linked-records-0", "imported-records-native", "records-hand"].map(
     (mode) => ["hub-linked-" + mode, mode, "linked-records-1"],

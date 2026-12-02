@@ -383,3 +383,20 @@ One parse of the Twitter model issued 5,946 variable-length copies. The most com
 Two handwritten implementations replace dynamic copies throughout the already compiled x64 model. One dispatches on common exact lengths. The other copies the two ends of short spans with scalar or vector loads. Both snapshot before writing and preserve overlapping copies and the no-partial-write guarantee on a trap. Build the models first, then run `node corpora/short-copy/build.mjs && node corpora/short-copy/check.mjs`.
 
 On Ryzen/V8 the short-copy replacements measured **0.98–1.01×** the control for full parsing. The default transform keeps the engine's bulk copy. For an identical comparison, use the models runner with `short-copy/NAME-control.wasm` first, the fixed or ranges module second, the minified payload, and `--schema=build/corpora/models/NAME.schema.json`. [Twitter ranges](results/hub-short-copy-twitter-ranges.jsonl), [Twitter fixed](results/hub-short-copy-twitter-fixed.jsonl), [CITM](results/hub-short-copy-citm_catalog-ranges.jsonl), [Canada](results/hub-short-copy-canada-ranges.jsonl).
+
+### Reusing predicate masks to find the first lane
+
+The string-event and line-break programs check whether a block contains a matching byte, then count trailing zeros in its lane mask. The x64 optimizer reuses one bitmask for both operations when the input consists of complete comparison lanes. If the source returns 16 for an empty byte mask, the optimizer can set bit 16 before counting zeros. This also exposes the loop to the existing unroller.
+
+| Ryzen, 64 KiB | String events | Line breaks |
+| --- | ---: | ---: |
+| V8 vs plain SIMD | 1.10× | 1.35× |
+| JavaScriptCore vs plain SIMD | 1.58× | 1.44× |
+| V8 vs handwritten four-way sentinel | 1.00× | 0.99× |
+| JavaScriptCore vs handwritten four-way sentinel | 1.02× | 0.97× |
+
+The simpler handwritten version that shares a mask and uses a conditional measured within 1% of the transform with the sentinel disabled. The comparison against the handwritten four-way sentinel includes its four independent accumulators. [V8 vs plain](results/hub-branch-sentinel-node-plain.jsonl), [JavaScriptCore vs plain](results/hub-branch-sentinel-bun-plain.jsonl), [V8 vs hand](results/hub-branch-sentinel-node-best.jsonl), [JavaScriptCore vs hand](results/hub-branch-sentinel-bun-best.jsonl).
+
+In complete json-as models, the shared mask changed V8 parsing by 1.02× on Twitter, 1.01× on Canada and 1.00× on CITM. The three JavaScriptCore parsing ratios ranged from 1.00× to 1.01×. Both engines used the same pair of x64 modules for this isolated comparison. [Twitter V8](results/hub-model-share-node-twitter.jsonl), [Canada V8](results/hub-model-share-node-canada.jsonl), [CITM V8](results/hub-model-share-node-citm_catalog.jsonl), [Twitter JavaScriptCore](results/hub-model-share-bun-twitter.jsonl).
+
+Run `sh corpora/branch-masks/build.sh` after building the transform. Use `branch-masks/auto-1.wasm` second in the applications runner with the 64 KiB Twitter input and 128 MiB per round. The models builder labels the previous x64 schedule `x64` and the x64 schedule with mask reuse `shared-mask` to reproduce historical samples. Run the models runner with the corresponding x64 module first and `--schema=build/corpora/models/NAME.schema.json`.

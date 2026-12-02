@@ -1,0 +1,191 @@
+import b from "assemblyscript/binaryen";
+const raw = b;
+const predicates = new Map();
+for (const [type, width] of [
+    ["I8x16", 8],
+    ["I16x8", 16],
+    ["I32x4", 32],
+    ["I64x2", 64],
+    ["F32x4", 32],
+    ["F64x2", 64],
+]) {
+    for (const op of ["Eq", "Ne"])
+        predicates.set(b[`${op}Vec${type}`], width);
+    for (const op of ["Lt", "Gt", "Le", "Ge"]) {
+        if (type === "F32x4" || type === "F64x2")
+            predicates.set(b[`${op}Vec${type}`], width);
+        else {
+            predicates.set(b[`${op}SVec${type}`], width);
+            if (type !== "I64x2")
+                predicates.set(b[`${op}UVec${type}`], width);
+        }
+    }
+}
+function uniformBits(expr, depth = 0) {
+    const v = b.getExpressionInfo(expr);
+    if (v.id !== b.BinaryId || depth > 12)
+        return 0;
+    if ([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(v.op))
+        return Math.min(uniformBits(v.left, depth + 1), uniformBits(v.right, depth + 1));
+    return predicates.get(v.op) ?? 0;
+}
+const widths = new Map([
+    [b.BitmaskVecI8x16, 8],
+    [b.BitmaskVecI16x8, 16],
+    [b.BitmaskVecI32x4, 32],
+    [b.BitmaskVecI64x2, 64],
+]);
+function firstMask(expr, vector, set) {
+    if (!expr)
+        return;
+    const n = b.getExpressionInfo(expr);
+    switch (n.id) {
+        case b.BlockId:
+            return firstMask(n.children[0], vector, (x) => raw._BinaryenBlockSetChildAt(expr, 0, x));
+        case b.BreakId:
+            return firstMask(n.value, vector, (x) => raw._BinaryenBreakSetValue(expr, x));
+        case b.ReturnId:
+            return firstMask(n.value, vector, (x) => raw._BinaryenReturnSetValue(expr, x));
+        case b.LocalSetId:
+            return firstMask(n.value, vector, (x) => raw._BinaryenLocalSetSetValue(expr, x));
+        case b.BinaryId: {
+            const p = n;
+            const left = b.getExpressionId(p.left);
+            if (left === b.ConstId || left === b.LocalGetId)
+                return firstMask(p.right, vector, (x) => raw._BinaryenBinarySetRight(expr, x));
+            return firstMask(p.left, vector, (x) => raw._BinaryenBinarySetLeft(expr, x));
+        }
+        case b.UnaryId: {
+            const p = n;
+            const width = widths.get(p.op);
+            if (!width)
+                return firstMask(p.value, vector, (x) => raw._BinaryenUnarySetValue(expr, x));
+            const local = b.getExpressionInfo(p.value);
+            return local.id === b.LocalGetId && local.index === vector
+                ? { width, set }
+                : undefined;
+        }
+    }
+    return undefined;
+}
+export function shareBranchMask(m, expr, func, previous = 0) {
+    const branch = b.getExpressionInfo(expr);
+    if (branch.id !== b.IfId)
+        return false;
+    const test = b.getExpressionInfo(branch.condition);
+    if (test.id !== b.UnaryId || test.op !== b.AnyTrueVec128)
+        return false;
+    const read = b.getExpressionInfo(test.value);
+    const adjacent = read.id === b.LocalGetId && previous;
+    if (!adjacent && read.id !== b.LocalSetId)
+        return false;
+    const def = (adjacent ? b.getExpressionInfo(previous) : read);
+    if (def.id !== b.LocalSetId ||
+        (adjacent && def.index !== read.index))
+        return false;
+    const use = firstMask(branch.ifTrue, def.index, (x) => raw._BinaryenIfSetIfTrue(expr, x));
+    if (!use || uniformBits(def.value) < use.width)
+        return false;
+    const slot = raw._BinaryenFunctionAddVar(func, b.i32);
+    const mask = use.width === 8
+        ? m.i8x16
+        : use.width === 16
+            ? m.i16x8
+            : use.width === 32
+                ? m.i32x4
+                : m.i64x2;
+    raw._BinaryenIfSetCondition(expr, m.local.tee(slot, mask.bitmask(test.value), b.i32));
+    use.set(m.local.get(slot, b.i32));
+    return true;
+}
+export function shareComputedMask(m, expr, func) {
+    const branch = b.getExpressionInfo(expr);
+    const select = branch.id === b.SelectId;
+    if (!branch.condition)
+        return false;
+    if (select) {
+        const alt = b.getExpressionId(branch.ifFalse);
+        if (alt !== b.LocalGetId && alt !== b.ConstId)
+            return false;
+    }
+    const value = select
+        ? branch.ifTrue
+        : branch.value;
+    if (!value)
+        return false;
+    const count = b.getExpressionInfo(value);
+    if (count.id !== b.UnaryId ||
+        ![b.CtzInt32, b.ClzInt32, b.PopcntInt32].includes(count.op))
+        return false;
+    const test = b.getExpressionInfo(branch.condition);
+    if (test.id !== b.UnaryId || test.op !== b.AnyTrueVec128)
+        return false;
+    const read = b.getExpressionInfo(test.value);
+    const bits = b.getExpressionInfo(count.value);
+    if (read.id !== b.LocalGetId || bits.id !== b.UnaryId)
+        return false;
+    const width = widths.get(bits.op);
+    if (!width)
+        return false;
+    const def = b.getExpressionInfo(bits.value);
+    if (def.id !== b.LocalSetId ||
+        !def.isTee ||
+        def.index !== read.index ||
+        uniformBits(def.value) < width)
+        return false;
+    const slot = raw._BinaryenFunctionAddVar(func, b.i32);
+    raw._BinaryenUnarySetValue(value, m.local.tee(slot, count.value, b.i32));
+    const set = select
+        ? raw._BinaryenSelectSetCondition
+        : raw._BinaryenBreakSetCondition;
+    set(expr, m.local.get(slot, b.i32));
+    return true;
+}
+export function firstLaneSentinel(m, expr) {
+    const info = b.getExpressionInfo(expr);
+    let value, fallback, condition;
+    const block = info.id === b.BlockId ? info : undefined;
+    if (block) {
+        if (block.type !== b.i32 || block.children.length !== 2)
+            return expr;
+        const drop = b.getExpressionInfo(block.children[0]);
+        if (drop.id !== b.DropId)
+            return expr;
+        const branch = b.getExpressionInfo(drop.value);
+        if (branch.id !== b.BreakId ||
+            branch.name !== block.name ||
+            !branch.value ||
+            !branch.condition)
+            return expr;
+        value = branch.value;
+        condition = branch.condition;
+        fallback = block.children[1];
+    }
+    else if (info.id === b.SelectId) {
+        const select = info;
+        value = select.ifTrue;
+        condition = select.condition;
+        fallback = select.ifFalse;
+    }
+    else
+        return expr;
+    const count = b.getExpressionInfo(value);
+    const deflt = b.getExpressionInfo(fallback);
+    const read = b.getExpressionInfo(condition);
+    if (count.id !== b.UnaryId ||
+        count.op !== b.CtzInt32 ||
+        read.id !== b.LocalGetId ||
+        deflt.id !== b.ConstId ||
+        typeof deflt.value !== "number")
+        return expr;
+    const def = b.getExpressionInfo(count.value);
+    if (def.id !== b.LocalSetId || !def.isTee || def.index !== read.index)
+        return expr;
+    const bits = b.getExpressionInfo(def.value);
+    const width = bits.id === b.UnaryId && widths.get(bits.op);
+    const k = deflt.value;
+    if (!width || k < 128 / width || k > 32)
+        return expr;
+    const result = k === 32 ? value : m.i32.ctz(m.i32.or(count.value, m.i32.const(1 << k)));
+    return block ? m.block(block.name, [result], b.i32) : result;
+}

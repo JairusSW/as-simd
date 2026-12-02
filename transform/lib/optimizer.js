@@ -3,6 +3,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { boundedSwizzle } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
+import { firstLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared-mask.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { fuseMaskCounts } from "./mask-count.js";
@@ -27,6 +28,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     scan = process.env["AS_SIMD_GROUP_SCANS"] === "1" ||
         (process.env["AS_SIMD_TARGET"] === "x64" &&
             process.env["AS_SIMD_GROUP_SCANS"] !== "0");
+    sharedMasks = process.env["AS_SIMD_SHARED_MASKS"] === "1" ||
+        (process.env["AS_SIMD_TARGET"] === "x64" && process.env["AS_SIMD_SHARED_MASKS"] !== "0");
+    sentinel = process.env["AS_SIMD_MASK_SENTINEL"] !== "0";
     unroll = process.env["AS_SIMD_UNROLL"] !== "0";
     bytes = new ByteSetRewriter(this.module);
     masks = new SimdMaskRewriter(this.module);
@@ -45,6 +49,26 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrite(expr) {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
+            case b.SelectId:
+            case b.BreakId:
+                if (this.sharedMasks &&
+                    shareComputedMask(this.module, expr, this.currentFunction))
+                    this.rewrites++;
+                break;
+            case b.IfId:
+                if (this.sharedMasks &&
+                    shareBranchMask(this.module, expr, this.currentFunction))
+                    this.rewrites++;
+                break;
+            case b.BlockId:
+                if (this.sharedMasks) {
+                    const { children } = b.getExpressionInfo(expr);
+                    for (let i = 1; i < children.length; i++)
+                        if (b.getExpressionId(children[i]) === b.IfId &&
+                            shareBranchMask(this.module, children[i], this.currentFunction, children[i - 1]))
+                            this.rewrites++;
+                }
+                break;
             case b.UnaryId:
                 rewritten = this.reduction.rewrite(expr);
                 if (this.thresholds && rewritten === expr)
@@ -67,6 +91,12 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = this.loops.rewrite(expr, this.currentFunction);
                 break;
         }
+        if (rewritten === expr &&
+            this.sharedMasks &&
+            this.sentinel &&
+            (b.getExpressionId(expr) === b.SelectId ||
+                b.getExpressionId(expr) === b.BlockId))
+            rewritten = firstLaneSentinel(this.module, expr);
         if (rewritten === expr &&
             this.scalar &&
             (b.getExpressionId(expr) === b.UnaryId ||
