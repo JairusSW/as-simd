@@ -64,3 +64,8 @@ node corpora/byte-count/build.mjs
 node corpora/byte-count/check.mjs
 node corpora/shared-offset/build.mjs
 node corpora/check.mjs "$out/shared-offset.wasm" "$out/shared-cursors.wasm" "$out/index-native.wasm" "$out/index-x64.wasm"
+for target in arm64 portable; do
+  AS_SIMD_TARGET="$target" AS_SIMD_PREDICATE_LOOPS=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/scheduled-$target.wasm"
+done
+AS_SIMD_TARGET=x64 AS_SIMD_COUNT_GROUPS=1 "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-x64-groups.wasm"
+node corpora/check.mjs "$out/index-native.wasm" "$out/index-x64-groups.wasm" "$out/scheduled-portable.wasm" "$out/scheduled-arm64.wasm"

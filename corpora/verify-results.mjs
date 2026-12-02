@@ -6,6 +6,10 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-count-groups", "index-x64", "index-x64-groups"],
+  ["hub-portable-scheduler-masks", "scheduled-portable", "scheduled-arm64"],
+  ["hub-portable-scheduler-native", "index-native", "scheduled-portable"],
+  ["hub-portable-scheduler-portable", "index-portable", "scheduled-portable"],
   ["hub-cursors-offset", "shared-offset", "shared-cursors"],
   ["hub-cursors-hand", "shared-cursors", "index-x64"],
   ["hub-shared-offset", "shared-offset", "index-x64"],
