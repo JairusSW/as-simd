@@ -26,13 +26,15 @@ function canCopy(
     case b.BlockId:
       // Byte-set synthesis may wrap saved inputs and their mask in a block.
       return (
-        process.env["AS_SIMD_TARGET"] === "x64" &&
+        (process.env["AS_SIMD_TARGET"] === "x64" ||
+          process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
         n.type !== b.none &&
         (n as b.BlockInfo).children.every(child)
       );
     case b.DropId:
       return (
-        process.env["AS_SIMD_TARGET"] === "x64" &&
+        (process.env["AS_SIMD_TARGET"] === "x64" ||
+          process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
         child((n as b.DropInfo).value)
       );
     case b.ConstId: {
@@ -377,11 +379,35 @@ export class VectorLoopUnroller {
           m.i32.add(m.local.get(index, b.i32), m.i32.const(stride * factor)),
         ),
       );
-    if (!range)
-      copies.push(
-        m.local.set(counterIndex, m.i32.sub(getCount(), m.i32.const(factor))),
+    const cleanup: number[] = [];
+    if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
+      // savedIndex is only used by the original post-decrement header.
+      // Reserve the tail there so the hot backedge can branch on --groups.
+      initializers.push(
+        m.local.set(savedIndex, m.i32.and(getCount(), m.i32.const(factor - 1))),
+        m.local.set(
+          counterIndex,
+          m.i32.shr_u(getCount(), m.i32.const(Math.log2(factor))),
+        ),
       );
-    copies.push(m.br(label, enough()));
+      copies.push(
+        m.br(
+          label,
+          m.local.tee(
+            counterIndex,
+            m.i32.sub(getCount(), m.i32.const(1)),
+            b.i32,
+          ),
+        ),
+      );
+      cleanup.push(m.local.set(counterIndex, m.local.get(savedIndex, b.i32)));
+    } else {
+      if (!range)
+        copies.push(
+          m.local.set(counterIndex, m.i32.sub(getCount(), m.i32.const(factor))),
+        );
+      copies.push(m.br(label, enough()));
+    }
     // Execute the original header on exit, including its final post-decrement.
     const unrolled = m.loop(label, m.block(null, copies));
     return m.block(null, [
@@ -389,10 +415,7 @@ export class VectorLoopUnroller {
       m.if(
         enough(),
         initializers.length
-          ? m.block(null, [
-              ...initializers,
-              m.loop(label, m.block(null, copies)),
-            ])
+          ? m.block(null, [...initializers, unrolled, ...cleanup])
           : unrolled,
       ),
       expr,

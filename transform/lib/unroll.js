@@ -11,11 +11,13 @@ function canCopy(expr, count, saved, budget) {
     const child = (x) => canCopy(x, count, saved, budget);
     switch (n.id) {
         case b.BlockId:
-            return (process.env["AS_SIMD_TARGET"] === "x64" &&
+            return ((process.env["AS_SIMD_TARGET"] === "x64" ||
+                process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
                 n.type !== b.none &&
                 n.children.every(child));
         case b.DropId:
-            return (process.env["AS_SIMD_TARGET"] === "x64" &&
+            return ((process.env["AS_SIMD_TARGET"] === "x64" ||
+                process.env["AS_SIMD_PREDICATE_LOOPS"] === "1") &&
                 child(n.value));
         case b.ConstId: {
             if (n.type === b.i64) {
@@ -299,17 +301,22 @@ export class VectorLoopUnroller {
         }
         for (const [index, stride] of strides)
             copies.push(m.local.set(index, m.i32.add(m.local.get(index, b.i32), m.i32.const(stride * factor))));
-        if (!range)
-            copies.push(m.local.set(counterIndex, m.i32.sub(getCount(), m.i32.const(factor))));
-        copies.push(m.br(label, enough()));
+        const cleanup = [];
+        if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
+            initializers.push(m.local.set(savedIndex, m.i32.and(getCount(), m.i32.const(factor - 1))), m.local.set(counterIndex, m.i32.shr_u(getCount(), m.i32.const(Math.log2(factor)))));
+            copies.push(m.br(label, m.local.tee(counterIndex, m.i32.sub(getCount(), m.i32.const(1)), b.i32)));
+            cleanup.push(m.local.set(counterIndex, m.local.get(savedIndex, b.i32)));
+        }
+        else {
+            if (!range)
+                copies.push(m.local.set(counterIndex, m.i32.sub(getCount(), m.i32.const(factor))));
+            copies.push(m.br(label, enough()));
+        }
         const unrolled = m.loop(label, m.block(null, copies));
         return m.block(null, [
             ...(bulk ? [bulk] : []),
             m.if(enough(), initializers.length
-                ? m.block(null, [
-                    ...initializers,
-                    m.loop(label, m.block(null, copies)),
-                ])
+                ? m.block(null, [...initializers, unrolled, ...cleanup])
                 : unrolled),
             expr,
         ]);
