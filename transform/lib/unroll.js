@@ -279,7 +279,9 @@ export class VectorLoopUnroller {
             return expr;
         if (process.env["AS_SIMD_TARGET"] !== "x64" &&
             budget.stores &&
-            budget.loads >= 2)
+            budget.loads >= 2 &&
+            !(process.env["AS_SIMD_PORTABLE_STREAMS"] === "1" && !range &&
+                budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId))
             return expr;
         if (budget.saturatingDifference && budget.loads === 1 && budget.stores === 1 &&
             process.env["AS_SIMD_TARGET"] === "x64" && process.env["AS_SIMD_ENGINE"] !== "jsc" &&

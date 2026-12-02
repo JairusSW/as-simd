@@ -350,7 +350,9 @@ export class VectorLoopUnroller {
     if (
       process.env["AS_SIMD_TARGET"] !== "x64" &&
       budget.stores &&
-      budget.loads >= 2
+      budget.loads >= 2 &&
+      !(process.env["AS_SIMD_PORTABLE_STREAMS"] === "1" && !range &&
+        budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId)
     )
       return expr;
     // On Ryzen/V8 a compact load, saturated difference and saturated sum
