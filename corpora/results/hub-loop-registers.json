@@ -1,0 +1,38 @@
+{
+  "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "node": "v26.10.0",
+  "v8": "14.6.202.34-node.34",
+  "flags": [
+    "--no-liftoff",
+    "--no-wasm-lazy-compilation",
+    "--print-wasm-code"
+  ],
+  "modules": [
+    {
+      "path": "build/corpora/index-x64.wasm",
+      "sha256": "6035b73da70518cae33594b538b32c68caf1eee2065fa9edcc8900a039bf7bbb",
+      "function": "csvSpecials",
+      "index": 8,
+      "loop": {
+        "start": 64,
+        "end": 1121,
+        "instructions": 207,
+        "gpToVectorMoves": 24,
+        "byteShuffles": 12
+      }
+    },
+    {
+      "path": "build/corpora/index-current-x64.wasm",
+      "sha256": "a6cae9b3c0fd19fe3d71ff44cd9b5e2e1e3381841017fc5e329eda4e27a64db5",
+      "function": "csvSpecials",
+      "index": 8,
+      "loop": {
+        "start": 128,
+        "end": 866,
+        "instructions": 163,
+        "gpToVectorMoves": 0,
+        "byteShuffles": 16
+      }
+    }
+  ]
+}

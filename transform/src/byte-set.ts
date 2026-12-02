@@ -140,7 +140,9 @@ export class ByteSetRewriter {
       !classified &&
       comparisons >= 4 &&
       commonBytePredicates() &&
-      process.env["AS_SIMD_FOLDED_RANGES"] !== "0"
+      process.env["AS_SIMD_FOLDED_RANGES"] !== "0" &&
+      (process.env["AS_SIMD_TARGET"] !== "arm64" ||
+        process.env["AS_SIMD_FOLDED_RANGES"] === "1")
     )
       classified = classifyFoldedRanges(m, set, get);
     if (!classified && comparisons < 3) return 0;

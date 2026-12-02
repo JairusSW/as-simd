@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["native", "handwritten", "current-default"].map(base => ["arm64-folded-" + base, "index-" + base, "index-folded-portable"]),
   ...["node", "bun"].flatMap(engine => ["portable", "x64"].flatMap(profile => [
     ["hub-folded-" + engine + "-" + profile, "index-current-" + (profile === "portable" ? "default" : profile), "index-folded-" + profile],
     ...["native","handwritten"].map(base => ["hub-release-" + engine + "-" + profile + "-" + base, "index-" + base, "index-folded-" + profile]),
@@ -391,7 +392,15 @@ for (const name of ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]
 }
 
 for (const engine of ["node", "bun"]) for (const base of ["native", "hand"]) for (const profile of ["default", "x64"]) {
-  const file = "hub-individual-" + engine + "-" + base + "-" + profile + ".jsonl";
-  execFileSync(process.execPath, ["corpora/loop-constants/individual.mjs", "verify", base, profile + "-before-fold", resolve(corpus, "results", file)], {cwd: resolve(corpus, ".."), stdio:"inherit"});
-  console.log(file + " matched all 24 separately compiled module pairs and sample medians");
+  for (const [suite, variant] of [["individual", profile + "-before-fold"], ["standalone", profile]]) {
+    const file = "hub-" + suite + "-" + engine + "-" + base + "-" + profile + ".jsonl";
+    execFileSync(process.execPath, ["corpora/loop-constants/individual.mjs", "verify", base, variant, resolve(corpus, "results", file)], {cwd: resolve(corpus, ".."), stdio:"inherit"});
+    console.log(file + " matched all 24 separately compiled module pairs and sample medians");
+  }
+}
+const registers = JSON.parse(readFileSync(resolve(corpus, "results/hub-loop-registers.json"), "utf8"));
+for (const name of ["index-x64", "index-current-x64"]) {
+  const hash = createHash("sha256").update(readFileSync(resolve(build, name + ".wasm"))).digest("hex");
+  if (registers.modules.find(m => m.path === "build/corpora/" + name + ".wasm")?.sha256 !== hash)
+    throw Error("Native CSV loop listing differs from rebuilt " + name);
 }
