@@ -29,6 +29,25 @@ for (const invalid of [
   expression({ signed: true }),
 ])
   assert.equal(fuseRoundedAverage(m, invalid), invalid);
+const w = m.i16x8;
+function half(extend, bias, second = get(1)) {
+  return w.shr_u(
+    w.add(w.splat(m.i32.const(bias)), w.add(extend(get(0)), extend(second))),
+    m.i32.const(1),
+  );
+}
+const lower = () => half(w.extend_low_i8x16_u, 1);
+const narrow = (hi) => m.i8x16.narrow_i16x8_u(lower(), hi);
+const widened = narrow(half(w.extend_high_i8x16_u, 1));
+assert.notEqual(fuseRoundedAverage(m, widened), widened);
+for (const invalid of [
+  narrow(half(w.extend_high_i8x16_u, 0)),
+  narrow(half(w.extend_high_i8x16_s, 1)),
+  narrow(lower()),
+  narrow(half(w.extend_high_i8x16_u, 1, get(2))),
+  m.i8x16.narrow_i16x8_s(lower(), half(w.extend_high_i8x16_u, 1)),
+])
+  assert.equal(fuseRoundedAverage(m, invalid), invalid);
 m.dispose();
 console.log(
   "Rounded-average fusion preserved local writes, lane widths and shift semantics.",

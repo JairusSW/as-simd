@@ -11,13 +11,20 @@ export function integerSplat(m, expr, width) {
         const bytes = n.value;
         const size = width / 8;
         if (Array.isArray(bytes) && bytes.every((x, i) => x === bytes[i % size]))
-            return width === 8 ? bytes[0] : bytes[0] | (bytes[1] << 8);
+            return bytes
+                .slice(0, size)
+                .reduce((value, byte, i) => value + byte * 2 ** (8 * i), 0);
     }
     if (n.id !== b.UnaryId ||
-        n.op !== (width === 8 ? b.SplatVecI8x16 : b.SplatVecI16x8))
+        n.op !==
+            (width === 8
+                ? b.SplatVecI8x16
+                : width === 16
+                    ? b.SplatVecI16x8
+                    : b.SplatVecI32x4))
         return;
     const value = b.getExpressionInfo(n.value);
     if (value.id === b.ConstId && typeof value.value === "number")
-        return value.value & ((1 << width) - 1);
+        return width === 32 ? value.value >>> 0 : value.value & ((1 << width) - 1);
     return undefined;
 }

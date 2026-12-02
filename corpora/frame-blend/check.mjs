@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const out = "build/corpora/frame-blend";
-const wat = readFileSync(out + "/auto.wat", "utf8");
-for (const op of ["i8x16.avgr_u", "i16x8.avgr_u"])
-  assert.ok(wat.includes(op), op);
+for (const mode of ["auto", "widened-auto"]) {
+  const wat = readFileSync(out + "/" + mode + ".wat", "utf8");
+  for (const op of ["i8x16.avgr_u", "i16x8.avgr_u"])
+    assert.ok(wat.includes(op), mode + " " + op);
+}
 
-for (const mode of ["plain", "hand", "auto"]) {
+for (const mode of ["plain", "hand", "auto", "widened", "widened-auto"]) {
   const { instance } = await WebAssembly.instantiate(
     readFileSync(out + "/" + mode + ".wasm"),
   );
