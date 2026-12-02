@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -25,35 +26,35 @@ export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
   private readonly byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
   private readonly nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
-  private readonly x64 = process.env["AS_SIMD_TARGET"] === "x64";
+  private readonly x64 = simdTarget() === "x64";
   private readonly unrollNibbleStores =
     this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
   private readonly mergeMasks =
     commonBytePredicates() ||
-    process.env["AS_SIMD_TARGET"] === "arm64" ||
-    (process.env["AS_SIMD_TARGET"] === "x64" &&
+    simdTarget() === "arm64" ||
+    (simdTarget() === "x64" &&
       process.env["AS_SIMD_ENGINE"] === "jsc");
   private readonly tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
   private readonly scalar =
-    process.env["AS_SIMD_TARGET"] === "x64" ||
+    simdTarget() === "x64" ||
     process.env["AS_SIMD_GP_REDUCTIONS"] === "1";
   private readonly relaxSwizzles =
     !!(this.module.getFeatures() & b.Features.RelaxedSIMD) &&
-    process.env["AS_SIMD_TARGET"] === "x64" &&
+    simdTarget() === "x64" &&
     process.env["AS_SIMD_BOUNDED_SWIZZLES"] !== "0";
   private readonly countMasks =
-    process.env["AS_SIMD_TARGET"] === "x64" &&
+    simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
   private readonly thresholds =
-    process.env["AS_SIMD_TARGET"] === "x64" &&
+    simdTarget() === "x64" &&
     process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
   private readonly scan =
     process.env["AS_SIMD_GROUP_SCANS"] === "1" ||
-    (process.env["AS_SIMD_TARGET"] === "x64" &&
+    (simdTarget() === "x64" &&
       process.env["AS_SIMD_GROUP_SCANS"] !== "0");
   private readonly sharedMasks =
     process.env["AS_SIMD_SHARED_MASKS"] === "1" ||
-    (process.env["AS_SIMD_TARGET"] === "x64" &&
+    (simdTarget() === "x64" &&
       process.env["AS_SIMD_SHARED_MASKS"] !== "0");
   private readonly sentinel = process.env["AS_SIMD_MASK_SENTINEL"] !== "0";
   private readonly unroll = process.env["AS_SIMD_UNROLL"] !== "0";

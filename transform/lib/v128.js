@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import { CallExpression, IdentifierExpression, ImportStatement, Node, Source, Tokenizer, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
@@ -78,7 +79,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             new RegExp(`\\b${name}\\b`).test(source.text));
         const optimizeArrays = privateSimd &&
             !declared.has("v128") &&
-            process.env["AS_SIMD_TARGET"] === "x64" &&
+            simdTarget() === "x64" &&
             process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
             process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0" &&
             source.text.includes("StaticArray") &&

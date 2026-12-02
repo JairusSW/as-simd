@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import { fusePairwiseProduct } from "./dot-product.js";
 import b from "assemblyscript/binaryen";
 const extremum = new Map();
@@ -62,7 +63,7 @@ function sameThreshold(a, c) {
 }
 export class VectorReductionRewriter {
     module;
-    fuseDots = process.env["AS_SIMD_TARGET"] === "x64";
+    fuseDots = simdTarget() === "x64";
     constructor(module) {
         this.module = module;
     }

@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import {
   CallExpression,
   CommonFlags,
@@ -144,7 +145,7 @@ export function injectPortableVectors(
     const optimizeArrays =
       privateSimd &&
       !declared.has("v128") &&
-      process.env["AS_SIMD_TARGET"] === "x64" &&
+      simdTarget() === "x64" &&
       process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
       process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0" &&
       source.text.includes("StaticArray") &&

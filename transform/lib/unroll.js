@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
@@ -14,13 +15,13 @@ function canCopy(expr, count, saved, budget) {
     const child = (x) => canCopy(x, count, saved, budget);
     switch (n.id) {
         case b.BlockId:
-            return ((process.env["AS_SIMD_TARGET"] === "x64" ||
+            return ((simdTarget() === "x64" ||
                 process.env["AS_SIMD_PREDICATE_LOOPS"] === "1" ||
                 commonBytePredicates()) &&
                 n.type !== b.none &&
                 n.children.every(child));
         case b.DropId:
-            return ((process.env["AS_SIMD_TARGET"] === "x64" ||
+            return ((simdTarget() === "x64" ||
                 process.env["AS_SIMD_PREDICATE_LOOPS"] === "1" ||
                 commonBytePredicates()) &&
                 child(n.value));
@@ -262,7 +263,7 @@ export class VectorLoopUnroller {
         const window = range && node(range.left, b.BinaryId);
         const windowed = window?.op === b.AddInt32 &&
             !!node(window.right, b.ConstId) &&
-            process.env["AS_SIMD_TARGET"] === "x64" &&
+            simdTarget() === "x64" &&
             process.env["AS_SIMD_WINDOW_LOOPS"] !== "0";
         const budget = {
             nodes: 128,
@@ -277,18 +278,18 @@ export class VectorLoopUnroller {
         if (!body.every((x) => canCopy(x, counterIndex, savedIndex, budget)) ||
             !budget.packed)
             return expr;
-        if (process.env["AS_SIMD_TARGET"] !== "x64" &&
+        if (simdTarget() !== "x64" &&
             budget.stores &&
             budget.loads >= 2 &&
             !(process.env["AS_SIMD_PORTABLE_STREAMS"] === "1" && !range &&
                 budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId))
             return expr;
         if (budget.saturatingDifference && budget.loads === 1 && budget.stores === 1 &&
-            process.env["AS_SIMD_TARGET"] === "x64" && process.env["AS_SIMD_ENGINE"] !== "jsc" &&
+            simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] !== "jsc" &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
             process.env["AS_SIMD_STREAM_FACTOR"] === undefined)
             return expr;
-        const streamFactor = process.env["AS_SIMD_TARGET"] === "x64" &&
+        const streamFactor = simdTarget() === "x64" &&
             budget.loads === 1 &&
             budget.stores === 1
             ? Number(process.env["AS_SIMD_STREAM_FACTOR"] ?? 4)
@@ -358,7 +359,7 @@ export class VectorLoopUnroller {
         let template = body;
         if (budget.indexed &&
             strides.size &&
-            process.env["AS_SIMD_TARGET"] === "x64" &&
+            simdTarget() === "x64" &&
             process.env["AS_SIMD_STREAM_CURSORS"] !== "0") {
             const cursors = new StreamCursors(m, func, strides, budget.writes);
             template = body.map((expr) => cursors.copy(expr));
@@ -391,7 +392,7 @@ export class VectorLoopUnroller {
         }
         const lookup = template.length === 1 &&
             process.env["AS_SIMD_ENGINE"] === "jsc" &&
-            process.env["AS_SIMD_TARGET"] === "x64" &&
+            simdTarget() === "x64" &&
             process.env["AS_SIMD_NIBBLE_TABLES"] !== "0"
             ? nibbleTableStore(m, func, template[0])
             : 0;
@@ -400,7 +401,7 @@ export class VectorLoopUnroller {
         const mixed = template.length === 1 &&
             factor >= 4 &&
             !tail &&
-            process.env["AS_SIMD_TARGET"] === "x64" &&
+            simdTarget() === "x64" &&
             process.env["AS_SIMD_MIXED_LANES"] !== "0"
             ? mixedLaneStore(m, func, template[0])
             : undefined;

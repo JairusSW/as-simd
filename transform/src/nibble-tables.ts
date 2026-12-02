@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 
@@ -289,7 +290,7 @@ function synthesize(
   const byteShift =
     nonlinear &&
     (process.env["AS_SIMD_NIBBLE_SHIFT"] === "byte" ||
-      (process.env["AS_SIMD_TARGET"] === "arm64" &&
+      (simdTarget() === "arm64" &&
         process.env["AS_SIMD_NIBBLE_SHIFT"] !== "word"));
   const lookup = ([low, high]: number[][]) => {
     const usedBits = (table: number[]) => table.reduce((a, x) => a | x, 0);

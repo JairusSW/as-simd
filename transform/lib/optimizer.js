@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
@@ -18,27 +19,27 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
     byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
     nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
-    x64 = process.env["AS_SIMD_TARGET"] === "x64";
+    x64 = simdTarget() === "x64";
     unrollNibbleStores = this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
     mergeMasks = commonBytePredicates() ||
-        process.env["AS_SIMD_TARGET"] === "arm64" ||
-        (process.env["AS_SIMD_TARGET"] === "x64" &&
+        simdTarget() === "arm64" ||
+        (simdTarget() === "x64" &&
             process.env["AS_SIMD_ENGINE"] === "jsc");
     tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
-    scalar = process.env["AS_SIMD_TARGET"] === "x64" ||
+    scalar = simdTarget() === "x64" ||
         process.env["AS_SIMD_GP_REDUCTIONS"] === "1";
     relaxSwizzles = !!(this.module.getFeatures() & b.Features.RelaxedSIMD) &&
-        process.env["AS_SIMD_TARGET"] === "x64" &&
+        simdTarget() === "x64" &&
         process.env["AS_SIMD_BOUNDED_SWIZZLES"] !== "0";
-    countMasks = process.env["AS_SIMD_TARGET"] === "x64" &&
+    countMasks = simdTarget() === "x64" &&
         process.env["AS_SIMD_MASK_COUNTS"] !== "0";
-    thresholds = process.env["AS_SIMD_TARGET"] === "x64" &&
+    thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
     scan = process.env["AS_SIMD_GROUP_SCANS"] === "1" ||
-        (process.env["AS_SIMD_TARGET"] === "x64" &&
+        (simdTarget() === "x64" &&
             process.env["AS_SIMD_GROUP_SCANS"] !== "0");
     sharedMasks = process.env["AS_SIMD_SHARED_MASKS"] === "1" ||
-        (process.env["AS_SIMD_TARGET"] === "x64" &&
+        (simdTarget() === "x64" &&
             process.env["AS_SIMD_SHARED_MASKS"] !== "0");
     sentinel = process.env["AS_SIMD_MASK_SENTINEL"] !== "0";
     unroll = process.env["AS_SIMD_UNROLL"] !== "0";

@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
@@ -102,7 +103,7 @@ export class ByteSetRewriter {
             return Array.from({ length: 256 }, (_, i) => predicate(i, k));
         };
         const inverse = root.type === b.i32 &&
-            (process.env["AS_SIMD_TARGET"] === "x64" || commonBytePredicates()) &&
+            (simdTarget() === "x64" || commonBytePredicates()) &&
             process.env["AS_SIMD_COMPLEMENT_MASKS"] !== "0"
             ? complementedMask(expr)
             : 0;
@@ -137,7 +138,7 @@ export class ByteSetRewriter {
             comparisons >= 4 &&
             commonBytePredicates() &&
             process.env["AS_SIMD_FOLDED_RANGES"] !== "0" &&
-            (process.env["AS_SIMD_TARGET"] !== "arm64" ||
+            (simdTarget() !== "arm64" ||
                 process.env["AS_SIMD_FOLDED_RANGES"] === "1"))
             classified = classifyFoldedRanges(m, set, get);
         if (!classified && comparisons < 3)
@@ -150,7 +151,7 @@ export class ByteSetRewriter {
         }
         else if (!classified &&
             comparisons >= 4 &&
-            (process.env["AS_SIMD_TARGET"] === "x64" || commonBytePredicates()) &&
+            (simdTarget() === "x64" || commonBytePredicates()) &&
             process.env["AS_SIMD_ROW_THRESHOLDS"] !== "0") {
             classified = byteThresholdTable(m, set, get, root.type !== b.v128);
         }
@@ -158,7 +159,7 @@ export class ByteSetRewriter {
             (comparisons >= 4 ||
                 process.env["AS_SIMD_SPARSE_KEYS"] === "aggressive") &&
             members.length <= 16 &&
-            (process.env["AS_SIMD_TARGET"] === "x64" || commonBytePredicates()) &&
+            (simdTarget() === "x64" || commonBytePredicates()) &&
             process.env["AS_SIMD_SPARSE_KEYS"] !== "0") {
             classified = sparseByteTable(m, members, get);
         }
