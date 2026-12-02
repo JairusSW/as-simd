@@ -518,9 +518,9 @@ for (const variant of ["plain", "default", "shuffle", "hand-shuffle"]) {
     throw Error("Native PRESENT listing differs from rebuilt " + file);
 }
 
-for (const engine of ["node", "bun"])
-  for (const variant of ["plain", "separate-4", "relative-4"]) {
-    const receipt = "hub-balanced-" + engine + "-" + variant + ".jsonl";
+for (const host of ["hub-balanced-node", "hub-balanced-bun", "arm64-balanced-node"])
+  for (const variant of host.startsWith("arm64") ? ["plain", "separate-4"] : ["plain", "separate-4", "relative-4"]) {
+    const receipt = host + "-" + variant + ".jsonl";
     execFileSync(process.execPath, ["corpora/relative-pointers/compare.mjs",
       resolve(build, "relative-pointers/plain.wasm"), resolve(build, "relative-pointers/" + variant + ".wasm"),
       resolve(corpus, "results", receipt), "--verify"], {cwd: resolve(corpus, ".."), stdio: "inherit"});
