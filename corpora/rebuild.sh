@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-export AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0 AS_SIMD_PERMUTATIONS=0
+export AS_SIMD_FLAG_COUNTS=0 AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0 AS_SIMD_PERMUTATIONS=0
 sh corpora/build.sh
 node corpora/pipeline/build.mjs
 node corpora/loop-constants/build.mjs
@@ -21,6 +21,7 @@ node corpora/stream-order/build.mjs
 sh corpora/relative-pointers/build.sh
 sh corpora/bulk-memory/build.sh
 sh corpora/sign-counts/build.sh
+AS_SIMD_FLAG_COUNTS=1 sh corpora/flag-counts/build.sh
 sh corpora/branch-masks/build.sh
 sh corpora/packed-records/build.sh
 sh corpora/packed-records/build-chains.sh

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["node", "bun"].flatMap(engine => ["plain", "hand", "simd"].map(base =>
+    ["hub-flags-" + engine + "-" + base, "flag-counts/" + base, "flag-counts/auto"])),
   ...["node","bun"].flatMap(engine => [
     ["hub-inline-bulk-" + engine, "record-copy/bulk", "record-copy/auto"],
     ...["plain","hand","boxed"].map(base => ["hub-inline-copy-" + base + "-" + engine, "record-copy/" + base, "record-copy/clear"]),
@@ -474,11 +476,16 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
+  if (receipt.startsWith("hub-flags-")) {
+    const input = readFileSync(resolve(corpus, "frame-blend/plain.ts"));
+    const hash = createHash("sha256").update(input).digest("hex");
+    if (rows.some(row => row.inputSha256 !== hash)) throw Error(receipt + " payload differs");
+  }
   const fullCohort = [baseline, candidate].every((name) =>
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

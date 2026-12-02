@@ -727,3 +727,16 @@ Run `sh corpora/record-copy/build.sh` to build the native, scalar and handwritte
 
 
 A separate handwritten implementation uses a fixed-length `memory.copy` for each field and checks for address wrap before adding the field offsets. The automatic two-word implementation reached 2.04× and 1.89× its throughput on Ryzen/V8 for expansion and collection respectively. JavaScriptCore measured 1.67× and 1.66×. Use `bulk.wasm` as the first module in the command above. [Bulk V8](results/hub-inline-bulk-node.jsonl), [bulk JavaScriptCore](results/hub-inline-bulk-bun.jsonl).
+
+### Horizontal sums of packed flags
+
+For a word containing at most one low bit per lane, multiplying by repeated lane ones and taking the high lane sums the flags. The transform replaces this with a population count. When two shifted bit tests feed the mask, it can move the mask and align the operands once. This removes a shift in the UTF-8 continuation-byte classifier. The rewrite applies to existing 32- and 64-bit SWAR source and requires no SIMD extension.
+
+On the Ryzen 7 7800X3D at 64 KiB, throughput relative to each baseline was:
+
+| Program | V8 vs original SWAR | JSC vs original SWAR | V8 vs hand SWAR | JSC vs hand SWAR | V8 vs plain SIMD | JSC vs plain SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Count UTF-8 continuation bytes | 1.45× | 1.48× | 1.00× | 1.00× | 0.55× | 0.60× |
+| Count negative PCM samples | 1.65× | 1.65× | 1.00× | 1.01× | 1.01× | 0.68× |
+
+The SIMD baselines use a lane bitmask and scalar population count. The UTF-8 loop counts continuation-shaped bytes in arbitrary data. It does not validate a UTF-8 stream. Build and check with `npm run build:transform && sh corpora/flag-counts/build.sh`. To reproduce a pair, run `node corpora/applications/run.mjs build/corpora/flag-counts/plain.wasm build/corpora/flag-counts/auto.wasm corpora/frame-blend/plain.ts 65536 134217728` under the host timing lock. Substitute `hand` or `simd` for the baseline and `bun` for JavaScriptCore. Set `AS_SIMD_FLAG_COUNTS=0` to disable the rewrite. [V8 SWAR](results/hub-flags-node-plain.jsonl), [JSC SWAR](results/hub-flags-bun-plain.jsonl), [V8 handwritten](results/hub-flags-node-hand.jsonl), [JSC handwritten](results/hub-flags-bun-hand.jsonl), [V8 SIMD](results/hub-flags-node-simd.jsonl), [JSC SIMD](results/hub-flags-bun-simd.jsonl).
