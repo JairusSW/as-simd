@@ -21,3 +21,11 @@ The json-as adapter imports the library from a sibling `json-as` checkout. Run `
 The mixed bitmap experiment compares four interleaved scalar and vector blocks to plain SIMD on valid buffers. Use the applications runner with `mixed-native.wasm` and `mixed-bitmap.wasm`. The scalar version issues two separate stores per scalar block. The optimizer preserves full-width stores.
 
 Initial per-round measurements are in `results/`. The 24-kernel runs used the first 64 KiB of the json-as Twitter payload (fixture SHA-256 `584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392`) as the beginning of the input buffer. The ARM64 host's coordination document records a power-saving configuration. Hub uses a Ryzen 7 7800X3D. The byte-set, mask, unroll and stride files isolate individual experiments. The stride revision combines pointer updates in the unrolled loop.
+
+For owned model parsing and serialization, run `node corpora/json-as/build-models.mjs twitter` after building the transform. The generator uses the upstream classic workload manifest and model declarations. Omit the model argument to build the whole manifest. Run the following under the host lock for timing, or append `--verify` for correctness alone.
+
+```sh
+node corpora/json-as/models.mjs build/corpora/models/twitter-native.wasm build/corpora/models/twitter-portable.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json
+```
+
+The upstream Python model oracle checks every field, optional default and wide integer. The runner also requires identical serialized bytes between builds and retains eight owned outputs during measurement.

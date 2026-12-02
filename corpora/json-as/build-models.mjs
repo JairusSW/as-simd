@@ -1,0 +1,67 @@
+import { readSchema } from "../../../json-as/bench/simdjson/generate.mjs";
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+const root = path.resolve("../json-as");
+const out = path.resolve("build/corpora/models");
+mkdirSync(out, { recursive: true });
+copyFileSync(path.join(root,"bench/simdjson/check-model.py"),path.join(out,"check-model.py"));
+const workloads = JSON.parse(
+  readFileSync(path.join(root, "bench/simdjson/workloads.json"), "utf8"),
+).corpora;
+const selected = process.argv.slice(2);
+for (const name of selected)
+  if (!workloads.some((w) => w.name === name))
+    throw Error("Unknown model " + name);
+for (const { name, source, root: type } of workloads) {
+  if (selected.length && !selected.includes(name)) continue;
+  const classes = readSchema(path.join(root, source));
+  writeFileSync(path.join(out,name+".schema.json"),JSON.stringify({root:type,classes}));
+  const fixture = path.join(out, name + ".ts");
+  writeFileSync(
+    fixture,
+    'import { JSON } from "' +
+      path.relative(out, path.join(root, "assembly/index")) +
+      '";\n' +
+      classes.map((c) => c.source).join("\n") +
+      "\nexport function parse(text:string):" +
+      type +
+      " { return JSON.parse<" +
+      type +
+      ">(text); }\n" +
+      "export function serialize(value:" +
+      type +
+      "):string { return JSON.stringify<" +
+      type +
+      ">(value); }\n",
+  );
+  for (const variant of ["native", "portable", "arm64"]) {
+    execFileSync(
+      "node_modules/.bin/asc",
+      [
+        fixture,
+        "--config",
+        "none",
+        "--enable",
+        "simd",
+        "--exportRuntime",
+        "-O3",
+        "--transform",
+        path.join(root, "transform"),
+        ...(variant === "native" ? [] : ["--transform", "./transform"]),
+        "-o",
+        path.join(out, name + "-" + variant + ".wasm"),
+      ],
+      {
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          AS_SIMD_TARGET: variant,
+          JSON_MODE: "SIMD",
+          JSON_STRICT: "true",
+          JSON_CACHE: "0",
+        },
+      },
+    );
+  }
+}

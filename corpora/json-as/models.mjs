@@ -1,0 +1,76 @@
+import path from "node:path";
+import {execFileSync} from "node:child_process";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { performance } from "node:perf_hooks";
+const [baseline, candidate, payload, ...options] = process.argv.slice(2);
+const text = readFileSync(payload, "utf8");
+const encoded = Buffer.from(text, "utf16le");
+const variants = [];
+let reference;
+for (const file of [baseline, candidate]) {
+  const {
+    instance: { exports: e },
+  } = await WebAssembly.instantiate(readFileSync(file), {
+    env: {
+      abort() {
+        throw Error("AssemblyScript abort in " + file);
+      },
+    },
+  });
+  const input = e.__pin(e.__new(encoded.length, 2));
+  new Uint8Array(e.memory.buffer, input, encoded.length).set(encoded);
+  const model = e.__pin(e.parse(input));
+  const output = e.serialize(model);
+  const len = new DataView(e.memory.buffer).getUint32(output - 4, true);
+  const actual = Buffer.from(e.memory.buffer, output, len).toString("utf16le");
+  if (reference === undefined) {
+    execFileSync("python3", [path.join(path.dirname(baseline),"check-model.py"),payload,"/dev/stdin",baseline.replace(/-native\.wasm$/, ".schema.json")],{input:actual});
+    reference = actual;
+  } else assert.equal(actual, reference);
+  const retained = new Uint32Array(8);
+  let slot = 0;
+  function retain(ptr) {
+    if (retained[slot]) e.__unpin(retained[slot]);
+    retained[slot] = e.__pin(ptr);
+    slot = (slot + 1) & 7;
+  }
+  variants.push({
+    parse() {
+      retain(e.parse(input));
+    },
+    serialize() {
+      retain(e.serialize(model));
+    },
+  });
+}
+if (options.includes("--verify")) {
+  console.log(
+    "Both typed model round trips agree with the input and serialize identically.",
+  );
+} else {
+  const calls = Math.max(2, Math.min(32, Math.ceil(4194304 / encoded.length)));
+  for (const phase of ["parse", "serialize"]) {
+    const samples = [];
+    for (let r = -2; r < 9; r++) {
+      const times = [];
+      for (const i of r % 2 ? [1, 0] : [0, 1]) {
+        const start = performance.now();
+        for (let k = 0; k < calls; k++) variants[i][phase]();
+        times[i] = performance.now() - start;
+      }
+      if (r >= 0) samples.push(times);
+    }
+    console.log(
+      JSON.stringify({
+        payload,
+        phase,
+        arch: process.arch,
+        node: process.version,
+        calls,
+        median: samples.map(([a, b]) => a / b).sort((a, b) => a - b)[4],
+        samples,
+      }),
+    );
+  }
+}
