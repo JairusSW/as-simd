@@ -1,4 +1,5 @@
 import { ImportStatement, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { lowerVectorMemory } from "./vector-memory.js";
 import path from "node:path";
 import { computeVectorImportSpecifier, packageRootFromTransform, } from "./imports.js";
 const LANES = ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"];
@@ -36,6 +37,8 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
             new RegExp(`\\b${name}\\b`).test(source.text));
         if (!needed.length)
             continue;
+        if (needed.includes("v128") && /\b(?:load|store)\s*</.test(source.text))
+            lowerVectorMemory(source);
         const specifier = computeVectorImportSpecifier(source.normalizedPath, baseDir);
         source.statements.unshift(parseImport(parser, `import { ${needed.join(", ")} } from "${specifier}";`, source));
         rewritten++;

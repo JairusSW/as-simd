@@ -21,3 +21,7 @@ export function autoV128Memory(ptr: usize, a: i32, b: i32): i32 {
   v128.store(ptr, v128.add<i32>(av, bias));
   return v128.any_true(v128.eq<i32>(av, v128.load(ptr))) ? 1 : 0;
 }
+
+export function genericMemory(dst: usize, src: usize): void {
+  store<v128>(dst, load<v128>(src, 1), 2);
+}

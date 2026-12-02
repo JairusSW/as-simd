@@ -127,7 +127,7 @@ assert.match(
 );
 function functionBody(wat, name) {
   const start = wat.indexOf(
-    `(func $transform/__tests__/vectors-auto-fixture/${name} `,
+    `(func $${name.includes("/") ? name : "transform/__tests__/vectors-auto-fixture/" + name} `,
   );
   assert.notEqual(start, -1, `${name} body not found`);
   const next = wat.indexOf("\n (func $", start + 1);
@@ -135,9 +135,16 @@ function functionBody(wat, name) {
 }
 for (const mode of ["swar", "simd"]) {
   const wat = readFileSync(`${output}/vectors-auto-${mode}.wat`, "utf8");
-  const allocations = (name) =>
-    (functionBody(wat, name).match(/call \$~lib\/rt\/itcms\/__new/g) ?? [])
-      .length;
+  const splat = "assembly/v128/value/V128Fallback.splat<i32>";
+  const countNew = (body) =>
+    (body.match(/call \$~lib\/rt\/itcms\/__new/g) ?? []).length;
+  const allocations = (name) => {
+    const body = functionBody(wat, name);
+    const calls = body.split("call $" + splat).length - 1;
+    return (
+      countNew(body) + (calls ? calls * countNew(functionBody(wat, splat)) : 0)
+    );
+  };
   assert.equal(
     allocations("v256Checksum"),
     5,
@@ -165,3 +172,26 @@ for (let a = -100; a <= 100; a += 9) {
 console.log(
   "explicit and auto-injected generic/lane vector namespace parity tests passed",
 );
+
+for (const name of ["v128-native", "v128-fallback"]) {
+  const {
+    instance: { exports: api },
+  } = await WebAssembly.instantiate(
+    readFileSync(output + "/" + name + ".wasm"),
+    imports,
+  );
+  const bytes = new Uint8Array(api.memory.buffer);
+  const ptr = 4096;
+  for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
+  api.genericMemory(ptr + 32, ptr);
+  assert.deepEqual(
+    bytes.slice(ptr + 34, ptr + 50),
+    bytes.slice(ptr + 1, ptr + 17),
+  );
+  bytes.fill(0x55, bytes.length - 8);
+  assert.throws(
+    () => api.genericMemory(bytes.length - 10, ptr),
+    WebAssembly.RuntimeError,
+  );
+  assert.ok(bytes.slice(-8).every((x) => x === 0x55));
+}

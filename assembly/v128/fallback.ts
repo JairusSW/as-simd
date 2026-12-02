@@ -23,6 +23,14 @@ let __as_simd_v128_hi: u64 = 0;
   store<T>(ptr + immOffset, value);
 }
 
+// A native vector access checks its full effective address before writing.
+@inline function vectorAddress(ptr: usize, offset: usize): usize {
+  const limit = u64(memory.size()) << 16;
+  const address = u64(ptr) + u64(offset);
+  if (address < u64(ptr) || limit < 16 || address > limit - 16) unreachable();
+  return usize(address);
+}
+
 export function v128_swar(lo: u64, hi: u64): u64 {
   __as_simd_v128_hi = hi;
   return lo;
@@ -138,10 +146,8 @@ export namespace v128_swar {
     immOffset: usize = 0,
     immAlign: usize = 1,
   ): u64 {
-    return set_pair(
-      scalar_load<u64>(ptr, immOffset, immAlign),
-      scalar_load<u64>(ptr, immOffset + 8, immAlign),
-    );
+    const address = vectorAddress(ptr, immOffset);
+    return set_pair(scalar_load<u64>(address), scalar_load<u64>(address, 8));
   }
   // @ts-expect-error: decorator
   @inline export function loadPartial(
@@ -163,8 +169,9 @@ export namespace v128_swar {
     immOffset: usize = 0,
     immAlign: usize = 1,
   ): void {
-    scalar_store<u64>(ptr, lo, immOffset, immAlign);
-    scalar_store<u64>(ptr, hi, immOffset + 8, immAlign);
+    const address = vectorAddress(ptr, immOffset);
+    scalar_store<u64>(address, lo);
+    scalar_store<u64>(address, hi, 8);
   }
   // @ts-expect-error: decorator
   @inline export function storePartial(
