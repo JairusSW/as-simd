@@ -23,6 +23,7 @@ for (const ns of ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]) {
       .map((arg, i) => {
         const [param, type] = arg.trim().split(/:\s*/);
         if (type === "v128") return "v128.load(p, " + vec++ * 16 + ")";
+        if (op === "splat") return "3";
         if (param === "idx") return "1";
         if (op === "shuffle")
           return String((i * 3) % (2 * Number(ns.split("x")[1])));
@@ -49,13 +50,20 @@ writeFileSync(fixture, functions.join("\n"));
 const variants = [];
 for (const [name, flags] of [
   ["native", ["--enable", "simd", "--enable", "relaxed-simd"]],
+  ["fallback-plain", ["--transform", "./transform", "--exportRuntime"]],
   ["fallback", ["--transform", "./transform", "--exportRuntime"]],
 ]) {
   const wasm = output + "/" + name + ".wasm";
   execFileSync(
     "node_modules/.bin/asc",
     [fixture, "--config", "none", ...flags, "-O3", "-o", wasm],
-    { stdio: "inherit" },
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        AS_SIMD_WORD_EXPRESSIONS: name === "fallback-plain" ? "0" : "1",
+      },
+    },
   );
   const {
     instance: { exports: api },
@@ -97,7 +105,8 @@ for (const name of Object.keys(variants[0].api).filter((n) => n !== "memory")) {
       api[name](ptr);
       return Buffer.from(api.memory.buffer, ptr + 48, 16).toString("hex");
     });
-    assert.equal(results[0], results[1], name + " seed " + seed);
+    for (const result of results.slice(1))
+      assert.equal(result, results[0], name + " seed " + seed);
   }
 }
 console.log(

@@ -237,6 +237,11 @@ for (const name of ["v128-native", "v128-fallback"]) {
     api.booleanTree(dst, base, base + 16);
     assert.deepEqual(Array.from(bytes.slice(dst, dst + 16)), expected);
   }
+  const expectedSum = bytes
+    .slice(base + 1, base + 17)
+    .map((x) => Math.min(255, x + 24));
+  api.genericTree(base + 2, base);
+  assert.deepEqual(bytes.slice(base + 2, base + 18), expectedSum);
   bytes.fill(0x5a, bytes.length - 8);
   assert.throws(
     () => api.booleanTree(bytes.length - 8, base, base),
@@ -252,3 +257,11 @@ for (const name of ["v128-native", "v128-fallback"]) {
   );
   assert.ok(bytes.slice(-8).every((x) => x === 0x5a));
 }
+
+assert.doesNotMatch(
+  functionBody(
+    fallbackWat,
+    "transform/__tests__/v128-auto-fixture/genericTree",
+  ),
+  /call .*?(?:V128Fallback|__new)/,
+);

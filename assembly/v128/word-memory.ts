@@ -1,4 +1,5 @@
 import { v128_swar } from "./fallback";
+export { v128_swar as lane } from "./fallback";
 
 @inline export function low(ptr: usize): u64 {
   return load<u64>(ptr);

@@ -3,11 +3,15 @@ import {
   DeclarationStatement,
   Expression,
   FunctionDeclaration,
+  IntegerLiteralExpression,
+  FloatLiteralExpression,
   IdentifierExpression,
   ParameterNode,
+  NamedTypeNode,
   PropertyAccessExpression,
   Source,
 } from "assemblyscript/dist/assemblyscript.js";
+import { wordLanes } from "./word-lanes.js";
 import { simpleType, walk } from "./source-tree.js";
 
 const operations: ReadonlyMap<string, number> = new Map([
@@ -50,9 +54,56 @@ function operation(expr: Expression): string | undefined {
   return undefined;
 }
 
+const genericLanes = new Map(
+  [...wordLanes.values()].map((spec) => [spec[0], spec]),
+);
+
+function laneOperation(expr: CallExpression, injected: readonly string[]) {
+  const member = expr.expression;
+  if (
+    !(member instanceof PropertyAccessExpression) ||
+    !(member.expression instanceof IdentifierExpression)
+  )
+    return;
+  const ns = member.expression.text;
+  if (!injected.includes(ns)) return;
+  if (!expr.typeArguments?.length)
+    return wordLanes.get(ns + "." + member.property.text);
+  const type = expr.typeArguments[0];
+  if (
+    ns !== "v128" ||
+    expr.typeArguments.length !== 1 ||
+    !(type instanceof NamedTypeNode) ||
+    !simpleType(type, type.name.identifier.text)
+  )
+    return;
+  return genericLanes.get(
+    member.property.text + "<" + type.name.identifier.text + ">",
+  );
+}
+
 /** Emit two integer expressions for a tree whose only inputs are vector loads
  * from pointer parameters. Materialize the inputs in order before storing. */
-export function lowerWordExpressions(source: Source, prefix: string): string[] {
+export function lowerWordExpressions(
+  source: Source,
+  prefix: string,
+  injected: readonly string[],
+): string[] {
+  const reserved = new Set([
+    ...injected,
+    "usize",
+    "void",
+    "i8",
+    "u8",
+    "i16",
+    "u16",
+    "i32",
+    "u32",
+    "i64",
+    "u64",
+    "f32",
+    "f64",
+  ]);
   const functions: FunctionDeclaration[] = [];
   let shadowed = false;
   for (const statement of source.statements)
@@ -62,12 +113,12 @@ export function lowerWordExpressions(source: Source, prefix: string): string[] {
       if (
         (node instanceof DeclarationStatement ||
           node instanceof ParameterNode) &&
-        ["v128", "usize", "void"].includes(node.name.text)
+        reserved.has(node.name.text)
       )
         shadowed = true;
       if (
-        (node as FunctionDeclaration).typeParameters?.some(
-          (p) => p.name.text === "v128" || p.name.text === "usize",
+        (node as FunctionDeclaration).typeParameters?.some((p) =>
+          reserved.has(p.name.text),
         )
       )
         shadowed = true;
@@ -95,22 +146,67 @@ export function lowerWordExpressions(source: Source, prefix: string): string[] {
       )
         return;
       const args = [node.args[0]];
+      const argTypes = ["usize"];
       const steps: string[] = [];
       let budget = 32;
       const match = (expr: Expression): string | undefined => {
         if (--budget < 0 || !(expr instanceof CallExpression)) return;
         const op = operation(expr);
-        if (!op) return;
+        const lane = laneOperation(expr, injected);
+        if (!op && !lane) return;
         let low: string, high: string;
-        if (op === "load" && expr.args.length === 1) {
+        if (
+          op === "load" &&
+          (expr.args.length === 1 || expr.args.length === 2)
+        ) {
           const ptr = expr.args[0];
           if (!(ptr instanceof IdentifierExpression) || !pointers.has(ptr.text))
             return;
           low = prefix + ".low(p" + args.length + ")";
           high = prefix + ".high(p" + args.length + ")";
           args.push(ptr);
+          argTypes.push("usize");
+          if (expr.args.length === 2) {
+            const offset = expr.args[1];
+            if (!(offset instanceof IntegerLiteralExpression)) return;
+            low =
+              prefix +
+              ".lane.load(p" +
+              (args.length - 1) +
+              ", p" +
+              args.length +
+              ")";
+            high = prefix + ".lane.take_hi()";
+            args.push(offset);
+            argTypes.push("usize");
+          }
+        } else if (lane) {
+          const [method, arity, scalar] = lane;
+          if (arity !== expr.args.length) return;
+          const operands: string[] = [];
+          if (scalar) {
+            const literal = expr.args[0];
+            if (
+              !(
+                literal instanceof IntegerLiteralExpression ||
+                literal instanceof FloatLiteralExpression
+              )
+            )
+              return;
+            operands.push("p" + args.length);
+            args.push(literal);
+            argTypes.push(scalar);
+          } else {
+            for (const child of expr.args) {
+              const value = match(child);
+              if (!value) return;
+              operands.push(value + "lo", value + "hi");
+            }
+          }
+          low = `${prefix}.lane.${method}(${operands.join(", ")})`;
+          high = prefix + ".lane.take_hi()";
         } else {
-          if (operations.get(op) !== expr.args.length) return;
+          if (!op || operations.get(op) !== expr.args.length) return;
           const values: string[] = [];
           for (const child of expr.args) {
             const value = match(child);
@@ -142,7 +238,9 @@ export function lowerWordExpressions(source: Source, prefix: string): string[] {
       if (!helper) {
         helper = prefix + helpers.size;
         helpers.set(body, helper);
-        const params = args.map((_, i) => (i ? "p" + i : "dst") + ": usize");
+        const params = args.map(
+          (_, i) => (i ? "p" + i : "dst") + ": " + argTypes[i],
+        );
         definitions.push(
           `function ${helper}(${params.join(", ")}): void { ${body} }`,
         );

@@ -91,3 +91,7 @@ export function mixedCallers(): i32 {
   data[0] = i32x4.splat(47);
   return fromUnknown(data);
 }
+
+export function genericTree(dst: usize, src: usize): void {
+  v128.store(dst, v128.add_sat<u8>(v128.load(src, 1), v128.splat<i8>(24)));
+}

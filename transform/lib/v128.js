@@ -50,7 +50,7 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
             let alias = "__as_simd_words";
             while (source.text.includes(alias))
                 alias += "_";
-            const helpers = lowerWordExpressions(source, alias);
+            const helpers = lowerWordExpressions(source, alias, needed);
             if (helpers.length) {
                 const module = specifier.replace(/index$/, "v128/word-memory");
                 source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, source));
