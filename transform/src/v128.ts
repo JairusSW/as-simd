@@ -58,6 +58,9 @@ export function injectPortableVectors(
         )
       ) && !isAsSimdSource(source.normalizedPath, baseDir),
   );
+  const entry = sources.find(
+    (source) => source.sourceKind === SourceKind.UserEntry,
+  );
   const hasVectors =
     injectV128 &&
     sources.some((source) =>
@@ -84,16 +87,24 @@ export function injectPortableVectors(
     const inspectMemory =
       hasVectors && /\b(?:load|store|sizeof|alignof)\s*</.test(source.text);
     if (!needed.length && !optimizeArrays && !inspectMemory) continue;
-    const specifier = dependency
-      ? "as-simd/assembly/index"
-      : computeVectorImportSpecifier(source.normalizedPath, baseDir);
+    // Resolve the transform's own helpers from the application. A vector
+    // dependency can carry an older nested as-simd in its node_modules.
+    const importOwner = dependency && entry ? entry : source;
+    const specifier = computeVectorImportSpecifier(
+      importOwner.normalizedPath,
+      baseDir,
+    );
     if (inspectMemory) {
       let alias = "__as_simd_memory";
       while (source.text.includes(alias)) alias += "_";
       if (lowerVectorMemory(source, needed.includes("v128"), alias)) {
         const module = specifier.replace(/index$/, "v128/generic-memory");
         source.statements.unshift(
-          parseImport(parser, `import * as ${alias} from "${module}";`, source),
+          parseImport(
+            parser,
+            `import * as ${alias} from "${module}";`,
+            importOwner,
+          ),
         );
       }
     }
@@ -113,7 +124,11 @@ export function injectPortableVectors(
           );
         const module = specifier.replace(/index$/, "v128/word-memory");
         source.statements.unshift(
-          parseImport(parser, `import * as ${alias} from "${module}";`, source),
+          parseImport(
+            parser,
+            `import * as ${alias} from "${module}";`,
+            importOwner,
+          ),
         );
         for (const helper of helpers)
           source.statements.push(parseStatement(parser, helper, source));
@@ -125,7 +140,11 @@ export function injectPortableVectors(
       if (lowerPackedBuffers(source, alias, true)) {
         const module = specifier.replace(/index$/, "v128/native-records");
         source.statements.unshift(
-          parseImport(parser, `import * as ${alias} from "${module}";`, source),
+          parseImport(
+            parser,
+            `import * as ${alias} from "${module}";`,
+            importOwner,
+          ),
         );
       }
     }
@@ -139,7 +158,7 @@ export function injectPortableVectors(
           parseImport(
             parser,
             `import { PackedVectorBuffer as ${alias} } from "${module}";`,
-            source,
+            importOwner,
           ),
         );
       }
@@ -148,7 +167,7 @@ export function injectPortableVectors(
       parseImport(
         parser,
         `import { ${needed.join(", ")} } from "${specifier}";`,
-        source,
+        importOwner,
       ),
     );
     rewritten++;

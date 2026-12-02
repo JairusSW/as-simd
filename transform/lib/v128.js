@@ -30,6 +30,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
     let rewritten = 0;
     const sources = parser.sources.filter((source) => !(source.internalPath.startsWith(libraryPrefix) &&
         Object.hasOwn(libraryFiles, source.internalPath.slice(libraryPrefix.length))) && !isAsSimdSource(source.normalizedPath, baseDir));
+    const entry = sources.find((source) => source.sourceKind === 1);
     const hasVectors = injectV128 &&
         sources.some((source) => /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text));
     for (const source of sources) {
@@ -49,16 +50,15 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
         const inspectMemory = hasVectors && /\b(?:load|store|sizeof|alignof)\s*</.test(source.text);
         if (!needed.length && !optimizeArrays && !inspectMemory)
             continue;
-        const specifier = dependency
-            ? "as-simd/assembly/index"
-            : computeVectorImportSpecifier(source.normalizedPath, baseDir);
+        const importOwner = dependency && entry ? entry : source;
+        const specifier = computeVectorImportSpecifier(importOwner.normalizedPath, baseDir);
         if (inspectMemory) {
             let alias = "__as_simd_memory";
             while (source.text.includes(alias))
                 alias += "_";
             if (lowerVectorMemory(source, needed.includes("v128"), alias)) {
                 const module = specifier.replace(/index$/, "v128/generic-memory");
-                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, source));
+                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, importOwner));
             }
         }
         if (needed.includes("v128") &&
@@ -73,7 +73,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
                 if (process.env["AS_SIMD_REUSE_LOADS"] !== "0")
                     reuseLoopLoads(source, alias, helpers.length, (text) => parseStatement(parser, text, source));
                 const module = specifier.replace(/index$/, "v128/word-memory");
-                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, source));
+                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, importOwner));
                 for (const helper of helpers)
                     source.statements.push(parseStatement(parser, helper, source));
             }
@@ -84,7 +84,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
                 alias += "_";
             if (lowerPackedBuffers(source, alias, true)) {
                 const module = specifier.replace(/index$/, "v128/native-records");
-                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, source));
+                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, importOwner));
             }
         }
         if (!needed.length)
@@ -95,10 +95,10 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
                 alias += "_";
             if (lowerPackedBuffers(source, alias)) {
                 const module = specifier.replace(/index$/, "v128/packed-buffer");
-                source.statements.unshift(parseImport(parser, `import { PackedVectorBuffer as ${alias} } from "${module}";`, source));
+                source.statements.unshift(parseImport(parser, `import { PackedVectorBuffer as ${alias} } from "${module}";`, importOwner));
             }
         }
-        source.statements.unshift(parseImport(parser, `import { ${needed.join(", ")} } from "${specifier}";`, source));
+        source.statements.unshift(parseImport(parser, `import { ${needed.join(", ")} } from "${specifier}";`, importOwner));
         rewritten++;
     }
     return rewritten;

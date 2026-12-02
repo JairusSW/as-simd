@@ -161,6 +161,15 @@ try {
   for (const pkg of ["stream-kernel", "@scope/pipeline"]) {
     mkdirSync(path.join(modulesDir, pkg), { recursive: true });
   }
+  const nested = path.join(
+    modulesDir,
+    "stream-kernel/node_modules/as-simd/assembly",
+  );
+  mkdirSync(nested, { recursive: true });
+  writeFileSync(
+    path.join(nested, "index.ts"),
+    "export const oldPackage = true;",
+  );
   writeFileSync(
     path.join(modulesDir, "stream-kernel/names.ts"),
     "export const i8x16: i8 = 65;",
