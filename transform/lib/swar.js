@@ -7,6 +7,8 @@ class SwarRewriter extends ExpressionRewriter {
         const nodeInfo = info(expr);
         if (nodeInfo.id === binaryen.UnaryId) {
             const node = nodeInfo;
+            if (node.op === binaryen.PopcntInt32)
+                return this.countPackedSigns(node.value) || expr;
             const width = node.op === binaryen.EqZInt32
                 ? 32
                 : node.op === binaryen.EqZInt64
@@ -30,6 +32,39 @@ class SwarRewriter extends ExpressionRewriter {
             this.fuseShiftMasks(expr, op, width) ||
             this.fuseBitselect(expr, op, width) ||
             expr);
+    }
+    countPackedSigns(value) {
+        const maskedWord = (x) => {
+            const wrap = info(x);
+            if (wrap.id !== binaryen.UnaryId || wrap.op !== binaryen.WrapInt64)
+                return null;
+            const shift = info(wrap.value);
+            if (shift.id !== binaryen.BinaryId ||
+                shift.op !== binaryen.ShrUInt64 ||
+                integerConstantValue(shift.right, 64) !== 56n)
+                return null;
+            const product = valueAndConstantOp(shift.left, 64, binaryen.MulInt64);
+            if (product?.constant !== 0x0002040810204081n)
+                return null;
+            const masked = valueAndConstant(product.value, 64);
+            return masked?.constant === 0x8080808080808080n ? product.value : null;
+        };
+        const count = (word) => this.module.i32.wrap(this.module.i64.popcnt(word));
+        const single = maskedWord(value);
+        if (single)
+            return this.changed(count(single));
+        const union = info(value);
+        if (union.id !== binaryen.BinaryId || union.op !== binaryen.OrInt32)
+            return null;
+        const upper = info(union.right);
+        if (upper.id !== binaryen.BinaryId ||
+            upper.op !== binaryen.ShlInt32 ||
+            integerConstantValue(upper.right, 32) !== 8n)
+            return null;
+        const low = maskedWord(union.left), high = maskedWord(upper.left);
+        return low && high
+            ? this.changed(this.module.i32.add(count(low), count(high)))
+            : null;
     }
     fuseZeroLaneComparison(expr, op, width) {
         if (op !== eqOp(width))
