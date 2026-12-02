@@ -16,3 +16,5 @@ export { v128_swar as lane } from "./fallback";
 @inline export function write(ptr: usize, lo: u64, hi: u64): void {
   v128_swar.store(ptr, lo, hi);
 }
+
+export { V128Fallback as Vector } from "./value";

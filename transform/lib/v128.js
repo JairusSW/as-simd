@@ -44,7 +44,7 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
             lowerVectorMemory(source);
         const specifier = computeVectorImportSpecifier(source.normalizedPath, baseDir);
         if (needed.includes("v128") &&
-            source.text.includes("store") &&
+            /\b(?:store|bitmask|all_true|any_true)\b/.test(source.text) &&
             process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
             process.env["AS_SIMD_WORD_EXPRESSIONS"] !== "0") {
             let alias = "__as_simd_words";

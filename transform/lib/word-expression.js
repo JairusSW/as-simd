@@ -1,4 +1,4 @@
-import { CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, PropertyAccessExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, PropertyAccessExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
 import { wordLanes } from "./word-lanes.js";
 import { simpleType, walk } from "./source-tree.js";
 const operations = new Map([
@@ -57,6 +57,33 @@ function laneOperation(expr, injected) {
         return;
     return genericLanes.get(member.property.text + "<" + type.name.identifier.text + ">");
 }
+function reduction(expr, injected) {
+    const member = expr.expression;
+    if (!(member instanceof PropertyAccessExpression) ||
+        !(member.expression instanceof IdentifierExpression) ||
+        expr.args.length !== 1)
+        return;
+    const ns = member.expression.text, op = member.property.text;
+    if (!injected.includes(ns))
+        return;
+    if (op === "any_true" && ns === "v128" && !expr.typeArguments?.length)
+        return op;
+    if (op !== "bitmask" && op !== "all_true")
+        return;
+    if (ns === "v128") {
+        const type = expr.typeArguments?.[0];
+        if (expr.typeArguments?.length === 1 &&
+            type instanceof NamedTypeNode &&
+            /^[iu](8|16|32|64)$/.test(type.name.identifier.text) &&
+            simpleType(type, type.name.identifier.text))
+            return op + "<" + type.name.identifier.text + ">";
+    }
+    else if (!expr.typeArguments?.length &&
+        /^i(8x16|16x8|32x4|64x2)$/.test(ns)) {
+        return op + "<" + ns.split("x")[0] + ">";
+    }
+    return undefined;
+}
 export function lowerWordExpressions(source, prefix, injected) {
     const reserved = new Set([
         ...injected,
@@ -94,26 +121,61 @@ export function lowerWordExpressions(source, prefix, injected) {
         const pointers = new Set(fn.signature.parameters
             .filter((p) => simpleType(p.type, "usize"))
             .map((p) => p.name.text));
-        if (!pointers.size)
-            continue;
+        const vectors = new Set();
+        const scalars = new Map();
+        const seen = new Set();
+        const ambiguous = new Set();
+        for (const p of fn.signature.parameters) {
+            seen.add(p.name.text);
+            if (simpleType(p.type, "v128"))
+                vectors.add(p.name.text);
+            if (p.type instanceof NamedTypeNode &&
+                simpleType(p.type, p.type.name.identifier.text))
+                scalars.set(p.name.text, p.type.name.identifier.text);
+        }
         let nested = false;
         walk(fn.body, (n) => {
             if (n instanceof FunctionDeclaration)
                 nested = true;
+            if (n instanceof VariableDeclaration) {
+                const name = n.name.text;
+                if (seen.has(name))
+                    ambiguous.add(name);
+                seen.add(name);
+                if (simpleType(n.type ?? undefined, "v128") ||
+                    (!n.type && n.initializer && operation(n.initializer) === "load"))
+                    vectors.add(name);
+            }
         });
         if (nested)
             continue;
+        for (const name of ambiguous) {
+            pointers.delete(name);
+            vectors.delete(name);
+            scalars.delete(name);
+        }
         walk(fn.body, (node) => {
-            if (!(node instanceof CallExpression) ||
-                operation(node) !== "store" ||
-                node.args.length !== 2)
+            if (!(node instanceof CallExpression))
                 return;
-            const args = [node.args[0]];
-            const argTypes = ["usize"];
+            const store = operation(node) === "store" && node.args.length === 2;
+            const reduce = reduction(node, injected);
+            if (!store && !reduce)
+                return;
+            const args = store ? [node.args[0]] : [];
+            const argTypes = store ? ["usize"] : [];
             const steps = [];
             let budget = 32;
             const match = (expr) => {
-                if (--budget < 0 || !(expr instanceof CallExpression))
+                if (--budget < 0)
+                    return;
+                if (expr instanceof IdentifierExpression && vectors.has(expr.text)) {
+                    const param = "p" + args.length, name = "w" + steps.length;
+                    args.push(expr);
+                    argTypes.push(prefix + ".Vector");
+                    steps.push(`const ${name}lo = ${param}.lo; const ${name}hi = ${param}.hi;`);
+                    return name;
+                }
+                if (!(expr instanceof CallExpression))
                     return;
                 const op = operation(expr);
                 const lane = laneOperation(expr, injected);
@@ -153,7 +215,9 @@ export function lowerWordExpressions(source, prefix, injected) {
                     if (scalar) {
                         const literal = expr.args[0];
                         if (!(literal instanceof IntegerLiteralExpression ||
-                            literal instanceof FloatLiteralExpression))
+                            literal instanceof FloatLiteralExpression ||
+                            (literal instanceof IdentifierExpression &&
+                                scalars.get(literal.text) === scalar)))
                             return;
                         operands.push("p" + args.length);
                         args.push(literal);
@@ -187,19 +251,22 @@ export function lowerWordExpressions(source, prefix, injected) {
                 steps.push(`const ${name}lo = ${low}; const ${name}hi = ${high}; ${prefix}.remember(${name}hi);`);
                 return name;
             };
-            const result = match(node.args[1]);
+            const result = match(node.args[store ? 1 : 0]);
             if (!result)
                 return;
             const body = [
                 ...steps,
-                `${prefix}.write(dst, ${result}lo, ${result}hi);`,
+                store
+                    ? `${prefix}.write(p0, ${result}lo, ${result}hi);`
+                    : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
-            let helper = helpers.get(body);
+            const key = argTypes.join(",") + body;
+            let helper = helpers.get(key);
             if (!helper) {
                 helper = prefix + helpers.size;
-                helpers.set(body, helper);
-                const params = args.map((_, i) => (i ? "p" + i : "dst") + ": " + argTypes[i]);
-                definitions.push(`function ${helper}(${params.join(", ")}): void { ${body} }`);
+                helpers.set(key, helper);
+                const params = args.map((_, i) => "p" + i + ": " + argTypes[i]);
+                definitions.push(`function ${helper}(${params.join(", ")}): ${store ? "void" : reduce.startsWith("bitmask") ? "i32" : "bool"} { ${body} }`);
             }
             node.expression = IdentifierExpression.createIdentifierExpression(helper, node.range);
             node.args = args;

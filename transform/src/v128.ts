@@ -71,7 +71,7 @@ export function injectPortableVectors(
     );
     if (
       needed.includes("v128") &&
-      source.text.includes("store") &&
+      /\b(?:store|bitmask|all_true|any_true)\b/.test(source.text) &&
       process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
       process.env["AS_SIMD_WORD_EXPRESSIONS"] !== "0"
     ) {
