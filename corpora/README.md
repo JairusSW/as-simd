@@ -535,3 +535,24 @@ TurboFan on Ryzen emitted 24 GP-to-vector `vmovq` sites in the CSV scanner's mai
 ### Specializing optional arguments in the Twitter model
 
 The experimental transform in `corpora/call-arity/` specialized 191 direct calls across 28 function and argument-count combinations. It resolves the first read of AssemblyScript's argument-count global on entry to a cloned function. The original function handles other calls. Both versions passed the upstream model round-trip check and serialized identically. Relative to the existing x64 optimizer, Ryzen/V8 measured 1.014× for parsing and 1.010× for serialization. JavaScriptCore measured 0.967× and 1.006× respectively. The ordinary transform omits this pass. To reproduce, build the pinned Twitter model as above, run `sh corpora/call-arity/build.sh`, and compare `twitter-current-x64.wasm` with `twitter-arity.wasm` using the model runner and its explicit schema option. [V8 samples](results/hub-model-arity-node.jsonl), [JavaScriptCore samples](results/hub-model-arity-bun.jsonl).
+
+### Modeling the Ryzen instruction schedule
+
+We captured the V8 TurboFan main loops for the all-SIMD, half-GP and all-GP packed programs on Hub. LLVM 22.1.8 simulated the instruction bytes with its Zen 4 model, 100 loop iterations and disjoint loads and stores. The rows below normalize for the number of bytes the compiled loop processes. TurboFan unrolled the SIMD population-count loop to 256 bytes per backedge. The Hub throughput run used the same Wasm binaries with TurboFan forced from startup, 64 KiB buffers and nine paired rounds. [Captured bytes and model results](results/hub-zen4-loop-model.json), [Ryzen timing vs SIMD](results/hub-mca-0.jsonl), [Ryzen timing vs SWAR](results/hub-mca-4.jsonl).
+
+| Operation | Modeled cycles per 64 B, SIMD / mixed / SWAR | Modeled mixed throughput vs SIMD | Measured mixed throughput vs SIMD |
+|---|---:|---:|---:|
+| Four field doublings | 41.71 / 46.67 / 62.20 | 0.89× | 1.36× |
+| One field doubling | 12.16 / 15.62 / 18.54 | 0.78× | 0.98× |
+| Per-byte population count | 9.05 / 16.83 / 24.23 | 0.54× | 0.62× |
+
+In four modeled iterations of the mixed four-doubling loop, 141 simulated cycles issued both a GP arithmetic instruction and a vector arithmetic instruction. The model still picked pure SIMD as fastest for that loop. On the physical CPU, the mixed version won against both endpoints. These results support using measured throughput to choose the schedule. Actual same-cycle issue remains unmeasured. [LLVM machine code analyzer](https://llvm.org/docs/CommandGuide/llvm-mca.html).
+
+To replay the model on any host with LLVM 22.1.8 on PATH, run `python3 corpora/alu-mix/model-loops.py corpora/results/hub-zen4-loop-model.json`. To capture fresh input, build with `sh corpora/alu-mix/build.sh`, then run the following on x64 under its host lock. The second command can run on another host after copying the listings directory.
+
+```sh
+node corpora/alu-mix/capture-loops.mjs build/mca/listings build/corpora/alu-mix/packed-{0,2,4}.wasm
+python3 corpora/alu-mix/model-loops.py build/mca/listings
+```
+
+For the timed comparison, use the applications runner with `node --no-wasm-async-compilation --no-liftoff --no-wasm-lazy-compilation`, the corresponding packed modules, the Twitter input and `65536 134217728`.

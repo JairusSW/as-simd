@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...[0, 4].map(base => ["hub-mca-" + base, "alu-mix/packed-" + base, "alu-mix/packed-2"]),
   ...["node", "bun"].map(engine => ["hub-model-arity-" + engine, "models/twitter-current-x64", "models/twitter-arity"]),
   ...["native", "handwritten", "current-default"].map(base => ["arm64-folded-" + base, "index-" + base, "index-folded-portable"]),
   ...["node", "bun"].flatMap(engine => ["portable", "x64"].flatMap(profile => [
@@ -404,4 +405,16 @@ for (const name of ["index-x64", "index-current-x64"]) {
   const hash = createHash("sha256").update(readFileSync(resolve(build, name + ".wasm"))).digest("hex");
   if (registers.modules.find(m => m.path === "build/corpora/" + name + ".wasm")?.sha256 !== hash)
     throw Error("Native CSV loop listing differs from rebuilt " + name);
+}
+
+const model = JSON.parse(readFileSync(resolve(corpus, "results/hub-zen4-loop-model.json"), "utf8"));
+for (const gp of [0, 2, 4]) {
+  const module = "packed-" + gp + ".wasm";
+  const hash = createHash("sha256").update(readFileSync(resolve(build, "alu-mix", module))).digest("hex");
+  for (const name of ["fourFieldDoubles", "fieldDouble", "countByteBits"]) {
+    const rows = model.rows.filter(row => row.module === module && row.function === name);
+    if (rows.length !== 1 || rows[0].moduleSha256 !== hash ||
+        createHash("sha256").update(Buffer.from(rows[0].loopBytes, "hex")).digest("hex") !== rows[0].loopSha256)
+      throw Error("Zen 4 model differs from rebuilt " + module + " for " + name);
+  }
 }
