@@ -2,6 +2,14 @@
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
+For the recorded modules use AssemblyScript 0.28.20 and TypeScript 5.9.3. From the repository root, `npm install --no-save --package-lock=false assemblyscript@0.28.20 typescript@5.9.3` selects those compiler versions. The json-as and utf-as adapters below give their upstream revisions. Each benchmark host must use its own timing lock. Verify a rebuilt module pair against a receipt with the following command, substituting the matching filenames for other programs.
+
+```sh
+shasum -a 256 build/corpora/index-native.wasm build/corpora/index-x64.wasm
+node -p 'JSON.parse(require("fs").readFileSync("corpora/results/hub-byte-range-final.jsonl","utf8").split("\n")[0]).moduleSha256'
+```
+
+
 The applications module exports 24 kernels. The input classifier kernels return counts. The image, audio, bitmap and numeric kernels write output spans. The separate handwritten JSON scanner unrolls four blocks and skips mask extraction when a group contains no escapes.
 
 For a paired throughput run, supply a JSON payload file and acquire the machine's shared timing lock. On the local Mac, for example,
