@@ -14,6 +14,7 @@ const pairs = [
   ["hub-record-vs-hand", "records-hand", "records-swar-1"],
   ["hub-paired-byte-masks", "mask-separate", "mask-paired"],
   ["hub-row-threshold-vs-hand", "hex-hand", "index-x64"],
+  ["hub-row-threshold-isolated", "index-x64-no-rows", "index-x64"],
   ["hub-row-threshold-native", "index-native", "index-x64"],
   ["hub-row-threshold-1mib", "index-native", "index-x64"],
   ["hub-row-threshold-16mib", "index-native", "index-x64"],
