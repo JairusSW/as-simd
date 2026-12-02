@@ -9,6 +9,12 @@ for mode in plain 0 1 jsc jsc-trial; do
   engine=$mode
   trial=0
   if [ "$mode" = jsc-trial ]; then engine=jsc; trial=1; fi
-  AS_SIMD_MIXED_TWO_LOADS="$trial" AS_SIMD_TARGET=x64 AS_SIMD_MIXED_LANES="$mode" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"
+  AS_SIMD_NIBBLE_TABLES=0 AS_SIMD_MIXED_TWO_LOADS="$trial" AS_SIMD_TARGET=x64 AS_SIMD_MIXED_LANES="$mode" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"
+done
+node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --use AS_SIMD_HAND_NIBBLES=1 -o "$out/hand.wasm"
+for engine in v8 jsc; do
+  stem=all
+  if [ "$engine" = jsc ]; then stem=table; fi
+  AS_SIMD_ENGINE="$engine" AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/$stem.wasm"
 done
 node corpora/erasure/check.mjs "$out"/*.wasm

@@ -448,3 +448,15 @@ The erasure decoder takes the residual P and Q parity shards of a GF(16) code an
 On Ryzen/V8 the two-input mixed schedule reached **1.19× same-source plain SIMD** and **1.16× the same optimizer with GP scheduling disabled**. On JavaScriptCore the experimental split fell to **0.80×** for both comparisons. The JSC profile keeps the SIMD path for two-input expressions. Rebuild the rejected variant with `AS_SIMD_MIXED_TWO_LOADS=1` and `AS_SIMD_ENGINE=jsc`. [V8 plain](results/hub-recovery-node-plain.jsonl), [V8 isolated](results/hub-recovery-node-0.jsonl), [JSC plain](results/hub-recovery-bun-plain.jsonl), [JSC isolated](results/hub-recovery-bun-0.jsonl).
 
 On the battery-powered M4 Max, enabling predicate-loop scheduling across all 24 programs measured 1.002× the portable profile and 1.008× the ARM64 profile. Both profiles retain their current defaults. [Portable](results/arm64-scheduler-portable.jsonl), [ARM64](results/arm64-scheduler-arm64.jsonl).
+
+### Synthesizing lookup tables from arithmetic
+
+For a long chain of packed shifts and Boolean operations, the x64 transform tracks exactly which input bits determine each output bit. When every output nibble depends only on its corresponding input nibble and the mapping repeats across all bytes, the transform emits two 16-entry SIMD lookups. The generated tables can differ for high and low nibbles. This works with ordinary AssemblyScript intrinsics. The decoder supplies the multiplication as shifts, masks and XORs.
+
+| Two-shard recovery on Ryzen | V8 | JavaScriptCore |
+|---|---:|---:|
+| Handwritten lookup / plain SIMD arithmetic | 1.48× | 1.50× |
+| Automatic / plain SIMD arithmetic | 1.54× | 2.02× |
+| Automatic / handwritten lookup | 1.05× | 1.30× |
+
+V8 favored rewriting the original store, including its cleanup iterations. JavaScriptCore favored applying the lookup to the four-way unrolled loop. The two placements are directly compared in the recorded runs. Rebuild with `sh corpora/erasure/build.sh`. The `all.wasm` and `table.wasm` files contain the V8 and JSC profiles respectively. Set `AS_SIMD_NIBBLE_TABLES=0` to reproduce the earlier mixed-register schedules. [V8 plain](results/hub-nibble-stores-node-plain.jsonl), [V8 handwritten](results/hub-nibble-stores-node-hand.jsonl), [JSC plain](results/hub-nibble-auto-bun-plain.jsonl), [JSC handwritten](results/hub-nibble-auto-bun-hand.jsonl), [V8 placement](results/hub-nibble-stores-node-table.jsonl), [JSC placement](results/hub-nibble-stores-bun-table.jsonl).

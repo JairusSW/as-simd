@@ -6,6 +6,13 @@
 }
 
 @inline function times14(x: v128): v128 {
+  if (isDefined(AS_SIMD_HAND_NIBBLES)) {
+    const low = i8x16(0, 14, 15, 1, 13, 3, 2, 12, 9, 7, 6, 8, 4, 10, 11, 5);
+    const high = i8x16(0, -32, -16, 16, -48, 48, 32, -64, -112, 112, 96, -128, 64, -96, -80, 80);
+    const mask = i8x16.splat(15);
+    return v128.or(i8x16.swizzle(low, v128.and(x, mask)),
+      i8x16.swizzle(high, v128.and(i16x8.shr_u(x, 4), mask)));
+  }
   const x2 = twice(x);
   const x4 = twice(x2);
   return v128.xor(v128.xor(x2, x4), twice(x4));

@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
+import { nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import { firstLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared-mask.js";
@@ -50,6 +51,13 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrite(expr) {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
+            case b.StoreId:
+                if (process.env["AS_SIMD_TARGET"] === "x64" &&
+                    process.env["AS_SIMD_ENGINE"] !== "jsc" &&
+                    process.env["AS_SIMD_NIBBLE_TABLES"] !== "0")
+                    rewritten =
+                        nibbleTableStore(this.module, this.currentFunction, expr) || expr;
+                break;
             case b.SelectId:
             case b.BreakId:
                 if (this.sharedMasks &&

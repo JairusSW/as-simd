@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
+import { nibbleTableStore } from "./nibble-tables.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
 import { bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
@@ -324,6 +325,14 @@ export class VectorLoopUnroller {
                 strides.set(local, step);
             initializers.push(...cursors.initializers);
         }
+        const lookup = template.length === 1 &&
+            process.env["AS_SIMD_ENGINE"] === "jsc" &&
+            process.env["AS_SIMD_TARGET"] === "x64" &&
+            process.env["AS_SIMD_NIBBLE_TABLES"] !== "0"
+            ? nibbleTableStore(m, func, template[0])
+            : 0;
+        if (lookup)
+            template = [lookup];
         const mixed = template.length === 1 &&
             factor >= 4 &&
             !tail &&
