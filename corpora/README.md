@@ -758,3 +758,18 @@ node corpora/json-as/profile-model.mjs build/corpora/models/canada-sample-x64.wa
 A handwritten decimal parser replaces four eight-digit reads in the upstream float-array reader. It validates all eight UTF-16 lanes, forms decimal pairs with a signed 16-bit SIMD dot product, and finishes with a shuffle, addition and scalar multiply. Against the existing x64 transform, the two module orders gave **1.005–1.008× parse throughput on V8 and 1.011–1.040× on JavaScriptCore**. Relative to plain SIMD, the entire experimental build measured **1.011× and 1.042×** respectively. The small whole-model gains leave this as an experiment. [V8 forward](results/hub-decimal-node-forward.jsonl), [reverse](results/hub-decimal-node-reverse.jsonl), [JSC forward](results/hub-decimal-bun-forward.jsonl), [reverse](results/hub-decimal-bun-reverse.jsonl), [V8 plain](results/hub-decimal-node-native.jsonl), [JSC plain](results/hub-decimal-bun-native.jsonl).
 
 Run `sh corpora/json-as/decimal-block/build.sh` after generating the models. It checks every UTF-16 value in every lane against an independent decimal oracle. To reproduce the full-model measurement, use the owned-model runner under the timing lock with `canada-sample-x64.wasm` and `canada-decimal.wasm`, the minified Canada payload, and `--schema=build/corpora/models/canada.schema.json`.
+
+### Packed links in the incremental collector
+
+The Wasm32 collector stores a tagged next pointer and a previous pointer in adjacent 32-bit fields. Two handwritten variants change how it links objects. The first packs both values into a single 64-bit store. The second also reads both with one 64-bit load when unlinking. Each variant preserves the collector budget, object layout and linked-list order. The source injection applies only to the benchmark build.
+
+| Full-model parse throughput vs the x64 transform | Canada | CITM | Twitter |
+| --- | ---: | ---: | ---: |
+| V8, packed store | 0.992× | 0.987× | 0.993× |
+| V8, packed load and store | 0.996× | 1.008× | 0.994× |
+| JavaScriptCore, packed store | 1.008× | 0.974× | 0.997× |
+| JavaScriptCore, packed load and store | 0.998× | 1.076× | 0.997× |
+
+Each entry combines two fresh processes with reversed module order, taking the geometric mean of the two paired median throughput ratios after orienting both toward the candidate. The initial 1.076× CITM result on JavaScriptCore fell to **0.983× and 0.994×** across two more pairs. Relative to plain SIMD the entire candidate build measured **1.015× and 1.018×** on that workload. The packed header accesses showed no repeatable improvement that warranted changing the default transform. [Initial CITM pair](results/hub-links-citm_catalog-bun-both-forward.jsonl), [reversed](results/hub-links-citm_catalog-bun-both-reverse.jsonl), [second pair](results/hub-links-repeat-2-sample-x64-forward.jsonl), [third pair](results/hub-links-repeat-3-sample-x64-forward.jsonl), [plain SIMD](results/hub-links-repeat-3-native-forward.jsonl).
+
+Build the three sample models as above, then run `sh corpora/json-as/collector-links/build.sh`. The check retains seven owned models, rotates which one gets replaced, forces full collections, then verifies serialized bytes against the ordinary collector. To reproduce timing in a staging directory, put the three modules for each model, its schema, minified input and upstream oracle there alongside the corpus runner scripts. Run `sh corpora/json-as/collector-links/measure.sh MODEL` under the host timing lock. The full-model runner also checks each parsed value against the upstream oracle before collecting paired samples.

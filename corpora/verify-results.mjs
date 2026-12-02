@@ -6,7 +6,24 @@ import { fileURLToPath } from "node:url";
 
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
+function collectorPair(receipt, model, base, mode, order) {
+  const modules = ["models/" + model + "-" + base, "models/" + model + "-links-" + mode];
+  return [receipt, ...(order === "forward" ? modules : modules.reverse())];
+}
+const collectorPairs = [];
+for (const model of ["canada", "citm_catalog", "twitter"])
+  for (const engine of ["node", "bun"])
+    for (const mode of ["store", "both"])
+      for (const order of ["forward", "reverse"])
+        collectorPairs.push(collectorPair(["hub-links", model, engine, mode, order].join("-"),
+          model, "sample-x64", mode, order));
+for (const trial of [2, 3])
+  for (const base of ["sample-x64", "native"])
+    for (const order of ["forward", "reverse"])
+      collectorPairs.push(collectorPair(["hub-links-repeat", trial, base, order].join("-"),
+        "citm_catalog", base, "both", order));
 const pairs = [
+  ...collectorPairs,
   ...["node", "bun"].map(engine =>
     ["hub-decimal-" + engine + "-native", "models/canada-native", "models/canada-decimal"]),
   ...["node", "bun"].flatMap(engine => ["forward", "reverse"].map(order => {
@@ -437,9 +454,10 @@ for (const [receipt, baseline, candidate] of pairs) {
   const hashes = modules.map((module) =>
     createHash("sha256").update(module).digest("hex"),
   );
-  if (receipt.startsWith("hub-decimal-")) {
+  if (/^hub-(decimal|links)-/.test(receipt)) {
+    const name = baseline.slice("models/".length).split("-")[0];
     const phases = new Set(["parse", "serialize"]);
-    const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/canada.min.json"));
+    const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", name + ".min.json"));
     for (const row of rows) {
       const ratios = row.samples.map(([a,b]) => a/b).sort((a,b) => a-b);
       if (!phases.delete(row.phase) || ratios.length !== 9 || ratios[4] !== row.median ||
