@@ -61,6 +61,16 @@ for (const engine of ["node", "bun"]) for (const length of [256, 65536]) {
 }
 const pairs = [
   ...hashPairs,
+  ...[
+    ["hub-wordbits", ["plain", "hand"], "auto"],
+    ["hub-lanebits", ["simd", "hand-lanes"], "simd-auto"],
+    ["hub-splitbits", ["simd", "simd-auto", "hand-lanes"], "split"],
+    ["arm64-splitbits", ["simd", "hand-lanes"], "split"],
+  ].flatMap(([series, baselines, candidate]) => ["node", "bun"].flatMap(engine => baselines.flatMap(base => {
+    const prefix = series + "-" + engine + "-" + base + "-";
+    return [[prefix + "forward", "word-popcount/" + base, "word-popcount/" + candidate],
+      [prefix + "reverse", "word-popcount/" + candidate, "word-popcount/" + base]];
+  }))),
   ...["node", "bun"].flatMap(engine => ["plain", "off", "hand"].flatMap(base => {
     const prefix = "hub-chacha20-" + engine + "-" + base + "-";
     return [[prefix + "forward", "chacha20/" + base, "chacha20/auto"],
@@ -578,7 +588,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
+  if (baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
     const sizedHash = receipt.startsWith("hub-xxhsize-");
@@ -599,7 +609,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

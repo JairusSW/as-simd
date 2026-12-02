@@ -946,3 +946,19 @@ Two complementary shifts of the same vector followed by OR or XOR can rotate eac
 At 64 KiB on the Ryzen 7 7800X3D, the generated shuffle implementation reached **1.20× plain SIMD on JavaScriptCore**, **1.19× with the rule disabled**, and **1.00× handwritten shuffles**. The same rewrite reached **0.95× plain SIMD on V8**, so the x64 V8 profile preserves the shifts. Both process orders agreed. [JavaScriptCore vs plain](results/hub-chacha20-bun-plain-forward.jsonl), [JSC vs handwritten](results/hub-chacha20-bun-hand-forward.jsonl), [V8 vs plain](results/hub-chacha20-node-plain-forward.jsonl).
 
 Run `sh corpora/chacha20/build.sh` after building the transform. The script checks that the default x64 profiles emit the measured binaries. To reproduce under the host lock, pass `build/corpora/chacha20/plain.wasm`, `build/corpora/chacha20/auto.wasm`, the Twitter payload, and `65536 33554432` to `corpora/applications/run.mjs` with Node or Bun. Repeat with the Wasm arguments reversed.
+
+### Population counts in bitmap words
+
+The scalar SWAR transform recognizes the 32- and 64-bit software population count that combines 2-, 4-, and 8-bit groups and multiplies by repeated ones to sum the bytes. It emits Wasm `popcnt` and preserves intermediate assignments when later code observes them. For native SIMD source, the x64 transform recognizes the sum of per-byte bit counts within each 64-bit lane. It keeps both words in GP registers for the final stores. The benchmark computes a count per 64-bit bitmap word for indexing, intersection, or Hamming distance. [SWAR source](word-popcount/index.ts), [SIMD source](word-popcount/simd.ts), [handwritten GP](word-popcount/hand-lanes.ts).
+
+| 64 KiB on Ryzen 7 7800X3D | SWAR source vs plain SWAR, V8 / JSC | SIMD source vs plain SIMD, V8 / JSC | SIMD source vs handwritten GP, V8 / JSC |
+|---|---:|---:|---:|
+| Cardinality | 3.13× / 1.79× | 1.73× / 2.14× | 0.79× / 0.84× |
+| Intersection | 2.41× / 1.79× | 1.67× / 2.00× | 1.10× / 1.00× |
+| Hamming distance | 2.41× / 1.93× | 1.66× / 1.98× | 1.10× / 1.00× |
+
+For the scalar source, the generated version measured 1.00× explicit handwritten `popcnt` on V8 and 1.00–1.06× on JavaScriptCore. For the SIMD source, writing separate GP results gained 10–18% over rebuilding a vector for the store. The Ryzen ran V8 and JavaScriptCore on identical Wasm binaries. [SWAR V8](results/hub-wordbits-node-plain-forward.jsonl), [SWAR JSC](results/hub-wordbits-bun-plain-forward.jsonl), [SIMD V8](results/hub-splitbits-node-simd-forward.jsonl), [SIMD JSC](results/hub-splitbits-bun-simd-forward.jsonl), [V8 handwritten](results/hub-splitbits-node-hand-lanes-forward.jsonl), [JSC handwritten](results/hub-splitbits-bun-hand-lanes-forward.jsonl).
+
+On an M4 Max the identical GP store version fell to **0.66–0.67×** plain SIMD on V8 and **0.69–0.82×** on JavaScriptCore. The ARM64 profile keeps the native vector population counts, and the build requires identical output to plain SIMD for these programs. The M4 ran on battery with background activity. Each reported ratio combines the paired medians from two processes with opposite module order. [M4 V8 forward](results/arm64-splitbits-node-simd-forward.jsonl), [reversed](results/arm64-splitbits-node-simd-reverse.jsonl), [M4 JSC forward](results/arm64-splitbits-bun-simd-forward.jsonl), [reversed](results/arm64-splitbits-bun-simd-reverse.jsonl).
+
+Run `npm run build:transform && sh corpora/word-popcount/build.sh` to rebuild and verify the programs. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/word-popcount/simd.wasm build/corpora/word-popcount/split.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728`, reverse the two modules, and repeat with Bun. For the SWAR comparison choose `plain.wasm` and `auto.wasm`.
