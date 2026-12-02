@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ...["native", "handwritten"].map(base => ["hub-revec-" + base, "index-" + base, "index-x64"]),
+  ...["node", "bun"].flatMap(engine => [2, 6].map(limit => {
+    const profile = engine === "node" ? "x64" : "jsc";
+    return ["hub-constants-" + engine + "-" + limit, "index-" + profile, "index-constants-" + profile + "-" + limit];
+  })),
   ...["node", "bun"].flatMap(engine => ["repeat", "flatten"].map(variant => {
     const profile = engine === "node" ? "x64" : "jsc";
     return ["hub-pipeline-" + engine + "-" + variant, "index-" + profile, "index-pipeline-" + profile + "-" + variant];

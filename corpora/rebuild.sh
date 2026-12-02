@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 
 sh corpora/build.sh
 node corpora/pipeline/build.mjs
+node corpora/loop-constants/build.mjs
 sh corpora/alu-mix/build.sh
 sh corpora/float-mix/build.sh
 sh corpora/erasure/build.sh
