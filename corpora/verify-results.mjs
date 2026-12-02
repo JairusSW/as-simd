@@ -22,7 +22,15 @@ for (const trial of [2, 3])
     for (const order of ["forward", "reverse"])
       collectorPairs.push(collectorPair(["hub-links-repeat", trial, base, order].join("-"),
         "citm_catalog", base, "both", order));
+const managedRecordPairs = [];
+for (const engine of ["node", "bun"]) for (const base of ["boxed", "inline", "native", "hand", "simd"]) {
+  const modules = base === "simd" ? ["managed-records/native", "managed-records/native-auto"] : ["managed-records/" + base, "managed-records/auto"];
+  const receipt = "hub-managed-final-" + engine + "-" + base + "-";
+  managedRecordPairs.push([receipt + "forward", ...modules]);
+  if (base === "hand" || base === "native" || base === "simd") managedRecordPairs.push([receipt + "reverse", ...modules.reverse()]);
+}
 const pairs = [
+  ...managedRecordPairs,
   ...collectorPairs,
   ...["node", "bun"].map(engine =>
     ["hub-decimal-" + engine + "-native", "models/canada-native", "models/canada-decimal"]),
@@ -514,7 +522,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (receipt.startsWith("hub-flags-")) {
+  if (receipt.startsWith("hub-flags-") || receipt.startsWith("hub-managed-final-")) {
     const input = readFileSync(resolve(corpus, "frame-blend/plain.ts"));
     const hash = createHash("sha256").update(input).digest("hex");
     if (rows.some(row => row.inputSha256 !== hash)) throw Error(receipt + " payload differs");
@@ -523,7 +531,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
