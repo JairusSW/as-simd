@@ -13,6 +13,7 @@ for target in portable arm64 x64; do
   AS_SIMD_TARGET="$target" "$asc" "$src" --config none --enable simd -O3 --transform ./transform -o "$out/index-$target.wasm"
 done
 node corpora/check.mjs "$out/index-native.wasm" "$out/index-arm64.wasm" "$out/index-x64.wasm" "$out/index-portable.wasm" "$out/index-swar.wasm" "$out/index-swar-unfused.wasm"
+"$asc" corpora/json-scan/blocked.ts --config none --enable simd -O3 -o "$out/blocked-native.wasm"
 "$asc" corpora/json-scan/hand.ts --config none --enable simd -O3 -o "$out/hand-native.wasm"
 for variant in native bitmap; do
   "$asc" "corpora/mixed/$variant.ts" --config none --enable simd -O3 -o "$out/mixed-$variant.wasm"
