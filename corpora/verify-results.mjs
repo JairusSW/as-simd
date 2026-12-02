@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-revectorize", "index-native", "index-x64"],
+  ["hub-revectorize-control", "index-native", "index-x64"],
   ...["native", "isolated", "hand"].map((mode) => [
     "hub-utf16-classes-" + mode,
     "classes-" + mode,

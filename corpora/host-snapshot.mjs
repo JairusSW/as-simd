@@ -27,5 +27,6 @@ export function hostSnapshot() {
     cpu: cpus()[0].model,
     node: process.version,
     v8: process.versions.v8,
+    runtimeFlags: process.execArgv,
   };
 }

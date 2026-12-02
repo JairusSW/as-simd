@@ -232,3 +232,9 @@ python3 ~/benchmark-lock.py --wait --owner as-simd-utf16-classes -- \
   node corpora/applications/run.mjs build/corpora/classes-native.wasm \
   build/corpora/classes-x64.wasm build/corpora/twitter-utf16le.bin 65536 134217728
 ```
+
+### Engine-assisted widening on Ryzen
+
+Across the same 24 entry points, input and 128 MiB per round, the x64 transform measured 1.25× plain SIMD with default Node flags and 1.26× with V8's experimental 128-to-256-bit revectorization enabled for both modules. The optimizing-tier disassembly of the transformed module contained XMM instructions and no YMM operands. These runs do not establish a throughput benefit from 256-bit instruction selection. [Default engine](results/hub-revectorize-control.jsonl), [experimental engine](results/hub-revectorize.jsonl).
+
+To reproduce, use the applications runner with `index-native.wasm index-x64.wasm`, the Twitter JSON payload, and `65536 134217728`. Run once with standard Node and once with `node --experimental-wasm-revectorize` under the host lock. Inspect the candidate with the disassembly command above, adding the same experimental flag.
