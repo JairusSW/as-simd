@@ -41,3 +41,12 @@ rewrite(a, "(local.tee 1 (local.tee 0 (v128.not (local.get 1))))", cmp, null);
 rewrite(a, c, `(f32x4.lt ${a} ${c})`, null);
 rewrite(a, c, `(i16x8.sub_sat_u ${a} ${c})`, null);
 rewrite(a, c, `(i8x16.gt_u ${a} ${a})`, null);
+
+// A repeated local read must still see the original value after evaluating y.
+const zero = "(v128.const i32x4 0 0 0 0)";
+const changed = b.parseText(`(module (func $blend (param v128 v128) (result v128)
+  (v128.xor ${a} (v128.and (v128.xor ${a} (local.tee 1 (local.tee 0 ${zero})))
+    (i32x4.lt_u ${a} ${c})))))`);
+const original = b.getFunctionInfo(changed.getFunction("blend")).body;
+assert.equal(maskedExtremum(changed, original), original);
+changed.dispose();
