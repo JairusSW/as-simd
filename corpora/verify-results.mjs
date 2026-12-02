@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
+  ["hub-stream-order-native", "stream-order", "index-native"],
+  ["hub-stream-order-handwritten", "stream-order", "index-handwritten"],
+  ["hub-stream-order-complement", "stream-order", "index-x64"],
   ["hub-bounded-native", "index-relaxed-plain", "index-relaxed-1"],
   ["hub-bounded-handwritten", "index-relaxed-hand", "index-relaxed-1"],
   ["hub-bounded-relaxed-0", "index-relaxed-0", "index-relaxed-1"],
@@ -140,11 +143,43 @@ for (const [receipt, baseline, candidate] of pairs) {
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  const hashes = [baseline, candidate].map((name) =>
-    createHash("sha256")
-      .update(readFileSync(resolve(build, name + ".wasm")))
-      .digest("hex"),
+  const modules = [baseline, candidate].map((name) =>
+    readFileSync(resolve(build, name + ".wasm")),
   );
+  const hashes = modules.map((module) =>
+    createHash("sha256").update(module).digest("hex"),
+  );
+  const fullCohort = [baseline, candidate].every((name) =>
+    /^(index-|scheduled-)/.test(name),
+  );
+  if (fullCohort) {
+    const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
+      .filter((item) => item.kind === "function" && !item.name.startsWith("__"))
+      .map((item) => item.name);
+    const observed = new Set(rows.map((row) => row.name));
+    if (
+      names.length !== 24 ||
+      rows.length !== names.length ||
+      !names.every((name) => observed.has(name))
+    ) {
+      throw Error(
+        receipt +
+          " must contain one measurement for each of the 24 program exports",
+      );
+    }
+    for (const row of rows) {
+      const ratios = row.samples.map(([a, b]) => a / b).sort((a, b) => a - b);
+      if (
+        ratios.length !== 9 ||
+        !ratios.every((ratio) => Number.isFinite(ratio) && ratio > 0) ||
+        ratios[4] !== row.median
+      ) {
+        throw Error(
+          receipt + " has inconsistent paired samples for " + row.name,
+        );
+      }
+    }
+  }
   if (
     !rows.every(
       (row) =>

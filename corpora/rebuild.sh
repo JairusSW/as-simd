@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+sh corpora/build.sh
+node corpora/stream-order/build.mjs
+sh corpora/bulk-memory/build.sh
+sh corpora/packed-records/build.sh
+sh corpora/json-as/build.sh
+sh corpora/utf-as/build.sh
+sh corpora/utf-as/build-installed.sh
+sh corpora/bounded-lookup/build.sh
+node corpora/json-as/build-models.mjs canada citm_catalog twitter
+node corpora/verify-results.mjs

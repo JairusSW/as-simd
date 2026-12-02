@@ -171,15 +171,7 @@ Varying loop unrolling alone on the 24-program Ryzen cohort gave geometric means
 To check the published module hashes from a clean build, use the pinned compiler versions above and place json-as at `303cab3377a6e383bdaa84df492fa0da6baa7652` and utf-as at `ed2a0b277ac90850c644b6d5f99c4f6c139a0345` in sibling directories. With their dependencies and transforms built, run the following from the as-simd repository root.
 
 ```sh
-sh corpora/build.sh
-sh corpora/bulk-memory/build.sh
-sh corpora/packed-records/build.sh
-sh corpora/json-as/build.sh
-sh corpora/utf-as/build.sh
-sh corpora/utf-as/build-installed.sh
-sh corpora/bounded-lookup/build.sh
-node corpora/json-as/build-models.mjs canada citm_catalog twitter
-node corpora/verify-results.mjs
+sh corpora/rebuild.sh
 ```
 
 The final command verifies the SHA-256 of both Wasm modules against every row of the current full-cohort, owned-model, long-string, UTF-length and bulk-memory receipts. Timings depend on the host.
@@ -330,3 +322,9 @@ With relaxed SIMD enabled in the input feature profile, the transform can select
 On Ryzen, upstream utf-as UTF-8 validation reached **1.045× plain SIMD** and **1.048× the optimizer with this rule disabled** on the Twitter corpus. For the original 24 programs, the rule added 0.35% in the geometric mean. URI, hex and Base64 classification improved about 5% each, while several single-table classifiers lost 2–3%. Both the plain and handwritten cohort baselines compiled to identical bytes with or without the extra feature. [Upstream validation](results/hub-validate-bounded-plain.jsonl), [isolated validation](results/hub-validate-bounded-0.jsonl), [isolated cohort](results/hub-bounded-relaxed-0.jsonl), [plain cohort](results/hub-bounded-native.jsonl).
 
 Run `npm run build:transform && sh corpora/bounded-lookup/build.sh` with the pinned utf-as checkout. The build checks the validators against Node on valid and malformed UTF-8 across vector boundaries. Use the applications runner and the Twitter payload with `65536 134217728`. Use `validate-relaxed-plain.wasm` or `validate-relaxed-0.wasm` first and `validate-relaxed-1.wasm` second. The shift-only variant isolates the contribution of constant masks.
+
+### Loading ahead of stores
+
+A handwritten four-block schedule checks that the spans are disjoint and in bounds, computes all four results, then issues the stores. Overlapping or potentially trapping spans take the original ordered loop. On thirteen buffer operations this reached **1.19× plain SIMD**, **1.009× the ordered handwritten schedule** and **1.015× the x64 optimizer** at 64 KiB on Ryzen. The sliding-window maximum lost 5% against the automatic schedule. The modest gain over ordered unrolling leaves this an experiment. [Plain SIMD](results/hub-stream-order-native.jsonl), [ordered hand](results/hub-stream-order-handwritten.jsonl), [automatic](results/hub-stream-order-complement.jsonl).
+
+After the main corpus build, run `node corpora/stream-order/build.mjs`. The applications runner uses the thirteen-export `stream-order.wasm` first and the reference second. The speedups above are the reciprocals of its recorded ratios. The build checks aliasing, unaligned inputs and the contents of memory after a fault.
