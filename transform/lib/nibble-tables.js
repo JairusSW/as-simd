@@ -5,9 +5,9 @@ const identity = bits((i) => 1n << BigInt(i));
 function tables(value) {
     const result = [new Array(16).fill(0), new Array(16).fill(0)];
     for (let i = 0; i < 128; i++) {
-        const start = i & ~3;
+        const start = i & ~7;
         const inputs = value[i] & ~one;
-        if (inputs & ~(15n << BigInt(start)))
+        if (inputs & ~(255n << BigInt(start)))
             return;
         const mask = Number(inputs >> BigInt(start));
         const invert = Number(!!(value[i] & one));
@@ -19,10 +19,13 @@ function tables(value) {
             continue;
         }
         for (let x = 0; x < 16; x++) {
-            let p = x & mask;
-            p ^= p >>> 2;
-            p ^= p >>> 1;
-            result[i >>> 2][x] |= ((p & 1) ^ invert) << i;
+            for (let half = 0; half < 2; half++) {
+                let p = x & (mask >>> (half * 4));
+                p ^= p >>> 2;
+                p ^= p >>> 1;
+                const bias = half === i >>> 2 ? invert : 0;
+                result[half][x] |= ((p & 1) ^ bias) << i;
+            }
         }
     }
     return result;
@@ -154,7 +157,11 @@ export function nibbleTableStore(m, func, expr) {
     const input = raw._BinaryenFunctionAddVar(func, b.v128);
     const get = () => m.local.get(input, b.v128);
     const mask = () => m.v128.const(Array(16).fill(15));
-    const lookup = ([low, high]) => m.v128.or(m.i8x16.swizzle(m.v128.const(low), m.v128.and(get(), mask())), m.i8x16.swizzle(m.v128.const(high), m.v128.and(m.i16x8.shr_u(get(), m.i32.const(4)), mask())));
+    const lookup = ([low, high]) => {
+        const usedBits = (table) => table.reduce((a, x) => a | x, 0);
+        const combine = usedBits(low) & usedBits(high) ? m.v128.xor : m.v128.or;
+        return combine(m.i8x16.swizzle(m.v128.const(low), m.v128.and(get(), mask())), m.i8x16.swizzle(m.v128.const(high), m.v128.and(m.i16x8.shr_u(get(), m.i32.const(4)), mask())));
+    };
     const value = m.block(null, [
         m.local.set(input, m.copyExpression(anchor)),
         ...saved.map(({ index, t }) => m.local.set(index, lookup(t))),

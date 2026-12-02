@@ -17,4 +17,21 @@ for engine in v8 jsc; do
   if [ "$engine" = jsc ]; then stem=table; fi
   AS_SIMD_ENGINE="$engine" AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/$stem.wasm"
 done
+for mode in off on; do
+  flag=0
+  if [ "$mode" = on ]; then flag=1; fi
+  AS_SIMD_NIBBLE_TABLES="$flag" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/portable-$mode.wasm"
+done
 node corpora/erasure/check.mjs "$out"/*.wasm
+
+out=build/corpora/erasure-bytes
+mkdir -p "$out"
+for mode in plain hand v8 jsc; do
+  set --
+  case "$mode" in
+    hand) set -- --use AS_SIMD_HAND_NIBBLES=1 ;;
+    v8|jsc) set -- --transform ./transform ;;
+  esac
+  AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$mode" node_modules/.bin/asc corpora/erasure/index.ts --config none --enable simd -O3 --use AS_SIMD_GF256=1 "$@" -o "$out/$mode.wasm"
+done
+node corpora/erasure/check.mjs --bytes "$out"/*.wasm

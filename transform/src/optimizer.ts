@@ -20,6 +20,11 @@ import { VectorLoopUnroller } from "./unroll.js";
  * then simplify their consumers and schedule the enclosing loop last. */
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
+  private readonly nibbleStores =
+    process.env["AS_SIMD_ENGINE"] !== "jsc" &&
+    (process.env["AS_SIMD_NIBBLE_TABLES"] === "1" ||
+      (process.env["AS_SIMD_TARGET"] === "x64" &&
+        process.env["AS_SIMD_NIBBLE_TABLES"] !== "0"));
   private readonly mergeMasks =
     process.env["AS_SIMD_TARGET"] === "arm64" ||
     (process.env["AS_SIMD_TARGET"] === "x64" &&
@@ -68,11 +73,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     let rewritten = expr;
     switch (b.getExpressionId(expr)) {
       case b.StoreId:
-        if (
-          process.env["AS_SIMD_TARGET"] === "x64" &&
-          process.env["AS_SIMD_ENGINE"] !== "jsc" &&
-          process.env["AS_SIMD_NIBBLE_TABLES"] !== "0"
-        )
+        if (this.nibbleStores)
           rewritten =
             nibbleTableStore(this.module, this.currentFunction, expr) || expr;
         break;

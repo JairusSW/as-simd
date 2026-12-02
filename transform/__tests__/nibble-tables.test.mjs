@@ -51,5 +51,5 @@ for (let i = 0; i < 256; i++) {
   assert.deepEqual(...snapshots);
 }
 console.log(
-  "Nibble lookup synthesis preserved affine constants and live locals and rejected cross-nibble dependencies.",
+  "Nibble lookup synthesis preserved affine constants and live locals and rejected cross-byte dependencies.",
 );

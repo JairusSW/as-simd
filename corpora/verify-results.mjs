@@ -7,6 +7,10 @@ const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
   ...["node", "bun"].flatMap(engine => [
+    ...["plain", "hand", "portable-off"].map(base => ["hub-portable-nibble-" + engine + "-" + base, "erasure/" + base, "erasure/portable-on"]),
+    ...["plain", "hand"].map(base => ["hub-byte-recovery-" + engine + "-" + base, "erasure-bytes/" + base, "erasure-bytes/" + (engine === "node" ? "v8" : "jsc")]),
+  ]),
+  ...["node", "bun"].flatMap(engine => [
     ["hub-nibble-hand-" + engine, "erasure/plain", "erasure/hand"],
     ...["plain", "hand"].map(base => ["hub-nibble-auto-" + engine + "-" + base, "erasure/" + base, "erasure/table"]),
     ...["plain", "hand", "table"].map(base => ["hub-nibble-stores-" + engine + "-" + base, "erasure/" + base, "erasure/all"]),

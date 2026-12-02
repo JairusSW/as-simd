@@ -13,6 +13,10 @@ import { VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
+    nibbleStores = process.env["AS_SIMD_ENGINE"] !== "jsc" &&
+        (process.env["AS_SIMD_NIBBLE_TABLES"] === "1" ||
+            (process.env["AS_SIMD_TARGET"] === "x64" &&
+                process.env["AS_SIMD_NIBBLE_TABLES"] !== "0"));
     mergeMasks = process.env["AS_SIMD_TARGET"] === "arm64" ||
         (process.env["AS_SIMD_TARGET"] === "x64" &&
             process.env["AS_SIMD_ENGINE"] === "jsc");
@@ -52,9 +56,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
             case b.StoreId:
-                if (process.env["AS_SIMD_TARGET"] === "x64" &&
-                    process.env["AS_SIMD_ENGINE"] !== "jsc" &&
-                    process.env["AS_SIMD_NIBBLE_TABLES"] !== "0")
+                if (this.nibbleStores)
                     rewritten =
                         nibbleTableStore(this.module, this.currentFunction, expr) || expr;
                 break;
