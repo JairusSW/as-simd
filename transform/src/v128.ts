@@ -7,6 +7,9 @@ import {
   Element,
   ExportStatement,
   FieldDeclaration,
+  File,
+  FunctionDeclaration,
+  FunctionPrototype,
   Global,
   IdentifierExpression,
   ImportStatement,
@@ -14,17 +17,19 @@ import {
   Parser,
   Program,
   ReportMode,
+  ReturnStatement,
   Source,
   SourceKind,
   Statement,
   Tokenizer,
+  Type,
   VariableDeclaration,
   VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
-import { lowerImportedBuffers, lowerPackedBuffers, normalizeBindingReturns } from "./packed-buffer.js";
+import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
@@ -124,6 +129,11 @@ export function injectPortableVectors(
           ),
         );
     }
+  }
+  if (hasVectors && entry && parser.options?.bindingsHint) {
+    const module = computeVectorImportSpecifier(entry.normalizedPath, baseDir)
+      .replace(/index$/, "v128/generic-memory");
+    entry.statements.unshift(parseImport(parser, `import "${module}";`, entry));
   }
   const globalTargets = new Set(parser.options?.globalAliases?.values());
   let linkedAlias = "__as_simd_linked_buffer";
@@ -242,16 +252,6 @@ export function injectPortableVectors(
     }
     if (!needed.length) continue;
     if (needed.includes("v128") && source.text.includes("StaticArray")) {
-      if (source.sourceKind === SourceKind.UserEntry && parser.options?.bindingsHint &&
-          !parser.options.globalAliases?.has("StaticArray")) {
-        let helper = "__as_simd_bindingVectors";
-        while (source.text.includes(helper)) helper += "_";
-        if (normalizeBindingReturns(source, helper)) {
-          const module = specifier.replace(/index$/, "v128/generic-memory");
-          source.statements.unshift(parseImport(parser,
-            `import { bindingVectors as ${helper} } from "${module}";`, importOwner));
-        }
-      }
       let alias = "__as_simd_PackedVectorBuffer";
       while (source.text.includes(alias)) alias += "_";
       const rawEntry = source === entry && !parser.options?.bindingsHint &&
@@ -283,6 +283,45 @@ export function injectPortableVectors(
   return rewritten;
 }
 
+function returnsVectorArray(program: Program, type: Type | null, defaults: Map<Element, string>): boolean {
+  let cls = type?.getClass();
+  while (cls && (cls.prototype === program.staticArrayPrototype || cls.prototype === program.arrayPrototype)) {
+    const item = cls.typeArguments?.[0];
+    if (!item) return false;
+    cls = item.getClass();
+    if (cls && defaults.has(cls.prototype)) return !item.isNullableReference;
+  }
+  return false;
+}
+
+/** Generated bindings lift array elements directly, bypassing collectionLoad. */
+function normalizeBindingReturns(program: Program, defaults: Map<Element, string>, helper: string): void {
+  const seen = new Set<FunctionPrototype>();
+  for (const entry of program.filesByName.values()) {
+    if (entry.source.sourceKind !== SourceKind.UserEntry) continue;
+    const files = new Set<File>([entry]);
+    for (const file of files) {
+      for (const other of file.exportsStar ?? []) files.add(other);
+      for (const name of file.exports?.keys() ?? []) {
+        const fn = entry.lookupExport(name);
+        if (!(fn instanceof FunctionPrototype) || seen.has(fn) || !fn.bodyNode || fn.typeParameterNodes?.length) continue;
+        seen.add(fn);
+        const annotation = fn.functionTypeNode.returnType;
+        const type = program.resolver.resolveType(annotation, null, fn.parent, null, ReportMode.Swallow);
+        if (!returnsVectorArray(program, type, defaults)) continue;
+        const nested = new Set<Node>();
+        walk(fn.bodyNode, (node, parent) => {
+          if (node instanceof FunctionDeclaration || (parent && nested.has(parent))) nested.add(node);
+          else if (node instanceof ReturnStatement && node.value) {
+            node.value = Node.createCallExpression(Node.createIdentifierExpression(helper, node.range),
+              [annotation], [node.value], node.range);
+          }
+        });
+      }
+    }
+  }
+}
+
 /** Initialize zero-valued vector storage using the resolved AssemblyScript
  * type, including imported aliases and inherited generic fields. */
 export function initializeVectorDefaults(program: Program, baseDir: string, accessors: FieldAccessors): void {
@@ -296,6 +335,16 @@ export function initializeVectorDefaults(program: Program, baseDir: string, acce
     if (vector && zero) defaults.set(vector, zero.internalName);
   }
   if (!defaults.size) return;
+  if (program.options.bindingsHint) {
+    for (const file of program.filesByName.values()) {
+      const path = file.source.normalizedPath;
+      if (path.endsWith("/v128/generic-memory.ts") && isAsSimdSource(path, baseDir)) {
+        const helper = file.lookupExport("bindingVectors");
+        if (helper) normalizeBindingReturns(program, defaults, helper.internalName);
+        break;
+      }
+    }
+  }
   inlineVectorFields(program, defaults, accessors);
   // Instance fields acquire their concrete type when asc binds the class.
   const resolve = program.resolver.resolveProperty;

@@ -83,3 +83,38 @@ for (const [buffer, index, expected] of [
   assert.equal(bound.read(bound.identity(buffer), index), expected);
 }
 console.log("Exported vector buffers preserved inline bytes, identity and bounds across three runtimes.");
+
+writeFileSync(dir + "/types.ts", `
+export type Block = v128;
+export type Fixed = StaticArray<Block>;
+export type Growable = Array<Block>;
+`);
+writeFileSync(dir + "/producer.ts", `
+import { Block, Fixed, Growable } from "./types";
+export function fixed(): Fixed { return new StaticArray<Block>(2); }
+export function literal(): Fixed { return [i64x2(5, 8)]; }
+export function growable(present: bool): Growable | null {
+  if (!present) return null;
+  const buffer = new Array<Block>(2);
+  buffer[1] = i64x2(13, 21);
+  return buffer;
+}
+export function nested(): Array<Fixed | null> {
+  return [new StaticArray<Block>(2), null, literal()];
+}
+export function lane(block: Block): i64 { return i64x2.extract_lane(block, 1); }
+`);
+writeFileSync(dir + "/forward.ts", 'export * from "./producer";');
+writeFileSync(dir + "/entry.ts", `
+export * from "./forward";
+export { fixed as anotherName } from "./producer";
+`);
+execFileSync("node_modules/.bin/asc", [dir + "/entry.ts", "--config", "none",
+  "--bindings", "esm", "--transform", "./transform", "-O3", "-o", dir + "/aliases.wasm"]);
+const aliases = await import(pathToFileURL(resolve(dir, "aliases.js")).href);
+assert.deepEqual(aliases.anotherName().map(value => aliases.lane(value)), [0n, 0n]);
+assert.equal(aliases.lane(aliases.literal()[0]), 8n);
+assert.equal(aliases.growable(false), null);
+assert.deepEqual(aliases.growable(true).map(value => aliases.lane(value)), [0n, 21n]);
+const nested = aliases.nested();
+assert.deepEqual(nested.map(row => row && row.map(value => aliases.lane(value))), [[0n, 0n], null, [8n]]);
