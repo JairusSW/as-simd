@@ -26,3 +26,31 @@ check(
   sign,
   false,
 );
+
+// The second store exposes the sign mask and the return exposes the value
+// assigned by the tee. Neither definition can be discarded during fusion.
+const m = b.parseText(`(module (memory (export "memory") 1)
+  (func $f (export "f") (param i32) (result i32) (local v128 v128)
+    (local.set 2 (i16x8.shr_s
+      (local.tee 1 (v128.load (local.get 0))) (i32.const 15)))
+    (v128.store (i32.const 32) (i16x8.sub
+      (v128.xor (local.get 1) (local.get 2)) (local.get 2)))
+    (v128.store (i32.const 48) (local.get 2))
+    (i16x8.extract_lane_s 0 (local.get 1))))`);
+m.setFeatures(b.Features.SIMD128);
+const instantiate = () =>
+  new WebAssembly.Instance(new WebAssembly.Module(m.emitBinary())).exports;
+const original = instantiate();
+assert.ok(fuseLaneMagnitude(m, b.getFunctionInfo(m.getFunction("f")).body));
+const optimized = instantiate();
+m.dispose();
+for (const api of [original, optimized]) {
+  const words = new Int16Array(api.memory.buffer);
+  words.set([-32768, -3, -1, 0, 1, 2, 32000, 32767]);
+  assert.equal(api.f(0), -32768);
+  assert.deepEqual(
+    [...words.slice(16, 24)],
+    [-32768, 3, 1, 0, 1, 2, 32000, 32767],
+  );
+  assert.deepEqual([...words.slice(24, 32)], [-1, -1, -1, 0, 0, 0, 0, 0]);
+}
