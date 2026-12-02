@@ -163,7 +163,7 @@ try {
   }
   writeFileSync(
     path.join(modulesDir, "stream-kernel/names.ts"),
-    "export const i8x16: i32 = 65;",
+    "export const i8x16: i8 = 65;",
   );
   writeFileSync(
     path.join(modulesDir, "stream-kernel/index.ts"),

@@ -5,6 +5,7 @@ import {
   SourceKind,
   Statement,
   Tokenizer,
+  VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
@@ -174,7 +175,12 @@ function declaredNames(source: Source): Set<VectorName> {
     const named = statement as unknown as { name?: { text?: string } };
     if (VECTOR_NAMES.includes(named.name?.text as VectorName))
       declared.add(named.name!.text as VectorName);
-    if (statement instanceof ImportStatement) {
+    if (statement instanceof VariableStatement) {
+      for (const declaration of statement.declarations) {
+        if (VECTOR_NAMES.includes(declaration.name.text as VectorName))
+          declared.add(declaration.name.text as VectorName);
+      }
+    } else if (statement instanceof ImportStatement) {
       if (VECTOR_NAMES.includes(statement.namespaceName?.text as VectorName))
         declared.add(statement.namespaceName!.text as VectorName);
       for (const declaration of statement.declarations ?? []) {

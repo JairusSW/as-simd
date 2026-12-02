@@ -1,4 +1,4 @@
-import { ImportStatement, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { ImportStatement, Source, Tokenizer, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
@@ -117,7 +117,13 @@ function declaredNames(source) {
         const named = statement;
         if (VECTOR_NAMES.includes(named.name?.text))
             declared.add(named.name.text);
-        if (statement instanceof ImportStatement) {
+        if (statement instanceof VariableStatement) {
+            for (const declaration of statement.declarations) {
+                if (VECTOR_NAMES.includes(declaration.name.text))
+                    declared.add(declaration.name.text);
+            }
+        }
+        else if (statement instanceof ImportStatement) {
             if (VECTOR_NAMES.includes(statement.namespaceName?.text))
                 declared.add(statement.namespaceName.text);
             for (const declaration of statement.declarations ?? []) {
