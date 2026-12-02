@@ -51,10 +51,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     loops = new VectorLoopUnroller(this.module);
     visit(expr) {
         if (this.packPrefixes && expr && b.getExpressionId(expr) === b.LoopId) {
-            const prefix = packPrefix(this.module, this.currentFunction, expr);
+            const prefix = packPrefix(this.module, this.currentFunction, expr, process.env["AS_SIMD_PACK_PLACEMENT"]);
             if (prefix) {
                 this.rewrites++;
-                return this.module.block(null, [prefix, super.visit(expr)]);
+                return prefix === expr ? super.visit(expr) : this.module.block(null, [prefix, super.visit(expr)]);
             }
         }
         if (expr && this.nibbleTables && b.getExpressionId(expr) === b.BlockId) {

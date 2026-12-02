@@ -677,3 +677,16 @@ On the Ryzen 7 7800X3D, the default transform reached **2.76× plain SIMD on V8*
 With the x64 profile, enabling this rule alone delivered **2.14× and 1.89×** ASCII encode throughput on V8 and JavaScriptCore. The automatic loop reached **0.99× and 0.95×** a handwritten 64-code-unit fast path on these engines. The handwritten version can consume the final complete group because the author knows the semantics of the separate tail loop. The automatic version respects the original loop's extra margin. [V8 isolated](results/hub-utf-pack-control-node.jsonl), [JavaScriptCore isolated](results/hub-utf-pack-control-bun.jsonl), [V8 handwritten](results/hub-utf-pack-hand-node.jsonl), [JavaScriptCore handwritten](results/hub-utf-pack-hand-bun.jsonl).
 
 Run `sh corpora/utf-as/ascii-prefix/build.sh` with the pinned utf-as sibling. It checks return values, traps and written memory on partial groups, unaligned and overlapping buffers, malformed input and page ends. It also verifies that the ordinary installed transform produces the measured portable module byte for byte. Under the host timing lock, run `node corpora/utf-as/run.mjs build/corpora/installed-utf-native.wasm build/corpora/utf-pack-portable-1.wasm` after building the plain module with `sh corpora/utf-as/build-installed.sh`. Use `AS_SIMD_PACK_PREFIX=0` to disable the rule.
+
+Four complete JSON documents from the pinned json-as corpus also serve as transcoder inputs. These measurements cover encoding their full UTF-16 text with utf-as. Each timed variant first produced byte-for-byte Node UTF-8 output. [Portable V8](results/hub-documents-default-node.jsonl), [portable JavaScriptCore](results/hub-documents-default-bun.jsonl).
+
+| Document | Default / plain SIMD, V8 | Default / plain SIMD, JavaScriptCore |
+|---|---:|---:|
+| Canada | 2.36× | 1.65× |
+| CITM catalog | 1.24× | 1.00× |
+| Twitter | 1.14× | 0.93× |
+| Chinese poetry | 1.13× | 1.00× |
+
+Two experimental schedules retry grouped packing after a successful 16-unit store. With `AS_SIMD_PACK_PLACEMENT=resume` the x64 build retries immediately. With `spaced` it lets the original loop advance at least another 128 code units between attempts. Against plain SIMD, spaced retries reached 2.16×/1.70× on CITM and 1.46×/1.18× on Twitter (V8/JavaScriptCore). Poetry measured 1.10×/0.93×. The portable default continues to probe at loop entry. [Immediate retries, V8](results/hub-documents-native-node.jsonl), [immediate retries, JavaScriptCore](results/hub-documents-native-bun.jsonl), [spaced, V8](results/hub-spaced-native-node.jsonl), [spaced, JavaScriptCore](results/hub-spaced-native-bun.jsonl).
+
+To repeat a document comparison under the timing lock, run `node corpora/utf-as/ascii-prefix/documents.mjs build/corpora/installed-utf-native.wasm build/corpora/utf-pack-portable-1.wasm ../json-as/assembly/__benches__/payloads/{canada,citm_catalog,twitter,poet}.min.json` from a shell supporting brace expansion. Substitute `utf-ascii-resume.wasm` or `utf-ascii-spaced.wasm` for the second module to reproduce the experimental schedules.

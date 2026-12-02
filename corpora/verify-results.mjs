@@ -8,6 +8,11 @@ const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
   ...["node", "bun"].flatMap(engine => [
+    ["hub-documents-default-" + engine, "installed-utf-native", "utf-pack-portable-1"],
+    ...["native", "auto"].flatMap(base => [
+      ["hub-documents-" + base + "-" + engine, base === "native" ? "installed-utf-native" : "utf-ascii-auto", "utf-ascii-resume"],
+      ["hub-spaced-" + base + "-" + engine, base === "native" ? "installed-utf-native" : "utf-ascii-auto", "utf-ascii-spaced"],
+    ]),
     ["hub-utf-ascii-" + engine, "utf-ascii-control", "utf-ascii-prefix"],
     ["hub-utf-pack-portable-forward-" + engine, "installed-utf-native", "utf-pack-portable-1"],
     ["hub-utf-pack-portable-reverse-" + engine, "utf-pack-portable-1", "installed-utf-native"],
@@ -409,6 +414,19 @@ for (const [receipt, baseline, candidate] of pairs) {
   const hashes = modules.map((module) =>
     createHash("sha256").update(module).digest("hex"),
   );
+  if (/^hub-(documents|spaced)-/.test(receipt)) {
+    const names = new Set(["canada.min.json","citm_catalog.min.json","twitter.min.json","poet.min.json"]);
+    for (const row of rows) {
+      if (!names.delete(row.name)) throw Error(receipt + " has an unexpected document");
+      const input = Buffer.from(readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", row.name), "utf8"), "utf16le");
+      const ratios = row.samples.map(([a,b]) => a/b).sort((a,b) => a-b);
+      if (ratios.length !== 9 || ratios[4] !== row.median || input.length !== row.inputBytes ||
+          ratios.some(r => !Number.isFinite(r) || r <= 0) ||
+          row.inputSha256 !== createHash("sha256").update(input).digest("hex"))
+        throw Error(receipt + " contains an invalid document measurement");
+    }
+    if (names.size) throw Error(receipt + " is missing documents");
+  }
   if (receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
     const directions = new Set();
     for (const row of rows) {

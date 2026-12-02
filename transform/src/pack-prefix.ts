@@ -52,7 +52,12 @@ function advance(expr: number, step: number) {
 
 // Match only the path which continues after packing both vectors. The mixed
 // branches may have arbitrary effects and remain in the original loop.
-export function packPrefix(m: b.Module, func: number, expr: number): number {
+export function packPrefix(
+  m: b.Module,
+  func: number,
+  expr: number,
+  placement = "entry",
+): number {
   const loop = node<b.LoopInfo>(expr, b.LoopId);
   if (
     !loop ||
@@ -199,11 +204,36 @@ export function packPrefix(m: b.Module, func: number, expr: number): number {
     m.local.set(out, m.i32.add(g(out), k(64))),
     m.br(group, hasGroup()),
   );
-  return m.if(
+  const prefix = m.if(
     m.i32.and(
       m.i32.and(m.i32.ge_s(g(i), k(0)), m.i32.ge_s(g(len), g(i))),
       hasGroup(),
     ),
     m.if(ranges, m.block(done, [m.loop(group, m.block(null, steps))])),
   );
+  if (placement === "resume" || placement === "spaced") {
+    const api = b as unknown as {
+      _BinaryenBlockSetChildAt(e: number, index: number, child: number): void;
+    };
+    let attempt = prefix;
+    if (placement === "spaced") {
+      // Failed probes on short runs can cost more than packing saves. After
+      // each attempt let the original loop process at least 128 more units.
+      const nextProbe = raw._BinaryenFunctionAddVar(func, b.i32);
+      attempt = m.if(
+        m.i32.ge_u(g(i), g(nextProbe)),
+        m.block(null, [
+          prefix,
+          m.local.set(nextProbe, m.i32.add(g(i), k(128))),
+        ]),
+      );
+    }
+    api._BinaryenBlockSetChildAt(
+      second!.ifFalse,
+      3,
+      m.block(null, [attempt, resume]),
+    );
+    return expr;
+  }
+  return prefix;
 }

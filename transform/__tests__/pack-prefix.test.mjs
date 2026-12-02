@@ -28,19 +28,20 @@ const wat = `(module
     (i32.xor (i32.add (local.get $p) (local.get $i))
       (i32.xor (i32x4.extract_lane 0 (local.get $a)) (i32x4.extract_lane 2 (local.get $b))))))`;
 
-function compile(text, transform) {
+function compile(text, transform, placement = "entry") {
   const m = b.parseText(text);
   m.setFeatures(b.Features.SIMD128 | b.Features.MutableGlobals);
   const f = m.getFunction("pack");
   const body = b.getExpressionInfo(b.getFunctionInfo(f).body);
-  const prefix = packPrefix(m, f, body.children[0]);
+  const prefix =
+    transform === false ? 0 : packPrefix(m, f, body.children[0], placement);
   if (transform === null) {
     assert.equal(prefix, 0);
     m.dispose();
     return;
   }
-  assert.ok(prefix);
-  if (transform)
+  if (transform) assert.ok(prefix);
+  if (transform && prefix !== body.children[0])
     b._BinaryenBlockSetChildAt(
       b.getFunctionInfo(f).body,
       0,
@@ -53,6 +54,10 @@ function compile(text, transform) {
 }
 
 for (const changed of [
+  wat.replace(
+    '(memory (export "memory") 1)',
+    '(memory (export "memory") 1 2 shared)',
+  ),
   wat.replace("offset=16", "offset=32"),
   wat.replace(
     "v128.store (local.get $d)",
@@ -71,7 +76,10 @@ for (const changed of [
 ])
   compile(changed, null);
 
-const pair = [compile(wat, false), compile(wat, true)];
+const pair = [
+  compile(wat, false),
+  ...["entry", "resume", "spaced"].map((mode) => compile(wat, true, mode)),
+];
 for (const n of [63, 64, 66, 67, 80, 129, 131, 179]) {
   for (const [src, dst] of [
     [9, 1001],
@@ -93,11 +101,13 @@ for (const n of [63, 64, 66, 67, 80, 129, 131, 179]) {
             return "trap";
           }
         });
-        assert.equal(results[0], results[1]);
-        assert.deepEqual(
-          new Uint8Array(pair[0].memory.buffer),
-          new Uint8Array(pair[1].memory.buffer),
-        );
+        for (let variant = 1; variant < pair.length; variant++) {
+          assert.equal(results[0], results[variant]);
+          assert.deepEqual(
+            new Uint8Array(pair[0].memory.buffer),
+            new Uint8Array(pair[variant].memory.buffer),
+          );
+        }
       }
   }
 }

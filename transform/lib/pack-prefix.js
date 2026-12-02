@@ -42,7 +42,7 @@ function advance(expr, step) {
         ? set.index
         : undefined;
 }
-export function packPrefix(m, func, expr) {
+export function packPrefix(m, func, expr, placement = "entry") {
     const loop = node(expr, b.LoopId);
     if (!loop ||
         loop.type !== b.none ||
@@ -137,5 +137,19 @@ export function packPrefix(m, func, expr) {
     for (let n = 0; n < 4; n++)
         steps.push(m.v128.store(16 * n, 1, g(out), m.i8x16.narrow_i16x8_u(v(2 * n), v(2 * n + 1))));
     steps.push(m.local.set(ptr.index, m.i32.add(pos(), k(96))), m.local.set(a.saved, v(6)), m.local.set(c.saved, v(7)), m.local.set(i, m.i32.add(g(i), k(64))), m.local.set(out, m.i32.add(g(out), k(64))), m.br(group, hasGroup()));
-    return m.if(m.i32.and(m.i32.and(m.i32.ge_s(g(i), k(0)), m.i32.ge_s(g(len), g(i))), hasGroup()), m.if(ranges, m.block(done, [m.loop(group, m.block(null, steps))])));
+    const prefix = m.if(m.i32.and(m.i32.and(m.i32.ge_s(g(i), k(0)), m.i32.ge_s(g(len), g(i))), hasGroup()), m.if(ranges, m.block(done, [m.loop(group, m.block(null, steps))])));
+    if (placement === "resume" || placement === "spaced") {
+        const api = b;
+        let attempt = prefix;
+        if (placement === "spaced") {
+            const nextProbe = raw._BinaryenFunctionAddVar(func, b.i32);
+            attempt = m.if(m.i32.ge_u(g(i), g(nextProbe)), m.block(null, [
+                prefix,
+                m.local.set(nextProbe, m.i32.add(g(i), k(128))),
+            ]));
+        }
+        api._BinaryenBlockSetChildAt(second.ifFalse, 3, m.block(null, [attempt, resume]));
+        return expr;
+    }
+    return prefix;
 }
