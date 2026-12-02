@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-for (const variant of ["plain", "hand", "simd", "auto"]) {
+for (const variant of ["plain", "hand", "simd", "auto", "simd-auto"]) {
   const module = new WebAssembly.Module(
     readFileSync("build/corpora/flag-counts/" + variant + ".wasm"),
   );
