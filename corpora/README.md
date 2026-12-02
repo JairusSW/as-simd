@@ -697,7 +697,7 @@ To repeat a document comparison under the timing lock, run `node corpora/utf-as/
 
 ### Composing fixed byte permutations
 
-Mirroring BGRA pixels while converting them to RGBA normally takes two rearrangements. Unpacking four big-endian 24-bit fields from a 16-byte record into little-endian 32-bit fields also takes two steps, including zero padding. The transform composes consecutive strict swizzles with constant indices. Each result lane selects its original input byte or zero, and the input expression executes once. An identity permutation returns the original input.
+Mirroring BGRA pixels while converting them to RGBA normally takes two rearrangements. Unpacking four big-endian 24-bit fields from a 16-byte record into little-endian 32-bit fields also takes two steps, including zero padding. The transform composes consecutive strict swizzles with constant indices. Each result lane selects its original input byte or zero, and the input expression executes once. An identity permutation returns the original input. With the ordinary transform enabled, the original two-step programs and handwritten single-swizzle programs compile to byte-identical Wasm.
 
 | Ryzen 7 7800X3D, 64 KiB | V8 vs plain SIMD | V8 vs fusion disabled | JavaScriptCore vs plain SIMD | JavaScriptCore vs fusion disabled |
 |---|---:|---:|---:|---:|
