@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-export AS_SIMD_LOOP_CONSTANTS=0
+export AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0
 sh corpora/build.sh
 node corpora/pipeline/build.mjs
 node corpora/loop-constants/build.mjs
@@ -25,6 +25,7 @@ sh corpora/packed-records/build-chains.sh
 sh corpora/json-as/build.sh
 sh corpora/utf-as/build.sh
 sh corpora/utf-as/build-installed.sh
+sh corpora/utf-as/ascii-prefix/build.sh
 sh corpora/bounded-lookup/build.sh
 sh corpora/tagged-lookup/build.sh
 node corpora/json-as/build-models.mjs canada citm_catalog twitter

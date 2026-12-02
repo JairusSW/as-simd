@@ -8,6 +8,10 @@ const corpus = fileURLToPath(new URL(".", import.meta.url));
 const build = resolve(corpus, "../build/corpora");
 const pairs = [
   ...["node", "bun"].flatMap(engine => [
+    ["hub-utf-ascii-" + engine, "utf-ascii-control", "utf-ascii-prefix"],
+    ["hub-utf-pack-control-" + engine, "utf-ascii-control", "utf-ascii-auto"],
+    ["hub-utf-pack-native-" + engine, "installed-utf-native", "utf-ascii-auto"],
+    ["hub-utf-pack-hand-" + engine, "utf-ascii-prefix", "utf-ascii-auto"],
     ["hub-residual-" + engine, "frame-difference/plain", "frame-difference/auto"],
     ["hub-residual-saturated-" + engine, "frame-difference/saturated", "frame-difference/auto"],
   ]),
