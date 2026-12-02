@@ -28,7 +28,7 @@ function compile(name, simd, target = "portable") {
   });
 }
 
-function compileVectors(name, fixtureName, simd) {
+function compileVectors(name, fixtureName, simd, extra = []) {
   const args = [
     `transform/__tests__/${fixtureName}`,
     "--config",
@@ -45,7 +45,9 @@ function compileVectors(name, fixtureName, simd) {
     `${output}/${name}.wat`,
   ];
   if (simd) args.push("--enable", "simd");
-  execFileSync("node_modules/.bin/asc", args, { stdio: "inherit" });
+  execFileSync("node_modules/.bin/asc", [...args, ...extra], {
+    stdio: "inherit",
+  });
 }
 
 compile("v128-fallback", false);
@@ -391,3 +393,13 @@ for (const { exports: api } of [native, fallback]) {
   for (const p of [bytes.length - 17, 0xffffffff])
     assert.throws(() => api.countSignsAt(p), WebAssembly.RuntimeError);
 }
+
+compileVectors("linked-alias", "linked-arrays/compiler-alias.ts", false, [
+  "--use",
+  "aliasedStore=transform/__tests__/linked-arrays/provider/storeRecord",
+]);
+const aliased = await WebAssembly.instantiate(
+  readFileSync(output + "/linked-alias.wasm"),
+  imports,
+);
+assert.equal(aliased.instance.exports.throughAlias(), 99n);

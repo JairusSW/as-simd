@@ -84,13 +84,25 @@ function fuseArrayTransfers(statements, packed, alias, changedSources) {
     }
     return changed;
 }
-export function lowerPackedBuffers(source, alias, native = false) {
-    return lowerGroups([source], alias, native);
+export function lowerPackedBuffers(source, alias, globalTargets, native = false) {
+    return lowerGroups([source], alias, native, globalTargets);
 }
-export function lowerImportedBuffers(sources, alias) {
+export function lowerImportedBuffers(sources, allSources, alias, globalTargets) {
     const linked = new Map();
     const participants = new Set();
     const changed = new Set();
+    const eligible = new Set(sources);
+    const incoming = new Map();
+    for (const owner of allSources) {
+        for (const stmt of owner.statements) {
+            if (!(stmt instanceof ImportStatement || stmt instanceof ExportStatement) ||
+                !stmt.internalPath)
+                continue;
+            const uses = incoming.get(stmt.internalPath) ?? [];
+            uses.push({ owner, stmt });
+            incoming.set(stmt.internalPath, uses);
+        }
+    }
     for (const source of sources) {
         if (source.sourceKind !== 0 ||
             !source.text.includes("StaticArray"))
@@ -103,28 +115,22 @@ export function lowerImportedBuffers(sources, alias) {
             continue;
         const imports = new Map(providers.map((fn) => [fn.name.text, []]));
         let opaque = false;
-        for (const owner of sources) {
-            for (const stmt of owner.statements) {
-                if (!(stmt instanceof ImportStatement || stmt instanceof ExportStatement) ||
-                    !stmt.internalPath ||
-                    (stmt.internalPath !== source.internalPath &&
-                        stmt.internalPath + "/index" !== source.internalPath))
-                    continue;
-                if (!(stmt instanceof ImportStatement) ||
-                    !stmt.declarations ||
-                    stmt.internalPath !== source.internalPath) {
-                    opaque = true;
-                    break;
-                }
-                for (const decl of stmt.declarations)
-                    imports.get(decl.foreignName.text)?.push({
-                        source: owner,
-                        name: decl.name,
-                        foreign: decl.foreignName,
-                    });
-            }
-            if (opaque)
+        const path = source.internalPath;
+        if (path.endsWith("/index") && incoming.has(path.slice(0, -6)))
+            continue;
+        for (const { owner, stmt } of incoming.get(path) ?? []) {
+            if (!eligible.has(owner) ||
+                !(stmt instanceof ImportStatement) ||
+                !stmt.declarations) {
+                opaque = true;
                 break;
+            }
+            for (const decl of stmt.declarations)
+                imports.get(decl.foreignName.text)?.push({
+                    source: owner,
+                    name: decl.name,
+                    foreign: decl.foreignName,
+                });
         }
         if (opaque)
             continue;
@@ -139,10 +145,10 @@ export function lowerImportedBuffers(sources, alias) {
         }
     }
     if (linked.size)
-        lowerGroups([...participants], alias, false, linked, changed);
+        lowerGroups([...participants], alias, false, globalTargets, linked, changed);
     return changed;
 }
-function lowerGroups(sources, alias, native, linked, changedSources) {
+function lowerGroups(sources, alias, native, globalTargets, linked, changedSources) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
     const functions = [];
     const statements = [];
@@ -212,6 +218,7 @@ function lowerGroups(sources, alias, native, linked, changedSources) {
         const owner = owners.get(fn);
         const imports = linked?.get(fn);
         if (!owner ||
+            globalTargets.has(owner.internalPath + "/" + fn.name.text) ||
             (fn.flags & 2 && !imports) ||
             fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
             fn.typeParameters?.length)

@@ -144,9 +144,10 @@ function fuseArrayTransfers(
 export function lowerPackedBuffers(
   source: Source,
   alias: string,
+  globalTargets: Set<string>,
   native = false,
 ): boolean {
-  return lowerGroups([source], alias, native);
+  return lowerGroups([source], alias, native, globalTargets);
 }
 
 type ImportedUse = {
@@ -159,11 +160,28 @@ type ImportedUse = {
  * change ABI. Check all importers, including files that never mention v128. */
 export function lowerImportedBuffers(
   sources: Source[],
+  allSources: Source[],
   alias: string,
+  globalTargets: Set<string>,
 ): Set<Source> {
   const linked = new Map<FunctionDeclaration, ImportedUse[]>();
   const participants = new Set<Source>();
   const changed = new Set<Source>();
+  const eligible = new Set(sources);
+  type Incoming = { owner: Source; stmt: ImportStatement | ExportStatement };
+  const incoming = new Map<string, Incoming[]>();
+  for (const owner of allSources) {
+    for (const stmt of owner.statements) {
+      if (
+        !(stmt instanceof ImportStatement || stmt instanceof ExportStatement) ||
+        !stmt.internalPath
+      )
+        continue;
+      const uses = incoming.get(stmt.internalPath) ?? [];
+      uses.push({ owner, stmt });
+      incoming.set(stmt.internalPath, uses);
+    }
+  }
   for (const source of sources) {
     if (
       source.sourceKind !== SourceKind.User ||
@@ -182,33 +200,25 @@ export function lowerImportedBuffers(
       providers.map((fn) => [fn.name.text, [] as ImportedUse[]]),
     );
     let opaque = false;
-    for (const owner of sources) {
-      for (const stmt of owner.statements) {
-        if (
-          !(
-            stmt instanceof ImportStatement || stmt instanceof ExportStatement
-          ) ||
-          !stmt.internalPath ||
-          (stmt.internalPath !== source.internalPath &&
-            stmt.internalPath + "/index" !== source.internalPath)
-        )
-          continue;
-        if (
-          !(stmt instanceof ImportStatement) ||
-          !stmt.declarations ||
-          stmt.internalPath !== source.internalPath
-        ) {
-          opaque = true;
-          break;
-        }
-        for (const decl of stmt.declarations)
-          imports.get(decl.foreignName.text)?.push({
-            source: owner,
-            name: decl.name,
-            foreign: decl.foreignName,
-          });
+    const path = source.internalPath;
+    // Directory imports can resolve to a provider's index. Keep those and
+    // callers outside the transform's source set on their original ABI.
+    if (path.endsWith("/index") && incoming.has(path.slice(0, -6))) continue;
+    for (const { owner, stmt } of incoming.get(path) ?? []) {
+      if (
+        !eligible.has(owner) ||
+        !(stmt instanceof ImportStatement) ||
+        !stmt.declarations
+      ) {
+        opaque = true;
+        break;
       }
-      if (opaque) break;
+      for (const decl of stmt.declarations)
+        imports.get(decl.foreignName.text)?.push({
+          source: owner,
+          name: decl.name,
+          foreign: decl.foreignName,
+        });
     }
     if (opaque) continue;
     for (const fn of providers) {
@@ -220,7 +230,14 @@ export function lowerImportedBuffers(
     }
   }
   if (linked.size)
-    lowerGroups([...participants], alias, false, linked, changed);
+    lowerGroups(
+      [...participants],
+      alias,
+      false,
+      globalTargets,
+      linked,
+      changed,
+    );
   return changed;
 }
 
@@ -228,6 +245,7 @@ function lowerGroups(
   sources: Source[],
   alias: string,
   native: boolean,
+  globalTargets: Set<string>,
   linked?: Map<FunctionDeclaration, ImportedUse[]>,
   changedSources?: Set<Source>,
 ): boolean {
@@ -311,6 +329,7 @@ function lowerGroups(
     const imports = linked?.get(fn);
     if (
       !owner ||
+      globalTargets.has(owner.internalPath + "/" + fn.name.text) ||
       (fn.flags & CommonFlags.Export && !imports) ||
       fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
       fn.typeParameters?.length

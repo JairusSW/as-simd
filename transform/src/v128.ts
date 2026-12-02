@@ -66,11 +66,19 @@ export function injectPortableVectors(
     sources.some((source) =>
       /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text),
     );
+  const globalTargets = new Set(parser.options?.globalAliases?.values());
   let linkedAlias = "__as_simd_linked_buffer";
   while (sources.some((s) => s.text.includes(linkedAlias))) linkedAlias += "_";
   const linked =
-    hasVectors && process.env["AS_SIMD_LINKED_BUFFERS"] !== "0"
-      ? lowerImportedBuffers(sources, linkedAlias)
+    hasVectors &&
+    process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
+    process.env["AS_SIMD_LINKED_BUFFERS"] !== "0"
+      ? lowerImportedBuffers(
+          sources,
+          parser.sources,
+          linkedAlias,
+          globalTargets,
+        )
       : new Set<Source>();
   for (const source of sources) {
     const dependency = source.internalPath.startsWith(libraryPrefix);
@@ -162,7 +170,7 @@ export function injectPortableVectors(
     if (optimizeArrays) {
       let alias = "__as_simd_native_records";
       while (source.text.includes(alias)) alias += "_";
-      if (lowerPackedBuffers(source, alias, true)) {
+      if (lowerPackedBuffers(source, alias, globalTargets, true)) {
         const module = specifier.replace(/index$/, "v128/native-records");
         source.statements.unshift(
           parseImport(
@@ -177,7 +185,7 @@ export function injectPortableVectors(
     if (needed.includes("v128") && source.text.includes("StaticArray")) {
       let alias = "__as_simd_PackedVectorBuffer";
       while (source.text.includes(alias)) alias += "_";
-      if (lowerPackedBuffers(source, alias)) {
+      if (lowerPackedBuffers(source, alias, globalTargets)) {
         const module = specifier.replace(/index$/, "v128/packed-buffer");
         source.statements.unshift(
           parseImport(
