@@ -1,0 +1,195 @@
+{
+  "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "arch": "x64",
+  "node": "v26.10.0",
+  "v8": "14.6.202.34-node.34",
+  "flags": [
+    "--no-liftoff",
+    "--no-wasm-lazy-compilation",
+    "--print-wasm-code"
+  ],
+  "modules": [
+    {
+      "path": "build/corpora/xxhash64/hash-simd.wasm",
+      "sha256": "e9b48f9f35d3afd22396c1b531d5b161f9e3a5c850625a1057717885b8b90266",
+      "functions": [
+        {
+          "name": "hashBytes",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 82,
+            "subq": 1,
+            "addq": 17,
+            "cmpl": 10,
+            "jnc": 3,
+            "movl": 17,
+            "jmp": 12,
+            "vmovq": 18,
+            "vmovddup": 2,
+            "vpinsrq": 2,
+            "nop": 11,
+            "vmovapd": 2,
+            "vmovdqu": 8,
+            "vpunpcklqdq": 16,
+            "vpsrlq": 40,
+            "vpmuludq": 48,
+            "vpaddq": 40,
+            "vpsllq": 24,
+            "vpor": 8,
+            "addl": 10,
+            "subl": 10,
+            "jc": 7,
+            "cmpb": 3,
+            "jnz": 4,
+            "vpextrq": 4,
+            "rolq": 21,
+            "imulq": 36,
+            "xorq": 16,
+            "movzxbl": 4,
+            "leal": 6,
+            "testl": 4,
+            "jz": 3,
+            "shrq": 3,
+            "pop": 1,
+            "retl": 1,
+            "vmovups": 4,
+            "call": 3
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/xxhash64/hash-mixed.wasm",
+      "sha256": "a37b10be424bd9c61d7e30c9fdd9a86a8df735c9c5707ab7a672263f0b2b7328",
+      "functions": [
+        {
+          "name": "hashBytes",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 89,
+            "subq": 1,
+            "addq": 25,
+            "cmpl": 10,
+            "jnc": 3,
+            "movl": 17,
+            "jmp": 12,
+            "vmovq": 9,
+            "vmovddup": 1,
+            "vpinsrq": 1,
+            "nop": 11,
+            "vmovapd": 1,
+            "vmovdqu": 4,
+            "vpunpcklqdq": 8,
+            "vpsrlq": 20,
+            "vpmuludq": 24,
+            "vpaddq": 20,
+            "vpsllq": 12,
+            "vpor": 4,
+            "imulq": 52,
+            "rolq": 29,
+            "addl": 10,
+            "subl": 10,
+            "jc": 7,
+            "cmpb": 3,
+            "jnz": 4,
+            "vpextrq": 2,
+            "xorq": 16,
+            "movzxbl": 4,
+            "leal": 6,
+            "testl": 4,
+            "jz": 3,
+            "shrq": 3,
+            "pop": 1,
+            "retl": 1,
+            "vmovups": 2,
+            "call": 3
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/xxhash64/hash-gp.wasm",
+      "sha256": "c8ce1070c6be5d5abce49d1772c96457c20595c413d32bce465840942eefbc06",
+      "functions": [
+        {
+          "name": "hashBytes",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 94,
+            "subq": 1,
+            "addq": 29,
+            "cmpl": 9,
+            "jnc": 3,
+            "movl": 17,
+            "jmp": 13,
+            "nop": 12,
+            "imulq": 60,
+            "rolq": 33,
+            "addl": 9,
+            "subl": 9,
+            "jc": 6,
+            "cmpb": 3,
+            "jnz": 4,
+            "xorq": 16,
+            "movzxbl": 4,
+            "leal": 6,
+            "testl": 4,
+            "jz": 3,
+            "shrq": 3,
+            "pop": 1,
+            "retl": 1,
+            "call": 3
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/corpora/xxhash64/hash-auto.wasm",
+      "sha256": "d8249645c3f213b52f54c2872f98ee6eb040803b65f7814191df345b1ef8c734",
+      "functions": [
+        {
+          "name": "hashBytes",
+          "index": 0,
+          "compiler": "TurboFan",
+          "counts": {
+            "push": 3,
+            "movq": 94,
+            "subq": 1,
+            "addq": 29,
+            "cmpl": 9,
+            "jnc": 3,
+            "movl": 17,
+            "jmp": 13,
+            "vmovq": 4,
+            "vmovddup": 4,
+            "vpinsrq": 4,
+            "vpextrq": 8,
+            "nop": 14,
+            "imulq": 60,
+            "rolq": 33,
+            "addl": 9,
+            "subl": 9,
+            "jc": 6,
+            "cmpb": 3,
+            "jnz": 4,
+            "xorq": 16,
+            "movzxbl": 4,
+            "leal": 6,
+            "testl": 4,
+            "jz": 3,
+            "shrq": 3,
+            "pop": 1,
+            "retl": 1,
+            "call": 3
+          }
+        }
+      ]
+    }
+  ]
+}

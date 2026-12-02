@@ -572,6 +572,8 @@ Please send all issues to [GitHub Issues](https://github.com/JairusSW/as-simd/is
 
 Compile the same AssemblyScript entry point with `--transform as-simd --enable simd -O3` to use the portable optimizer. Source code can use the standard lane namespaces, vector constructors, and vector loads and stores. Omit `--enable simd` to select the two-word SWAR fallback.
 
+For complete XXH64 hashing at 64 KiB, the x64 transform converts two pairs of SIMD accumulators to four scalar 64-bit words. On a Ryzen 7 7800X3D this delivered 2.06× pure SIMD throughput on V8 and 2.69× on JavaScriptCore, within 0.1% of the handwritten GP implementation in direct comparisons. [XXH64 implementation and measurements](corpora/README.md#complete-xxh64-hashing).
+
 The transform recognizes integer lane minima and maxima expressed with Boolean masks. On a Ryzen 7 7800X3D, a three-pixel median filter compiled to the same Wasm as handwritten SIMD min/max and reached 2.68× the original SIMD throughput on V8 and 2.17× on JavaScriptCore for a 64 KiB grayscale row. [Filter and measurements](corpora/README.md#selecting-lane-extrema-with-boolean-masks).
 
 For loops with repeated vector literals, the transform can materialize up to six constants before the loop and reuse them across iterations. This helped small byte classifiers as well as arithmetic kernels. Across 24 independently compiled programs the current default profile measured 1.83× plain SIMD on Ryzen/V8 and 1.85× on Ryzen/JavaScriptCore at 64 KiB. `AS_SIMD_LOOP_CONSTANTS=0` restores the earlier scheduling profile. [Measurements and reproduction commands](corpora/README.md#current-standalone-comparison).

@@ -870,3 +870,42 @@ Run `npm run build:transform && sh corpora/bit-select/build.sh` to compile and c
 ```sh
 node corpora/applications/run.mjs build/corpora/bit-select/plain.wasm build/corpora/bit-select/auto.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728
 ```
+
+### What the mixed scheduler contributed
+
+For the current x64 build, disabling only `AS_SIMD_MIXED_LANES` produced identical Wasm for **all 24 standalone applications**. Their measured cohort gain comes from other optimizer rules. Of seven additional hash, field-arithmetic and population-count kernels, three changed. A repeated-nibble lookup already handles four GF(16) doublings in the current profile. The earlier experiments above also measured its mixed schedule directly. [Paired module hashes](results/mix-attribution-modules.jsonl).
+
+| Changed kernel at 64 KiB | V8 mixed schedule on/off | JavaScriptCore mixed schedule on/off |
+|---|---:|---:|
+| One SplitMix64 finalizer | 1.17× | 1.38× |
+| Four finalizers | 1.94× | 1.51× |
+| Four xorshift advances | 1.20× | 1.24× |
+
+Both engines ran the same x64 Wasm on the Ryzen 7 7800X3D. Ratios combine the paired medians from two processes with reversed module arguments. [V8 forward](results/hub-mix-attribution-node-forward.jsonl), [V8 reverse](results/hub-mix-attribution-node-reverse.jsonl), [JavaScriptCore forward](results/hub-mix-attribution-bun-forward.jsonl), [JavaScriptCore reverse](results/hub-mix-attribution-bun-reverse.jsonl).
+
+Run the following commands from the project root with dependencies installed. The first runner records both module hashes per program. Only the three differing binaries need timing. Under the host lock run `node corpora/alu-mix/run-attribution.mjs forward PATH_TO_TWITTER_JSON`. Repeat with `reverse` and with Bun.
+
+```sh
+npm run build:transform
+mkdir -p build/corpora/mix-attribution
+node corpora/alu-mix/attribution.mjs > build/corpora/mix-attribution/modules.jsonl
+node corpora/alu-mix/check-attribution.mjs
+```
+
+### Complete XXH64 hashing
+
+The AssemblyScript port processes four independent accumulators per 32-byte stripe, merges them, consumes the tail and returns the standard seeded XXH64 digest. With two 128-bit accumulator pairs, its input program uses ordinary AssemblyScript SIMD. The x64 transform recognizes paired 64-bit multiply, rotate and add operations whose state carries into the next loop iteration. It holds those words in separate GP registers through the loop and restores observable vector locals on exit. The recognition is independent of the multiplier constants and hash function name. [Source](xxhash64/hash.ts), [xxHash algorithm specification](https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md).
+
+| 64 KiB, Ryzen 7 7800X3D | V8 vs pure SIMD | JavaScriptCore vs pure SIMD |
+|---|---:|---:|
+| Handwritten half SIMD, half GP | 1.39× | 1.21× |
+| Handwritten all GP | 2.05× | 2.69× |
+| Ordinary SIMD with x64 transform | 2.06× | 2.69× |
+
+Against the handwritten GP endpoint directly, the automatic build measured **1.001× on V8 and 0.999× on JavaScriptCore**. Disabling only `AS_SIMD_WORD_RECURRENCES` returned the x64 build to approximately plain-SIMD throughput. TurboFan's disassembly of the complete hash contains 48 static `vpmuludq` sites in the SIMD version, 24 in the mixed version and zero in both all-GP versions. These counts include repeated loop bodies. [V8 vs SIMD](results/hub-recurrence-node-simd-forward.jsonl), [JavaScriptCore vs SIMD](results/hub-recurrence-bun-simd-forward.jsonl), [V8 vs GP](results/hub-recurrence-node-gp-forward.jsonl), [JavaScriptCore vs GP](results/hub-recurrence-bun-gp-forward.jsonl), [instruction counts](results/hub-xxh64-code.json).
+
+Run `npm run build:transform && sh corpora/xxhash64/build.sh` to build all five variants and verify every digest against an aggregate from the native xxHash library. The check covers 1,194 length, alignment and seed combinations per module. On a machine with libxxhash installed, `python3 corpora/xxhash64/oracle.py` independently regenerates the expected digest. To time the complete hash under the host lock, run the paired command below, reverse the modules for a second process, and repeat with Bun.
+
+```sh
+node corpora/applications/run.mjs build/corpora/xxhash64/bench-simd.wasm build/corpora/xxhash64/bench-auto.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728
+```

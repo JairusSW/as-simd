@@ -36,7 +36,19 @@ for (const rule of ["clamp","magnitude"]) for (const engine of ["node", "bun"]) 
   lanePairs.push([receipt + "forward", dir + base, dir + "auto"],
     [receipt + "reverse", dir + "auto", dir + base]);
 }
+const hashPairs = [];
+for (const engine of ["node", "bun"])
+  for (const [suite, baseline, variants] of [
+    ["xxh64", "simd", ["control", "mixed", "gp"]],
+    ["recurrence", "auto", ["control", "gp", "simd"]],
+  ]) for (const variant of variants) {
+    const prefix = ["hub", suite, engine, variant].join("-");
+    const modules = [baseline, variant].map(v => "xxhash64/bench-" + v);
+    if (suite === "recurrence") modules.reverse();
+    hashPairs.push([prefix + "-forward", ...modules], [prefix + "-reverse", ...modules.reverse()]);
+  }
 const pairs = [
+  ...hashPairs,
   ...lanePairs,
   ...[["0","1"], ["1","0"], ["plain","auto"], ["auto","plain"]].map(([a,b]) =>
     ["arm64-bit-select-" + a, "bit-select/" + a, "bit-select/" + b]),
@@ -544,7 +556,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (baseline.startsWith("bit-select/")) {
+  if (baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
     const length = receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
@@ -562,7 +574,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:alu-mix|float-mix|relative-pointers|bit-select|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
@@ -610,6 +622,7 @@ for (const [receipt, baseline, candidate] of pairs) {
 
 for (const [file, modules] of [
   ["hub-v8-native-instructions", ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]],
+  ["hub-xxh64-code", ["simd", "mixed", "gp", "auto"].map(mode => "xxhash64/hash-" + mode)],
   ["hub-masked-extrema-code", ["bit-select/0", "bit-select/1", "bit-select/plain", "bit-select/auto"]],
 ]) {
   const listing = JSON.parse(readFileSync(resolve(corpus, "results", file + ".json"), "utf8"));
@@ -692,4 +705,8 @@ for (const name of ["canada", "citm_catalog", "twitter"]) {
 
 execFileSync(process.execPath, ["corpora/loop-constants/current-report.mjs"], {
   cwd: resolve(corpus, ".."),
+});
+
+execFileSync(process.execPath, ["corpora/alu-mix/check-attribution.mjs"], {
+  cwd: resolve(corpus, ".."), stdio: "inherit",
 });
