@@ -401,7 +401,8 @@ export class VectorLoopUnroller {
         const mixed = template.length === 1 &&
             factor >= 4 &&
             !tail &&
-            simdTarget() === "x64" &&
+            (simdTarget() === "x64" || (simdTarget() === "arm64" &&
+                ["mixed", "gp"].includes(process.env["AS_SIMD_ARM_SCHEDULE"] ?? ""))) &&
             process.env["AS_SIMD_MIXED_LANES"] !== "0"
             ? mixedLaneStore(m, func, template[0])
             : undefined;

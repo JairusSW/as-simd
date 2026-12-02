@@ -61,6 +61,11 @@ for (const engine of ["node", "bun"]) for (const length of [256, 65536]) {
 }
 const pairs = [
   ...hashPairs,
+  ...["plain", "mixed"].flatMap(base => {
+    const prefix = "hub-finalizers-bun-" + base + "-";
+    const modes = [base, "gp"].map(mode => "alu-mix/finalizers-" + mode);
+    return [[prefix + "forward", ...modes], [prefix + "reverse", ...modes.reverse()]];
+  }),
   ...lanePairs,
   ...[["0","1"], ["1","0"], ["plain","auto"], ["auto","plain"]].map(([a,b]) =>
     ["arm64-bit-select-" + a, "bit-select/" + a, "bit-select/" + b]),
@@ -568,7 +573,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/")) {
+  if (baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
     const sizedHash = receipt.startsWith("hub-xxhsize-");
