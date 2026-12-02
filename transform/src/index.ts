@@ -1,6 +1,7 @@
 import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser } from "assemblyscript/dist/assemblyscript.js";
 import binaryen from "binaryen";
+import { SimdMaskRewriter } from "./simd.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { injectPortableVectors } from "./v128.js";
 import {
@@ -66,6 +67,14 @@ export default class AsSimdTransform extends Transform {
     // forwarding locals, then run the domain-specific rules bottom-up.
     module.runPasses(EXPOSE_PASSES);
     (module as binaryen.Module & { updateMaps(): void }).updateMaps();
+    // A portable Wasm module can execute on a different architecture from asc.
+    // Enable target-specific decisions only for an explicitly selected target.
+    if (
+      process.env["AS_SIMD_TARGET"] === "arm64" &&
+      module.getFeatures() & binaryen.Features.SIMD128
+    ) {
+      new SimdMaskRewriter(module).run();
+    }
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
     if (useWideIntrinsics) {

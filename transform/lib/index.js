@@ -1,5 +1,6 @@
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "binaryen";
+import { SimdMaskRewriter } from "./simd.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { injectPortableVectors } from "./v128.js";
 import { insertJSONEscapeCopyIntrinsic, insertWideIntrinsicKernels, } from "./wide-intrinsics.js";
@@ -45,6 +46,10 @@ export default class AsSimdTransform extends Transform {
         }
         module.runPasses(EXPOSE_PASSES);
         module.updateMaps();
+        if (process.env["AS_SIMD_TARGET"] === "arm64" &&
+            module.getFeatures() & binaryen.Features.SIMD128) {
+            new SimdMaskRewriter(module).run();
+        }
         const stats = optimizeSwarExpressions(module);
         module.runPasses(CLEANUP_PASSES);
         if (useWideIntrinsics) {
