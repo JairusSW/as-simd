@@ -892,6 +892,17 @@ node corpora/alu-mix/attribution.mjs > build/corpora/mix-attribution/modules.jso
 node corpora/alu-mix/check-attribution.mjs
 ```
 
+### Batch hash finalization on JavaScriptCore
+
+For single-input loops with two 64-bit lane multiplications, the x64 JavaScriptCore profile now uses GP words throughout the unrolled loop. The ordinary SIMD sources apply the avalanche step from MurmurHash3 or XXH64 to independent 64-bit inputs. The handwritten version unrolls four blocks and computes both 64-bit words per block. [SIMD source](alu-mix/finalizers.ts), [handwritten GP](alu-mix/hand-finalizers.ts).
+
+| 64 KiB, Ryzen 7 7800X3D, JavaScriptCore | Automatic vs plain SIMD | Automatic vs previous mixed schedule | Automatic vs handwritten GP |
+|---|---:|---:|---:|
+| MurmurHash3 finalization | 1.89× | 1.31× | 1.03× |
+| XXH64 finalization | 1.88× | 1.31× | 1.03× |
+
+Each ratio combines paired medians from two processes with the module arguments reversed. Run `sh corpora/alu-mix/build-finalizers.sh` to build all four modules and check the results against a BigInt oracle. To repeat the measurements, use `bun corpora/applications/run.mjs` under the timing lock with the modules, the Twitter payload, and `65536 134217728`. The `AS_SIMD_JSC_MUL_PAIR=0` setting restores the previous x64 JavaScriptCore schedule. [Plain SIMD](results/hub-finalizers-bun-plain-forward.jsonl), [mixed schedule](results/hub-finalizers-bun-mixed-forward.jsonl), [handwritten](results/hub-finalizers-bun-hand-forward.jsonl).
+
 ### Complete XXH64 hashing
 
 The AssemblyScript port processes four independent accumulators per 32-byte stripe, merges them, consumes the tail and returns the standard seeded XXH64 digest. With two 128-bit accumulator pairs, its input program uses ordinary AssemblyScript SIMD. The default transform recognizes paired 64-bit multiply, rotate and add operations whose state carries into the next loop iteration. It holds those words in separate GP registers through the loop and restores observable vector locals on exit. The recognition is independent of the multiplier constants and hash function name. [Source](xxhash64/hash.ts), [xxHash algorithm specification](https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md).

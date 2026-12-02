@@ -61,7 +61,7 @@ for (const engine of ["node", "bun"]) for (const length of [256, 65536]) {
 }
 const pairs = [
   ...hashPairs,
-  ...["plain", "mixed"].flatMap(base => {
+  ...["plain", "mixed", "hand"].flatMap(base => {
     const prefix = "hub-finalizers-bun-" + base + "-";
     const modes = [base, "gp"].map(mode => "alu-mix/finalizers-" + mode);
     return [[prefix + "forward", ...modes], [prefix + "reverse", ...modes.reverse()]];

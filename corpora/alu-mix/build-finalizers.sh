@@ -10,5 +10,6 @@ for mode in plain mixed gp; do
   if [ "$mode" = gp ]; then rule=1; fi
   AS_SIMD_ENGINE=jsc AS_SIMD_TARGET=x64 AS_SIMD_JSC_MUL_PAIR=$rule node_modules/.bin/asc corpora/alu-mix/finalizers.ts --config none --enable simd -O3 "$@" -o "$out/finalizers-$mode.wasm"
 done
-node corpora/check.mjs "$out/finalizers-plain.wasm" "$out/finalizers-mixed.wasm" "$out/finalizers-gp.wasm"
-node corpora/alu-mix/check-finalizers.mjs "$out/finalizers-plain.wasm" "$out/finalizers-mixed.wasm" "$out/finalizers-gp.wasm"
+node_modules/.bin/asc corpora/alu-mix/hand-finalizers.ts --config none -O3 -o "$out/finalizers-hand.wasm"
+node corpora/check.mjs "$out/finalizers-plain.wasm" "$out/finalizers-mixed.wasm" "$out/finalizers-gp.wasm" "$out/finalizers-hand.wasm"
+node corpora/alu-mix/check-finalizers.mjs "$out/finalizers-plain.wasm" "$out/finalizers-mixed.wasm" "$out/finalizers-gp.wasm" "$out/finalizers-hand.wasm"
