@@ -1,6 +1,9 @@
 import { ImportStatement, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
-import { computeVectorImportSpecifier } from "./imports.js";
+import path from "node:path";
+import { computeVectorImportSpecifier, packageRootFromTransform, } from "./imports.js";
+const LANES = ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"];
 const VECTOR_NAMES = [
+    ...LANES,
     "v64",
     "v128",
     "v256",
@@ -24,10 +27,11 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
         if (source.sourceKind !== 0 &&
             source.sourceKind !== 1)
             continue;
-        if (isAsSimdSource(source.normalizedPath))
+        if (isAsSimdSource(source.normalizedPath, baseDir))
             continue;
         const declared = declaredNames(source);
-        const needed = VECTOR_NAMES.filter((name) => (name !== "v128" || injectV128) &&
+        const needed = VECTOR_NAMES.filter((name) => (injectV128 ||
+            (name !== "v128" && !LANES.some((lane) => lane === name))) &&
             !declared.has(name) &&
             new RegExp(`\\b${name}\\b`).test(source.text));
         if (!needed.length)
@@ -38,9 +42,11 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
     }
     return rewritten;
 }
-function isAsSimdSource(path) {
-    const normalized = path.replaceAll("\\", "/");
-    return (normalized.startsWith("assembly/") ||
+function isAsSimdSource(sourcePath, baseDir) {
+    const normalized = sourcePath.replaceAll("\\", "/");
+    return (path
+        .resolve(baseDir, normalized)
+        .startsWith(path.join(packageRootFromTransform(), "assembly") + path.sep) ||
         normalized.includes("/node_modules/as-simd/assembly/") ||
         normalized.startsWith("~lib/as-simd/assembly/"));
 }
