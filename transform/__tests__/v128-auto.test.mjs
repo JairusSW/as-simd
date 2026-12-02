@@ -198,6 +198,14 @@ for (const name of ["v128-native", "v128-fallback"]) {
   assert.equal(api.publicBufferReader(api.escapingFactory()), 73);
   const ptr = 4096;
   for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
+  assert.throws(() => api.transferFault(-1, -1), WebAssembly.RuntimeError);
+  assert.equal(api.transferFault(0, ptr), 0x04030201);
+  const expected = bytes.slice(ptr, ptr + 32);
+  expected.copyWithin(16, 11, 27);
+  expected.copyWithin(3, 16, 32);
+  api.overlappingTransfer(ptr);
+  assert.deepEqual(bytes.slice(ptr, ptr + 32), expected);
+  for (let i = 0; i < 32; i++) bytes[ptr + i] = i + 1;
   api.genericMemory(ptr + 32, ptr);
   assert.deepEqual(
     bytes.slice(ptr + 34, ptr + 50),

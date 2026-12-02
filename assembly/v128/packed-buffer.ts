@@ -1,3 +1,4 @@
+import { v128_swar } from "./fallback";
 import { V128Fallback } from "./value";
 
 /** Inline vector storage backed by a pointer-free, GC-managed allocation. */
@@ -10,6 +11,22 @@ export class PackedVectorBuffer {
 
   get length(): i32 {
     return changetype<StaticArray<u64>>(this).length >>> 1;
+  }
+
+  @inline private address(index: i32): usize {
+    if (u32(index) >= u32(this.length)) throw new RangeError("Index out of range");
+    return changetype<usize>(this) + (usize(index) << 4);
+  }
+
+  @inline static copyFrom(buffer: PackedVectorBuffer, index: i32, src: usize): void {
+    const lo = v128_swar.load(src);
+    const hi = v128_swar.take_hi();
+    v128_swar.store(buffer.address(index), lo, hi);
+  }
+
+  @inline static copyTo(dst: usize, buffer: PackedVectorBuffer, index: i32): void {
+    const lo = v128_swar.load(buffer.address(index));
+    v128_swar.store(dst, lo, v128_swar.take_hi());
   }
 
   @operator("[]") private get(index: i32): V128Fallback {

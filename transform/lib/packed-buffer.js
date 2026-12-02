@@ -1,4 +1,4 @@
-import { CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, NamedTypeNode, NewExpression, Node, ParameterNode, PropertyAccessExpression, ReturnStatement, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, NamedTypeNode, NewExpression, Node, ParameterNode, PropertyAccessExpression, ReturnStatement, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
 import { walk, simpleType } from "./source-tree.js";
 function vectorArray(type) {
     return (type instanceof NamedTypeNode &&
@@ -30,13 +30,54 @@ function safeUse(id, parent) {
             parent.typeArguments?.length === 1 &&
             simpleType(parent.typeArguments[0], "usize")));
 }
+function vectorCall(expr, name, arity) {
+    return (expr instanceof CallExpression &&
+        !expr.typeArguments?.length &&
+        expr.args.length === arity &&
+        expr.expression instanceof PropertyAccessExpression &&
+        expr.expression.property.text === name &&
+        expr.expression.expression instanceof IdentifierExpression &&
+        expr.expression.expression.text === "v128");
+}
+function fuseArrayTransfers(statements, packed, alias) {
+    for (const stmt of statements) {
+        const expr = stmt.expression;
+        let method, args;
+        if (expr instanceof BinaryExpression &&
+            expr.operator === 101 &&
+            expr.left instanceof ElementAccessExpression &&
+            packed.has(expr.left) &&
+            vectorCall(expr.right, "load", 1)) {
+            method = "copyFrom";
+            args = [
+                expr.left.expression,
+                expr.left.elementExpression,
+                expr.right.args[0],
+            ];
+        }
+        else if (vectorCall(expr, "store", 2) &&
+            expr.args[1] instanceof ElementAccessExpression &&
+            packed.has(expr.args[1])) {
+            method = "copyTo";
+            const element = expr.args[1];
+            args = [expr.args[0], element.expression, element.elementExpression];
+        }
+        else
+            continue;
+        const id = (s) => Node.createIdentifierExpression(s, expr.range);
+        stmt.expression = Node.createCallExpression(Node.createPropertyAccessExpression(id(alias), id(method), expr.range), null, args, expr.range);
+    }
+}
 export function lowerPackedBuffers(source, alias) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
     const functions = [];
+    const statements = [];
     const identifiers = new Map();
     let shadowed = false;
     for (const statement of source.statements)
         walk(statement, (node, parent) => {
+            if (node instanceof ExpressionStatement)
+                statements.push(node);
             if (node instanceof FunctionDeclaration && node.body)
                 functions.push(node);
             if (node instanceof DeclarationStatement || node instanceof ParameterNode)
@@ -94,6 +135,7 @@ export function lowerPackedBuffers(source, alias) {
             }
         }
     }
+    const elements = new Map();
     const resolved = new Set();
     const inspectedCalls = new Set();
     for (const fn of functions) {
@@ -165,6 +207,11 @@ export function lowerPackedBuffers(source, alias) {
             }
             else if (!safeUse(node, parent))
                 invalid.add(producer);
+            else if (parent instanceof ElementAccessExpression) {
+                const uses = elements.get(producer) ?? [];
+                uses.push(parent);
+                elements.set(producer, uses);
+            }
         }
     }
     for (const [arg, target] of inputs)
@@ -174,6 +221,7 @@ export function lowerPackedBuffers(source, alias) {
         if (!inspectedCalls.has(call))
             invalid.add(fn);
     const seen = new Set();
+    const packed = new Set();
     let changed = false;
     for (const start of edges.keys()) {
         if (seen.has(start))
@@ -191,6 +239,8 @@ export function lowerPackedBuffers(source, alias) {
             !group.some((b) => constructors.has(b)))
             continue;
         for (const binding of group) {
+            for (const use of elements.get(binding) ?? [])
+                packed.add(use);
             for (const init of constructors.get(binding) ?? []) {
                 init.typeName.identifier = Node.createIdentifierExpression(alias, init.typeName.range);
                 init.typeArguments = null;
@@ -205,5 +255,7 @@ export function lowerPackedBuffers(source, alias) {
         }
         changed = true;
     }
+    if (changed && process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")
+        fuseArrayTransfers(statements, packed, alias);
     return changed;
 }

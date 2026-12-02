@@ -131,3 +131,20 @@ export function escapingFactory(): StaticArray<v128> {
 export function readMixedFactory(): i32 {
   return i32x4.extract_lane(mixedFactory()[0], 2);
 }
+
+export function transferFault(index: i32, src: usize): i32 {
+  const buffer = allocateVectors(1);
+  buffer[index] = v128.load(src);
+  return load<i32>(changetype<usize>(buffer));
+}
+
+export function overlappingTransfer(p: usize): void {
+  const buffer = allocateVectors(2);
+  const base = changetype<usize>(buffer);
+  buffer[0] = v128.load(p);
+  buffer[1] = v128.load(p + 16);
+  buffer[1] = v128.load(base + 11);
+  v128.store(base + 3, buffer[1]);
+  v128.store(p, buffer[0]);
+  v128.store(p + 16, buffer[1]);
+}
