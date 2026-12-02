@@ -1,4 +1,4 @@
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 type ExpressionRef = binaryen.ExpressionRef;
 type Module = binaryen.Module;
 export interface SwarOptimizationStats {

@@ -1,4 +1,4 @@
-import b from "binaryen";
+import b from "assemblyscript/binaryen";
 export declare class VectorLoopUnroller {
     private readonly module;
     constructor(module: b.Module);

@@ -1,4 +1,4 @@
-import b from "binaryen";
+import b from "assemblyscript/binaryen";
 const compare = new Map([
     [b.EqVecI8x16, (a, b) => a === b],
     [b.NeVecI8x16, (a, b) => a !== b],

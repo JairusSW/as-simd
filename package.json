@@ -36,6 +36,9 @@
     "charts:wago-v256": "bun run ./scripts/wago-v256.chart.ts",
     "charts:serve": "serve ./charts"
   },
+  "peerDependencies": {
+    "assemblyscript": "^0.28.17"
+  },
   "devDependencies": {
     "@assemblyscript/wasi-shim": "^0.1.0",
     "@types/node": "^25.6.0",

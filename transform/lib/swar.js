@@ -1,4 +1,4 @@
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 const raw = binaryen;
 class SwarRewriter extends ExpressionRewriter {

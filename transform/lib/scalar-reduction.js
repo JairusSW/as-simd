@@ -1,4 +1,4 @@
-import b from "binaryen";
+import b from "assemblyscript/binaryen";
 export function scalarizeSignTest(module, expr) {
     const test = b.getExpressionInfo(expr);
     let mask;

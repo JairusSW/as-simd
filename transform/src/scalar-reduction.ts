@@ -1,4 +1,4 @@
-import b from "binaryen";
+import b from "assemblyscript/binaryen";
 
 /** A sign-mask zero test observes only one bit per byte. Keep its load
  * and Boolean reduction in GP registers when no vector consumer needs it. */

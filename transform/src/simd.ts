@@ -1,4 +1,4 @@
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 
 const masks = new Set([
   binaryen.BitmaskVecI8x16,

@@ -1,4 +1,4 @@
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 
 type Ref = binaryen.ExpressionRef;

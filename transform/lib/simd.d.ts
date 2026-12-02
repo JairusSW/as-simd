@@ -1,4 +1,4 @@
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 export declare class SimdMaskRewriter {
     private readonly module;
     constructor(module: binaryen.Module);

@@ -1,4 +1,4 @@
-import b from "binaryen";
+import b from "assemblyscript/binaryen";
 const extremum = new Map();
 for (const [less, greater, min, max] of [
     [

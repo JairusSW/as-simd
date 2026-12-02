@@ -1,4 +1,4 @@
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 const raw = binaryen;
 export class ExpressionRewriter {
     module;

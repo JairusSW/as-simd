@@ -1,5 +1,5 @@
 import { Transform } from "assemblyscript/dist/transform.js";
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 import { VectorOptimizer } from "./optimizer.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { injectPortableVectors } from "./v128.js";

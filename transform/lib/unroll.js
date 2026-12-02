@@ -1,4 +1,4 @@
-import b from "binaryen";
+import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 import { ExpressionRewriter } from "./visitor.js";
 function canCopy(expr, count, saved, budget) {

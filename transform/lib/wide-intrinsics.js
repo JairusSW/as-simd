@@ -1,4 +1,4 @@
-import binaryen from "binaryen";
+import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 const INSTRUCTION_MODULE = "as-simd";
 const raw = binaryen;
