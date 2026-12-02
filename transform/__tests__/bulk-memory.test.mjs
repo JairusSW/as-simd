@@ -93,3 +93,67 @@ for (const delta of [-17, 0, 1, 1023, 1024, 1025, 4096, 65533]) {
     }
   }
 }
+
+const indexed = "corpora/bulk-memory/indexed.ts";
+compile("indexed-plain", [], indexed);
+const indexedWat = compile("indexed-auto", flags, indexed);
+assert.match(indexedWat, /memory\.copy/);
+assert.equal(indexedWat.match(/memory\.fill/g)?.length, 2);
+execFileSync(
+  process.execPath,
+  [
+    "corpora/bulk-memory/run.mjs",
+    out + "/indexed-plain.wasm",
+    out + "/indexed-auto.wasm",
+    "--verify",
+  ],
+  { stdio: "inherit" },
+);
+
+const offsetFixture = "transform/__tests__/bulk-index-fixture.ts";
+compile("offset-plain", [], offsetFixture);
+const offsetWat = compile("offset-auto", flags, offsetFixture);
+assert.match(offsetWat, /memory\.copy/);
+assert.doesNotMatch(offsetWat, /memory\.fill/);
+const offsetApis = await Promise.all(
+  ["offset-plain", "offset-auto"].map(async (name) => {
+    const {
+      instance: { exports: api },
+    } = await WebAssembly.instantiate(readFileSync(out + "/" + name + ".wasm"));
+    api.memory.grow(1);
+    return api;
+  }),
+);
+for (const [first, end] of [
+  [3, 73],
+  [-5, 65],
+  [-5, -5],
+  [0x7fffffff, -0x80000000],
+  [0x10000000, 0x10000040],
+  [-0x80000000, -0x7fffffc0],
+]) {
+  for (const [dst, src] of [
+    [4096, 128],
+    [4099, 4096],
+    [4000, 4096],
+    [65000, 1024],
+  ]) {
+    const observations = offsetApis.map((api) => {
+      const bytes = new Uint8Array(api.memory.buffer);
+      bytes.set(inputs);
+      let result;
+      try {
+        result = api.copyRange(dst, src, first, end);
+      } catch (error) {
+        if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+        result = "trap";
+      }
+      return [result, Buffer.from(bytes)];
+    });
+    assert.deepEqual(
+      observations[0],
+      observations[1],
+      [first, end, dst, src].join(","),
+    );
+  }
+}

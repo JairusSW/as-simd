@@ -6,6 +6,35 @@ function localIndex(expr: number): number | undefined {
   return undefined;
 }
 
+// An invariant base plus the induction scaled to the 16-byte record size.
+function recordAddress(ptr: number, index: number): boolean {
+  const n = b.getExpressionInfo(ptr) as b.BinaryInfo;
+  if (n.id !== b.BinaryId) return false;
+  const constant = (expr: number, value: number) => {
+    const c = b.getExpressionInfo(expr) as b.ConstInfo;
+    return c.id === b.ConstId && c.value === value;
+  };
+  if (n.op === b.AddInt32) {
+    const base = localIndex(n.left);
+    if (base !== undefined && base !== index) return scaled(n.right);
+    const other = localIndex(n.right);
+    return other !== undefined && other !== index && scaled(n.left);
+  }
+  return scaled(ptr);
+
+  function scaled(expr: number): boolean {
+    const op = b.getExpressionInfo(expr) as b.BinaryInfo;
+    if (op.id !== b.BinaryId) return false;
+    if (op.op === b.ShlInt32)
+      return localIndex(op.left) === index && constant(op.right, 4);
+    return (
+      op.op === b.MulInt32 &&
+      ((localIndex(op.left) === index && constant(op.right, 16)) ||
+        (constant(op.left, 16) && localIndex(op.right) === index))
+    );
+  }
+}
+
 /** Replace complete, in-bounds private-memory spans. The original iteration
  * order remains observable on a trapping span or an overlapping forward copy. */
 export function bulkVectorMemory(
@@ -13,15 +42,15 @@ export function bulkVectorMemory(
   body: number[],
   strides: Map<number, number>,
   counter: number,
+  originalLoop: number,
   range?: b.BinaryInfo,
-): number {
+): { expression: number; replacesLoop: boolean } | undefined {
   if (
-    (range && range.op !== b.LtUInt32 && range.op !== b.LeUInt32) ||
     body.length !== 1 ||
     !(m.getFeatures() & b.Features.BulkMemory) ||
     m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)
   )
-    return 0;
+    return undefined;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
   if (
     store.id !== b.StoreId ||
@@ -29,27 +58,42 @@ export function bulkVectorMemory(
     store.offset !== 0 ||
     m.getMemoryInfo().shared
   )
-    return 0;
-  const dst = localIndex(store.ptr);
-  if (dst === undefined || strides.get(dst) !== 16) return 0;
+    return undefined;
   const get = (i: number) => m.local.get(i, b.i32);
   const induction = range && localIndex(range.left);
-  if (range && (induction === undefined || strides.get(induction) !== 16))
-    return 0;
-  // Process full vectors strictly before the bound. The original loop handles
-  // the crossing iteration for unaligned or inclusive bounds.
-  const length = range
-    ? () =>
-        m.i32.and(
-          m.i32.sub(m.copyExpression(range.right), get(induction!)),
-          m.i32.const(-16),
-        )
-    : () => m.i32.shl(get(counter), m.i32.const(4));
+  const indexed =
+    !!range &&
+    induction !== undefined &&
+    strides.size === 1 &&
+    strides.get(induction) === 1 &&
+    (range.op === b.LtSInt32 || range.op === b.LtUInt32);
+  if (
+    range &&
+    !indexed &&
+    (induction === undefined ||
+      strides.get(induction) !== 16 ||
+      (range.op !== b.LtUInt32 && range.op !== b.LeUInt32))
+  )
+    return undefined;
+  const matches = (ptr: number) =>
+    indexed
+      ? recordAddress(ptr, induction!)
+      : strides.get(localIndex(ptr) ?? -1) === 16;
+  if (!matches(store.ptr)) return undefined;
+  const dst = () => m.copyExpression(store.ptr);
+  const distance = () =>
+    m.i32.sub(m.copyExpression(range!.right), get(induction!));
+  // Leave the crossing iteration of a byte range to the original loop.
+  const length = indexed
+    ? () => m.i32.shl(distance(), m.i32.const(4))
+    : range
+      ? () => m.i32.and(distance(), m.i32.const(-16))
+      : () => m.i32.shl(get(counter), m.i32.const(4));
   const memoryBytes = () =>
     m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
-  const inBounds = (i: number) =>
+  const inBounds = (address: () => number) =>
     m.i64.le_u(
-      m.i64.add(m.i64.extend_u(get(i)), m.i64.extend_u(length())),
+      m.i64.add(m.i64.extend_u(address()), m.i64.extend_u(length())),
       memoryBytes(),
     );
   const value = b.getExpressionInfo(store.value);
@@ -57,33 +101,34 @@ export function bulkVectorMemory(
     valid = inBounds(dst);
   if (value.id === b.LoadId) {
     const load = value as b.LoadInfo;
-    const src = localIndex(load.ptr);
+    const src = () => m.copyExpression(load.ptr);
     if (
       load.bytes !== 16 ||
       load.offset !== 0 ||
-      src === undefined ||
-      strides.get(src) !== 16 ||
-      strides.size !== (src === dst ? 1 : 2)
+      !matches(load.ptr) ||
+      (!indexed &&
+        strides.size !==
+          (localIndex(load.ptr) === localIndex(store.ptr) ? 1 : 2))
     )
-      return 0;
+      return undefined;
     valid = m.i32.and(
       valid,
       m.i32.and(
         inBounds(src),
         m.i32.or(
-          m.i32.le_u(get(dst), get(src)),
-          m.i32.ge_u(m.i32.sub(get(dst), get(src)), length()),
+          m.i32.le_u(dst(), src()),
+          m.i32.ge_u(m.i32.sub(dst(), src()), length()),
         ),
       ),
     );
-    operation = m.memory.copy(get(dst), get(src), length());
+    operation = m.memory.copy(dst(), src(), length());
   } else {
-    if (strides.size !== 1) return 0;
+    if (strides.size !== 1) return undefined;
     let byte: number;
     if (value.id === b.ConstId) {
       const bytes = (value as b.ConstInfo).value;
       if (!Array.isArray(bytes) || !bytes.every((v) => v === bytes[0]))
-        return 0;
+        return undefined;
       byte = m.i32.const(bytes[0]);
     } else if (
       value.id === b.UnaryId &&
@@ -92,33 +137,49 @@ export function bulkVectorMemory(
       const operand = (value as b.UnaryInfo).value;
       const source = localIndex(operand);
       if (
-        source === dst ||
+        (source !== undefined && strides.has(source)) ||
         (source === undefined && b.getExpressionId(operand) !== b.ConstId)
       )
-        return 0;
+        return undefined;
       byte = m.copyExpression(operand);
-    } else return 0;
-    operation = m.memory.fill(get(dst), byte, length());
+    } else return undefined;
+    operation = m.memory.fill(dst(), byte, length());
   }
   // Advance the range induction last because the other updates use its old value.
   const pointers = [...strides.keys()].filter((i) => i !== induction);
   if (induction !== undefined) pointers.push(induction);
-  const updates = pointers.map((i) =>
-    m.local.set(i, m.i32.add(get(i), length())),
-  );
+  const updates = indexed
+    ? [m.local.set(induction!, m.copyExpression(range!.right))]
+    : pointers.map((i) => m.local.set(i, m.i32.add(get(i), length())));
   if (!range) updates.push(m.local.set(counter, m.i32.const(0)));
   // A byte length of exactly 4 GiB cannot be passed to a memory32 bulk op.
-  const eligible = range
+  const eligible = indexed
     ? m.i32.and(
-        m.i32.lt_u(get(induction!), m.copyExpression(range.right)),
-        m.i32.ge_u(length(), m.i32.const(1024)),
+        (range!.op === b.LtSInt32 ? m.i32.lt_s : m.i32.lt_u)(
+          get(induction!),
+          m.copyExpression(range!.right),
+        ),
+        m.i32.and(
+          m.i32.ge_u(distance(), m.i32.const(64)),
+          m.i32.le_u(distance(), m.i32.const(0x0fffffff)),
+        ),
       )
-    : m.i32.and(
-        m.i32.ge_u(get(counter), m.i32.const(64)),
-        m.i32.le_u(get(counter), m.i32.const(0x0fffffff)),
-      );
-  return m.if(
-    m.i32.and(eligible, valid),
-    m.block(null, [operation, ...updates]),
-  );
+    : range
+      ? m.i32.and(
+          m.i32.lt_u(get(induction!), m.copyExpression(range.right)),
+          m.i32.ge_u(length(), m.i32.const(1024)),
+        )
+      : m.i32.and(
+          m.i32.ge_u(get(counter), m.i32.const(64)),
+          m.i32.le_u(get(counter), m.i32.const(0x0fffffff)),
+        );
+  const fast = m.block(null, [operation, ...updates]);
+  // Small indexed loops already have a compact hot path. Delay the span
+  // proofs until the size test passes and use the original loop on a miss.
+  const replacesLoop =
+    indexed && process.env["AS_SIMD_INDEXED_BULK_UNROLL"] !== "1";
+  const expression = replacesLoop
+    ? m.if(m.if(eligible, valid, m.i32.const(0)), fast, originalLoop)
+    : m.if(m.i32.and(eligible, valid), fast);
+  return { expression, replacesLoop };
 }

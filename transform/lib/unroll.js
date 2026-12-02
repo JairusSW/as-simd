@@ -315,8 +315,10 @@ export class VectorLoopUnroller {
             }
         }
         const bulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0"
-            ? bulkVectorMemory(m, body, strides, counterIndex, range)
-            : 0;
+            ? bulkVectorMemory(m, body, strides, counterIndex, expr, range)
+            : undefined;
+        if (bulk?.replacesLoop)
+            return bulk.expression;
         let template = body;
         if (budget.indexed &&
             strides.size &&
@@ -370,7 +372,7 @@ export class VectorLoopUnroller {
             ? this.rewrite(expr, func, true)
             : expr;
         return m.block(null, [
-            ...(bulk ? [bulk] : []),
+            ...(bulk ? [bulk.expression] : []),
             m.if(enough(), initializers.length
                 ? m.block(null, [...initializers, unrolled, ...cleanup])
                 : unrolled),
