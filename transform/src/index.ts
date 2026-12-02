@@ -1,3 +1,4 @@
+import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js";
 import binaryen from "assemblyscript/binaryen";
@@ -35,6 +36,7 @@ function wideIntrinsicsEnabled(): boolean {
 }
 
 export default class AsSimdTransform extends Transform {
+  private readonly fieldAccessors = new FieldAccessors();
   private fallbackSources = 0;
 
   afterParse(parser: Parser): void {
@@ -53,11 +55,16 @@ export default class AsSimdTransform extends Transform {
 
   afterInitialize(program: Program): void {
     if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(Feature.Simd))
-      initializeVectorDefaults(program, this.baseDir);
+      initializeVectorDefaults(program, this.baseDir, this.fieldAccessors);
   }
 
   afterCompile(module: binaryen.Module): void {
     if (process.env["AS_SIMD_OPTIMIZE"] === "0") return;
+
+    if (this.fieldAccessors.reads.size && this.fieldAccessors.writes.size &&
+        process.env["AS_SIMD_FIELD_COPIES"] !== "0" &&
+        !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory)) &&
+        !module.getMemoryInfo().shared) new FieldCopies(module, this.fieldAccessors).run();
 
     const useWideIntrinsics =
       wideIntrinsicsEnabled() &&

@@ -17,7 +17,7 @@ function accessor(fn, helper, offset, write) {
     ], range);
     proto.declaration = Node.createMethodDeclaration(decl.name, decl.decorators, decl.flags, decl.typeParameters, decl.signature, body, range);
 }
-export function inlineVectorFields(program, vectors) {
+export function inlineVectorFields(program, vectors, accessors) {
     const examined = new WeakSet();
     const adjusted = new WeakSet();
     const vectorModule = (member) => {
@@ -56,6 +56,10 @@ export function inlineVectorFields(program, vectors) {
                 offset += size;
             }
             if (prefix) {
+                if (field.getterInstance)
+                    accessors.reads.set(field.getterInstance.internalName, field.memoryOffset);
+                if (field.setterInstance)
+                    accessors.writes.set(field.setterInstance.internalName, field.memoryOffset);
                 if (field.getterInstance)
                     accessor(field.getterInstance, prefix + "readInlineField", field.memoryOffset, false);
                 if (field.setterInstance)

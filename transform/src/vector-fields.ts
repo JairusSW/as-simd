@@ -1,3 +1,4 @@
+import { FieldAccessors } from "./field-copy.js";
 import {
   Class,
   Element,
@@ -58,6 +59,7 @@ function accessor(
 export function inlineVectorFields(
   program: Program,
   vectors: Map<Element, string>,
+  accessors: FieldAccessors,
 ): void {
   const examined = new WeakSet<Class>();
   const adjusted = new WeakSet<Class>();
@@ -98,6 +100,8 @@ export function inlineVectorFields(
         offset += size;
       }
       if (prefix) {
+        if (field.getterInstance) accessors.reads.set(field.getterInstance.internalName, field.memoryOffset);
+        if (field.setterInstance) accessors.writes.set(field.setterInstance.internalName, field.memoryOffset);
         if (field.getterInstance)
           accessor(
             field.getterInstance,

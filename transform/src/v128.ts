@@ -1,3 +1,4 @@
+import { FieldAccessors } from "./field-copy.js";
 import { inlineVectorFields } from "./vector-fields.js";
 import { simdTarget } from "./target.js";
 import {
@@ -267,7 +268,7 @@ export function injectPortableVectors(
 
 /** Initialize zero-valued vector storage using the resolved AssemblyScript
  * type, including imported aliases and inherited generic fields. */
-export function initializeVectorDefaults(program: Program, baseDir: string): void {
+export function initializeVectorDefaults(program: Program, baseDir: string, accessors: FieldAccessors): void {
   const defaults = new Map<Element, string>();
   for (const file of program.filesByName.values()) {
     const path = file.source.normalizedPath;
@@ -278,7 +279,7 @@ export function initializeVectorDefaults(program: Program, baseDir: string): voi
     if (vector && zero) defaults.set(vector, zero.internalName);
   }
   if (!defaults.size) return;
-  inlineVectorFields(program, defaults);
+  inlineVectorFields(program, defaults, accessors);
   // Instance fields acquire their concrete type when asc binds the class.
   const resolve = program.resolver.resolveProperty;
   program.resolver.resolveProperty = function (bound, mode) {

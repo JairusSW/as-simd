@@ -149,7 +149,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
     }
     return rewritten;
 }
-export function initializeVectorDefaults(program, baseDir) {
+export function initializeVectorDefaults(program, baseDir, accessors) {
     const defaults = new Map();
     for (const file of program.filesByName.values()) {
         const path = file.source.normalizedPath;
@@ -163,7 +163,7 @@ export function initializeVectorDefaults(program, baseDir) {
     }
     if (!defaults.size)
         return;
-    inlineVectorFields(program, defaults);
+    inlineVectorFields(program, defaults, accessors);
     const resolve = program.resolver.resolveProperty;
     program.resolver.resolveProperty = function (bound, mode) {
         const property = resolve.call(this, bound, mode);
