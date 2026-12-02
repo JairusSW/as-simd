@@ -56,7 +56,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
             case b.StoreId:
-                if (this.nibbleStores)
+                if (this.nibbleStores ||
+                    (process.env["AS_SIMD_TARGET"] === "x64" &&
+                        process.env["AS_SIMD_NIBBLE_TABLES"] !== "0" &&
+                        b.getExpressionInfo(expr).bytes === 8))
                     rewritten =
                         nibbleTableStore(this.module, this.currentFunction, expr) || expr;
                 break;

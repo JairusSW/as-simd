@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { integerConstantValue } from "./swar.js";
 const one = 1n << 128n;
 const bits = (f) => Array.from({ length: 128 }, (_, i) => f(i));
 const identity = bits((i) => 1n << BigInt(i));
@@ -30,20 +31,25 @@ function tables(value) {
     }
     return result;
 }
-function load(expr) {
+function load(expr, scalar) {
     if (b.getExpressionId(expr) !== b.LoadId)
         return false;
     const n = b.getExpressionInfo(expr);
-    return (n.type === b.v128 &&
-        n.bytes === 16 &&
+    return (n.type === (scalar ? b.i64 : b.v128) &&
+        n.bytes === (scalar ? 8 : 16) &&
+        b.getExpressionType(n.ptr) === b.i32 &&
         b.getExpressionId(n.ptr) === b.LocalGetId);
 }
 export function nibbleTableStore(m, func, expr) {
     if (b.getExpressionId(expr) !== b.StoreId)
         return 0;
     const store = b.getExpressionInfo(expr);
-    if (store.bytes !== 16)
+    const scalar = store.bytes === 8 && b.getExpressionType(store.value) === b.i64;
+    if (!scalar && store.bytes !== 16)
         return 0;
+    const xor = scalar ? b.XorInt64 : b.XorVec128;
+    const and = scalar ? b.AndInt64 : b.AndVec128;
+    const or = scalar ? b.OrInt64 : b.OrVec128;
     let anchor = 0, shifts = 0;
     const locals = new Map();
     let remaining = 256;
@@ -53,10 +59,10 @@ export function nibbleTableStore(m, func, expr) {
         const n = b.getExpressionInfo(expr);
         if (n.id === b.LoadId ||
             (n.id === b.BinaryId &&
-                n.op === b.XorVec128 &&
-                load(n.left) &&
-                load(n.right))) {
-            if (anchor || (n.id === b.LoadId && !load(expr)))
+                n.op === xor &&
+                load(n.left, scalar) &&
+                load(n.right, scalar))) {
+            if (anchor || (n.id === b.LoadId && !load(expr, scalar)))
                 return;
             anchor = expr;
             return identity;
@@ -81,6 +87,10 @@ export function nibbleTableStore(m, func, expr) {
                 return v;
             }
             case b.ConstId: {
+                if (scalar && n.type === b.i64) {
+                    const value = integerConstantValue(expr, 64);
+                    return bits((i) => (value & (1n << BigInt(i & 63)) ? one : 0n));
+                }
                 if (n.type !== b.v128)
                     return;
                 const bytes = n.value;
@@ -124,7 +134,21 @@ export function nibbleTableStore(m, func, expr) {
             }
             case b.BinaryId: {
                 const s = n;
-                if (![b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI8x16].includes(s.op))
+                if (scalar && (s.op === b.ShlInt64 || s.op === b.ShrUInt64)) {
+                    const amount = integerConstantValue(s.right, 64);
+                    if (amount === null)
+                        return;
+                    const v = evaluate(s.left);
+                    if (!v)
+                        return;
+                    const count = Number(amount & 63n);
+                    shifts++;
+                    return bits((i) => {
+                        const j = i + (s.op === b.ShlInt64 ? -count : count);
+                        return i >> 6 === j >> 6 ? v[j] : 0n;
+                    });
+                }
+                if (![and, or, xor, b.AddVecI8x16].includes(s.op))
                     return;
                 const x = evaluate(s.left);
                 if (!x)
@@ -141,14 +165,14 @@ export function nibbleTableStore(m, func, expr) {
                 const out = [];
                 for (let i = 0; i < 128; i++) {
                     const a = x[i], c = y[i];
-                    if (s.op === b.XorVec128)
+                    if (s.op === xor)
                         out.push(a ^ c);
                     else if (a === c)
                         out.push(a);
                     else if (a === 0n || c === 0n)
-                        out.push(s.op === b.AndVec128 ? 0n : a | c);
+                        out.push(s.op === and ? 0n : a | c);
                     else if (a === one || c === one)
-                        out.push(s.op === b.OrVec128 ? one : a === one ? c : a);
+                        out.push(s.op === or ? one : a === one ? c : a);
                     else
                         return;
                 }
@@ -178,13 +202,16 @@ export function nibbleTableStore(m, func, expr) {
     const lookup = ([low, high]) => {
         const usedBits = (table) => table.reduce((a, x) => a | x, 0);
         const combine = usedBits(low) & usedBits(high) ? m.v128.xor : m.v128.or;
-        return combine(m.i8x16.swizzle(m.v128.const(low), m.v128.and(get(), mask())), m.i8x16.swizzle(m.v128.const(high), m.v128.and(m.i16x8.shr_u(get(), m.i32.const(4)), mask())));
+        const result = combine(m.i8x16.swizzle(m.v128.const(low), m.v128.and(get(), mask())), m.i8x16.swizzle(m.v128.const(high), m.v128.and(m.i16x8.shr_u(get(), m.i32.const(4)), mask())));
+        return scalar ? m.i64x2.extract_lane(result, 0) : result;
     };
     const value = m.block(null, [
-        m.local.set(input, m.copyExpression(anchor)),
+        m.local.set(input, scalar
+            ? m.i64x2.splat(m.copyExpression(anchor))
+            : m.copyExpression(anchor)),
         ...saved.map(({ index, t }) => m.local.set(index, lookup(t))),
         lookup(output),
-    ], b.v128);
+    ], scalar ? b.i64 : b.v128);
     const copy = m.copyExpression(expr);
     b._BinaryenStoreSetValue(copy, value);
     return copy;

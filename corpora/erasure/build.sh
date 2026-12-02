@@ -38,3 +38,13 @@ for form in bytes lanes; do
   done
   node corpora/erasure/check.mjs --bytes "$out"/*.wasm
 done
+
+out=build/corpora/erasure-swar
+mkdir -p "$out"
+for mode in plain auto jsc; do
+  set --
+  if [ "$mode" != plain ]; then set -- --transform ./transform; fi
+  AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$mode" node_modules/.bin/asc corpora/erasure/swar.ts --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"
+done
+AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/erasure/swar.ts --config none --disable simd -O3 --transform ./transform -o "$out/no-simd.wasm"
+node corpora/erasure/check.mjs --bytes "$out"/*.wasm
