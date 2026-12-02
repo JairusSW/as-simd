@@ -18,3 +18,8 @@ node corpora/check.mjs "$out/index-native.wasm" "$out/index-x64.wasm"
 for variant in native bitmap; do
   "$asc" "corpora/mixed/$variant.ts" --config none --enable simd -O3 -o "$out/mixed-$variant.wasm"
 done
+for entry in ascii ascii-swar; do
+  "$asc" "corpora/mixed/$entry.ts" --config none --enable simd -O3 -o "$out/$entry.wasm"
+done
+AS_SIMD_TARGET=x64 "$asc" corpora/mixed/ascii.ts --config none --enable simd -O3 --transform ./transform -o "$out/ascii-auto.wasm"
+node corpora/check.mjs "$out/ascii.wasm" "$out/ascii-swar.wasm" "$out/ascii-auto.wasm"

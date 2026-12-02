@@ -466,7 +466,7 @@ function trailingZeroes(value, width) {
     }
     return width;
 }
-function integerConstantValue(expr, width) {
+export function integerConstantValue(expr, width) {
     const node = info(expr);
     if (node.id !== binaryen.ConstId)
         return null;

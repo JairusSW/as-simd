@@ -3,6 +3,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
     private readonly arm64;
     private readonly tables;
+    private readonly scalar;
     private readonly unroll;
     private readonly bytes;
     private readonly masks;

@@ -1,8 +1,11 @@
 import binaryen from "binaryen";
+type ExpressionRef = binaryen.ExpressionRef;
 type Module = binaryen.Module;
 export interface SwarOptimizationStats {
     expressions: number;
     rewrites: number;
 }
+type Width = 32 | 64;
 export declare function optimizeSwarExpressions(module: Module): SwarOptimizationStats;
+export declare function integerConstantValue(expr: ExpressionRef, width: Width): bigint | null;
 export {};

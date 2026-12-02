@@ -1,5 +1,6 @@
 import b from "binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+import { scalarizeSignTest } from "./scalar-reduction.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { VectorReductionRewriter } from "./vector-reduction.js";
@@ -7,8 +8,9 @@ import { VectorLoopUnroller } from "./unroll.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
     arm64 = process.env["AS_SIMD_TARGET"] === "arm64";
-    tables = process.env["AS_SIMD_BYTE_SET"] === "1" ||
-        (!this.arm64 && process.env["AS_SIMD_BYTE_SET"] !== "0");
+    tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
+    scalar = process.env["AS_SIMD_TARGET"] === "x64" ||
+        process.env["AS_SIMD_GP_REDUCTIONS"] === "1";
     unroll = process.env["AS_SIMD_UNROLL"] !== "0";
     bytes = new ByteSetRewriter(this.module);
     masks = new SimdMaskRewriter(this.module);
@@ -39,6 +41,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = this.loops.rewrite(expr);
                 break;
         }
+        if (rewritten === expr &&
+            this.scalar &&
+            (b.getExpressionId(expr) === b.UnaryId ||
+                b.getExpressionId(expr) === b.BinaryId))
+            rewritten = scalarizeSignTest(this.module, expr);
         if (rewritten !== expr)
             this.rewrites++;
         return rewritten;

@@ -787,7 +787,7 @@ function trailingZeroes(value: bigint, width: Width): number {
   return width;
 }
 
-function integerConstantValue(
+export function integerConstantValue(
   expr: ExpressionRef,
   width: Width,
 ): bigint | null {

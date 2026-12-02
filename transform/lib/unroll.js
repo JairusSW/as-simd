@@ -1,15 +1,25 @@
 import b from "binaryen";
+import { integerConstantValue } from "./swar.js";
 import { ExpressionRewriter } from "./visitor.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
     const n = b.getExpressionInfo(expr);
     if (n.type === b.v128)
-        budget.vector = true;
+        budget.packed = true;
     const child = (x) => canCopy(x, count, saved, budget);
     switch (n.id) {
-        case b.ConstId:
+        case b.ConstId: {
+            if (n.type === b.i64) {
+                const value = integerConstantValue(expr, 64);
+                const byte = value & 255n;
+                if (byte !== 0n &&
+                    byte !== 255n &&
+                    value === byte * 0x0101010101010101n)
+                    budget.packed = true;
+            }
             return true;
+        }
         case b.LocalGetId:
         case b.LocalSetId: {
             const local = n;
@@ -27,9 +37,13 @@ function canCopy(expr, count, saved, budget) {
             return child(pair.left) && child(pair.right);
         }
         case b.LoadId:
+            if (n.type === b.v128)
+                budget.loads++;
             return child(n.ptr);
         case b.StoreId: {
             const store = n;
+            if (store.bytes === 16)
+                budget.stores++;
             return child(store.ptr) && child(store.value);
         }
         default:
@@ -111,11 +125,17 @@ export class VectorLoopUnroller {
         const body = work.children.slice(0, -1);
         const budget = {
             nodes: 128,
-            vector: false,
+            packed: false,
+            loads: 0,
+            stores: 0,
             writes: new Map(),
         };
         if (!body.every((x) => canCopy(x, counterIndex, savedIndex, budget)) ||
-            !budget.vector)
+            !budget.packed)
+            return expr;
+        if (process.env["AS_SIMD_TARGET"] !== "x64" &&
+            budget.stores &&
+            budget.loads >= 2)
             return expr;
         const requested = Number(process.env["AS_SIMD_UNROLL_FACTOR"] ?? 4);
         const factor = [2, 4, 8, 16].includes(requested) ? requested : 4;
