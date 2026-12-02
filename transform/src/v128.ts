@@ -127,7 +127,7 @@ export function injectPortableVectors(
         ),
       );
     }
-    if (inspectMemory) {
+    if (inspectMemory || needed.includes("v128")) {
       let alias = "__as_simd_memory";
       while (source.text.includes(alias)) alias += "_";
       if (lowerVectorMemory(source, needed.includes("v128"), alias)) {

@@ -1,6 +1,11 @@
 import { simpleType } from "./source-tree.js";
 import {
   CallExpression,
+  CommonFlags,
+  FieldDeclaration,
+  InterfaceDeclaration,
+  NamespaceDeclaration,
+  VariableDeclaration,
   IdentifierExpression,
   ImportStatement,
   IntegerLiteralExpression,
@@ -130,6 +135,17 @@ export function lowerVectorMemory(
       }
     }
   }
+  // The compiler zero-initializes value-typed fields and globals. Local
+  // declarations are subject to definite assignment even in native builds.
+  const globals = new Set<VariableDeclaration>();
+  const collectGlobals = (statements: Node[]): void => {
+    for (const statement of statements) {
+      if (statement instanceof VariableStatement)
+        for (const decl of statement.declarations) globals.add(decl);
+      else if (statement instanceof NamespaceDeclaration) collectGlobals(statement.members);
+    }
+  };
+  if (direct) collectGlobals(source.statements);
   const visit = (node: Node, outer: Set<string>): Node => {
     const scope = node as Node & {
       statements?: Node[];
@@ -146,6 +162,19 @@ export function lowerVectorMemory(
     for (const param of scope.signature?.parameters ?? [])
       names.add(param.name.text);
     for (const type of scope.typeParameters ?? []) names.add(type.name.text);
+    if (node instanceof InterfaceDeclaration) return node;
+    if (direct && (node instanceof FieldDeclaration ||
+        (node instanceof VariableDeclaration && globals.has(node))) &&
+        !node.initializer && !(node.flags & (CommonFlags.Ambient | CommonFlags.Declare | CommonFlags.Abstract)) &&
+        node.type instanceof NamedTypeNode) {
+      const name = node.type.name.identifier.text;
+      if (aliases.has(name) && !names.has(name) && simpleType(node.type, name)) {
+        node.initializer = Node.createPropertyAccessExpression(
+          Node.createIdentifierExpression(helper, node.range),
+          Node.createIdentifierExpression("zeroVector", node.range), node.range);
+        usesHelper = true;
+      }
+    }
     for (const [key, value] of Object.entries(node)) {
       if (value instanceof Node && !(value instanceof Source)) {
         const child = visit(value, names);

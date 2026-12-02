@@ -69,7 +69,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             const module = specifier.replace(/index$/, "v128/packed-buffer");
             source.statements.unshift(parseImport(parser, `import { PackedVectorBuffer as ${linkedAlias} } from "${module}";`, importOwner));
         }
-        if (inspectMemory) {
+        if (inspectMemory || needed.includes("v128")) {
             let alias = "__as_simd_memory";
             while (source.text.includes(alias))
                 alias += "_";

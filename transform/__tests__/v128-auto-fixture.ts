@@ -240,3 +240,22 @@ function customCount(popcnt: (x: i32) => i32, p: usize): i32 {
 export function shadowedCount(p: usize): i32 {
   return customCount((x: i32): i32 => x + 17, p);
 }
+
+type DefaultVector = v128;
+namespace VectorDefaults {
+  export let value: DefaultVector;
+}
+class VectorHolder {
+  static value: v128;
+  value: DefaultVector;
+}
+
+export function defaultVectorLane(value: i64): i64 {
+  const first = new VectorHolder();
+  const second = new VectorHolder();
+  first.value = i64x2.splat(value);
+  const previous = i64x2.extract_lane(VectorHolder.value, 0);
+  VectorHolder.value = first.value;
+  return previous + i64x2.extract_lane(second.value, 1)
+    + i64x2.extract_lane(VectorDefaults.value, 0);
+}

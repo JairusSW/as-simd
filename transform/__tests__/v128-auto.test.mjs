@@ -403,3 +403,9 @@ const aliased = await WebAssembly.instantiate(
   imports,
 );
 assert.equal(aliased.instance.exports.throughAlias(), 99n);
+
+for (const { exports: api } of [native, fallback]) {
+  assert.equal(api.defaultVectorLane(37n), 0n);
+  assert.equal(api.defaultVectorLane(-11n), 37n);
+  assert.equal(api.defaultVectorLane(0n), -11n);
+}
