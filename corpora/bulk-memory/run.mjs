@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { cpus } from "node:os";
+import { hostSnapshot } from "../host-snapshot.mjs";
 import { performance } from "node:perf_hooks";
 
 const [baseline, candidate, mode] = process.argv.slice(2);
+const host = hostSnapshot();
 const variants = [],
   moduleSha256 = [];
 const limit = 4 * 65536;
@@ -93,8 +94,7 @@ if (mode === "--verify") {
           name,
           length,
           calls,
-          cpu: cpus()[0].model,
-          node: process.version,
+          ...host,
           moduleSha256,
           samples,
           median: samples.map(([a, b]) => a / b).sort((a, b) => a - b)[5],

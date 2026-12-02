@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { cpus, loadavg } from "node:os";
-import { spawnSync } from "node:child_process";
+import { hostSnapshot } from "../host-snapshot.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
@@ -20,31 +19,8 @@ assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const callsPerRound = Math.max(1, Math.floor(roundBytes / length));
 assert.ok(corpus.length, "the benchmark payload is empty");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-function snapshot(command, args) {
-  const result = spawnSync(command, args, { encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : undefined;
-}
-const processes = snapshot("ps", ["-A", "-o", "pcpu=,comm="])
-  ?.split("\n")
-  .map((line) => line.trim().match(/^([\d.]+)\s+(.+)$/))
-  .filter(Boolean)
-  .map(([, cpu, command]) => ({
-    cpu: Number(cpu),
-    command: command.split("/").pop(),
-  }))
-  .sort((a, b) => b.cpu - a.cpu)
-  .slice(0, 8);
 const provenance = {
-  started: new Date().toISOString(),
-  loadAverage: loadavg(),
-  processes,
-  power:
-    process.platform === "darwin"
-      ? snapshot("pmset", ["-g", "batt"])
-      : undefined,
-  cpu: cpus()[0].model,
-  node: process.version,
-  v8: process.versions.v8,
+  ...hostSnapshot(),
   inputSha256: hash(corpus),
   moduleSha256: [],
 };

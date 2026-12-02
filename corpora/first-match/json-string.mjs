@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpus } from "node:os";
+import { hostSnapshot } from "../host-snapshot.mjs";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 
 const hash = (x) => createHash("sha256").update(x).digest("hex");
+const host = hostSnapshot();
 const variants = [];
 const token = process.argv.includes("--token");
 for (const file of process.argv.slice(2).filter((x) => x !== "--token")) {
@@ -65,8 +66,7 @@ for (const [kind, value] of [
       calls,
       inputSha256: hash(input),
       moduleSha256: variants.map((v) => v.hash),
-      cpu: cpus()[0].model,
-      node: process.version,
+      ...host,
       median: samples.map(([a, b]) => a / b).sort((a, b) => a - b)[7],
       samples,
     }),
