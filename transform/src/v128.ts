@@ -3,8 +3,10 @@ import {
   Parser,
   Source,
   SourceKind,
+  Statement,
   Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
+import { lowerWordExpressions } from "./word-expression.js";
 import { lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import path from "node:path";
@@ -67,6 +69,28 @@ export function injectPortableVectors(
       source.normalizedPath,
       baseDir,
     );
+    if (
+      needed.includes("v128") &&
+      source.text.includes("store") &&
+      process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
+      process.env["AS_SIMD_WORD_EXPRESSIONS"] !== "0"
+    ) {
+      let alias = "__as_simd_words";
+      while (source.text.includes(alias)) alias += "_";
+      const helpers = lowerWordExpressions(source, alias);
+      if (helpers.length) {
+        const module = specifier.replace(/index$/, "v128/word-memory");
+        source.statements.unshift(
+          parseImport(
+            parser,
+            `import * as ${alias} from "${module}";`,
+            source,
+          ),
+        );
+        for (const helper of helpers)
+          source.statements.push(parseStatement(parser, helper, source));
+      }
+    }
     if (needed.includes("v128") && source.text.includes("StaticArray")) {
       let alias = "__as_simd_PackedVectorBuffer";
       while (source.text.includes(alias)) alias += "_";
@@ -131,12 +155,22 @@ function parseImport(
   text: string,
   owner: Source,
 ): ImportStatement {
+  const statement = parseStatement(parser, text, owner);
+  if (!(statement instanceof ImportStatement))
+    throw new Error("failed to construct portable vector import");
+  return statement;
+}
+
+function parseStatement(
+  parser: Parser,
+  text: string,
+  owner: Source,
+): Statement {
   const synthetic = new Source(SourceKind.User, owner.normalizedPath, text);
   const previous = parser.currentSource;
   parser.currentSource = owner;
   const statement = parser.parseTopLevelStatement(new Tokenizer(synthetic));
   parser.currentSource = previous;
-  if (!(statement instanceof ImportStatement))
-    throw new Error("failed to construct portable vector import");
+  if (!statement) throw new Error("invalid generated vector statement");
   return statement;
 }

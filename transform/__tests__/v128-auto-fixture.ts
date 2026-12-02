@@ -51,3 +51,11 @@ export function escapedBuffer(): i32 {
   data[0] = i32x4.splat(19);
   return readEscaped(data);
 }
+
+export function booleanTree(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, v128.bitselect(
+    v128.andnot(v128.load(a), v128.load(b)),
+    v128.not(v128.or(v128.load(a), v128.load(b))),
+    v128.xor(v128.load(a), v128.load(dst)),
+  ));
+}

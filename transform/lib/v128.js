@@ -1,4 +1,5 @@
 import { ImportStatement, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
+import { lowerWordExpressions } from "./word-expression.js";
 import { lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import path from "node:path";
@@ -42,6 +43,21 @@ export function injectPortableVectors(parser, injectV128, baseDir) {
             /\b(?:load|store|sizeof|alignof)\s*</.test(source.text))
             lowerVectorMemory(source);
         const specifier = computeVectorImportSpecifier(source.normalizedPath, baseDir);
+        if (needed.includes("v128") &&
+            source.text.includes("store") &&
+            process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
+            process.env["AS_SIMD_WORD_EXPRESSIONS"] !== "0") {
+            let alias = "__as_simd_words";
+            while (source.text.includes(alias))
+                alias += "_";
+            const helpers = lowerWordExpressions(source, alias);
+            if (helpers.length) {
+                const module = specifier.replace(/index$/, "v128/word-memory");
+                source.statements.unshift(parseImport(parser, `import * as ${alias} from "${module}";`, source));
+                for (const helper of helpers)
+                    source.statements.push(parseStatement(parser, helper, source));
+            }
+        }
         if (needed.includes("v128") && source.text.includes("StaticArray")) {
             let alias = "__as_simd_PackedVectorBuffer";
             while (source.text.includes(alias))
@@ -84,12 +100,18 @@ function declaredNames(source) {
     return declared;
 }
 function parseImport(parser, text, owner) {
+    const statement = parseStatement(parser, text, owner);
+    if (!(statement instanceof ImportStatement))
+        throw new Error("failed to construct portable vector import");
+    return statement;
+}
+function parseStatement(parser, text, owner) {
     const synthetic = new Source(0, owner.normalizedPath, text);
     const previous = parser.currentSource;
     parser.currentSource = owner;
     const statement = parser.parseTopLevelStatement(new Tokenizer(synthetic));
     parser.currentSource = previous;
-    if (!(statement instanceof ImportStatement))
-        throw new Error("failed to construct portable vector import");
+    if (!statement)
+        throw new Error("invalid generated vector statement");
     return statement;
 }

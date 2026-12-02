@@ -206,3 +206,45 @@ for (const name of ["v128-native", "v128-fallback"]) {
   );
   assert.ok(bytes.slice(-8).every((x) => x === 0x55));
 }
+
+const booleanBody = functionBody(
+  fallbackWat,
+  "transform/__tests__/v128-auto-fixture/booleanTree",
+);
+assert.match(booleanBody, /i64\.xor/);
+assert.doesNotMatch(booleanBody, /call .*?(?:V128Fallback|__new)/);
+for (const name of ["v128-native", "v128-fallback"]) {
+  const {
+    instance: { exports: api },
+  } = await WebAssembly.instantiate(
+    readFileSync(output + "/" + name + ".wasm"),
+    imports,
+  );
+  const base = api.memory.grow(1) * 65536;
+  const bytes = new Uint8Array(api.memory.buffer);
+  for (const dst of [base + 1, base + 19, base + 64]) {
+    for (let i = 0; i < 96; i++) bytes[base + i] = i * 31;
+    const expected = Array.from({ length: 16 }, (_, i) => {
+      const a = bytes[base + i],
+        b = bytes[base + 16 + i],
+        mask = a ^ bytes[dst + i];
+      return ((a & ~b & mask) | (~(a | b) & ~mask)) & 255;
+    });
+    api.booleanTree(dst, base, base + 16);
+    assert.deepEqual(Array.from(bytes.slice(dst, dst + 16)), expected);
+  }
+  bytes.fill(0x5a, bytes.length - 8);
+  assert.throws(
+    () => api.booleanTree(bytes.length - 8, base, base),
+    WebAssembly.RuntimeError,
+  );
+  assert.throws(
+    () => api.booleanTree(0xfffffffc, base, base),
+    WebAssembly.RuntimeError,
+  );
+  assert.throws(
+    () => api.booleanTree(base, 0xfffffffc, base),
+    WebAssembly.RuntimeError,
+  );
+  assert.ok(bytes.slice(-8).every((x) => x === 0x5a));
+}

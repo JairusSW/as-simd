@@ -1,0 +1,2 @@
+import { Source } from "assemblyscript/dist/assemblyscript.js";
+export declare function lowerWordExpressions(source: Source, prefix: string): string[];

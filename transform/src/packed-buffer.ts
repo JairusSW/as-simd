@@ -6,7 +6,6 @@ import {
   FunctionDeclaration,
   IdentifierExpression,
   ImportStatement,
-  NamedTypeNode,
   NewExpression,
   Node,
   ParameterNode,
@@ -15,30 +14,7 @@ import {
   VariableDeclaration,
 } from "assemblyscript/dist/assemblyscript.js";
 
-function walk(
-  node: Node,
-  visit: (node: Node, parent: Node | null) => void,
-  parent: Node | null = null,
-): void {
-  visit(node, parent);
-  for (const value of Object.values(node)) {
-    if (value instanceof Node && !(value instanceof Source))
-      walk(value, visit, node);
-    else if (Array.isArray(value))
-      for (const child of value)
-        if (child instanceof Node) walk(child, visit, node);
-  }
-}
-
-function simpleType(node: Node | undefined, name: string): boolean {
-  return (
-    node instanceof NamedTypeNode &&
-    !node.name.next &&
-    node.name.identifier.text === name &&
-    !node.typeArguments?.length &&
-    !node.isNullable
-  );
-}
+import { walk, simpleType } from "./source-tree.js";
 
 /** Change storage only when all typed uses of a local buffer are visible. */
 export function lowerPackedBuffers(source: Source, alias: string): boolean {

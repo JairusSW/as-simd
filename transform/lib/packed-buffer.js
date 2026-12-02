@@ -1,22 +1,5 @@
-import { CallExpression, DeclarationStatement, ElementAccessExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, NamedTypeNode, NewExpression, Node, ParameterNode, PropertyAccessExpression, Source, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
-function walk(node, visit, parent = null) {
-    visit(node, parent);
-    for (const value of Object.values(node)) {
-        if (value instanceof Node && !(value instanceof Source))
-            walk(value, visit, node);
-        else if (Array.isArray(value))
-            for (const child of value)
-                if (child instanceof Node)
-                    walk(child, visit, node);
-    }
-}
-function simpleType(node, name) {
-    return (node instanceof NamedTypeNode &&
-        !node.name.next &&
-        node.name.identifier.text === name &&
-        !node.typeArguments?.length &&
-        !node.isNullable);
-}
+import { CallExpression, DeclarationStatement, ElementAccessExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, NewExpression, Node, ParameterNode, PropertyAccessExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { walk, simpleType } from "./source-tree.js";
 export function lowerPackedBuffers(source, alias) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
     const functions = [];

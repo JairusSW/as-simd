@@ -23,6 +23,14 @@ let __as_simd_v128_hi: u64 = 0;
   store<T>(ptr + immOffset, value);
 }
 
+// A literal Wasm offset extends the address without wrapping at 4 GiB.
+@inline function highWord(ptr: usize): u64 {
+  return load<u64>(ptr, 8);
+}
+@inline function storeHighWord(ptr: usize, value: u64): void {
+  store<u64>(ptr, value, 8);
+}
+
 // A native vector access checks its full effective address before writing.
 @inline function vectorAddress(ptr: usize, offset: usize): usize {
   const limit = u64(memory.size()) << 16;
@@ -146,6 +154,7 @@ export namespace v128_swar {
     immOffset: usize = 0,
     immAlign: usize = 1,
   ): u64 {
+    if (!immOffset) return set_pair(scalar_load<u64>(ptr), highWord(ptr));
     const address = vectorAddress(ptr, immOffset);
     return set_pair(scalar_load<u64>(address), scalar_load<u64>(address, 8));
   }
@@ -169,6 +178,13 @@ export namespace v128_swar {
     immOffset: usize = 0,
     immAlign: usize = 1,
   ): void {
+    // On private memory a successful high-word store proves that the whole
+    // span fits. A failing high-word store traps before either half changes.
+    if (!ASC_FEATURE_THREADS && !immOffset) {
+      storeHighWord(ptr, hi);
+      scalar_store<u64>(ptr, lo);
+      return;
+    }
     const address = vectorAddress(ptr, immOffset);
     scalar_store<u64>(address, lo);
     scalar_store<u64>(address, hi, 8);
