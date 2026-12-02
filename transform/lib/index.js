@@ -48,17 +48,18 @@ export default class AsSimdTransform extends Transform {
         }
         module.runPasses(EXPOSE_PASSES);
         module.updateMaps();
-        if ((process.env["AS_SIMD_BYTE_SET"] === "1" ||
-            process.env["AS_SIMD_TARGET"] === "x64") &&
-            module.getFeatures() & binaryen.Features.SIMD128)
-            new ByteSetRewriter(module).run();
-        if (process.env["AS_SIMD_TARGET"] === "arm64" &&
-            module.getFeatures() & binaryen.Features.SIMD128) {
-            new SimdMaskRewriter(module).run();
+        if (module.getFeatures() & binaryen.Features.SIMD128) {
+            const arm64 = process.env["AS_SIMD_TARGET"] === "arm64";
+            const useTables = process.env["AS_SIMD_BYTE_SET"];
+            if (useTables === "1" || (useTables !== "0" && !arm64)) {
+                new ByteSetRewriter(module).run();
+            }
+            if (arm64)
+                new SimdMaskRewriter(module).run();
+            if (process.env["AS_SIMD_UNROLL"] !== "0") {
+                new VectorLoopUnroller(module).run();
+            }
         }
-        if (process.env["AS_SIMD_UNROLL"] === "1" &&
-            module.getFeatures() & binaryen.Features.SIMD128)
-            new VectorLoopUnroller(module).run();
         const stats = optimizeSwarExpressions(module);
         module.runPasses(CLEANUP_PASSES);
         if (useWideIntrinsics) {

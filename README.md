@@ -566,3 +566,11 @@ Please send all issues to [GitHub Issues](https://github.com/JairusSW/as-simd/is
 - **GitHub:** Visit the official GitHub repository [Here](https://github.com/JairusSW/as-simd)
 - **Website:** Visit my official website at [jairus.dev](https://jairus.dev/)
 - **Discord:** Contact me at [My Discord](https://discord.com/users/600700584038760448) or on the [AssemblyScript Discord Server](https://discord.gg/assemblyscript/)
+
+### Optimizing existing SIMD code
+
+Compile the same AssemblyScript entry point with `--transform as-simd --enable simd -O3` to use the portable optimizer. Source code can use the standard lane namespaces, vector constructors, and vector loads and stores. Omit `--enable simd` to select the two-word SWAR fallback.
+
+The portable SIMD pipeline converts supported byte predicates to nibble-table lookups and groups straight-line iterations of counted vector loops. It combines induction-variable updates while preserving the order of memory accesses, including overlapping buffers. Set `AS_SIMD_TARGET=arm64` for an ARM64 deployment to fuse sign-mask extraction after lane-wise Boolean operations. A single Wasm build can still run on any SIMD-capable engine.
+
+The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten scheduling experiments, and adapters for json-as and utf-as. Use `AS_SIMD_BYTE_SET=0` and `AS_SIMD_UNROLL=0` to isolate passes. The plain-SIMD benchmark baseline uses the same source, compiler and optimization level with the as-simd transform omitted.

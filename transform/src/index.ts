@@ -69,25 +69,19 @@ export default class AsSimdTransform extends Transform {
     // forwarding locals, then run the domain-specific rules bottom-up.
     module.runPasses(EXPOSE_PASSES);
     (module as binaryen.Module & { updateMaps(): void }).updateMaps();
-    if (
-      (process.env["AS_SIMD_BYTE_SET"] === "1" ||
-        process.env["AS_SIMD_TARGET"] === "x64") &&
-      module.getFeatures() & binaryen.Features.SIMD128
-    )
-      new ByteSetRewriter(module).run();
-    // A portable Wasm module can execute on a different architecture from asc.
-    // Enable target-specific decisions only for an explicitly selected target.
-    if (
-      process.env["AS_SIMD_TARGET"] === "arm64" &&
-      module.getFeatures() & binaryen.Features.SIMD128
-    ) {
-      new SimdMaskRewriter(module).run();
+    if (module.getFeatures() & binaryen.Features.SIMD128) {
+      // The build host may differ from the eventual Wasm engine. Select the
+      // portable pipeline unless the caller identifies the deployment target.
+      const arm64 = process.env["AS_SIMD_TARGET"] === "arm64";
+      const useTables = process.env["AS_SIMD_BYTE_SET"];
+      if (useTables === "1" || (useTables !== "0" && !arm64)) {
+        new ByteSetRewriter(module).run();
+      }
+      if (arm64) new SimdMaskRewriter(module).run();
+      if (process.env["AS_SIMD_UNROLL"] !== "0") {
+        new VectorLoopUnroller(module).run();
+      }
     }
-    if (
-      process.env["AS_SIMD_UNROLL"] === "1" &&
-      module.getFeatures() & binaryen.Features.SIMD128
-    )
-      new VectorLoopUnroller(module).run();
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
     if (useWideIntrinsics) {
