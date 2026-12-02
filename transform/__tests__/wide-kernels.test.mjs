@@ -111,11 +111,11 @@ assert.match(body(relaxed, "v128RelaxedMinF32"), /f32x4\.relaxed_min/);
 assert.match(body(relaxed, "v128RelaxedQ15"), /i16x8\.relaxed_q15mulr_s/);
 assert.match(
   body(relaxed, "v128RelaxedDot"),
-  /i16x8\.relaxed_dot_i8x16_i7x16_s/,
+  /i16x8\.(?:relaxed_)?dot_i8x16_i7x16_s/,
 );
 assert.match(
   body(relaxed, "v128RelaxedDotAdd"),
-  /i32x4\.relaxed_dot_i8x16_i7x16_add_s/,
+  /i32x4\.(?:relaxed_)?dot_i8x16_i7x16_add_s/,
 );
 for (const name of [
   "v256AddI8",
