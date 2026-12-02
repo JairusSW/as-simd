@@ -2,6 +2,7 @@ import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
+import { fuseRoundedAverage } from "./rounded-average.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle } from "./bounded-swizzle.js";
@@ -136,6 +137,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
+        rewritten = fuseRoundedAverage(this.module, expr);
+        if (rewritten !== expr) break;
         if (this.relaxSwizzles) rewritten = boundedSwizzle(this.module, expr);
         if (rewritten !== expr) break;
         if (this.mergeMasks) rewritten = this.masks.rewrite(expr);
