@@ -580,6 +580,10 @@ Set `AS_SIMD_TARGET=x64` to select GP sign tests and range-proven widening dot p
 
 On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.
 
+Scalar builds also specialize generic memory helpers for `v128`. For example, `load<T>`, `store<T>`, `sizeof<T>()` and `alignof<T>()` use vector layout when called with a vector alias from another module. SIMD code in AssemblyScript packages imported from `node_modules` uses the same fallback as application source.
+
+The x64 transform can turn `src + offset` and `dst + offset` into independent stream pointers inside unrolled loops. For loops guarded by `pos + width <= length`, it can compute a stop position for full groups and use the original loop for the tail. The corpus includes indexed and handwritten pointer versions of thirteen buffer kernels.
+
 The scalar fallback keeps `new StaticArray<v128>(length)` in inline storage when the compiler can follow each use through local aliases, parameters and returned values of private functions in the same file. Indexing, length and raw address access preserve the native 16-byte stride. Arrays with unknown callers or other escaping uses can use managed vector references. Code that observes their native byte layout needs separate verification.
 
 On x64 the transform also groups first-match scans over private memory. It checks the full read-ahead range and uses the original loop to locate the exact lane. For UTF-16 equality predicates it can narrow adjacent blocks before comparing when the byte values preserve the original matches. Set `AS_SIMD_GROUP_SCANS=0` or `AS_SIMD_PACK_SCANS=0` to isolate these optimizations.
