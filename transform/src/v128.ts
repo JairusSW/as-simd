@@ -6,6 +6,7 @@ import {
   Statement,
   Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
+import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
@@ -79,13 +80,13 @@ export function injectPortableVectors(
       while (source.text.includes(alias)) alias += "_";
       const helpers = lowerWordExpressions(source, alias, needed);
       if (helpers.length) {
+        if (process.env["AS_SIMD_REUSE_LOADS"] !== "0")
+          reuseLoopLoads(source, alias, helpers.length, (text) =>
+            parseStatement(parser, text, source),
+          );
         const module = specifier.replace(/index$/, "v128/word-memory");
         source.statements.unshift(
-          parseImport(
-            parser,
-            `import * as ${alias} from "${module}";`,
-            source,
-          ),
+          parseImport(parser, `import * as ${alias} from "${module}";`, source),
         );
         for (const helper of helpers)
           source.statements.push(parseStatement(parser, helper, source));

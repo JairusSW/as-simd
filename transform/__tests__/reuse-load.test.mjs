@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+
+const out = "build/reuse-load-tests";
+mkdirSync(out, { recursive: true });
+async function compile(name, flags, enabled) {
+  const file = out + "/" + name + ".wasm";
+  execFileSync(
+    "node_modules/.bin/asc",
+    [
+      "transform/__tests__/reuse-load-fixture.ts",
+      "--config",
+      "none",
+      "--runtime",
+      "stub",
+      "-O3",
+      ...flags,
+      "-o",
+      file,
+    ],
+    { env: { ...process.env, AS_SIMD_REUSE_LOADS: enabled } },
+  );
+  const {
+    instance: { exports: api },
+  } = await WebAssembly.instantiate(readFileSync(file), {
+    env: {
+      abort() {
+        throw Error("AS abort");
+      },
+    },
+  });
+  return api;
+}
+const native = await compile("native", ["--enable", "simd"], "0");
+const boxed = await compile("boxed", ["--transform", "./transform"], "0");
+const reused = await compile("reused", ["--transform", "./transform"], "1");
+for (const api of [native, boxed, reused]) {
+  const p = api.buffer();
+  const bytes = new Uint8Array(api.memory.buffer);
+  bytes.fill(0, p, p + 64);
+  bytes[p + 1] = 128;
+  assert.equal(api.escape(p, false), 2);
+  assert.equal(api.escape(p, true), 2);
+  assert.equal(api.snapshot(p, 4), 10);
+  assert.throws(
+    () => api.repeat(api.memory.buffer.byteLength - 16, 1),
+    WebAssembly.RuntimeError,
+  );
+  const start = api.memory.buffer.byteLength;
+  assert.equal(api.repeat(p, 100000), 100000);
+  if (api === reused) assert.ok(api.memory.buffer.byteLength <= start + 65536);
+  if (api === boxed) assert.ok(api.memory.buffer.byteLength > start + 65536);
+}
+console.log(
+  "Non-escaping loop loads reuse one box; escaping and trapping loads preserve their values.",
+);
