@@ -466,3 +466,15 @@ The same synthesis handles affine maps over a full byte, where both input nibble
 A second GF(256) source expresses each field doubling with native byte-lane addition, a signed byte shift, a mask and an XOR. Against this shorter plain SIMD baseline, automatic synthesis reached **1.87× on V8 and 2.59× on JavaScriptCore**. Against the handwritten lookup it reached **1.01× and 1.29×**. The optimizer recognizes equal-input byte addition as a shift and checks lane boundaries and sign extension. Use the `erasure-lanes` build for this comparison. [V8 plain](results/hub-recovery-lanes-node-plain.jsonl), [JSC plain](results/hub-recovery-lanes-bun-plain.jsonl), [V8 handwritten](results/hub-recovery-lanes-node-hand.jsonl), [JSC handwritten](results/hub-recovery-lanes-bun-hand.jsonl).
 
 The pure SWAR version uses eight field elements per `u64` and contains no SIMD intrinsics. With SIMD enabled, the same analysis can convert its shifts and masks into vector lookups, preserving the eight-byte memory access. This reached **1.17× the original SWAR on V8 and 2.18× on JavaScriptCore**. Eight-byte iterations still left throughput on the table. Against the sixteen-byte handwritten lookup, the generated SWAR version measured 0.45× and 0.52×. The build also checks the original SWAR source with SIMD disabled. [V8 SWAR](results/hub-swar-lookup-node-swar.jsonl), [JSC SWAR](results/hub-swar-lookup-bun-swar.jsonl), [V8 handwritten SIMD](results/hub-swar-lookup-node-bytes.jsonl), [JSC handwritten SIMD](results/hub-swar-lookup-bun-bytes.jsonl).
+
+### Testing a three-way SIMD, SWAR and scalar float schedule
+
+The audio kernels rectify packed f32 samples and copy polarity from a second signal. Each 48-byte group uses three 16-byte blocks. Schedule digits select a SIMD block (0), two packed GP words (1), or four scalar floating-point operations (2). All schedules produce identical bits, including signed zero, subnormals, infinities and NaN payloads. Build with `sh corpora/float-mix/build.sh` and run the applications runner with `0.wasm` first, then the selected schedule.
+
+| Ryzen throughput vs all SIMD | V8 rectify | V8 copy polarity | JSC rectify | JSC copy polarity |
+|---|---:|---:|---:|---:|
+| Two SIMD blocks, one GP | 0.96× | 0.91× | 0.94× | 0.81× |
+| Two SIMD blocks, one scalar float | 0.58× | 0.54× | 0.77× | 0.56× |
+| One block each of SIMD, GP and scalar float | 0.52× | 0.49× | 0.73× | 0.48× |
+
+All-SIMD was fastest in both engines. Splitting the blocks traded one full-width operation for multiple narrower operations. These throughput measurements compare the lowering strategies and do not resolve the physical execution ports used by the JIT. [V8 three-way](results/hub-float-node-12.jsonl), [JSC three-way](results/hub-float-bun-12.jsonl), [V8 GP](results/hub-float-node-1.jsonl), [JSC GP](results/hub-float-bun-1.jsonl), [V8 scalar float](results/hub-float-node-2.jsonl), [JSC scalar float](results/hub-float-bun-2.jsonl).
