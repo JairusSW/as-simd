@@ -13,4 +13,5 @@ for mode in plain hand auto; do
   esac
   node_modules/.bin/asc corpora/frame-difference/index.ts --config none --enable simd -O3 --use "HAND=$hand" "$@" -o "$out/$mode.wasm" -t "$out/$mode.wat"
 done
+node_modules/.bin/asc corpora/frame-difference/saturated.ts --config none --enable simd -O3 -o "$out/saturated.wasm"
 node corpora/frame-difference/check.mjs

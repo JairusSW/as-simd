@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 const moduleBytes = mode => readFileSync("build/corpora/frame-difference/" + mode + ".wasm");
 assert.deepEqual(moduleBytes("auto"), moduleBytes("hand"));
-for (const mode of ["plain", "hand", "auto"]) {
+for (const mode of ["plain", "hand", "auto", "saturated"]) {
   const { instance } = await WebAssembly.instantiate(moduleBytes(mode));
   const { memory } = instance.exports;
   memory.grow(7);

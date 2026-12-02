@@ -12,6 +12,7 @@ sh corpora/alu-mix/build.sh
 sh corpora/nibble-gates/build.sh
 sh corpora/float-mix/build.sh
 sh corpora/frame-blend/build.sh
+sh corpora/frame-difference/build.sh
 sh corpora/saturating-mix/build.sh
 sh corpora/erasure/build.sh
 node corpora/stream-order/build.mjs
