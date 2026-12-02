@@ -274,10 +274,15 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
     for (const fn of functions) {
         const bindings = new Map();
         const refs = [];
+        const assignments = [];
+        const assignedNames = new Set();
         let nested = false;
         walk(fn, (node, parent) => {
             if (node instanceof FunctionDeclaration && node !== fn)
                 nested = true;
+            if (node instanceof BinaryExpression && node.operator === 101 &&
+                node.left instanceof IdentifierExpression && parent instanceof ExpressionStatement)
+                assignments.push(node);
             if (node instanceof VariableDeclaration ||
                 node instanceof ParameterNode) {
                 const list = bindings.get(node.name.text) ?? [];
@@ -293,7 +298,6 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
         for (const list of bindings.values()) {
             for (const binding of list) {
                 if (binding instanceof VariableDeclaration &&
-                    binding.flags & 8 &&
                     (!binding.type || vectorArray(binding.type)) && binding.initializer) {
                     const source = origin(binding.initializer);
                     if (vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression) {
@@ -305,6 +309,14 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     invalid.add(binding);
             }
         }
+        for (const assignment of assignments) {
+            const id = assignment.left;
+            const list = bindings.get(id.text);
+            if (list?.length !== 1 || !edges.has(list[0]))
+                continue;
+            inputs.set(assignment.right, list[0]);
+            assignedNames.add(id);
+        }
         if (nested) {
             invalid.add(fn);
             continue;
@@ -315,7 +327,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     inputs.set(node.value, fn);
         }
         for (const [node, directParent] of refs) {
-            if (receivers.has(node))
+            if (assignedNames.has(node) || receivers.has(node))
                 continue;
             let value = node;
             let parent = directParent;

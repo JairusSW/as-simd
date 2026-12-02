@@ -226,6 +226,9 @@ for (const name of ["v128-native", "v128-native-x64", "v128-fallback"]) {
   assert.equal(api.mixedCallers(), 47);
   for (const i of [0, 1, 2]) assert.equal(api.returnedBuffer(i), 0x12345678);
   assert.throws(() => api.returnedBuffer(3));
+  assert.equal(api.reassignedBuffer(false), 17n);
+  assert.equal(api.reassignedBuffer(true), 29n);
+  assert.equal(api.escapingAssignment(), 33n);
   assert.equal(api.directBuffer(), 0x12345678);
   assert.equal(api.readMixedFactory(), 73);
   assert.equal(api.publicBufferReader(api.escapingFactory()), 73);

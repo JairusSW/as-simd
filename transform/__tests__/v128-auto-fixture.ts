@@ -339,3 +339,23 @@ export function exchangeImportedDefaults(value: i64): i64 {
   ImportedDefaults.current = i64x2.splat(value);
   return sum + i64x2.extract_lane(exchangeLast(i64x2.splat(value)), 0);
 }
+
+export function reassignedBuffer(replace: bool): i64 {
+  const first = new StaticArray<v128>(2);
+  first[1] = i64x2(3, 17);
+  let current = first;
+  if (replace) {
+    current = allocateVectors(2);
+    current[1] = i64x2(5, 29);
+  }
+  __collect();
+  return load<i64>(changetype<usize>(current) + 24);
+}
+
+export function escapingAssignment(): i64 {
+  const first = new StaticArray<v128>(1);
+  let current = first;
+  escapedRecords = (current = new StaticArray<v128>(2));
+  current[1] = i64x2(1, 33);
+  return i64x2.extract_lane(escapedRecords![1], 1);
+}

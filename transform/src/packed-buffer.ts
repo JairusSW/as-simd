@@ -381,9 +381,14 @@ function lowerGroups(
   for (const fn of functions) {
     const bindings = new Map<string, Binding[]>();
     const refs: [Node, Node | null][] = [];
+    const assignments: BinaryExpression[] = [];
+    const assignedNames = new Set<Node>();
     let nested = false;
     walk(fn, (node, parent) => {
       if (node instanceof FunctionDeclaration && node !== fn) nested = true;
+      if (node instanceof BinaryExpression && node.operator === Token.Equals &&
+          node.left instanceof IdentifierExpression && parent instanceof ExpressionStatement)
+        assignments.push(node);
       if (
         node instanceof VariableDeclaration ||
         node instanceof ParameterNode
@@ -403,7 +408,6 @@ function lowerGroups(
     for (const list of bindings.values()) {
       for (const binding of list) {
         if (binding instanceof VariableDeclaration &&
-            binding.flags & CommonFlags.Const &&
             (!binding.type || vectorArray(binding.type)) && binding.initializer) {
           const source = origin(binding.initializer);
           if (vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression) {
@@ -415,6 +419,15 @@ function lowerGroups(
           invalid.add(binding);
       }
     }
+    // Only treat a standalone assignment as a binding edge. If its value is
+    // consumed by another expression, the usual escape check applies.
+    for (const assignment of assignments) {
+      const id = assignment.left as IdentifierExpression;
+      const list = bindings.get(id.text);
+      if (list?.length !== 1 || !edges.has(list[0])) continue;
+      inputs.set(assignment.right, list[0]);
+      assignedNames.add(id);
+    }
     if (nested) {
       invalid.add(fn);
       continue;
@@ -425,7 +438,7 @@ function lowerGroups(
           inputs.set(node.value, fn);
     }
     for (const [node, directParent] of refs) {
-      if (receivers.has(node)) continue; // Account for the entire chain at its receiver.
+      if (assignedNames.has(node) || receivers.has(node)) continue; // Account for the entire chain at its receiver.
       let value = node;
       let parent = directParent;
       while (chained.has(value)) [value, parent] = chained.get(value)!;
