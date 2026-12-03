@@ -466,13 +466,14 @@ function lowerGroups(
           if (!node.typeArguments?.length && method === "at" && argc === 1) {
             atReceivers.add(receiver);
             if (process.env["AS_SIMD_PACKED_AT"] !== "0") atCalls.set(receiver, node);
-          } else if (!node.typeArguments?.length && (
+          } else if ((!node.typeArguments?.length && (
             (method === "fill" && argc >= 1 && argc <= 3) ||
             (method === "reverse" && argc === 0) ||
             (method === "copyWithin" && argc >= 2 && argc <= 3)
-          )) {
-            // Each of these methods returns its receiver. Follow that value
-            // through aliases and calls, including a final escape.
+          )) || (method === "slice" && argc <= 2 && node.typeArguments?.length === 1 &&
+                vectorArray(node.typeArguments[0]))) {
+            // The result has the receiver's element layout. slice allocates
+            // fresh storage. The other three methods return the receiver.
             chained.set(receiver, [node, parent]);
             receivers.set(node, receiver);
           }

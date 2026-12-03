@@ -74,6 +74,17 @@ export class PackedVectorBuffer {
     return this;
   }
 
+  // The transform proves that the explicit slice result type is a static
+  // vector array and preserves the type argument at the original call site.
+  slice<U>(start: i32 = 0, end: i32 = i32.MAX_VALUE): PackedVectorBuffer {
+    const length = this.length;
+    const first = relativeIndex(start, length);
+    const count = max(relativeIndex(end, length) - first, 0);
+    const result = new PackedVectorBuffer(count);
+    memory.copy(changetype<usize>(result), changetype<usize>(this) + (usize(first) << 4), usize(count) << 4);
+    return result;
+  }
+
   reverse(): PackedVectorBuffer {
     const ptr = changetype<usize>(this);
     for (let i = 0, j = this.length - 1; i < j; i++, j--) {

@@ -42,3 +42,7 @@ function record(ptr: usize, value: i32): v128 {
 export function orderedLiteral(ptr: usize): StaticArray<v128> {
   return [record(ptr, 1), record(ptr, 2), record(ptr, 3)];
 }
+
+export function copied(buffer: StaticArray<v128>, begin: i32, end: i32): StaticArray<v128> {
+  return buffer.slice<StaticArray<v128>>(begin, end);
+}

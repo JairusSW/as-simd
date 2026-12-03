@@ -39,6 +39,19 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
     api.update(literal, 2);
     assert.equal(bytes.getBigInt64(literal + 40, true), 34n);
     assert.equal(api.read(api.literal(false), 0), 34n);
+    for (const [begin, end, count] of [[-2, 3, 2], [3, 1, 0], [-100, 100, 3]]) {
+      const copy = api.__pin(api.copied(literal, begin, end));
+      assert.notEqual(copy, literal);
+      assert.equal(bytes.getUint32(copy - 4, true), 16 * count);
+      if (count) {
+        const first = count === 2 ? 1 : 0;
+        assert.equal(api.read(copy, 0), api.read(literal, first));
+        api.update(copy, 0);
+        assert.notEqual(api.read(copy, 0), api.read(literal, first));
+      }
+      api.__collect();
+      api.__unpin(copy);
+    }
     api.__unpin(literal);
     const long = api.longLiteral();
     assert.equal(bytes.getUint32(long - 4, true), 17 * 16);
@@ -97,6 +110,8 @@ for (const [buffer, index, expected] of [
   assert.equal(bound.read(buffer, index), expected);
   assert.equal(bound.read(bound.identity(buffer), index), expected);
 }
+const independent = bound.copied(bound.literal(true), -2, 3);
+assert.equal(bound.read(independent, 1), 21n);
 console.log("Exported vector buffers preserved inline bytes, identity and bounds across three runtimes.");
 
 writeFileSync(dir + "/types.ts", `

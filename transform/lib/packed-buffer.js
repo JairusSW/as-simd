@@ -362,9 +362,10 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                         if (process.env["AS_SIMD_PACKED_AT"] !== "0")
                             atCalls.set(receiver, node);
                     }
-                    else if (!node.typeArguments?.length && ((method === "fill" && argc >= 1 && argc <= 3) ||
+                    else if ((!node.typeArguments?.length && ((method === "fill" && argc >= 1 && argc <= 3) ||
                         (method === "reverse" && argc === 0) ||
-                        (method === "copyWithin" && argc >= 2 && argc <= 3))) {
+                        (method === "copyWithin" && argc >= 2 && argc <= 3))) || (method === "slice" && argc <= 2 && node.typeArguments?.length === 1 &&
+                        vectorArray(node.typeArguments[0]))) {
                         chained.set(receiver, [node, parent]);
                         receivers.set(node, receiver);
                     }
