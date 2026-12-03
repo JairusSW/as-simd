@@ -112,18 +112,18 @@ export function pairPackedStores(
     )
       continue;
     const indices = left.map.concat(right.map.map((v) => (v >= 0 ? v + 8 : v)));
-    const word = (n: number) => m.local.get(n, b.i64);
-    const lo = m.i64x2.splat(word(left.source));
-    const source =
-      left.source === right.source
-        ? lo
-        : m.i64x2.replace_lane(lo, 1, word(right.source));
     const widen =
       a.bytes === 8 &&
       left.source === right.source &&
       indices.every((v, i) => (i % 2 ? v === -1 : (v & 7) === i / 2 && v >= 0));
     const narrow = a.bytes === 4 && indices.every((v, i) => v === i * 2);
     if (!widen && !narrow) continue;
+    const word = (n: number) => m.local.get(n, b.i64);
+    const lo = m.i64x2.splat(word(left.source));
+    const source =
+      left.source === right.source
+        ? lo
+        : m.i64x2.replace_lane(lo, 1, word(right.source));
     const packed = widen
       ? m.i16x8.extend_low_i8x16_u(source)
       : m.i8x16.shuffle(

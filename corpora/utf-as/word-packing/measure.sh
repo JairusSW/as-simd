@@ -6,6 +6,7 @@ host=$3
 case ${4:-source} in
   source) series=packutf; bases="plain pair"; candidate=auto ;;
   installed) series=libwordutf; bases="installed-0 pair native"; candidate=installed-1 ;;
+  swar) series=libwordutf; bases="installed-swar"; candidate=installed-1 ;;
   *) exit 2 ;;
 esac
 for engine in node bun; do

@@ -8,6 +8,9 @@ import {
   existsSync,
 } from "node:fs";
 import { resolve } from "node:path";
+const profile = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")),
+);
 const pkg = resolve(process.env.UTF_AS_DIR || "../utf-as");
 const dir = resolve("build/corpora/utf-word-packing");
 mkdirSync(dir + "/node_modules", { recursive: true });
@@ -71,11 +74,12 @@ for (const mode of ["plain", "pair", "auto"]) {
     {
       cwd: dir,
       stdio: "inherit",
-      env: { ...process.env, AS_SIMD_GP_PACKING: mode === "auto" ? "1" : "0" },
+      env: { ...profile, AS_SIMD_GP_PACKING: mode === "auto" ? "1" : "0" },
     },
   );
 }
 for (const [mode, path, transform, enabled] of [
+  ["installed-swar", "utf-as/assembly/utf/utf8_swar", false, false],
   ["installed-0", "utf-as/assembly/utf/utf8_swar", true, false],
   ["installed-1", "utf-as/assembly/utf/utf8_swar", true, true],
   ["native", "utf-as/assembly/utf/utf8", false, false],
@@ -103,7 +107,7 @@ for (const [mode, path, transform, enabled] of [
     {
       cwd: dir,
       stdio: "inherit",
-      env: { ...process.env, AS_SIMD_GP_PACKING: enabled ? "1" : "0" },
+      env: { ...profile, AS_SIMD_GP_PACKING: enabled ? "1" : "0" },
     },
   );
 }
@@ -117,10 +121,15 @@ execFileSync(
     dir + "/installed-0.wasm",
     dir + "/installed-1.wasm",
     dir + "/native.wasm",
+    dir + "/installed-swar.wasm",
     "--verify",
   ],
   { stdio: "inherit" },
 );
 execFileSync(process.execPath, ["corpora/utf-as/word-packing/check.mjs"], {
+  stdio: "inherit",
+});
+
+execFileSync(process.execPath, ["corpora/utf-as/word-packing/live.mjs"], {
   stdio: "inherit",
 });
