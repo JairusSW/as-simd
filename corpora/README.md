@@ -1,5 +1,17 @@
 # AssemblyScript SIMD corpus
 
+### Build the 24 standalone programs
+
+From the as-simd repository root, these commands compile and check each program against its handwritten and plain SIMD versions. All sources for this build are in this checkout.
+
+```sh
+npm install --no-save --package-lock=false assemblyscript@0.28.20 typescript@5.9.3
+npm run build:transform
+node corpora/loop-constants/individual.mjs build-current
+```
+
+Each directory under `build/corpora/individual/` contains `native.wasm`, `hand.wasm`, `current-portable.wasm` and `current-x64.wasm`. Add the ARM64 profile with `node corpora/loop-constants/individual.mjs build-arm64`. The complete FLAC and zlib applications also have independent build scripts and decoder checks. [Plain AssemblyScript](applications), [handwritten implementations](handwritten), [FLAC](#complete-lossless-audio-encoding), [zlib](#encoding-zlib-stored-blocks).
+
 Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/corpora/index-native.wasm` against `index-drop-in.wasm` (no target flag) or `index-folded-x64.wasm` (AMD64 deployment). `index-handwritten.wasm` is the independent handwritten baseline. The full rebuild preserves the earlier measurements by explicitly selecting their previous compiler settings. [Current results and independent program builds](#keeping-vector-constants-in-registers).
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.

@@ -4,6 +4,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const out = "build/corpora/individual";
+const [mode, baseline, candidate, payload] = process.argv.slice(2);
+if (mode === "build-current") {
+  mkdirSync(out, {recursive:true});
+  execFileSync("node_modules/.bin/asc", [
+    "corpora/applications/index.ts", "--config", "none", "--enable", "simd", "-O3",
+    "-o", "build/corpora/index-native.wasm",
+  ]);
+}
 const source = new WebAssembly.Module(
   readFileSync("build/corpora/index-native.wasm"),
 );
@@ -11,7 +19,6 @@ const names = WebAssembly.Module.exports(source)
   .filter((e) => e.kind === "function")
   .map((e) => e.name);
 assert.equal(names.length, 24);
-const [mode, baseline, candidate, payload] = process.argv.slice(2);
 const profiles = {
   "build-current": ["native","hand","current-portable","current-x64"],
   "build-arm64": ["current-arm64"],
