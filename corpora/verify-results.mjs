@@ -981,3 +981,5 @@ for (const [host, ...options] of [["hub"], ["arm64"], ["hub", "jsc"], ["arm64", 
 execFileSync(process.execPath, ["corpora/alu-mix/check-attribution.mjs"], {
   cwd: resolve(corpus, ".."), stdio: "inherit",
 });
+
+execFileSync(process.execPath, ["corpora/flac/verify.mjs","hub","auto","slice-4","slice-8","fold","rule"], { cwd: resolve(corpus,".."), stdio:"inherit" });

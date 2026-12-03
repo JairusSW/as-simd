@@ -1,3 +1,4 @@
+import { foldCrc16 } from "./crc16.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseLaneMagnitude } from "./lane-magnitude.js";
@@ -71,6 +72,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
   private readonly nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
   private readonly x64 = simdTarget() === "x64";
+  private readonly foldCrc = process.env["AS_SIMD_CRC_FOLD"] === "1" ||
+    (this.x64 && process.env["AS_SIMD_CRC_FOLD"] !== "0");
   private readonly unrollNibbleStores =
     this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
   private readonly mergeMasks =
@@ -256,6 +259,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
         break;
       case b.LoopId:
+        if (this.foldCrc) rewritten = foldCrc16(this.module, this.currentFunction, expr);
+        if (rewritten !== expr) break;
         if (this.wordRecurrences) rewritten = lowerWordRecurrences(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;
         if (this.scan) rewritten = groupFirstMatch(this.module, expr);
