@@ -15,6 +15,7 @@ import {
   Source,
   Token,
   VariableDeclaration,
+  UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
@@ -331,6 +332,46 @@ export function lowerWordExpressions(
           return name;
         }
         if (!(expr instanceof CallExpression)) return;
+        if (
+          expr.expression instanceof IdentifierExpression &&
+          !expr.typeArguments?.length &&
+          process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0"
+        ) {
+          const ns = expr.expression.text;
+          if (injected.includes(ns) && /^i(?:8x16|16x8|32x4|64x2)$/.test(ns)) {
+            const [type, count] = ns.split("x");
+            if (expr.args.length !== Number(count)) return;
+            const params: string[] = [];
+            for (const arg of expr.args) {
+              const constant =
+                arg instanceof IntegerLiteralExpression ||
+                (arg instanceof UnaryPrefixExpression &&
+                  arg.operator === Token.Minus &&
+                  arg.operand instanceof IntegerLiteralExpression) ||
+                (arg instanceof PropertyAccessExpression &&
+                  arg.expression instanceof IdentifierExpression &&
+                  arg.expression.text === type &&
+                  ["MIN_VALUE", "MAX_VALUE"].includes(arg.property.text));
+              if (
+                !constant &&
+                !(
+                  arg instanceof IdentifierExpression &&
+                  scalars.get(arg.text) === type
+                )
+              )
+                return;
+              params.push("p" + args.length);
+              args.push(arg);
+              argTypes.push(type);
+            }
+            const name = "w" + steps.length,
+              ctor = prefix + "." + ns + "_swar";
+            steps.push(
+              `const ${name}lo = ${ctor}(${params.join(", ")}); const ${name}hi = ${ctor}.take_hi();`,
+            );
+            return name;
+          }
+        }
         const op = operation(expr);
         const lane = laneOperation(expr, injected);
         const shuffle =

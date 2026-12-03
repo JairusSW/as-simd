@@ -1,5 +1,6 @@
 import { V128Fallback } from "./value";
 import { v128_swar } from "./fallback";
+export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 export { v128_swar as lane } from "./fallback";
 
 

@@ -184,9 +184,14 @@ for (const engine of ["node", "bun"]) {
     add(host + "-utfbatch-" + engine + "-" + base, base, "portable");
 }
 const packedCohortPairs = [];
-for (const engine of ["node", "bun"]) for (const base of ["index-native", "cohort-packed-control"]) {
-  const prefix = ["hub", "packedcohort", engine, base].join("-");
-  packedCohortPairs.push([prefix + "-forward", base, "cohort-packed-current"], [prefix + "-reverse", "cohort-packed-current", base]);
+for (const engine of ["node", "bun"]) {
+  for (const [series, control, candidate] of [
+    ["packedcohort", "cohort-packed-control", "cohort-packed-current"],
+    ["ctorcohort", "cohort-packed-current", "cohort-packed-ctors"],
+  ]) for (const base of ["index-native", control]) {
+    const prefix = ["hub", series, engine, base].join("-");
+    packedCohortPairs.push([prefix + "-forward", base, candidate], [prefix + "-reverse", candidate, base]);
+  }
 }
 const pairs = [
   ...packedCohortPairs,
@@ -815,7 +820,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  const packedCohort = receipt.startsWith("hub-packedcohort-");
+  const packedCohort = /^hub-(?:packedcohort|ctorcohort)-/.test(receipt);
   if (packedCohort || equalityRecords || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const document = receipt.startsWith("hub-appswizzle-canada-") ? "canada" : "twitter";
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", document + ".min.json"));

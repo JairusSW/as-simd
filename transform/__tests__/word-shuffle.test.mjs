@@ -26,10 +26,21 @@ const source = cases
    }`,
   )
   .join("\n");
+const constructors = [8, 16, 32, 64]
+  .map((width) => {
+    const type = "i" + width,
+      count = 128 / width;
+    const lane = ["v", type + ".MIN_VALUE", "-1", type + ".MAX_VALUE"];
+    return `export function construct${width}(p:usize, dst:usize, v:${type}):void {
+    v128.store(dst,v128.xor(v128.load(p), ${type}x${count}(${Array.from({ length: count }, (_, i) => lane[i % 4]).join(",")})));
+  }`;
+  })
+  .join("\n");
 writeFileSync(
   dir + "/suite.ts",
   "const buffer = memory.data(96); export function space(): usize { return buffer; }\n" +
-    source,
+    source +
+    constructors,
 );
 for (const native of [false, true]) {
   const flags = native
@@ -60,6 +71,30 @@ for (const native of [false, true]) {
   });
   const offset = api.space();
   const data = new Uint8Array(api.memory.buffer);
+  for (const width of [8, 16, 32, 64]) {
+    const vals = [
+      27n,
+      -(1n << BigInt(width - 1)),
+      -1n,
+      (1n << BigInt(width - 1)) - 1n,
+    ];
+    const bytes = Uint8Array.from(
+      { length: 16 },
+      (_, i) =>
+        Number(
+          (vals[Math.floor(i / (width / 8)) % 4] >>
+            BigInt((i % (width / 8)) * 8)) &
+            255n,
+        ) ^
+        (i * 7),
+    );
+    data.set(
+      Array.from({ length: 16 }, (_, i) => i * 7),
+      offset + 1,
+    );
+    api["construct" + width](offset + 1, offset + 3, width === 64 ? 27n : 27);
+    assert.deepEqual(data.slice(offset + 3, offset + 19), bytes);
+  }
   for (const { name, repeated, lanes } of cases) {
     for (const dst of [3, 41, 64]) {
       const pattern = Uint8Array.from(
