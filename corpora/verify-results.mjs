@@ -187,6 +187,8 @@ const packedCohortPairs = [];
 for (const engine of ["node", "bun"]) {
   for (const [series, control, candidate] of [
     ["packedcohort", "cohort-packed-control", "cohort-packed-current"],
+    ["maskcohort", "cohort-packed-ctors", "cohort-packed-masks"],
+    ["inlinecohort", "cohort-packed-ctors", "cohort-packed-inline"],
     ["ctorcohort", "cohort-packed-current", "cohort-packed-ctors"],
   ]) for (const base of ["index-native", control]) {
     const prefix = ["hub", series, engine, base].join("-");
@@ -820,7 +822,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  const packedCohort = /^hub-(?:packedcohort|ctorcohort)-/.test(receipt);
+  const packedCohort = /^hub-(?:packedcohort|ctorcohort|inlinecohort|maskcohort)-/.test(receipt);
   if (packedCohort || equalityRecords || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const document = receipt.startsWith("hub-appswizzle-canada-") ? "canada" : "twitter";
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", document + ".min.json"));
@@ -997,5 +999,5 @@ execFileSync(process.execPath, ["corpora/alu-mix/check-attribution.mjs"], {
   cwd: resolve(corpus, ".."), stdio: "inherit",
 });
 
-execFileSync(process.execPath, ["corpora/flac/verify.mjs","hub","auto","slice-4","slice-8","fold","rule","striped-1","parallel","swar","permute","packed","reused"], { cwd: resolve(corpus,".."), stdio:"inherit" });
+execFileSync(process.execPath, ["corpora/flac/verify.mjs","hub","auto","slice-4","slice-8","fold","rule","striped-1","parallel","swar","permute","packed","reused","inlined"], { cwd: resolve(corpus,".."), stdio:"inherit" });
 execFileSync(process.execPath, ["corpora/flac/verify.mjs","arm64","auto"], { cwd: resolve(corpus,".."), stdio:"inherit" });

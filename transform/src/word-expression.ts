@@ -203,6 +203,7 @@ export function lowerWordExpressions(
   source: Source,
   prefix: string,
   injected: readonly string[],
+  inlineHelpers: false | "masks" | "all",
 ): string[] {
   const reserved = new Set([
     ...injected,
@@ -477,8 +478,17 @@ export function lowerWordExpressions(
         helper = prefix + helpers.size;
         helpers.set(key, helper);
         const params = args.map((_, i) => "p" + i + ": " + argTypes[i]);
+        const inline =
+          inlineHelpers === "masks" && reduce?.startsWith("bitmask")
+            ? "@inline "
+            : "";
+        const resultType = store
+          ? "void"
+          : reduce!.startsWith("bitmask")
+            ? "i32"
+            : "bool";
         definitions.push(
-          `function ${helper}(${params.join(", ")}): ${store ? "void" : reduce!.startsWith("bitmask") ? "i32" : "bool"} { ${body} }`,
+          `${inline}function ${helper}(${params.join(", ")}): ${resultType} { ${body} }`,
         );
       }
       node.expression = IdentifierExpression.createIdentifierExpression(
@@ -489,5 +499,7 @@ export function lowerWordExpressions(
       node.typeArguments = null;
     });
   }
-  return definitions;
+  return inlineHelpers === "all"
+    ? definitions.map((definition) => "@inline " + definition)
+    : definitions;
 }

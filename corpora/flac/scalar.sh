@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/corpora/flac
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+export AS_SIMD_INLINE_WORDS=0
 AS_SIMD_CRC_FOLD=1 node_modules/.bin/asc corpora/flac/recurrence.ts --config none -O3 --disable simd --transform ./transform -o "$out/recurrence-swar.wasm" -t "$out/recurrence-swar.wat"
 node_modules/.bin/asc corpora/flac/recurrence.ts --config none -O3 --disable simd -o "$out/recurrence-baseline.wasm"
 AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/recurrence.ts --config none -O3 --disable simd --transform ./transform -o "$out/recurrence-swar-default.wasm"
@@ -24,3 +25,9 @@ AS_SIMD_REUSE_BITWISE=0 AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/en
 node corpora/flac/run.mjs "$out/packed.wasm" "$out/plain.wasm" corpora/flac/tone.wav --verify
 AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/encode.ts --config none -O3 --disable simd --use HAND=0 --transform ./transform --exportRuntime -o "$out/reused.wasm"
 node corpora/flac/run.mjs "$out/reused.wasm" "$out/plain.wasm" corpora/flac/tone.wav --verify
+export AS_SIMD_INLINE_WORDS=1
+AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/encode.ts --config none -O3 --disable simd --use HAND=0 --transform ./transform --exportRuntime -o "$out/inlined.wasm"
+node corpora/flac/run.mjs "$out/inlined.wasm" "$out/plain.wasm" corpora/flac/tone.wav --verify
+unset AS_SIMD_INLINE_WORDS
+AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/encode.ts --config none -O3 --disable simd --use HAND=0 --transform ./transform --exportRuntime -o "$out/current-scalar.wasm"
+cmp "$out/current-scalar.wasm" "$out/reused.wasm"

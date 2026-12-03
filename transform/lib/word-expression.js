@@ -142,7 +142,7 @@ function pureAddress(expr, pointers) {
         pureAddress(expr.left, pointers) &&
         pureAddress(expr.right, pointers));
 }
-export function lowerWordExpressions(source, prefix, injected) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -385,12 +385,22 @@ export function lowerWordExpressions(source, prefix, injected) {
                 helper = prefix + helpers.size;
                 helpers.set(key, helper);
                 const params = args.map((_, i) => "p" + i + ": " + argTypes[i]);
-                definitions.push(`function ${helper}(${params.join(", ")}): ${store ? "void" : reduce.startsWith("bitmask") ? "i32" : "bool"} { ${body} }`);
+                const inline = inlineHelpers === "masks" && reduce?.startsWith("bitmask")
+                    ? "@inline "
+                    : "";
+                const resultType = store
+                    ? "void"
+                    : reduce.startsWith("bitmask")
+                        ? "i32"
+                        : "bool";
+                definitions.push(`${inline}function ${helper}(${params.join(", ")}): ${resultType} { ${body} }`);
             }
             node.expression = IdentifierExpression.createIdentifierExpression(helper, node.range);
             node.args = args;
             node.typeArguments = null;
         });
     }
-    return definitions;
+    return inlineHelpers === "all"
+        ? definitions.map((definition) => "@inline " + definition)
+        : definitions;
 }

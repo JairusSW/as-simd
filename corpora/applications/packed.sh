@@ -4,19 +4,23 @@ case "$1" in
   build)
     out=build/corpora
     for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
-    for profile in ctors current control; do
+    for profile in masks inline ctors current control; do
+      if [ "$profile" = inline ]; then export AS_SIMD_INLINE_WORDS=1; fi
+      if [ "$profile" = ctors ]; then export AS_SIMD_INLINE_WORDS=0; fi
       if [ "$profile" = current ]; then export AS_SIMD_WORD_CONSTRUCTORS=0; fi
       if [ "$profile" = control ]; then
         export AS_SIMD_WORD_SHUFFLES=0 AS_SIMD_WORD_REDUCTIONS=0 AS_SIMD_REUSE_BITWISE=0
       fi
       AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o "$out/cohort-packed-$profile.wasm"
     done
-    node corpora/check.mjs "$out/index-native.wasm" "$out/cohort-packed-current.wasm" "$out/cohort-packed-control.wasm" "$out/cohort-packed-ctors.wasm"
+    node corpora/check.mjs "$out/index-native.wasm" "$out/cohort-packed-current.wasm" "$out/cohort-packed-control.wasm" "$out/cohort-packed-ctors.wasm" "$out/cohort-packed-inline.wasm" "$out/cohort-packed-masks.wasm"
     ;;
   measure)
     dir=$2; runner=$3; input=$4
     series=packedcohort; candidate=cohort-packed-current; control=cohort-packed-control
     if [ "${5:-}" = ctors ]; then series=ctorcohort; candidate=cohort-packed-ctors; control=cohort-packed-current; fi
+    if [ "${5:-}" = inline ]; then series=inlinecohort; candidate=cohort-packed-inline; control=cohort-packed-ctors; fi
+    if [ "${5:-}" = masks ]; then series=maskcohort; candidate=cohort-packed-masks; control=cohort-packed-ctors; fi
     for engine in node bun; do
       for base in "$control" index-native; do
         for order in forward reverse; do
