@@ -5,6 +5,7 @@ series=hsum; candidate=on; bases="off plain hand direct"
 if [ "${5:-}" = schedule ]; then series=hsumgroup; candidate=auto; bases="plain on direct hand"; fi
 if [ "${5:-}" = lanes ]; then series=hsumlanes; candidate=lanes-auto; bases="lanes-plain lanes-hand lanes-direct"; fi
 if [ "${5:-}" = association ]; then series=hsumassoc; candidate=assoc-auto; bases="assoc-plain assoc-off"; fi
+if [ "${5:-}" = bitwise ]; then series=hsumbits; candidate=bits-auto; bases="bits-plain bits-off bits-hand bits-direct"; fi
 for engine in node bun; do
   for base in $bases; do
     for order in forward reverse; do

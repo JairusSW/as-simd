@@ -1113,6 +1113,20 @@ Run `npm run build:transform && sh corpora/horizontal-sum/build.sh` with the pin
 
 With a nonzero seed, the optimizer also recognizes a scalar accumulator at any position in a chain of lane additions. Grouped and left-associated source produced byte-identical optimized modules for both counters and signed PCM correlation. Relative to same-source plain SIMD, counters reached **6.15× on Ryzen/V8 and 5.82× on JavaScriptCore**. PCM correlation reached **5.04× and 4.25×**. Build with `sh corpora/horizontal-sum/association.sh` and use `association` as the mode in the measurement command above. [Source](horizontal-sum/association.ts), [V8 samples](results/hub-hsumassoc-node-assoc-plain-forward.jsonl), [JavaScriptCore samples](results/hub-hsumassoc-bun-assoc-plain-forward.jsonl).
 
+### Bitwise reductions across records
+
+The three programs compute which flags differ between record streams, intersect the flags present in every record, and XOR-fold 64-bit words into a seeded checksum. Each uses ordinary SIMD loads and scalar lane extractions. The portable, ARM64 and x64 transforms recognize AND, OR and XOR across every 32-bit or 64-bit lane, keep the partial result in a vector register, and extract lanes after the loop. Setting `AS_SIMD_BITWISE_REDUCTIONS=0` disables the rule. The build checks zero-length inputs, unaligned loads, each individual bit, nonzero seeds and boundary traps against scalar oracles, including with SIMD disabled. [Source](horizontal-sum/bitwise.ts), [oracle](horizontal-sum/bitwise.mjs).
+
+| Ryzen, 64 KiB | V8 vs plain SIMD | JavaScriptCore vs plain SIMD | V8 vs handwritten | JavaScriptCore vs handwritten |
+|---|---:|---:|---:|---:|
+| Changed flags | 4.95× | 4.70× | 1.35× | 1.71× |
+| Common flags | 5.68× | 5.83× | 1.01× | 1.34× |
+| 64-bit checksum | 3.12× | 3.28× | 1.02× | 1.34× |
+
+On M4 Max, changed flags, common flags and checksums reached **1.34×, 1.43× and 1.66× plain SIMD on V8**, and **1.70×, 1.64× and 1.66× on JavaScriptCore**. The three deployment profiles produce byte-identical Wasm for this source. [M4 V8](results/arm64-hsumbits-node-bits-plain-forward.jsonl), [M4 JavaScriptCore](results/arm64-hsumbits-bun-bits-plain-forward.jsonl).
+
+On Ryzen, compiling the handwritten implementation with the transform put all three within 2% of the automatic version on both engines. Build with `sh corpora/horizontal-sum/bitwise.sh`, then run the horizontal-sum measurement command with `bitwise` as the last argument. [Ryzen V8 vs plain](results/hub-hsumbits-node-bits-plain-forward.jsonl), [JavaScriptCore vs plain](results/hub-hsumbits-bun-bits-plain-forward.jsonl), [V8 vs handwritten](results/hub-hsumbits-node-bits-hand-forward.jsonl), [JavaScriptCore vs handwritten](results/hub-hsumbits-bun-bits-hand-forward.jsonl).
+
 ### Whole-model call specialization
 
 Running Binaryen's monomorphization pass before as-simd changed the binary for each full json-as model. On Ryzen, all six model/engine pairs round-tripped exactly. Across parsing and serialization the measured ratios ranged from 0.984× to 1.011× the existing x64 optimizer. On the installed utf-as public encoder, dense emoji, emoji followed by ASCII, and ASCII were all within 1% on both engines. Both low-level transcoders compiled byte-identically. The specialization pass remains an experiment. Rebuild with `sh corpora/specialization/build.sh && sh corpora/specialization/utf.sh` after generating the pinned model fixtures. [Pass](specialization/inject.mjs), [Canada parse and serialize](results/hub-specialize-node-canada-forward.jsonl), [CITM](results/hub-specialize-bun-citm_catalog-forward.jsonl), [Twitter](results/hub-specialize-node-twitter-forward.jsonl).
