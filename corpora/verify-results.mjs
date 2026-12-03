@@ -89,6 +89,8 @@ for (const engine of ["node","bun"]) {
   };
   for(const host of ["hub","arm64"]) for(const base of ["off","plain","hand","direct"])
     add([host,"raster",engine,base].join("-"),"horizontal-sum","scene-"+base,"scene-auto");
+  for (const base of ["assoc-plain", "assoc-off"])
+    add(["hub", "hsumassoc", engine, base].join("-"), "horizontal-sum", base, "assoc-auto");
   for(const model of ["encoder","canada","citm_catalog","twitter"])
     add("hub-specialize-"+engine+"-"+model,"specialization",model+"-off",model+"-on");
   for(const host of ["hub","arm64"]) for(const [series, candidate, bases] of [

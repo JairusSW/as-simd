@@ -61,6 +61,7 @@ sh corpora/utf-length/packed/build.sh
 sh corpora/endian/build.sh
 sh corpora/vector-equality/build.sh
 sh corpora/horizontal-sum/build.sh
+sh corpora/horizontal-sum/association.sh
 sh corpora/specialization/build.sh
 sh corpora/specialization/utf.sh
 node corpora/utf-as/word-packing/build.mjs

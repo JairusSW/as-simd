@@ -90,15 +90,22 @@ function laneSum(
   add: number,
 ): { input: number; op: number } | undefined {
   const terms: number[] = [];
+  let readsSum = false;
   const collect = (x: number): boolean => {
     if (b.getExpressionId(x) === b.BinaryId) {
       const n = b.getExpressionInfo(x) as b.BinaryInfo;
       if (n.op === add) return collect(n.left) && collect(n.right);
     }
+    if (b.getExpressionId(x) === b.LocalGetId &&
+        (b.getExpressionInfo(x) as b.LocalGetInfo).index === sum) {
+      if (readsSum) return false;
+      readsSum = true;
+      return true;
+    }
     terms.push(x);
     return terms.length <= 16;
   };
-  if (!collect(expr) || !terms.length) return;
+  if (!collect(expr) || !readsSum || !terms.length) return;
   let op: number | undefined;
   let lanes = 0,
     input = 0,
@@ -137,18 +144,7 @@ function matchUpdate(expr: number, counter: number, saved: number) {
   const add = b.getExpressionInfo(set.value) as b.BinaryInfo;
   if (add.op !== b.AddInt32 && add.op !== b.AddInt64) return;
   const sum = set.index;
-  const readsSum = (x: number) => {
-    if (b.getExpressionId(x) !== b.LocalGetId) return false;
-    const n = b.getExpressionInfo(x) as b.LocalGetInfo;
-    return n.id === b.LocalGetId && n.index === sum;
-  };
-  const terms = readsSum(add.left)
-    ? add.right
-    : readsSum(add.right)
-      ? add.left
-      : 0;
-  if (!terms) return;
-  const source = laneSum(terms, sum, add.op);
+  const source = laneSum(set.value, sum, add.op);
   if (source) return { sum, source, wide: add.op === b.AddInt64 };
   return undefined;
 }
