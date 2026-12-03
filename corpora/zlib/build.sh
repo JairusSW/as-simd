@@ -21,3 +21,11 @@ node corpora/zlib/check.mjs
 unset AS_SIMD_WEIGHTED_BYTES
 AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/zlib/app.ts --config none --enable simd -O3 --transform ./transform --use HAND=0 -o "$out/x64.wasm"
 cmp "$out/x64.wasm" "$out/app-auto.wasm"
+for kind in negative shared; do
+  entry=near-misses; set --
+  if [ "$kind" = shared ]; then entry=encode; set -- --sharedMemory --maximumMemory 16 --enable threads; fi
+  AS_SIMD_TARGET=x64 node_modules/.bin/asc "corpora/zlib/$entry.ts" --config none --enable simd -O3 --use HAND=0 --transform ./transform "$@" -t "$out/$kind.wat" -o "$out/$kind.wasm"
+  if grep -q 'i32x4.dot_i16x8_s' "$out/$kind.wat"; then
+    echo "Unexpected weighted sum in $kind" >&2; exit 1
+  fi
+done
