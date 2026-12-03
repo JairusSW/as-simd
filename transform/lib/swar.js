@@ -596,10 +596,9 @@ function trailingZeroes(value, width) {
     return width;
 }
 export function integerConstantValue(expr, width) {
-    const node = info(expr);
-    if (node.id !== binaryen.ConstId)
+    if (binaryen.getExpressionId(expr) !== binaryen.ConstId)
         return null;
-    const value = node.value;
+    const value = info(expr).value;
     if (width === 32)
         return BigInt(value >>> 0);
     if (typeof value === "bigint")

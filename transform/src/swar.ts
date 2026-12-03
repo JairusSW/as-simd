@@ -956,9 +956,8 @@ export function integerConstantValue(
   expr: ExpressionRef,
   width: Width,
 ): bigint | null {
-  const node = info(expr);
-  if (node.id !== binaryen.ConstId) return null;
-  const value = (node as binaryen.ConstInfo).value;
+  if (binaryen.getExpressionId(expr) !== binaryen.ConstId) return null;
+  const value = (info(expr) as binaryen.ConstInfo).value;
   if (width === 32) return BigInt((value as number) >>> 0);
   if (typeof value === "bigint") return BigInt.asUintN(64, value);
   const parts = value as { low: number; high: number };

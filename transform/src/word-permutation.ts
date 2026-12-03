@@ -3,8 +3,9 @@ import { ExpressionRewriter } from "./visitor.js";
 import { integerConstantValue } from "./swar.js";
 
 function get(expr: number): number | undefined {
-  const n = b.getExpressionInfo(expr) as b.LocalGetInfo;
-  return n.id === b.LocalGetId ? n.index : undefined;
+  if (b.getExpressionId(expr) === b.LocalGetId)
+    return (b.getExpressionInfo(expr) as b.LocalGetInfo).index;
+  return undefined;
 }
 
 // Replay only the scalar temporary assignments needed at a vector-aligned exit.
@@ -39,13 +40,9 @@ export function widenWordPermutation(
   loop: string,
 ): number {
   if (body.length < 2 || body.length > 3) return 0;
+  if (b.getExpressionId(body[0]) !== b.StoreId) return 0;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
-  if (
-    store.id !== b.StoreId ||
-    ![2, 4, 8].includes(store.bytes) ||
-    store.offset ||
-    store.isAtomic
-  )
+  if (![2, 4, 8].includes(store.bytes) || store.offset || store.isAtomic)
     return 0;
   if (
     m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
@@ -57,18 +54,18 @@ export function widenWordPermutation(
   const size = store.bytes;
   const pointers = new Set<number>();
   for (const update of body.slice(1)) {
+    if (b.getExpressionId(update) !== b.LocalSetId) return 0;
     const set = b.getExpressionInfo(update) as b.LocalSetInfo;
     if (
-      set.id !== b.LocalSetId ||
       set.isTee ||
       pointers.has(set.index) ||
       set.index === count ||
       set.index === saved
     )
       return 0;
+    if (b.getExpressionId(set.value) !== b.BinaryId) return 0;
     const add = b.getExpressionInfo(set.value) as b.BinaryInfo;
     if (
-      add.id !== b.BinaryId ||
       add.op !== b.AddInt32 ||
       get(add.left) !== set.index ||
       integerConstantValue(add.right, 32) !== BigInt(size)
@@ -104,6 +101,12 @@ export function widenWordPermutation(
   const locals = new Map<number, number[]>();
   function trace(expr: number): number[] | undefined {
     if (--budget < 0) return;
+    if (
+      ![b.LocalGetId, b.LocalSetId, b.LoadId, b.BinaryId].includes(
+        b.getExpressionId(expr),
+      )
+    )
+      return;
     const n = b.getExpressionInfo(expr);
     if (n.type !== (bits === 64 ? b.i64 : b.i32)) return;
     if (n.id === b.LocalGetId) return locals.get((n as b.LocalGetInfo).index);
@@ -140,8 +143,9 @@ export function widenWordPermutation(
     let k = integerConstantValue(op.right, bits);
     if (k === null) {
       // AssemblyScript masks shift distances for its subword integer types.
+      if (b.getExpressionId(op.right) !== b.BinaryId) return;
       const mask = b.getExpressionInfo(op.right) as b.BinaryInfo;
-      if (mask.id !== b.BinaryId || mask.op !== and) return;
+      if (mask.op !== and) return;
       const a = integerConstantValue(mask.left, bits),
         c = integerConstantValue(mask.right, bits);
       if (a !== null && c !== null) k = a & c;

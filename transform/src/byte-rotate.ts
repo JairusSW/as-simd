@@ -11,15 +11,16 @@ const shifts = new Map([
 ]);
 
 function byteRotation(expr: number) {
+  if (b.getExpressionId(expr) !== b.BinaryId) return;
   const join = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (join.op !== b.OrVec128 && join.op !== b.XorVec128) return;
   if (
-    join.id !== b.BinaryId ||
-    (join.op !== b.OrVec128 && join.op !== b.XorVec128)
+    b.getExpressionId(join.left) !== b.SIMDShiftId ||
+    b.getExpressionId(join.right) !== b.SIMDShiftId
   )
     return;
   const a = b.getExpressionInfo(join.left) as b.SIMDShiftInfo;
   const c = b.getExpressionInfo(join.right) as b.SIMDShiftInfo;
-  if (a.id !== b.SIMDShiftId || c.id !== b.SIMDShiftId) return;
   const direction = shifts.get(a.op);
   if (!direction || shifts.get(c.op) !== -direction) return;
   const width = Math.abs(direction);
@@ -29,12 +30,16 @@ function byteRotation(expr: number) {
   const left = Number((direction > 0 ? first : second) & BigInt(width - 1));
   const right = Number((direction > 0 ? second : first) & BigInt(width - 1));
   if (left + right !== width || left % 8) return;
+  const firstId = b.getExpressionId(a.vec);
+  if (
+    (firstId !== b.LocalGetId && firstId !== b.LocalSetId) ||
+    b.getExpressionId(c.vec) !== b.LocalGetId
+  )
+    return;
   const value = b.getExpressionInfo(a.vec) as b.LocalGetInfo | b.LocalSetInfo;
   const reuse = b.getExpressionInfo(c.vec) as b.LocalGetInfo;
   if (
-    (value.id !== b.LocalGetId &&
-      !(value.id === b.LocalSetId && (value as b.LocalSetInfo).isTee)) ||
-    reuse.id !== b.LocalGetId ||
+    (value.id === b.LocalSetId && !(value as b.LocalSetInfo).isTee) ||
     value.index !== reuse.index
   )
     return;

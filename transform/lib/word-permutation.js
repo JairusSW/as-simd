@@ -2,8 +2,9 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { integerConstantValue } from "./swar.js";
 function get(expr) {
-    const n = b.getExpressionInfo(expr);
-    return n.id === b.LocalGetId ? n.index : undefined;
+    if (b.getExpressionId(expr) === b.LocalGetId)
+        return b.getExpressionInfo(expr).index;
+    return undefined;
 }
 class LastWord extends ExpressionRewriter {
     vector;
@@ -30,11 +31,10 @@ class LastWord extends ExpressionRewriter {
 export function widenWordPermutation(m, func, body, count, saved, loop) {
     if (body.length < 2 || body.length > 3)
         return 0;
+    if (b.getExpressionId(body[0]) !== b.StoreId)
+        return 0;
     const store = b.getExpressionInfo(body[0]);
-    if (store.id !== b.StoreId ||
-        ![2, 4, 8].includes(store.bytes) ||
-        store.offset ||
-        store.isAtomic)
+    if (![2, 4, 8].includes(store.bytes) || store.offset || store.isAtomic)
         return 0;
     if (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
         m.getMemoryInfo().shared)
@@ -45,16 +45,18 @@ export function widenWordPermutation(m, func, body, count, saved, loop) {
     const size = store.bytes;
     const pointers = new Set();
     for (const update of body.slice(1)) {
+        if (b.getExpressionId(update) !== b.LocalSetId)
+            return 0;
         const set = b.getExpressionInfo(update);
-        if (set.id !== b.LocalSetId ||
-            set.isTee ||
+        if (set.isTee ||
             pointers.has(set.index) ||
             set.index === count ||
             set.index === saved)
             return 0;
+        if (b.getExpressionId(set.value) !== b.BinaryId)
+            return 0;
         const add = b.getExpressionInfo(set.value);
-        if (add.id !== b.BinaryId ||
-            add.op !== b.AddInt32 ||
+        if (add.op !== b.AddInt32 ||
             get(add.left) !== set.index ||
             integerConstantValue(add.right, 32) !== BigInt(size))
             return 0;
@@ -87,6 +89,8 @@ export function widenWordPermutation(m, func, body, count, saved, loop) {
     const locals = new Map();
     function trace(expr) {
         if (--budget < 0)
+            return;
+        if (![b.LocalGetId, b.LocalSetId, b.LoadId, b.BinaryId].includes(b.getExpressionId(expr)))
             return;
         const n = b.getExpressionInfo(expr);
         if (n.type !== (bits === 64 ? b.i64 : b.i32))
@@ -129,8 +133,10 @@ export function widenWordPermutation(m, func, body, count, saved, loop) {
         }
         let k = integerConstantValue(op.right, bits);
         if (k === null) {
+            if (b.getExpressionId(op.right) !== b.BinaryId)
+                return;
             const mask = b.getExpressionInfo(op.right);
-            if (mask.id !== b.BinaryId || mask.op !== and)
+            if (mask.op !== and)
                 return;
             const a = integerConstantValue(mask.left, bits), c = integerConstantValue(mask.right, bits);
             if (a !== null && c !== null)
