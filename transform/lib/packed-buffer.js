@@ -144,6 +144,9 @@ export function lowerImportedBuffers(sources, allSources, alias, globalTargets) 
                             uses.push({ source: owner, name: decl.name, foreign: decl.foreignName });
                         }
                     }
+                    else if (stmt instanceof ImportStatement && stmt.namespaceName && eligible.has(owner)) {
+                        uses.push({ source: owner, name: stmt.namespaceName, member: name });
+                    }
                     else if (stmt instanceof ExportStatement) {
                         const aliases = stmt.members
                             ? stmt.members.filter(m => m.localName.text === name).map(m => m.exportedName.text)
@@ -255,6 +258,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
     }
     const atCalls = new Map();
     const moduleRefs = new Map();
+    const memberCalls = new Map();
     const owners = new Map();
     const externalSlots = new Set();
     let shadowed = false;
@@ -267,6 +271,9 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             walk(statement, (node, parent) => {
                 if (node instanceof ExpressionStatement)
                     statements.push(node);
+                if (linked && node instanceof PropertyAccessExpression && parent instanceof CallExpression &&
+                    parent.expression === node)
+                    memberCalls.set(node, parent);
                 if (packedMethods &&
                     node instanceof CallExpression &&
                     node.expression instanceof PropertyAccessExpression) {
@@ -329,11 +336,22 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             fn.typeParameters?.length)
             continue;
         const calls = [];
-        const directCalls = (source, name, foreign) => {
+        const directCalls = (source, name, foreign, member) => {
             for (const [id, parent] of moduleRefs.get(source).get(name.text) ?? []) {
                 if (id === name || id === foreign ||
                     (parent instanceof ImportDeclaration && id === parent.foreignName))
                     continue;
+                if (member !== undefined) {
+                    if (!(parent instanceof PropertyAccessExpression) || parent.expression !== id)
+                        return false;
+                    if (parent.property.text !== member)
+                        continue;
+                    const call = memberCalls.get(parent);
+                    if (!call)
+                        return false;
+                    calls.push(call);
+                    continue;
+                }
                 if (!(parent instanceof CallExpression) || parent.expression !== id)
                     return false;
                 calls.push(parent);
@@ -341,7 +359,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             return true;
         };
         if (!directCalls(owner, fn.name) ||
-            imports?.some((i) => !directCalls(i.source, i.name, i.foreign)))
+            imports?.some((i) => !directCalls(i.source, i.name, i.foreign, i.member)))
             continue;
         if (vectorArray(fn.signature.returnType)) {
             edges.set(fn, new Set());

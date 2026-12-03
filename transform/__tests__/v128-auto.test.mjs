@@ -430,8 +430,15 @@ for (const simd of [false,true]) {
   const barrel = "barrel-buffer-" + (simd ? "native" : "swar");
   compileVectors(barrel, "linked-arrays/import-barrel.ts", simd);
   const {instance:{exports:barrelApi}}=await WebAssembly.instantiate(readFileSync(output+"/"+barrel+".wasm"),imports);
+  const namespaces = "namespace-buffer-" + (simd ? "native" : "swar");
+  compileVectors(namespaces, "linked-arrays/namespace.ts", simd);
+  const { instance: { exports: ns } } = await WebAssembly.instantiate(readFileSync(output + "/" + namespaces + ".wasm"), imports);
+  compileVectors(namespaces + "-escape", "linked-arrays/namespace-escape.ts", simd);
+  const { instance: { exports: escaped } } = await WebAssembly.instantiate(readFileSync(output + "/" + namespaces + "-escape.wasm"), imports);
+  assert.equal(escaped.originalType(), 1);
   for(const [lo,hi] of [[17n,139n],[-11n,23n],[0x100000001n,-57n]]) {
     assert.equal(barrelApi.raw(lo,hi),lo+hi);
+    assert.equal(ns.raw(lo, hi), lo + hi);
     assert.equal(api.readDirectory(lo,hi),lo+hi);
     assert.equal(api.readBoth(lo,hi),lo+hi+7n);
   }

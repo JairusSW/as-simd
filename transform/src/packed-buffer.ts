@@ -160,7 +160,8 @@ export function lowerPackedBuffers(
 type ImportedUse = {
   source: Source;
   name: IdentifierExpression;
-  foreign: IdentifierExpression;
+  foreign?: IdentifierExpression;
+  member?: string;
 };
 
 /** Only module-private symbols with fully resolved consumers can
@@ -233,6 +234,8 @@ export function lowerImportedBuffers(
               }
               uses.push({ source: owner, name: decl.name, foreign: decl.foreignName });
             }
+          } else if (stmt instanceof ImportStatement && stmt.namespaceName && eligible.has(owner)) {
+            uses.push({ source: owner, name: stmt.namespaceName, member: name });
           } else if (stmt instanceof ExportStatement) {
             const aliases = stmt.members
               ? stmt.members.filter(m => m.localName.text === name).map(m => m.exportedName.text)
@@ -247,7 +250,7 @@ export function lowerImportedBuffers(
             for (const alias of aliases)
               pending.push({ path: owner.internalPath, name: alias });
           } else {
-            // Namespace imports can expose the function as a value.
+            // The importing source or binding is outside the analyzed set.
             opaque = true;
             break;
           }
@@ -364,6 +367,7 @@ function lowerGroups(
   const atCalls = new Map<Node, CallExpression>();
   type Refs = Map<string, [IdentifierExpression, Node | null][]>;
   const moduleRefs = new Map<Source, Refs>();
+  const memberCalls = new Map<Node, CallExpression>();
   const owners = new Map<FunctionDeclaration, Source>();
   const externalSlots = new Set<Node>();
   let shadowed = false;
@@ -375,6 +379,8 @@ function lowerGroups(
         owners.set(statement, source);
       walk(statement, (node, parent) => {
         if (node instanceof ExpressionStatement) statements.push(node);
+        if (linked && node instanceof PropertyAccessExpression && parent instanceof CallExpression &&
+            parent.expression === node) memberCalls.set(node, parent);
         if (
           packedMethods &&
           node instanceof CallExpression &&
@@ -450,10 +456,20 @@ function lowerGroups(
       source: Source,
       name: IdentifierExpression,
       foreign?: IdentifierExpression,
+      member?: string,
     ) => {
       for (const [id, parent] of moduleRefs.get(source)!.get(name.text) ?? []) {
         if (id === name || id === foreign ||
             (parent instanceof ImportDeclaration && id === parent.foreignName)) continue;
+        if (member !== undefined) {
+          if (!(parent instanceof PropertyAccessExpression) || parent.expression !== id)
+            return false;
+          if (parent.property.text !== member) continue;
+          const call = memberCalls.get(parent);
+          if (!call) return false;
+          calls.push(call);
+          continue;
+        }
         if (!(parent instanceof CallExpression) || parent.expression !== id)
           return false;
         calls.push(parent);
@@ -462,7 +478,7 @@ function lowerGroups(
     };
     if (
       !directCalls(owner, fn.name) ||
-      imports?.some((i) => !directCalls(i.source, i.name, i.foreign))
+      imports?.some((i) => !directCalls(i.source, i.name, i.foreign, i.member))
     )
       continue;
     if (vectorArray(fn.signature.returnType)) {
