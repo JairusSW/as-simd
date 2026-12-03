@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
+for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+export AS_SIMD_HORIZONTAL_SUM=0
 root=$PWD
 out=build/corpora/specialization
 pkg=${UTF_AS_DIR:-$root/../utf-as}

@@ -308,8 +308,8 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
-        if (header && process.env["AS_SIMD_HORIZONTAL_SUM"] === "1") {
-            const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] === "1" ? this.rewrite(expr, func, tail) : expr, guard.ifTrue, body, counterIndex, savedIndex);
+        if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
+            const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewrite(expr, func, tail) : expr, guard.ifTrue, guard.condition, body, counterIndex, savedIndex);
             if (reduced)
                 return reduced;
         }

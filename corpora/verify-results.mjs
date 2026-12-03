@@ -1,3 +1,4 @@
+import { rasterize } from "./horizontal-sum/scene-input.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -80,6 +81,23 @@ for (const engine of ["node", "bun"]) {
   for (const length of [64, 1024, 1048576])
     pair("hub-cursorsize-" + engine + "-" + length, "off", "auto");
 }
+const reductionPairs = [];
+for (const engine of ["node","bun"]) {
+  const add = (prefix,dir,base,candidate) => {
+    const a=dir+"/"+base, b=dir+"/"+candidate;
+    reductionPairs.push([prefix+"-forward",a,b],[prefix+"-reverse",b,a]);
+  };
+  for(const host of ["hub","arm64"]) for(const base of ["off","plain","hand","direct"])
+    add([host,"raster",engine,base].join("-"),"horizontal-sum","scene-"+base,"scene-auto");
+  for(const model of ["encoder","canada","citm_catalog","twitter"])
+    add("hub-specialize-"+engine+"-"+model,"specialization",model+"-off",model+"-on");
+  for(const host of ["hub","arm64"]) for(const [series, candidate, bases] of [
+    ["hsum","on",["off","plain","hand","direct"]],
+    ["hsumgroup","auto",["plain","on","direct","hand"]],
+    ["hsumlanes","lanes-auto",["lanes-plain","lanes-hand","lanes-direct"]],
+  ]) for(const base of bases)
+    add([host,series,engine,base].join("-"),"horizontal-sum",base,candidate);
+}
 const equalityPairs = [];
 for (const engine of ["node", "bun"]) {
   const add = (host, series, base, candidate, label=base) => {
@@ -90,7 +108,7 @@ for (const engine of ["node", "bun"]) {
   for (const base of ["off","plain","hand"]) add("hub","equality",base,"on");
   for (const base of ["utf-off","utf-plain"]) add("hub","equality",base,"utf-on");
   for (const base of ["gp","vectors"]) add("hub","eqmix",base,"mix");
-  for (const host of ["hub"]) for (const [base,candidate] of [
+  for (const host of ["hub","arm64"]) for (const [base,candidate] of [
     ["off","late"],["off","combined"],["on","combined"],["hand","combined"],
   ]) add(host,"inlines",base,candidate,base+"-"+candidate);
 }
@@ -154,6 +172,7 @@ for (const engine of ["node", "bun"]) {
     add(host + "-utfbatch-" + engine + "-" + base, base, "portable");
 }
 const pairs = [
+  ...reductionPairs,
   ...equalityPairs,
   ...endianPairs,
   ...wordUtfPairs,
@@ -613,6 +632,18 @@ const pairs = [
     "models/" + name + "-x64",
   ]),
 ];
+const mapBytes = readFileSync(resolve(corpus,"../../json-as/assembly/__benches__/payloads/canada.min.json"));
+const rings = JSON.parse(mapBytes).features[0].geometry.coordinates;
+const maps = new Map();
+for (const [width,height] of [[320,192],[1024,640],[2048,1280]]) {
+  const frames = rasterize(rings,width,height), size=width*height;
+  let sad=0,sse=0,light=0;
+  for(let i=0;i<size;i++){
+    const a=frames[i], diff=a-frames[size+i];
+    sad+=Math.abs(diff); sse+=diff*diff; light+=a;
+  }
+  maps.set(width,{height,hash:createHash("sha256").update(frames).digest("hex"),expected:[sad>>>0,sse>>>0,light>>>0]});
+}
 for (const [receipt, baseline, candidate] of pairs) {
   const rows = readFileSync(
     resolve(corpus, "results", receipt + ".jsonl"),
@@ -676,7 +707,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (names.size) throw Error(receipt + " is missing documents");
   }
-  const equalityUtf = baseline.startsWith("vector-equality/utf-");
+  const equalityUtf = baseline.startsWith("vector-equality/utf-") || baseline.startsWith("specialization/encoder-");
   if (equalityUtf) {
     const seeds = new Set(["🎵🎶🌎🚀", "🎵🎶🌎🚀hello", "The quick brown fox jumps over the lazy dog. "]);
     for (const row of rows) {
@@ -691,7 +722,24 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (seeds.size) throw Error(receipt+" is missing UTF inputs");
   }
-  const equalityRecords = baseline.startsWith("vector-equality/") && !equalityUtf;
+  const scene = baseline.startsWith("horizontal-sum/scene-");
+  if(scene){
+    const widths=new Set(maps.keys());
+    for(const row of rows){
+      const map=maps.get(row.width);
+      const ratios=row.samples.map(([a,b])=>a/b).sort((a,b)=>a-b);
+      if(!widths.delete(row.width) || row.height!==map.height || row.inputSha256!==map.hash ||
+        JSON.stringify(row.expected)!==JSON.stringify(map.expected) ||
+        row.mapSha256!==createHash("sha256").update(mapBytes).digest("hex") ||
+        row.arch!==(receipt.startsWith("hub-")?"x64":"arm64") ||
+        row.engine!==(receipt.includes("-bun-")?"JavaScriptCore":"V8") ||
+        row.calls!==Math.ceil(67108864/(row.width*row.height)) ||
+        ratios.length!==9 || ratios[4]!==row.median || ratios.some(r=>!Number.isFinite(r)||r<=0))
+        throw Error(receipt+" contains invalid raster measurements");
+    }
+    if(widths.size) throw Error(receipt+" is missing image sizes");
+  }
+  const equalityRecords = (baseline.startsWith("vector-equality/") && !equalityUtf) || (!scene && baseline.startsWith("horizontal-sum/"));
   const wordUtf = baseline.startsWith("utf-word-packing/");
   if (wordUtf || receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
     const directions = new Set();
@@ -718,7 +766,16 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (rows.length !== (decodeOnly ? 3 : docs ? 6 : 4) || directions.size !== rows.length) throw Error(receipt + " is missing conversions");
   }
-  if (receipt.startsWith("hub-string-entry-")) {
+  const specializedModel = receipt.startsWith("hub-specialize-") && !equalityUtf;
+  if (specializedModel) {
+    const model = receipt.split("-")[3];
+    const payload = readFileSync(resolve(corpus,"../../json-as/assembly/__benches__/payloads",model+".min.json"));
+    const calls = Math.max(2,Math.min(32,Math.ceil(4194304/(payload.toString("utf8").length*2))));
+    if(rows.some(row => row.arch !== "x64" || row.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8") ||
+      row.inputSha256 !== createHash("sha256").update(payload).digest("hex") || row.calls !== calls))
+      throw Error(receipt+" has incorrect whole-model settings");
+  }
+  if (specializedModel || receipt.startsWith("hub-string-entry-")) {
     const phases = new Set(["parse", "serialize"]);
     for (const row of rows) {
       const ratios = row.samples.map(([a, b]) => a / b).sort((a, b) => a - b);

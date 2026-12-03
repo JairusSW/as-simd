@@ -19,3 +19,26 @@ export function repeated(p:usize,n:u32):i32 {
   while(n--){const v=v128.load(p);sum+=i32x4.extract_lane(v,0)+i32x4.extract_lane(v,1)+i32x4.extract_lane(v,2)+i32x4.extract_lane(v,0);p+=16;}
   return sum;
 }
+export function window(p: usize, length: i32, seed: i32): i32 {
+  let sum = seed;
+  for (let pos = 0; pos + 16 <= length; pos += 16) sum += total(v128.load(p + usize(pos)));
+  return sum;
+}
+export function stopsOnSum(p: usize, stop: i32): i32 {
+  let sum = 0;
+  while (sum < stop) {
+    sum += total(v128.load(p));
+    p += 16;
+  }
+  return sum;
+}
+export function dependent(p: usize, n: u32, out: usize, seed: i32): i32 {
+  let a=seed,b=~seed;
+  while(n--){
+    a+=total(v128.load(p));
+    b+=total(v128.load(p+usize(a&7)));
+    store<i32>(out,b);
+    p+=16;
+  }
+  return a ^ b;
+}

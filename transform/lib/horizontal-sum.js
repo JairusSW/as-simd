@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import b from "assemblyscript/binaryen";
 function independent(expr, sum) {
     const info = () => b.getExpressionInfo(expr);
@@ -19,6 +20,12 @@ function independent(expr, sum) {
         }
         case b.LoadId:
             return independent(info().ptr, sum);
+        case b.SIMDExtractId:
+            return independent(info().vec, sum);
+        case b.StoreId: {
+            const store = info();
+            return independent(store.ptr, sum) && independent(store.value, sum);
+        }
         case b.SIMDLoadId:
             return independent(info().ptr, sum);
         case b.SIMDShiftId: {
@@ -29,55 +36,107 @@ function independent(expr, sum) {
             return false;
     }
 }
-function fourLanes(expr, sum) {
+const laneCounts = new Map([
+    [b.ExtractLaneSVecI8x16, 16],
+    [b.ExtractLaneUVecI8x16, 16],
+    [b.ExtractLaneSVecI16x8, 8],
+    [b.ExtractLaneUVecI16x8, 8],
+    [b.ExtractLaneVecI32x4, 4],
+    [b.ExtractLaneVecI64x2, 2],
+]);
+function extractedTerm(x) {
+    let width = 0, signed = false;
+    if (b.getExpressionId(x) === b.BinaryId) {
+        const pair = b.getExpressionInfo(x);
+        if (pair.op !== b.AndInt32 || b.getExpressionId(pair.right) !== b.ConstId)
+            return;
+        const mask = b.getExpressionInfo(pair.right).value;
+        width = mask === 255 ? 8 : mask === 65535 ? 16 : 0;
+        if (!width)
+            return;
+        x = pair.left;
+    }
+    else if (b.getExpressionId(x) === b.UnaryId) {
+        const unary = b.getExpressionInfo(x);
+        width =
+            unary.op === b.ExtendS8Int32 ? 8 : unary.op === b.ExtendS16Int32 ? 16 : 0;
+        if (!width)
+            return;
+        x = unary.value;
+        signed = true;
+    }
+    if (b.getExpressionId(x) !== b.SIMDExtractId)
+        return;
+    const lane = b.getExpressionInfo(x);
+    if (!width)
+        return { lane, op: lane.op };
+    if (laneCounts.get(lane.op) !== 128 / width)
+        return;
+    const op = width === 8
+        ? signed
+            ? b.ExtractLaneSVecI8x16
+            : b.ExtractLaneUVecI8x16
+        : signed
+            ? b.ExtractLaneSVecI16x8
+            : b.ExtractLaneUVecI16x8;
+    return { lane, op };
+}
+function laneSum(expr, sum, add) {
     const terms = [];
     const collect = (x) => {
         if (b.getExpressionId(x) === b.BinaryId) {
             const n = b.getExpressionInfo(x);
-            if (n.op === b.AddInt32)
+            if (n.op === add)
                 return collect(n.left) && collect(n.right);
         }
         terms.push(x);
-        return terms.length <= 4;
+        return terms.length <= 16;
     };
-    if (!collect(expr) || terms.length !== 4)
-        return 0;
+    if (!collect(expr) || !terms.length)
+        return;
+    let op;
     let lanes = 0, input = 0, saved = -1;
     for (const x of terms) {
-        if (b.getExpressionId(x) !== b.SIMDExtractId)
-            return 0;
-        const lane = b.getExpressionInfo(x);
-        if (lane.op !== b.ExtractLaneVecI32x4)
-            return 0;
+        const term = extractedTerm(x);
+        if (!term)
+            return;
+        const { lane } = term;
+        if (op === undefined)
+            op = term.op;
+        if (term.op !== op || laneCounts.get(op) !== terms.length)
+            return;
+        if ((op === b.ExtractLaneVecI64x2) !== (add === b.AddInt64))
+            return;
         lanes |= 1 << lane.index;
         if (![b.LocalGetId, b.LocalSetId].includes(b.getExpressionId(lane.vec)))
-            return 0;
+            return;
         const v = b.getExpressionInfo(lane.vec);
         if (!input) {
             if (v.id !== b.LocalGetId && !(v.id === b.LocalSetId && v.isTee))
-                return 0;
+                return;
             input = lane.vec;
             saved = v.index;
         }
         else if (v.id !== b.LocalGetId || v.index !== saved)
-            return 0;
+            return;
     }
-    return lanes === 15 && independent(input, sum) ? input : 0;
+    if (op !== undefined &&
+        lanes === (1 << terms.length) - 1 &&
+        independent(input, sum))
+        return { input, op };
+    return undefined;
 }
-export function deferHorizontalSum(m, func, schedule, work, body, counter, saved) {
-    if (!body.length || b.getExpressionId(body[0]) !== b.LocalSetId)
-        return 0;
-    const set = b.getExpressionInfo(body[0]);
-    if (set.id !== b.LocalSetId ||
-        set.isTee ||
-        set.index === counter ||
-        set.index === saved)
-        return 0;
+function matchUpdate(expr, counter, saved) {
+    if (b.getExpressionId(expr) !== b.LocalSetId)
+        return;
+    const set = b.getExpressionInfo(expr);
+    if (set.isTee || set.index === counter || set.index === saved)
+        return;
     if (b.getExpressionId(set.value) !== b.BinaryId)
-        return 0;
+        return;
     const add = b.getExpressionInfo(set.value);
-    if (add.id !== b.BinaryId || add.op !== b.AddInt32)
-        return 0;
+    if (add.op !== b.AddInt32 && add.op !== b.AddInt64)
+        return;
     const sum = set.index;
     const readsSum = (x) => {
         if (b.getExpressionId(x) !== b.LocalGetId)
@@ -91,19 +150,74 @@ export function deferHorizontalSum(m, func, schedule, work, body, counter, saved
             ? add.left
             : 0;
     if (!terms)
+        return;
+    const source = laneSum(terms, sum, add.op);
+    if (source)
+        return { sum, source, wide: add.op === b.AddInt64 };
+    return undefined;
+}
+function widenedByteArithmetic(input) {
+    if (b.getExpressionId(input) === b.LocalSetId)
+        input = b.getExpressionInfo(input).value;
+    for (const op of [
+        b.ExtAddPairwiseUVecI16x8ToI32x4,
+        b.ExtAddPairwiseUVecI8x16ToI16x8,
+    ]) {
+        if (b.getExpressionId(input) !== b.UnaryId)
+            return false;
+        const unary = b.getExpressionInfo(input);
+        if (unary.op !== op)
+            return false;
+        input = unary.value;
+    }
+    return b.getExpressionId(input) === b.BinaryId;
+}
+export function deferHorizontalSum(m, func, schedule, work, guard, body, counter, saved) {
+    if (body.length > 64)
         return 0;
-    const input = fourLanes(terms, sum);
-    if (!input || !body.slice(1).every((x) => independent(x, sum)))
+    const updates = body.flatMap((expr, index) => {
+        const update = matchUpdate(expr, counter, saved);
+        if (!update ||
+            !independent(guard, update.sum) ||
+            !body.every((x, i) => i === index || independent(x, update.sum)))
+            return [];
+        return [{ ...update, index }];
+    });
+    if (!updates.length)
         return 0;
+    if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "1" && simdTarget() !== "x64") {
+        if (updates.some((u) => u.wide))
+            return 0;
+        if (updates.length === 1 &&
+            process.env["AS_SIMD_ENGINE"] !== "jsc" &&
+            widenedByteArithmetic(updates[0].source.input))
+            return 0;
+    }
     const raw = b;
-    const acc = raw._BinaryenFunctionAddVar(func, b.v128);
-    const read = () => m.local.get(acc, b.v128);
-    raw._BinaryenBlockSetChildAt(work, 0, m.local.set(acc, m.i32x4.add(read(), input)));
-    const lane = (i) => m.i32x4.extract_lane(read(), i);
-    const total = m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3)));
-    return m.block(null, [
-        m.local.set(acc, m.i32x4.splat(m.i32.const(0))),
-        schedule(),
-        m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), total)),
-    ]);
+    const init = [], flush = [];
+    for (const { index, sum, source, wide } of updates) {
+        const acc = raw._BinaryenFunctionAddVar(func, b.v128);
+        const read = () => m.local.get(acc, b.v128);
+        let input = source.input;
+        const signed = source.op === b.ExtractLaneSVecI8x16 ||
+            source.op === b.ExtractLaneSVecI16x8;
+        const count = laneCounts.get(source.op);
+        if (count === 16)
+            input = signed
+                ? m.i16x8.extadd_pairwise_i8x16_s(input)
+                : m.i16x8.extadd_pairwise_i8x16_u(input);
+        if (count >= 8)
+            input = signed
+                ? m.i32x4.extadd_pairwise_i16x8_s(input)
+                : m.i32x4.extadd_pairwise_i16x8_u(input);
+        const vectors = wide ? m.i64x2 : m.i32x4;
+        raw._BinaryenBlockSetChildAt(work, index, m.local.set(acc, vectors.add(read(), input)));
+        const lane = (i) => vectors.extract_lane(read(), i);
+        const scalar = wide ? m.i64 : m.i32;
+        const low = scalar.add(lane(0), lane(1));
+        const total = wide ? low : scalar.add(low, scalar.add(lane(2), lane(3)));
+        init.push(m.local.set(acc, m.i32x4.splat(m.i32.const(0))));
+        flush.push(m.local.set(sum, scalar.add(m.local.get(sum, wide ? b.i64 : b.i32), total)));
+    }
+    return m.block(null, [...init, schedule(), ...flush]);
 }

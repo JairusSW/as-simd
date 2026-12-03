@@ -25,6 +25,8 @@ node corpora/vector-equality/utf.mjs "$out/utf-plain.wasm" "$out/utf-off.wasm" "
 node corpora/vector-equality/check.mjs
 AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/vector-equality/index.ts --config none --enable simd -O3 --use HAND=0 --transform ./transform -o "$out/x64.wasm" -t "$out/x64.wat"
 cmp "$out/x64.wasm" "$out/combined.wasm"
+node_modules/.bin/asc corpora/vector-equality/index.ts --config none --enable simd -O3 --use HAND=0 --transform ./transform -o "$out/portable-default.wasm"
+cmp "$out/portable-default.wasm" "$out/combined.wasm"
 for mode in plain x64; do
   set --
   if [ "$mode" = x64 ]; then set -- --transform ./transform; fi

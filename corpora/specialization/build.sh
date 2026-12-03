@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 out=build/corpora/specialization
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+export AS_SIMD_HORIZONTAL_SUM=0
 for name in canada citm_catalog twitter; do
   for mode in off on; do
     set --

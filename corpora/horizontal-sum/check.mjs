@@ -63,7 +63,7 @@ for (const name of [
     for (const mode of modes.slice(0, 6))
       assert.equal(run(mode, name, [0, 1, 133, n])[0], sum >>> 0);
   }
-for (const name of ["live", "feedback", "repeated"])
+for (const name of ["live", "feedback", "repeated", "dependent"])
   for (const n of [0, 1, 3, 4, 5, 9, 33])
     for (const p of [1, 71, 65520, 65521, 0xfffffff1])
       for (const out of [9, 65523]) {
@@ -75,13 +75,30 @@ for (const name of ["live", "feedback", "repeated"])
       }
 function loopExtractions(mode) {
   const wat = readFileSync(dir + mode + ".wat", "utf8");
-  return wat.split("\n (func ").slice(1).some(fn => {
-    const extract = fn.indexOf("i32x4.extract_lane");
-    return extract >= 0 && extract < fn.lastIndexOf("br $while");
-  });
+  return wat
+    .split("\n (func ")
+    .slice(1)
+    .some((fn) => {
+      const extract = fn.indexOf("i32x4.extract_lane");
+      return extract >= 0 && extract < fn.lastIndexOf("br $while");
+    });
 }
 assert.ok(loopExtractions("plain"));
 assert.ok(!loopExtractions("on"));
 console.log(
   "All four reductions matched the modular scalar oracle. Traps, live vectors and loop-carried dependencies matched plain ASC.",
 );
+
+for (const length of [-5, 0, 15, 16, 17, 63, 64, 65, 1232])
+  for (const ptr of [3, 65518, 65521]) {
+    const args = [ptr, length, 0x7fffff77];
+    assert.deepEqual(
+      run("live-plain", "window", args),
+      run("live-auto", "window", args),
+    );
+  }
+for (const stop of [-1, 0, 1, 13, 2000])
+  assert.deepEqual(
+    run("live-plain", "stopsOnSum", [1, stop]),
+    run("live-auto", "stopsOnSum", [1, stop]),
+  );
