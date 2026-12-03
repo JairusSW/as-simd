@@ -13,16 +13,21 @@ for (const ns of ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]) {
         { length: count },
         (_, i) => (i ^ mask) + (i % 2) * count,
       );
-      cases.push({ ns, repeated, lanes, name: "shuffle" + cases.length });
+      const type = ns.split("x")[0];
+      const ops = [ns + ".shuffle", "v128.shuffle<" + type + ">"];
+      if (type.startsWith("i"))
+        ops.push("v128.shuffle<u" + type.slice(1) + ">");
+      for (const op of ops)
+        cases.push({ op, repeated, lanes, name: "shuffle" + cases.length });
     }
   }
 }
 const source = cases
   .map(
-    ({ ns, name, repeated, lanes }) =>
+    ({ op, name, repeated, lanes }) =>
       `export function ${name}(p: usize, q: usize, dest: usize): void {
      const a = v128.load(p), b = v128.load(q);
-     v128.store(dest, ${ns}.shuffle(a, ${repeated ? "a" : "b"}, ${lanes}));
+     v128.store(dest, ${op}(a, ${repeated ? "a" : "b"}, ${lanes}));
    }`,
   )
   .join("\n");

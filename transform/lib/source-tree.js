@@ -17,3 +17,13 @@ export function simpleType(node, name) {
         !node.typeArguments?.length &&
         !node.isNullable);
 }
+export function genericLaneType(call) {
+    const type = call.typeArguments?.[0];
+    if (call.typeArguments?.length !== 1 || !(type instanceof NamedTypeNode))
+        return;
+    const name = type.name.identifier.text;
+    if (/^(?:[iu](?:8|16|32|64)|f(?:32|64))$/.test(name) &&
+        simpleType(type, name))
+        return name;
+    return undefined;
+}

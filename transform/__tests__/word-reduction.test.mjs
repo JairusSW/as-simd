@@ -18,7 +18,22 @@ for (const [ns, methods] of [
         const terms = lanes.map(
           (index) => type + "(" + ns + "." + method + "(v," + index + "))",
         );
-        patterns.push({ type, expr: terms.join(op) });
+        const name = ns + "." + method;
+        const lane =
+          (method.endsWith("_u") ? "u" : "i") + ns.slice(1).split("x")[0];
+        const expr = terms.join(op);
+        patterns.push(
+          { type, expr },
+          {
+            type,
+            expr: expr.replaceAll(name, "v128.extract_lane<" + lane + ">"),
+          },
+        );
+        if (lane === "i32")
+          patterns.push({
+            type,
+            expr: expr.replaceAll(name, "v128.extract_lane<u32>"),
+          });
       }
 }
 // Partial, repeated and mixed-variable reductions must preserve the lane choices.

@@ -22,7 +22,7 @@ import {
 import { simdTarget } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
-import { simpleType, walk } from "./source-tree.js";
+import { genericLaneType, simpleType, walk } from "./source-tree.js";
 
 const operations: ReadonlyMap<string, number> = new Map([
   ["not", 1],
@@ -139,13 +139,17 @@ function shuffleWords(
     !(member instanceof PropertyAccessExpression) ||
     member.property.text !== "shuffle" ||
     !(member.expression instanceof IdentifierExpression) ||
-    !injected.includes(member.expression.text) ||
-    expr.typeArguments?.length
+    !injected.includes(member.expression.text)
   )
     return;
-  const count = { i8x16: 16, i16x8: 8, i32x4: 4, i64x2: 2, f32x4: 4, f64x2: 2 }[
-    member.expression.text
-  ];
+  const ns = member.expression.text;
+  let count: number | undefined;
+  if (ns === "v128") {
+    const type = genericLaneType(expr);
+    if (type) count = 128 / Number(type.slice(1));
+  } else if (!expr.typeArguments?.length) {
+    count = { i8x16: 16, i16x8: 8, i32x4: 4, i64x2: 2, f32x4: 4, f64x2: 2 }[ns];
+  }
   if (!count || expr.args.length !== count + 2) return;
   const [a, b] = expr.args;
   if (

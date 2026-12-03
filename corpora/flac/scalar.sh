@@ -31,3 +31,7 @@ node corpora/flac/run.mjs "$out/inlined.wasm" "$out/plain.wasm" corpora/flac/ton
 unset AS_SIMD_INLINE_WORDS
 AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/encode.ts --config none -O3 --disable simd --use HAND=0 --transform ./transform --exportRuntime -o "$out/current-scalar.wasm"
 cmp "$out/current-scalar.wasm" "$out/reused.wasm"
+# These standard generic intrinsics should select exactly the same word kernels.
+sed -e 's/i8x16\.shuffle(/v128.shuffle<u8>(/g' -e 's/i16x8\.extract_lane_u(/v128.extract_lane<u16>(/g' corpora/flac/encode.ts > "$out/generic-api.ts"
+AS_SIMD_TARGET=x64 node_modules/.bin/asc "$out/generic-api.ts" --config none -O3 --disable simd --use HAND=0 --transform ./transform --exportRuntime -o "$out/generic-api.wasm"
+cmp "$out/current-scalar.wasm" "$out/generic-api.wasm"

@@ -1,4 +1,5 @@
 import { BinaryExpression, CallExpression, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, PropertyAccessExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { genericLaneType } from "./source-tree.js";
 const operators = new Map([
     [92, "&"],
     [93, "|"],
@@ -17,9 +18,10 @@ export function wordReduction(root, injected, vectors) {
             return visit(expr.expression);
         if (expr instanceof BinaryExpression)
             return (expr.operator === rootOperator && visit(expr.left) && visit(expr.right));
-        if (!(expr instanceof CallExpression) || expr.typeArguments?.length)
+        if (!(expr instanceof CallExpression))
             return false;
-        if (expr.expression instanceof IdentifierExpression &&
+        if (!expr.typeArguments?.length &&
+            expr.expression instanceof IdentifierExpression &&
             /^(u32|i32)$/.test(expr.expression.text) &&
             expr.args.length === 1)
             return visit(expr.args[0]);
@@ -28,15 +30,30 @@ export function wordReduction(root, injected, vectors) {
             !(member.expression instanceof IdentifierExpression) ||
             expr.args.length !== 2)
             return false;
-        const ns = member.expression.text, name = member.property.text;
+        const ns = member.expression.text;
         if (!injected.includes(ns))
             return false;
-        const width = ns === "i8x16" ? 8 : ns === "i16x8" ? 16 : ns === "i32x4" ? 32 : 0;
-        if (!width ||
-            !(width === 32
-                ? name === "extract_lane"
-                : /^extract_lane_[us]$/.test(name)))
-            return false;
+        let name = member.property.text;
+        let width = 0;
+        if (ns === "v128" && name === "extract_lane") {
+            const type = genericLaneType(expr);
+            if (!type || !/^[iu](8|16|32)$/.test(type))
+                return false;
+            width = Number(type.slice(1));
+            if (width !== 32)
+                name += type.startsWith("i") ? "_s" : "_u";
+        }
+        else {
+            if (expr.typeArguments?.length)
+                return false;
+            width =
+                ns === "i8x16" ? 8 : ns === "i16x8" ? 16 : ns === "i32x4" ? 32 : 0;
+            if (!width ||
+                !(width === 32
+                    ? name === "extract_lane"
+                    : /^extract_lane_[us]$/.test(name)))
+                return false;
+        }
         const [value, index] = expr.args;
         if (!(value instanceof IdentifierExpression) ||
             !vectors.has(value.text) ||

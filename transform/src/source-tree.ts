@@ -1,5 +1,6 @@
 import {
   Node,
+  CallExpression,
   NamedTypeNode,
   Source,
 } from "assemblyscript/dist/assemblyscript.js";
@@ -27,4 +28,17 @@ export function simpleType(node: Node | undefined, name: string): boolean {
     !node.typeArguments?.length &&
     !node.isNullable
   );
+}
+
+export function genericLaneType(call: CallExpression): string | undefined {
+  const type = call.typeArguments?.[0];
+  if (call.typeArguments?.length !== 1 || !(type instanceof NamedTypeNode))
+    return;
+  const name = type.name.identifier.text;
+  if (
+    /^(?:[iu](?:8|16|32|64)|f(?:32|64))$/.test(name) &&
+    simpleType(type, name)
+  )
+    return name;
+  return undefined;
 }
