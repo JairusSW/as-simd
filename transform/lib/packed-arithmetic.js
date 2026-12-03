@@ -58,6 +58,21 @@ export function fusePackedArithmetic(m, expr) {
                     : lane.add_saturate_u(...low);
             return signed ? lane.sub_saturate_s(...low) : lane.sub_saturate_u(...low);
         }
+        if (signed && !bytesOut && process.env["AS_SIMD_Q15"] !== "0") {
+            const low = roundedProduct(m, sub.left, false);
+            const high = low && roundedProduct(m, sub.right, true, low.biasLocal);
+            if (low && high && (sameInputs(...low.inputs, ...high.inputs, true) ||
+                repeatedSquare(low.inputs, high.inputs))) {
+                const [a, bInput] = low.inputs;
+                if (!low.biasTee)
+                    return m.i16x8.q15mulr_sat_s(a, bInput);
+                if (low.biasLocal === local(a) || low.biasLocal === local(bInput))
+                    return expr;
+                const right = m.block(null, [m.drop(bInput), m.drop(low.biasTee),
+                    m.local.get(local(bInput), b.v128)], b.v128);
+                return m.i16x8.q15mulr_sat_s(a, right);
+            }
+        }
         if (signed)
             return expr;
         if (lo.id === b.UnaryId && lo.op === (bytesOut ? b.AbsVecI16x8 : b.AbsVecI32x4)) {
@@ -124,6 +139,46 @@ function sameInputs(left, right, repeatedLeft, repeatedRight, commutative) {
     if (second.id === b.LocalSetId && !preservesLocal(second.value, a))
         return false;
     return true;
+}
+function repeatedSquare(low, high) {
+    const index = local(low[0]);
+    return index >= 0 && [low[1], ...high].every(expr => b.getExpressionId(expr) === b.LocalGetId && local(expr) === index);
+}
+function roundedProduct(m, expr, high, knownBias = -1) {
+    const shift = b.getExpressionInfo(expr);
+    if (shift.id !== b.SIMDShiftId || shift.op !== b.ShrSVecI32x4)
+        return;
+    const count = b.getExpressionInfo(shift.shift);
+    if (count.id !== b.ConstId || count.value !== 15)
+        return;
+    const sum = b.getExpressionInfo(shift.vec);
+    if (sum.id !== b.BinaryId || sum.op !== b.AddVecI32x4)
+        return;
+    const bias = 1 << 14;
+    let product;
+    let biasLocal = -1, biasTee = 0;
+    const right = b.getExpressionInfo(sum.right);
+    if (!high && right.id === b.LocalSetId && right.isTee && integerSplat(m, right.value, 32) === bias) {
+        product = sum.left;
+        biasLocal = right.index;
+        biasTee = sum.right;
+    }
+    else if (high && right.id === b.LocalGetId && knownBias >= 0 && right.index === knownBias) {
+        product = sum.left;
+    }
+    else if (integerSplat(m, sum.right, 32) === bias)
+        product = sum.left;
+    else if (integerSplat(m, sum.left, 32) === bias)
+        product = sum.right;
+    else
+        return;
+    const mul = b.getExpressionInfo(product);
+    if (mul.id !== b.BinaryId)
+        return;
+    if (mul.op === (high ? b.ExtMulHighSVecI32x4 : b.ExtMulLowSVecI32x4))
+        return { inputs: [mul.left, mul.right], biasLocal, biasTee };
+    const inputs = mul.op === b.MulVecI32x4 && extendedInputs(mul, false, true, high);
+    return inputs ? { inputs, biasLocal, biasTee } : undefined;
 }
 function widenedHalf(m, expr, bytes, high) {
     const shift = b.getExpressionInfo(expr);
