@@ -89,6 +89,7 @@ for (const [mode, path, transform, enabled] of [
   ["installed-swar", "utf-as/assembly/utf/utf8_swar", false, false],
   ["installed-0", "utf-as/assembly/utf/utf8_swar", true, false],
   ["installed-1", "utf-as/assembly/utf/utf8_swar", true, true],
+  ["portable-default", "utf-as/assembly/utf/utf8_swar", true, undefined],
   ["x64-default", "utf-as/assembly/utf/utf8_swar", true, undefined],
   ["x64-enabled", "utf-as/assembly/utf/utf8_swar", true, true],
   ["native", "utf-as/assembly/utf/utf8", false, false],
@@ -125,7 +126,7 @@ for (const [mode, path, transform, enabled] of [
     },
   );
 }
-for (const qualified of ["installed-1", "x64-enabled"])
+for (const qualified of ["installed-1", "portable-default", "x64-enabled"])
   assert.deepEqual(readFileSync(dir + "/x64-default.wasm"), readFileSync(dir + "/" + qualified + ".wasm"));
 execFileSync(
   process.execPath,

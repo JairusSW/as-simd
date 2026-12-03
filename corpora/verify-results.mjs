@@ -113,7 +113,7 @@ for (const engine of ["node","bun"]) {
   for (const base of ["native","installed-swar"])
     add(["hub","docwordutf",engine,base].join("-"),base,"installed-1");
   add("hub-docsimdutf-"+engine+"-native","native","simd-auto");
-  for (const host of ["hub"]) {
+  for (const host of ["hub", "arm64"]) {
     for (const base of ["plain","pair"]) add([host,"packutf",engine,base].join("-"),base,"auto");
     for (const base of ["installed-0","pair","native","installed-swar"])
       add([host,"libwordutf",engine,base].join("-"),base,"installed-1");

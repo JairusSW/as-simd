@@ -33,9 +33,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly popcountInputs = new Map<number, number>();
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
-  private readonly gpPacking =
-    process.env["AS_SIMD_GP_PACKING"] === "1" ||
-    (simdTarget() === "x64" && process.env["AS_SIMD_GP_PACKING"] !== "0");
+  private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
   private readonly reverseSwizzle = preferReverseSwizzle();
   private readonly rotateChains = process.env["AS_SIMD_ROTATE_CHAINS"] !== "0";
   private readonly swapHalfwords = simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] === "jsc";
