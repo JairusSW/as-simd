@@ -10,7 +10,7 @@ assert.match(
 const lengths = [
   0, 1, 15, 16, 17, 31, 32, 33, 5551, 5552, 5553, 65534, 65535, 65536, 131073,
 ];
-for (const variant of ["plain", "off", "auto", "hand"]) {
+for (const variant of ["plain", "off", "auto", "hand", "mixed", "pairs"]) {
   const {
     instance: { exports: api },
   } = await WebAssembly.instantiate(

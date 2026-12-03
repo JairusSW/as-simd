@@ -4,22 +4,48 @@
              i32x4.extract_lane(v, 2) + i32x4.extract_lane(v, 3));
 }
 
+// Sum eight bytes in four 16-bit fields with a widening multiply.
+@inline function packedSum(word: u64): u32 {
+  const mask: u64 = 0x00ff00ff00ff00ff;
+  const pairs = (word & mask) + ((word >> 8) & mask);
+  return u32((pairs * 0x0001000100010001) >> 48);
+}
+
 export function update(p: usize, end: usize, a: u32, b: u32): u64 {
   if (HAND) {
     let sums = i32x4.splat(0), weighted = i32x4.splat(0), previous = i32x4.splat(0);
+    let gpSum: u32 = 0, gpPrior: u32 = 0;
     const start = p;
     while (p < end && end - p >= 16) {
       const v = v128.load(p);
-      const lo = i16x8.extend_low_i8x16_u(v), hi = i16x8.extend_high_i8x16_u(v);
-      previous = i32x4.add(previous, sums);
-      sums = i32x4.add(sums, i32x4.extadd_pairwise_i16x8_u(i16x8.extadd_pairwise_i8x16_u(v)));
-      weighted = i32x4.add(weighted, i32x4.add(
-        i32x4.dot_i16x8_s(lo, i16x8(16,15,14,13,12,11,10,9)),
-        i32x4.dot_i16x8_s(hi, i16x8(8,7,6,5,4,3,2,1))));
+      const pairs = i16x8.extadd_pairwise_i8x16_u(v);
+      if (HAND == 2) {
+        gpPrior += gpSum;
+        gpSum += packedSum(load<u64>(p)) + packedSum(load<u64>(p,8));
+      } else {
+        previous = i32x4.add(previous, sums);
+        sums = i32x4.add(sums, i32x4.extadd_pairwise_i16x8_u(pairs));
+      }
+      if (HAND == 3) {
+        const even = v128.and(v, i16x8.splat(255));
+        weighted = i32x4.add(weighted, i32x4.add(
+          i32x4.dot_i16x8_s(pairs, i16x8(15,13,11,9,7,5,3,1)),
+          i32x4.extadd_pairwise_i16x8_u(even)));
+      } else {
+        const lo = i16x8.extend_low_i8x16_u(v), hi = i16x8.extend_high_i8x16_u(v);
+        weighted = i32x4.add(weighted, i32x4.add(
+          i32x4.dot_i16x8_s(lo, i16x8(16,15,14,13,12,11,10,9)),
+          i32x4.dot_i16x8_s(hi, i16x8(8,7,6,5,4,3,2,1))));
+      }
       p += 16;
     }
-    b += u32(p-start)*a + horizontal(i32x4.add(weighted, i32x4.shl(previous,4)));
-    a += horizontal(sums);
+    if (HAND == 2) {
+      b += u32(p-start)*a + horizontal(weighted) + (gpPrior << 4);
+      a += gpSum;
+    } else {
+      b += u32(p-start)*a + horizontal(i32x4.add(weighted, i32x4.shl(previous,4)));
+      a += horizontal(sums);
+    }
   }
   for (; p < end; ++p) {
     a += load<u8>(p);
