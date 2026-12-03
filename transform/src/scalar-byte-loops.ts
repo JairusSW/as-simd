@@ -4,8 +4,8 @@ import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { weightedBytesEnabled, foldWeightedBytes } from "./weighted-sum.js";
 
 class ScalarByteLoops extends ExpressionRewriter {
-  readonly crc = crcFoldingEnabled();
-  readonly weighted = weightedBytesEnabled();
+  readonly crc = crcFoldingEnabled(false);
+  readonly weighted = weightedBytesEnabled(false);
   protected rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.LoopId) return expr;
     const next = this.crc

@@ -1,11 +1,10 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
 
-import { simdTarget } from "./target.js";
+import { checksumScheduleEnabled } from "./target.js";
 
-export function weightedBytesEnabled(): boolean {
-  const mode = process.env["AS_SIMD_WEIGHTED_BYTES"];
-  return mode === "1" || (mode !== "0" && simdTarget() === "x64");
+export function weightedBytesEnabled(vector: boolean): boolean {
+  return checksumScheduleEnabled(process.env["AS_SIMD_WEIGHTED_BYTES"], vector);
 }
 
 // For each 16 bytes, b gains 16 times the preceding a plus a dot product

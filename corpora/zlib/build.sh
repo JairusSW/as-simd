@@ -26,8 +26,14 @@ for mode in swar swar-off swar-hand indexed; do
 done
 node corpora/zlib/check.mjs
 unset AS_SIMD_WEIGHTED_BYTES
-AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/zlib/app.ts --config none --enable simd -O3 --transform ./transform --use HAND=0 -o "$out/x64.wasm"
-cmp "$out/x64.wasm" "$out/app-auto.wasm"
+for target in portable arm64 x64; do
+  (
+    unset AS_SIMD_TARGET
+    if [ "$target" != portable ]; then export AS_SIMD_TARGET="$target"; fi
+    node_modules/.bin/asc corpora/zlib/app.ts --config none --enable simd -O3 --transform ./transform --use HAND=0 -o "$out/default-$target.wasm"
+  )
+  cmp "$out/default-$target.wasm" "$out/app-auto.wasm"
+done
 for kind in negative shared; do
   entry=near-misses; set --
   if [ "$kind" = shared ]; then entry=encode; set -- --sharedMemory --maximumMemory 16 --enable threads; fi

@@ -3,8 +3,8 @@ import { ExpressionRewriter } from "./visitor.js";
 import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { weightedBytesEnabled, foldWeightedBytes } from "./weighted-sum.js";
 class ScalarByteLoops extends ExpressionRewriter {
-    crc = crcFoldingEnabled();
-    weighted = weightedBytesEnabled();
+    crc = crcFoldingEnabled(false);
+    weighted = weightedBytesEnabled(false);
     rewrite(expr) {
         if (b.getExpressionId(expr) !== b.LoopId)
             return expr;

@@ -16,5 +16,11 @@ for entry in encode recurrence; do
 done
 node corpora/flac/check-rule.mjs parallel
 node corpora/flac/run.mjs "$out/parallel.wasm" "$out/plain.wasm" corpora/flac/tone.wav --verify
-AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/encode.ts --config none --enable simd -O3 --transform ./transform --use HAND=0 -o "$out/default-x64.wasm"
-cmp "$out/default-x64.wasm" "$out/parallel.wasm"
+for target in portable arm64 x64; do
+  (
+    unset AS_SIMD_TARGET
+    if [ "$target" != portable ]; then export AS_SIMD_TARGET="$target"; fi
+    node_modules/.bin/asc corpora/flac/encode.ts --config none --enable simd -O3 --transform ./transform --use HAND=0 -o "$out/default-$target.wasm"
+  )
+  cmp "$out/default-$target.wasm" "$out/parallel.wasm"
+done

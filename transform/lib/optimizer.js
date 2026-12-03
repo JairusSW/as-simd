@@ -68,8 +68,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
     nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
     x64 = simdTarget() === "x64";
-    weightedBytes = weightedBytesEnabled();
-    foldCrc = crcFoldingEnabled();
+    weightedBytes = weightedBytesEnabled(true);
+    foldCrc = crcFoldingEnabled(true);
     unrollNibbleStores = this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
     mergeMasks = commonBytePredicates() ||
         simdTarget() === "arm64" ||

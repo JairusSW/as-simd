@@ -1,9 +1,8 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, constant, local, load } from "./byte-loop.js";
-import { simdTarget } from "./target.js";
-export function crcFoldingEnabled() {
-    const setting = process.env["AS_SIMD_CRC_FOLD"];
-    return setting === "1" || (simdTarget() === "x64" && setting !== "0");
+import { checksumScheduleEnabled } from "./target.js";
+export function crcFoldingEnabled(vector) {
+    return checksumScheduleEnabled(process.env["AS_SIMD_CRC_FOLD"], vector);
 }
 function transition(x, state, pointer) {
     const xor = binary(x, b.XorInt32);
@@ -117,7 +116,7 @@ export function foldCrc16(m, func, expr) {
     }
     const label = loop.name + ".as-simd-crc16";
     const setting = process.env["AS_SIMD_CRC_STRIPES"];
-    const fast = !simd || setting === "1" || (setting !== "0" && simdTarget() === "x64")
+    const fast = !simd || checksumScheduleEnabled(setting, true)
         ? stripedFold(m, slot, pointer, end, state, label, simd)
         : wordFold(m, slot, pointer, end, state, label);
     return m.block(null, [m.if(i32.and(range, safe), m.if(matches, fast)), expr]);

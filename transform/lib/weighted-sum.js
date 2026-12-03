@@ -1,9 +1,8 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
-import { simdTarget } from "./target.js";
-export function weightedBytesEnabled() {
-    const mode = process.env["AS_SIMD_WEIGHTED_BYTES"];
-    return mode === "1" || (mode !== "0" && simdTarget() === "x64");
+import { checksumScheduleEnabled } from "./target.js";
+export function weightedBytesEnabled(vector) {
+    return checksumScheduleEnabled(process.env["AS_SIMD_WEIGHTED_BYTES"], vector);
 }
 export function foldWeightedBytes(m, func, expr) {
     const parsed = byteLoop(expr);
