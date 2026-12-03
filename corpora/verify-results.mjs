@@ -223,7 +223,18 @@ for (const engine of ["node", "bun"]) {
     packedCohortPairs.push([prefix + "-forward", base, candidate], [prefix + "-reverse", candidate, base]);
   }
 }
+const q15Pairs = [];
+for (const [host, target] of [["arm64", "portable"], ["hub", "x64"]]) {
+  for (const engine of ["node", "bun"]) {
+    for (const base of host === "hub" ? ["plain", "off", "hand-plain"] : ["plain", "off"]) {
+      const prefix = [host, "q15", engine, base].join("-");
+      const before = "q15/" + target + "-" + base, after = "q15/" + target + "-auto";
+      q15Pairs.push([prefix + "-forward", before, after], [prefix + "-reverse", after, before]);
+    }
+  }
+}
 const pairs = [
+  ...q15Pairs,
   ...packedCohortPairs,
   ...reductionPairs,
   ...equalityPairs,
@@ -852,7 +863,7 @@ for (const [receipt, baseline, candidate] of pairs) {
   }
   const sparseCounts = /^hub-sparse(?:direct|blocks)?-(?:node|bun)-/.test(receipt);
   const packedCohort = sparseCounts || /^hub-(?:packedcohort|ctorcohort|inlinecohort|maskcohort)-/.test(receipt);
-  if (packedCohort || equalityRecords || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
+  if (packedCohort || equalityRecords || baseline.startsWith("q15/") || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const document = receipt.startsWith("hub-appswizzle-canada-") ? "canada" : "twitter";
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", document + ".min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
@@ -876,7 +887,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:endian|compact-backedge|word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:q15|endian|compact-backedge|word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment || equalityRecords) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

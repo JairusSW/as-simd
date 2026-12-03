@@ -26,6 +26,7 @@ sh corpora/byte-permutations/build.sh
 sh corpora/record-copy/build.sh
 sh corpora/managed-records/build.sh
 sh corpora/saturating-mix/build.sh
+sh corpora/q15/build.sh
 sh corpora/erasure/build.sh
 node corpora/stream-order/build.mjs
 sh corpora/relative-pointers/build.sh
