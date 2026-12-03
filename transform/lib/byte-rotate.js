@@ -1,35 +1,84 @@
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 const shifts = new Map([
-    [b.ShlVecI16x8, 16], [b.ShrUVecI16x8, -16],
-    [b.ShlVecI32x4, 32], [b.ShrUVecI32x4, -32],
-    [b.ShlVecI64x2, 64], [b.ShrUVecI64x2, -64],
+    [b.ShlVecI16x8, 16],
+    [b.ShrUVecI16x8, -16],
+    [b.ShlVecI32x4, 32],
+    [b.ShrUVecI32x4, -32],
+    [b.ShlVecI64x2, 64],
+    [b.ShrUVecI64x2, -64],
 ]);
-export function rotateBytes(m, expr) {
+function byteRotation(expr) {
     const join = b.getExpressionInfo(expr);
-    if (join.op !== b.OrVec128 && join.op !== b.XorVec128)
-        return expr;
+    if (join.id !== b.BinaryId ||
+        (join.op !== b.OrVec128 && join.op !== b.XorVec128))
+        return;
     const a = b.getExpressionInfo(join.left);
     const c = b.getExpressionInfo(join.right);
     if (a.id !== b.SIMDShiftId || c.id !== b.SIMDShiftId)
-        return expr;
+        return;
     const direction = shifts.get(a.op);
     if (!direction || shifts.get(c.op) !== -direction)
-        return expr;
+        return;
     const width = Math.abs(direction);
     const first = integerConstantValue(a.shift, 32), second = integerConstantValue(c.shift, 32);
     if (first === null || second === null)
-        return expr;
+        return;
     const left = Number((direction > 0 ? first : second) & BigInt(width - 1));
     const right = Number((direction > 0 ? second : first) & BigInt(width - 1));
     if (left + right !== width || left % 8)
-        return expr;
+        return;
     const value = b.getExpressionInfo(a.vec);
     const reuse = b.getExpressionInfo(c.vec);
-    if ((value.id !== b.LocalGetId && !(value.id === b.LocalSetId && value.isTee)) ||
-        reuse.id !== b.LocalGetId || value.index !== reuse.index)
-        return expr;
+    if ((value.id !== b.LocalGetId &&
+        !(value.id === b.LocalSetId && value.isTee)) ||
+        reuse.id !== b.LocalGetId ||
+        value.index !== reuse.index)
+        return;
     const laneBytes = width / 8;
     const indices = Array.from({ length: 16 }, (_, i) => (i & -laneBytes) + ((i - left / 8) & (laneBytes - 1)));
-    return m.i8x16.shuffle(m.copyExpression(a.vec), m.copyExpression(c.vec), indices);
+    return { input: a.vec, reuse: c.vec, indices, width };
+}
+export function rotateBytes(m, expr) {
+    const r = byteRotation(expr);
+    return r
+        ? m.i8x16.shuffle(m.copyExpression(r.input), m.copyExpression(r.reuse), r.indices)
+        : expr;
+}
+export function composeByteRotations(m, func, expr) {
+    const outer = byteRotation(expr);
+    if (!outer)
+        return 0;
+    const stages = [outer];
+    let base = outer.input;
+    for (;;) {
+        const tee = b.getExpressionInfo(base);
+        if (tee.id !== b.LocalSetId || !tee.isTee)
+            break;
+        const inner = byteRotation(tee.value);
+        if (!inner)
+            break;
+        stages.push(inner);
+        base = inner.input;
+    }
+    if (stages.length === 1)
+        return outer.width === 16
+            ? m.i8x16.shuffle(m.copyExpression(base), m.copyExpression(outer.reuse), outer.indices)
+            : 0;
+    const raw = b;
+    const saved = raw._BinaryenFunctionAddVar(func, b.v128);
+    const read = () => m.local.get(saved, b.v128);
+    const steps = [m.local.set(saved, m.copyExpression(base))];
+    let map = Array.from({ length: 16 }, (_, i) => i);
+    for (let i = stages.length - 1; i >= 0; i--) {
+        map = stages[i].indices.map((index) => map[index]);
+        const value = m.i8x16.shuffle(read(), read(), map);
+        if (i === 0)
+            steps.push(value);
+        else {
+            const tee = b.getExpressionInfo(stages[i - 1].input);
+            steps.push(m.local.set(tee.index, value));
+        }
+    }
+    return m.block(null, steps, b.v128);
 }

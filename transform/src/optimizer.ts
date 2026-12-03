@@ -8,7 +8,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
-import { rotateBytes } from "./byte-rotate.js";
+import { composeByteRotations, rotateBytes } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
@@ -32,6 +32,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly popcountInputs = new Map<number, number>();
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
+  private readonly rotateChains = process.env["AS_SIMD_ROTATE_CHAINS"] === "1";
   private readonly byteRotates = process.env["AS_SIMD_ROTATE_BYTES"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
       process.env["AS_SIMD_ROTATE_BYTES"] !== "0");
@@ -98,6 +99,13 @@ export class VectorOptimizer extends ExpressionRewriter {
       if (replacement) {
         this.rewrites++;
         return super.visit(replacement);
+      }
+    }
+    if (this.rotateChains && expr && b.getExpressionId(expr) === b.BinaryId) {
+      const result = composeByteRotations(this.module, this.currentFunction, expr);
+      if (result) {
+        this.rewrites++;
+        return super.visit(result);
       }
     }
     if (this.composePermutations && expr && b.getExpressionId(expr) === b.BinaryId) {
