@@ -36,3 +36,9 @@ for mode in group x64; do
 done
 node corpora/check.mjs "$out/off.wasm" "$out/group.wasm" "$out/x64.wasm"
 node corpora/compact-backedge/check.mjs "$out/off.wasm" "$out/group.wasm" "$out/x64.wasm"
+# Verify the production ARM64/JSC profile selects the measured binary.
+(
+  unset AS_SIMD_COMPACT_CURSOR AS_SIMD_COMPACT_BACKEDGE
+  AS_SIMD_ENGINE=jsc AS_SIMD_TARGET=arm64 node_modules/.bin/asc corpora/relative-pointers/index.ts --config none --enable simd -O3 --transform ./transform -o "$out/arm-jsc.wasm"
+)
+cmp "$out/auto.wasm" "$out/arm-jsc.wasm"

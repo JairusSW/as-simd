@@ -68,9 +68,11 @@ for (const engine of ["node", "bun"]) {
   };
   pair("hub-compact-" + engine, "off", "on");
   for (const mode of ["on", "separate", "relative"]) {
+    pair("arm64-sentinel-" + engine + "-" + mode, "off", mode);
     if (mode !== "on") pair("hub-sentinel-" + engine + "-" + mode, "off", mode);
   }
   for (const base of ["off", "relative", "hand"]) {
+    if (base !== "relative") pair("arm64-endptr-" + engine + "-" + base, base, "auto");
     pair("hub-endptr-" + engine + "-" + base, base, "auto");
   }
   for (const base of ["off", "hand", "x64"])

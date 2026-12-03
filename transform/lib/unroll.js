@@ -328,7 +328,10 @@ export class VectorLoopUnroller {
             budget.loads >= 2 &&
             !(process.env["AS_SIMD_PORTABLE_STREAMS"] === "1" && !range &&
                 budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId);
-        if (compact && process.env["AS_SIMD_COMPACT_CURSOR"] !== "1") {
+        const cursorOption = process.env["AS_SIMD_COMPACT_CURSOR"];
+        const compactCursor = cursorOption === "1" || (cursorOption !== "0" &&
+            simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "jsc");
+        if (compact && !compactCursor) {
             if (header && process.env["AS_SIMD_COMPACT_BACKEDGE"] === "1") {
                 const m = this.module;
                 const update = header.children[0];
