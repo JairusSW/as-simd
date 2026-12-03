@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 
+const [candidate = "fused", baseline = "hand", directory = "build/corpora/zlib"] = process.argv.slice(2);
 for (const entry of ["encode", "app"]) {
   const variants = await Promise.all(
-    ["hand", process.argv[2] ?? "fused"].map(async (name) => {
+    [baseline, candidate].map(async (name) => {
       const bytes = readFileSync(
-        "build/corpora/zlib/" + entry + "-" + name + ".wasm",
+        directory + "/" + entry + "-" + name + ".wasm",
       );
       const {
         instance: { exports: api },

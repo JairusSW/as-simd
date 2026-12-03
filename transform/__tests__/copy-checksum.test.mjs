@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const dir = "build/copy-checksum-tests";
 mkdirSync(dir, { recursive: true });
 const source = readFileSync("corpora/zlib/encode.ts", "utf8");
-writeFileSync(dir + "/app.ts", 'export { encode } from "./encode";\n');
+writeFileSync(dir + "/app.ts", readFileSync("corpora/zlib/app.ts"));
 const mutations = [
   ["different copy source", "v128.load(input+i)", "v128.load(input+i+1)"],
   ["tail skips a byte", "++i) store<u8>", "i+=2) store<u8>"],
@@ -55,6 +55,7 @@ for (const entry of ["encode", "app"]) {
   assert.notDeepEqual(compile(entry, "1"), compile(entry, "0"));
   assert.match(readFileSync(dir + "/" + entry + "-1.wat", "utf8"), /v128\.store align=1/);
 }
+execFileSync(process.execPath, ["corpora/zlib/check-fused.mjs", "1", "0", dir], { stdio: "inherit" });
 console.log(
   "Copy/checksum fusion preserved separate loops for alias-sensitive, effectful and incomplete scans.",
 );
