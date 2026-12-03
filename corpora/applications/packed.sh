@@ -15,7 +15,7 @@ case "$1" in
     done
     (
       for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
-      AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_COUNTS=1 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o "$out/sparse-direct.wasm"
+      AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_COUNTS=1 AS_SIMD_SPARSE_BLOCKS=0 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o "$out/sparse-direct.wasm"
     )
     node corpora/applications/sparse-counts.mjs "$out/cohort-packed-masks.wasm" "$out/cohort-sparse.wasm"
     node corpora/check.mjs "$out/index-native.wasm" "$out/sparse-direct.wasm" "$out/cohort-sparse.wasm" "$out/cohort-packed-current.wasm" "$out/cohort-packed-control.wasm" "$out/cohort-packed-ctors.wasm" "$out/cohort-packed-inline.wasm" "$out/cohort-packed-masks.wasm"

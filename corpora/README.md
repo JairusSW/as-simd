@@ -1258,7 +1258,7 @@ The plain ASC encoder uses SIMD for the copy and a scalar checksum. The transfor
 
 ### Counting several SWAR byte masks without packing
 
-The experimental scalar profile `AS_SIMD_SPARSE_COUNTS=1` keeps sign bits in their original bytes while combining masks with AND, OR and XOR. A final 64-bit popcount counts the selected bits. An extra Binaryen optimization stage exposes five matching expressions in the applications module. Running the same rule after the compiler has emitted Wasm exposes eleven. The latter removes the multiply and shift used to gather each byte mask before counting.
+The experimental scalar profile `AS_SIMD_SPARSE_COUNTS=1` keeps sign bits in their original bytes while combining masks with AND, OR and XOR. A final 64-bit popcount counts the selected bits. With block handling disabled, an extra Binaryen optimization stage exposes five matching expressions in the applications module. Running the same rule after the compiler has emitted Wasm exposes eleven. The latter removes the multiply and shift used to gather each byte mask before counting.
 
 On the Ryzen 7 7800X3D, the transform option improved geometric mean throughput over the existing SIMD-free x64 profile by 1.05× on V8 and 1.06× on JavaScriptCore across the eleven text scanners. Applying the rule to the emitted module improved those scanners by 1.14× and 1.15× respectively, or 1.06× and 1.07× across all 24 applications. Each comparison used 64 KiB inputs, nine paired samples, and two processes with opposite module orders. The option remains experimental because the extra compiler stage can change unrelated code. [Transform V8](results/hub-sparsedirect-node-forward.jsonl), [transform JSC](results/hub-sparsedirect-bun-forward.jsonl), [post-emission V8](results/hub-sparse-node-forward.jsonl), [post-emission JSC](results/hub-sparse-bun-forward.jsonl).
 
@@ -1266,9 +1266,13 @@ On the Ryzen 7 7800X3D, the transform option improved geometric mean throughput 
 npm run build:transform
 mkdir -p build/corpora
 sh corpora/applications/packed.sh build
-AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_COUNTS=1 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o build/corpora/sparse-direct.wasm
+AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_COUNTS=1 AS_SIMD_SPARSE_BLOCKS=0 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o build/corpora/sparse-direct.wasm
 node corpora/applications/sparse-counts.mjs build/corpora/cohort-packed-masks.wasm build/corpora/cohort-sparse.wasm
 node corpora/check.mjs build/corpora/cohort-packed-masks.wasm build/corpora/cohort-sparse.wasm build/corpora/sparse-direct.wasm
 ```
 
 For timing, pass the two modules to `corpora/applications/run.mjs` followed by the pinned Twitter payload and `65536 2097152`. Exchange the module arguments for the reverse order.
+
+The transform now handles unnamed Wasm blocks that perform work before returning a byte mask. It keeps the preceding statements in order and rewrites the final mask expression. This exposes all eleven scanners before emission with one optimization stage. On Ryzen the eleven scanners reached **1.14× the existing SIMD-free x64 profile on V8 and 1.15× on JavaScriptCore**. Against the earlier five-scanner rewrite, they reached 1.09× and 1.08×. Across all 24 applications, enabling sparse counts with block support reached 1.06× and 1.07× the existing profile. [V8 forward](results/hub-sparseblocks-node-cohort-packed-masks-forward.jsonl), [V8 reverse](results/hub-sparseblocks-node-cohort-packed-masks-reverse.jsonl), [JavaScriptCore forward](results/hub-sparseblocks-bun-cohort-packed-masks-forward.jsonl), [JavaScriptCore reverse](results/hub-sparseblocks-bun-cohort-packed-masks-reverse.jsonl).
+
+After building the packed applications above, run `sh corpora/applications/sparse-blocks.sh build`. Under the host lock, `sh corpora/applications/sparse-blocks.sh measure build/corpora corpora/applications/run.mjs build/twitter.min.json` tests both baseline modules and both argument orders in Node and Bun.

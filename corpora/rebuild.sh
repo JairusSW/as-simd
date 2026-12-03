@@ -73,6 +73,7 @@ sh corpora/zlib/fused.sh
 sh corpora/flac/striped.sh
 sh corpora/flac/scalar.sh
 sh corpora/applications/packed.sh build
+sh corpora/applications/sparse-blocks.sh build
 sh corpora/specialization/build.sh
 sh corpora/specialization/utf.sh
 node corpora/utf-as/word-packing/build.mjs
