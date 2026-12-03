@@ -151,8 +151,8 @@ function fuseArrayTransfers(statements, packed, alias, changedSources) {
     }
     return changed;
 }
-export function lowerPackedBuffers(source, alias, globalTargets, native = false, rawEntry = false) {
-    return lowerGroups([source], alias, native, globalTargets, undefined, undefined, rawEntry);
+export function lowerPackedBuffers(source, alias, globalTargets, native = false, enableRawTypeId) {
+    return lowerGroups([source], alias, native, globalTargets, undefined, undefined, enableRawTypeId);
 }
 export function lowerImportedBuffers(sources, allSources, alias, globalTargets) {
     const linked = new Map();
@@ -246,7 +246,7 @@ export function lowerImportedBuffers(sources, allSources, alias, globalTargets) 
         lowerGroups([...participants], alias, false, globalTargets, linked, changed);
     return changed;
 }
-function publicBufferSlots(source) {
+function publicBufferSlots(source, typeIds) {
     const slots = new Set();
     const scalar = /^(?:void|bool|[iu](?:8|16|32|64|size)|f(?:32|64))$/;
     for (const stmt of source.statements) {
@@ -255,7 +255,8 @@ function publicBufferSlots(source) {
         if (stmt instanceof VariableStatement && !stmt.decorators?.length &&
             stmt.declarations.every(decl => (decl.flags & 8) && !scalar.test(decl.name.text) &&
                 (decl.initializer instanceof IntegerLiteralExpression ||
-                    decl.initializer instanceof FloatLiteralExpression) &&
+                    decl.initializer instanceof FloatLiteralExpression ||
+                    (decl.initializer instanceof CallExpression && typeIds.has(decl.initializer))) &&
                 (!decl.type || (decl.type instanceof NamedTypeNode && !decl.type.name.next &&
                     !decl.type.isNullable && !decl.type.typeArguments?.length &&
                     scalar.test(decl.type.name.identifier.text)))))
@@ -320,8 +321,10 @@ function packedLiteral(parent, literal, alias) {
     }
     return null;
 }
-function lowerGroups(sources, alias, native, globalTargets, linked, changedSources, rawEntry = false) {
+function lowerGroups(sources, alias, native, globalTargets, linked, changedSources, enableRawTypeId) {
     const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
+    if (enableRawTypeId)
+        reserved.add("idof");
     const functions = [];
     const statements = [];
     const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
@@ -411,8 +414,26 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
         edges.get(a).add(b);
         edges.get(b).add(a);
     };
-    const publicSlots = rawEntry && !moduleRefs.get(sources[0]).has("idof")
-        ? publicBufferSlots(sources[0]) : new Set();
+    const typeIds = new Set();
+    const entry = sources[0];
+    const refs = moduleRefs.get(entry);
+    if (enableRawTypeId) {
+        for (const stmt of entry.statements) {
+            if (!(stmt instanceof VariableStatement))
+                continue;
+            for (const decl of stmt.declarations) {
+                const call = decl.initializer;
+                if (!(decl.flags & 2) || !(decl.flags & 8) ||
+                    refs.get(decl.name.text)?.length !== 1 || !(call instanceof CallExpression) ||
+                    !(call.expression instanceof IdentifierExpression) || call.expression.text !== "idof" ||
+                    call.args.length || call.typeArguments?.length !== 1 || !vectorArray(call.typeArguments[0]))
+                    continue;
+                typeIds.add(call);
+            }
+        }
+    }
+    const publicSlots = enableRawTypeId && (refs.get("idof")?.length ?? 0) === typeIds.size
+        ? publicBufferSlots(entry, typeIds) : new Set();
     for (const fn of functions) {
         const owner = owners.get(fn);
         const imports = linked?.get(fn);
@@ -670,6 +691,13 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             group.some((b) => invalid.has(b)) ||
             !group.some((b) => constructors.has(b) || literals.has(b) || publicSlots.has(b)))
             continue;
+        if (typeIds.size && group.some(slot => publicSlots.has(slot))) {
+            enableRawTypeId();
+            for (const call of typeIds) {
+                call.expression = Node.createPropertyAccessExpression(Node.createIdentifierExpression(alias, call.range), Node.createIdentifierExpression("vectorTypeId", call.range), call.range);
+                call.typeArguments = null;
+            }
+        }
         for (const binding of group) {
             changedSources?.add(binding.range.source);
             for (const use of elements.get(binding) ?? [])

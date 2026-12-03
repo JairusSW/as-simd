@@ -215,9 +215,9 @@ export function lowerPackedBuffers(
   alias: string,
   globalTargets: Set<string>,
   native = false,
-  rawEntry = false,
+  enableRawTypeId?: () => void,
 ): boolean {
-  return lowerGroups([source], alias, native, globalTargets, undefined, undefined, rawEntry);
+  return lowerGroups([source], alias, native, globalTargets, undefined, undefined, enableRawTypeId);
 }
 
 type ImportedUse = {
@@ -339,7 +339,7 @@ export function lowerImportedBuffers(
 
 // A raw Wasm caller can pair any producer with any consumer. Only change
 // the ABI when every exported buffer signature is visible and understood.
-function publicBufferSlots(source: Source): Set<Slot> {
+function publicBufferSlots(source: Source, typeIds: Set<CallExpression>): Set<Slot> {
   const slots = new Set<Slot>();
   const scalar = /^(?:void|bool|[iu](?:8|16|32|64|size)|f(?:32|64))$/;
   for (const stmt of source.statements) {
@@ -350,7 +350,8 @@ function publicBufferSlots(source: Source): Set<Slot> {
         stmt.declarations.every(decl =>
           (decl.flags & CommonFlags.Const) && !scalar.test(decl.name.text) &&
           (decl.initializer instanceof IntegerLiteralExpression ||
-           decl.initializer instanceof FloatLiteralExpression) &&
+           decl.initializer instanceof FloatLiteralExpression ||
+           (decl.initializer instanceof CallExpression && typeIds.has(decl.initializer))) &&
           (!decl.type || (decl.type instanceof NamedTypeNode && !decl.type.name.next &&
             !decl.type.isNullable && !decl.type.typeArguments?.length &&
             scalar.test(decl.type.name.identifier.text))))) continue;
@@ -425,9 +426,10 @@ function lowerGroups(
   globalTargets: Set<string>,
   linked?: Map<FunctionDeclaration, ImportedUse[]>,
   changedSources?: Set<Source>,
-  rawEntry = false,
+  enableRawTypeId?: () => void,
 ): boolean {
   const reserved = new Set(["StaticArray", "v128", "changetype", "usize"]);
+  if (enableRawTypeId) reserved.add("idof");
   const functions: FunctionDeclaration[] = [];
   const statements: ExpressionStatement[] = [];
   const packedMethods = process.env["AS_SIMD_PACKED_METHODS"] !== "0";
@@ -519,10 +521,26 @@ function lowerGroups(
     edges.get(a)!.add(b);
     edges.get(b)!.add(a);
   };
-  // The backing allocation has its own runtime type ID. A module exporting
-  // type IDs for host allocations must retain its original allocation contract.
-  const publicSlots = rawEntry && !moduleRefs.get(sources[0])!.has("idof")
-    ? publicBufferSlots(sources[0]) : new Set<Slot>();
+  const typeIds = new Set<CallExpression>();
+  const entry = sources[0];
+  const refs = moduleRefs.get(entry)!;
+  if (enableRawTypeId) {
+    for (const stmt of entry.statements) {
+      if (!(stmt instanceof VariableStatement)) continue;
+      for (const decl of stmt.declarations) {
+        const call = decl.initializer;
+        if (!(decl.flags & CommonFlags.Export) || !(decl.flags & CommonFlags.Const) ||
+            refs.get(decl.name.text)?.length !== 1 || !(call instanceof CallExpression) ||
+            !(call.expression instanceof IdentifierExpression) || call.expression.text !== "idof" ||
+            call.args.length || call.typeArguments?.length !== 1 || !vectorArray(call.typeArguments[0])) continue;
+        typeIds.add(call);
+      }
+    }
+  }
+  // Only change an observable type ID together with every public buffer.
+  // Unrecognized type-ID uses retain the module's existing allocation ABI.
+  const publicSlots = enableRawTypeId && (refs.get("idof")?.length ?? 0) === typeIds.size
+    ? publicBufferSlots(entry, typeIds) : new Set<Slot>();
   for (const fn of functions) {
     const owner = owners.get(fn);
     const imports = linked?.get(fn);
@@ -782,6 +800,15 @@ function lowerGroups(
       !group.some((b) => constructors.has(b) || literals.has(b) || publicSlots.has(b))
     )
       continue;
+    if (typeIds.size && group.some(slot => publicSlots.has(slot))) {
+      enableRawTypeId!();
+      for (const call of typeIds) {
+        call.expression = Node.createPropertyAccessExpression(
+          Node.createIdentifierExpression(alias, call.range),
+          Node.createIdentifierExpression("vectorTypeId", call.range), call.range);
+        call.typeArguments = null;
+      }
+    }
     for (const binding of group) {
       changedSources?.add(binding.range.source);
       for (const use of elements.get(binding) ?? []) packed.add(use);

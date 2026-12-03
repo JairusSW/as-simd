@@ -148,12 +148,15 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             let alias = "__as_simd_PackedVectorBuffer";
             while (source.text.includes(alias))
                 alias += "_";
-            const rawEntry = source === entry && !parser.options?.bindingsHint &&
+            const rawEntry = source === entry && !parser.options?.bindingsHint && !parser.options?.globalAliases?.has("idof") &&
                 sources.filter(s => s.sourceKind === 1).length === 1 &&
                 !parser.sources.some(s => s !== entry && s.statements.some(stmt => (stmt instanceof ImportStatement || stmt instanceof ExportStatement) &&
                     (stmt.internalPath === entry.internalPath ||
                         stmt.internalPath + "/index" === entry.internalPath)));
-            if (lowerPackedBuffers(source, alias, globalTargets, false, rawEntry)) {
+            if (lowerPackedBuffers(source, alias, globalTargets, false, rawEntry ? () => {
+                const options = parser.options;
+                (options.globalAliases ??= new Map()).set("__AS_SIMD_RAW_VECTOR_ARRAY_ID", "1");
+            } : undefined)) {
                 const module = specifier.replace(/index$/, "v128/packed-buffer");
                 source.statements.unshift(parseImport(parser, `import { PackedVectorBuffer as ${alias} } from "${module}";`, importOwner));
             }

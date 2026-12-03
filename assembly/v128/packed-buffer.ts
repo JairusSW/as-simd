@@ -1,3 +1,5 @@
+import { Runtime } from "shared/runtime";
+import { BLOCK_MAXSIZE } from "rt/common";
 import { lengthAt, checkedAddress } from "./record-address";
 import { v128_swar } from "./fallback";
 import { V128Fallback } from "./value";
@@ -6,9 +8,18 @@ import { V128Fallback } from "./value";
 @final
 export class PackedVectorBuffer {
   constructor(length: i32) {
+    if (isDefined(__AS_SIMD_RAW_VECTOR_ARRAY_ID)) {
+      if (u32(length) > u32(BLOCK_MAXSIZE) >>> 4) throw new RangeError("Invalid length");
+      const size = usize(length) << 4;
+      const ptr = __new(size, PackedVectorBuffer.vectorTypeId());
+      if (ASC_RUNTIME != Runtime.Incremental) memory.fill(ptr, 0, size);
+      return changetype<PackedVectorBuffer>(ptr);
+    }
     if (u32(length) > 0x07ffffff) throw new RangeError("Invalid length");
     return changetype<PackedVectorBuffer>(new StaticArray<u64>(length << 1));
   }
+
+  @inline static vectorTypeId(): u32 { return idof<StaticArray<v128>>(); }
 
   @inline get length(): i32 {
     return lengthAt(changetype<usize>(this));

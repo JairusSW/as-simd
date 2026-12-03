@@ -74,6 +74,35 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
 // Pass arrays through inferred and explicit generic calls, then read the
 // actual exported memory rather than relying on matching internal consumers.
 const baseFixture = readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8");
+// Raw hosts allocate typed buffers with __new and the module's published ID.
+// RTTI encodes the native 16-byte stride and indicates pointer-free elements.
+const idSource = dir + "/runtime-id.ts";
+writeFileSync(idSource, baseFixture + "\nexport const vectorId: u32 = idof<StaticArray<v128>>();\n");
+for (const runtime of ["incremental", "minimal", "stub"]) {
+  let nativeTypeInfo;
+  for (const flags of [["--enable", "simd"], ["--disable", "simd", "--transform", "./transform"]]) {
+    const file = dir + "/runtime-id.wasm";
+    execFileSync("node_modules/.bin/asc", [idSource, "--config", "none", "--runtime", runtime,
+      "--exportRuntime", "-O3", ...flags, "-o", file]);
+    const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file),
+      { env: { abort() { throw Error("abort"); } } });
+    const bytes = new DataView(api.memory.buffer);
+    const id = api.vectorId.value;
+    const info = bytes.getUint32(api.__rtti_base.value + 4 + id * 4, true);
+    if (flags[0] === "--enable") nativeTypeInfo = info;
+    assert.equal(info, nativeTypeInfo);
+    const host = api.__pin(api.__new(48, id));
+    bytes.setBigInt64(host + 40, -91n, true);
+    api.__collect();
+    assert.equal(api.read(host, 2), -91n);
+    for (const allocate of [() => api.allocate(3), () => api.staticCopy(host, 0, 3)]) {
+      const ptr = allocate();
+      assert.equal(bytes.getUint32(ptr - 8, true), id);
+      assert.equal(bytes.getUint32(ptr - 4, true), 48);
+    }
+    api.__unpin(host);
+  }
+}
 for (const transparent of [true, false]) {
   const file = dir + (transparent ? "/forwarded" : "/opaque");
   const body = transparent ? "return value;" : "assert(changetype<usize>(value)); return value;";
