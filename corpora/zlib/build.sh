@@ -17,9 +17,9 @@ for mode in plain off auto hand mixed pairs; do
     node_modules/.bin/asc "corpora/zlib/$entry.ts" --config none --enable simd -O3 --use HAND=$hand "$@" -o "$out/$entry-$mode.wasm" -t "$out/$entry-$mode.wat"
   done
 done
-for mode in swar swar-off swar-hand indexed; do
+for mode in swar swar-off swar-hand indexed indexed-off indexed-hand; do
   hand=0; rule=1; indices=0
-  case "$mode" in indexed) indices=1;; swar-off) rule=0;; swar-hand) rule=0; hand=4;; esac
+  case "$mode" in indexed) indices=1;; indexed-off) indices=1; rule=0;; indexed-hand) indices=1; rule=0; hand=4;; swar-off) rule=0;; swar-hand) rule=0; hand=4;; esac
   for entry in encode app; do
     AS_SIMD_INTEGER_INDICES=$indices AS_SIMD_WEIGHTED_BYTES=$rule AS_SIMD_TARGET=x64 node_modules/.bin/asc "corpora/zlib/$entry.ts" --config none --disable simd -O3 --use HAND=$hand --transform ./transform --exportRuntime -o "$out/$entry-$mode.wasm" -t "$out/$entry-$mode.wat"
   done

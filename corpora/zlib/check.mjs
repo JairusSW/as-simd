@@ -22,9 +22,11 @@ for (const variant of [
   "swar-off",
   "swar-hand",
   "indexed",
+  "indexed-off",
+  "indexed-hand",
 ]) {
   const module = readFileSync(dir + "encode-" + variant + ".wasm");
-  if (variant.startsWith("swar") || variant === "indexed") {
+  if (variant.startsWith("swar") || variant.startsWith("indexed")) {
     const binary = binaryen.readBinary(module);
     binary.setFeatures(
       binaryen.Features.All &
