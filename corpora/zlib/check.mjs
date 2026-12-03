@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
+import binaryen from "assemblyscript/binaryen";
 
 const dir = "build/corpora/zlib/";
 assert.match(
@@ -22,18 +23,25 @@ for (const variant of [
   "swar-hand",
   "indexed",
 ]) {
+  const module = readFileSync(dir + "encode-" + variant + ".wasm");
+  if (variant.startsWith("swar") || variant === "indexed") {
+    const binary = binaryen.readBinary(module);
+    binary.setFeatures(
+      binaryen.Features.All &
+        ~(binaryen.Features.SIMD128 | binaryen.Features.RelaxedSIMD),
+    );
+    assert.ok(binary.validate(), variant + " uses scalar instructions");
+    binary.dispose();
+  }
   const {
     instance: { exports: api },
-  } = await WebAssembly.instantiate(
-    readFileSync(dir + "encode-" + variant + ".wasm"),
-    {
-      env: {
-        abort() {
-          throw Error("AssemblyScript abort");
-        },
+  } = await WebAssembly.instantiate(module, {
+    env: {
+      abort() {
+        throw Error("AssemblyScript abort");
       },
     },
-  );
+  });
   const start =
       (api.__new
         ? api.__pin(api.__new(400000, 1))
@@ -61,6 +69,24 @@ for (const variant of [
         BigInt(a) | (BigInt(b) << 32n),
       );
     }
+  }
+  // Saturate the packed fields, including every possible position of the
+  // trailing partial word. The reference uses exact integer arithmetic.
+  for (let tail = 0; tail < 32; tail++) {
+    const p = start + tail,
+      n = 256 + tail;
+    data().fill(255, p, p + n);
+    const count = BigInt(n),
+      seed = 0xfffffffdn;
+    const sum = BigInt.asUintN(32, seed + 255n * count);
+    const total = BigInt.asUintN(
+      32,
+      7n + count * seed + (255n * count * (count + 1n)) / 2n,
+    );
+    assert.equal(
+      BigInt.asUintN(64, api.update(p, p + n, Number(seed), 7)),
+      (total << 32n) | sum,
+    );
   }
   assert.equal(api.update(start + 1, start, 3, 2), (2n << 32n) | 3n);
   assert.throws(
