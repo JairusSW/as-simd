@@ -6,6 +6,7 @@ case "$candidate" in
  auto) series=zlib; bases="plain off hand";;
  checksum) candidate=indexed; series=zlibchecksum; bases="indexed-off indexed-hand plain";;
  bulk) series=zlibbulk; bases="auto fused";;
+ auto-fused) series=zlibautofused; bases="plain auto fused";;
  fused) series=zlibfused; bases="auto hand";;
  indexed) series=zlibindexed; bases="swar plain auto";;
  swar) series=zlibswar; bases="swar-off swar-hand plain";;

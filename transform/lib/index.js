@@ -1,3 +1,6 @@
+import { CopyChecksums } from "./copy-checksum.js";
+import { weightedBytesEnabled } from "./weighted-sum.js";
+import { targetScheduleEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
@@ -62,6 +65,10 @@ export default class AsSimdTransform extends Transform {
         }
         module.runPasses(EXPOSE_PASSES);
         module.updateMaps();
+        if (weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true) && module.hasMemory() &&
+            !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
+            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory)))
+            new CopyChecksums(module).run();
         const vectors = new VectorOptimizer(module);
         if (module.getFeatures() & binaryen.Features.SIMD128)
             vectors.run();

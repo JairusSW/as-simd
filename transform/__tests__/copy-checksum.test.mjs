@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const dir = "build/copy-checksum-tests";
+mkdirSync(dir, { recursive: true });
+const source = readFileSync("corpora/zlib/encode.ts", "utf8");
+writeFileSync(dir + "/app.ts", 'export { encode } from "./encode";\n');
+const mutations = [
+  ["different copy source", "v128.load(input+i)", "v128.load(input+i+1)"],
+  ["tail skips a byte", "++i) store<u8>", "i+=2) store<u8>"],
+  ["read crosses chunk end", "input+consumed+len", "input+consumed+len+1"],
+  ["skipped scan bytes", "consumed += len", "consumed += len + 1"],
+  ["observable checksum store", "a += load<u8>(p);", "store<u8>(p, 7); a += load<u8>(p);"],
+  ["trapping modular reduction", "u32(pair) % 65521", "u32(pair) % load<u32>(input)"],
+  ["nonconstant chunk bound", "size-consumed, 5552", "size-consumed, load<u32>(input)"],
+];
+function compile(entry, mode, extra = []) {
+  const out = dir + "/" + entry + "-" + mode;
+  execFileSync(
+    "node_modules/.bin/asc",
+    [
+      dir + "/" + entry + ".ts",
+      "--config",
+      "none",
+      "--enable",
+      "simd",
+      "-O3",
+      "--use",
+      "HAND=0",
+      "--transform",
+      "./transform",
+      ...extra,
+      "-o",
+      out + ".wasm",
+      "-t",
+      out + ".wat",
+    ],
+    {
+      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: mode, AS_SIMD_WEIGHTED_BYTES: "1" },
+    },
+  );
+  return readFileSync(out + ".wasm");
+}
+for (const [reason, before, after] of mutations) {
+  assert.equal(source.split(before).length, 2, reason);
+  writeFileSync(dir + "/encode.ts", source.replace(before, after));
+  for (const entry of ["encode", "app"])
+    assert.deepEqual(compile(entry, "1"), compile(entry, "0"), reason + " (" + entry + ")");
+}
+writeFileSync(dir + "/encode.ts", source);
+for (const entry of ["encode", "app"]) {
+  const shared = ["--enable", "threads", "--sharedMemory", "--maximumMemory", "16"];
+  assert.deepEqual(compile(entry, "1", shared), compile(entry, "0", shared));
+  assert.notDeepEqual(compile(entry, "1"), compile(entry, "0"));
+  assert.match(readFileSync(dir + "/" + entry + "-1.wat", "utf8"), /v128\.store align=1/);
+}
+console.log(
+  "Copy/checksum fusion preserved separate loops for alias-sensitive, effectful and incomplete scans.",
+);

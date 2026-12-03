@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 out=build/corpora/zlib
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+export AS_SIMD_COPY_CHECKSUM=0
 for mode in plain off auto hand mixed pairs; do
   hand=0; set --
   case "$mode" in

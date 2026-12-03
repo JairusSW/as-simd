@@ -4,42 +4,50 @@ import { targetScheduleEnabled } from "./target.js";
 export function weightedBytesEnabled() {
     return targetScheduleEnabled(process.env["AS_SIMD_WEIGHTED_BYTES"], true);
 }
-export function foldWeightedBytes(m, func, expr) {
+export function weightedByteLoop(expr) {
     const parsed = byteLoop(expr);
-    if (!parsed ||
-        !m.hasMemory() ||
-        m.getMemoryInfo().shared ||
-        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
-        return expr;
-    const { pointer, end, loop, updates } = parsed;
+    if (!parsed)
+        return;
+    const { pointer, end, updates } = parsed;
+    if (b.getExpressionId(updates[updates.length - 1]) !== b.LocalSetId)
+        return;
     const last = b.getExpressionInfo(updates[updates.length - 1]);
-    if (last.id !== b.LocalSetId || last.isTee)
-        return expr;
+    if (last.isTee)
+        return;
     const total = last.index, outer = binary(last.value, b.AddInt32);
     if (!outer)
-        return expr;
-    const operand = local(outer.left) === total
-        ? outer.right
-        : local(outer.right) === total
-            ? outer.left
-            : 0;
+        return;
+    const operand = local(outer.left) === total ? outer.right : local(outer.right) === total ? outer.left : 0;
     if (!operand)
-        return expr;
-    const first = b.getExpressionInfo(updates.length === 2 ? updates[0] : operand);
-    if (first.id !== b.LocalSetId ||
-        (updates.length === 1) !== !!first.isTee ||
+        return;
+    const firstExpr = updates.length === 2 ? updates[0] : operand;
+    if (b.getExpressionId(firstExpr) !== b.LocalSetId)
+        return;
+    const first = b.getExpressionInfo(firstExpr);
+    if ((updates.length === 1) !== !!first.isTee ||
         (updates.length === 2 && local(operand) !== first.index))
-        return expr;
+        return;
     const sum = first.index, add = binary(first.value, b.AddInt32);
     if (!add || new Set([sum, total, pointer, end]).size !== 4)
-        return expr;
+        return;
     const byte = local(add.left) === sum
         ? load(add.right, 1)
         : local(add.right) === sum
             ? load(add.left, 1)
             : undefined;
     if (!byte || local(byte.ptr) !== pointer)
+        return;
+    return { ...parsed, sum, total };
+}
+export function foldWeightedBytes(m, func, expr, copyDelta) {
+    if (!m.hasMemory() ||
+        m.getMemoryInfo().shared ||
+        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
         return expr;
+    const parsed = weightedByteLoop(expr);
+    if (!parsed)
+        return expr;
+    const { pointer, end, loop, sum, total } = parsed;
     const raw = b;
     const slot = (t) => raw._BinaryenFunctionAddVar(func, t);
     if (!(m.getFeatures() & b.Features.SIMD128))
@@ -60,6 +68,9 @@ export function foldWeightedBytes(m, func, expr) {
         set(weights, zero()),
         m.loop(label, m.block(null, [
             set(input, m.v128.load(0, 1, g(pointer))),
+            ...(copyDelta === undefined
+                ? []
+                : [m.v128.store(0, 1, i.add(g(pointer), g(copyDelta)), v(input))]),
             set(prior, w.add(v(prior), v(sums))),
             set(sums, w.add(v(sums), w.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(v(input))))),
             set(weights, w.add(v(weights), weighted)),
@@ -70,6 +81,11 @@ export function foldWeightedBytes(m, func, expr) {
         set(total, i.add(g(total), i.add(i.mul(i.sub(g(pointer), g(start)), g(sum)), hsum(weights)))),
         set(sum, i.add(g(sum), hsum(sums))),
     ]);
+    if (copyDelta !== undefined) {
+        const guard = b.getExpressionInfo(loop.body);
+        const raw = b;
+        raw._BinaryenBlockInsertChildAt(guard.ifTrue, 0, i.store8(0, 1, i.add(g(pointer), g(copyDelta)), i.load8_u(0, 1, g(pointer))));
+    }
     return m.block(null, [
         m.if(i.and(i.lt_u(g(pointer), g(end)), i.ge_u(remain(), c(16))), fast),
         expr,
