@@ -92,3 +92,19 @@ export function retainInverted(p: usize): i32 {
   }
   return (i8x16.bitmask(saved) << 16) | finalMask;
 }
+
+class ObservedOffset {
+  @operator("+") static plus(_: ObservedOffset, ptr: usize): usize {
+    addressCalls++;
+    return ptr;
+  }
+}
+const outerIndex = new ObservedOffset();
+export function scopedOffset(dst: usize, first: usize, second: usize, local: bool): void {
+  if (local) {
+    let outerIndex: u32 = 1;
+    v128.store(dst, v128.load(second + outerIndex));
+    return;
+  }
+  v128.store(dst, v128.or(v128.load(first), v128.load(outerIndex + second)));
+}

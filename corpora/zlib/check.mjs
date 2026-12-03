@@ -20,6 +20,7 @@ for (const variant of [
   "swar",
   "swar-off",
   "swar-hand",
+  "indexed",
 ]) {
   const {
     instance: { exports: api },

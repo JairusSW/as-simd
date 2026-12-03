@@ -19,7 +19,7 @@ async function compile(name, flags, enabled) {
       "-o",
       file,
     ],
-    { env: { ...process.env, AS_SIMD_REUSE_LOADS: enabled } },
+    { env: { ...process.env, AS_SIMD_REUSE_LOADS: enabled, AS_SIMD_INTEGER_INDICES: "1" } },
   );
   const {
     instance: { exports: api },
@@ -58,6 +58,7 @@ for (const api of [native, boxed, reused]) {
     () => api.orderedLoads(p, end - 9, 1),
     WebAssembly.RuntimeError,
   );
+  assert.throws(() => api.scopedOffset(p, end-9, p, false), WebAssembly.RuntimeError);
   assert.equal(api.observed(), 0);
   assert.throws(() => api.indexedCopy(p, end - 9, 1), WebAssembly.RuntimeError);
   assert.deepEqual(bytes.slice(p, p + 16), before);

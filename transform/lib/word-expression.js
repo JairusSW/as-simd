@@ -1,4 +1,5 @@
-import { BinaryExpression, CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { simdTarget } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { simpleType, walk } from "./source-tree.js";
@@ -133,8 +134,12 @@ function shuffleWords(expr, injected, vectors) {
     }).join(" | "));
 }
 function pureAddress(expr, pointers) {
-    if (expr instanceof IdentifierExpression)
-        return pointers.has(expr.text);
+    if (expr instanceof IdentifierExpression) {
+        const scope = pointers.get(expr.text);
+        return (!!scope &&
+            expr.range.start >= scope.range.start &&
+            expr.range.end <= scope.range.end);
+    }
     if (expr instanceof IntegerLiteralExpression)
         return true;
     return (expr instanceof BinaryExpression &&
@@ -175,10 +180,15 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
         return [];
     const helpers = new Map();
     const definitions = [];
+    const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
+    const setting = process.env["AS_SIMD_INTEGER_INDICES"];
+    const integerIndices = indexed && (setting === "1" || (setting !== "0" && simdTarget() === "x64"));
+    const addressType = (type) => simpleType(type, "usize") ||
+        (integerIndices && (simpleType(type, "i32") || simpleType(type, "u32")));
     for (const fn of functions) {
-        const pointers = new Set(fn.signature.parameters
-            .filter((p) => simpleType(p.type, "usize"))
-            .map((p) => p.name.text));
+        const pointers = new Map(fn.signature.parameters
+            .filter((p) => addressType(p.type))
+            .map((p) => [p.name.text, fn.body]));
         const vectors = new Set();
         const scalars = new Map();
         const seen = new Set();
@@ -191,9 +201,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
                 simpleType(p.type, p.type.name.identifier.text))
                 scalars.set(p.name.text, p.type.name.identifier.text);
         }
-        const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
         let nested = false;
-        walk(fn.body, (n) => {
+        const scopes = new WeakMap();
+        walk(fn.body, (n, parent) => {
+            const scope = n instanceof BlockStatement || n instanceof ForStatement
+                ? n
+                : parent && scopes.get(parent);
+            if (scope)
+                scopes.set(n, scope);
             if (n instanceof FunctionDeclaration)
                 nested = true;
             if (n instanceof VariableDeclaration) {
@@ -201,8 +216,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
                 if (seen.has(name))
                     ambiguous.add(name);
                 seen.add(name);
-                if (indexed && simpleType(n.type ?? undefined, "usize"))
-                    pointers.add(name);
+                if (scope && indexed && addressType(n.type ?? undefined))
+                    pointers.set(name, scope);
                 if (simpleType(n.type ?? undefined, "v128") ||
                     (!n.type && n.initializer && operation(n.initializer) === "load"))
                     vectors.add(name);
