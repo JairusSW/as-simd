@@ -46,3 +46,11 @@ export function orderedLiteral(ptr: usize): StaticArray<v128> {
 export function copied(buffer: StaticArray<v128>, begin: i32, end: i32): StaticArray<v128> {
   return buffer.slice<StaticArray<v128>>(begin, end);
 }
+
+export function staticCopy(buffer: StaticArray<v128>, begin: i32, end: i32): StaticArray<v128> {
+  return StaticArray.slice(StaticArray.slice<v128>(buffer), begin, end);
+}
+
+export function staticLiteral(): StaticArray<v128> {
+  return StaticArray.slice<v128>([i64x2(7, 11), i64x2(13, 17)], 1);
+}

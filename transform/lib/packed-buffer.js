@@ -328,6 +328,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
     const atReceivers = new Set();
     const chained = new Map();
     const receivers = new Map();
+    const staticSlices = new Set();
     function origin(value) {
         while (receivers.has(value))
             value = receivers.get(value);
@@ -357,7 +358,15 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     const method = node.expression.property.text;
                     const receiver = node.expression.expression;
                     const argc = node.args.length;
-                    if (!node.typeArguments?.length && method === "at" && argc === 1) {
+                    if (receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
+                        method === "slice" && argc >= 1 && argc <= 3 && (!node.typeArguments?.length ||
+                        (node.typeArguments.length === 1 && isLane(node.typeArguments[0], bufferAliases(source).lanes) &&
+                            !bufferAliases(source).shadowed.has(node.typeArguments[0])))) {
+                        staticSlices.add(node);
+                        chained.set(node.args[0], [node, parent]);
+                        receivers.set(node, node.args[0]);
+                    }
+                    else if (!node.typeArguments?.length && method === "at" && argc === 1) {
                         atReceivers.add(receiver);
                         if (process.env["AS_SIMD_PACKED_AT"] !== "0")
                             atCalls.set(receiver, node);
@@ -483,6 +492,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
     }
     const packed = new Set();
     const elements = new Map();
+    const slicesBySlot = new Map();
     const resolved = new Set();
     const inspectedCalls = new Set();
     for (const fn of functions) {
@@ -550,8 +560,12 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                 continue;
             let value = node;
             let parent = directParent;
-            while (chained.has(value))
+            const slices = [];
+            while (chained.has(value)) {
                 [value, parent] = chained.get(value);
+                if (value instanceof CallExpression && staticSlices.has(value))
+                    slices.push(value);
+            }
             const access = parent instanceof ElementAccessExpression && parent.expression === value
                 ? parent
                 : atCalls.get(value);
@@ -561,6 +575,9 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     packed.add(access);
             }
             const target = inputs.get(value);
+            if (target && slices.length) {
+                slicesBySlot.set(target, [...(slicesBySlot.get(target) ?? []), ...slices]);
+            }
             if (target && node instanceof CallExpression && identities.has(node)) {
                 inputs.set(node.args[0], target);
                 resolved.add(value);
@@ -612,6 +629,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             }
             if (!producer)
                 continue;
+            if (!target && slices.length)
+                slicesBySlot.set(producer, [...(slicesBySlot.get(producer) ?? []), ...slices]);
             if (target) {
                 connect(producer, target);
                 resolved.add(value);
@@ -634,6 +653,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             invalid.add(fn);
     const seen = new Set();
     let changed = false;
+    const packedSlices = new Set();
     for (const start of edges.keys()) {
         if (seen.has(start))
             continue;
@@ -656,6 +676,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                 packed.add(use);
             if (native)
                 continue;
+            for (const call of slicesBySlot.get(binding) ?? [])
+                packedSlices.add(call);
             for (const rewrite of literals.get(binding) ?? [])
                 rewrite();
             for (const init of constructors.get(binding) ?? []) {
@@ -675,6 +697,12 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             }
         }
         changed = true;
+    }
+    for (const call of packedSlices) {
+        const receiver = call.args.shift();
+        call.expression = Node.createPropertyAccessExpression(receiver, Node.createIdentifierExpression("slice", call.range), call.range);
+        call.typeArguments = null;
+        changedSources?.add(call.range.source);
     }
     if ((changed || packed.size) &&
         process.env["AS_SIMD_PACKED_TRANSFERS"] !== "0")

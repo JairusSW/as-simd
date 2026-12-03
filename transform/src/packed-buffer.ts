@@ -434,6 +434,7 @@ function lowerGroups(
   const atReceivers = new Set<Node>();
   const chained = new Map<Node, [CallExpression, Node | null]>();
   const receivers = new Map<Node, Node>();
+  const staticSlices = new Set<CallExpression>();
   function origin(value: Node): Node {
     while (receivers.has(value)) value = receivers.get(value)!;
     return value;
@@ -463,7 +464,14 @@ function lowerGroups(
           const method = node.expression.property.text;
           const receiver = node.expression.expression;
           const argc = node.args.length;
-          if (!node.typeArguments?.length && method === "at" && argc === 1) {
+          if (receiver instanceof IdentifierExpression && receiver.text === "StaticArray" &&
+              method === "slice" && argc >= 1 && argc <= 3 && (!node.typeArguments?.length ||
+                (node.typeArguments.length === 1 && isLane(node.typeArguments[0], bufferAliases(source).lanes) &&
+                 !bufferAliases(source).shadowed.has(node.typeArguments[0])))) {
+            staticSlices.add(node);
+            chained.set(node.args[0], [node, parent]);
+            receivers.set(node, node.args[0]);
+          } else if (!node.typeArguments?.length && method === "at" && argc === 1) {
             atReceivers.add(receiver);
             if (process.env["AS_SIMD_PACKED_AT"] !== "0") atCalls.set(receiver, node);
           } else if ((!node.typeArguments?.length && (
@@ -593,6 +601,7 @@ function lowerGroups(
 
   const packed = new Set<Node>();
   const elements = new Map<Slot, Node[]>();
+  const slicesBySlot = new Map<Slot, CallExpression[]>();
   const resolved = new Set<Node>();
   const inspectedCalls = new Set<Node>();
   for (const fn of functions) {
@@ -663,7 +672,11 @@ function lowerGroups(
       if (assignedNames.has(node) || receivers.has(node)) continue; // Account for the entire chain at its receiver.
       let value = node;
       let parent = directParent;
-      while (chained.has(value)) [value, parent] = chained.get(value)!;
+      const slices: CallExpression[] = [];
+      while (chained.has(value)) {
+        [value, parent] = chained.get(value)!;
+        if (value instanceof CallExpression && staticSlices.has(value)) slices.push(value);
+      }
       // Native vector arrays always use inline 16-byte elements, including
       // parameters whose allocation site belongs to another module.
       const access =
@@ -675,6 +688,9 @@ function lowerGroups(
         if (list?.length === 1 && vectorArray(list[0].type)) packed.add(access);
       }
       const target = inputs.get(value);
+      if (target && slices.length) {
+        slicesBySlot.set(target, [...(slicesBySlot.get(target) ?? []), ...slices]);
+      }
       if (target && node instanceof CallExpression && identities.has(node)) {
         inputs.set(node.args[0], target);
         resolved.add(value);
@@ -726,6 +742,8 @@ function lowerGroups(
           producer = list[0];
       }
       if (!producer) continue;
+      if (!target && slices.length)
+        slicesBySlot.set(producer, [...(slicesBySlot.get(producer) ?? []), ...slices]);
       if (target) {
         connect(producer, target);
         resolved.add(value);
@@ -746,6 +764,7 @@ function lowerGroups(
 
   const seen = new Set<Slot>();
   let changed = false;
+  const packedSlices = new Set<CallExpression>();
   for (const start of edges.keys()) {
     if (seen.has(start)) continue;
     const group: Slot[] = [start];
@@ -767,6 +786,7 @@ function lowerGroups(
       changedSources?.add(binding.range.source);
       for (const use of elements.get(binding) ?? []) packed.add(use);
       if (native) continue;
+      for (const call of slicesBySlot.get(binding) ?? []) packedSlices.add(call);
       for (const rewrite of literals.get(binding) ?? []) rewrite();
       for (const init of constructors.get(binding) ?? []) {
         changedSources?.add(init.range.source);
@@ -791,6 +811,15 @@ function lowerGroups(
       }
     }
     changed = true;
+  }
+  // Convert static calls after literal operands have been replaced in their
+  // original argument slots. Moving the receiver preserves evaluation order.
+  for (const call of packedSlices) {
+    const receiver = call.args.shift()!;
+    call.expression = Node.createPropertyAccessExpression(receiver,
+      Node.createIdentifierExpression("slice", call.range), call.range);
+    call.typeArguments = null;
+    changedSources?.add(call.range.source);
   }
   if (
     (changed || packed.size) &&

@@ -40,6 +40,9 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
     assert.equal(bytes.getBigInt64(literal + 40, true), 34n);
     assert.equal(api.read(api.literal(false), 0), 34n);
     for (const [begin, end, count] of [[-2, 3, 2], [3, 1, 0], [-100, 100, 3]]) {
+      const second = api.staticCopy(literal, begin, end);
+      assert.equal(bytes.getUint32(second - 4, true), 16 * count);
+      if (count) assert.equal(api.read(second, 0), api.read(literal, count === 2 ? 1 : 0));
       const copy = api.__pin(api.copied(literal, begin, end));
       assert.notEqual(copy, literal);
       assert.equal(bytes.getUint32(copy - 4, true), 16 * count);
@@ -52,6 +55,9 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
       api.__collect();
       api.__unpin(copy);
     }
+    const slicedLiteral = api.staticLiteral();
+    assert.equal(bytes.getUint32(slicedLiteral - 4, true), 16);
+    assert.equal(api.read(slicedLiteral, 0), 17n);
     api.__unpin(literal);
     const long = api.longLiteral();
     assert.equal(bytes.getUint32(long - 4, true), 17 * 16);
