@@ -427,7 +427,11 @@ for (const simd of [false,true]) {
   const name = "directory-buffer-" + (simd ? "native" : "swar");
   compileVectors(name, "linked-arrays/directory.ts", simd);
   const {instance:{exports:api}}=await WebAssembly.instantiate(readFileSync(output+"/"+name+".wasm"),imports);
+  const barrel = "barrel-buffer-" + (simd ? "native" : "swar");
+  compileVectors(barrel, "linked-arrays/import-barrel.ts", simd);
+  const {instance:{exports:barrelApi}}=await WebAssembly.instantiate(readFileSync(output+"/"+barrel+".wasm"),imports);
   for(const [lo,hi] of [[17n,139n],[-11n,23n],[0x100000001n,-57n]]) {
+    assert.equal(barrelApi.raw(lo,hi),lo+hi);
     assert.equal(api.readDirectory(lo,hi),lo+hi);
     assert.equal(api.readBoth(lo,hi),lo+hi+7n);
   }

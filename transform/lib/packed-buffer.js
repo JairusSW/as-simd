@@ -117,28 +117,54 @@ export function lowerImportedBuffers(sources, allSources, alias, globalTargets) 
                 s.signature.parameters.some((p) => vectorArray(p.type))));
         if (!providers.length)
             continue;
-        const imports = new Map(providers.map((fn) => [fn.name.text, []]));
-        let opaque = false;
-        const path = source.internalPath;
-        for (const { owner, stmt } of incoming.get(path) ?? []) {
-            if (!eligible.has(owner) ||
-                !(stmt instanceof ImportStatement) ||
-                !stmt.declarations) {
-                opaque = true;
-                break;
-            }
-            for (const decl of stmt.declarations)
-                imports.get(decl.foreignName.text)?.push({
-                    source: owner,
-                    name: decl.name,
-                    foreign: decl.foreignName,
-                });
-        }
-        if (opaque)
-            continue;
         for (const fn of providers) {
-            const uses = imports.get(fn.name.text);
-            if (!uses.length)
+            const uses = [];
+            const pending = [{ path: source.internalPath, name: fn.name.text }];
+            const seen = new Set();
+            let opaque = false;
+            while (pending.length && !opaque) {
+                const { path, name } = pending.pop();
+                const symbol = path + "/" + name;
+                if (seen.has(symbol))
+                    continue;
+                seen.add(symbol);
+                if (globalTargets.has(symbol)) {
+                    opaque = true;
+                    break;
+                }
+                for (const { owner, stmt } of incoming.get(path) ?? []) {
+                    if (stmt instanceof ImportStatement && stmt.declarations) {
+                        for (const decl of stmt.declarations) {
+                            if (decl.foreignName.text !== name)
+                                continue;
+                            if (!eligible.has(owner)) {
+                                opaque = true;
+                                break;
+                            }
+                            uses.push({ source: owner, name: decl.name, foreign: decl.foreignName });
+                        }
+                    }
+                    else if (stmt instanceof ExportStatement) {
+                        const aliases = stmt.members
+                            ? stmt.members.filter(m => m.localName.text === name).map(m => m.exportedName.text)
+                            : name === "default" ? [] : [name];
+                        if (!aliases.length)
+                            continue;
+                        if (!eligible.has(owner) || owner.sourceKind !== 0 ||
+                            (!stmt.members && owner.statements.length !== 1)) {
+                            opaque = true;
+                            break;
+                        }
+                        for (const alias of aliases)
+                            pending.push({ path: owner.internalPath, name: alias });
+                    }
+                    else {
+                        opaque = true;
+                        break;
+                    }
+                }
+            }
+            if (opaque || !uses.length)
                 continue;
             linked.set(fn, uses);
             participants.add(source);
