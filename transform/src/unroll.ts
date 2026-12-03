@@ -1,3 +1,4 @@
+import { batchMaskCounts } from "./batched-counts.js";
 import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
@@ -378,10 +379,11 @@ export class VectorLoopUnroller {
     // A guard such as pos + 16 <= len compares the wrapped sum. Use
     // that same value in the distance proof, including on signed wrap.
     const window = range && node<b.BinaryInfo>(range.left, b.BinaryId);
+    const batchCounts = process.env["AS_SIMD_BATCH_COUNTS"] !== "0";
     const windowed =
       window?.op === b.AddInt32 &&
       !!node<b.ConstInfo>(window.right, b.ConstId) &&
-      simdTarget() === "x64" &&
+      (simdTarget() === "x64" || batchCounts) &&
       process.env["AS_SIMD_WINDOW_LOOPS"] !== "0";
     const budget = {
       nodes: 128,
@@ -472,6 +474,7 @@ export class VectorLoopUnroller {
       }
       if (compact) return expr;
     }
+    let batchedCounts = 0;
     const initializers: number[] = [];
     let backedge: (() => number) | undefined;
     if (range) {
@@ -505,6 +508,14 @@ export class VectorLoopUnroller {
             : m.i32.gt_u(distance(), m.i32.const(lookahead)),
         );
       };
+      if (windowed && inclusive && step === 16 && strides.size === 1 &&
+          budget.loads === 1 && !budget.stores && batchCounts) {
+        batchedCounts = batchMaskCounts(m, func, body, induction.index, label + "-counts",
+          () => m.i32.and(m.copyExpression(guard.condition), m.i32.ge_u(distance(), m.i32.const(127 * step))),
+          (x, i) => new InductionOffsets(m, strides, i).copy(x));
+      }
+      if (windowed && simdTarget() !== "x64")
+        return batchedCounts ? m.block(null, [batchedCounts, expr]) : expr;
       const groupBytes = factor * step;
       if (
         windowed &&
@@ -641,6 +652,7 @@ export class VectorLoopUnroller {
         ? this.rewrite(expr, func, true)
         : expr;
     return m.block(null, [
+      ...(batchedCounts ? [batchedCounts] : []),
       ...(bulk ? [bulk.expression] : []),
       m.if(
         enough(),
