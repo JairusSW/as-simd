@@ -93,8 +93,8 @@ for (const engine of ["node","bun"]) {
     add(["hub", "zlibswar", engine, base].join("-"), "zlib", "app-" + base, "app-swar");
   for (const mode of ["mixed", "pairs"]) for (const base of ["auto", "hand"])
     add(["hub", "zlib" + mode, engine, base].join("-"), "zlib", "app-" + base, "app-" + mode);
-  for (const base of ["plain", "off", "hand"])
-    add(["hub", "zlib", engine, base].join("-"), "zlib", "app-" + base, "app-auto");
+  for (const host of ["hub", "arm64"]) for (const base of ["plain", "off", "hand"])
+    add([host, "zlib", engine, base].join("-"), "zlib", "app-" + base, "app-auto");
   for (const size of [512, 65536]) for (const base of ["plain", "hand"])
     add(["hub", "scalarc16", engine, size, base].join("-"), "flac", "stream-" + base, "stream-auto");
   for(const host of ["hub","arm64"]) for(const base of ["off","plain","hand","direct"])
@@ -105,8 +105,8 @@ for (const engine of ["node","bun"]) {
   for (const [series, candidate, bases] of [
     ["hsumnarrow", "narrow-auto", ["narrow-plain", "narrow-hand", "narrow-direct"]],
     ["hsumentry", "narrow-count", ["narrow-plain", "narrow-auto", "narrow-hand", "narrow-direct"]],
-  ]) for (const base of bases)
-    add(["hub", series, engine, base].join("-"), "horizontal-sum", base, candidate);
+  ]) for (const host of ["hub", "arm64"]) for (const base of bases)
+    add([host, series, engine, base].join("-"), "horizontal-sum", base, candidate);
   for (const base of ["assoc-plain", "assoc-off"])
     add(["hub", "hsumassoc", engine, base].join("-"), "horizontal-sum", base, "assoc-auto");
   for(const model of ["encoder","canada","citm_catalog","twitter"])
@@ -906,6 +906,7 @@ for (const [file, modules] of [
   ["hub-endian-decode-code", [...["plain","auto","swar","last"].map(key=>"endian/"+key), ...[0,1,2].map(key=>"utf-word-packing/prefix-"+key)]],
   ["hub-reduction-native", ["scene-plain","scene-auto","scene-direct","lanes-plain","lanes-auto"].map(n=>"horizontal-sum/"+n)],
   ["hub-word-swizzle-code", ["endian/swizzle"]],
+  ["hub-weighted-code", ["auto", "hand", "mixed", "pairs"].map(mode => "zlib/encode-" + mode)],
   ["hub-xxh64-code", ["simd", "mixed", "gp", "auto"].map(mode => "xxhash64/hash-" + mode)],
   ["hub-masked-extrema-code", ["bit-select/0", "bit-select/1", "bit-select/plain", "bit-select/auto"]],
 ]) {
