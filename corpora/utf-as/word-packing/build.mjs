@@ -5,7 +5,8 @@ import {
   readFileSync,
   writeFileSync,
   symlinkSync,
-  existsSync,
+  readlinkSync,
+  unlinkSync,
 } from "node:fs";
 import { resolve } from "node:path";
 const profile = Object.fromEntries(
@@ -18,8 +19,14 @@ for (const [name, path] of [
   ["utf-as", pkg],
   ["as-simd", process.cwd()],
 ]) {
-  if (!existsSync(dir + "/node_modules/" + name))
-    symlinkSync(path, dir + "/node_modules/" + name);
+  const link = dir + "/node_modules/" + name;
+  try {
+    if (readlinkSync(link) === path) continue;
+    unlinkSync(link);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  symlinkSync(path, link);
 }
 const base = readFileSync(pkg + "/assembly/utf/utf8_swar.ts", "utf8").replace(
   'from "./utf8";',
@@ -83,10 +90,11 @@ for (const [mode, path, transform, enabled] of [
   ["installed-0", "utf-as/assembly/utf/utf8_swar", true, false],
   ["installed-1", "utf-as/assembly/utf/utf8_swar", true, true],
   ["native", "utf-as/assembly/utf/utf8", false, false],
+  ["simd-auto", "utf-as/assembly/utf/utf8", true, true],
 ]) {
   writeFileSync(
     dir + "/installed.ts",
-    mode === "native"
+    path === "utf-as/assembly/utf/utf8"
       ? 'export {utf8_to_utf16le, utf16le_to_utf8} from "' + path + '";'
       : exports.replace("./kernel", path),
   );
@@ -121,6 +129,7 @@ execFileSync(
     dir + "/installed-0.wasm",
     dir + "/installed-1.wasm",
     dir + "/native.wasm",
+    dir + "/simd-auto.wasm",
     dir + "/installed-swar.wasm",
     "--verify",
   ],

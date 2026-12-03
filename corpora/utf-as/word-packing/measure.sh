@@ -7,6 +7,8 @@ case ${4:-source} in
   source) series=packutf; bases="plain pair"; candidate=auto ;;
   installed) series=libwordutf; bases="installed-0 pair native"; candidate=installed-1 ;;
   swar) series=libwordutf; bases="installed-swar"; candidate=installed-1 ;;
+  payloads) : "${UTF_BENCH_PAYLOADS:?expected json-as payload directory}"; series=docwordutf; bases="installed-swar native"; candidate=installed-1 ;;
+  simd) : "${UTF_BENCH_PAYLOADS:?expected json-as payload directory}"; series=docsimdutf; bases="native"; candidate=simd-auto ;;
   *) exit 2 ;;
 esac
 for engine in node bun; do

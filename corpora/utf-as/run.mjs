@@ -2,9 +2,21 @@ import { createHash } from "node:crypto";
 import { hostSnapshot } from "../host-snapshot.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const verify = process.argv.includes("--verify");
+const repeats = Number(process.env.UTF_BENCH_REPEATS ?? 1024);
+const repeatCalls = Number(process.env.UTF_BENCH_CALLS ?? 128);
+assert.ok(Number.isSafeInteger(repeats) && repeats > 0 && repeats <= 1024);
+assert.ok(Number.isSafeInteger(repeatCalls) && repeatCalls > 0);
+const payloadDir = process.env.UTF_BENCH_PAYLOADS;
+const inputs = payloadDir ? ["canada","citm_catalog","twitter"].map(seed => {
+  const data = readFileSync(join(payloadDir,seed+".min.json"));
+  return {seed, text: new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(data)};
+}) : ["The quick brown fox jumps over the lazy dog. ", "Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. "]
+    .map(seed => ({seed, text:seed.repeat(repeats)}));
+const dst = payloadDir ? Math.ceil(Math.max(...inputs.map(({text}) => Math.max(text.length*2,Buffer.byteLength(text))))/16)*16 : 524288;
 const modules = [];
 for (const path of process.argv.slice(2).filter((x) => x !== "--verify")) {
   const bytes = readFileSync(path);
@@ -17,21 +29,17 @@ for (const path of process.argv.slice(2).filter((x) => x !== "--verify")) {
       },
     },
   });
-  const ptr = e.__pin(e.__new(1048576, 1));
+  const ptr = e.__pin(e.__new(dst*2, 1));
   modules.push({ e, ptr, moduleHash: hash(bytes) });
 }
 const host = verify ? {} : hostSnapshot();
-for (const seed of [
-  "The quick brown fox jumps over the lazy dog. ",
-  "Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ",
-]) {
-  const text = seed.repeat(1024);
+for (const {seed, text} of inputs) {
   for (const decode of [true, false]) {
     const input = Buffer.from(text, decode ? "utf8" : "utf16le");
+    const callsPerRound = payloadDir ? Math.ceil(16777216/input.length) : repeatCalls;
     const expected = Buffer.from(text, decode ? "utf16le" : "utf8");
     const calls = modules.map(({ e, ptr }) => {
       new Uint8Array(e.memory.buffer, ptr, input.length).set(input);
-      const dst = 524288;
       const call = decode
         ? () => e.utf8_to_utf16le(ptr, input.length, ptr + dst)
         : () => e.utf16le_to_utf8(ptr, text.length, ptr + dst);
@@ -48,7 +56,7 @@ for (const seed of [
       const times = [];
       for (const i of r % 2 ? [1, 0] : [0, 1]) {
         const start = performance.now();
-        for (let k = 0; k < 128; k++) calls[i]();
+        for (let k = 0; k < callsPerRound; k++) calls[i]();
         times[i] = performance.now() - start;
       }
       if (r >= 0) samples.push(times);
@@ -58,7 +66,8 @@ for (const seed of [
         ...host,
         inputSha256: hash(input),
         moduleSha256: modules.map((module) => module.moduleHash),
-        callsPerRound: 128,
+        callsPerRound,
+        ...(payloadDir ? {payload:seed} : {repeats}),
         decode,
         seed,
         arch: process.arch,
