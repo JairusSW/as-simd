@@ -19,6 +19,32 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 
+// These fallback methods read their vector arguments and construct a fresh
+// result. A later iteration may overwrite the original load's private slot.
+const freshBitwise = new Map([
+  ["and", 2],
+  ["or", 2],
+  ["xor", 2],
+  ["andnot", 2],
+  ["not", 1],
+  ["bitselect", 3],
+]);
+function readsWords(
+  call: CallExpression,
+  value: IdentifierExpression,
+): boolean {
+  const member = call.expression;
+  return (
+    process.env["AS_SIMD_REUSE_BITWISE"] !== "0" &&
+    member instanceof PropertyAccessExpression &&
+    member.expression instanceof IdentifierExpression &&
+    member.expression.text === "v128" &&
+    !call.typeArguments?.length &&
+    freshBitwise.get(member.property.text) === call.args.length &&
+    call.args.includes(value)
+  );
+}
+
 /** Reuse a function-local box for a loop load only when all consumers read
  * its words immediately. A local used by any other caller retains value identity. */
 export function reuseLoopLoads(
@@ -64,9 +90,10 @@ export function reuseLoopLoads(
         )
           readOnly &&=
             parent instanceof CallExpression &&
-            parent.args.includes(node) &&
-            parent.expression instanceof IdentifierExpression &&
-            generated.has(parent.expression.text);
+            (readsWords(parent, node) ||
+              (parent.args.includes(node) &&
+                parent.expression instanceof IdentifierExpression &&
+                generated.has(parent.expression.text)));
       });
       if (readOnly) safe.add(index);
     }
@@ -123,6 +150,8 @@ export function reuseLoopLoads(
       if (
         !uses.every(([id, parent]) => {
           if (id === variable.name) return true;
+          if (parent instanceof CallExpression && readsWords(parent, id))
+            return true;
           if (
             !(parent instanceof CallExpression) ||
             !(parent.expression instanceof IdentifierExpression)

@@ -75,3 +75,20 @@ export function orderedLoads(dst: usize, a: usize, offset: usize): void {
 export function indexedCopy(dst: usize, a: usize, offset: usize): void {
   v128.store(dst, v128.load(a + offset));
 }
+
+@inline function invert(v: v128): v128 {
+  return v128.not(v);
+}
+
+// The result of a bitwise operation can escape while its input slot is reused.
+export function retainInverted(p: usize): i32 {
+  let saved = i8x16.splat(0);
+  let finalMask = 0;
+  for (let i = 0; i < 3; i++) {
+    const value = v128.load(p + 16 * i);
+    const inverted = invert(value);
+    if (i == 0) saved = inverted;
+    finalMask = i8x16.bitmask(inverted);
+  }
+  return (i8x16.bitmask(saved) << 16) | finalMask;
+}

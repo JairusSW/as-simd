@@ -40,6 +40,9 @@ for (const api of [native, boxed, reused]) {
   const bytes = new Uint8Array(api.memory.buffer);
   bytes.fill(0, p, p + 64);
   bytes[p + 1] = 128;
+  bytes.fill(128, p + 32, p + 48);
+  assert.equal(api.retainInverted(p) >>> 0, 0xfffd0000);
+  bytes.fill(0, p + 32, p + 48);
   assert.equal(api.escape(p, false), 2);
   assert.equal(api.escape(p, true), 2);
   assert.equal(api.escapeDefaultOnly(p), 2);
