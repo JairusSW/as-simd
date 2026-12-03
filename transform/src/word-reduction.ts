@@ -1,0 +1,92 @@
+import {
+  BinaryExpression,
+  CallExpression,
+  Expression,
+  IdentifierExpression,
+  IntegerLiteralExpression,
+  ParenthesizedExpression,
+  PropertyAccessExpression,
+  Token,
+} from "assemblyscript/dist/assemblyscript.js";
+
+const operators = new Map([
+  [Token.Ampersand, "&"],
+  [Token.Bar, "|"],
+  [Token.Caret, "^"],
+]);
+
+// Sign extension distributes over these three bitwise operations. Delay it
+// until after the last lane, when the caller's i32 return type is known.
+export function wordReduction(
+  root: Expression,
+  injected: readonly string[],
+  vectors: Set<string>,
+) {
+  if (!(root instanceof BinaryExpression)) return;
+  const op = operators.get(root.operator);
+  if (!op) return;
+  let vector: IdentifierExpression | undefined,
+    method = "",
+    bits = 0;
+  const lanes = new Set<number>();
+  function visit(expr: Expression): boolean {
+    if (expr instanceof ParenthesizedExpression) return visit(expr.expression);
+    if (expr instanceof BinaryExpression)
+      return (
+        expr.operator === rootOperator && visit(expr.left) && visit(expr.right)
+      );
+    if (!(expr instanceof CallExpression) || expr.typeArguments?.length)
+      return false;
+    if (
+      expr.expression instanceof IdentifierExpression &&
+      /^(u32|i32)$/.test(expr.expression.text) &&
+      expr.args.length === 1
+    )
+      return visit(expr.args[0]);
+    const member = expr.expression;
+    if (
+      !(member instanceof PropertyAccessExpression) ||
+      !(member.expression instanceof IdentifierExpression) ||
+      expr.args.length !== 2
+    )
+      return false;
+    const ns = member.expression.text,
+      name = member.property.text;
+    if (!injected.includes(ns)) return false;
+    const width =
+      ns === "i8x16" ? 8 : ns === "i16x8" ? 16 : ns === "i32x4" ? 32 : 0;
+    if (
+      !width ||
+      !(width === 32
+        ? name === "extract_lane"
+        : /^extract_lane_[us]$/.test(name))
+    )
+      return false;
+    const [value, index] = expr.args;
+    if (
+      !(value instanceof IdentifierExpression) ||
+      !vectors.has(value.text) ||
+      !(index instanceof IntegerLiteralExpression)
+    )
+      return false;
+    if (
+      vector &&
+      (vector.text !== value.text || method !== name || bits !== width)
+    )
+      return false;
+    const lane = i64_to_f64(index.value);
+    if (lane < 0 || lane >= 128 / width || lanes.has(lane)) return false;
+    vector = value;
+    method = name;
+    bits = width;
+    lanes.add(lane);
+    return true;
+  }
+  const rootOperator = root.operator;
+  if (!visit(root) || !vector || lanes.size !== 128 / bits) return;
+  const statements = [`let x = v.lo ${op} v.hi;`];
+  for (let shift = 32; shift >= bits; shift >>= 1)
+    statements.push(`x = x ${op} (x >> ${shift});`);
+  const type = (method.endsWith("_s") ? "i" : "u") + bits;
+  return { vector, body: statements.join(" ") + ` return ${type}(x);` };
+}

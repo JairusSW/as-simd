@@ -9,11 +9,14 @@ import {
   IdentifierExpression,
   ParameterNode,
   NamedTypeNode,
+  ReturnStatement,
+  Node,
   PropertyAccessExpression,
   Source,
   Token,
   VariableDeclaration,
 } from "assemblyscript/dist/assemblyscript.js";
+import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { simpleType, walk } from "./source-tree.js";
 
@@ -280,6 +283,33 @@ export function lowerWordExpressions(
       scalars.delete(name);
     }
     walk(fn.body!, (node) => {
+      if (
+        node instanceof ReturnStatement &&
+        node.value &&
+        process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0"
+      ) {
+        const returnType = ["i32", "u32"].find((type) =>
+          simpleType(fn.signature.returnType, type),
+        );
+        const fold = returnType && wordReduction(node.value, injected, vectors);
+        if (fold) {
+          const key = returnType + fold.body;
+          let name = helpers.get(key);
+          if (!name) {
+            name = prefix + helpers.size;
+            helpers.set(key, name);
+            definitions.push(
+              `function ${name}(v: ${prefix}.Vector): ${returnType} { ${fold.body} }`,
+            );
+          }
+          node.value = Node.createCallExpression(
+            Node.createIdentifierExpression(name, node.range),
+            null,
+            [fold.vector],
+            node.range,
+          );
+        }
+      }
       if (!(node instanceof CallExpression)) return;
       const store = operation(node) === "store" && node.args.length === 2;
       const reduce = reduction(node, injected);

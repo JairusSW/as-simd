@@ -26,7 +26,11 @@ const source = cases
    }`,
   )
   .join("\n");
-writeFileSync(dir + "/suite.ts", source);
+writeFileSync(
+  dir + "/suite.ts",
+  "const buffer = memory.data(96); export function space(): usize { return buffer; }\n" +
+    source,
+);
 for (const native of [false, true]) {
   const flags = native
     ? ["--enable", "simd"]
@@ -54,7 +58,7 @@ for (const native of [false, true]) {
       },
     },
   });
-  const offset = api.memory.grow(1) * 65536;
+  const offset = api.space();
   const data = new Uint8Array(api.memory.buffer);
   for (const { name, repeated, lanes } of cases) {
     for (const dst of [3, 41, 64]) {

@@ -1,4 +1,5 @@
-import { BinaryExpression, CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, PropertyAccessExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { simpleType, walk } from "./source-tree.js";
 const operations = new Map([
@@ -215,6 +216,22 @@ export function lowerWordExpressions(source, prefix, injected) {
             scalars.delete(name);
         }
         walk(fn.body, (node) => {
+            if (node instanceof ReturnStatement &&
+                node.value &&
+                process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0") {
+                const returnType = ["i32", "u32"].find((type) => simpleType(fn.signature.returnType, type));
+                const fold = returnType && wordReduction(node.value, injected, vectors);
+                if (fold) {
+                    const key = returnType + fold.body;
+                    let name = helpers.get(key);
+                    if (!name) {
+                        name = prefix + helpers.size;
+                        helpers.set(key, name);
+                        definitions.push(`function ${name}(v: ${prefix}.Vector): ${returnType} { ${fold.body} }`);
+                    }
+                    node.value = Node.createCallExpression(Node.createIdentifierExpression(name, node.range), null, [fold.vector], node.range);
+                }
+            }
             if (!(node instanceof CallExpression))
                 return;
             const store = operation(node) === "store" && node.args.length === 2;
