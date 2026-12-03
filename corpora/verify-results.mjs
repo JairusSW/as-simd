@@ -91,8 +91,8 @@ for (const engine of ["node","bun"]) {
     add(["hub", "zlibbulk", engine, base].join("-"), "zlib", "app-" + base, "app-bulk");
   for (const base of ["auto", "hand"])
     add(["hub", "zlibfused", engine, base].join("-"), "zlib", "app-" + base, "app-fused");
-  for (const base of ["indexed-off", "indexed-hand", "plain"])
-    add(["hub", "zlibchecksum", engine, base].join("-"), "zlib", "app-" + base, "app-indexed");
+  for (const host of ["hub", "arm64"]) for (const base of ["indexed-off", "indexed-hand", "plain"])
+    add([host, "zlibchecksum", engine, base].join("-"), "zlib", "app-" + base, "app-indexed");
   for (const base of ["swar", "plain", "auto"])
     add(["hub", "zlibindexed", engine, base].join("-"), "zlib", "app-" + base, "app-indexed");
   for (const base of ["swar-off", "swar-hand", "plain"])

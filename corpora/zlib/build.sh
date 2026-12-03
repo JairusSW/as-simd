@@ -42,5 +42,11 @@ for kind in negative shared; do
     echo "Unexpected weighted sum in $kind" >&2; exit 1
   fi
 done
-AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/zlib/app.ts --config none --disable simd -O3 --use HAND=0 --transform ./transform --exportRuntime -o "$out/current-swar.wasm"
-cmp "$out/current-swar.wasm" "$out/app-indexed.wasm"
+for target in portable arm64 x64; do
+  (
+    unset AS_SIMD_TARGET
+    if [ "$target" != portable ]; then export AS_SIMD_TARGET="$target"; fi
+    node_modules/.bin/asc corpora/zlib/app.ts --config none --disable simd -O3 --use HAND=0 --transform ./transform --exportRuntime -o "$out/current-swar-$target.wasm"
+  )
+  cmp "$out/current-swar-$target.wasm" "$out/app-indexed.wasm"
+done

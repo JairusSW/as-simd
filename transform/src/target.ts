@@ -4,10 +4,9 @@ export function simdTarget(): string | undefined {
   return target === "native" ? process.arch : target;
 }
 
-// Native checksum schedules were measured on both x64 and arm64.
-// The SIMD-free checksum schedules have only been qualified on x64.
-export function checksumScheduleEnabled(setting: string | undefined, vector: boolean): boolean {
+// Keep target-specific rules opt-in on unqualified architectures.
+export function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean {
   if (setting === "0" || setting === "1") return setting === "1";
   const target = simdTarget();
-  return target === "x64" || (vector && (target === undefined || target === "arm64"));
+  return target === "x64" || (portable && (target === undefined || target === "arm64"));
 }

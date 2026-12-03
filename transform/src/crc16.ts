@@ -1,9 +1,9 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, constant, local, load } from "./byte-loop.js";
-import { checksumScheduleEnabled } from "./target.js";
+import { targetScheduleEnabled } from "./target.js";
 
 export function crcFoldingEnabled(vector: boolean): boolean {
-  return checksumScheduleEnabled(process.env["AS_SIMD_CRC_FOLD"], vector);
+  return targetScheduleEnabled(process.env["AS_SIMD_CRC_FOLD"], vector);
 }
 
 function transition(x: number, state: number, pointer: number) {
@@ -149,7 +149,7 @@ export function foldCrc16(m: b.Module, func: number, expr: number): number {
   const label = loop.name + ".as-simd-crc16";
   const setting = process.env["AS_SIMD_CRC_STRIPES"];
   const fast =
-    !simd || checksumScheduleEnabled(setting, true)
+    !simd || targetScheduleEnabled(setting, true)
       ? stripedFold(m, slot, pointer, end, state, label, simd)
       : wordFold(m, slot, pointer, end, state, label);
   // Two or more original tail iterations also restore the exact upper 16 bits

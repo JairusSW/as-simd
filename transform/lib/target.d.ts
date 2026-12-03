@@ -1,2 +1,2 @@
 export declare function simdTarget(): string | undefined;
-export declare function checksumScheduleEnabled(setting: string | undefined, vector: boolean): boolean;
+export declare function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean;

@@ -1,5 +1,5 @@
 import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
-import { simdTarget } from "./target.js";
+import { targetScheduleEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
@@ -190,7 +190,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
     const definitions = [];
     const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
     const setting = process.env["AS_SIMD_INTEGER_INDICES"];
-    const integerIndices = indexed && (setting === "1" || (setting !== "0" && simdTarget() === "x64"));
+    const integerIndices = indexed && targetScheduleEnabled(setting, true);
     const addressType = (type) => simpleType(type, "usize") ||
         (integerIndices && (simpleType(type, "i32") || simpleType(type, "u32")));
     for (const fn of functions) {

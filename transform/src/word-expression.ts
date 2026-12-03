@@ -19,7 +19,7 @@ import {
   VariableDeclaration,
   UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
-import { simdTarget } from "./target.js";
+import { targetScheduleEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
@@ -259,7 +259,7 @@ export function lowerWordExpressions(
   const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
   const setting = process.env["AS_SIMD_INTEGER_INDICES"];
   const integerIndices =
-    indexed && (setting === "1" || (setting !== "0" && simdTarget() === "x64"));
+    indexed && targetScheduleEnabled(setting, true);
   const addressType = (type: Node | undefined) =>
     simpleType(type, "usize") ||
     (integerIndices && (simpleType(type, "i32") || simpleType(type, "u32")));

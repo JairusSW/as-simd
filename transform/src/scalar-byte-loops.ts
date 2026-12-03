@@ -5,7 +5,7 @@ import { weightedBytesEnabled, foldWeightedBytes } from "./weighted-sum.js";
 
 class ScalarByteLoops extends ExpressionRewriter {
   readonly crc = crcFoldingEnabled(false);
-  readonly weighted = weightedBytesEnabled(false);
+  readonly weighted = weightedBytesEnabled();
   protected rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.LoopId) return expr;
     const next = this.crc
