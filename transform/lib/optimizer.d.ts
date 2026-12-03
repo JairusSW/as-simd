@@ -18,6 +18,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly byteSwaps;
     private readonly nibbleTables;
     private readonly x64;
+    private readonly weightedBytes;
     private readonly foldCrc;
     private readonly unrollNibbleStores;
     private readonly mergeMasks;

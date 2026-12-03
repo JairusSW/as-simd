@@ -87,6 +87,8 @@ for (const engine of ["node","bun"]) {
     const a=dir+"/"+base, b=dir+"/"+candidate;
     reductionPairs.push([prefix+"-forward",a,b],[prefix+"-reverse",b,a]);
   };
+  for (const base of ["plain", "off", "hand"])
+    add(["hub", "zlib", engine, base].join("-"), "zlib", "app-" + base, "app-auto");
   for (const size of [512, 65536]) for (const base of ["plain", "hand"])
     add(["hub", "scalarc16", engine, size, base].join("-"), "flac", "stream-" + base, "stream-auto");
   for(const host of ["hub","arm64"]) for(const base of ["off","plain","hand","direct"])
@@ -765,7 +767,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     if(widths.size) throw Error(receipt+" is missing image sizes");
   }
   const scalarCrcStream = baseline.startsWith("flac/stream-");
-  const equalityRecords = scalarCrcStream || (baseline.startsWith("vector-equality/") && !equalityUtf) || (!scene && baseline.startsWith("horizontal-sum/"));
+  const equalityRecords = baseline.startsWith("zlib/app-") || scalarCrcStream || (baseline.startsWith("vector-equality/") && !equalityUtf) || (!scene && baseline.startsWith("horizontal-sum/"));
   const wordUtf = baseline.startsWith("utf-word-packing/");
   if (wordUtf || receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
     const directions = new Set();

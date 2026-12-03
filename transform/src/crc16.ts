@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+import { binary, byteLoop, constant, local, load } from "./byte-loop.js";
 import { simdTarget } from "./target.js";
 
 export function crcFoldingEnabled(): boolean {
@@ -17,31 +18,6 @@ export class ScalarCrcRewriter extends ExpressionRewriter {
   }
 }
 
-function binary(x: number, op: number): b.BinaryInfo | undefined {
-  const info = b.getExpressionInfo(x) as b.BinaryInfo;
-  return info.id === b.BinaryId && info.op === op ? info : undefined;
-}
-function constant(x: number, value: number): boolean {
-  const info = b.getExpressionInfo(x) as b.ConstInfo;
-  return info.id === b.ConstId && info.value === value;
-}
-function local(x: number): number | undefined {
-  const info = b.getExpressionInfo(x) as b.LocalGetInfo;
-  return info.id === b.LocalGetId && info.type === b.i32
-    ? info.index
-    : undefined;
-}
-function load(x: number, bytes: number): b.LoadInfo | undefined {
-  const info = b.getExpressionInfo(x) as b.LoadInfo;
-  return info.id === b.LoadId &&
-    info.type === b.i32 &&
-    info.bytes === bytes &&
-    !info.isAtomic &&
-    !info.isSigned &&
-    !info.offset
-    ? info
-    : undefined;
-}
 function transition(x: number, state: number, pointer: number) {
   const xor = binary(x, b.XorInt32);
   if (!xor) return;
@@ -116,42 +92,18 @@ for (let value = 0; value < 256; value++) {
 // invocation. An out-of-range table, unusual polynomial or short input takes
 // the original byte loop. No private data segment or writable scratch is needed.
 export function foldCrc16(m: b.Module, func: number, expr: number): number {
-  const loop = b.getExpressionInfo(expr) as b.LoopInfo;
-  if (b.getExpressionId(loop.body) !== b.IfId) return expr;
-  const guard = b.getExpressionInfo(loop.body) as b.IfInfo;
-  const bound = binary(guard.condition, b.LtUInt32);
-  if (guard.ifFalse || !bound || b.getExpressionId(guard.ifTrue) !== b.BlockId)
-    return expr;
-  const pointer = local(bound.left),
-    end = local(bound.right);
-  if (pointer === undefined || end === undefined) return expr;
-  const body = b.getExpressionInfo(guard.ifTrue) as b.BlockInfo;
-  if (body.children.length !== 3) return expr;
-  const [set, next, back] = body.children.map((x) => b.getExpressionInfo(x));
+  const parsed = byteLoop(expr);
+  if (!parsed || parsed.updates.length !== 1) return expr;
+  const { loop, pointer, end } = parsed;
+  const update = b.getExpressionInfo(parsed.updates[0]) as b.LocalSetInfo;
   if (
-    set.id !== b.LocalSetId ||
-    next.id !== b.LocalSetId ||
-    back.id !== b.BreakId
-  )
-    return expr;
-  const update = set as b.LocalSetInfo,
-    increment = next as b.LocalSetInfo,
-    jump = back as b.BreakInfo;
-  const state = update.index,
-    add = binary(increment.value, b.AddInt32);
-  if (
+    update.id !== b.LocalSetId ||
     update.isTee ||
-    increment.isTee ||
-    increment.index !== pointer ||
-    !add ||
-    local(add.left) !== pointer ||
-    !constant(add.right, 1) ||
-    jump.value ||
-    jump.condition ||
-    jump.name !== loop.name ||
-    new Set([state, pointer, end]).size !== 3
+    update.index === pointer ||
+    update.index === end
   )
     return expr;
+  const state = update.index;
   const table = transition(update.value, state, pointer);
   if (
     !table ||

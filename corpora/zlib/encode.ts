@@ -1,0 +1,59 @@
+// A zlib stream containing DEFLATE stored blocks and an Adler-32 trailer.
+@inline function horizontal(v: v128): u32 {
+  return u32(i32x4.extract_lane(v, 0) + i32x4.extract_lane(v, 1) +
+             i32x4.extract_lane(v, 2) + i32x4.extract_lane(v, 3));
+}
+
+export function update(p: usize, end: usize, a: u32, b: u32): u64 {
+  if (HAND) {
+    let sums = i32x4.splat(0), weighted = i32x4.splat(0), previous = i32x4.splat(0);
+    const start = p;
+    while (p < end && end - p >= 16) {
+      const v = v128.load(p);
+      const lo = i16x8.extend_low_i8x16_u(v), hi = i16x8.extend_high_i8x16_u(v);
+      previous = i32x4.add(previous, sums);
+      sums = i32x4.add(sums, i32x4.extadd_pairwise_i16x8_u(i16x8.extadd_pairwise_i8x16_u(v)));
+      weighted = i32x4.add(weighted, i32x4.add(
+        i32x4.dot_i16x8_s(lo, i16x8(16,15,14,13,12,11,10,9)),
+        i32x4.dot_i16x8_s(hi, i16x8(8,7,6,5,4,3,2,1))));
+      p += 16;
+    }
+    b += u32(p-start)*a + horizontal(i32x4.add(weighted, i32x4.shl(previous,4)));
+    a += horizontal(sums);
+  }
+  for (; p < end; ++p) {
+    a += load<u8>(p);
+    b += a;
+  }
+  return (u64(b) << 32) | a;
+}
+
+export function encode(dst: usize, input: usize, n: u32): u32 {
+  const start = dst;
+  store<u16>(dst, 0x0178); dst += 2;
+  let a: u32 = 1, b: u32 = 0, left = n;
+  do {
+    const size = min<u32>(left, 65535);
+    store<u8>(dst, u8(left == size));
+    store<u16>(dst, u16(size), 1);
+    store<u16>(dst, u16(~size), 3);
+    dst += 5;
+    let i: u32 = 0;
+    while (size - i >= 16) {
+      v128.store(dst+i, v128.load(input+i));
+      i += 16;
+    }
+    for (; i < size; ++i) store<u8>(dst+i, load<u8>(input+i));
+    let consumed: u32 = 0;
+    while (consumed < size) {
+      const len = min<u32>(size-consumed, 5552);
+      const pair = update(input+consumed, input+consumed+len, a,b);
+      a = u32(pair) % 65521;
+      b = u32(pair >> 32) % 65521;
+      consumed += len;
+    }
+    dst += size; input += size; left -= size;
+  } while (left);
+  store<u32>(dst, bswap((b << 16) | a));
+  return u32(dst + 4 - start);
+}
