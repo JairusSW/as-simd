@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { simdTarget } from "./target.js";
 function binary(x, op) {
     const info = b.getExpressionInfo(x);
     return info.id === b.BinaryId && info.op === op ? info : undefined;
@@ -129,11 +130,8 @@ export function foldCrc16(m, func, expr) {
         return expr;
     const raw = b;
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
-    const residue = slot(b.i32), parity = slot(b.i64), word = slot(b.i64);
-    const pair = slot(b.v128), v = slot(b.i32), tmp = slot(b.i64);
     const { i32, i64 } = m, c = i32.const, k = i64.const;
-    const g = (n) => m.local.get(n, b.i32), w = (n) => m.local.get(n, b.i64);
-    const put = (n, x) => m.local.set(n, x);
+    const g = (n) => m.local.get(n, b.i32);
     const tablePtr = () => m.copyExpression(table);
     const size = () => i64.shl(i64.extend_u(m.memory.size()), k(16));
     const remaining = () => i32.sub(g(end), g(pointer));
@@ -143,6 +141,20 @@ export function foldCrc16(m, func, expr) {
     for (let i = 0; i < 512; i += 16)
         difference = m.v128.or(difference, m.v128.xor(m.v128.load(i, 1, tablePtr()), m.v128.const(tableBytes.slice(i, i + 16))));
     const matches = i32.eqz(m.v128.any_true(difference));
+    const label = loop.name + ".as-simd-crc16";
+    const setting = process.env["AS_SIMD_CRC_STRIPES"];
+    const fast = setting === "1" || (setting !== "0" && simdTarget() === "x64")
+        ? stripedFold(m, slot, pointer, end, state, label)
+        : wordFold(m, slot, pointer, end, state, label);
+    return m.block(null, [m.if(i32.and(range, safe), m.if(matches, fast)), expr]);
+}
+function wordFold(m, slot, pointer, end, state, label) {
+    const residue = slot(b.i32), parity = slot(b.i64), word = slot(b.i64);
+    const pair = slot(b.v128), v = slot(b.i32), tmp = slot(b.i64);
+    const { i32, i64 } = m, c = i32.const, k = i64.const;
+    const g = (n) => m.local.get(n, b.i32), w = (n) => m.local.get(n, b.i64);
+    const put = (n, x) => m.local.set(n, x);
+    const remaining = () => i32.sub(g(end), g(pointer));
     const fold15 = (x) => i32.xor(i32.and(m.local.tee(v, x, b.i32), c(0x7fff)), i32.xor(i32.shr_u(g(v), c(15)), i32.shl(i32.shr_u(g(v), c(15)), c(1))));
     const group = [
         put(pair, m.i8x16.shuffle(m.v128.load(0, 1, g(pointer)), m.v128.const(Array(16).fill(0)), [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8])),
@@ -156,15 +168,59 @@ export function foldCrc16(m, func, expr) {
         const advance = i32.xor(i32.shl(g(residue), c(8)), i32.shl(g(residue), c(4)));
         group.push(put(residue, fold15(i32.xor(advance, i32.xor(i32.shl(g(v), c(2)), i32.shl(g(v), c(1)))))));
     }
-    const label = loop.name + ".as-simd-crc16";
     group.push(put(pointer, i32.add(g(pointer), c(16))), m.br(label, i32.ge_u(remaining(), c(18))));
     const seed = () => i32.and(g(state), c(65535));
     const bit = i32.and(i32.wrap(i64.popcnt(i64.xor(w(parity), i64.extend_u(g(residue))))), c(1));
-    const fast = m.block(null, [
+    return m.block(null, [
         put(parity, i64.extend_u(seed())),
         put(residue, i32.xor(i32.and(seed(), c(32767)), i32.and(i32.sub(c(0), i32.shr_u(seed(), c(15))), c(3)))),
         m.loop(label, m.block(null, group)),
         put(state, i32.xor(g(residue), i32.and(i32.sub(c(0), bit), c(0x8003)))),
     ]);
-    return m.block(null, [m.if(i32.and(range, safe), m.if(matches, fast)), expr]);
+}
+function stripedFold(m, slot, pointer, end, state, label) {
+    const { i32, v128, i32x4 } = m, c = i32.const;
+    const g = (n) => m.local.get(n, b.i32), vec = (n) => m.local.get(n, b.v128);
+    const put = (n, x) => m.local.set(n, x);
+    const low = slot(b.v128), high = slot(b.v128), parity = slot(b.v128);
+    const word = slot(b.v128), tmp = slot(b.v128), hi = slot(b.v128);
+    const scalar = slot(b.i32), r = slot(b.i32);
+    const zero = () => v128.const(Array(16).fill(0));
+    const reduceLanes = (x) => v128.xor(v128.and(m.local.tee(tmp, x, b.v128), i32x4.splat(c(0x7fff))), v128.xor(m.local.tee(hi, i32x4.shr_u(vec(tmp), c(15)), b.v128), i32x4.shl(vec(hi), c(1))));
+    function group(first) {
+        const statements = [];
+        for (const [offset, acc] of [
+            [0, low],
+            [16, high],
+        ]) {
+            let next = m.i8x16.shuffle(v128.load(offset, 1, g(pointer)), zero(), [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12]);
+            if (first && !offset)
+                next = v128.xor(next, i32x4.replace_lane(zero(), 0, i32.shl(g(state), c(16))));
+            statements.push(put(word, next), put(parity, first && !offset ? vec(word) : v128.xor(vec(parity), vec(word))));
+            const input = first
+                ? vec(word)
+                : v128.xor(vec(word), v128.xor(i32x4.shl(vec(acc), c(4)), i32x4.shl(vec(acc), c(1))));
+            statements.push(put(acc, reduceLanes(reduceLanes(input))));
+        }
+        statements.push(put(pointer, i32.add(g(pointer), c(32))));
+        return statements;
+    }
+    const more = () => i32.ge_u(i32.sub(g(end), g(pointer)), c(34));
+    const result = [
+        ...group(true),
+        m.loop(label, m.block(null, [...group(false), m.br(label, more())])),
+    ];
+    const reduce = (x) => i32.xor(i32.and(m.local.tee(scalar, x, b.i32), c(32767)), i32.xor(i32.shr_u(g(scalar), c(15)), i32.shl(i32.shr_u(g(scalar), c(15)), c(1))));
+    for (const acc of [low, high])
+        for (let lane = 0; lane < 4; lane++) {
+            const word = i32x4.extract_lane(vec(acc), lane);
+            result.push(put(r, acc === low && lane === 0
+                ? word
+                : i32.xor(word, reduce(i32.xor(i32.shl(g(r), c(4)), i32.shl(g(r), c(2)))))));
+        }
+    result.push(put(r, reduce(i32.xor(i32.shl(g(r), c(2)), i32.shl(g(r), c(1))))));
+    const p = m.i64.xor(m.i64x2.extract_lane(vec(parity), 0), m.i64x2.extract_lane(vec(parity), 1));
+    const bit = i32.and(i32.wrap(m.i64.popcnt(m.i64.xor(p, m.i64.extend_u(g(r))))), c(1));
+    result.push(put(state, i32.xor(g(r), i32.and(i32.sub(c(0), bit), c(0x8003)))));
+    return m.block(null, result);
 }

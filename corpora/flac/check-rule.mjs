@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 const dir = "build/corpora/flac/";
 const variants = await Promise.all(
-  ["plain", "rule"].map(async (mode) => {
+  ["plain", process.argv[2] ?? "rule"].map(async (mode) => {
     const bytes = readFileSync(dir + "recurrence-" + mode + ".wasm");
     const {
       instance: { exports: api },
@@ -12,7 +12,13 @@ const variants = await Promise.all(
     return api;
   }),
 );
-assert.match(readFileSync(dir + "recurrence-rule.wat", "utf8"), /i64.popcnt/);
+assert.match(
+  readFileSync(
+    dir + "recurrence-" + (process.argv[2] ?? "rule") + ".wat",
+    "utf8",
+  ),
+  /i64.popcnt/,
+);
 const base = 123;
 let seed = 123456789;
 function random() {

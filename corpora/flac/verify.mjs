@@ -38,12 +38,21 @@ const cases = [
 });
 for (const engine of ["node", "bun"])
   for (const candidate of candidates) {
-    const prefix = candidate === "auto" ? "flac" : "flac-" + candidate;
+    const prefix =
+      candidate === "auto"
+        ? "flac"
+        : candidate === "striped-1"
+          ? "flac-striped"
+          : "flac-" + candidate;
     for (const base of candidate === "auto"
       ? ["plain", "off", "hand", "direct"]
-      : candidate === "rule"
-        ? ["plain", "auto", "fold", "slice-8"]
-        : ["plain", "auto"]) {
+      : candidate === "parallel"
+        ? ["plain", "rule", "striped-0", "striped-1", "slice-8"]
+        : candidate === "striped-1"
+          ? ["striped-0", "striped-2", "rule", "slice-8"]
+          : candidate === "rule"
+            ? ["plain", "auto", "fold", "slice-8"]
+            : ["plain", "auto"]) {
       const pair = [hash(binary(base)), hash(binary(candidate))];
       for (const order of ["forward", "reverse"]) {
         const path =

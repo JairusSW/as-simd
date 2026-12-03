@@ -65,6 +65,7 @@ sh corpora/horizontal-sum/association.sh
 sh corpora/horizontal-sum/bitwise.sh
 sh corpora/horizontal-sum/narrow-bits.sh
 sh corpora/flac/build.sh
+sh corpora/flac/striped.sh
 sh corpora/specialization/build.sh
 sh corpora/specialization/utf.sh
 node corpora/utf-as/word-packing/build.mjs

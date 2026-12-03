@@ -36,7 +36,7 @@ for mode in plain rule; do
 done
 node corpora/flac/check-rule.mjs
 unset AS_SIMD_CRC_FOLD
-AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/encode.ts --config none --enable simd -O3 --use HAND=0 --transform ./transform -o "$out/x64.wasm"
+AS_SIMD_CRC_STRIPES=0 AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/encode.ts --config none --enable simd -O3 --use HAND=0 --transform ./transform -o "$out/x64.wasm"
 cmp "$out/x64.wasm" "$out/rule.wasm"
 AS_SIMD_CRC_FOLD=1 node_modules/.bin/asc corpora/flac/recurrence.ts --config none -O3 --enable simd --enable threads --sharedMemory --maximumMemory 4 --transform ./transform -t "$out/shared.wat" -o "$out/shared.wasm"
 node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; assert.doesNotMatch(readFileSync(process.argv[1],"utf8"), /i64\.popcnt/);' "$out/shared.wat"
