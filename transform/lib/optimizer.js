@@ -148,16 +148,6 @@ export class VectorOptimizer extends ExpressionRewriter {
                         this.packedLoads.add(this.currentFunction);
                 }
                 break;
-            case b.BreakId:
-                if (this.lateLoops) {
-                    const branch = b.getExpressionInfo(expr);
-                    if (branch.value && branch.condition && b.getExpressionId(branch.condition) === b.BinaryId) {
-                        const condition = b.getExpressionInfo(branch.condition);
-                        if (condition.op === b.EqInt32 && b.getExpressionId(condition.right) === b.ConstId)
-                            this.inlineExits.add(this.currentFunction);
-                    }
-                }
-                break;
             case b.SIMDShuffleId:
                 if (this.reverseSwizzle)
                     rewritten = selectReverseSwizzle(this.module, expr);
@@ -182,6 +172,14 @@ export class VectorOptimizer extends ExpressionRewriter {
             }
             case b.SelectId:
             case b.BreakId:
+                if (this.lateLoops && b.getExpressionId(expr) === b.BreakId) {
+                    const branch = b.getExpressionInfo(expr);
+                    if (branch.value && branch.condition && b.getExpressionId(branch.condition) === b.BinaryId) {
+                        const condition = b.getExpressionInfo(branch.condition);
+                        if (condition.op === b.EqInt32 && b.getExpressionId(condition.right) === b.ConstId)
+                            this.inlineExits.add(this.currentFunction);
+                    }
+                }
                 if (this.sharedMasks &&
                     shareComputedMask(this.module, expr, this.currentFunction))
                     this.rewrites++;

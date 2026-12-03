@@ -24,6 +24,11 @@ const fields = [
   branch("raw", input, "i8x16"),
   branch("mixedWidth", compare, "i16x8"),
   branch("overwrite", compare, "i8x16", "(local.set $v " + zero + ")"),
+  `(func (export "branchValue") (result i32) (local $v v128)
+    (block $exit (result i32)
+      (drop (br_if $exit (i32.ctz (i8x16.bitmask (local.tee $v ${compare})))
+                         (v128.any_true (local.get $v))))
+      (i32.const 99)))`,
   choose("end16", "i8x16", 16),
   choose("end32", "i8x16", 32),
   choose("end3", "i8x16", 3),
@@ -36,7 +41,7 @@ async function compile(optimize) {
   if (optimize) {
     const optimizer = new VectorOptimizer(module);
     optimizer.run();
-    assert.equal(optimizer.rewrites, 6);
+    assert.equal(optimizer.rewrites, 7);
   }
   assert.ok(module.validate());
   const { instance } = await WebAssembly.instantiate(module.emitBinary());
