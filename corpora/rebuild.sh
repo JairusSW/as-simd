@@ -49,6 +49,9 @@ sh corpora/literal-pairs/build.sh
 node corpora/short-copy/build.mjs
 node corpora/short-copy/check.mjs
 node corpora/loop-constants/individual.mjs build-current
+node corpora/loop-constants/individual.mjs build-arm64
+node corpora/compact-backedge/individual.mjs build
+node corpora/compact-backedge/individual.mjs build-jsc
 sh corpora/xxhash64/build.sh
 sh corpora/chacha20/build.sh
 sh corpora/word-popcount/build.sh

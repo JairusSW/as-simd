@@ -337,10 +337,14 @@ export class VectorLoopUnroller {
         if (!body.every((x) => canCopy(x, counterIndex, savedIndex, budget)) ||
             !budget.packed)
             return expr;
+        const streamOption = process.env["AS_SIMD_PORTABLE_STREAMS"];
+        const groupedStreams = streamOption === "1" ||
+            (streamOption !== "0" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
+                process.env["AS_SIMD_COMPACT_CURSOR"] !== "1");
         const compact = simdTarget() !== "x64" &&
             budget.stores &&
             budget.loads >= 2 &&
-            !(process.env["AS_SIMD_PORTABLE_STREAMS"] === "1" && !range &&
+            !(groupedStreams && !range &&
                 budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId);
         const cursorOption = process.env["AS_SIMD_COMPACT_CURSOR"];
         const compactCursor = cursorOption === "1" || (cursorOption !== "0" &&

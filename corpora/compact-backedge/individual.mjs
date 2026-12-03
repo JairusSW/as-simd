@@ -57,6 +57,57 @@ if (mode === "build") {
     "raidParity",
   ]);
   writeFileSync(out + "/names.json", JSON.stringify(changed));
+} else if (mode === "build-jsc") {
+  for (const name of JSON.parse(readFileSync(out + "/names.json", "utf8"))) {
+    const dir = root + "/individual/" + name;
+    execFileSync(
+      "node_modules/.bin/asc",
+      [
+        dir + "/app.ts",
+        "--config",
+        "none",
+        "--enable",
+        "simd",
+        "-O3",
+        "--transform",
+        "./transform",
+        "-o",
+        dir + "/jsc-streams.wasm",
+      ],
+      {
+        env: { ...clean, AS_SIMD_ENGINE: "jsc", AS_SIMD_PORTABLE_STREAMS: "1" },
+      },
+    );
+    for (const target of ["", "arm64"]) {
+      const file =
+        dir + "/jsc-default" + (target ? "-" + target : "") + ".wasm";
+      execFileSync(
+        "node_modules/.bin/asc",
+        [
+          dir + "/app.ts",
+          "--config",
+          "none",
+          "--enable",
+          "simd",
+          "-O3",
+          "--transform",
+          "./transform",
+          "-o",
+          file,
+        ],
+        { env: { ...clean, AS_SIMD_ENGINE: "jsc", AS_SIMD_TARGET: target } },
+      );
+      assert.deepEqual(
+        readFileSync(file),
+        readFileSync(dir + "/jsc-streams.wasm"),
+      );
+    }
+    execFileSync(process.execPath, [
+      "corpora/check.mjs",
+      dir + "/current-portable.wasm",
+      dir + "/jsc-streams.wasm",
+    ]);
+  }
 } else {
   const changed = JSON.parse(readFileSync(out + "/names.json", "utf8"));
   const rows =
@@ -80,6 +131,21 @@ if (mode === "build") {
       );
     else if (mode === "verify") {
       const row = rows.find((r) => r.name === name);
+      const host = payload.split("/").pop().split("-")[0];
+      const data = readFileSync(
+        "../json-as/assembly/__benches__/payloads/twitter.min.json",
+      );
+      assert.equal(
+        row.inputSha256,
+        createHash("sha256").update(data).digest("hex"),
+      );
+      assert.equal(row.arch, host === "hub" ? "x64" : "arm64");
+      assert.equal(
+        row.engine,
+        payload.includes("-bun-") ? "JavaScriptCore" : "V8",
+      );
+      assert.equal(row.length, 65536);
+      assert.equal(row.callsPerRound, 2048);
       assert.deepEqual(
         row.moduleSha256,
         paths.map((p) =>

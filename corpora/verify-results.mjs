@@ -890,6 +890,15 @@ for (const engine of ["node", "bun"]) for (const base of ["native", "hand"]) for
     console.log(file + " matched all 24 separately compiled module pairs and sample medians");
   }
 }
+for(const host of ["hub","arm64"]) for(const [series,engines,baseNames,variant] of [
+  ["cursorstand",["node","bun"],["current-portable","hand"],"cursor"],
+  ["jscstand",["bun"],["cursor","hand","current-portable"],"jsc-streams"],
+]) for(const engine of engines) for(const base of baseNames) for(const order of ["forward","reverse"]){
+  const file=[host,series,engine,base,order].join("-")+".jsonl";
+  const modules=order==="forward"?[base,variant]:[variant,base];
+  execFileSync(process.execPath,["corpora/compact-backedge/individual.mjs","verify",...modules,resolve(corpus,"results",file)], {cwd:resolve(corpus,".."),stdio:"inherit"});
+  console.log(file+" matched all six separately compiled program pairs");
+}
 const registers = JSON.parse(readFileSync(resolve(corpus, "results/hub-loop-registers.json"), "utf8"));
 for (const name of ["index-x64", "index-current-x64"]) {
   const hash = createHash("sha256").update(readFileSync(resolve(build, name + ".wasm"))).digest("hex");
