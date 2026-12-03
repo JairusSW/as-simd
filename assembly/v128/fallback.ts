@@ -10,6 +10,15 @@ let __as_simd_v128_hi: u64 = 0;
   return address;
 }
 
+// Full vector operations validate the whole span once. Keep the low and
+// high word accesses on their existing path after that check.
+@inline function fullWord(ptr: usize, offset: usize = 0): u64 {
+  return load<u64>(ptr + offset);
+}
+@inline function storeFullWord(ptr: usize, value: u64, offset: usize = 0): void {
+  store<u64>(ptr + offset, value);
+}
+
 // Keep scalar memory builtins outside the `v128_swar` namespace, whose public
 // `load` and `store` names would otherwise shadow them when instantiated.
 // @ts-expect-error: decorator
@@ -172,9 +181,9 @@ export namespace v128_swar {
     immOffset: usize = 0,
     immAlign: usize = 1,
   ): u64 {
-    if (!immOffset) return set_pair(scalar_load<u64>(ptr), highWord(ptr));
+    if (!immOffset) return set_pair(fullWord(ptr), highWord(ptr));
     const address = vectorAddress(ptr, immOffset);
-    return set_pair(scalar_load<u64>(address), highWord(address));
+    return set_pair(fullWord(address), fullWord(address, 8));
   }
   // @ts-expect-error: decorator
   @inline export function loadPartial(
@@ -200,12 +209,12 @@ export namespace v128_swar {
     // span fits. A failing high-word store traps before either half changes.
     if (!ASC_FEATURE_THREADS && !immOffset) {
       storeHighWord(ptr, hi);
-      scalar_store<u64>(ptr, lo);
+      storeFullWord(ptr, lo);
       return;
     }
     const address = vectorAddress(ptr, immOffset);
-    scalar_store<u64>(address, lo);
-    storeHighWord(address, hi);
+    storeFullWord(address, lo);
+    storeFullWord(address, hi, 8);
   }
   // @ts-expect-error: decorator
   @inline export function storePartial(
