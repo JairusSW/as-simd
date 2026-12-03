@@ -1,3 +1,4 @@
+import { deferHorizontalSum } from "./horizontal-sum.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { batchMaskCounts } from "./batched-counts.js";
 import { simdTarget } from "./target.js";
@@ -307,6 +308,11 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        if (header && process.env["AS_SIMD_HORIZONTAL_SUM"] === "1") {
+            const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] === "1" ? this.rewrite(expr, func, tail) : expr, guard.ifTrue, body, counterIndex, savedIndex);
+            if (reduced)
+                return reduced;
+        }
         if (header && process.env["AS_SIMD_WORD_PERMUTATIONS"] !== "0") {
             const fast = widenWordPermutation(this.module, func, body, counterIndex, savedIndex, loop.name);
             if (fast)
