@@ -1009,4 +1009,4 @@ execFileSync(process.execPath, ["corpora/alu-mix/check-attribution.mjs"], {
 });
 
 execFileSync(process.execPath, ["corpora/flac/verify.mjs","hub","auto","slice-4","slice-8","fold","rule","striped-1","parallel","swar","permute","packed","reused","inlined"], { cwd: resolve(corpus,".."), stdio:"inherit" });
-execFileSync(process.execPath, ["corpora/flac/verify.mjs","arm64","auto","striped-1","parallel"], { cwd: resolve(corpus,".."), stdio:"inherit" });
+execFileSync(process.execPath, ["corpora/flac/verify.mjs","arm64","auto","rule","striped-1","parallel"], { cwd: resolve(corpus,".."), stdio:"inherit" });
