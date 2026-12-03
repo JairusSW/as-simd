@@ -7,6 +7,7 @@ import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
+import { SparseCounts } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import { insertJSONEscapeCopyIntrinsic, insertWideIntrinsicKernels, } from "./wide-intrinsics.js";
@@ -77,6 +78,13 @@ export default class AsSimdTransform extends Transform {
         const stats = optimizeSwarExpressions(module);
         module.runPasses(CLEANUP_PASSES);
         vectors.scheduleInlinedLoops();
+        if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "1") {
+            module.optimize();
+            const counts = new SparseCounts(module);
+            counts.run();
+            if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+                console.error(`[as-simd] rewrote ${counts.replacements} sparse counts`);
+        }
         if (useWideIntrinsics) {
             wideKernels += insertJSONEscapeCopyIntrinsic(module);
             for (let i = 0; i < 4; i++)

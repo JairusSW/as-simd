@@ -1,0 +1,73 @@
+import binaryen from "assemblyscript/binaryen";
+import { ExpressionRewriter } from "./visitor.js";
+import { integerConstantValue } from "./swar.js";
+const info = binaryen.getExpressionInfo;
+const signs = 0x8080808080808080n;
+function maskedWord(node) {
+    if (node.op !== binaryen.WrapInt64)
+        return;
+    const shift = info(node.value);
+    if (shift.id !== binaryen.BinaryId || shift.op !== binaryen.ShrUInt64 || integerConstantValue(shift.right, 64) !== 56n)
+        return;
+    const product = info(shift.left);
+    if (product.id !== binaryen.BinaryId || product.op !== binaryen.MulInt64 || integerConstantValue(product.right, 64) !== 0x0002040810204081n)
+        return;
+    const mask = info(product.left);
+    if (mask.id === binaryen.BinaryId && mask.op === binaryen.AndInt64 && integerConstantValue(mask.right, 64) === signs)
+        return product.left;
+    return undefined;
+}
+export class SparseCounts extends ExpressionRewriter {
+    replacements = 0;
+    words = 0;
+    rewrite(expr) {
+        const node = info(expr);
+        if (node.id !== binaryen.UnaryId || node.op !== binaryen.PopcntInt32)
+            return expr;
+        this.words = 0;
+        const sparse = this.expand(node.value, 0, 0);
+        if (!sparse || this.words < 2)
+            return expr;
+        this.replacements++;
+        return this.module.i32.wrap(this.module.i64.popcnt(sparse));
+    }
+    expand(expr, offset, depth) {
+        if (depth > 32)
+            return;
+        const node = info(expr);
+        const i64 = this.module.i64;
+        if (node.id === binaryen.UnaryId) {
+            const word = maskedWord(node);
+            if (!word)
+                return;
+            this.words++;
+            return offset ? i64.shr_u(word, i64.const(offset / 8)) : word;
+        }
+        if (node.id === binaryen.ConstId) {
+            const dense = BigInt.asUintN(32, integerConstantValue(expr, 32) << BigInt(offset));
+            let sparse = 0n;
+            for (let j = 0; j < 32; j++) {
+                if (dense & (1n << BigInt(j)))
+                    sparse |= 1n << BigInt((j % 8) * 8 + 7 - (j >>> 3));
+            }
+            return i64.const(BigInt.asIntN(64, sparse));
+        }
+        if (node.id !== binaryen.BinaryId)
+            return;
+        if (node.op === binaryen.ShlInt32) {
+            const shift = integerConstantValue(node.right, 32);
+            if (shift === null || shift % 8n || Number(shift) + offset > 24)
+                return;
+            return this.expand(node.left, offset + Number(shift), depth + 1);
+        }
+        const combine = node.op === binaryen.OrInt32 ? i64.or :
+            node.op === binaryen.XorInt32 ? i64.xor : node.op === binaryen.AndInt32 ? i64.and : null;
+        if (!combine)
+            return;
+        const left = this.expand(node.left, offset, depth + 1);
+        const right = this.expand(node.right, offset, depth + 1);
+        if (left && right)
+            return combine(left, right);
+        return undefined;
+    }
+}
