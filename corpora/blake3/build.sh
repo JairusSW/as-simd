@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+out=build/corpora/blake3
+source=${1:-../blake-as}
+revision=8fe38da6d569e0366fe2de6a6b43bff4a56d49b9
+mkdir -p "$out/upstream"
+git -C "$source" archive "$revision" assembly/blake3 | tar -xf - -C "$out/upstream" --strip-components 2
+cp corpora/blake3/entry.ts "$out/"
+for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+for profile in plain-simd upstream-swar polyfill optimized-simd optimized-swar; do
+  swar=0
+  optimize=1
+  case "$profile" in
+    plain-simd) set -- --enable simd;;
+    upstream-swar) swar=1; set -- --disable simd;;
+    polyfill) optimize=0; set -- --disable simd --transform ./transform;;
+    optimized-simd) set -- --enable simd --transform ./transform;;
+    optimized-swar) set -- --disable simd --transform ./transform;;
+  esac
+  AS_SIMD_OPTIMIZE=$optimize AS_SIMD_TARGET=x64 node_modules/.bin/asc "$out/entry.ts" --config none --enable bulk-memory -O3 --use "USE_SWAR=$swar" "$@" -o "$out/$profile.wasm"
+done
+node corpora/blake3/run.mjs "$out" check

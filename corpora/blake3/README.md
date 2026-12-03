@@ -1,0 +1,22 @@
+# BLAKE3 in blake-as
+
+The fixture wraps the pinned blake-as one-shot hash. Its SIMD entry point processes multiple 1 KiB chunks in parallel. The library also has a handwritten SWAR entry point. The two as-simd fallback profiles force the SIMD source with Wasm SIMD disabled, bypassing the library's normal dispatch to its own SWAR code.
+
+```sh
+npm run build:transform
+sh corpora/blake3/build.sh /path/to/blake-as
+node corpora/blake3/run.mjs build/corpora/blake3 check-polyfill
+```
+
+The build verifies the three production profiles against published BLAKE3 test vectors and against each other around block and chunk boundaries. The separate strict polyfill check exposes a digest mismatch at 4,095 bytes in both forced fallback builds. Additional mismatches were observed at 4,096 and 4,097 bytes and both timing sizes. Timing covers the three verified profiles.
+
+| Ryzen 7 7800X3D | Plain SIMD | Upstream SWAR | as-simd optimization of SIMD source |
+| --- | ---: | ---: | ---: |
+| 64 KiB, V8 | 1.00× | 0.49× | 1.02× |
+| 1 MiB, V8 | 1.00× | 0.46× | 0.99× |
+| 64 KiB, JavaScriptCore | 1.00× | 1.02× | 1.27× |
+| 1 MiB, JavaScriptCore | 1.00× | 1.01× | 1.31× |
+
+Ratios use the geometric mean of the per-process median throughput comparisons with reversed profile order. The measured transform revision was `66fa9ed`, using AssemblyScript 0.28.20. Disabling `AS_SIMD_MIXED_LANES` produced the same optimized SIMD binary byte-for-byte. [V8 forward](../results/hub-blake3-node-forward.jsonl), [V8 reverse](../results/hub-blake3-node-reverse.jsonl), [JavaScriptCore forward](../results/hub-blake3-bun-forward.jsonl), [JavaScriptCore reverse](../results/hub-blake3-bun-reverse.jsonl).
+
+Under the shared host lock, run `node corpora/blake3/run.mjs build/corpora/blake3 forward`. Repeat with `reverse` and with Bun.
