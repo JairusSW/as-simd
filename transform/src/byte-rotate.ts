@@ -63,6 +63,7 @@ export function composeByteRotations(
   m: b.Module,
   func: number,
   expr: number,
+  swapHalfwords: boolean,
 ): number {
   const outer = byteRotation(expr);
   if (!outer) return 0;
@@ -77,7 +78,7 @@ export function composeByteRotations(
     base = inner.input;
   }
   if (stages.length === 1)
-    return outer.width === 16
+    return swapHalfwords && outer.width === 16
       ? m.i8x16.shuffle(
           m.copyExpression(base),
           m.copyExpression(outer.reuse),

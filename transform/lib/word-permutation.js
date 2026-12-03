@@ -1,8 +1,31 @@
 import b from "assemblyscript/binaryen";
+import { ExpressionRewriter } from "./visitor.js";
 import { integerConstantValue } from "./swar.js";
 function get(expr) {
     const n = b.getExpressionInfo(expr);
     return n.id === b.LocalGetId ? n.index : undefined;
+}
+class LastWord extends ExpressionRewriter {
+    vector;
+    size;
+    constructor(m, vector, size) {
+        super(m);
+        this.vector = vector;
+        this.size = size;
+    }
+    restore(value) {
+        return this.module.drop(this.visit(this.module.copyExpression(value)));
+    }
+    rewrite(expr) {
+        if (b.getExpressionId(expr) !== b.LoadId)
+            return expr;
+        const x = this.module.local.get(this.vector, b.v128);
+        if (this.size === 2)
+            return this.module.i16x8.extract_lane_u(x, 7);
+        if (this.size === 4)
+            return this.module.i32x4.extract_lane(x, 3);
+        return this.module.i64x2.extract_lane(x, 1);
+    }
 }
 export function widenWordPermutation(m, func, body, count, saved, loop) {
     if (body.length < 2 || body.length > 3)
@@ -148,7 +171,8 @@ export function widenWordPermutation(m, func, body, count, saved, loop) {
     const raw = b;
     const v = raw._BinaryenFunctionAddVar(func, b.v128);
     const mask = Array.from({ length: 16 }, (_, i) => (i & -size) + lanes[i % size]);
-    const enough = (vectors) => m.i32.gt_u(local(count), m.i32.const(words * vectors));
+    const restoreLast = process.env["AS_SIMD_WORD_PERM_LAST"] !== "0";
+    const enough = (vectors) => (restoreLast ? m.i32.ge_u : m.i32.gt_u)(local(count), m.i32.const(words * vectors));
     const run = (vectors) => {
         const label = loop + "-word-permutation" + (vectors === 1 ? "" : "-bulk");
         const steps = [];
@@ -160,9 +184,14 @@ export function widenWordPermutation(m, func, body, count, saved, loop) {
         steps.push(m.local.set(count, m.i32.sub(local(count), m.i32.const(words * vectors))), m.br(label, enough(vectors)));
         return m.loop(label, m.block(null, steps));
     };
-    const unroll = process.env["AS_SIMD_WORD_PERM_WIDTH"] === "4";
+    const unroll = process.env["AS_SIMD_WORD_PERM_WIDTH"] !== "1";
     const fast = unroll
         ? m.block(null, [m.if(enough(4), run(4)), m.if(enough(1), run(1))])
         : run(1);
-    return m.if(m.i32.and(enough(1), m.i32.and(safeOrder, m.i32.and(fits(dst), fits(source)))), fast);
+    return m.if(m.i32.and(enough(1), m.i32.and(safeOrder, m.i32.and(fits(dst), fits(source)))), restoreLast
+        ? m.block(null, [
+            fast,
+            m.if(m.i32.eqz(local(count)), new LastWord(m, v, size).restore(store.value)),
+        ])
+        : fast);
 }

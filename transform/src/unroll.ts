@@ -377,7 +377,7 @@ export class VectorLoopUnroller {
     if (!jump || jump.name !== loop.name || jump.condition || jump.value)
       return expr;
     const body = work.children.slice(0, -1);
-    if (header && process.env["AS_SIMD_WORD_PERMUTATIONS"] === "1") {
+    if (header && process.env["AS_SIMD_WORD_PERMUTATIONS"] !== "0") {
       const fast = widenWordPermutation(this.module, func, body, counterIndex, savedIndex, loop.name);
       if (fast) return this.module.block(null, [fast, expr]);
     }

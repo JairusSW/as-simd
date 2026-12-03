@@ -45,7 +45,7 @@ export function rotateBytes(m, expr) {
         ? m.i8x16.shuffle(m.copyExpression(r.input), m.copyExpression(r.reuse), r.indices)
         : expr;
 }
-export function composeByteRotations(m, func, expr) {
+export function composeByteRotations(m, func, expr, swapHalfwords) {
     const outer = byteRotation(expr);
     if (!outer)
         return 0;
@@ -62,7 +62,7 @@ export function composeByteRotations(m, func, expr) {
         base = inner.input;
     }
     if (stages.length === 1)
-        return outer.width === 16
+        return swapHalfwords && outer.width === 16
             ? m.i8x16.shuffle(m.copyExpression(base), m.copyExpression(outer.reuse), outer.indices)
             : 0;
     const raw = b;

@@ -10,6 +10,7 @@ for (const name of [
   "swar",
   "wide",
   "wide4",
+  "last",
   "live-plain",
   "live-auto",
 ]) {
@@ -55,7 +56,7 @@ for (const [name, size] of [
     ]) {
       for (const [base, variants] of [
         ["plain", ["hand", "auto"]],
-        ["swar", ["wide", "wide4"]],
+        ["swar", ["wide", "wide4", "last"]],
       ]) {
         const result = run(base, name, [dst, src, blocks]);
         for (const mode of variants)
@@ -71,7 +72,7 @@ for (const [name, size] of [
       start = 17;
     for (let i = 0; i < blocks * 16; i++)
       expected[out + i] = seed[start + (i & -size) + size - 1 - (i % size)];
-    for (const mode of ["auto", "wide", "wide4"])
+    for (const mode of ["auto", "wide", "wide4", "last"])
       assert.deepEqual(run(mode, name, [out, start, blocks]).bytes, expected);
   }
 }
@@ -102,7 +103,7 @@ for (const [dst, src] of [
     run("live-plain", "vectorLive", [src, dst]),
   );
 }
-for (const mode of ["wide", "wide4"])
+for (const mode of ["wide", "wide4", "last"])
   assert.equal(
     (readFileSync(dir + mode + ".wat", "utf8").match(/i8x16.shuffle/g) || [])
       .length,

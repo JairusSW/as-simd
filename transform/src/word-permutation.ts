@@ -1,9 +1,32 @@
 import b from "assemblyscript/binaryen";
+import { ExpressionRewriter } from "./visitor.js";
 import { integerConstantValue } from "./swar.js";
 
 function get(expr: number): number | undefined {
   const n = b.getExpressionInfo(expr) as b.LocalGetInfo;
   return n.id === b.LocalGetId ? n.index : undefined;
+}
+
+// Replay only the scalar temporary assignments needed at a vector-aligned exit.
+// Read the saved input vector, since an overlapping store may have changed memory.
+class LastWord extends ExpressionRewriter {
+  constructor(
+    m: b.Module,
+    private readonly vector: number,
+    private readonly size: number,
+  ) {
+    super(m);
+  }
+  restore(value: number): number {
+    return this.module.drop(this.visit(this.module.copyExpression(value)));
+  }
+  protected rewrite(expr: number): number {
+    if (b.getExpressionId(expr) !== b.LoadId) return expr;
+    const x = this.module.local.get(this.vector, b.v128);
+    if (this.size === 2) return this.module.i16x8.extract_lane_u(x, 7);
+    if (this.size === 4) return this.module.i32x4.extract_lane(x, 3);
+    return this.module.i64x2.extract_lane(x, 1);
+  }
 }
 
 // Prove each output byte is copied from one input byte. -1 represents zero.
@@ -174,9 +197,12 @@ export function widenWordPermutation(
     { length: 16 },
     (_, i) => (i & -size) + lanes[i % size],
   );
-  // Leave a scalar iteration to restore every scratch local used after the loop.
+  const restoreLast = process.env["AS_SIMD_WORD_PERM_LAST"] !== "0";
   const enough = (vectors: number) =>
-    m.i32.gt_u(local(count), m.i32.const(words * vectors));
+    (restoreLast ? m.i32.ge_u : m.i32.gt_u)(
+      local(count),
+      m.i32.const(words * vectors),
+    );
   const run = (vectors: number) => {
     const label = loop + "-word-permutation" + (vectors === 1 ? "" : "-bulk");
     const steps: number[] = [];
@@ -201,7 +227,7 @@ export function widenWordPermutation(
     );
     return m.loop(label, m.block(null, steps));
   };
-  const unroll = process.env["AS_SIMD_WORD_PERM_WIDTH"] === "4";
+  const unroll = process.env["AS_SIMD_WORD_PERM_WIDTH"] !== "1";
   const fast = unroll
     ? m.block(null, [m.if(enough(4), run(4)), m.if(enough(1), run(1))])
     : run(1);
@@ -210,6 +236,14 @@ export function widenWordPermutation(
       enough(1),
       m.i32.and(safeOrder, m.i32.and(fits(dst), fits(source))),
     ),
-    fast,
+    restoreLast
+      ? m.block(null, [
+          fast,
+          m.if(
+            m.i32.eqz(local(count)),
+            new LastWord(m, v, size).restore(store.value),
+          ),
+        ])
+      : fast,
   );
 }

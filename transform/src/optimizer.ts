@@ -32,7 +32,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly popcountInputs = new Map<number, number>();
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
-  private readonly rotateChains = process.env["AS_SIMD_ROTATE_CHAINS"] === "1";
+  private readonly rotateChains = process.env["AS_SIMD_ROTATE_CHAINS"] !== "0";
+  private readonly swapHalfwords = simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] === "jsc";
   private readonly byteRotates = process.env["AS_SIMD_ROTATE_BYTES"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
       process.env["AS_SIMD_ROTATE_BYTES"] !== "0");
@@ -102,7 +103,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       }
     }
     if (this.rotateChains && expr && b.getExpressionId(expr) === b.BinaryId) {
-      const result = composeByteRotations(this.module, this.currentFunction, expr);
+      const result = composeByteRotations(this.module, this.currentFunction, expr, this.swapHalfwords);
       if (result) {
         this.rewrites++;
         return super.visit(result);

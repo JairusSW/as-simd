@@ -9,6 +9,7 @@ case ${5:-simd} in
   simd) series=endian; bases="plain hand old rot"; candidate=auto ;;
   swar) series=wordperm; bases="swar hand auto"; candidate=wide ;;
   group) series=permwidth; bases="wide auto hand"; candidate=wide4 ;;
+  final) series=permfinal; bases="swar auto hand"; candidate=last ;;
   *) exit 2 ;;
 esac
 for engine in node bun; do
