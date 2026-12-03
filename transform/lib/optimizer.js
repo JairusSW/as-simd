@@ -8,6 +8,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
+import { pairPackedStores } from "./word-packing.js";
 import { composeByteRotations, rotateBytes } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
@@ -138,6 +139,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                     this.rewrites++;
                 break;
             case b.BlockId:
+                if (process.env["AS_SIMD_GP_PACKING"] === "1")
+                    this.rewrites += pairPackedStores(this.module, this.currentFunction, b.getExpressionInfo(expr).children);
                 if (this.maskedExtrema && fuseMaskedStore(this.module, expr))
                     this.rewrites++;
                 if (this.laneMagnitude && fuseLaneMagnitude(this.module, expr))
