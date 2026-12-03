@@ -1,4 +1,4 @@
-import { foldWeightedBytes } from "./weighted-sum.js";
+import { foldWeightedBytes, weightedBytesEnabled } from "./weighted-sum.js";
 import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
@@ -68,8 +68,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
     nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
     x64 = simdTarget() === "x64";
-    weightedBytes = process.env["AS_SIMD_WEIGHTED_BYTES"] === "1" ||
-        (simdTarget() === "x64" && process.env["AS_SIMD_WEIGHTED_BYTES"] !== "0");
+    weightedBytes = weightedBytesEnabled();
     foldCrc = crcFoldingEnabled();
     unrollNibbleStores = this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
     mergeMasks = commonBytePredicates() ||

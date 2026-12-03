@@ -87,6 +87,8 @@ for (const engine of ["node","bun"]) {
     const a=dir+"/"+base, b=dir+"/"+candidate;
     reductionPairs.push([prefix+"-forward",a,b],[prefix+"-reverse",b,a]);
   };
+  for (const base of ["swar-off", "swar-hand", "plain"])
+    add(["hub", "zlibswar", engine, base].join("-"), "zlib", "app-" + base, "app-swar");
   for (const mode of ["mixed", "pairs"]) for (const base of ["auto", "hand"])
     add(["hub", "zlib" + mode, engine, base].join("-"), "zlib", "app-" + base, "app-" + mode);
   for (const base of ["plain", "off", "hand"])

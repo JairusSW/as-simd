@@ -12,7 +12,16 @@
 }
 
 export function update(p: usize, end: usize, a: u32, b: u32): u64 {
-  if (HAND) {
+  if (HAND == 4) {
+    const mask: u64 = 0x00ff00ff00ff00ff, ones: u64 = 0x0001000100010001;
+    while (p < end && end-p >= 8) {
+      const word = load<u64>(p), even = word & mask;
+      const pairs = even + ((word >> 8) & mask);
+      b += (a << 3) + u32((even * ones + pairs * 0x0007000500030001) >> 48);
+      a += u32((pairs * ones) >> 48);
+      p += 8;
+    }
+  } else if (HAND) {
     let sums = i32x4.splat(0), weighted = i32x4.splat(0), previous = i32x4.splat(0);
     let gpSum: u32 = 0, gpPrior: u32 = 0;
     const start = p;

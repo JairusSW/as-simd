@@ -4,6 +4,7 @@ dir=$1; runner=$2; input=$3; host=$4
 candidate=${5:-auto}
 case "$candidate" in
  auto) series=zlib; bases="plain off hand";;
+ swar) series=zlibswar; bases="swar-off swar-hand plain";;
  mixed|pairs) series=zlib$candidate; bases="hand auto";;
  *) exit 2;;
 esac

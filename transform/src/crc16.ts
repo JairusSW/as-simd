@@ -1,21 +1,10 @@
 import b from "assemblyscript/binaryen";
-import { ExpressionRewriter } from "./visitor.js";
 import { binary, byteLoop, constant, local, load } from "./byte-loop.js";
 import { simdTarget } from "./target.js";
 
 export function crcFoldingEnabled(): boolean {
   const setting = process.env["AS_SIMD_CRC_FOLD"];
   return setting === "1" || (simdTarget() === "x64" && setting !== "0");
-}
-
-// The vector visitor schedules SIMD modules. A scalar-only module uses the
-// same recurrence proof once, before the iterative SWAR expression rewrites.
-export class ScalarCrcRewriter extends ExpressionRewriter {
-  protected rewrite(expr: number): number {
-    return b.getExpressionId(expr) === b.LoopId
-      ? foldCrc16(this.module, this.currentFunction, expr)
-      : expr;
-  }
 }
 
 function transition(x: number, state: number, pointer: number) {

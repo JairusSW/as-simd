@@ -1,6 +1,13 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
 
+import { simdTarget } from "./target.js";
+
+export function weightedBytesEnabled(): boolean {
+  const mode = process.env["AS_SIMD_WEIGHTED_BYTES"];
+  return mode === "1" || (mode !== "0" && simdTarget() === "x64");
+}
+
 // For each 16 bytes, b gains 16 times the preceding a plus a dot product
 // with weights 16..1. Independent lane sums may wrap modulo 2^32.
 export function foldWeightedBytes(
@@ -11,7 +18,6 @@ export function foldWeightedBytes(
   const parsed = byteLoop(expr);
   if (
     !parsed ||
-    !(m.getFeatures() & b.Features.SIMD128) ||
     !m.hasMemory() ||
     m.getMemoryInfo().shared ||
     m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)
@@ -56,6 +62,17 @@ export function foldWeightedBytes(
     _BinaryenFunctionAddVar(f: number, t: number): number;
   };
   const slot = (t: number) => raw._BinaryenFunctionAddVar(func, t);
+  if (!(m.getFeatures() & b.Features.SIMD128))
+    return packedWeighted(
+      m,
+      slot,
+      parsed.loop.name,
+      expr,
+      pointer,
+      end,
+      sum,
+      total,
+    );
   const v = (n: number) => m.local.get(n, b.v128),
     g = (n: number) => m.local.get(n, b.i32);
   const set = m.local.set,
@@ -121,5 +138,64 @@ export function foldWeightedBytes(
   return m.block(null, [
     m.if(i.and(i.lt_u(g(pointer), g(end)), i.ge_u(remain(), c(16))), fast),
     expr,
+  ]);
+}
+
+// Each adjacent pair fits in 9 bits. The largest weighted product sum
+// within a 16-bit field is 9,180, so low fields never carry into the result.
+function packedWeighted(
+  m: b.Module,
+  slot: (t: number) => number,
+  name: string,
+  original: number,
+  pointer: number,
+  end: number,
+  sum: number,
+  total: number,
+): number {
+  const i = m.i32,
+    l = m.i64,
+    c = i.const,
+    k = l.const,
+    set = m.local.set;
+  const g = (n: number) => m.local.get(n, b.i32),
+    w = (n: number) => m.local.get(n, b.i64);
+  const input = slot(b.i64),
+    even = slot(b.i64),
+    pairs = slot(b.i64);
+  const top = (value: number) => i.wrap(l.shr_u(value, k(48)));
+  const mask = () => k(0x00ff00ff00ff00ffn),
+    ones = () => k(0x0001000100010001n);
+  const label = name + ".as-simd-packed-weighted";
+  const remain = () => i.sub(g(end), g(pointer));
+  const fast = m.loop(
+    label,
+    m.block(null, [
+      set(input, l.load(0, 1, g(pointer))),
+      set(even, l.and(w(input), mask())),
+      set(pairs, l.add(w(even), l.and(l.shr_u(w(input), k(8)), mask()))),
+      set(
+        total,
+        i.add(
+          g(total),
+          i.add(
+            i.shl(g(sum), c(3)),
+            top(
+              l.add(
+                l.mul(w(even), ones()),
+                l.mul(w(pairs), k(0x0007000500030001n)),
+              ),
+            ),
+          ),
+        ),
+      ),
+      set(sum, i.add(g(sum), top(l.mul(w(pairs), ones())))),
+      set(pointer, i.add(g(pointer), c(8))),
+      m.br(label, i.ge_u(remain(), c(8))),
+    ]),
+  );
+  return m.block(null, [
+    m.if(i.and(i.lt_u(g(pointer), g(end)), i.ge_u(remain(), c(8))), fast),
+    original,
   ]);
 }

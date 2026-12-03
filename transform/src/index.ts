@@ -1,4 +1,4 @@
-import { crcFoldingEnabled, ScalarCrcRewriter } from "./crc16.js";
+import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js";
@@ -87,7 +87,7 @@ export default class AsSimdTransform extends Transform {
     (module as binaryen.Module & { updateMaps(): void }).updateMaps();
     const vectors = new VectorOptimizer(module);
     if (module.getFeatures() & binaryen.Features.SIMD128) vectors.run();
-    else if (crcFoldingEnabled()) new ScalarCrcRewriter(module).run();
+    else rewriteScalarByteLoops(module);
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
     vectors.scheduleInlinedLoops();
