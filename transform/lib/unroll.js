@@ -1,3 +1,4 @@
+import { widenWordPermutation } from "./word-permutation.js";
 import { batchMaskCounts } from "./batched-counts.js";
 import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
@@ -306,6 +307,11 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        if (header && process.env["AS_SIMD_WORD_PERMUTATIONS"] === "1") {
+            const fast = widenWordPermutation(this.module, func, body, counterIndex, savedIndex, loop.name);
+            if (fast)
+                return this.module.block(null, [fast, expr]);
+        }
         const window = range && node(range.left, b.BinaryId);
         const batchCounts = process.env["AS_SIMD_BATCH_COUNTS"] !== "0";
         const windowed = window?.op === b.AddInt32 &&

@@ -1,0 +1,168 @@
+import b from "assemblyscript/binaryen";
+import { integerConstantValue } from "./swar.js";
+function get(expr) {
+    const n = b.getExpressionInfo(expr);
+    return n.id === b.LocalGetId ? n.index : undefined;
+}
+export function widenWordPermutation(m, func, body, count, saved, loop) {
+    if (body.length < 2 || body.length > 3)
+        return 0;
+    const store = b.getExpressionInfo(body[0]);
+    if (store.id !== b.StoreId ||
+        ![2, 4, 8].includes(store.bytes) ||
+        store.offset ||
+        store.isAtomic)
+        return 0;
+    if (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
+        m.getMemoryInfo().shared)
+        return 0;
+    const dst = get(store.ptr);
+    if (dst === undefined)
+        return 0;
+    const size = store.bytes;
+    const pointers = new Set();
+    for (const update of body.slice(1)) {
+        const set = b.getExpressionInfo(update);
+        if (set.id !== b.LocalSetId ||
+            set.isTee ||
+            pointers.has(set.index) ||
+            set.index === count ||
+            set.index === saved)
+            return 0;
+        const add = b.getExpressionInfo(set.value);
+        if (add.id !== b.BinaryId ||
+            add.op !== b.AddInt32 ||
+            get(add.left) !== set.index ||
+            integerConstantValue(add.right, 32) !== BigInt(size))
+            return 0;
+        pointers.add(set.index);
+    }
+    if (!pointers.has(dst))
+        return 0;
+    const bits = size === 8 ? 64 : 32;
+    const bytes = bits / 8;
+    const { and, or, xor, shl, shr_u, rotl, rotr } = bits === 64
+        ? {
+            and: b.AndInt64,
+            or: b.OrInt64,
+            xor: b.XorInt64,
+            shl: b.ShlInt64,
+            shr_u: b.ShrUInt64,
+            rotl: b.RotLInt64,
+            rotr: b.RotRInt64,
+        }
+        : {
+            and: b.AndInt32,
+            or: b.OrInt32,
+            xor: b.XorInt32,
+            shl: b.ShlInt32,
+            shr_u: b.ShrUInt32,
+            rotl: b.RotLInt32,
+            rotr: b.RotRInt32,
+        };
+    let src, budget = 72;
+    const locals = new Map();
+    function trace(expr) {
+        if (--budget < 0)
+            return;
+        const n = b.getExpressionInfo(expr);
+        if (n.type !== (bits === 64 ? b.i64 : b.i32))
+            return;
+        if (n.id === b.LocalGetId)
+            return locals.get(n.index);
+        if (n.id === b.LocalSetId) {
+            const tee = n;
+            if (!tee.isTee || pointers.has(tee.index) || tee.index === count)
+                return;
+            const value = trace(tee.value);
+            if (value)
+                locals.set(tee.index, value);
+            return value;
+        }
+        if (n.id === b.LoadId) {
+            const load = n;
+            if (src !== undefined ||
+                load.bytes !== size ||
+                load.offset ||
+                load.isSigned ||
+                load.isAtomic)
+                return;
+            src = get(load.ptr);
+            if (src === undefined || !pointers.has(src))
+                return;
+            return Array.from({ length: bytes }, (_, i) => (i < size ? i : -1));
+        }
+        if (n.id !== b.BinaryId)
+            return;
+        const op = n;
+        const left = trace(op.left);
+        if (!left)
+            return;
+        if (op.op === or || op.op === xor) {
+            const right = trace(op.right);
+            if (!right || left.some((v, i) => v >= 0 && right[i] >= 0))
+                return;
+            return left.map((v, i) => (v >= 0 ? v : right[i]));
+        }
+        let k = integerConstantValue(op.right, bits);
+        if (k === null) {
+            const mask = b.getExpressionInfo(op.right);
+            if (mask.id !== b.BinaryId || mask.op !== and)
+                return;
+            const a = integerConstantValue(mask.left, bits), c = integerConstantValue(mask.right, bits);
+            if (a !== null && c !== null)
+                k = a & c;
+        }
+        if (k === null)
+            return;
+        if (op.op === and) {
+            const mask = left.map((_, i) => Number((k >> BigInt(8 * i)) & 255n));
+            if (mask.some((v) => v !== 0 && v !== 255))
+                return;
+            return left.map((v, i) => (mask[i] ? v : -1));
+        }
+        if (![shl, shr_u, rotl, rotr].includes(op.op))
+            return;
+        const shift = Number(k & BigInt(bits - 1));
+        if (shift % 8)
+            return;
+        const offset = (op.op === shl || op.op === rotl ? -shift : shift) / 8;
+        return left.map((_, i) => left[op.op === rotl || op.op === rotr
+            ? (i + offset) & (bytes - 1)
+            : i + offset] ?? -1);
+    }
+    const lanes = trace(store.value)?.slice(0, size);
+    if (!lanes ||
+        src === undefined ||
+        pointers.size !== (dst === src ? 1 : 2) ||
+        lanes.some((i) => i < 0) ||
+        lanes.every((v, i) => v === i))
+        return 0;
+    const source = src;
+    const local = (i) => m.local.get(i, b.i32);
+    const ptr = (i) => m.i64.extend_u(local(i));
+    const limit = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
+    const fits = (i) => m.i64.le_u(m.i64.add(ptr(i), m.i64.shl(ptr(count), m.i64.const(Math.log2(size)))), limit());
+    const words = 16 / size;
+    const safeOrder = m.i32.or(m.i32.le_u(local(dst), local(source)), m.i32.ge_u(m.i32.sub(local(dst), local(source)), m.i32.const(16)));
+    const raw = b;
+    const v = raw._BinaryenFunctionAddVar(func, b.v128);
+    const mask = Array.from({ length: 16 }, (_, i) => (i & -size) + lanes[i % size]);
+    const enough = (vectors) => m.i32.gt_u(local(count), m.i32.const(words * vectors));
+    const run = (vectors) => {
+        const label = loop + "-word-permutation" + (vectors === 1 ? "" : "-bulk");
+        const steps = [];
+        for (let i = 0; i < vectors; i++) {
+            steps.push(m.local.set(v, m.v128.load(i * 16, 1, local(source))), m.v128.store(i * 16, 1, local(dst), m.i8x16.shuffle(m.local.get(v, b.v128), m.local.get(v, b.v128), mask)));
+        }
+        for (const i of pointers)
+            steps.push(m.local.set(i, m.i32.add(local(i), m.i32.const(vectors * 16))));
+        steps.push(m.local.set(count, m.i32.sub(local(count), m.i32.const(words * vectors))), m.br(label, enough(vectors)));
+        return m.loop(label, m.block(null, steps));
+    };
+    const unroll = process.env["AS_SIMD_WORD_PERM_WIDTH"] === "4";
+    const fast = unroll
+        ? m.block(null, [m.if(enough(4), run(4)), m.if(enough(1), run(1))])
+        : run(1);
+    return m.if(m.i32.and(enough(1), m.i32.and(safeOrder, m.i32.and(fits(dst), fits(source)))), fast);
+}
