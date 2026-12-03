@@ -30,4 +30,9 @@ cmp "$out/auto.wasm" "$out/default-index.wasm"
 cmp "$out/auto.wasm" "$out/direct.wasm"
 AS_SIMD_WORD_PERMUTATIONS=1 node_modules/.bin/asc corpora/endian/swar.ts --config none --enable simd --enable threads --sharedMemory --maximumMemory 8 -O3 --transform ./transform -t "$out/shared.wat"
 node_modules/.bin/asc corpora/endian/swar.ts --config none -O3 --transform ./transform -t "$out/scalar-only.wat"
+for mode in intrinsic intrinsic-auto; do
+  set --
+  if [ "$mode" = intrinsic-auto ]; then set -- --transform ./transform; fi
+  node_modules/.bin/asc corpora/endian/intrinsic.ts --config none --enable simd -O3 "$@" -o "$out/$mode.wasm" -t "$out/$mode.wat"
+done
 node corpora/endian/check.mjs

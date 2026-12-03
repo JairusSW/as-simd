@@ -11,6 +11,8 @@ for (const name of [
   "wide",
   "wide4",
   "last",
+  "intrinsic",
+  "intrinsic-auto",
   "live-plain",
   "live-auto",
 ]) {
@@ -56,7 +58,7 @@ for (const [name, size] of [
     ]) {
       for (const [base, variants] of [
         ["plain", ["hand", "auto"]],
-        ["swar", ["wide", "wide4", "last"]],
+        ["swar", ["wide", "wide4", "last", "intrinsic", "intrinsic-auto"]],
       ]) {
         const result = run(base, name, [dst, src, blocks]);
         for (const mode of variants)
@@ -103,7 +105,7 @@ for (const [dst, src] of [
     run("live-plain", "vectorLive", [src, dst]),
   );
 }
-for (const mode of ["wide", "wide4", "last"])
+for (const mode of ["wide", "wide4", "last", "intrinsic-auto"])
   assert.equal(
     (readFileSync(dir + mode + ".wat", "utf8").match(/i8x16.shuffle/g) || [])
       .length,
