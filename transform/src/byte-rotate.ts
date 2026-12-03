@@ -1,3 +1,4 @@
+import { simdTarget } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 
@@ -107,4 +108,24 @@ export function composeByteRotations(
     }
   }
   return m.block(null, steps, b.v128);
+}
+
+// V8 on x64 expands fixed 32/64-bit endian shuffles to word shifts and OR.
+// The equivalent in-range swizzle selects the byte shuffle instruction.
+export function preferReverseSwizzle(): boolean {
+  const override = process.env["AS_SIMD_REVERSE_SWIZZLE"];
+  if (override !== undefined) return override === "1";
+  return simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "v8";
+}
+export function reverseWordMask(mask: readonly number[]): boolean {
+  const last = mask[0];
+  return (last === 3 || last === 7) && mask.every((v, i) => v === (i ^ last));
+}
+export function selectReverseSwizzle(m: b.Module, expr: number): number {
+  const shuffle = b.getExpressionInfo(expr) as b.SIMDShuffleInfo;
+  if (!reverseWordMask(shuffle.mask)) return expr;
+  // The second operand is evaluated even though no result byte reads it.
+  const kind = b.getExpressionId(shuffle.right);
+  if (kind !== b.LocalGetId && kind !== b.ConstId) return expr;
+  return m.i8x16.swizzle(shuffle.left, m.v128.const(shuffle.mask));
 }

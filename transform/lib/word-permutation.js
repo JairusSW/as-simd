@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { preferReverseSwizzle, reverseWordMask } from "./byte-rotate.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { integerConstantValue } from "./swar.js";
 function get(expr) {
@@ -177,13 +178,16 @@ export function widenWordPermutation(m, func, body, count, saved, loop) {
     const raw = b;
     const v = raw._BinaryenFunctionAddVar(func, b.v128);
     const mask = Array.from({ length: 16 }, (_, i) => (i & -size) + lanes[i % size]);
+    const useSwizzle = preferReverseSwizzle() && reverseWordMask(mask);
     const restoreLast = process.env["AS_SIMD_WORD_PERM_LAST"] !== "0";
     const enough = (vectors) => (restoreLast ? m.i32.ge_u : m.i32.gt_u)(local(count), m.i32.const(words * vectors));
     const run = (vectors) => {
         const label = loop + "-word-permutation" + (vectors === 1 ? "" : "-bulk");
         const steps = [];
         for (let i = 0; i < vectors; i++) {
-            steps.push(m.local.set(v, m.v128.load(i * 16, 1, local(source))), m.v128.store(i * 16, 1, local(dst), m.i8x16.shuffle(m.local.get(v, b.v128), m.local.get(v, b.v128), mask)));
+            steps.push(m.local.set(v, m.v128.load(i * 16, 1, local(source))), m.v128.store(i * 16, 1, local(dst), useSwizzle
+                ? m.i8x16.swizzle(m.local.get(v, b.v128), m.v128.const(mask))
+                : m.i8x16.shuffle(m.local.get(v, b.v128), m.local.get(v, b.v128), mask)));
         }
         for (const i of pointers)
             steps.push(m.local.set(i, m.i32.add(local(i), m.i32.const(vectors * 16))));

@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { preferReverseSwizzle, reverseWordMask } from "./byte-rotate.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { integerConstantValue } from "./swar.js";
 
@@ -201,6 +202,7 @@ export function widenWordPermutation(
     { length: 16 },
     (_, i) => (i & -size) + lanes[i % size],
   );
+  const useSwizzle = preferReverseSwizzle() && reverseWordMask(mask);
   const restoreLast = process.env["AS_SIMD_WORD_PERM_LAST"] !== "0";
   const enough = (vectors: number) =>
     (restoreLast ? m.i32.ge_u : m.i32.gt_u)(
@@ -217,7 +219,13 @@ export function widenWordPermutation(
           i * 16,
           1,
           local(dst),
-          m.i8x16.shuffle(m.local.get(v, b.v128), m.local.get(v, b.v128), mask),
+          useSwizzle
+            ? m.i8x16.swizzle(m.local.get(v, b.v128), m.v128.const(mask))
+            : m.i8x16.shuffle(
+                m.local.get(v, b.v128),
+                m.local.get(v, b.v128),
+                mask,
+              ),
         ),
       );
     }

@@ -9,7 +9,7 @@ import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
-import { composeByteRotations, rotateBytes } from "./byte-rotate.js";
+import { composeByteRotations, rotateBytes, preferReverseSwizzle, selectReverseSwizzle } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
@@ -26,6 +26,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     popcountInputs = new Map();
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
+    reverseSwizzle = preferReverseSwizzle();
     rotateChains = process.env["AS_SIMD_ROTATE_CHAINS"] !== "0";
     swapHalfwords = simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] === "jsc";
     byteRotates = process.env["AS_SIMD_ROTATE_BYTES"] === "1" ||
@@ -109,6 +110,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrite(expr) {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
+            case b.SIMDShuffleId:
+                if (this.reverseSwizzle)
+                    rewritten = selectReverseSwizzle(this.module, expr);
+                break;
             case b.SIMDTernaryId:
                 if (this.laneClamp)
                     rewritten = this.reduction.fuseExtremum(expr);

@@ -7,6 +7,9 @@ for (const name of [
   "plain",
   "hand",
   "auto",
+  "swizzle",
+  "selected",
+  "selected-words",
   "swar",
   "wide",
   "wide4",
@@ -57,8 +60,8 @@ for (const [name, size] of [
       [0xfffffffe, 9],
     ]) {
       for (const [base, variants] of [
-        ["plain", ["hand", "auto"]],
-        ["swar", ["wide", "wide4", "last", "intrinsic", "intrinsic-auto"]],
+        ["plain", ["hand", "auto", "swizzle", "selected"]],
+        ["swar", ["wide", "wide4", "last", "selected-words", "intrinsic", "intrinsic-auto"]],
       ]) {
         const result = run(base, name, [dst, src, blocks]);
         for (const mode of variants)
@@ -123,3 +126,6 @@ assert.doesNotMatch(
   readFileSync(dir + "scalar-only.wat", "utf8"),
   /v128|i8x16/,
 );
+
+for (const mode of ["selected", "selected-words"])
+  assert.equal((readFileSync(dir+mode+".wat","utf8").match(/i8x16.swizzle/g) || []).length, 10);

@@ -92,9 +92,10 @@ for (const engine of ["node", "bun"]) {
     ["permwidth", "wide4", ["wide", "auto", "hand"]],
     ["permfinal", "last", ["swar", "auto", "hand"]],
   ]) {
-    if (host === "arm64" && series === "permfinal") continue;
     for (const base of bases) add([host, series, engine, base].join("-"), base, candidate);
   }
+  add("hub-appswizzle-"+engine+"-app-fixed","app-fixed","app-selected");
+  add("hub-permcode-"+engine+"-auto","auto","swizzle");
   for (const length of [16,32,64,256,1024,65536]) {
     add("hub-permsize-" + engine + "-" + length,"swar","wide4");
     add("hub-permtail-" + engine + "-" + length,"wide4","last");
@@ -777,12 +778,14 @@ for (const [receipt, baseline, candidate] of pairs) {
 
 for (const [file, modules] of [
   ["hub-v8-native-instructions", ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]],
+  ["hub-endian-decode-code", [...["plain","auto","swar","last"].map(key=>"endian/"+key), ...[0,1,2].map(key=>"utf-word-packing/prefix-"+key)]],
+  ["hub-word-swizzle-code", ["endian/swizzle"]],
   ["hub-xxh64-code", ["simd", "mixed", "gp", "auto"].map(mode => "xxhash64/hash-" + mode)],
   ["hub-masked-extrema-code", ["bit-select/0", "bit-select/1", "bit-select/plain", "bit-select/auto"]],
 ]) {
   const listing = JSON.parse(readFileSync(resolve(corpus, "results", file + ".json"), "utf8"));
   for (const name of modules) {
-    const record = listing.modules.find(m => m.path === "build/corpora/" + name + ".wasm");
+    const record = listing.modules.find(m => [name+".wasm","build/corpora/"+name+".wasm"].includes(m.path));
     const wasm = readFileSync(resolve(build, name + ".wasm"));
     if (record?.sha256 !== createHash("sha256").update(wasm).digest("hex"))
       throw Error("Native instruction listing differs from rebuilt " + name);

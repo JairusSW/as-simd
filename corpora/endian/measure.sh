@@ -10,6 +10,8 @@ case ${5:-simd} in
   swar) series=wordperm; bases="swar hand auto"; candidate=wide ;;
   group) series=permwidth; bases="wide auto hand"; candidate=wide4 ;;
   final) series=permfinal; bases="swar auto hand"; candidate=last ;;
+  application) series=appswizzle; bases="app-fixed"; candidate=app-selected ;;
+  codegen) series=permcode; bases="auto"; candidate=swizzle ;;
   *) exit 2 ;;
 esac
 for engine in node bun; do

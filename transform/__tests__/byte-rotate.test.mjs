@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { rotateBytes } from "../lib/byte-rotate.js";
+import { rotateBytes, selectReverseSwizzle } from "../lib/byte-rotate.js";
 
 for (const [width, lanes] of [[16, "i16x8"], [32, "i32x4"], [64, "i64x2"]]) {
   const m = new b.Module();
@@ -39,5 +39,19 @@ for (const [width, lanes] of [[16, "i16x8"], [32, "i32x4"], [64, "i64x2"]]) {
       assert.equal(bytes[48 + i], bytes[1 + i]);
     }
   }
+  m.dispose();
+}
+
+// A shuffle must evaluate its second operand even if every lane selects the first.
+{
+  const m = new b.Module();
+  const mask = Array.from({ length: 16 }, (_, i) => i ^ 3);
+  const input = () => m.local.get(0, b.v128);
+  for (const right of [m.v128.load(0, 1, m.i32.const(-1)), m.local.tee(1, input(), b.v128)]) {
+    const expr = m.i8x16.shuffle(input(), right, mask);
+    assert.equal(selectReverseSwizzle(m, expr), expr);
+  }
+  const pure = m.i8x16.shuffle(input(), input(), mask);
+  assert.notEqual(selectReverseSwizzle(m, pure), pure);
   m.dispose();
 }
