@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+case "$1" in
+  build)
+    out=build/corpora
+    for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+    for profile in current control; do
+      if [ "$profile" = control ]; then
+        export AS_SIMD_WORD_SHUFFLES=0 AS_SIMD_WORD_REDUCTIONS=0 AS_SIMD_REUSE_BITWISE=0
+      fi
+      AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o "$out/cohort-packed-$profile.wasm"
+    done
+    node corpora/check.mjs "$out/index-native.wasm" "$out/cohort-packed-current.wasm" "$out/cohort-packed-control.wasm"
+    ;;
+  measure)
+    dir=$2; runner=$3; input=$4
+    for engine in node bun; do
+      for base in cohort-packed-control index-native; do
+        for order in forward reverse; do
+          set -- "$dir/$base.wasm" "$dir/cohort-packed-current.wasm"
+          if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+          "$engine" "$runner" "$@" "$input" 65536 1048576 > "$dir/hub-packedcohort-$engine-$base-$order.jsonl"
+        done
+      done
+    done
+    ;;
+  *) exit 2 ;;
+esac
