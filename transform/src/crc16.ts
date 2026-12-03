@@ -1,5 +1,21 @@
 import b from "assemblyscript/binaryen";
+import { ExpressionRewriter } from "./visitor.js";
 import { simdTarget } from "./target.js";
+
+export function crcFoldingEnabled(): boolean {
+  const setting = process.env["AS_SIMD_CRC_FOLD"];
+  return setting === "1" || (simdTarget() === "x64" && setting !== "0");
+}
+
+// The vector visitor schedules SIMD modules. A scalar-only module uses the
+// same recurrence proof once, before the iterative SWAR expression rewrites.
+export class ScalarCrcRewriter extends ExpressionRewriter {
+  protected rewrite(expr: number): number {
+    return b.getExpressionId(expr) === b.LoopId
+      ? foldCrc16(this.module, this.currentFunction, expr)
+      : expr;
+  }
+}
 
 function binary(x: number, op: number): b.BinaryInfo | undefined {
   const info = b.getExpressionInfo(x) as b.BinaryInfo;
@@ -164,21 +180,37 @@ export function foldCrc16(m: b.Module, func: number, expr: number): number {
     i64.le_u(i64.extend_u(g(end)), size()),
     i64.le_u(i64.add(i64.extend_u(tablePtr()), k(512)), size()),
   );
-  let difference = m.v128.const(Array(16).fill(0));
-  for (let i = 0; i < 512; i += 16)
-    difference = m.v128.or(
-      difference,
-      m.v128.xor(
-        m.v128.load(i, 1, tablePtr()),
-        m.v128.const(tableBytes.slice(i, i + 16)),
-      ),
-    );
-  const matches = i32.eqz(m.v128.any_true(difference));
+  const simd = !!(m.getFeatures() & b.Features.SIMD128);
+  let matches: number;
+  if (simd) {
+    let difference = m.v128.const(Array(16).fill(0));
+    for (let i = 0; i < 512; i += 16)
+      difference = m.v128.or(
+        difference,
+        m.v128.xor(
+          m.v128.load(i, 1, tablePtr()),
+          m.v128.const(tableBytes.slice(i, i + 16)),
+        ),
+      );
+    matches = i32.eqz(m.v128.any_true(difference));
+  } else {
+    let difference = i64.const(0);
+    for (let i = 0; i < 512; i += 8) {
+      let expected = 0n;
+      for (let j = 7; j >= 0; j--)
+        expected = (expected << 8n) | BigInt(tableBytes[i + j]);
+      difference = i64.or(
+        difference,
+        i64.xor(i64.load(i, 1, tablePtr()), i64.const(expected)),
+      );
+    }
+    matches = i64.eqz(difference);
+  }
   const label = loop.name + ".as-simd-crc16";
   const setting = process.env["AS_SIMD_CRC_STRIPES"];
   const fast =
-    setting === "1" || (setting !== "0" && simdTarget() === "x64")
-      ? stripedFold(m, slot, pointer, end, state, label)
+    !simd || setting === "1" || (setting !== "0" && simdTarget() === "x64")
+      ? stripedFold(m, slot, pointer, end, state, label, simd)
       : wordFold(m, slot, pointer, end, state, label);
   // Two or more original tail iterations also restore the exact upper 16 bits
   // of an i32 accumulator that is observable after the loop.
@@ -294,62 +326,85 @@ function stripedFold(
   end: number,
   state: number,
   label: string,
+  simd: boolean,
 ): number {
   const { i32, v128, i32x4 } = m,
     c = i32.const;
+  const type = simd ? b.v128 : b.i64;
+  const logic = simd ? v128 : m.i64;
   const g = (n: number) => m.local.get(n, b.i32),
-    vec = (n: number) => m.local.get(n, b.v128);
+    vec = (n: number) => m.local.get(n, type);
   const put = (n: number, x: number) => m.local.set(n, x);
-  const low = slot(b.v128),
-    high = slot(b.v128),
-    parity = slot(b.v128);
-  const word = slot(b.v128),
-    tmp = slot(b.v128),
-    hi = slot(b.v128);
+  const lanes = simd ? 4 : 2;
+  const residues = Array.from({ length: 8 / lanes }, () => slot(type));
+  const parity = slot(type),
+    word = slot(type),
+    tmp = slot(type),
+    hi = slot(type);
   const scalar = slot(b.i32),
     r = slot(b.i32);
   const zero = () => v128.const(Array(16).fill(0));
+  const splat = (value: number) =>
+    simd ? i32x4.splat(c(value)) : m.i64.const(BigInt(value) * 0x100000001n);
+  const left = (x: number, bits: number) =>
+    simd ? i32x4.shl(x, c(bits)) : m.i64.shl(x, m.i64.const(bits));
+  const upper = () =>
+    simd
+      ? i32x4.shr_u(vec(tmp), c(15))
+      : m.i64.and(m.i64.shr_u(vec(tmp), m.i64.const(15)), splat(0x1ffff));
   const reduceLanes = (x: number) =>
-    v128.xor(
-      v128.and(m.local.tee(tmp, x, b.v128), i32x4.splat(c(0x7fff))),
-      v128.xor(
-        m.local.tee(hi, i32x4.shr_u(vec(tmp), c(15)), b.v128),
-        i32x4.shl(vec(hi), c(1)),
-      ),
+    logic.xor(
+      logic.and(m.local.tee(tmp, x, type), splat(0x7fff)),
+      logic.xor(m.local.tee(hi, upper(), type), left(vec(hi), 1)),
     );
-  function group(first: boolean): number[] {
-    const statements: number[] = [];
-    for (const [offset, acc] of [
-      [0, low],
-      [16, high],
-    ]) {
-      let next = m.i8x16.shuffle(
+  function words(offset: number): number {
+    if (simd)
+      return m.i8x16.shuffle(
         v128.load(offset, 1, g(pointer)),
         zero(),
         [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12],
       );
+    // Reverse the two 32-bit input words independently in a GP register.
+    const swap = (x: number, shift: number, mask: number) =>
+      m.i64.or(
+        m.i64.shl(
+          m.i64.and(m.local.tee(tmp, x, type), splat(mask)),
+          m.i64.const(shift),
+        ),
+        m.i64.and(m.i64.shr_u(vec(tmp), m.i64.const(shift)), splat(mask)),
+      );
+    return swap(
+      swap(m.i64.load(offset, 1, g(pointer)), 8, 0x00ff00ff),
+      16,
+      0xffff,
+    );
+  }
+  function group(first: boolean): number[] {
+    const statements: number[] = [];
+    for (const [index, acc] of residues.entries()) {
+      const offset = index * lanes * 4;
+      let next = words(offset);
       // An initial CRC is equivalent to XORing its low 16 bits into the
       // first two input bytes. This also accounts for the seed's parity.
       if (first && !offset)
-        next = v128.xor(
+        next = logic.xor(
           next,
-          i32x4.replace_lane(zero(), 0, i32.shl(g(state), c(16))),
+          simd
+            ? i32x4.replace_lane(zero(), 0, i32.shl(g(state), c(16)))
+            : m.i64.extend_u(i32.shl(g(state), c(16))),
         );
       statements.push(
         put(word, next),
         put(
           parity,
-          first && !offset ? vec(word) : v128.xor(vec(parity), vec(word)),
+          first && !offset ? vec(word) : logic.xor(vec(parity), vec(word)),
         ),
       );
       // x^256 = x^4+x mod (x^15+x+1). The next word for each
       // residue is 32 bytes farther along the original stream.
       const input = first
         ? vec(word)
-        : v128.xor(
-            vec(word),
-            v128.xor(i32x4.shl(vec(acc), c(4)), i32x4.shl(vec(acc), c(1))),
-          );
+        : logic.xor(vec(word), logic.xor(left(vec(acc), 4), left(vec(acc), 1)));
       statements.push(put(acc, reduceLanes(reduceLanes(input))));
     }
     statements.push(put(pointer, i32.add(g(pointer), c(32))));
@@ -369,13 +424,15 @@ function stripedFold(
       ),
     );
   // Concatenate the residues in word order using x^32 = x^4+x^2.
-  for (const acc of [low, high])
-    for (let lane = 0; lane < 4; lane++) {
-      const word = i32x4.extract_lane(vec(acc), lane);
+  for (const acc of residues)
+    for (let lane = 0; lane < lanes; lane++) {
+      const word = simd
+        ? i32x4.extract_lane(vec(acc), lane)
+        : i32.wrap(lane ? m.i64.shr_u(vec(acc), m.i64.const(32)) : vec(acc));
       result.push(
         put(
           r,
-          acc === low && lane === 0
+          acc === residues[0] && lane === 0
             ? word
             : i32.xor(
                 word,
@@ -387,10 +444,12 @@ function stripedFold(
   result.push(
     put(r, reduce(i32.xor(i32.shl(g(r), c(2)), i32.shl(g(r), c(1))))),
   );
-  const p = m.i64.xor(
-    m.i64x2.extract_lane(vec(parity), 0),
-    m.i64x2.extract_lane(vec(parity), 1),
-  );
+  const p = simd
+    ? m.i64.xor(
+        m.i64x2.extract_lane(vec(parity), 0),
+        m.i64x2.extract_lane(vec(parity), 1),
+      )
+    : vec(parity);
   const bit = i32.and(
     i32.wrap(m.i64.popcnt(m.i64.xor(p, m.i64.extend_u(g(r))))),
     c(1),

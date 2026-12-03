@@ -87,6 +87,8 @@ for (const engine of ["node","bun"]) {
     const a=dir+"/"+base, b=dir+"/"+candidate;
     reductionPairs.push([prefix+"-forward",a,b],[prefix+"-reverse",b,a]);
   };
+  for (const size of [512, 65536]) for (const base of ["plain", "hand"])
+    add(["hub", "scalarc16", engine, size, base].join("-"), "flac", "stream-" + base, "stream-auto");
   for(const host of ["hub","arm64"]) for(const base of ["off","plain","hand","direct"])
     add([host,"raster",engine,base].join("-"),"horizontal-sum","scene-"+base,"scene-auto");
   for (const host of ["hub", "arm64"])
@@ -749,7 +751,8 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if(widths.size) throw Error(receipt+" is missing image sizes");
   }
-  const equalityRecords = (baseline.startsWith("vector-equality/") && !equalityUtf) || (!scene && baseline.startsWith("horizontal-sum/"));
+  const scalarCrcStream = baseline.startsWith("flac/stream-");
+  const equalityRecords = scalarCrcStream || (baseline.startsWith("vector-equality/") && !equalityUtf) || (!scene && baseline.startsWith("horizontal-sum/"));
   const wordUtf = baseline.startsWith("utf-word-packing/");
   if (wordUtf || receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
     const directions = new Set();
@@ -814,7 +817,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     const portable = receipt.startsWith("arm64-xxh64-");
     const cursorSize = receipt.startsWith("hub-cursorsize-");
     const permSize = /^hub-perm(size|tail)-/.test(receipt);
-    const length = permSize || cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
+    const length = scalarCrcStream || permSize || cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
     const roundBytes = equalityRecords ? 33554432 : permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
@@ -982,5 +985,5 @@ execFileSync(process.execPath, ["corpora/alu-mix/check-attribution.mjs"], {
   cwd: resolve(corpus, ".."), stdio: "inherit",
 });
 
-execFileSync(process.execPath, ["corpora/flac/verify.mjs","hub","auto","slice-4","slice-8","fold","rule","striped-1","parallel"], { cwd: resolve(corpus,".."), stdio:"inherit" });
+execFileSync(process.execPath, ["corpora/flac/verify.mjs","hub","auto","slice-4","slice-8","fold","rule","striped-1","parallel","swar"], { cwd: resolve(corpus,".."), stdio:"inherit" });
 execFileSync(process.execPath, ["corpora/flac/verify.mjs","arm64","auto"], { cwd: resolve(corpus,".."), stdio:"inherit" });

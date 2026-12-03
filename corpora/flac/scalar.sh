@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+out=build/corpora/flac
+for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+AS_SIMD_CRC_FOLD=1 node_modules/.bin/asc corpora/flac/recurrence.ts --config none -O3 --disable simd --transform ./transform -o "$out/recurrence-swar.wasm" -t "$out/recurrence-swar.wat"
+node_modules/.bin/asc corpora/flac/recurrence.ts --config none -O3 --disable simd -o "$out/recurrence-baseline.wasm"
+AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/flac/recurrence.ts --config none -O3 --disable simd --transform ./transform -o "$out/recurrence-swar-default.wasm"
+cmp "$out/recurrence-swar.wasm" "$out/recurrence-swar-default.wasm"
+node corpora/flac/check-rule.mjs swar
+# Build the original encoder unchanged with SIMD disabled. Its SIMD calls
+# use the normal as-simd fallback, and the CRC loop uses only GP operations.
+AS_SIMD_CRC_FOLD=1 node_modules/.bin/asc corpora/flac/encode.ts --config none -O3 --disable simd --use HAND=0 --transform ./transform --exportRuntime -o "$out/swar.wasm" -t "$out/swar.wat"
+node corpora/flac/run.mjs "$out/swar.wasm" "$out/fallback.wasm" corpora/flac/tone.wav --verify
+node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; import b from "assemblyscript/binaryen"; for(const name of ["swar","recurrence-swar"]) { const m=b.readBinary(readFileSync(process.argv[1]+"/"+name+".wasm")); m.setFeatures(b.Features.All & ~(b.Features.SIMD128|b.Features.RelaxedSIMD)); assert.ok(m.validate()); m.dispose(); }' "$out"
+for mode in plain auto hand; do
+  hand=0; set --
+  case $mode in auto) set -- --transform ./transform ;; hand) hand=1 ;; esac
+  AS_SIMD_CRC_FOLD=1 node_modules/.bin/asc corpora/flac/scalar-stream.ts --config none -O3 --disable simd --use HAND=$hand "$@" -o "$out/stream-$mode.wasm"
+done

@@ -1,4 +1,4 @@
-import { foldCrc16 } from "./crc16.js";
+import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseLaneMagnitude } from "./lane-magnitude.js";
@@ -72,8 +72,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
   private readonly nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
   private readonly x64 = simdTarget() === "x64";
-  private readonly foldCrc = process.env["AS_SIMD_CRC_FOLD"] === "1" ||
-    (this.x64 && process.env["AS_SIMD_CRC_FOLD"] !== "0");
+  private readonly foldCrc = crcFoldingEnabled();
   private readonly unrollNibbleStores =
     this.x64 && process.env["AS_SIMD_ENGINE"] === "jsc";
   private readonly mergeMasks =
