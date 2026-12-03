@@ -10,6 +10,13 @@ npm run build:transform
 node corpora/loop-constants/individual.mjs build-current
 ```
 
+To verify the archived Ryzen results from this checkout, fetch the exact json-as fixture and run the report. The report checks the input digest, both module digests and the sample medians for every program.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JairusSW/json-as/6714ad630d129b00c2d8f9d9964daf49fd88419a/assembly/__benches__/payloads/twitter.min.json -o build/twitter.min.json
+node corpora/loop-constants/current-report.mjs build/twitter.min.json
+```
+
 Each directory under `build/corpora/individual/` contains `native.wasm`, `hand.wasm`, `current-portable.wasm` and `current-x64.wasm`. Add the ARM64 profile with `node corpora/loop-constants/individual.mjs build-arm64`. The complete FLAC and zlib applications also have independent build scripts and decoder checks. [Plain AssemblyScript](applications), [handwritten implementations](handwritten), [FLAC](#complete-lossless-audio-encoding), [zlib](#encoding-zlib-stored-blocks).
 
 Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/corpora/index-native.wasm` against `index-drop-in.wasm` (no target flag) or `index-folded-x64.wasm` (AMD64 deployment). `index-handwritten.wasm` is the independent handwritten baseline. The full rebuild preserves the earlier measurements by explicitly selecting their previous compiler settings. [Current results and independent program builds](#keeping-vector-constants-in-registers).
@@ -54,10 +61,8 @@ From the repository root with dependencies installed, build the programs and run
 
 ```sh
 npm run build:transform
-mkdir -p build/corpora
-node_modules/.bin/asc corpora/applications/index.ts --config none --enable simd -O3 -o build/corpora/index-native.wasm
 node corpora/loop-constants/individual.mjs build-current
-payload=../json-as/assembly/__benches__/payloads/twitter.min.json
+payload=build/twitter.min.json
 python3 ~/benchmark-lock.py --wait --owner as-simd-node -- sh corpora/loop-constants/current.sh node "$payload" build/current-results
 sleep 10
 python3 ~/benchmark-lock.py --wait --owner as-simd-bun -- sh corpora/loop-constants/current.sh bun "$payload" build/current-results
