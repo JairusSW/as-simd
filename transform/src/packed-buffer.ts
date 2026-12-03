@@ -9,11 +9,13 @@ import {
   ElementAccessExpression,
   Expression,
   ExpressionStatement,
+  FloatLiteralExpression,
   FunctionDeclaration,
   IdentifierExpression,
   ExportStatement,
   ImportStatement,
   ImportDeclaration,
+  IntegerLiteralExpression,
   NamedTypeNode,
   NamespaceDeclaration,
   NewExpression,
@@ -30,6 +32,7 @@ import {
   TypeParameterNode,
   Token,
   VariableDeclaration,
+  VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { walk, simpleType } from "./source-tree.js";
 
@@ -341,6 +344,16 @@ function publicBufferSlots(source: Source): Set<Slot> {
   const scalar = /^(?:void|bool|[iu](?:8|16|32|64|size)|f(?:32|64))$/;
   for (const stmt of source.statements) {
     if (stmt instanceof TypeDeclaration && !scalar.test(stmt.name.text)) continue;
+    // Literal numeric constants can be exported alongside a buffer without
+    // exposing another allocation or observing a buffer's runtime type.
+    if (stmt instanceof VariableStatement && !stmt.decorators?.length &&
+        stmt.declarations.every(decl =>
+          (decl.flags & CommonFlags.Const) && !scalar.test(decl.name.text) &&
+          (decl.initializer instanceof IntegerLiteralExpression ||
+           decl.initializer instanceof FloatLiteralExpression) &&
+          (!decl.type || (decl.type instanceof NamedTypeNode && !decl.type.name.next &&
+            !decl.type.isNullable && !decl.type.typeArguments?.length &&
+            scalar.test(decl.type.name.identifier.text))))) continue;
     if (stmt instanceof ImportStatement) {
       if (stmt.declarations?.some(d => scalar.test(d.name.text))) return new Set();
       continue;

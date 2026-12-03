@@ -1,4 +1,4 @@
-import { ArrayLiteralExpression, BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ExportStatement, ImportStatement, ImportDeclaration, NamedTypeNode, NamespaceDeclaration, NewExpression, Node, OmittedExpression, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, TernaryExpression, TypeDeclaration, TypeParameterNode, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { ArrayLiteralExpression, BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FloatLiteralExpression, FunctionDeclaration, IdentifierExpression, ExportStatement, ImportStatement, ImportDeclaration, IntegerLiteralExpression, NamedTypeNode, NamespaceDeclaration, NewExpression, Node, OmittedExpression, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, TernaryExpression, TypeDeclaration, TypeParameterNode, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk, simpleType } from "./source-tree.js";
 const aliasesBySource = new WeakMap();
 function bufferAliases(source) {
@@ -251,6 +251,14 @@ function publicBufferSlots(source) {
     const scalar = /^(?:void|bool|[iu](?:8|16|32|64|size)|f(?:32|64))$/;
     for (const stmt of source.statements) {
         if (stmt instanceof TypeDeclaration && !scalar.test(stmt.name.text))
+            continue;
+        if (stmt instanceof VariableStatement && !stmt.decorators?.length &&
+            stmt.declarations.every(decl => (decl.flags & 8) && !scalar.test(decl.name.text) &&
+                (decl.initializer instanceof IntegerLiteralExpression ||
+                    decl.initializer instanceof FloatLiteralExpression) &&
+                (!decl.type || (decl.type instanceof NamedTypeNode && !decl.type.name.next &&
+                    !decl.type.isNullable && !decl.type.typeArguments?.length &&
+                    scalar.test(decl.type.name.identifier.text)))))
             continue;
         if (stmt instanceof ImportStatement) {
             if (stmt.declarations?.some(d => scalar.test(d.name.text)))

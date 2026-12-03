@@ -16,6 +16,7 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
     const { instance: { exports: api } } = await WebAssembly.instantiate(
       readFileSync(file), { env: { abort() { throw Error("abort"); } } },
     );
+    assert.equal(api.stride.value, 16);
     const ptr = api.__pin(api.allocate(3));
     const bytes = new DataView(api.memory.buffer);
     assert.equal(bytes.getUint32(ptr - 4, true), 48);

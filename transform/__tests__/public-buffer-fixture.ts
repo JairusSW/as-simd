@@ -1,10 +1,13 @@
+export const stride: i32 = 16;
+const initialLow: i64 = 7;
+
 function write(buffer: StaticArray<v128>, index: i32, lo: i64, hi: i64): void {
   buffer[index] = i64x2(lo, hi);
 }
 
 export function allocate(count: i32): StaticArray<v128> {
   const buffer = new StaticArray<v128>(count);
-  if (count > 0) write(buffer, count - 1, 7, 13);
+  if (count > 0) write(buffer, count - 1, initialLow, 13);
   return buffer;
 }
 
