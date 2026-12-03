@@ -10,13 +10,16 @@ export class ExpressionRewriter {
     run() {
         for (let i = 0, n = this.module.getNumFunctions(); i < n; i++) {
             const func = this.module.getFunctionByIndex(i);
-            const body = binaryen.getFunctionInfo(func).body;
-            if (!body)
-                continue;
-            this.currentFunction = func;
-            raw._BinaryenFunctionSetBody(func, this.visit(body));
-            this.currentFunction = 0;
+            this.runFunction(func);
         }
+    }
+    runFunction(func) {
+        const body = binaryen.getFunctionInfo(func).body;
+        if (!body)
+            return;
+        this.currentFunction = func;
+        raw._BinaryenFunctionSetBody(func, this.visit(body));
+        this.currentFunction = 0;
     }
     visit(expr) {
         if (!expr)

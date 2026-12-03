@@ -88,6 +88,7 @@ export default class AsSimdTransform extends Transform {
     if (module.getFeatures() & binaryen.Features.SIMD128) vectors.run();
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
+    vectors.scheduleInlinedLoops();
     if (useWideIntrinsics) {
       // Catch fixed-size helpers revealed by the generic inliner as well.
       wideKernels += insertJSONEscapeCopyIntrinsic(module);

@@ -1,3 +1,4 @@
+import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
 import { fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
@@ -34,6 +35,32 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
   private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
+  private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] === "1";
+  private readonly inlineExits = new Set<number>();
+  private readonly unscheduled = new Set<number>();
+  private readonly scheduled = new Set<number>();
+
+  scheduleInlinedLoops(): void {
+    if (!this.lateLoops || !this.unroll) return;
+    const retry = new InlinedLoopScheduler(this.module);
+    let probe = "as-simd.inline-loop-probe";
+    while (this.module.getFunction(probe)) probe += ".";
+    for (const func of this.unscheduled) {
+      if (this.scheduled.has(func) || !this.inlineExits.has(func)) continue;
+      const info = b.getFunctionInfo(func);
+      const trial = this.module.addFunction(probe, info.params, info.results, info.vars,
+        this.module.copyExpression(info.body));
+      let matched: boolean;
+      try {
+        matched = retry.schedule(trial);
+      } finally {
+        this.module.removeFunction(probe);
+      }
+      if (matched) retry.schedule(func);
+    }
+  }
+
+  private readonly wholeEquality = process.env["AS_SIMD_WHOLE_EQUALITY"] === "1";
   private readonly reverseSwizzle = preferReverseSwizzle();
   private readonly rotateChains = process.env["AS_SIMD_ROTATE_CHAINS"] !== "0";
   private readonly swapHalfwords = simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] === "jsc";
@@ -132,6 +159,16 @@ export class VectorOptimizer extends ExpressionRewriter {
   protected rewrite(expr: number): number {
     let rewritten = expr;
     switch (b.getExpressionId(expr)) {
+      case b.BreakId:
+        if (this.lateLoops) {
+          const branch = b.getExpressionInfo(expr) as b.BreakInfo;
+          if (branch.value && branch.condition && b.getExpressionId(branch.condition) === b.BinaryId) {
+            const condition = b.getExpressionInfo(branch.condition) as b.BinaryInfo;
+            if (condition.op === b.EqInt32 && b.getExpressionId(condition.right) === b.ConstId)
+              this.inlineExits.add(this.currentFunction);
+          }
+        }
+        break;
       case b.SIMDShuffleId:
         if (this.reverseSwizzle) rewritten = selectReverseSwizzle(this.module, expr);
         break;
@@ -195,6 +232,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
+        if (this.wholeEquality) rewritten = wholeVectorEquality(this.module, expr);
+        if (rewritten !== expr) break;
         if (this.lanePopcounts) rewritten = lanePopcount(this.module, this.currentFunction, expr, this.popcountInputs);
         if (rewritten !== expr) break;
         if (this.byteRotates) rewritten = rotateBytes(this.module, expr);
@@ -217,6 +256,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.scan) rewritten = groupFirstMatch(this.module, expr);
         if (rewritten === expr && this.unroll)
           rewritten = this.loops.rewrite(expr, this.currentFunction);
+        if (this.lateLoops)
+          (rewritten === expr ? this.unscheduled : this.scheduled).add(this.currentFunction);
         break;
     }
     if (
@@ -236,5 +277,32 @@ export class VectorOptimizer extends ExpressionRewriter {
       rewritten = scalarizeSignTest(this.module, expr);
     if (rewritten !== expr) this.rewrites++;
     return rewritten;
+  }
+}
+
+// Local optimization can eliminate value-carrying exits introduced by inlining.
+// Retry only the loop scheduler so already-fused vector expressions stay intact.
+class InlinedLoopScheduler extends ExpressionRewriter {
+  private matched = false;
+
+  schedule(func: number): boolean {
+    // A selector may share its original local with an unrelated later value.
+    // SSA lets constant propagation prune those inlined exits separately.
+    this.module.runPassesOnFunction(func, [
+      "ssa", "precompute-propagate", "simplify-locals", "dce",
+      "remove-unused-brs", "merge-blocks", "vacuum",
+    ]);
+    this.module.optimizeFunction(func);
+    this.matched = false;
+    this.runFunction(func);
+    return this.matched;
+  }
+  private readonly loops = new VectorLoopUnroller(this.module);
+
+  protected rewrite(expr: number): number {
+    if (b.getExpressionId(expr) !== b.LoopId) return expr;
+    const result = this.loops.rewrite(expr, this.currentFunction);
+    this.matched ||= result !== expr;
+    return result;
   }
 }

@@ -93,12 +93,16 @@ export abstract class ExpressionRewriter {
   run(): void {
     for (let i = 0, n = this.module.getNumFunctions(); i < n; i++) {
       const func = this.module.getFunctionByIndex(i);
-      const body = binaryen.getFunctionInfo(func).body;
-      if (!body) continue; // Imported function.
-      this.currentFunction = func;
-      raw._BinaryenFunctionSetBody(func, this.visit(body));
-      this.currentFunction = 0;
+      this.runFunction(func);
     }
+  }
+
+  runFunction(func: number): void {
+    const body = binaryen.getFunctionInfo(func).body;
+    if (!body) return;
+    this.currentFunction = func;
+    raw._BinaryenFunctionSetBody(func, this.visit(body));
+    this.currentFunction = 0;
   }
 
   protected visit(expr: ExpressionRef): ExpressionRef {

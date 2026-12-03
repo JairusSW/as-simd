@@ -66,6 +66,7 @@ export default class AsSimdTransform extends Transform {
             vectors.run();
         const stats = optimizeSwarExpressions(module);
         module.runPasses(CLEANUP_PASSES);
+        vectors.scheduleInlinedLoops();
         if (useWideIntrinsics) {
             wideKernels += insertJSONEscapeCopyIntrinsic(module);
             for (let i = 0; i < 4; i++)
