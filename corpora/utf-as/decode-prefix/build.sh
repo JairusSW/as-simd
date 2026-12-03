@@ -2,6 +2,9 @@
 # The installed-utf benchmark stages the pinned utf-as dependency.
 set -eu
 cd "$(dirname "$0")/../../.."
+# Reproduce the portable optimizer used for the recorded decoder listings.
+for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+export AS_SIMD_HORIZONTAL_SUM=0 AS_SIMD_LATE_LOOPS=0
 root=$PWD
 stage=$root/build/corpora/utf-word-packing
 cp corpora/utf-as/decode-prefix/index.ts "$stage/decode-prefix.ts"
