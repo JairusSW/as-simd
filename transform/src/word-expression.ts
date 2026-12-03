@@ -120,6 +120,67 @@ function reduction(
   return undefined;
 }
 
+// Group bytes that move the same distance from the same source word.
+// Limit the number of groups so irregular shuffles retain their normal lowering.
+function shuffleWords(
+  expr: CallExpression,
+  injected: readonly string[],
+  vectors: Set<string>,
+) {
+  const member = expr.expression;
+  if (
+    !(member instanceof PropertyAccessExpression) ||
+    member.property.text !== "shuffle" ||
+    !(member.expression instanceof IdentifierExpression) ||
+    !injected.includes(member.expression.text) ||
+    expr.typeArguments?.length
+  )
+    return;
+  const count = { i8x16: 16, i16x8: 8, i32x4: 4, i64x2: 2, f32x4: 4, f64x2: 2 }[
+    member.expression.text
+  ];
+  if (!count || expr.args.length !== count + 2) return;
+  const [a, b] = expr.args;
+  if (
+    !(a instanceof IdentifierExpression) ||
+    !(b instanceof IdentifierExpression) ||
+    !vectors.has(a.text) ||
+    !vectors.has(b.text)
+  )
+    return;
+  const bytes = 16 / count;
+  const groups = [new Map<number, bigint>(), new Map<number, bigint>()];
+  for (let i = 0; i < count; i++) {
+    const lane = expr.args[i + 2];
+    if (!(lane instanceof IntegerLiteralExpression)) return;
+    let src = i64_to_f64(lane.value);
+    if (src < 0 || src >= 2 * count) return;
+    if (a.text === b.text) src %= count;
+    for (let j = 0; j < bytes; j++) {
+      const from = src * bytes + j,
+        to = i * bytes + j;
+      const key = (from >> 3) * 16 + (to % 8) - (from % 8) + 7;
+      const half = groups[to >> 3];
+      half.set(key, (half.get(key) ?? 0n) | (255n << BigInt(8 * (from % 8))));
+    }
+  }
+  if (groups.some((g) => g.size > 4)) return;
+  return (words: string[]) =>
+    groups.map((g) =>
+      Array.from(g, ([key, mask]) => {
+        const word = words[key >> 4],
+          shift = ((key % 16) - 7) * 8;
+        const v =
+          mask === 0xffffffffffffffffn
+            ? word
+            : "(" + word + " & 0x" + mask.toString(16) + ")";
+        return shift
+          ? "(" + v + (shift < 0 ? " >> " : " << ") + Math.abs(shift) + ")"
+          : v;
+      }).join(" | "),
+    );
+}
+
 // These address expressions may be evaluated before an earlier load. Restrict
 // them to non-trapping arithmetic on unshadowed primitive locals.
 function pureAddress(expr: Expression, pointers: Set<string>): boolean {
@@ -242,7 +303,10 @@ export function lowerWordExpressions(
         if (!(expr instanceof CallExpression)) return;
         const op = operation(expr);
         const lane = laneOperation(expr, injected);
-        if (!op && !lane) return;
+        const shuffle =
+          process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
+          shuffleWords(expr, injected, vectors);
+        if (!op && !lane && !shuffle) return;
         let low: string, high: string;
         if (
           op === "load" &&
@@ -273,6 +337,11 @@ export function lowerWordExpressions(
             args.push(offset);
             argTypes.push("usize");
           }
+        } else if (shuffle) {
+          const a = match(expr.args[0]);
+          const b = match(expr.args[1]);
+          if (!a || !b) return;
+          [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
         } else if (lane) {
           const [method, arity, scalar] = lane;
           if (arity !== expr.args.length) return;

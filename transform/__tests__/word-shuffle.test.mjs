@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const dir = "build/word-shuffle-tests";
+mkdirSync(dir, { recursive: true });
+const cases = [];
+for (const ns of ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]) {
+  const count = Number(ns.split("x")[1]);
+  for (const repeated of [false, true]) {
+    for (const mask of [0, 1, count >> 1, count - 1]) {
+      const lanes = Array.from(
+        { length: count },
+        (_, i) => (i ^ mask) + (i % 2) * count,
+      );
+      cases.push({ ns, repeated, lanes, name: "shuffle" + cases.length });
+    }
+  }
+}
+const source = cases
+  .map(
+    ({ ns, name, repeated, lanes }) =>
+      `export function ${name}(p: usize, q: usize, dest: usize): void {
+     const a = v128.load(p), b = v128.load(q);
+     v128.store(dest, ${ns}.shuffle(a, ${repeated ? "a" : "b"}, ${lanes}));
+   }`,
+  )
+  .join("\n");
+writeFileSync(dir + "/suite.ts", source);
+for (const native of [false, true]) {
+  const flags = native
+    ? ["--enable", "simd"]
+    : ["--disable", "simd", "--transform", "./transform"];
+  const output = dir + (native ? "/native" : "/scalar");
+  execFileSync("node_modules/.bin/asc", [
+    dir + "/suite.ts",
+    "--config",
+    "none",
+    "--runtime",
+    "stub",
+    "-O3",
+    ...flags,
+    "-o",
+    output + ".wasm",
+    "-t",
+    output + ".wat",
+  ]);
+  const {
+    instance: { exports: api },
+  } = await WebAssembly.instantiate(readFileSync(output + ".wasm"), {
+    env: {
+      abort() {
+        throw Error("abort");
+      },
+    },
+  });
+  const offset = api.memory.grow(1) * 65536;
+  const data = new Uint8Array(api.memory.buffer);
+  for (const { name, repeated, lanes } of cases) {
+    for (const dst of [3, 41, 64]) {
+      const pattern = Uint8Array.from(
+        { length: 96 },
+        (_, i) => (i * 151 + 19) & 255,
+      );
+      data.set(pattern, offset);
+      const width = 16 / lanes.length;
+      const bytes = lanes.flatMap((lane) => {
+        const p =
+          (repeated || lane < lanes.length ? 1 : 39) +
+          (lane % lanes.length) * width;
+        return [...pattern.slice(p, p + width)];
+      });
+      api[name](offset + 1, offset + 39, offset + dst);
+      pattern.set(bytes, dst);
+      assert.deepEqual(data.slice(offset, offset + 96), pattern, name);
+    }
+  }
+}
+console.log(
+  "Verified packed byte shuffles across six lane types and overlapping destinations.",
+);

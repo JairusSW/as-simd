@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 out=build/corpora/flac
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
-export AS_SIMD_CRC_FOLD=0
+export AS_SIMD_CRC_FOLD=0 AS_SIMD_WORD_SHUFFLES=0
 for mode in plain off auto hand direct fallback; do
   hand=0; bits=1; set -- --enable simd
   case $mode in auto) set -- "$@" --transform ./transform ;; off) bits=0; set -- "$@" --transform ./transform ;;
