@@ -51,25 +51,39 @@ for (const flags of [["--enable", "simd"], ["--transform", "./transform"]]) {
     api.__unpin(scratch);
   }
 }
-// A caller can pass either producer's pointer to any consumer. One unsupported
-// producer must keep the whole interface on a mutually compatible representation.
-const opaqueFixture = dir + "/opaque.ts";
-writeFileSync(opaqueFixture, readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8") + `
-export function opaqueProducer(): StaticArray<v128> {
-  const values = new StaticArray<v128>(1);
-  values[0] = i64x2(55, 89);
-  // A generic identity has a representation that the array analysis cannot change.
-  return identityGeneric<StaticArray<v128>>(values);
+// Pass arrays through inferred and explicit generic calls, then read the
+// actual exported memory rather than relying on matching internal consumers.
+const baseFixture = readFileSync("transform/__tests__/public-buffer-fixture.ts", "utf8");
+for (const transparent of [true, false]) {
+  const file = dir + (transparent ? "/forwarded" : "/opaque");
+  const body = transparent ? "return value;" : "assert(changetype<usize>(value)); return value;";
+  writeFileSync(file + ".ts", baseFixture + `
+    export function genericProducer(): StaticArray<v128> {
+      const values = new StaticArray<v128>(1);
+      values[0] = i64x2(55, 89);
+      return forward<StaticArray<v128>>(forward(values));
+    }
+    function forward<T>(value: T): T { ${body} }
+    export function scalarForward(): i32 { return forward<i32>(21); }
+  `);
+  execFileSync("node_modules/.bin/asc", [file + ".ts", "--config", "none",
+    "--transform", "./transform", "-O3", "-o", file + ".wasm"]);
+  const { instance: { exports: api } } = await WebAssembly.instantiate(
+    readFileSync(file + ".wasm"), { env: { abort() { throw Error("abort"); } } },
+  );
+  const ptr = api.genericProducer();
+  assert.equal(api.read(api.allocate(1), 0), 13n);
+  assert.equal(api.read(api.identity(ptr), 0), 89n);
+  assert.equal(api.scalarForward(), 21);
+  if (transparent) {
+    const view = new DataView(api.memory.buffer);
+    assert.equal(view.getUint32(ptr - 4, true), 16);
+    assert.equal(view.getBigInt64(ptr, true), 55n);
+    assert.equal(view.getBigInt64(ptr + 8, true), 89n);
+    view.setBigInt64(ptr + 8, -7n, true);
+    assert.equal(api.read(ptr, 0), -7n);
+  }
 }
-function identityGeneric<T>(value: T): T { return value; }
-`);
-execFileSync("node_modules/.bin/asc", [opaqueFixture, "--config", "none",
-  "--transform", "./transform", "-O3", "-o", dir + "/opaque.wasm"]);
-const { instance: { exports: opaque } } = await WebAssembly.instantiate(
-  readFileSync(dir + "/opaque.wasm"), { env: { abort() { throw Error("abort"); } } },
-);
-assert.equal(opaque.read(opaque.allocate(1), 0), 13n);
-assert.equal(opaque.read(opaque.identity(opaque.opaqueProducer()), 0), 89n);
 execFileSync("node_modules/.bin/asc", [
   "transform/__tests__/public-buffer-fixture.ts", "--config", "none", "--bindings", "esm",
   "--transform", "./transform", "-O3", "-o", dir + "/bound.wasm",

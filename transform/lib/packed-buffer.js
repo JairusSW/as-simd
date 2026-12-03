@@ -72,6 +72,18 @@ function vectorConstructor(init) {
     const element = init.typeArguments[0];
     return !aliases.shadowed.has(element) && isLane(element, aliases.lanes);
 }
+function genericIdentity(fn) {
+    const type = fn.typeParameters?.[0];
+    const param = fn.signature.parameters[0];
+    if (fn.typeParameters?.length !== 1 || !type || type.extendsType || type.defaultType ||
+        fn.signature.parameters.length !== 1 || param.initializer ||
+        !simpleType(fn.signature.returnType, type.name.text) || !simpleType(param.type, type.name.text) ||
+        !(fn.body instanceof BlockStatement) || fn.body.statements.length !== 1)
+        return false;
+    const ret = fn.body.statements[0];
+    return ret instanceof ReturnStatement && ret.value instanceof IdentifierExpression &&
+        ret.value.text === param.name.text;
+}
 function safeUse(id, parent) {
     return ((parent instanceof ElementAccessExpression && parent.expression === id) ||
         (parent instanceof PropertyAccessExpression &&
@@ -373,6 +385,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
     const invalid = new Set();
     const inputs = new Map();
     const results = new Map();
+    const identities = new Set();
+    const typeArguments = new Map();
     const constructors = new Map();
     const literals = new Map();
     const connect = (a, b) => {
@@ -390,7 +404,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             globalTargets.has(owner.internalPath + "/" + fn.name.text) ||
             (fn.flags & 2 && !imports && !publicBuffer) ||
             fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
-            fn.typeParameters?.length)
+            (fn.typeParameters?.length && !genericIdentity(fn)))
             continue;
         const calls = [];
         const directCalls = (source, name, foreign, member) => {
@@ -418,6 +432,13 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
         if (!directCalls(owner, fn.name) ||
             imports?.some((i) => !directCalls(i.source, i.name, i.foreign, i.member)))
             continue;
+        if (fn.typeParameters?.length) {
+            for (const call of calls)
+                if (call.args.length === 1 && (!call.typeArguments?.length ||
+                    (call.typeArguments.length === 1 && vectorArray(call.typeArguments[0]))))
+                    identities.add(call);
+            continue;
+        }
         if (vectorArray(fn.signature.returnType)) {
             edges.set(fn, new Set());
             if (imports)
@@ -488,7 +509,7 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     (!binding.type || vectorArray(binding.type)) && binding.initializer) {
                     const source = origin(binding.initializer);
                     if ((vectorArray(binding.type) && source instanceof ArrayLiteralExpression) ||
-                        vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression ||
+                        vectorConstructor(source) || identities.has(source) || results.has(source) || source instanceof IdentifierExpression ||
                         source instanceof TernaryExpression || source instanceof ParenthesizedExpression) {
                         edges.set(binding, new Set());
                         inputs.set(binding.initializer, binding);
@@ -531,6 +552,17 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
                     packed.add(access);
             }
             const target = inputs.get(value);
+            if (target && node instanceof CallExpression && identities.has(node)) {
+                inputs.set(node.args[0], target);
+                resolved.add(value);
+                const type = node.typeArguments?.[0];
+                if (type && vectorArray(type)) {
+                    const list = typeArguments.get(target) ?? [];
+                    list.push(type);
+                    typeArguments.set(target, list);
+                }
+                continue;
+            }
             if (target && (node instanceof TernaryExpression || node instanceof ParenthesizedExpression)) {
                 if (node instanceof TernaryExpression) {
                     inputs.set(node.ifThen, target);
@@ -625,9 +657,12 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
             const type = binding instanceof FunctionDeclaration
                 ? binding.signature.returnType
                 : binding.type;
-            if (vectorArray(type)) {
-                type.name.identifier = Node.createIdentifierExpression(alias, type.name.range);
-                type.typeArguments = null;
+            for (const annotation of [type, ...(typeArguments.get(binding) ?? [])]) {
+                if (!vectorArray(annotation))
+                    continue;
+                changedSources?.add(annotation.range.source);
+                annotation.name.identifier = Node.createIdentifierExpression(alias, annotation.name.range);
+                annotation.typeArguments = null;
             }
         }
         changed = true;

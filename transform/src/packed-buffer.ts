@@ -101,6 +101,20 @@ function vectorConstructor(init: Node): init is NewExpression {
   return !aliases.shadowed.has(element) && isLane(element, aliases.lanes);
 }
 
+// A one-argument identity leaves the array reference and its storage untouched.
+// Keep the call itself so explicit and inferred instantiations retain their types.
+function genericIdentity(fn: FunctionDeclaration): boolean {
+  const type = fn.typeParameters?.[0];
+  const param = fn.signature.parameters[0];
+  if (fn.typeParameters?.length !== 1 || !type || type.extendsType || type.defaultType ||
+      fn.signature.parameters.length !== 1 || param.initializer ||
+      !simpleType(fn.signature.returnType, type.name.text) || !simpleType(param.type, type.name.text) ||
+      !(fn.body instanceof BlockStatement) || fn.body.statements.length !== 1) return false;
+  const ret = fn.body.statements[0];
+  return ret instanceof ReturnStatement && ret.value instanceof IdentifierExpression &&
+    ret.value.text === param.name.text;
+}
+
 function safeUse(id: Node, parent: Node | null): boolean {
   return (
     (parent instanceof ElementAccessExpression && parent.expression === id) ||
@@ -475,6 +489,8 @@ function lowerGroups(
   const invalid = new Set<Slot>();
   const inputs = new Map<Node, Slot>();
   const results = new Map<Node, FunctionDeclaration>();
+  const identities = new Set<Node>();
+  const typeArguments = new Map<Slot, NamedTypeNode[]>();
   const constructors = new Map<Slot, NewExpression[]>();
   const literals = new Map<Slot, (() => void)[]>();
   const connect = (a: Slot, b: Slot) => {
@@ -495,7 +511,7 @@ function lowerGroups(
       globalTargets.has(owner.internalPath + "/" + fn.name.text) ||
       (fn.flags & CommonFlags.Export && !imports && !publicBuffer) ||
       fn.decorators?.some((d) => d.decoratorKind !== DecoratorKind.Inline) ||
-      fn.typeParameters?.length
+      (fn.typeParameters?.length && !genericIdentity(fn))
     )
       continue;
     const calls: CallExpression[] = [];
@@ -528,6 +544,13 @@ function lowerGroups(
       imports?.some((i) => !directCalls(i.source, i.name, i.foreign, i.member))
     )
       continue;
+    if (fn.typeParameters?.length) {
+      for (const call of calls)
+        if (call.args.length === 1 && (!call.typeArguments?.length ||
+            (call.typeArguments.length === 1 && vectorArray(call.typeArguments[0]))))
+          identities.add(call);
+      continue;
+    }
     if (vectorArray(fn.signature.returnType)) {
       edges.set(fn, new Set());
       if (imports) externalSlots.add(fn);
@@ -594,7 +617,7 @@ function lowerGroups(
             (!binding.type || vectorArray(binding.type)) && binding.initializer) {
           const source = origin(binding.initializer);
           if ((vectorArray(binding.type) && source instanceof ArrayLiteralExpression) ||
-              vectorConstructor(source) || results.has(source) || source instanceof IdentifierExpression ||
+              vectorConstructor(source) || identities.has(source) || results.has(source) || source instanceof IdentifierExpression ||
               source instanceof TernaryExpression || source instanceof ParenthesizedExpression) {
             edges.set(binding, new Set());
             inputs.set(binding.initializer, binding);
@@ -638,6 +661,17 @@ function lowerGroups(
         if (list?.length === 1 && vectorArray(list[0].type)) packed.add(access);
       }
       const target = inputs.get(value);
+      if (target && node instanceof CallExpression && identities.has(node)) {
+        inputs.set(node.args[0], target);
+        resolved.add(value);
+        const type = node.typeArguments?.[0];
+        if (type && vectorArray(type)) {
+          const list = typeArguments.get(target) ?? [];
+          list.push(type);
+          typeArguments.set(target, list);
+        }
+        continue;
+      }
       if (target && (node instanceof TernaryExpression || node instanceof ParenthesizedExpression)) {
         // Preorder traversal visits each possible value after its destination.
         // All branches must resolve before the group may change representation.
@@ -732,12 +766,14 @@ function lowerGroups(
         binding instanceof FunctionDeclaration
           ? binding.signature.returnType
           : binding.type;
-      if (vectorArray(type)) {
-        type.name.identifier = Node.createIdentifierExpression(
+      for (const annotation of [type, ...(typeArguments.get(binding) ?? [])]) {
+        if (!vectorArray(annotation)) continue;
+        changedSources?.add(annotation.range.source);
+        annotation.name.identifier = Node.createIdentifierExpression(
           alias,
-          type.name.range,
+          annotation.name.range,
         );
-        type.typeArguments = null;
+        annotation.typeArguments = null;
       }
     }
     changed = true;
