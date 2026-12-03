@@ -5,6 +5,7 @@ candidate=${5:-auto}
 case "$candidate" in
  auto) series=zlib; bases="plain off hand";;
  checksum) candidate=indexed; series=zlibchecksum; bases="indexed-off indexed-hand plain";;
+ fused) series=zlibfused; bases="auto hand";;
  indexed) series=zlibindexed; bases="swar plain auto";;
  swar) series=zlibswar; bases="swar-off swar-hand plain";;
  mixed|pairs) series=zlib$candidate; bases="hand auto";;

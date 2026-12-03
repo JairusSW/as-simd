@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
+
+const variants = await Promise.all(["hand", "fused"].map(async name => {
+  const bytes = readFileSync("build/corpora/zlib/encode-" + name + ".wasm");
+  const { instance: { exports: api } } = await WebAssembly.instantiate(bytes);
+  api.memory.grow(5);
+  return api;
+}));
+for (const n of [0, 1, 15, 16, 17, 5551, 5552, 5553, 65535, 65536, 131073]) {
+  const src = 32000;
+  const size = variants[0].memory.buffer.byteLength;
+  const values = Uint8Array.from({length: size}, (_, i) => (i * 139 + (i >> 8)) & 255);
+  for (const dst of [src + n + 33, src - 9, src, src + 1, size - 13]) {
+    const outputs = variants.map(api => {
+      const mem = new Uint8Array(api.memory.buffer);
+      mem.set(values);
+      let length;
+      try { length = api.encode(dst, src, n); }
+      catch (error) { assert.ok(error instanceof WebAssembly.RuntimeError); }
+      return { length, mem };
+    });
+    assert.equal(outputs[1].length, outputs[0].length);
+    assert.deepEqual(outputs[1].mem, outputs[0].mem);
+    if (dst === src + n + 33) {
+      const stream = outputs[1].mem.subarray(dst, dst + outputs[1].length);
+      assert.deepEqual(new Uint8Array(inflateSync(stream)), values.subarray(src, src + n));
+    }
+  }
+}
+console.log("Fused zlib encoding preserved complete streams, overlapping copies and partial progress on traps.");

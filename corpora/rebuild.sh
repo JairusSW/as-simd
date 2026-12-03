@@ -69,6 +69,7 @@ sh corpora/horizontal-sum/bitwise.sh
 sh corpora/horizontal-sum/narrow-bits.sh
 sh corpora/flac/build.sh
 sh corpora/zlib/build.sh
+sh corpora/zlib/fused.sh
 sh corpora/flac/striped.sh
 sh corpora/flac/scalar.sh
 sh corpora/applications/packed.sh build
