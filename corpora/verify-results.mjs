@@ -59,7 +59,27 @@ for (const engine of ["node", "bun"]) for (const length of [256, 65536]) {
     hashPairs.push([prefix + "-forward", ...modules], [prefix + "-reverse", ...modules.reverse()]);
   }
 }
+const compactPairs = [];
+for (const engine of ["node", "bun"]) {
+  const pair = (prefix, base, candidate) => {
+    const dir = "compact-backedge/";
+    compactPairs.push([prefix + "-forward", dir + base, dir + candidate],
+      [prefix + "-reverse", dir + candidate, dir + base]);
+  };
+  pair("hub-compact-" + engine, "off", "on");
+  for (const mode of ["on", "separate", "relative"]) {
+    if (mode !== "on") pair("hub-sentinel-" + engine + "-" + mode, "off", mode);
+  }
+  for (const base of ["off", "relative", "hand"]) {
+    pair("hub-endptr-" + engine + "-" + base, base, "auto");
+  }
+  for (const base of ["off", "hand", "x64"])
+    pair("hub-groupcursor-" + engine + "-" + base, base, "group");
+  for (const length of [64, 1024, 1048576])
+    pair("hub-cursorsize-" + engine + "-" + length, "off", "auto");
+}
 const pairs = [
+  ...compactPairs,
   ...hashPairs,
   ...[
     ["hub-wordbits", ["plain", "hand"], "auto"],
@@ -588,13 +608,14 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
+  if (baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
     const sizedHash = receipt.startsWith("hub-xxhsize-");
     const portable = receipt.startsWith("arm64-xxh64-");
-    const length = portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
-    const roundBytes = receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
+    const cursorSize = receipt.startsWith("hub-cursorsize-");
+    const length = cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
+    const roundBytes = cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
         r.callsPerRound !== roundBytes / length || r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))
@@ -609,7 +630,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:compact-backedge|word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

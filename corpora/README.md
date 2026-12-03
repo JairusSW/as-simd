@@ -962,3 +962,23 @@ For the scalar source, the generated version measured 1.00× explicit handwritte
 On an M4 Max the identical GP store version fell to **0.66–0.67×** plain SIMD on V8 and **0.69–0.82×** on JavaScriptCore. The ARM64 profile keeps the native vector population counts, and the build requires identical output to plain SIMD for these programs. The M4 ran on battery with background activity. Each reported ratio combines the paired medians from two processes with opposite module order. [M4 V8 forward](results/arm64-splitbits-node-simd-forward.jsonl), [reversed](results/arm64-splitbits-node-simd-reverse.jsonl), [M4 JSC forward](results/arm64-splitbits-bun-simd-forward.jsonl), [reversed](results/arm64-splitbits-bun-simd-reverse.jsonl).
 
 Run `npm run build:transform && sh corpora/word-popcount/build.sh` to rebuild and verify the programs. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/word-popcount/simd.wasm build/corpora/word-popcount/split.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728`, reverse the two modules, and repeat with Bun. For the SWAR comparison choose `plain.wasm` and `auto.wasm`.
+
+### Relative input addresses in multi-input buffer loops
+
+Six SIMD kernels cover PCM mixing and residuals, luma blending, horizontal maximum filtering, bitmap difference and RAID parity. The portable transform normally advances the input and output pointers separately. With `AS_SIMD_COMPACT_CURSOR=1`, it computes each input's offset from the destination once, advances the destination each iteration, and exits when it reaches the end pointer. The transform keeps the original load and store order and handles address wrap, overlapping buffers, memory traps and pointers used after the loop.
+
+On the Ryzen 7 7800X3D at 64 KiB, the following ratios are geometric means across the six kernels. Each kernel combines nine paired rounds from each of two fresh processes with reversed arguments.
+
+| Candidate and baseline | V8 | JavaScriptCore |
+|---|---:|---:|
+| Bottom-tested counter / original portable loop | 0.995× | 0.987× |
+| Handwritten separate cursors / original portable loop | 1.036× | 1.050× |
+| Handwritten relative cursors / original portable loop | 1.055× | 1.180× |
+| Generated relative cursors / original portable loop | 1.048× | 1.212× |
+| Generated relative cursors / handwritten relative cursors | 0.980× | 1.003× |
+| Generated relative cursors / handwritten four-vector loop | 0.885× | 0.900× |
+| Generated four-vector cursors / existing x64 unroll | 0.949× | 0.968× |
+
+At 64 bytes the generated compact cursor measured 1.025× and 1.013× the original portable loop on V8 and JavaScriptCore. At 1 KiB it reached 1.041× and 1.138×, and at 1 MiB it reached 1.027× and 1.200×. The four-vector experiment can be enabled with `AS_SIMD_TARGET=x64 AS_SIMD_GROUP_CURSOR=1`. The compact cursor produced identical portable Wasm with the rule enabled and disabled on the pinned Canada, CITM, Twitter and installed utf-as builds. [64 KiB on V8](results/hub-endptr-node-off-forward.jsonl), [64 KiB on JavaScriptCore](results/hub-endptr-bun-off-forward.jsonl), [four-vector comparison](results/hub-groupcursor-node-x64-forward.jsonl).
+
+Build with `npm run build:transform && sh corpora/compact-backedge/build.sh`. Under the host timing lock run `sh corpora/compact-backedge/compare.sh node PATH_TO_TWITTER_JSON off auto` for both argument orders. Use `bun` to run JavaScriptCore. Build modes are `off` (portable), `on` (bottom-tested counter), `separate` and `relative` (handwritten single-vector loops), `auto` (generated compact cursor), `hand` (handwritten four-vector), `x64` and `group` (existing and experimental four-vector transforms). The runner writes JSONL under `build/corpora/compact-backedge/`.

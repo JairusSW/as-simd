@@ -50,6 +50,7 @@ node corpora/loop-constants/individual.mjs build-current
 sh corpora/xxhash64/build.sh
 sh corpora/chacha20/build.sh
 sh corpora/word-popcount/build.sh
+sh corpora/compact-backedge/build.sh
 mkdir -p build/corpora/mix-attribution
 node corpora/alu-mix/attribution.mjs > build/corpora/mix-attribution/modules.jsonl
 node corpora/alu-mix/build-arm.mjs
