@@ -12,8 +12,8 @@ const names = WebAssembly.Module.exports(source)
   .map((e) => e.name);
 assert.equal(names.length, 24);
 const [mode, baseline, candidate, payload] = process.argv.slice(2);
-const current = mode === "build-current";
-const variants = current ? ["native", "hand", "current-portable", "current-x64"] : mode === "build-streams" ? ["streams"] : [
+const current = mode === "build-current" || mode === "build-arm64";
+const variants = mode === "build-arm64" ? ["current-arm64"] : current ? ["native", "hand", "current-portable", "current-x64"] : mode === "build-streams" ? ["streams"] : [
   "native",
   "hand",
   "default-before-fold",
@@ -56,7 +56,7 @@ for (const name of names) {
           env: current ? {
             ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
               !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS")),
-            ...(variant === "current-x64" ? {AS_SIMD_TARGET: "x64"} : {}),
+            ...(variant === "current-x64" || variant === "current-arm64" ? {AS_SIMD_TARGET: variant.slice(8)} : {}),
           } : {
             ...process.env,
             AS_SIMD_TARGET: variant.startsWith("x64") ? "x64" : "",
@@ -70,7 +70,7 @@ for (const name of names) {
     }
     execFileSync(process.execPath, [
       "corpora/check.mjs",
-      ...(mode === "build-streams" ? ["native", "streams"] : variants).map((v) => dir + "/" + v + ".wasm"),
+      ...(mode === "build-arm64" ? ["native", "current-arm64"] : mode === "build-streams" ? ["native", "streams"] : variants).map((v) => dir + "/" + v + ".wasm"),
     ]);
   } else if (mode === "run") {
     const args = [

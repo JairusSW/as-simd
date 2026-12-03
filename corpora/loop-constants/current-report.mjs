@@ -19,13 +19,15 @@ const payload = digest(
 const output = process.argv[3] ?? "corpora/results";
 const geomean = (xs) =>
   Math.exp(xs.reduce((sum, v) => sum + Math.log(v), 0) / xs.length);
-for (const profile of ["current-portable", "current-x64"])
+const host = process.argv[4] ?? "hub";
+assert.ok(["hub", "arm64"].includes(host));
+for (const profile of ["current-portable", host === "hub" ? "current-x64" : "current-arm64"])
   for (const engine of ["node", "bun"])
     for (const base of ["native", "hand"]) {
       const read = (order) => {
         const file =
           output +
-          "/hub-" +
+          "/" + host + "-" +
           [profile, engine, base, order].join("-") +
           ".jsonl";
         const rows = readFileSync(file, "utf8")
@@ -46,7 +48,7 @@ for (const profile of ["current-portable", "current-x64"])
             ),
           );
           assert.equal(r.inputSha256, payload);
-          assert.equal(r.arch, "x64");
+          assert.equal(r.arch, host === "hub" ? "x64" : "arm64");
           assert.equal(r.engine, engine === "node" ? "V8" : "JavaScriptCore");
           assert.equal(r.length, 65536);
           assert.equal(r.callsPerRound, 2048);
