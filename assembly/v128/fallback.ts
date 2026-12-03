@@ -3,6 +3,13 @@ import { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 
 let __as_simd_v128_hi: u64 = 0;
 
+// Wasm adds an immediate offset without wrapping at the pointer width.
+@inline function scalarAddress(ptr: usize, offset: usize): usize {
+  const address = ptr + offset;
+  if (address < ptr) unreachable();
+  return address;
+}
+
 // Keep scalar memory builtins outside the `v128_swar` namespace, whose public
 // `load` and `store` names would otherwise shadow them when instantiated.
 // @ts-expect-error: decorator
@@ -11,7 +18,7 @@ let __as_simd_v128_hi: u64 = 0;
   immOffset: usize = 0,
   _immAlign: usize = 1,
 ): T {
-  return load<T>(ptr + immOffset);
+  return load<T>(scalarAddress(ptr, immOffset));
 }
 // @ts-expect-error: decorator
 @inline function scalar_store<T>(
@@ -20,7 +27,7 @@ let __as_simd_v128_hi: u64 = 0;
   immOffset: usize = 0,
   _immAlign: usize = 1,
 ): void {
-  store<T>(ptr + immOffset, value);
+  store<T>(scalarAddress(ptr, immOffset), value);
 }
 
 // A literal Wasm offset extends the address without wrapping at 4 GiB.
@@ -167,7 +174,7 @@ export namespace v128_swar {
   ): u64 {
     if (!immOffset) return set_pair(scalar_load<u64>(ptr), highWord(ptr));
     const address = vectorAddress(ptr, immOffset);
-    return set_pair(scalar_load<u64>(address), scalar_load<u64>(address, 8));
+    return set_pair(scalar_load<u64>(address), highWord(address));
   }
   // @ts-expect-error: decorator
   @inline export function loadPartial(
@@ -198,7 +205,7 @@ export namespace v128_swar {
     }
     const address = vectorAddress(ptr, immOffset);
     scalar_store<u64>(address, lo);
-    scalar_store<u64>(address, hi, 8);
+    storeHighWord(address, hi);
   }
   // @ts-expect-error: decorator
   @inline export function storePartial(

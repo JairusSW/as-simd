@@ -377,3 +377,13 @@ export function conditionalEscape(external: bool): i32 {
   if (!external) buffer[0] = i32x4.splat(51);
   return publicBufferReader(buffer);
 }
+
+export function partialOffset(ptr: usize, kind: i32): i32 {
+  if (kind == 0) return v128.extract_lane<u16>(v128.load_splat<u16>(ptr, 8), 7);
+  if (kind == 1) return v128.extract_lane<i16>(v128.load_ext<i8>(ptr, 8), 7);
+  if (kind == 2) return v128.extract_lane<i32>(v128.load_zero<i32>(ptr, 8), 0);
+  const value = v128.splat<i16>(1234);
+  if (kind == 3) return v128.extract_lane<i16>(v128.load_lane<i16>(ptr, value, 2, 8), 2);
+  v128.store_lane<i16>(ptr, value, 2, 8);
+  return 1234;
+}

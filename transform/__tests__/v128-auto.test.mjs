@@ -90,6 +90,18 @@ const native = (
   )
 ).instance;
 
+for (let kind = 0; kind < 5; kind++) {
+  const values = [native.exports, fallback.exports].map(api => {
+    new Uint8Array(api.memory.buffer, 9, 8).set([3,2,1,0,255,254,253,252]);
+    const result = api.partialOffset(1,kind);
+    const before = new Uint8Array(api.memory.buffer,0,8).slice();
+    assert.throws(() => api.partialOffset(0xfffffffc,kind), WebAssembly.RuntimeError);
+    assert.deepEqual(new Uint8Array(api.memory.buffer,0,8),before);
+    return result;
+  });
+  assert.equal(values[0],values[1]);
+}
+
 for (let a = -128; a < 128; a += 7) {
   for (let b = -128; b < 128; b += 11) {
     assert.equal(
