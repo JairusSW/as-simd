@@ -20,3 +20,26 @@ The build verifies the three production profiles against published BLAKE3 test v
 Ratios use the geometric mean of the per-process median throughput comparisons with reversed profile order. The measured transform revision was `66fa9ed`, using AssemblyScript 0.28.20. Disabling `AS_SIMD_MIXED_LANES` produced the same optimized SIMD binary byte-for-byte. [V8 forward](../results/hub-blake3-node-forward.jsonl), [V8 reverse](../results/hub-blake3-node-reverse.jsonl), [JavaScriptCore forward](../results/hub-blake3-bun-forward.jsonl), [JavaScriptCore reverse](../results/hub-blake3-bun-reverse.jsonl).
 
 Under the shared host lock, run `node corpora/blake3/run.mjs build/corpora/blake3 forward`. Repeat with `reverse` and with Bun.
+
+## Wago
+
+On Hub's Ryzen 7 7800X3D, Wago revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676` produced these throughputs with Go 1.22.2.
+
+| Input | Plain SIMD | Upstream SWAR | as-simd optimized SIMD |
+| --- | ---: | ---: | ---: |
+| 64 KiB | 2,048 MiB/s | 905 MiB/s (0.44×) | 1,605 MiB/s (0.78×) |
+| 1 MiB | 2,201 MiB/s | 906 MiB/s (0.41×) | 1,702 MiB/s (0.77×) |
+
+The runner enlarges only the initial memory declaration because Wago's host API at this revision does not expose the JavaScript runner's memory growth operation. It records the input Wasm digests before that edit, verifies all three output digests, and times calls after compilation and instantiation. Each process measures nine rounds, rotating the order, and the table combines medians from two processes with reversed profile order. [Forward samples](../results/hub-blake3-wago-forward.jsonl), [reverse samples](../results/hub-blake3-wago-reverse.jsonl).
+
+Build the runner in a temporary Go module with the pinned Wago checkout. Use absolute paths for the checkout, runner, and Wasm directory. Run both sample orders under the host benchmark lock.
+
+```sh
+export GOWORK=off
+go mod init blake3-wago
+go mod edit -require=github.com/wago-org/wago@v0.0.0 -replace=github.com/wago-org/wago=/path/to/wago
+cp /path/to/as-simd/corpora/blake3/wago.go .
+go build -mod=mod -o blake3-wago .
+./blake3-wago /path/to/as-simd/build/corpora/blake3 forward 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+./blake3-wago /path/to/as-simd/build/corpora/blake3 reverse 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+```

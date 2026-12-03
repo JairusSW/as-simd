@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/wago-org/wago"
+)
+
+const maxSize = 1024 * 1024
+const pageSize = 65536
+const published1024 = "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"
+
+type variant struct {
+	name, hash string
+	instance   *wago.Instance
+	start      uint64
+}
+
+// The original modules have one memory without a declared maximum. Increase
+// its initial size to match the JS runner's memory.grow, leaving code intact.
+func reserveMemory(wasm []byte) uint64 {
+	for offset := 8; offset < len(wasm); {
+		id := wasm[offset]
+		offset++
+		var size int
+		for shift := 0; ; shift += 7 {
+			b := wasm[offset]
+			offset++
+			size |= int(b&127) << shift
+			if b < 128 {
+				break
+			}
+		}
+		if id == 5 {
+			if size != 3 || wasm[offset] != 1 || wasm[offset+1] != 0 || wasm[offset+2] > 100 {
+				panic("expected one wasm32 memory with a small minimum and no maximum")
+			}
+			start := uint64(wasm[offset+2]) * pageSize
+			wasm[offset+2] += (maxSize + 32 + pageSize - 1) / pageSize
+			return start
+		}
+		offset += size
+	}
+	panic("module has no memory")
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func (v variant) run(size int) {
+	_, err := v.instance.Invoke("hash", v.start, uint64(size), v.start+maxSize)
+	must(err)
+}
+
+func (v variant) digest() string {
+	result, ok := v.instance.Read(uint32(v.start+maxSize), 32)
+	if !ok {
+		panic("cannot read digest")
+	}
+	return hex.EncodeToString(result)
+}
+
+func main() {
+	if len(os.Args) != 4 || (os.Args[2] != "forward" && os.Args[2] != "reverse") {
+		panic("usage: blake3-wago WASM_DIR forward|reverse WAGO_REVISION")
+	}
+	order, revision := os.Args[2], os.Args[3]
+	rt := wago.NewRuntime()
+	defer rt.Close()
+	input := make([]byte, maxSize)
+	for i := range input {
+		input[i] = byte(i % 251)
+	}
+	var variants []variant
+	for _, name := range []string{"plain-simd", "upstream-swar", "optimized-simd"} {
+		wasm, err := os.ReadFile(filepath.Join(os.Args[1], name+".wasm"))
+		must(err)
+		digest := fmt.Sprintf("%x", sha256.Sum256(wasm))
+		start := reserveMemory(wasm)
+		module, err := rt.Compile(wasm)
+		must(err)
+		instance, err := rt.Instantiate(context.Background(), module)
+		must(err)
+		defer instance.Close()
+		if !instance.Write(uint32(start), input) {
+			panic("cannot write input")
+		}
+		variants = append(variants, variant{name, digest, instance, start})
+	}
+	for _, size := range []int{1024, 4095, 4096, 4097, 65536, maxSize} {
+		for _, v := range variants {
+			v.run(size)
+		}
+		expected := variants[1].digest()
+		if size == 1024 {
+			expected = published1024
+		}
+		for _, v := range variants {
+			if v.digest() != expected {
+				panic(fmt.Sprintf("%s digest mismatch at %d bytes", v.name, size))
+			}
+		}
+	}
+	if order == "reverse" {
+		slices.Reverse(variants)
+	}
+	out := json.NewEncoder(os.Stdout)
+	for _, size := range []int{65536, maxSize} {
+		calls := (16 * 1024 * 1024) / size
+		samples := make([][]int64, len(variants))
+		for round := 0; round < 11; round++ {
+			for i := range variants {
+				index := (i + round) % len(variants)
+				start := time.Now()
+				for j := 0; j < calls; j++ {
+					variants[index].run(size)
+				}
+				if round >= 2 {
+					samples[index] = append(samples[index], time.Since(start).Nanoseconds())
+				}
+			}
+		}
+		for i, v := range variants {
+			sorted := slices.Clone(samples[i])
+			slices.Sort(sorted)
+			must(out.Encode(map[string]any{"wagoRevision": revision, "order": order, "name": v.name,
+				"size": size, "calls": calls, "sha256": v.hash, "samplesNS": samples[i], "medianNS": sorted[4],
+				"digest": v.digest()}))
+		}
+	}
+}
