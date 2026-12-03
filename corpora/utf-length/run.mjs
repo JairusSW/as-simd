@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { cpus } from "node:os";
+import { hostSnapshot } from "../host-snapshot.mjs";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const variants = [];
+const payloadDir = process.env.UTF_LENGTH_PAYLOADS;
 const fromUtf8 = process.argv.includes("--from-utf8");
 for (const file of process.argv
   .slice(2)
@@ -21,14 +23,26 @@ for (const file of process.argv
   });
 }
 assert.equal(variants.length, 2);
-for (const [kind, seed] of [
-  ["ascii", "ASCII plain text "],
-  ["bmp", "ÀＢ犬λ文ßœ"],
-  ["supplementary", "hi🎶漢🎵!"],
-]) {
-  const text = seed.repeat(Math.ceil(32768 / seed.length));
-  const input = Buffer.from(text, fromUtf8 ? "utf8" : "utf16le");
+const host = hostSnapshot();
+const inputs = payloadDir
+  ? ["canada", "citm_catalog", "twitter"].map(kind => {
+      const input = readFileSync(join(payloadDir, kind + ".min.json"));
+      assert.ok(fromUtf8);
+      return { kind, input, text: new TextDecoder("utf-8", { fatal: true }).decode(input) };
+    })
+  : [
+      ["ascii", "ASCII plain text "],
+      ["bmp", "ÀＢ犬λ文ßœ"],
+      ["supplementary", "hi🎶漢🎵!"],
+    ].map(([kind, seed]) => {
+      const text = seed.repeat(Math.ceil(32768 / seed.length));
+      return { kind, text, input: Buffer.from(text, fromUtf8 ? "utf8" : "utf16le") };
+    });
+for (const { kind, input, text } of inputs) {
+  const callsPerRound = payloadDir ? Math.ceil(33554432 / input.length) : 256;
   const calls = variants.map(({ api, base }) => {
+    const missing = base + input.length - api.memory.buffer.byteLength;
+    if (missing > 0) api.memory.grow(Math.ceil(missing / 65536));
     new Uint8Array(api.memory.buffer, base, input.length).set(input);
     const f = fromUtf8
       ? () => api.utf16_length_from_utf8(base, input.length)
@@ -41,7 +55,7 @@ for (const [kind, seed] of [
     const times = [];
     for (const i of r % 2 ? [1, 0] : [0, 1]) {
       const start = performance.now();
-      for (let k = 0; k < 256; k++) calls[i]();
+      for (let k = 0; k < callsPerRound; k++) calls[i]();
       times[i] = performance.now() - start;
     }
     if (r >= 0) samples.push(times);
@@ -51,11 +65,9 @@ for (const [kind, seed] of [
       kind,
       direction: fromUtf8 ? "utf8-to-utf16" : "utf16-to-utf8",
       arch: process.arch,
-      cpu: cpus()[0].model,
-      node: process.version,
-      v8: process.versions.v8,
+      ...host,
       units: text.length,
-      callsPerRound: 256,
+      callsPerRound,
       inputSha256: hash(input),
       moduleSha256: variants.map((v) => v.moduleHash),
       median: samples.map(([a, b]) => a / b).sort((a, b) => a - b)[7],

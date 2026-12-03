@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 # Reproduce the conversion modules recorded before grouped vector packing.
-export AS_SIMD_PACK_PREFIX=0
+export AS_SIMD_PACK_PREFIX=0 AS_SIMD_BATCH_COUNTS=0
 cd "$(dirname "$0")/../.."
 src=${UTF_AS_DIR:-../utf-as}/assembly/utf/utf8.ts
 mkdir -p build/corpora

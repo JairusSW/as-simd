@@ -80,7 +80,26 @@ for (const engine of ["node", "bun"]) {
   for (const length of [64, 1024, 1048576])
     pair("hub-cursorsize-" + engine + "-" + length, "off", "auto");
 }
+const lengthPairs = [];
+for (const engine of ["node", "bun"]) {
+  const add = (prefix, a, b) => {
+    const base = "packed-length/" + a, candidate = "packed-length/" + b;
+    lengthPairs.push([prefix + "-forward", base, candidate], [prefix + "-reverse", candidate, base]);
+  };
+  for (const mode of ["lookup", "compare", "lookup4", "compare4"])
+    add("hub-packedlength-" + engine + "-" + mode, "x64", mode);
+  for (const base of ["plain", "x64", "compare4"])
+    add("hub-batchcount-" + engine + "-" + base, base, "auto");
+  for (const base of ["portable-off", "compare4"])
+    add("arm64-batchcount-" + engine + "-" + base, base, "portable");
+  for (const mode of ["width2", "width8", "portable"])
+    add("hub-countwidth-" + engine + "-" + mode, mode === "portable" ? "portable-off" : "auto", mode);
+  add("hub-utfpayload-" + engine, "plain", "portable");
+  for (const host of ["hub", "arm64"]) for (const base of ["plain", "compare4"])
+    add(host + "-utfbatch-" + engine + "-" + base, base, "portable");
+}
 const pairs = [
+  ...lengthPairs,
   ...compactPairs,
   ...hashPairs,
   ...[
@@ -550,6 +569,29 @@ for (const [receipt, baseline, candidate] of pairs) {
   const hashes = modules.map((module) =>
     createHash("sha256").update(module).digest("hex"),
   );
+  if (baseline.startsWith("packed-length/")) {
+    const payloads = receipt.startsWith("hub-utfpayload-");
+    const seeds = new Map([["ascii", "ASCII plain text "], ["bmp", "ÀＢ犬λ文ßœ"], ["supplementary", "hi🎶漢🎵!"]]);
+    const inputs = new Map();
+    if (payloads) for (const name of ["canada", "citm_catalog", "twitter"])
+      inputs.set(name, readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", name + ".min.json")));
+    else for (const [kind, seed] of seeds)
+      inputs.set(kind, Buffer.from(seed.repeat(Math.ceil(32768 / seed.length))));
+    for (const r of rows) {
+      const input = inputs.get(r.kind);
+      if (!input) throw Error(receipt + " has unexpected input " + r.kind);
+      inputs.delete(r.kind);
+      const calls = payloads ? Math.ceil(33554432 / input.length) : 256;
+      const ratios = r.samples.map(([a,b]) => a/b).sort((a,b) => a-b);
+      if (r.units !== input.toString("utf8").length || r.direction !== "utf8-to-utf16" || r.callsPerRound !== calls ||
+          r.arch !== (receipt.startsWith("arm64-") ? "arm64" : "x64") ||
+          r.inputSha256 !== createHash("sha256").update(input).digest("hex") ||
+          ratios.length !== 15 || ratios.some(x => !Number.isFinite(x) || x <= 0) || ratios[7] !== r.median ||
+          ((receipt.includes("-utfbatch-") || payloads) && r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))
+        throw Error(receipt + " has inconsistent UTF length measurements");
+    }
+    if (inputs.size) throw Error(receipt + " is missing UTF length measurements");
+  }
   if (/^hub-(decimal|links)-/.test(receipt)) {
     const name = baseline.slice("models/".length).split("-")[0];
     const phases = new Set(["parse", "serialize"]);
