@@ -87,6 +87,8 @@ for (const engine of ["node","bun"]) {
     const a=dir+"/"+base, b=dir+"/"+candidate;
     reductionPairs.push([prefix+"-forward",a,b],[prefix+"-reverse",b,a]);
   };
+  for (const host of ["hub", "arm64"]) for (const base of ["plain", "auto", "fused"])
+    add([host, "zlibautofused", engine, base].join("-"), "zlib", "app-" + base, "app-auto-fused");
   for (const base of ["auto", "fused"])
     add(["hub", "zlibbulk", engine, base].join("-"), "zlib", "app-" + base, "app-bulk");
   for (const base of ["auto", "hand"])

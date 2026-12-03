@@ -1242,3 +1242,16 @@ A handwritten fused pass copies each 16-byte load directly to the output while t
 A bulk-copy experiment recognized `while (size - i >= 16)` and replaced complete in-bounds records with `memory.copy` after checking overlap. The complete encoder fell to **0.38× the automatic two-pass schedule on Ryzen/V8 and 0.37× on JavaScriptCore**. This experiment requires `AS_SIMD_BYTE_INDEX_BULK=1`. Rebuild it with the fused comparison script and select `bulk` for measurement. [V8](results/hub-zlibbulk-node-auto-forward.jsonl), [JavaScriptCore](results/hub-zlibbulk-bun-auto-forward.jsonl).
 
 On the M4 Max the same scalar encoder reached **2.88× the byte checksum on V8 and 2.82× on JavaScriptCore** with the GP copy held constant. It reached **1.07× / 1.11× handwritten SWAR** and **2.83× / 2.29× the original native SIMD encoder**, whose checksum is scalar. Both portable and ARM64 SIMD-free builds now use packed weighted sums and indexed GP copies by default. The build checks both against the measured Wasm byte for byte. [M4 V8 vs byte checksum](results/arm64-zlibchecksum-node-indexed-off-forward.jsonl), [M4 JSC vs byte checksum](results/arm64-zlibchecksum-bun-indexed-off-forward.jsonl), [M4 V8 vs handwritten](results/arm64-zlibchecksum-node-indexed-hand-forward.jsonl), [M4 JSC vs handwritten](results/arm64-zlibchecksum-bun-indexed-hand-forward.jsonl).
+
+### Automatic copy and checksum fusion
+
+When an ordinary vector copy and byte tail precede a chunked weighted checksum of the source, the transform can feed each vector load to the store and both reductions. Before moving any writes it checks that both spans fit, the source end fits in a memory32 pointer, and the buffers are disjoint. Overlapping or trapping spans retain the original two-pass order. The rule recognizes callable and inlined checksum helpers. The plain encoder and the transformed encoder compile from the same source.
+
+| 64 KiB zlib encoder | vs plain ASC | vs previous automatic two-pass | vs handwritten one-pass |
+|---|---:|---:|---:|
+| Ryzen 7 7800X3D, V8 | 3.14× | 1.22× | 0.999× |
+| Ryzen 7 7800X3D, JavaScriptCore | 3.52× | 1.34× | 1.020× |
+| M4 Max, V8 | 4.41× | 1.24× | 1.015× |
+| M4 Max, JavaScriptCore | 5.15× | 1.45× | 1.003× |
+
+The plain ASC encoder uses SIMD for the copy and a scalar checksum. The transform and the handwritten fused encoder use SIMD in both. These are geometric means of paired median throughput ratios with both module orders. Build with `npm run build:transform && sh corpora/zlib/build.sh && sh corpora/zlib/fused.sh`. Run the measurement script under the shared host lock with `auto-fused` as the final argument. The portable, x64 and ARM64 native defaults reproduce the timed module byte for byte. Set `AS_SIMD_COPY_CHECKSUM=0` to isolate the fusion. [Ryzen V8](results/hub-zlibautofused-node-auto-forward.jsonl), [Ryzen JSC](results/hub-zlibautofused-bun-fused-forward.jsonl), [M4 V8](results/arm64-zlibautofused-node-fused-forward.jsonl), [M4 JSC](results/arm64-zlibautofused-bun-auto-forward.jsonl).
