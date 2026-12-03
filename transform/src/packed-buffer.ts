@@ -1,6 +1,7 @@
 import {
   ArrayLiteralExpression,
   BinaryExpression,
+  BlockStatement,
   CallExpression,
   CommonFlags,
   DeclarationStatement,
@@ -14,6 +15,7 @@ import {
   ImportStatement,
   ImportDeclaration,
   NamedTypeNode,
+  NamespaceDeclaration,
   NewExpression,
   Node,
   OmittedExpression,
@@ -24,6 +26,8 @@ import {
   Source,
   SourceKind,
   TernaryExpression,
+  TypeDeclaration,
+  TypeParameterNode,
   Token,
   VariableDeclaration,
 } from "assemblyscript/dist/assemblyscript.js";
@@ -32,27 +36,69 @@ import { walk, simpleType } from "./source-tree.js";
 type Binding = VariableDeclaration | ParameterNode;
 type Slot = Binding | FunctionDeclaration;
 
+// A type alias has no separate storage or runtime identity. Resolve only
+// non-generic module aliases, and exclude names shadowed by other declarations.
+type BufferAliases = { lanes: Set<string>; arrays: Set<string>; shadowed: WeakSet<Node> };
+const aliasesBySource = new WeakMap<Source, BufferAliases>();
+function bufferAliases(source: Source): BufferAliases {
+  const cached = aliasesBySource.get(source);
+  if (cached) return cached;
+  const lanes = new Set(["v128"]);
+  const arrays = new Set<string>();
+  const shadowed = new WeakSet<Node>();
+  const aliases = { lanes, arrays, shadowed };
+  aliasesBySource.set(source, aliases);
+  const defs = source.statements.filter((s): s is TypeDeclaration =>
+    s instanceof TypeDeclaration && !s.typeParameters?.length);
+  if (!defs.length) return aliases;
+  let size = 0;
+  while (size !== lanes.size + arrays.size) {
+    size = lanes.size + arrays.size;
+    for (const def of defs) {
+      const t = def.type, name = def.name.text;
+      if (!(t instanceof NamedTypeNode) || t.name.next || t.isNullable) continue;
+      const ref = t.name.identifier.text;
+      if (!t.typeArguments?.length) {
+        if (lanes.has(ref)) lanes.add(name);
+        if (arrays.has(ref)) arrays.add(name);
+      } else if (ref === "StaticArray" && t.typeArguments.length === 1 &&
+                 isLane(t.typeArguments[0], lanes)) arrays.add(name);
+    }
+  }
+  if (lanes.size === 1 && !arrays.size) return aliases;
+  for (const statement of source.statements) walk(statement, (node, parent) => {
+    if (!parent || !(node instanceof TypeParameterNode ||
+        (node instanceof DeclarationStatement &&
+         (parent instanceof NamespaceDeclaration || parent instanceof BlockStatement)))) return;
+    const name = node.name.text;
+    if (!lanes.has(name) && !arrays.has(name)) return;
+    walk(parent, use => {
+      if (use instanceof NamedTypeNode && use.name.identifier.text === name) shadowed.add(use);
+    });
+  });
+  return aliases;
+}
+
+function isLane(type: Node, names: Set<string>): boolean {
+  return type instanceof NamedTypeNode && !type.name.next && !type.isNullable &&
+    !type.typeArguments?.length && names.has(type.name.identifier.text);
+}
+
 function vectorArray(type: Node | null): type is NamedTypeNode {
-  return (
-    type instanceof NamedTypeNode &&
-    !type.name.next &&
-    !type.isNullable &&
-    type.name.identifier.text === "StaticArray" &&
-    type.typeArguments?.length === 1 &&
-    simpleType(type.typeArguments[0], "v128")
-  );
+  if (!(type instanceof NamedTypeNode) || type.name.next || type.isNullable) return false;
+  const name = type.name.identifier.text;
+  const aliases = bufferAliases(type.range.source);
+  if (!type.typeArguments?.length) return !aliases.shadowed.has(type) && aliases.arrays.has(name);
+  return name === "StaticArray" && type.typeArguments.length === 1 &&
+    !aliases.shadowed.has(type.typeArguments[0]) && isLane(type.typeArguments[0], aliases.lanes);
 }
 
 function vectorConstructor(init: Node): init is NewExpression {
-  if (
-    init instanceof NewExpression &&
-    init.typeName.identifier.text === "StaticArray" &&
-    !init.typeName.next &&
-    init.typeArguments?.length === 1 &&
-    simpleType(init.typeArguments[0], "v128")
-  )
-    return true;
-  return false;
+  if (!(init instanceof NewExpression) || init.typeName.identifier.text !== "StaticArray" ||
+      init.typeName.next || init.typeArguments?.length !== 1) return false;
+  const aliases = bufferAliases(init.range.source);
+  const element = init.typeArguments[0];
+  return !aliases.shadowed.has(element) && isLane(element, aliases.lanes);
 }
 
 function safeUse(id: Node, parent: Node | null): boolean {
@@ -280,6 +326,7 @@ function publicBufferSlots(source: Source): Set<Slot> {
   const slots = new Set<Slot>();
   const scalar = /^(?:void|bool|[iu](?:8|16|32|64|size)|f(?:32|64))$/;
   for (const stmt of source.statements) {
+    if (stmt instanceof TypeDeclaration && !scalar.test(stmt.name.text)) continue;
     if (stmt instanceof ImportStatement) {
       if (stmt.declarations?.some(d => scalar.test(d.name.text))) return new Set();
       continue;
