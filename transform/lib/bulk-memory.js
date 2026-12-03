@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { binary, constant, local } from "./byte-loop.js";
 function localIndex(expr) {
     const info = b.getExpressionInfo(expr);
     if (info.id === b.LocalGetId)
@@ -32,7 +33,7 @@ function recordAddress(ptr, index) {
                 (constant(op.left, 16) && localIndex(op.right) === index)));
     }
 }
-export function bulkVectorMemory(m, body, strides, counter, originalLoop, range) {
+export function bulkVectorMemory(m, body, strides, counter, originalLoop, range, byteIndex = false) {
     if (body.length !== 1 ||
         !(m.getFeatures() & b.Features.BulkMemory) ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -56,9 +57,21 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range)
             strides.get(induction) !== 16 ||
             (range.op !== b.LtUInt32 && range.op !== b.LeUInt32)))
         return undefined;
-    const matches = (ptr) => indexed
-        ? recordAddress(ptr, induction)
-        : strides.get(localIndex(ptr) ?? -1) === 16;
+    const matches = (ptr) => {
+        if (byteIndex) {
+            if (localIndex(ptr) === induction)
+                return true;
+            const add = b.getExpressionInfo(ptr);
+            if (add.id !== b.BinaryId || add.op !== b.AddInt32)
+                return false;
+            const left = localIndex(add.left), right = localIndex(add.right);
+            return left !== undefined && right !== undefined && left !== right &&
+                (left === induction || right === induction);
+        }
+        return indexed
+            ? recordAddress(ptr, induction)
+            : strides.get(localIndex(ptr) ?? -1) === 16;
+    };
     if (!matches(store.ptr))
         return undefined;
     const dst = () => m.copyExpression(store.ptr);
@@ -78,7 +91,7 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range)
         if (load.bytes !== 16 ||
             load.offset !== 0 ||
             !matches(load.ptr) ||
-            (!indexed &&
+            (!indexed && !byteIndex &&
                 strides.size !==
                     (localIndex(load.ptr) === localIndex(store.ptr) ? 1 : 2)))
             return undefined;
@@ -122,9 +135,31 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range)
             ? m.i32.and(m.i32.lt_u(get(induction), m.copyExpression(range.right)), m.i32.ge_u(length(), m.i32.const(1024)))
             : m.i32.and(m.i32.ge_u(get(counter), m.i32.const(64)), m.i32.le_u(get(counter), m.i32.const(0x0fffffff)));
     const fast = m.block(null, [operation, ...updates]);
-    const replacesLoop = indexed && process.env["AS_SIMD_INDEXED_BULK_UNROLL"] !== "1";
+    const replacesLoop = byteIndex || (indexed && process.env["AS_SIMD_INDEXED_BULK_UNROLL"] !== "1");
     const expression = replacesLoop
         ? m.if(m.if(eligible, valid, m.i32.const(0)), fast, originalLoop)
         : m.if(m.i32.and(eligible, valid), fast);
     return { expression, replacesLoop };
+}
+export function bulkRemainingBytes(m, expr, label, body, guard) {
+    const distance = binary(guard.left, b.SubInt32);
+    if (!distance || !constant(guard.right, 16))
+        return;
+    const index = local(distance.right), limit = local(distance.left);
+    if (index === undefined || limit === undefined || index === limit)
+        return;
+    const block = b.getExpressionInfo(body);
+    if (block.id !== b.BlockId || block.children.length !== 3)
+        return;
+    const [store, advance, jump] = block.children;
+    const update = b.getExpressionInfo(advance);
+    const back = b.getExpressionInfo(jump);
+    if (update.id !== b.LocalSetId || update.isTee || update.index !== index ||
+        back.id !== b.BreakId || back.name !== label || back.condition || back.value)
+        return;
+    const add = binary(update.value, b.AddInt32);
+    if (!add || local(add.left) !== index || !constant(add.right, 16))
+        return;
+    const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
+    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true)?.expression;
 }

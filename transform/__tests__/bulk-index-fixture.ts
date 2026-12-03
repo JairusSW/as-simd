@@ -9,3 +9,11 @@ export function ramp(dst: usize, blocks: u32): void {
   for (let i: u32 = 0; i < blocks; ++i)
     v128.store(dst + (i << 4), i8x16.splat(<u8>i));
 }
+
+export function copyRemaining(dst: usize, src: usize, i: u32, size: u32): u32 {
+  while (size - i >= 16) {
+    v128.store(dst + i, v128.load(src + i));
+    i += 16;
+  }
+  return i;
+}

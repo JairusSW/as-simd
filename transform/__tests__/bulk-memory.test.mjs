@@ -22,7 +22,7 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts") {
       path + ".wat",
     ],
     {
-      env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1" },
+      env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1", AS_SIMD_BYTE_INDEX_BULK: "1" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
@@ -113,7 +113,7 @@ execFileSync(
 const offsetFixture = "transform/__tests__/bulk-index-fixture.ts";
 compile("offset-plain", [], offsetFixture);
 const offsetWat = compile("offset-auto", flags, offsetFixture);
-assert.match(offsetWat, /memory\.copy/);
+assert.equal(offsetWat.match(/memory\.copy/g)?.length, 2);
 assert.doesNotMatch(offsetWat, /memory\.fill/);
 const offsetApis = await Promise.all(
   ["offset-plain", "offset-auto"].map(async (name) => {
@@ -126,6 +126,8 @@ const offsetApis = await Promise.all(
 );
 for (const [first, end] of [
   [3, 73],
+  [3, 1032],
+  [16, 15],
   [-5, 65],
   [-5, -5],
   [0x7fffffff, -0x80000000],
@@ -138,22 +140,24 @@ for (const [first, end] of [
     [4000, 4096],
     [65000, 1024],
   ]) {
-    const observations = offsetApis.map((api) => {
-      const bytes = new Uint8Array(api.memory.buffer);
-      bytes.set(inputs);
-      let result;
-      try {
-        result = api.copyRange(dst, src, first, end);
-      } catch (error) {
-        if (!(error instanceof WebAssembly.RuntimeError)) throw error;
-        result = "trap";
-      }
-      return [result, Buffer.from(bytes)];
-    });
-    assert.deepEqual(
-      observations[0],
-      observations[1],
-      [first, end, dst, src].join(","),
-    );
+    for (const name of ["copyRange", "copyRemaining"]) {
+      const observations = offsetApis.map((api) => {
+        const bytes = new Uint8Array(api.memory.buffer);
+        bytes.set(inputs);
+        let result;
+        try {
+          result = api[name](dst, src, first, end);
+        } catch (error) {
+          if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+          result = "trap";
+        }
+        return [result, Buffer.from(bytes)];
+      });
+      assert.deepEqual(
+        observations[0],
+        observations[1],
+        [name, first, end, dst, src].join(","),
+      );
+    }
   }
 }

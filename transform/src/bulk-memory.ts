@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { binary, constant, local } from "./byte-loop.js";
 
 function localIndex(expr: number): number | undefined {
   const info = b.getExpressionInfo(expr);
@@ -43,7 +44,8 @@ export function bulkVectorMemory(
   strides: Map<number, number>,
   counter: number,
   originalLoop: number,
-  range?: b.BinaryInfo,
+  range?: Pick<b.BinaryInfo, "op" | "left" | "right">,
+  byteIndex = false,
 ): { expression: number; replacesLoop: boolean } | undefined {
   if (
     body.length !== 1 ||
@@ -75,10 +77,19 @@ export function bulkVectorMemory(
       (range.op !== b.LtUInt32 && range.op !== b.LeUInt32))
   )
     return undefined;
-  const matches = (ptr: number) =>
-    indexed
+  const matches = (ptr: number) => {
+    if (byteIndex) {
+      if (localIndex(ptr) === induction) return true;
+      const add = b.getExpressionInfo(ptr) as b.BinaryInfo;
+      if (add.id !== b.BinaryId || add.op !== b.AddInt32) return false;
+      const left = localIndex(add.left), right = localIndex(add.right);
+      return left !== undefined && right !== undefined && left !== right &&
+        (left === induction || right === induction);
+    }
+    return indexed
       ? recordAddress(ptr, induction!)
       : strides.get(localIndex(ptr) ?? -1) === 16;
+  };
   if (!matches(store.ptr)) return undefined;
   const dst = () => m.copyExpression(store.ptr);
   const distance = () =>
@@ -106,7 +117,7 @@ export function bulkVectorMemory(
       load.bytes !== 16 ||
       load.offset !== 0 ||
       !matches(load.ptr) ||
-      (!indexed &&
+      (!indexed && !byteIndex &&
         strides.size !==
           (localIndex(load.ptr) === localIndex(store.ptr) ? 1 : 2))
     )
@@ -177,9 +188,32 @@ export function bulkVectorMemory(
   // Small indexed loops already have a compact hot path. Delay the span
   // proofs until the size test passes and use the original loop on a miss.
   const replacesLoop =
-    indexed && process.env["AS_SIMD_INDEXED_BULK_UNROLL"] !== "1";
+    byteIndex || (indexed && process.env["AS_SIMD_INDEXED_BULK_UNROLL"] !== "1");
   const expression = replacesLoop
     ? m.if(m.if(eligible, valid, m.i32.const(0)), fast, originalLoop)
     : m.if(m.i32.and(eligible, valid), fast);
   return { expression, replacesLoop };
+}
+
+
+// For an unsigned remaining-byte guard, an initial index beyond the limit
+// wraps the subtraction. Retain the original loop on that path.
+export function bulkRemainingBytes(
+  m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo,
+): number | undefined {
+  const distance = binary(guard.left, b.SubInt32);
+  if (!distance || !constant(guard.right, 16)) return;
+  const index = local(distance.right), limit = local(distance.left);
+  if (index === undefined || limit === undefined || index === limit) return;
+  const block = b.getExpressionInfo(body) as b.BlockInfo;
+  if (block.id !== b.BlockId || block.children.length !== 3) return;
+  const [store, advance, jump] = block.children;
+  const update = b.getExpressionInfo(advance) as b.LocalSetInfo;
+  const back = b.getExpressionInfo(jump) as b.BreakInfo;
+  if (update.id !== b.LocalSetId || update.isTee || update.index !== index ||
+      back.id !== b.BreakId || back.name !== label || back.condition || back.value) return;
+  const add = binary(update.value, b.AddInt32);
+  if (!add || local(add.left) !== index || !constant(add.right, 16)) return;
+  const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
+  return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true)?.expression;
 }

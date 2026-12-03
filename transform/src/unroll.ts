@@ -7,7 +7,7 @@ import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 import { nibbleTableStore } from "./nibble-tables.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
-import { bulkVectorMemory } from "./bulk-memory.js";
+import { bulkRemainingBytes, bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
@@ -363,6 +363,9 @@ export class VectorLoopUnroller {
       savedIndex = saved.index;
     } else {
       range = node<b.BinaryInfo>(guard.condition, b.BinaryId);
+      if (range?.op === b.GeUInt32 && process.env["AS_SIMD_BYTE_INDEX_BULK"] === "1" &&
+          process.env["AS_SIMD_BULK_MEMORY"] !== "0")
+        return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range) ?? expr;
       if (
         !range ||
         ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op)

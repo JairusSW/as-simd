@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 
-const variants = await Promise.all(["hand", "fused"].map(async name => {
+const variants = await Promise.all(["hand", process.argv[2] ?? "fused"].map(async name => {
   const bytes = readFileSync("build/corpora/zlib/encode-" + name + ".wasm");
   const { instance: { exports: api } } = await WebAssembly.instantiate(bytes);
   api.memory.grow(5);
@@ -29,4 +29,4 @@ for (const n of [0, 1, 15, 16, 17, 5551, 5552, 5553, 65535, 65536, 131073]) {
     }
   }
 }
-console.log("Fused zlib encoding preserved complete streams, overlapping copies and partial progress on traps.");
+console.log("Paired zlib encoders preserved complete streams, overlapping copies and partial progress on traps.");
