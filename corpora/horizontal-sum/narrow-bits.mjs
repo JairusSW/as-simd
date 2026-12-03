@@ -15,13 +15,14 @@ for (const mode of ["plain", "auto", "hand", "direct", "fallback", "count"]) {
     3 +
     (api.__new ? api.__pin(api.__new(16384, 1)) : api.memory.grow(1) * 65536);
   for (const pattern of [0, 0xff, 0x80, 0x7f, "variable"]) {
-    const mem = new DataView(api.memory.buffer);
+    const setup = new DataView(api.memory.buffer);
     for (let i = 0; i < 2048; i++)
-      mem.setUint8(
+      setup.setUint8(
         p + i,
         pattern === "variable" ? i * 37 + (i >>> 4) : pattern,
       );
     for (const blocks of [0, 1, 3, 4, 5, 17, 101]) {
+      const mem = new DataView(api.memory.buffer);
       let bytes = 0x12345678,
         signed = -1,
         union = 0x40000000,
