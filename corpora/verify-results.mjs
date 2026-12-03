@@ -965,6 +965,7 @@ execFileSync(process.execPath, ["corpora/loop-constants/current-report.mjs"], {
   cwd: resolve(corpus, ".."),
 });
 
+execFileSync(process.execPath, ["corpora/loop-constants/current-report.mjs", "../json-as/assembly/__benches__/payloads/twitter.min.json", "corpora/results", "arm64"], {cwd:resolve(corpus,"..")});
 execFileSync(process.execPath, ["corpora/alu-mix/check-attribution.mjs"], {
   cwd: resolve(corpus, ".."), stdio: "inherit",
 });

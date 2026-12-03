@@ -17,6 +17,17 @@ The Ryzen 7 7800X3D gave the following geometric means across all 24 programs. T
 | x64 | V8 | 1.92× | 1.55× | 16 | 15 |
 | x64 | JavaScriptCore | 1.98× | 1.12× | 23 | 13 |
 
+A fresh M4 Max run of the same 24 standalone programs used both module orders, the same Twitter input, and the host timing lock. System snapshots recorded Spotlight indexing and virtual-machine activity. These profiles select the target architecture and leave the engine unspecified.
+
+| M4 profile | Engine | vs plain SIMD | vs handwritten | ≥1.30× | ≥1.50× |
+|---|---|---:|---:|---:|---:|
+| Portable | V8 | 1.69× | 1.24× | 15 | 11 |
+| Portable | JavaScriptCore | 1.82× | 0.99× | 18 | 17 |
+| ARM64 | V8 | 1.71× | 1.24× | 15 | 11 |
+| ARM64 | JavaScriptCore | 1.83× | 0.99× | 18 | 17 |
+
+Run `node corpora/loop-constants/individual.mjs build-arm64` after `build-current`, then pass `arm64` as the final argument to `current.sh` and `current-report.mjs` using the same arguments shown below. [M4 portable V8](results/arm64-current-portable-node-native-forward.jsonl), [M4 portable JSC](results/arm64-current-portable-bun-native-forward.jsonl), [M4 ARM64 V8](results/arm64-current-arm64-node-native-forward.jsonl), [M4 ARM64 JSC](results/arm64-current-arm64-bun-native-forward.jsonl).
+
 The x64 profile beat plain SIMD on every program on both engines. Its slowest speedups were 1.11× on V8 and 1.21× on JavaScriptCore, both on horizontal morphology. Against handwritten code, the x64 profile reached parity or better on 19 programs on V8 and 15 on JavaScriptCore. The portable profile's largest shortfall against handwritten code was luma blending at 0.81× on V8 and 0.72× on JavaScriptCore. These runs measure the combined optimizer. The [mixed scheduling experiments](#automatic-gpsimd-scheduling) isolate the effect of using GP registers.
 
 Each of the 24 programs has four independently compiled modules. Plain SIMD and the portable transform compile the same application source. The x64 build adds only `AS_SIMD_TARGET=x64`. The fourth module compiles the handwritten implementation without the transform. The build compares return values and memory across twelve block counts, including unaligned and overlapping inputs.

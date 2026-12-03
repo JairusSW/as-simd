@@ -21,8 +21,10 @@ const geomean = (xs) =>
   Math.exp(xs.reduce((sum, v) => sum + Math.log(v), 0) / xs.length);
 const host = process.argv[4] ?? "hub";
 assert.ok(["hub", "arm64"].includes(host));
-for (const profile of ["current-portable", host === "hub" ? "current-x64" : "current-arm64"])
-  for (const engine of ["node", "bun"])
+const jsc = process.argv[5] === "jsc";
+const suffix = jsc ? "-jsc" : "";
+for (const profile of ["current-portable"+suffix, (host === "hub" ? "current-x64" : "current-arm64")+suffix])
+  for (const engine of jsc ? ["bun"] : ["node", "bun"])
     for (const base of ["native", "hand"]) {
       const read = (order) => {
         const file =

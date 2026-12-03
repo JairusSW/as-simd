@@ -12,18 +12,18 @@ const names = WebAssembly.Module.exports(source)
   .map((e) => e.name);
 assert.equal(names.length, 24);
 const [mode, baseline, candidate, payload] = process.argv.slice(2);
-const current = mode === "build-current" || mode === "build-arm64";
-const variants = mode === "build-arm64" ? ["current-arm64"] : current ? ["native", "hand", "current-portable", "current-x64"] : mode === "build-streams" ? ["streams"] : [
-  "native",
-  "hand",
-  "default-before-fold",
-  "x64-before-fold",
-  "default",
-  "x64",
-];
+const profiles = {
+  "build-current": ["native","hand","current-portable","current-x64"],
+  "build-arm64": ["current-arm64"],
+  "build-jsc": ["current-portable-jsc","current-arm64-jsc","current-x64-jsc"],
+  "build-streams": ["streams"],
+  "build": ["native","hand","default-before-fold","x64-before-fold","default","x64"],
+};
+const variants=profiles[mode];
+const current=["build-current","build-arm64","build-jsc"].includes(mode);
 for (const name of names) {
   const dir = out + "/" + name;
-  if (current || mode === "build" || mode === "build-streams") {
+  if (variants) {
     mkdirSync(dir, { recursive: true });
     for (const variant of variants) {
       const entry = dir + "/" + (variant === "hand" ? "hand" : "app") + ".ts";
@@ -56,7 +56,8 @@ for (const name of names) {
           env: current ? {
             ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
               !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS")),
-            ...(variant === "current-x64" || variant === "current-arm64" ? {AS_SIMD_TARGET: variant.slice(8)} : {}),
+            ...(["x64","arm64"].includes(variant.split("-")[1]) ? {AS_SIMD_TARGET: variant.split("-")[1]} : {}),
+            ...(variant.endsWith("-jsc") ? {AS_SIMD_ENGINE:"jsc"} : {}),
           } : {
             ...process.env,
             AS_SIMD_TARGET: variant.startsWith("x64") ? "x64" : "",
@@ -70,7 +71,7 @@ for (const name of names) {
     }
     execFileSync(process.execPath, [
       "corpora/check.mjs",
-      ...(mode === "build-arm64" ? ["native", "current-arm64"] : mode === "build-streams" ? ["native", "streams"] : variants).map((v) => dir + "/" + v + ".wasm"),
+      ...(variants.includes("native") ? variants : ["native", ...variants]).map((v) => dir + "/" + v + ".wasm"),
     ]);
   } else if (mode === "run") {
     const args = [
