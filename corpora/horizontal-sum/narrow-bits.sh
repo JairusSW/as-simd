@@ -13,3 +13,4 @@ for mode in plain auto hand direct fallback; do
 done
 node_modules/.bin/asc corpora/horizontal-sum/narrow-bits.ts --config none -O3 --enable simd --use HAND=0 --transform ./transform -o "$out/narrow-count.wasm"
 node corpora/horizontal-sum/narrow-bits.mjs
+node corpora/horizontal-sum/narrow-matrix.mjs
