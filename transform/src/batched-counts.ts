@@ -27,6 +27,8 @@ function independent(expr: number, counters: Set<number>): boolean {
     case b.ConstId:
     case b.GlobalGetId:
       return true;
+    case b.UnaryId:
+      return independent((n as b.UnaryInfo).value, counters);
     case b.LoadId:
       return independent((n as b.LoadInfo).ptr, counters);
     case b.BinaryId: {
@@ -102,7 +104,7 @@ export function batchMaskCounts(
   }
   const flush = updates.map((u, i) => {
     let parts = sums[i].map(vec);
-    // Exactly 128 iterations fit in unsigned bytes, including all-true input.
+    // A batch of 128 iterations fits in unsigned bytes, including all-true input.
     while (parts.length > 1) {
       const pairs = [];
       for (let j = 0; j < parts.length; j += 2)

@@ -1,5 +1,42 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+const out = "build/corpora/packed-length";
+mkdirSync(out, { recursive: true });
+for (const mode of [0, 1]) {
+  const flags = {
+    ...process.env,
+    AS_SIMD_BATCH_COUNTS: String(mode),
+    AS_SIMD_TARGET: "x64",
+  };
+  execFileSync(
+    "node_modules/.bin/asc",
+    [
+      "corpora/utf-length/packed/live.ts",
+      "--config",
+      "none",
+      "--enable",
+      "simd",
+      "-O3",
+      "--transform",
+      "./transform",
+      "-o",
+      out + "/live-" + mode + ".wasm",
+      "-t",
+      out + "/live-" + mode + ".wat",
+    ],
+    { env: flags },
+  );
+  const wat = readFileSync(out + "/live-" + mode + ".wat", "utf8");
+  const sections = wat.split(/\n \(func /).slice(1);
+  assert.equal(sections.length, 2);
+  for (const fn of sections)
+    assert.equal(
+      fn.includes("as-simd-bulk-counts-inner"),
+      Boolean(mode) &&
+        fn.startsWith("$corpora/utf-length/packed/live/partition "),
+    );
+}
 const variants = await Promise.all(
   [0, 1].map(async (batch) => {
     const file = "build/corpora/packed-length/live-" + batch + ".wasm";

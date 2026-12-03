@@ -23,6 +23,8 @@ function independent(expr, counters) {
         case b.ConstId:
         case b.GlobalGetId:
             return true;
+        case b.UnaryId:
+            return independent(n.value, counters);
         case b.LoadId:
             return independent(n.ptr, counters);
         case b.BinaryId: {

@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../../.."
+# Historical passes in rebuild.sh use different optimizer profiles.
+for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 out=build/corpora/packed-length
 mkdir -p "$out"
 src=${UTF_AS_DIR:-../utf-as}/assembly/utf/length.ts
@@ -21,9 +23,6 @@ for mode in plain x64 auto portable portable-off compare lookup compare4 lookup4
   AS_SIMD_BATCH_COUNTS="$batch" AS_SIMD_TARGET="$target" node_modules/.bin/asc "$@" --config none --enable simd -O3 -o "$out/$mode.wasm"
 done
 node corpora/utf-length/packed/check.mjs
-for batch in 0 1; do
-  AS_SIMD_BATCH_COUNTS="$batch" AS_SIMD_TARGET=x64 node_modules/.bin/asc corpora/utf-length/packed/live.ts --config none --enable simd -O3 --transform ./transform -o "$out/live-$batch.wasm"
-done
 node corpora/utf-length/packed/live.mjs
 for width in 2 8; do
   AS_SIMD_BATCH_COUNTS=1 AS_SIMD_BATCH_WIDTH="$width" AS_SIMD_TARGET=x64 node_modules/.bin/asc "$src" --config none --enable simd -O3 --transform ./transform -o "$out/width$width.wasm"
