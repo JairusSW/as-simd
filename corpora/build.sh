@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 # Rebuild historical comparison modules with their original scheduling policy.
 export AS_SIMD_LOOP_CONSTANTS=0
+export AS_SIMD_WORD_CONSTRUCTORS=0 AS_SIMD_INLINE_WORDS=0
+export AS_SIMD_WORD_SHUFFLES=0 AS_SIMD_WORD_REDUCTIONS=0 AS_SIMD_REUSE_BITWISE=0
 out=build/corpora
 mkdir -p "$out"
 npm run build:transform

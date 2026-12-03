@@ -4,6 +4,8 @@ Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/c
 
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
+For the current scalar-only x64 cohort, run `sh corpora/applications/packed.sh build` after the main build. The current default is `build/corpora/cohort-packed-masks.wasm`. The script also builds each intermediate scalar profile for paired comparisons. [Scalar cohort measurements](#complete-lossless-audio-encoding).
+
 In the earlier folded-range run, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. In the installed utf-as encoder, grouped packing reached 2.76× plain SIMD on V8 and 1.82–1.94× on JavaScriptCore for ASCII input. [Full encoder results and build instructions](#grouped-packing-in-the-installed-utf-as-encoder).
 
 ### Current standalone comparison
