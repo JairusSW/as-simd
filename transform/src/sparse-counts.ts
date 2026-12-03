@@ -20,6 +20,7 @@ function maskedWord(node: binaryen.UnaryInfo): number | undefined {
 export class SparseCounts extends ExpressionRewriter {
   replacements = 0;
   private words = 0;
+  private readonly expandBlocks = process.env["AS_SIMD_SPARSE_BLOCKS"] !== "0";
 
   protected rewrite(expr: number): number {
     const node = info(expr) as binaryen.UnaryInfo & binaryen.BinaryInfo;
@@ -48,6 +49,18 @@ export class SparseCounts extends ExpressionRewriter {
         if (dense & (1n << BigInt(j))) sparse |= 1n << BigInt((j % 8) * 8 + 7 - (j >>> 3));
       }
       return i64.const(BigInt.asIntN(64, sparse));
+    }
+    if (this.expandBlocks && node.id === binaryen.BlockId) {
+      const block = info(expr) as binaryen.BlockInfo;
+      // No branch can target an unnamed block. Keep every preceding
+      // statement in order and change only the type of its final value.
+      if (block.name || !block.children.length) return;
+      const children = block.children.slice();
+      const last = children.length - 1;
+      const sparse = this.expand(children[last], offset, depth + 1);
+      if (!sparse) return;
+      children[last] = sparse;
+      return this.module.block(null, children, binaryen.i64);
     }
     if (node.id !== binaryen.BinaryId) return;
     if (node.op === binaryen.ShlInt32) {

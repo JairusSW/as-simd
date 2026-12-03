@@ -39,3 +39,26 @@ for (let i = 0; i < 256; i++) {
   compare();
 }
 module.dispose();
+
+for (const earlyExit of [false, true]) {
+  const block = earlyExit
+    ? `(block $done (result i32) (drop (br_if $done (i32.const 5) (local.get 0))) ${gather(1)})`
+    : `(block (result i32) (drop (call $read (i32.const 2))) ${gather(1)})`;
+  const m = binaryen.parseText(`(module (import "env" "read" (func $read (param i32) (result i64)))
+    (func (export "count") (param i32) (result i32) (i32.popcnt (i32.or ${gather(0)} ${block}))))`);
+  const build = () => new WebAssembly.Instance(new WebAssembly.Module(m.emitBinary()), imports).exports;
+  const original = build();
+  const pass = new SparseCounts(m);
+  pass.run();
+  assert.equal(pass.replacements, earlyExit ? 0 : 1);
+  assert.ok(m.validate());
+  const optimized = build();
+  for (const select of [0, 1]) {
+    calls.length = 0;
+    const expected = original.count(select);
+    const trace = calls.splice(0);
+    assert.equal(optimized.count(select), expected);
+    assert.deepEqual(calls, trace);
+  }
+  m.dispose();
+}
