@@ -28,7 +28,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
     gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
-    lateLoops = process.env["AS_SIMD_LATE_LOOPS"] === "1";
+    lateLoops = process.env["AS_SIMD_LATE_LOOPS"] === "1" ||
+        (simdTarget() === "x64" && process.env["AS_SIMD_LATE_LOOPS"] !== "0");
+    packedLoads = new Set();
     inlineExits = new Set();
     unscheduled = new Set();
     scheduled = new Set();
@@ -40,7 +42,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         while (this.module.getFunction(probe))
             probe += ".";
         for (const func of this.unscheduled) {
-            if (this.scheduled.has(func) || !this.inlineExits.has(func))
+            if (this.scheduled.has(func) || !this.inlineExits.has(func) || !this.packedLoads.has(func))
                 continue;
             const info = b.getFunctionInfo(func);
             const trial = this.module.addFunction(probe, info.params, info.results, info.vars, this.module.copyExpression(info.body));
@@ -140,6 +142,13 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrite(expr) {
         let rewritten = expr;
         switch (b.getExpressionId(expr)) {
+            case b.LoadId:
+                if (this.lateLoops) {
+                    const type = b.getExpressionType(expr);
+                    if (type === b.i64 || type === b.v128)
+                        this.packedLoads.add(this.currentFunction);
+                }
+                break;
             case b.BreakId:
                 if (this.lateLoops) {
                     const branch = b.getExpressionInfo(expr);
@@ -269,6 +278,7 @@ export class VectorOptimizer extends ExpressionRewriter {
 }
 class InlinedLoopScheduler extends ExpressionRewriter {
     matched = false;
+    equality = process.env["AS_SIMD_SCHEDULE_EQUALITY"] !== "0";
     schedule(func) {
         this.module.runPassesOnFunction(func, [
             "ssa", "precompute-propagate", "simplify-locals", "dce",
@@ -281,6 +291,8 @@ class InlinedLoopScheduler extends ExpressionRewriter {
     }
     loops = new VectorLoopUnroller(this.module);
     rewrite(expr) {
+        if (this.equality && b.getExpressionId(expr) === b.BinaryId)
+            return wholeVectorEquality(this.module, expr);
         if (b.getExpressionId(expr) !== b.LoopId)
             return expr;
         const result = this.loops.rewrite(expr, this.currentFunction);

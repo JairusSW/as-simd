@@ -30,7 +30,7 @@ for (const [mask, bits] of [
 m.dispose();
 const dir = "build/corpora/vector-equality/";
 const modules = await Promise.all(
-  ["plain", "off", "on", "late", "combined", "hand"].map(async (name) => {
+  ["plain", "off", "on", "late", "combined", "hand", "gp", "mix", "vectors"].map(async (name) => {
     const {
       instance: { exports: api },
     } = await WebAssembly.instantiate(readFileSync(dir + name + ".wasm"));

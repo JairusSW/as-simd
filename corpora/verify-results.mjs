@@ -80,6 +80,20 @@ for (const engine of ["node", "bun"]) {
   for (const length of [64, 1024, 1048576])
     pair("hub-cursorsize-" + engine + "-" + length, "off", "auto");
 }
+const equalityPairs = [];
+for (const engine of ["node", "bun"]) {
+  const add = (host, series, base, candidate, label=base) => {
+    const prefix = [host,series,engine,label].join("-");
+    const modules = [base,candidate].map(name=>"vector-equality/"+name);
+    equalityPairs.push([prefix+"-forward",...modules],[prefix+"-reverse",...modules.reverse()]);
+  };
+  for (const base of ["off","plain","hand"]) add("hub","equality",base,"on");
+  for (const base of ["utf-off","utf-plain"]) add("hub","equality",base,"utf-on");
+  for (const base of ["gp","vectors"]) add("hub","eqmix",base,"mix");
+  for (const host of ["hub"]) for (const [base,candidate] of [
+    ["off","late"],["off","combined"],["on","combined"],["hand","combined"],
+  ]) add(host,"inlines",base,candidate,base+"-"+candidate);
+}
 const endianPairs = [];
 for (const engine of ["node", "bun"]) {
   const add = (prefix, base, candidate) => {
@@ -140,6 +154,7 @@ for (const engine of ["node", "bun"]) {
     add(host + "-utfbatch-" + engine + "-" + base, base, "portable");
 }
 const pairs = [
+  ...equalityPairs,
   ...endianPairs,
   ...wordUtfPairs,
   ...lengthPairs,
@@ -661,6 +676,22 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (names.size) throw Error(receipt + " is missing documents");
   }
+  const equalityUtf = baseline.startsWith("vector-equality/utf-");
+  if (equalityUtf) {
+    const seeds = new Set(["🎵🎶🌎🚀", "🎵🎶🌎🚀hello", "The quick brown fox jumps over the lazy dog. "]);
+    for (const row of rows) {
+      const input = Buffer.from(row.seed.repeat(1024),"utf16le");
+      const ratios = row.samples.map(([a,b])=>a/b).sort((a,b)=>a-b);
+      if (!seeds.delete(row.seed) || row.arch !== "x64" ||
+          row.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8") ||
+          row.callsPerRound !== Math.ceil(8388608/input.length) ||
+          row.inputSha256 !== createHash("sha256").update(input).digest("hex") ||
+          ratios.length !== 9 || ratios[4] !== row.median || ratios.some(r=>!Number.isFinite(r) || r<=0))
+        throw Error(receipt+" has invalid installed UTF encoder measurements");
+    }
+    if (seeds.size) throw Error(receipt+" is missing UTF inputs");
+  }
+  const equalityRecords = baseline.startsWith("vector-equality/") && !equalityUtf;
   const wordUtf = baseline.startsWith("utf-word-packing/");
   if (wordUtf || receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
     const directions = new Set();
@@ -708,7 +739,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
+  if (equalityRecords || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const document = receipt.startsWith("hub-appswizzle-canada-") ? "canada" : "twitter";
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", document + ".min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
@@ -717,7 +748,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     const cursorSize = receipt.startsWith("hub-cursorsize-");
     const permSize = /^hub-perm(size|tail)-/.test(receipt);
     const length = permSize || cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
-    const roundBytes = permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
+    const roundBytes = equalityRecords ? 33554432 : permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
         r.callsPerRound !== roundBytes / length || r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))
@@ -734,7 +765,7 @@ for (const [receipt, baseline, candidate] of pairs) {
   const experiment = [baseline, candidate].every(name =>
     /^(?:endian|compact-backedge|word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
-  if (fullCohort || experiment) {
+  if (fullCohort || experiment || equalityRecords) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))
       .filter((item) => item.kind === "function" && !item.name.startsWith("__"))
       .map((item) => item.name);

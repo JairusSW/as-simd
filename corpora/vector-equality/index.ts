@@ -6,8 +6,27 @@
   if (kind == 2) return i32x4.bitmask(i32x4.eq(a, b)) == 15;
   return i64x2.bitmask(i64x2.eq(a, b)) == 3;
 }
+@inline function gpEqual(a: usize, b: usize): bool {
+  const low = load<u64>(a) ^ load<u64>(b);
+  const high = load<u64>(a, 8) ^ load<u64>(b, 8);
+  return (low | high) == 0;
+}
+@inline function simdEqual(a: usize, b: usize): bool {
+  return !v128.any_true(v128.xor(v128.load(a), v128.load(b)));
+}
 @inline function count(a: usize, b: usize, n: u32, kind: i32): u32 {
   let result: u32 = 0;
+  if (HAND >= 2) {
+    while (n >= 4) {
+      result += u32(HAND == 2 ? gpEqual(a,b) : simdEqual(a,b));
+      result += u32(HAND == 2 ? gpEqual(a+16,b+16) : simdEqual(a+16,b+16));
+      result += u32(HAND == 4 ? simdEqual(a+32,b+32) : gpEqual(a+32,b+32));
+      result += u32(HAND == 4 ? simdEqual(a+48,b+48) : gpEqual(a+48,b+48));
+      a += 64;
+      b += 64;
+      n -= 4;
+    }
+  }
   while (n--) {
     result += u32(equal(v128.load(a), v128.load(b), kind));
     a += 16;

@@ -35,7 +35,9 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
   private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
-  private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] === "1";
+  private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] === "1" ||
+    (simdTarget() === "x64" && process.env["AS_SIMD_LATE_LOOPS"] !== "0");
+  private readonly packedLoads = new Set<number>();
   private readonly inlineExits = new Set<number>();
   private readonly unscheduled = new Set<number>();
   private readonly scheduled = new Set<number>();
@@ -46,7 +48,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     let probe = "as-simd.inline-loop-probe";
     while (this.module.getFunction(probe)) probe += ".";
     for (const func of this.unscheduled) {
-      if (this.scheduled.has(func) || !this.inlineExits.has(func)) continue;
+      if (this.scheduled.has(func) || !this.inlineExits.has(func) || !this.packedLoads.has(func)) continue;
       const info = b.getFunctionInfo(func);
       const trial = this.module.addFunction(probe, info.params, info.results, info.vars,
         this.module.copyExpression(info.body));
@@ -159,6 +161,12 @@ export class VectorOptimizer extends ExpressionRewriter {
   protected rewrite(expr: number): number {
     let rewritten = expr;
     switch (b.getExpressionId(expr)) {
+      case b.LoadId:
+        if (this.lateLoops) {
+          const type = b.getExpressionType(expr);
+          if (type === b.i64 || type === b.v128) this.packedLoads.add(this.currentFunction);
+        }
+        break;
       case b.BreakId:
         if (this.lateLoops) {
           const branch = b.getExpressionInfo(expr) as b.BreakInfo;
@@ -284,6 +292,7 @@ export class VectorOptimizer extends ExpressionRewriter {
 // Retry only the loop scheduler so already-fused vector expressions stay intact.
 class InlinedLoopScheduler extends ExpressionRewriter {
   private matched = false;
+  private readonly equality = process.env["AS_SIMD_SCHEDULE_EQUALITY"] !== "0";
 
   schedule(func: number): boolean {
     // A selector may share its original local with an unrelated later value.
@@ -300,6 +309,8 @@ class InlinedLoopScheduler extends ExpressionRewriter {
   private readonly loops = new VectorLoopUnroller(this.module);
 
   protected rewrite(expr: number): number {
+    if (this.equality && b.getExpressionId(expr) === b.BinaryId)
+      return wholeVectorEquality(this.module, expr);
     if (b.getExpressionId(expr) !== b.LoopId) return expr;
     const result = this.loops.rewrite(expr, this.currentFunction);
     this.matched ||= result !== expr;
