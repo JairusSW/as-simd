@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
+for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 out=build/corpora/zlib
 src="$out/fused-source"
 mkdir -p "$src"
@@ -41,7 +42,6 @@ done
 node corpora/zlib/check-fused.mjs auto-fused
 for target in portable arm64 x64; do
   (
-    for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
     if [ "$target" != portable ]; then export AS_SIMD_TARGET="$target"; fi
     node_modules/.bin/asc corpora/zlib/app.ts --config none --enable simd -O3 --transform ./transform --use HAND=0 -o "$out/current-fused-$target.wasm"
   )
