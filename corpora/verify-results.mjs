@@ -80,6 +80,45 @@ for (const engine of ["node", "bun"]) {
   for (const length of [64, 1024, 1048576])
     pair("hub-cursorsize-" + engine + "-" + length, "off", "auto");
 }
+const endianPairs = [];
+for (const engine of ["node", "bun"]) {
+  const add = (prefix, base, candidate) => {
+    const modules = [base, candidate].map(name => "endian/" + name);
+    endianPairs.push([prefix + "-forward", ...modules], [prefix + "-reverse", ...modules.reverse()]);
+  };
+  for (const host of ["hub", "arm64"]) for (const [series, candidate, bases] of [
+    ["endian", "auto", ["old", "plain", "hand", "rot"]],
+    ["wordperm", "wide", ["swar", "auto", "hand"]],
+    ["permwidth", "wide4", ["wide", "auto", "hand"]],
+    ["permfinal", "last", ["swar", "auto", "hand"]],
+  ]) {
+    if (host === "arm64" && series === "permfinal") continue;
+    for (const base of bases) add([host, series, engine, base].join("-"), base, candidate);
+  }
+  for (const length of [16,32,64,256,1024,65536]) {
+    add("hub-permsize-" + engine + "-" + length,"swar","wide4");
+    add("hub-permtail-" + engine + "-" + length,"wide4","last");
+  }
+}
+const wordUtfPairs = [];
+for (const engine of ["node","bun"]) {
+  const add = (prefix, a, c) => {
+    const modules = [a,c].map(name => "utf-word-packing/" + name);
+    wordUtfPairs.push([prefix+"-forward",...modules],[prefix+"-reverse",...modules.reverse()]);
+  };
+  for (const gp of [0,1,2]) add("hub-decodeload-"+engine+"-"+gp,"simd-auto","prefix-"+gp);
+  add("hub-wordutf-"+engine,"plain","pair");
+  for (const base of ["native","installed-swar"])
+    add(["hub","docwordutf",engine,base].join("-"),base,"installed-1");
+  add("hub-docsimdutf-"+engine+"-native","native","simd-auto");
+  for (const host of ["hub"]) {
+    for (const base of ["plain","pair"]) add([host,"packutf",engine,base].join("-"),base,"auto");
+    for (const base of ["installed-0","pair","native","installed-swar"])
+      add([host,"libwordutf",engine,base].join("-"),base,"installed-1");
+  }
+  for (const repeats of [1,8,64]) for (const base of ["installed-swar","native"])
+    add(["hub","sizeutf",engine,repeats,base].join("-"),base,"installed-1");
+}
 const lengthPairs = [];
 for (const engine of ["node", "bun"]) {
   const add = (prefix, a, b) => {
@@ -99,6 +138,8 @@ for (const engine of ["node", "bun"]) {
     add(host + "-utfbatch-" + engine + "-" + base, base, "portable");
 }
 const pairs = [
+  ...endianPairs,
+  ...wordUtfPairs,
   ...lengthPairs,
   ...compactPairs,
   ...hashPairs,
@@ -618,18 +659,31 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (names.size) throw Error(receipt + " is missing documents");
   }
-  if (receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
+  const wordUtf = baseline.startsWith("utf-word-packing/");
+  if (wordUtf || receipt.includes("-utf-pack-") || receipt.startsWith("hub-utf-ascii-")) {
     const directions = new Set();
+    const decodeOnly = receipt.startsWith("hub-decodeload-");
+    const docs = decodeOnly || /^hub-doc(?:simd|word)utf-/.test(receipt);
+    const repeats = receipt.startsWith("hub-sizeutf-") ? Number(receipt.split("-")[3]) : 1024;
     for (const row of rows) {
+      const seeds = docs ? ["canada","citm_catalog","twitter"] :
+        ["The quick brown fox jumps over the lazy dog. ", "Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. "];
+      if (wordUtf && (!seeds.includes(row.seed) || typeof row.decode !== "boolean" || (decodeOnly && !row.decode)))
+        throw Error(receipt + " contains an unexpected input");
+      const text = docs ? readFileSync(resolve(corpus,"../../json-as/assembly/__benches__/payloads",row.seed+".min.json"),"utf8") : row.seed.repeat(repeats);
+      const encoded = Buffer.from(text,row.decode ? "utf8" : "utf16le");
+      const calls = docs ? Math.ceil(16777216 / encoded.length) : repeats === 1024 ? 128 : 32768 / repeats;
+      if (wordUtf && (row.arch !== (receipt.startsWith("hub-") ? "x64" : "arm64") ||
+          row.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8") || row.callsPerRound !== calls))
+        throw Error(receipt + " has unexpected UTF word packing settings");
       const ratios = row.samples.map(([a, b]) => a / b).sort((a,b) => a-b);
-      const encoded = Buffer.from(row.seed.repeat(1024), row.decode ? "utf8" : "utf16le");
       if (ratios.length !== 9 || ratios[4] !== row.median ||
           ratios.some(r => !Number.isFinite(r) || r <= 0) ||
           row.inputSha256 !== createHash("sha256").update(encoded).digest("hex"))
         throw Error(receipt + " contains an invalid conversion measurement");
       directions.add(String(row.decode) + "/" + row.seed);
     }
-    if (rows.length !== 4 || directions.size !== 4) throw Error(receipt + " is missing conversions");
+    if (rows.length !== (decodeOnly ? 3 : docs ? 6 : 4) || directions.size !== rows.length) throw Error(receipt + " is missing conversions");
   }
   if (receipt.startsWith("hub-string-entry-")) {
     const phases = new Set(["parse", "serialize"]);
@@ -652,14 +706,15 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
-  if (baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
+  if (baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads/twitter.min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
     const sizedHash = receipt.startsWith("hub-xxhsize-");
     const portable = receipt.startsWith("arm64-xxh64-");
     const cursorSize = receipt.startsWith("hub-cursorsize-");
-    const length = cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
-    const roundBytes = cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
+    const permSize = /^hub-perm(size|tail)-/.test(receipt);
+    const length = permSize || cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
+    const roundBytes = permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
         r.callsPerRound !== roundBytes / length || r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))
@@ -674,7 +729,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     /^(index-|scheduled-|relative-pointers\/cohort-)/.test(name),
   );
   const experiment = [baseline, candidate].every(name =>
-    /^(?:compact-backedge|word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
+    /^(?:endian|compact-backedge|word-popcount|chacha20|alu-mix|float-mix|relative-pointers|bit-select|xxhash64|lane-magnitude|lane-clamp|managed-records|flag-counts|record-copy|byte-permutations|frame-difference|saturating-mix|erasure(?:-bytes|-lanes|-swar)?)\//.test(name),
   );
   if (fullCohort || experiment) {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(modules[0]))

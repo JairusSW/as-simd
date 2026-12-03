@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+export AS_SIMD_GP_PACKING=0 AS_SIMD_WORD_PERMUTATIONS=0 AS_SIMD_ROTATE_CHAINS=0
 export AS_SIMD_COMPACT_CURSOR=0 AS_SIMD_BATCH_COUNTS=0
 export AS_SIMD_WORD_POPCOUNT=0 AS_SIMD_LANE_POPCOUNT=0 AS_SIMD_ROTATE_BYTES=0 AS_SIMD_PORTABLE_MIXED=0 AS_SIMD_JSC_MUL_PAIR=0 AS_SIMD_WORD_RECURRENCES=0 AS_SIMD_ARM_BITSELECT=0 AS_SIMD_MASKED_EXTREMA=0 AS_SIMD_LANE_MAGNITUDE=0 AS_SIMD_LANE_CLAMP=0 AS_SIMD_MANAGED_FIELDS=0 AS_SIMD_FLAG_COUNTS=0 AS_SIMD_LOOP_CONSTANTS=0 AS_SIMD_PACK_PREFIX=0 AS_SIMD_PERMUTATIONS=0
 sh corpora/build.sh
@@ -53,6 +54,9 @@ sh corpora/chacha20/build.sh
 sh corpora/word-popcount/build.sh
 sh corpora/compact-backedge/build.sh
 sh corpora/utf-length/packed/build.sh
+sh corpora/endian/build.sh
+node corpora/utf-as/word-packing/build.mjs
+sh corpora/utf-as/decode-prefix/build.sh
 mkdir -p build/corpora/mix-attribution
 node corpora/alu-mix/attribution.mjs > build/corpora/mix-attribution/modules.jsonl
 node corpora/alu-mix/build-arm.mjs
