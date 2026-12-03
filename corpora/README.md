@@ -1090,6 +1090,8 @@ The full image comparator computes three statistics in one pass over two graysca
 | 1024 × 640 | 2.29× | 1.81× | 2.25× | 1.59× |
 | 2048 × 1280 | 2.30× | 1.81× | 2.26× | 1.59× |
 
+The V8 listing on Ryzen contains 27 static `vpextrd` instructions in the plain comparator and nine in each of the generated and handwritten optimized comparators. These counts cover each complete function. [Native instructions](results/hub-reduction-native.json).
+
 These are same-source plain-SIMD comparisons. All twelve were within 1% of the handwritten comparator compiled with as-simd. Relative to the handwritten comparator compiled with plain ASC, Ryzen/V8 measured about 1.04×, Ryzen/JavaScriptCore about 0.97×, and the M4 engines 1.00–1.02×. [Ryzen V8](results/hub-raster-node-plain-forward.jsonl), [Ryzen JavaScriptCore](results/hub-raster-bun-plain-forward.jsonl), [M4 V8](results/arm64-raster-node-plain-forward.jsonl), [M4 JavaScriptCore](results/arm64-raster-bun-plain-forward.jsonl).
 
 Run `npm run build:transform && sh corpora/horizontal-sum/build.sh` with the pinned json-as checkout. Under the host lock, run `sh corpora/horizontal-sum/map.sh build/corpora/horizontal-sum corpora/horizontal-sum/scene.mjs ../json-as/assembly/__benches__/payloads/canada.min.json hub`. For the nine individual programs use `sh corpora/horizontal-sum/measure.sh build/corpora/horizontal-sum corpora/applications/run.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json hub schedule` and repeat with `lanes` in place of `schedule`.

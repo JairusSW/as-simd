@@ -869,6 +869,7 @@ for (const [receipt, baseline, candidate] of pairs) {
 for (const [file, modules] of [
   ["hub-v8-native-instructions", ["alu-mix/auto-packed-1", "float-mix/12", "erasure-lanes/v8"]],
   ["hub-endian-decode-code", [...["plain","auto","swar","last"].map(key=>"endian/"+key), ...[0,1,2].map(key=>"utf-word-packing/prefix-"+key)]],
+  ["hub-reduction-native", ["scene-plain","scene-auto","scene-direct","lanes-plain","lanes-auto"].map(n=>"horizontal-sum/"+n)],
   ["hub-word-swizzle-code", ["endian/swizzle"]],
   ["hub-xxh64-code", ["simd", "mixed", "gp", "auto"].map(mode => "xxhash64/hash-" + mode)],
   ["hub-masked-extrema-code", ["bit-select/0", "bit-select/1", "bit-select/plain", "bit-select/auto"]],
