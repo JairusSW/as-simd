@@ -50,6 +50,7 @@ node corpora/short-copy/build.mjs
 node corpora/short-copy/check.mjs
 node corpora/loop-constants/individual.mjs build-current
 node corpora/loop-constants/individual.mjs build-arm64
+node corpora/loop-constants/individual.mjs build-jsc
 node corpora/compact-backedge/individual.mjs build
 node corpora/compact-backedge/individual.mjs build-jsc
 sh corpora/xxhash64/build.sh

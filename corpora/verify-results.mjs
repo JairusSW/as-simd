@@ -961,11 +961,13 @@ for (const name of ["canada", "citm_catalog", "twitter"]) {
   }
 }
 
-execFileSync(process.execPath, ["corpora/loop-constants/current-report.mjs"], {
-  cwd: resolve(corpus, ".."),
-});
-
-execFileSync(process.execPath, ["corpora/loop-constants/current-report.mjs", "../json-as/assembly/__benches__/payloads/twitter.min.json", "corpora/results", "arm64"], {cwd:resolve(corpus,"..")});
+for (const [host, ...options] of [["hub"], ["arm64"], ["hub", "jsc"]]) {
+  execFileSync(process.execPath, [
+    "corpora/loop-constants/current-report.mjs",
+    "../json-as/assembly/__benches__/payloads/twitter.min.json",
+    "corpora/results", host, ...options,
+  ], { cwd: resolve(corpus, "..") });
+}
 execFileSync(process.execPath, ["corpora/alu-mix/check-attribution.mjs"], {
   cwd: resolve(corpus, ".."), stdio: "inherit",
 });
