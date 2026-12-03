@@ -1,4 +1,4 @@
-import { ArrayLiteralExpression, BinaryExpression, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ExportStatement, ImportStatement, NamedTypeNode, NewExpression, Node, OmittedExpression, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, TernaryExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { ArrayLiteralExpression, BinaryExpression, CallExpression, DeclarationStatement, DecoratorKind, ElementAccessExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ExportStatement, ImportStatement, ImportDeclaration, NamedTypeNode, NewExpression, Node, OmittedExpression, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, ReturnStatement, TernaryExpression, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
 import { walk, simpleType } from "./source-tree.js";
 function vectorArray(type) {
     return (type instanceof NamedTypeNode &&
@@ -93,14 +93,18 @@ export function lowerImportedBuffers(sources, allSources, alias, globalTargets) 
     const changed = new Set();
     const eligible = new Set(sources);
     const incoming = new Map();
+    const parsedPaths = new Set(allSources.map(source => source.internalPath));
     for (const owner of allSources) {
         for (const stmt of owner.statements) {
             if (!(stmt instanceof ImportStatement || stmt instanceof ExportStatement) ||
                 !stmt.internalPath)
                 continue;
-            const uses = incoming.get(stmt.internalPath) ?? [];
+            const requested = stmt.internalPath;
+            const target = !parsedPaths.has(requested) && parsedPaths.has(requested + "/index")
+                ? requested + "/index" : requested;
+            const uses = incoming.get(target) ?? [];
             uses.push({ owner, stmt });
-            incoming.set(stmt.internalPath, uses);
+            incoming.set(target, uses);
         }
     }
     for (const source of sources) {
@@ -116,8 +120,6 @@ export function lowerImportedBuffers(sources, allSources, alias, globalTargets) 
         const imports = new Map(providers.map((fn) => [fn.name.text, []]));
         let opaque = false;
         const path = source.internalPath;
-        if (path.endsWith("/index") && incoming.has(path.slice(0, -6)))
-            continue;
         for (const { owner, stmt } of incoming.get(path) ?? []) {
             if (!eligible.has(owner) ||
                 !(stmt instanceof ImportStatement) ||
@@ -303,7 +305,8 @@ function lowerGroups(sources, alias, native, globalTargets, linked, changedSourc
         const calls = [];
         const directCalls = (source, name, foreign) => {
             for (const [id, parent] of moduleRefs.get(source).get(name.text) ?? []) {
-                if (id === name || id === foreign)
+                if (id === name || id === foreign ||
+                    (parent instanceof ImportDeclaration && id === parent.foreignName))
                     continue;
                 if (!(parent instanceof CallExpression) || parent.expression !== id)
                     return false;

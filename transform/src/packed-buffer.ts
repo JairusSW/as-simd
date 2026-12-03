@@ -12,6 +12,7 @@ import {
   IdentifierExpression,
   ExportStatement,
   ImportStatement,
+  ImportDeclaration,
   NamedTypeNode,
   NewExpression,
   Node,
@@ -176,6 +177,7 @@ export function lowerImportedBuffers(
   const eligible = new Set(sources);
   type Incoming = { owner: Source; stmt: ImportStatement | ExportStatement };
   const incoming = new Map<string, Incoming[]>();
+  const parsedPaths = new Set(allSources.map(source => source.internalPath));
   for (const owner of allSources) {
     for (const stmt of owner.statements) {
       if (
@@ -183,9 +185,14 @@ export function lowerImportedBuffers(
         !stmt.internalPath
       )
         continue;
-      const uses = incoming.get(stmt.internalPath) ?? [];
+      // ASC keeps the requested module path in the import even when it
+      // loaded a directory index. A same-named source file takes precedence.
+      const requested = stmt.internalPath;
+      const target = !parsedPaths.has(requested) && parsedPaths.has(requested + "/index")
+        ? requested + "/index" : requested;
+      const uses = incoming.get(target) ?? [];
       uses.push({ owner, stmt });
-      incoming.set(stmt.internalPath, uses);
+      incoming.set(target, uses);
     }
   }
   for (const source of sources) {
@@ -207,9 +214,6 @@ export function lowerImportedBuffers(
     );
     let opaque = false;
     const path = source.internalPath;
-    // Directory imports can resolve to a provider's index. Keep those and
-    // callers outside the transform's source set on their original ABI.
-    if (path.endsWith("/index") && incoming.has(path.slice(0, -6))) continue;
     for (const { owner, stmt } of incoming.get(path) ?? []) {
       if (
         !eligible.has(owner) ||
@@ -428,7 +432,8 @@ function lowerGroups(
       foreign?: IdentifierExpression,
     ) => {
       for (const [id, parent] of moduleRefs.get(source)!.get(name.text) ?? []) {
-        if (id === name || id === foreign) continue;
+        if (id === name || id === foreign ||
+            (parent instanceof ImportDeclaration && id === parent.foreignName)) continue;
         if (!(parent instanceof CallExpression) || parent.expression !== id)
           return false;
         calls.push(parent);

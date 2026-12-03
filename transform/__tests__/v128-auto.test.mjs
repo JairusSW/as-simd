@@ -423,6 +423,16 @@ for (const { exports: api } of [native, fallback]) {
     assert.throws(() => api.countSignsAt(p), WebAssembly.RuntimeError);
 }
 
+for (const simd of [false,true]) {
+  const name = "directory-buffer-" + (simd ? "native" : "swar");
+  compileVectors(name, "linked-arrays/directory.ts", simd);
+  const {instance:{exports:api}}=await WebAssembly.instantiate(readFileSync(output+"/"+name+".wasm"),imports);
+  for(const [lo,hi] of [[17n,139n],[-11n,23n],[0x100000001n,-57n]]) {
+    assert.equal(api.readDirectory(lo,hi),lo+hi);
+    assert.equal(api.readBoth(lo,hi),lo+hi+7n);
+  }
+}
+
 compileVectors("linked-alias", "linked-arrays/compiler-alias.ts", false, [
   "--use",
   "aliasedStore=transform/__tests__/linked-arrays/provider/storeRecord",
