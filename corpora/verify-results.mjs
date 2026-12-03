@@ -963,7 +963,7 @@ for (const name of ["canada", "citm_catalog", "twitter"]) {
   }
 }
 
-for (const [host, ...options] of [["hub"], ["arm64"], ["hub", "jsc"]]) {
+for (const [host, ...options] of [["hub"], ["arm64"], ["hub", "jsc"], ["arm64", "jsc"]]) {
   execFileSync(process.execPath, [
     "corpora/loop-constants/current-report.mjs",
     "../json-as/assembly/__benches__/payloads/twitter.min.json",
