@@ -97,7 +97,7 @@ function extractedLanes(expr, sum, operator, wide) {
     const collect = (x) => {
         if (b.getExpressionId(x) === b.BinaryId) {
             const n = b.getExpressionInfo(x);
-            if (n.op === operator)
+            if (n.op === operator && !(operator === b.AndInt32 && extractedTerm(x)))
                 return collect(n.left) && collect(n.right);
         }
         if (b.getExpressionId(x) === b.LocalGetId &&
@@ -161,7 +161,7 @@ function matchUpdate(expr, counter, saved) {
     const wide = value.type === b.i64;
     const sum = set.index;
     const source = extractedLanes(set.value, sum, value.op, wide);
-    if (source && (reduction === "add" || laneCounts.get(source.op) <= 4))
+    if (source)
         return { sum, source, wide, reduction };
     return undefined;
 }
@@ -197,7 +197,8 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
     if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "1" && simdTarget() !== "x64") {
         if (updates.some((u) => u.wide && u.reduction === "add"))
             return 0;
-        if (updates.length === 1 && updates[0].reduction === "add" &&
+        if (updates.length === 1 &&
+            updates[0].reduction === "add" &&
             process.env["AS_SIMD_ENGINE"] !== "jsc" &&
             widenedByteArithmetic(updates[0].source.input))
             return 0;
@@ -211,22 +212,47 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
         const signed = source.op === b.ExtractLaneSVecI8x16 ||
             source.op === b.ExtractLaneSVecI16x8;
         const count = laneCounts.get(source.op);
-        if (count === 16)
+        if (reduction === "add" && count === 16)
             input = signed
                 ? m.i16x8.extadd_pairwise_i8x16_s(input)
                 : m.i16x8.extadd_pairwise_i8x16_u(input);
-        if (count >= 8)
+        if (reduction === "add" && count >= 8)
             input = signed
                 ? m.i32x4.extadd_pairwise_i16x8_s(input)
                 : m.i32x4.extadd_pairwise_i16x8_u(input);
         const vectors = wide ? m.i64x2 : m.i32x4;
-        raw._BinaryenBlockSetChildAt(work, index, m.local.set(acc, reduction === "add"
+        let update = m.local.set(acc, reduction === "add"
             ? vectors.add(read(), input)
-            : m.v128[reduction](read(), input)));
+            : m.v128[reduction](read(), input));
+        let visited;
+        if (reduction === "and" && count >= 8 && !signed) {
+            visited = raw._BinaryenFunctionAddVar(func, b.i32);
+            if (counter >= 0 && process.env["AS_SIMD_NARROW_ENTRY_COUNT"] !== "0") {
+                init.push(m.local.set(visited, m.local.get(counter, b.i32)));
+            }
+            else {
+                init.push(m.local.set(visited, m.i32.const(0)));
+                update = m.block(null, [update, m.local.set(visited, m.i32.const(1))]);
+            }
+        }
+        raw._BinaryenBlockSetChildAt(work, index, update);
         const lane = (i) => vectors.extract_lane(read(), i);
         const combine = (wide ? m.i64 : m.i32)[reduction];
         const low = combine(lane(0), lane(1));
-        const total = wide ? low : combine(low, combine(lane(2), lane(3)));
+        let total = wide ? low : combine(low, combine(lane(2), lane(3)));
+        if (reduction !== "add" && count >= 8) {
+            const word = raw._BinaryenFunctionAddVar(func, b.i32);
+            const width = 128 / count;
+            for (let shift = 16; shift >= width; shift /= 2) {
+                total = combine(m.local.tee(word, total, b.i32), m.i32.shr_u(m.local.get(word, b.i32), m.i32.const(shift)));
+            }
+            const padding = () => m.i32.const(32 - width);
+            total = signed
+                ? m.i32.shr_s(m.i32.shl(total, padding()), padding())
+                : m.i32.and(total, m.i32.const((1 << width) - 1));
+        }
+        if (visited !== undefined)
+            total = m.select(m.local.get(visited, b.i32), total, m.i32.const(-1));
         init.push(m.local.set(acc, m.i32x4.splat(m.i32.const(reduction === "and" ? -1 : 0))));
         flush.push(m.local.set(sum, combine(m.local.get(sum, wide ? b.i64 : b.i32), total)));
     }

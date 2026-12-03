@@ -1127,6 +1127,17 @@ On M4 Max, changed flags, common flags and checksums reached **1.34×, 1.43× an
 
 On Ryzen, compiling the handwritten implementation with the transform put all three within 2% of the automatic version on both engines. Build with `sh corpora/horizontal-sum/bitwise.sh`, then run the horizontal-sum measurement command with `bitwise` as the last argument. [Ryzen V8 vs plain](results/hub-hsumbits-node-bits-plain-forward.jsonl), [JavaScriptCore vs plain](results/hub-hsumbits-bun-bits-plain-forward.jsonl), [V8 vs handwritten](results/hub-hsumbits-node-bits-hand-forward.jsonl), [JavaScriptCore vs handwritten](results/hub-hsumbits-bun-bits-hand-forward.jsonl).
 
+### Byte and halfword flag reductions
+
+Five additional programs fold packet parity, status unions and flag intersections across byte or halfword records. The transform accumulates records with SIMD, folds the remaining packed word with GP shifts and Boolean operations, and applies the original signed or unsigned extraction. For unsigned AND with a 32-bit seed, an empty input must preserve all 32 seed bits. Reading the original block count once let JavaScriptCore achieve 1.92× the initial version that tracked loop entry inside every iteration. The five programs compile from ordinary AssemblyScript with no package imports. [Source](horizontal-sum/narrow-bits.ts), [scalar oracles](horizontal-sum/narrow-bits.mjs).
+
+| 64 KiB | Packet byte parity | Halfword status union | Signed byte intersection | Signed halfword parity | Required halfword flags |
+|---|---:|---:|---:|---:|---:|
+| Ryzen V8 vs plain SIMD | 23.10× | 12.14× | 27.89× | 14.57× | 11.50× |
+| Ryzen JavaScriptCore vs plain SIMD | 22.27× | 11.29× | 28.27× | 15.03× | 10.45× |
+
+Relative to handwritten SIMD compiled with plain ASC, the automatic version reached 1.01–1.03× on V8 and 1.34–1.98× on JavaScriptCore. Compiling the hand implementation with the transform put both versions within 1% in all ten comparisons. Build with `sh corpora/horizontal-sum/narrow-bits.sh`, then use `entry` as the last argument to the horizontal-sum measurement command. [Ryzen V8](results/hub-hsumentry-node-narrow-plain-forward.jsonl), [Ryzen JavaScriptCore](results/hub-hsumentry-bun-narrow-plain-forward.jsonl), [loop-entry comparison](results/hub-hsumentry-bun-narrow-auto-forward.jsonl).
+
 ### Whole-model call specialization
 
 Running Binaryen's monomorphization pass before as-simd changed the binary for each full json-as model. On Ryzen, all six model/engine pairs round-tripped exactly. Across parsing and serialization the measured ratios ranged from 0.984× to 1.011× the existing x64 optimizer. On the installed utf-as public encoder, dense emoji, emoji followed by ASCII, and ASCII were all within 1% on both engines. Both low-level transcoders compiled byte-identically. The specialization pass remains an experiment. Rebuild with `sh corpora/specialization/build.sh && sh corpora/specialization/utf.sh` after generating the pinned model fixtures. [Pass](specialization/inject.mjs), [Canada parse and serialize](results/hub-specialize-node-canada-forward.jsonl), [CITM](results/hub-specialize-bun-citm_catalog-forward.jsonl), [Twitter](results/hub-specialize-node-twitter-forward.jsonl).

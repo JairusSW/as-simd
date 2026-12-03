@@ -107,7 +107,8 @@ function extractedLanes(
   const collect = (x: number): boolean => {
     if (b.getExpressionId(x) === b.BinaryId) {
       const n = b.getExpressionInfo(x) as b.BinaryInfo;
-      if (n.op === operator) return collect(n.left) && collect(n.right);
+      if (n.op === operator && !(operator === b.AndInt32 && extractedTerm(x)))
+        return collect(n.left) && collect(n.right);
     }
     if (
       b.getExpressionId(x) === b.LocalGetId &&
@@ -159,12 +160,12 @@ function matchUpdate(expr: number, counter: number, saved: number) {
   const value = b.getExpressionInfo(set.value) as b.BinaryInfo;
   const reduction = reductions.get(value.op);
   if (!reduction) return;
-  if (reduction !== "add" && process.env["AS_SIMD_BITWISE_REDUCTIONS"] === "0") return;
+  if (reduction !== "add" && process.env["AS_SIMD_BITWISE_REDUCTIONS"] === "0")
+    return;
   const wide = value.type === b.i64;
   const sum = set.index;
   const source = extractedLanes(set.value, sum, value.op, wide);
-  if (source && (reduction === "add" || laneCounts.get(source.op)! <= 4))
-    return { sum, source, wide, reduction };
+  if (source) return { sum, source, wide, reduction };
   return undefined;
 }
 
@@ -213,7 +214,8 @@ export function deferHorizontalSum(
   if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "1" && simdTarget() !== "x64") {
     if (updates.some((u) => u.wide && u.reduction === "add")) return 0;
     if (
-      updates.length === 1 && updates[0].reduction === "add" &&
+      updates.length === 1 &&
+      updates[0].reduction === "add" &&
       process.env["AS_SIMD_ENGINE"] !== "jsc" &&
       widenedByteArithmetic(updates[0].source.input)
     )
@@ -233,29 +235,56 @@ export function deferHorizontalSum(
       source.op === b.ExtractLaneSVecI8x16 ||
       source.op === b.ExtractLaneSVecI16x8;
     const count = laneCounts.get(source.op)!;
-    if (count === 16)
+    if (reduction === "add" && count === 16)
       input = signed
         ? m.i16x8.extadd_pairwise_i8x16_s(input)
         : m.i16x8.extadd_pairwise_i8x16_u(input);
-    if (count >= 8)
+    if (reduction === "add" && count >= 8)
       input = signed
         ? m.i32x4.extadd_pairwise_i16x8_s(input)
         : m.i32x4.extadd_pairwise_i16x8_u(input);
     const vectors = wide ? m.i64x2 : m.i32x4;
-    raw._BinaryenBlockSetChildAt(
-      work,
-      index,
-      m.local.set(
-        acc,
-        reduction === "add"
-          ? vectors.add(read(), input)
-          : m.v128[reduction](read(), input),
-      ),
+    let update = m.local.set(
+      acc,
+      reduction === "add"
+        ? vectors.add(read(), input)
+        : m.v128[reduction](read(), input),
     );
+    // Zero-extending a narrow all-ones lane would clear high seed bits on
+    // empty input. Preserve the full scalar AND identity in that case.
+    let visited: number | undefined;
+    if (reduction === "and" && count >= 8 && !signed) {
+      visited = raw._BinaryenFunctionAddVar(func, b.i32);
+      if (counter >= 0 && process.env["AS_SIMD_NARROW_ENTRY_COUNT"] !== "0") {
+        init.push(m.local.set(visited, m.local.get(counter, b.i32)));
+      } else {
+        init.push(m.local.set(visited, m.i32.const(0)));
+        update = m.block(null, [update, m.local.set(visited, m.i32.const(1))]);
+      }
+    }
+    raw._BinaryenBlockSetChildAt(work, index, update);
     const lane = (i: number) => vectors.extract_lane(read(), i);
     const combine = (wide ? m.i64 : m.i32)[reduction];
     const low = combine(lane(0), lane(1));
-    const total = wide ? low : combine(low, combine(lane(2), lane(3)));
+    let total = wide ? low : combine(low, combine(lane(2), lane(3)));
+    if (reduction !== "add" && count >= 8) {
+      // The four 32-bit lanes now contain one packed word. Fold its halves
+      // in GP registers, then apply the original extract's sign extension.
+      const word = raw._BinaryenFunctionAddVar(func, b.i32);
+      const width = 128 / count;
+      for (let shift = 16; shift >= width; shift /= 2) {
+        total = combine(
+          m.local.tee(word, total, b.i32),
+          m.i32.shr_u(m.local.get(word, b.i32), m.i32.const(shift)),
+        );
+      }
+      const padding = () => m.i32.const(32 - width);
+      total = signed
+        ? m.i32.shr_s(m.i32.shl(total, padding()), padding())
+        : m.i32.and(total, m.i32.const((1 << width) - 1));
+    }
+    if (visited !== undefined)
+      total = m.select(m.local.get(visited, b.i32), total, m.i32.const(-1));
     init.push(
       m.local.set(
         acc,

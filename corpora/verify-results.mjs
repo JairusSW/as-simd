@@ -92,6 +92,11 @@ for (const engine of ["node","bun"]) {
   for (const host of ["hub", "arm64"])
     for (const base of ["bits-plain", "bits-off", "bits-hand", "bits-direct"])
       add([host, "hsumbits", engine, base].join("-"), "horizontal-sum", base, "bits-auto");
+  for (const [series, candidate, bases] of [
+    ["hsumnarrow", "narrow-auto", ["narrow-plain", "narrow-hand", "narrow-direct"]],
+    ["hsumentry", "narrow-count", ["narrow-plain", "narrow-auto", "narrow-hand", "narrow-direct"]],
+  ]) for (const base of bases)
+    add(["hub", series, engine, base].join("-"), "horizontal-sum", base, candidate);
   for (const base of ["assoc-plain", "assoc-off"])
     add(["hub", "hsumassoc", engine, base].join("-"), "horizontal-sum", base, "assoc-auto");
   for(const model of ["encoder","canada","citm_catalog","twitter"])
