@@ -6,6 +6,22 @@ export { remember_i32x4_high } from "./lanes";
 export { remember_i8x16_high } from "./lanes";
 export { v128_swar as lane } from "./fallback";
 
+@inline function broadcastProduct(word: u64, factor: u64, bias: u64): u64 {
+  const even: u64 = 0x0000ffff0000ffff;
+  // A 16-bit product plus a 16-bit bias still fits one 32-bit slot.
+  return ((((word & even) * factor) + (bias & even)) & even) |
+    ((((word & ~even) * factor) + (bias & ~even)) & ~even);
+}
+
+@inline export function multiplyBroadcast(
+  lo: u64, hi: u64, coefficient: u64, bias: u64 = 0,
+): u64 {
+  const factor = u64(u16(coefficient));
+  const high = broadcastProduct(hi, factor, bias);
+  remember_i16x8_high(high);
+  return v128_swar(broadcastProduct(lo, factor, bias), high);
+}
+
 
 @inline export function low(ptr: usize): u64 {
   return load<u64>(ptr);

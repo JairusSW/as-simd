@@ -442,6 +442,9 @@ export function lowerWordExpressions(
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
   const byteExtrema = (target === "x64" || target === "arm64" || byteExtremaSetting === "1") &&
     wordProfileEnabled("AS_SIMD_WORD_BYTE_EXTREMA");
+  const broadcastMode = process.env["AS_SIMD_WORD_BROADCAST_MULTIPLY"];
+  const broadcastMultiply = broadcastMode === "1" || broadcastMode === "affine";
+  const halfwordScalars = broadcastMultiply || broadcastMode === "0";
   const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
   if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
@@ -487,6 +490,7 @@ export function lowerWordExpressions(
     );
     const vectors = new Set<string>();
     const scalars = new Map<string, string>();
+    const halfwords = new Map<string, { scope: Node; declared: Node }>();
     const seen = new Set<string>();
     const ambiguous = new Set<string>();
     const vectorAliases = new Map<string, IdentifierExpression>();
@@ -522,6 +526,8 @@ export function lowerWordExpressions(
         seen.add(name);
         if (scope && indexed && addressType(n.type ?? undefined))
           pointers.set(name, scope);
+        if (halfwordScalars && scope && n.type && simpleType(n.type, "i16"))
+          halfwords.set(name, { scope, declared: n });
         if (standaloneValues && !n.type && n.initializer instanceof IdentifierExpression)
           vectorAliases.set(name, n.initializer);
         if (scope) vectorScopes.set(name, scope);
@@ -533,6 +539,7 @@ export function lowerWordExpressions(
       pointers.delete(name);
       vectors.delete(name);
       scalars.delete(name);
+      halfwords.delete(name);
     }
     for (const [name, original] of vectorAliases) {
       if (ambiguous.has(name) || !vectors.has(original.text)) continue;
@@ -637,6 +644,12 @@ export function lowerWordExpressions(
       const args = store ? [node.args[0]] : [];
       const argTypes = store ? ["usize"] : [];
       const steps: string[] = [];
+      const products = new Map<Expression, { index: number; operands: string[] }>();
+      const halfwordSplat = (term: Expression) =>
+        term instanceof CallExpression && term.args.length === 1 &&
+        laneOperation(term, injected)?.[0] === "splat<i16>";
+      const multiply = (operands: string[]) =>
+        `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
       let budget = 32;
       let vectorOps = 0;
       let priorResult: string | undefined;
@@ -787,10 +800,19 @@ export function lowerWordExpressions(
           }
           if (scalar) {
             const literal = expr.args[0];
+            const halfword = halfwordScalars && method === "splat<i16>" &&
+              literal instanceof IdentifierExpression && halfwords.get(literal.text);
+            const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&
+              literal.range.end <= halfword.scope.range.end;
+            const negativeHalfword = halfwordScalars && method === "splat<i16>" &&
+              literal instanceof UnaryPrefixExpression && literal.operator === Token.Minus &&
+              literal.operand instanceof IntegerLiteralExpression;
             if (
               expr !== pairInput && !(
                 literal instanceof IntegerLiteralExpression ||
                 literal instanceof FloatLiteralExpression ||
+                negativeHalfword ||
+                localHalfword ||
                 (literal instanceof IdentifierExpression &&
                   scalars.get(literal.text) === scalar)
               )
@@ -810,12 +832,27 @@ export function lowerWordExpressions(
             low = packedAdd32(operands.filter((_, i) => i % 2 === 0), add32 === "carry");
             high = packedAdd32(operands.filter((_, i) => i % 2 !== 0), add32 === "carry");
           } else {
+            const broadcast = broadcastMultiply && method === "mul<i16>"
+              ? terms.findIndex(halfwordSplat) : -1;
+            const bias = broadcastMode === "affine" && method === "add<i16>"
+              ? terms.findIndex(halfwordSplat) : -1;
+            const product = bias >= 0 && products.get(terms[1 - bias]);
             const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
             const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
             let helper = "lane." + method;
             if (addSat) helper = method.replace("add_sat", "saturatingAddUnsigned");
             if (byteExtremum) helper = `byteExtrema<${method.startsWith("max") ? "bool" : "i32"}>`;
-            low = `${prefix}.${helper}(${operands.join(", ")})`;
+            if (broadcast >= 0) {
+              const value = 2 - broadcast * 2;
+              const inputs = [operands[value], operands[value + 1], operands[broadcast * 2]];
+              products.set(expr, { index: steps.length, operands: inputs });
+              low = multiply(inputs);
+            } else if (product) {
+              // The only possible intervening operation is a pure splat.
+              // Addition immediately overwrites the same two scratch words.
+              steps[product.index] = "";
+              low = multiply([...product.operands, operands[bias * 2]]);
+            } else low = `${prefix}.${helper}(${operands.join(", ")})`;
             high = prefix + ".lane.take_hi()";
           }
         } else {
