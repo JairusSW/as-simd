@@ -3,21 +3,40 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/corpora/blake3
 source=${1:-../blake-as}
+suite=${2:-all}
+case "$suite" in
+  all) profiles="plain-simd upstream-swar polyfill optimized-simd optimized-swar";;
+  reuse) profiles="plain-simd upstream-swar optimized-simd assignments reuse-results";;
+  *) echo "Usage: $0 [blake-as checkout] [all|reuse]" >&2; exit 2;;
+esac
 revision=8fe38da6d569e0366fe2de6a6b43bff4a56d49b9
 mkdir -p "$out/upstream"
 git -C "$source" archive "$revision" assembly/blake3 | tar -xf - -C "$out/upstream" --strip-components 2
 cp corpora/blake3/entry.ts "$out/"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
-for profile in plain-simd upstream-swar polyfill optimized-simd optimized-swar; do
+for profile in $profiles; do
   swar=0
   optimize=1
+  words=0
+  reuse=0
   case "$profile" in
     plain-simd) set -- --enable simd;;
     upstream-swar) swar=1; set -- --disable simd;;
     polyfill) optimize=0; set -- --disable simd --transform ./transform --exportRuntime;;
     optimized-simd) set -- --enable simd --transform ./transform;;
     optimized-swar) set -- --disable simd --transform ./transform --exportRuntime;;
+    assignments|reuse-results)
+      words=1
+      if [ "$profile" = reuse-results ]; then reuse=1; fi
+      set -- --disable simd --transform ./transform --exportRuntime;;
   esac
-  AS_SIMD_OPTIMIZE=$optimize AS_SIMD_TARGET=x64 node_modules/.bin/asc "$out/entry.ts" --config none --enable bulk-memory -O3 --use "USE_SWAR=$swar" "$@" -o "$out/$profile.wasm"
+  AS_SIMD_OPTIMIZE=$optimize AS_SIMD_TARGET=x64 \
+    AS_SIMD_WORD_SHUFFLE_VALUES=$words AS_SIMD_WORD_VALUES=$words \
+    AS_SIMD_WORD_ASSIGNMENTS=$words AS_SIMD_WORD_REUSE_RESULTS=$reuse \
+    node_modules/.bin/asc "$out/entry.ts" --config none --enable bulk-memory -O3 \
+    --use "USE_SWAR=$swar" "$@" -o "$out/$profile.wasm"
 done
-node corpora/blake3/run.mjs "$out" check-polyfill
+case "$suite" in
+  all) node corpora/blake3/run.mjs "$out" check-polyfill;;
+  reuse) node corpora/blake3/run.mjs "$out" check reuse;;
+esac

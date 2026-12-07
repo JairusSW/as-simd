@@ -102,4 +102,11 @@ Add `AS_SIMD_WORD_REUSE_RESULTS=1` to the assignment build to reuse a private re
 
 The 1 MiB hash dropped from **2,321,152 to 923,648** managed allocations with slot reuse. The corresponding digests agreed with the independent reference at every checked boundary, including 1 MiB. Build the reuse candidate as `reuse-results.wasm` and run either runner with `reuse` as the last argument to compare it with `assignments.wasm` built at the same revision with slot reuse disabled.
 
+```sh
+npm run build:transform
+sh corpora/blake3/build.sh /path/to/blake-as reuse
+```
+
+The `reuse` build emits and checks all five modules used in the slot reuse comparison.
+
 At 1 MiB, Hub slot reuse raised throughput from **12.07 to 23.25 MiB/s on V8** and **9.81 to 20.50 MiB/s on Wago**. Plain native SIMD reached 1,933 and 2,143 MiB/s in those same runs. [Hub V8 forward](../results/hub-blake3-reuse-node-forward.jsonl), [Hub V8 reverse](../results/hub-blake3-reuse-node-reverse.jsonl), [Hub Wago forward](../results/hub-blake3-reuse-wago-forward.jsonl), [Hub Wago reverse](../results/hub-blake3-reuse-wago-reverse.jsonl).
