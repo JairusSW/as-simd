@@ -365,7 +365,9 @@ The experimental packed-arithmetic profile improved SIMD-free ASCII decoding in 
 | Multilingual decode | 16.4 | 18.1 | 17.5 | 19.5 |
 | Multilingual encode | 30.3 | 35.6 | 31.9 | 38.4 |
 
-Run `sh corpora/utf-as/build-installed.sh arithmetic` to build both modules and check their lengths and bytes against Node. Time `installed-utf-arithmetic-0.wasm` and `installed-utf-arithmetic-1.wasm` with the utf-as runner under the host timing lock, then reverse the module order in a new process. The profile comparison measures the bundled SIMD-free changes together.
+Run `sh corpora/utf-as/build-installed.sh arithmetic` to build both modules and check their lengths and bytes against Node. Time `installed-utf-arithmetic-0.wasm` and `installed-utf-arithmetic-1.wasm` with the utf-as runner under the host timing lock, then reverse the module order in a new process. This comparison measures the bundled SIMD-free changes together with immediate offsets disabled.
+
+The separate `arithmetic-offsets` build isolates immediate offsets in that profile. JavaScriptCore measured 415.7 to 425.1 MiB/s on ASCII decode, with the other three conversions within 0.5%. The V8 capture had a background indexing process during one module order and gave inconsistent ratios. [JavaScriptCore control and candidate](results/hub-utf-offsets-bun-forward.jsonl), [V8 capture](results/hub-utf-offsets-node-forward.jsonl).
 
 ### Sparse punctuation sets
 
@@ -1015,7 +1017,7 @@ Rebuild the two candidate modules with the cohort command above. Add `--exportRu
 
 ### The packed-arithmetic profile across 24 programs
 
-The table compares the full SIMD-free profile with the default fallback and with plain AssemblyScript compiled with SIMD. Each entry is the geometric mean of paired throughput ratios from both process orders at 64 KiB. The M4 ran on battery with background activity.
+The table compares the SIMD-free arithmetic profile with the default fallback and with plain AssemblyScript compiled with SIMD. These runs set `AS_SIMD_WORD_IMMEDIATE_OFFSETS=0` to isolate the arithmetic profile from the subsequent offset rewrite. Each entry is the geometric mean of paired throughput ratios from both process orders at 64 KiB. The M4 ran on battery with background activity.
 
 | Host and runtime | Arithmetic / default fallback | Arithmetic / plain SIMD |
 | --- | ---: | ---: |
@@ -1028,7 +1030,7 @@ The table compares the full SIMD-free profile with the default fallback and with
 
 Build the modules and run the correctness checks with `sh corpora/applications/word-profiles.sh build x64` on AMD64, or substitute `arm64` for the ARM64 build. Under the host timing lock, run `sh corpora/applications/word-profiles.sh measure x64 hub build/twitter.min.json`. The `default` and `native` comparisons reproduce the table and the other comparisons isolate packed-word changes.
 
-`AS_SIMD_WORD_IMMEDIATE_OFFSETS=1` uses Wasm memory immediates for both halves of supported vector accesses. For private-memory stores, the high half is written first so an out-of-bounds vector leaves the destination intact. Horizontal morphology gained 17% on Hub V8 and 28% on Hub JavaScriptCore in the longer rerun. The M4 measurements showed gains of 18% and 15%, respectively, with both module orders agreeing on this kernel. The full 24-program geometric mean on Hub moved about 1% in both engines. [Hub V8 rerun](results/hub-word-recheck-offset-node-forward.jsonl), [Hub JavaScriptCore rerun](results/hub-word-recheck-offset-bun-forward.jsonl), [M4 V8](results/arm64-offset-cohort-offset-node-forward.jsonl), [M4 JavaScriptCore](results/arm64-offset-cohort-offset-bun-forward.jsonl).
+`AS_SIMD_WORD_IMMEDIATE_OFFSETS=1` uses Wasm memory immediates for both halves of supported vector accesses. For private-memory stores, the high half is written first so an out-of-bounds vector leaves the destination intact. Horizontal morphology gained 17% on Hub V8 and 28% on Hub JavaScriptCore in the longer rerun. The M4 measurements showed gains of 18% and 15%, respectively, with both module orders agreeing on this kernel. The full 24-program geometric mean on Hub moved about 1% in both engines. The x64 JavaScriptCore arithmetic preset enables the offset rewrite. [Hub V8 rerun](results/hub-word-recheck-offset-node-forward.jsonl), [Hub JavaScriptCore rerun](results/hub-word-recheck-offset-bun-forward.jsonl), [M4 V8](results/arm64-offset-cohort-offset-node-forward.jsonl), [M4 JavaScriptCore](results/arm64-offset-cohort-offset-bun-forward.jsonl).
 
 `AS_SIMD_WORD_SATURATING_ADDS=1` computes unsigned byte and halfword saturation from the carry out of each lane's top bit. In the same Hub rerun, unsigned luma brightening reached 1.17× on V8 and 1.29× on JavaScriptCore. Each kernel gain held in both module orders. The whole cohort stayed within 1.1% of the control in the geometric mean. To reproduce the longer rerun, pass an output directory and `16777216` as the final two arguments to the measurement script. [Hub V8](results/hub-word-recheck-saturation-node-forward.jsonl), [Hub JavaScriptCore](results/hub-word-recheck-saturation-bun-forward.jsonl).
 

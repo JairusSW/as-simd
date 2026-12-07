@@ -1,5 +1,5 @@
 import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
-import { packedArithmeticSchedule, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
@@ -242,7 +242,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
     ]);
     const functions = [];
     let shadowed = false;
-    let immediateOffsets = process.env["AS_SIMD_WORD_IMMEDIATE_OFFSETS"] === "1";
+    const offsetSetting = process.env["AS_SIMD_WORD_IMMEDIATE_OFFSETS"];
+    let immediateOffsets = offsetSetting === undefined
+        ? simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
+            wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS")
+        : offsetSetting === "1";
     for (const statement of source.statements)
         walk(statement, (node) => {
             if (node instanceof FunctionDeclaration && node.body)

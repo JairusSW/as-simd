@@ -217,7 +217,7 @@ The combined independent-lane and carry modules were 75,730 and 79,196 bytes. Bo
 
 On ARM64 the profile chooses independent lanes for V8 and carries plus scalar rotates for JavaScriptCore. The M4 ran on AC power with background VM and desktop activity. [M4 V8](../results/arm64-blake3-arithmetic-combined-node-forward.jsonl), [M4 JavaScriptCore](../results/arm64-blake3-arithmetic-combined-bun-forward.jsonl).
 
-To select the full SIMD-free profile, compile ordinary SIMD source with `AS_SIMD_WORD_ARITHMETIC=1`, its deployment architecture and the engine hint. For example, run the command below after building the pinned corpus to populate its source fixture. Automatic builds matched the selected measured module byte-for-byte for Ryzen V8, JavaScriptCore and Wago, and for M4 V8 and JavaScriptCore.
+To select the full SIMD-free profile, compile ordinary SIMD source with `AS_SIMD_WORD_ARITHMETIC=1`, its deployment architecture and the engine hint. For example, run the command below after building the pinned corpus to populate its source fixture. The x64 JavaScriptCore profile includes immediate offsets, measured in the next section. Set `AS_SIMD_WORD_IMMEDIATE_OFFSETS=0` to reproduce its arithmetic-only build above.
 
 ```sh
 AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc AS_SIMD_WORD_ARITHMETIC=1 \
@@ -225,3 +225,15 @@ AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc AS_SIMD_WORD_ARITHMETIC=1 \
   --enable bulk-memory --disable simd -O3 --use USE_SWAR=0 --transform ./transform \
   --exportRuntime -o build/corpora/blake3/arithmetic-profile.wasm
 ```
+
+## Using literal vector offsets
+
+The immediate-offset rewrite emits 64-bit Wasm loads and stores with literal offsets for eligible 128-bit accesses. Stores keep whole-span trap behavior by writing the higher address first on private memory. BLAKE3 goes from 39 to 5 static `memory.size` instructions and still allocates zero managed objects during a 1 MiB hash.
+
+| Ryzen 7 7800X3D, 1 MiB, MiB/s | Arithmetic control | Immediate offsets |
+| --- | ---: | ---: |
+| V8 | 502.22 | 509.41 |
+| JavaScriptCore | 315.90 | 328.43 |
+| Wago | 269.12 | 280.81 |
+
+Build with `sh corpora/blake3/build.sh /path/to/blake-as offsets` and use `offsets` as the final runner argument. The x64 JavaScriptCore arithmetic preset emits its measured candidate byte-for-byte. Set `AS_SIMD_WORD_IMMEDIATE_OFFSETS=1` to select the measured offset schedule for V8 or Wago. [V8 samples](../results/hub-blake3-offsets-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-offsets-bun-forward.jsonl), [Wago samples](../results/hub-blake3-offsets-wago-forward.jsonl).
