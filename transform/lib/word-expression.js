@@ -108,8 +108,7 @@ function shuffleWords(expr, injected, vectors) {
     const [a, b] = expr.args;
     if (!(a instanceof IdentifierExpression) ||
         !(b instanceof IdentifierExpression) ||
-        !vectors.has(a.text) ||
-        !vectors.has(b.text))
+        (vectors && (!vectors.has(a.text) || !vectors.has(b.text))))
         return;
     const bytes = 16 / count;
     const groups = [new Map(), new Map()];
@@ -188,6 +187,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
         return [];
     const helpers = new Map();
     const definitions = [];
+    const standaloneShuffles = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
+        process.env["AS_SIMD_WORD_SHUFFLE_VALUES"] === "1";
     const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
     const setting = process.env["AS_SIMD_INTEGER_INDICES"];
     const integerIndices = indexed && targetScheduleEnabled(setting, true);
@@ -259,8 +260,25 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
                 return;
             const store = operation(node) === "store" && node.args.length === 2;
             const reduce = reduction(node, injected);
-            if (!store && !reduce)
+            if (!store && !reduce) {
+                const shuffle = standaloneShuffles && shuffleWords(node, injected);
+                if (!shuffle)
+                    return;
+                const [lo, hi] = shuffle(["a.lo", "a.hi", "b.lo", "b.hi"]);
+                const body = `const lo: u64 = ${lo}; const hi: u64 = ${hi};
+          ${prefix}.remember(hi); return new ${prefix}.Vector(lo, hi);`;
+                const key = "shuffle" + body;
+                let name = helpers.get(key);
+                if (!name) {
+                    name = prefix + helpers.size;
+                    helpers.set(key, name);
+                    definitions.push(`function ${name}(a: ${prefix}.Vector, b: ${prefix}.Vector): ${prefix}.Vector { ${body} }`);
+                }
+                node.expression = Node.createIdentifierExpression(name, node.range);
+                node.args = node.args.slice(0, 2);
+                node.typeArguments = null;
                 return;
+            }
             const args = store ? [node.args[0]] : [];
             const argTypes = store ? ["usize"] : [];
             const steps = [];

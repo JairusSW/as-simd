@@ -47,13 +47,19 @@ writeFileSync(
     source +
     constructors,
 );
-for (const native of [false, true]) {
+const standalone = source.replace(/v128\.store\(dest, (.+)\);/g,
+  "const shuffled = $1; v128.store(dest, identity(shuffled));");
+writeFileSync(dir + "/standalone.ts",
+  "const buffer = memory.data(96); export function space(): usize { return buffer; }\n" +
+  "function identity(value: v128): v128 { return value; }\n" + standalone + constructors);
+for (const mode of ["scalar", "native", "standalone"]) {
+  const native = mode === "native";
   const flags = native
     ? ["--enable", "simd"]
     : ["--disable", "simd", "--transform", "./transform"];
-  const output = dir + (native ? "/native" : "/scalar");
+  const output = dir + "/" + mode;
   execFileSync("node_modules/.bin/asc", [
-    dir + "/suite.ts",
+    dir + (mode === "standalone" ? "/standalone.ts" : "/suite.ts"),
     "--config",
     "none",
     "--runtime",
@@ -64,7 +70,7 @@ for (const native of [false, true]) {
     output + ".wasm",
     "-t",
     output + ".wat",
-  ]);
+  ], { env: { ...process.env, AS_SIMD_WORD_SHUFFLE_VALUES: mode === "standalone" ? "1" : "0" } });
   const {
     instance: { exports: api },
   } = await WebAssembly.instantiate(readFileSync(output + ".wasm"), {
