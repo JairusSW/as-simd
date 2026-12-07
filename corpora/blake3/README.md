@@ -201,3 +201,11 @@ Use `arithmetic` as the final argument to either timing runner. The `combined` s
 | M4 Max JavaScriptCore | 123.75 | 234.70 | 235.33 | 259.83 | 225.06 |
 
 The table combines median throughputs from both module orders. The M4 runs used AC power with background desktop and VM work. Compared with the 112,234-byte scratch build, the fused, independent-lane, and carry builds were 90,966, 82,898, and 86,364 bytes. [Ryzen V8](../results/hub-blake3-arithmetic-node-forward.jsonl), [Ryzen JavaScriptCore](../results/hub-blake3-arithmetic-bun-forward.jsonl), [Ryzen Wago](../results/hub-blake3-arithmetic-wago-forward.jsonl), [M4 V8](../results/arm64-blake3-arithmetic-node-forward.jsonl), [M4 JavaScriptCore](../results/arm64-blake3-arithmetic-bun-forward.jsonl).
+
+| Ryzen 7 7800X3D, 1 MiB, MiB/s | Scratch locals | Independent lanes and rotates | Carry correction and rotates |
+| --- | ---: | ---: | ---: |
+| V8 | 390.97 | 500.39 | 505.07 |
+| JavaScriptCore | 164.84 | 316.66 | 211.48 |
+| Wago | 212.77 | 253.61 | 268.43 |
+
+The combined independent-lane and carry modules were 75,730 and 79,196 bytes. Both arithmetic forms reduced module size and improved V8 throughput. JavaScriptCore favored independent lanes, so the x64 preset uses that form there and in V8. The Wago preset uses carry correction. [Ryzen V8](../results/hub-blake3-arithmetic-combined-node-forward.jsonl), [Ryzen JavaScriptCore](../results/hub-blake3-arithmetic-combined-bun-forward.jsonl), [Ryzen Wago](../results/hub-blake3-arithmetic-combined-wago-forward.jsonl).
