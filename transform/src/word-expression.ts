@@ -26,6 +26,7 @@ import {
 import { targetScheduleEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
+import { packedAdd32 } from "./packed-add.js";
 import {
   lowerWordLocals,
   separateShadowedVectors,
@@ -221,13 +222,31 @@ function shuffleWords(
     );
 }
 
+function rotateWord32(right: number) {
+  return (words: string[]) => words.slice(0, 2).map(word =>
+    `u64(u32(i32.rotr(i32(${word}), ${right}))) | (u64(u32(i32.rotr(i32(${word} >> 32), ${right}))) << 32)`);
+}
+
 // Recognize a pure unary helper whose only inputs are the argument and
 // immediate lane indices or complementary logical shift counts.
 function unaryWordPermutation(expr: CallExpression, arg: string, injected: readonly string[]) {
   const isArg = (node: Node | undefined) => node instanceof IdentifierExpression && node.text === arg;
+  const rotate32 = process.env["AS_SIMD_WORD_ROTATE32"] === "scalar";
   if (isArg(expr.args[0]) && isArg(expr.args[1])) {
     const shuffle = shuffleWords(expr, injected);
-    if (shuffle) return shuffle;
+    if (shuffle) {
+      const lanes = expr.args.length - 2;
+      if (rotate32 && (lanes === 8 || lanes === 16)) {
+        const group = lanes / 4;
+        const index = (lane: number) =>
+          i64_to_f64((expr.args[lane + 2] as IntegerLiteralExpression).value) % lanes;
+        const first = index(0);
+        if (first > 0 && first < group && expr.args.slice(2).every((_, lane) =>
+          index(lane) === lane - lane % group + (lane + first) % group))
+          return rotateWord32(first * 128 / lanes);
+      }
+      return shuffle;
+    }
   }
   if (operation(expr) !== "or" || expr.args.length !== 2) return undefined;
   const [first, second] = expr.args;
@@ -241,6 +260,7 @@ function unaryWordPermutation(expr: CallExpression, arg: string, injected: reado
   const width = Number(shl[1]);
   const l = i64_to_f64(a.value), r = i64_to_f64(b.value);
   if (l <= 0 || l >= width || l + r !== width) return undefined;
+  if (rotate32 && width === 32) return rotateWord32(r);
   const lane = (1n << BigInt(width)) - 1n;
   const replicate = 0xffffffffffffffffn / lane;
   const mask = (shift: number) => "0x" + ((lane >> BigInt(shift)) * replicate).toString(16);
@@ -316,6 +336,7 @@ export function lowerWordExpressions(
   const reuseSlots = statement && process.env["AS_SIMD_WORD_REUSE_RESULTS"] === "1";
   const standaloneValues = process.env["AS_SIMD_WORD_VALUES"] === "1";
   const splitLocals = statement && standaloneValues && process.env["AS_SIMD_WORD_LOCALS"] === "1";
+  const add32 = process.env["AS_SIMD_WORD_ADD32"];
   const consecutive = standaloneValues && process.env["AS_SIMD_WORD_ASSIGNMENTS"] === "1";
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
   if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
@@ -591,6 +612,7 @@ export function lowerWordExpressions(
         if (!op && !lane && !shuffle && !shift && !permutation) return;
         if (op !== "load") vectorOps++;
         let low: string, high: string;
+        let publishI32 = false;
         if (
           op === "load" &&
           (expr.args.length === 1 || expr.args.length === 2)
@@ -642,6 +664,19 @@ export function lowerWordExpressions(
           const [method, arity, scalar] = lane;
           if (arity !== expr.args.length) return;
           const operands: string[] = [];
+          let terms = expr.args;
+          if (packed && method === "add<i32>" &&
+              (add32 === "lanes" || add32 === "carry" || add32 === "fused")) {
+            // Only combine nested adds of captured machine words. An intervening
+            // load could trap after the inner add updates the public scratch word.
+            const flattened = expr.args.flatMap(term =>
+              term instanceof CallExpression && term.args.length === 2 &&
+              laneOperation(term, injected)?.[0] === method ? term.args : [term]);
+            if (flattened.length === 3 && flattened.every(term =>
+                term instanceof IdentifierExpression && packed.has(term.text)))
+              terms = flattened;
+            publishI32 = add32 !== "fused" || terms !== expr.args;
+          }
           if (scalar) {
             const literal = expr.args[0];
             if (
@@ -657,14 +692,19 @@ export function lowerWordExpressions(
             args.push(literal);
             argTypes.push(scalar);
           } else {
-            for (const child of expr.args) {
+            for (const child of terms) {
               const value = match(child);
               if (!value) return;
               operands.push(value + "lo", value + "hi");
             }
           }
-          low = `${prefix}.lane.${method}(${operands.join(", ")})`;
-          high = prefix + ".lane.take_hi()";
+          if (publishI32) {
+            low = packedAdd32(operands.filter((_, i) => i % 2 === 0), add32 === "carry");
+            high = packedAdd32(operands.filter((_, i) => i % 2 !== 0), add32 === "carry");
+          } else {
+            low = `${prefix}.lane.${method}(${operands.join(", ")})`;
+            high = prefix + ".lane.take_hi()";
+          }
         } else {
           if (!op || operations.get(op) !== expr.args.length) return;
           const values: string[] = [];
@@ -684,7 +724,9 @@ export function lowerWordExpressions(
         }
         const name = "w" + steps.length;
         steps.push(
-          `const ${name}lo = ${low}; const ${name}hi = ${high}; ${prefix}.remember(${name}hi);`,
+          `const ${name}lo = ${low}; const ${name}hi = ${high}; ` +
+          (publishI32 ? `${prefix}.remember_i32x4_high(${name}hi); ` : "") +
+          `${prefix}.remember(${name}hi);`,
         );
         return name;
       };

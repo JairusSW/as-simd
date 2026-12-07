@@ -178,3 +178,16 @@ Use `scratch` as the final argument to either timing runner. Both variants alloc
 Throughput in MiB/s combines the median rates from opposite module orders. The scratch rewrite gained **10.8% on V8, 19.4% on JavaScriptCore and 12.7% on Wago** against the matched inlining control. [V8 samples](../results/hub-blake3-word-scratch-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-word-scratch-bun-forward.jsonl), [Wago samples](../results/hub-blake3-word-scratch-wago-forward.jsonl).
 
 On the M4 Max, the same Wasm gained **22.8% on V8** (480.78 to 590.37 MiB/s) and **86.7% on JavaScriptCore** (66.16 to 123.50 MiB/s) for the 1 MiB hash. The host was on AC power with background desktop and VM work. Each process order independently gave nearly the same candidate-to-control ratio. [V8 samples](../results/arm64-blake3-word-scratch-node-forward.jsonl), [JavaScriptCore samples](../results/arm64-blake3-word-scratch-bun-forward.jsonl).
+
+## Packed additions and rotations
+
+`AS_SIMD_WORD_ADD32=lanes` computes wrapping adds directly on both 32-bit lanes of each word. `carry` adds the full words and subtracts the carry from the widened sum of their low lanes. Both forms can combine nested vector adds into one three-input word expression when every input already lives in local words. `fused` limits the experiment to those three-input expressions. The transform preserves the intermediate scratch value when a subsequent operand can trap.
+
+`AS_SIMD_WORD_ROTATE32=scalar` maps complementary shifts and lane-contained byte shuffles in recognized unary helpers to two Wasm `i32.rotr` instructions per word.
+
+```sh
+npm run build:transform
+sh corpora/blake3/build.sh /path/to/blake-as arithmetic
+```
+
+Use `arithmetic` as the final argument to either timing runner. The `combined` suite builds and checks both addition forms with scalar lane rotations as well. All measured variants allocate zero managed objects during the 1 MiB hash.

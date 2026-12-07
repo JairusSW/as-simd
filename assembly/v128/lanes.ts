@@ -1007,6 +1007,12 @@ export function i32x4_swar(a: i32, b: i32, c: i32, d: i32): u64 {
   return lo;
 }
 
+// Keep the lane scratch value visible when the transform computes the pair.
+// @ts-expect-error: decorator
+@inline export function remember_i32x4_high(hi: u64): void {
+  __as_simd_i32x4_hi = hi;
+}
+
 export namespace i32x4_swar {
   // @ts-expect-error: decorator
   @inline export function pack2(a: i32, b: i32): u64 {

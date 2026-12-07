@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -105,6 +105,10 @@ func main() {
 			profiles = append(profiles, "assignments", "reuse-results", "word-locals", "word-locals-inline", "word-locals-scoped")
 		case "scratch":
 			profiles = append(profiles, "word-locals-scoped", "word-locals-scratch-expose", "word-locals-scratch-1")
+		case "arithmetic":
+			profiles = append(profiles, "word-locals-scratch-1", "word-add32-fused", "word-add32-lanes", "word-add32-carry", "word-rotate32")
+		case "combined":
+			profiles = append(profiles, "word-locals-scratch-1", "word-add32-lanes", "word-add32-carry", "word-rotate32", "word-lanes-rotate", "word-carry-rotate")
 		default:
 			panic(usage)
 		}

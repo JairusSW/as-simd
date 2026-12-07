@@ -7,6 +7,8 @@ mkdirSync(dir, { recursive: true });
 const path = dir + "/input.ts";
 const widths = [8, 16, 32, 64];
 writeFileSync(path, `
+import { i32x4_swar } from "../../assembly/v128/lanes";
+
 const buffer = memory.data(64);
 export function space(): usize { return buffer; }
 ` + widths.map(width => {
@@ -118,20 +120,48 @@ export function shadowed(src: usize, dst: usize, count: u32): void {
   v128.store(dst, value);
 }
 
+function rotateBytes(v: v128): v128 {
+  return v128.shuffle<u8>(v, v, 1,2,3,0, 5,6,7,4, 9,10,11,8, 13,14,15,12);
+}
+
+export function threeAdds(src: usize, dst: usize): void {
+  const a = v128.load(src);
+  const b = v128.load(src, 16);
+  const c = v128.load(src, 32);
+  const left = i32x4.add(i32x4.add(a, b), c);
+  const right = i32x4.add(a, i32x4.add(b, c));
+  v128.store(dst, rotate(left));
+  v128.store(dst, rotateBytes(right), 16);
+}
+
+export function trapAfterAdd(src: usize, third: usize, dst: usize): void {
+  const a = v128.load(src);
+  const b = v128.load(src, 16);
+  const value = i32x4.add(i32x4.add(a, b), v128.load(third));
+  v128.store(dst, value);
+}
+export function addHigh(): u64 { return i32x4_swar.take_hi(); }
+
 `);
 
 async function compile(profile) {
   const file = dir + "/" + profile + ".wasm";
   const native = profile === "native";
+  const arithmetic = ["fused-add", "lanes", "carry", "rotate"].includes(profile);
+  const locals = arithmetic || profile === "locals" || profile === "scopes";
+  const reuse = locals || profile === "reuse";
+  const assignments = reuse || profile === "assignments";
   execFileSync("node_modules/.bin/asc", [path, "--config", "none", "-O3",
     ...(native ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"]),
     "-o", file], {
     env: { ...process.env,
-      AS_SIMD_WORD_VALUES: ["fused", "assignments", "reuse", "locals", "scopes"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_ASSIGNMENTS: ["assignments", "reuse", "locals", "scopes"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_REUSE_RESULTS: ["reuse", "locals", "scopes"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_LOCALS: ["locals", "scopes"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_VALUES: assignments || profile === "fused" ? "1" : "0",
+      AS_SIMD_WORD_ASSIGNMENTS: assignments ? "1" : "0",
+      AS_SIMD_WORD_REUSE_RESULTS: reuse ? "1" : "0",
+      AS_SIMD_WORD_LOCALS: locals ? "1" : "0",
       AS_SIMD_WORD_LOCAL_SCOPES: profile === "scopes" ? "1" : "0",
+      AS_SIMD_WORD_ADD32: arithmetic ? profile === "fused-add" ? "fused" : profile : "",
+      AS_SIMD_WORD_ROTATE32: profile === "rotate" ? "scalar" : "",
     },
   });
   const bytes = readFileSync(file);
@@ -213,3 +243,35 @@ const effects = [native.api, locals.api].map(api => {
   return bytes;
 });
 assert.deepEqual(effects[1], effects[0]);
+
+const arithmetic = [];
+for (const profile of ["fused-add", "lanes", "carry", "rotate"]) {
+  const variant = await compile(profile);
+  assert.notDeepEqual(variant.bytes, locals.bytes);
+  arithmetic.push(variant.api);
+}
+const arithmeticApis = [native.api, locals.api, ...arithmetic];
+const buffers = new Map(arithmeticApis.map(api => [api, api.memory.grow(1) * 65536]));
+
+// Include zero, negative words, maximum lanes, and two carries into a high lane.
+const edge = [0, 1, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff];
+for (let i = 0; i < 256; i++) {
+  const words = Array.from({ length: 12 }, (_, j) =>
+    i < edge.length ? edge[i] : j % 3 === 0 ? edge[(i + j) % edge.length] :
+      Math.imul((i + 31) ^ (j + 131), 0x9e3779b9) >>> 0);
+  const hash = api => {
+    const buf = buffers.get(api);
+    const input = new DataView(api.memory.buffer, buf, 48);
+    words.forEach((word, j) => input.setUint32(j * 4, word, true));
+    api.threeAdds(buf, buf + 48);
+    const result = new Uint8Array(api.memory.buffer, buf + 48, 32).slice();
+    if (api !== native.api) {
+      assert.throws(() => api.trapAfterAdd(buf, api.memory.buffer.byteLength - 8, buf + 48), WebAssembly.RuntimeError);
+      const high = BigInt((words[2] + words[6]) >>> 0) | (BigInt((words[3] + words[7]) >>> 0) << 32n);
+      assert.equal(BigInt.asUintN(64, api.addHigh()), high);
+    }
+    return result;
+  };
+  const expected = hash(native.api);
+  for (const api of arithmeticApis.slice(1)) assert.deepEqual(hash(api), expected);
+}
