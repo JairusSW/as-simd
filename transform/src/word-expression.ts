@@ -26,6 +26,7 @@ import {
 import { targetScheduleEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
+import { lowerWordLocals, type WordLocal, type WordLocals } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 
 const operations: ReadonlyMap<string, number> = new Map([
@@ -309,9 +310,10 @@ export function lowerWordExpressions(
   const definitions: string[] = [];
   const reuseSlots = statement && process.env["AS_SIMD_WORD_REUSE_RESULTS"] === "1";
   const standaloneValues = process.env["AS_SIMD_WORD_VALUES"] === "1";
+  const splitLocals = statement && standaloneValues && process.env["AS_SIMD_WORD_LOCALS"] === "1";
   const consecutive = standaloneValues && process.env["AS_SIMD_WORD_ASSIGNMENTS"] === "1";
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
-  if (consecutive && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
+  if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
     for (const fn of source.statements) {
       if (!(fn instanceof FunctionDeclaration) || fn.typeParameters?.length ||
           !(fn.body instanceof BlockStatement) || fn.body.statements.length !== 1 ||
@@ -345,6 +347,7 @@ export function lowerWordExpressions(
     const ambiguous = new Set<string>();
     const vectorAliases = new Map<string, IdentifierExpression>();
     const vectorScopes = new Map<string, Node>();
+    const declarations = splitLocals ? new Map<string, VariableDeclaration>() : undefined;
     for (const p of fn.signature.parameters) {
       seen.add(p.name.text);
       if (simpleType(p.type, "v128")) {
@@ -368,6 +371,7 @@ export function lowerWordExpressions(
       if (n instanceof FunctionDeclaration) nested = true;
       if (n instanceof VariableDeclaration) {
         const name = n.name.text;
+        declarations?.set(name, n);
         if (seen.has(name)) ambiguous.add(name);
         seen.add(name);
         if (scope && indexed && addressType(n.type ?? undefined))
@@ -381,7 +385,10 @@ export function lowerWordExpressions(
             (standaloneValues && n.initializer instanceof CallExpression &&
               (operations.has(operation(n.initializer) ?? "") ||
                 laneOperation(n.initializer, injected) || wordShift(n.initializer, injected) ||
-                shuffleWords(n.initializer, injected)))))
+                shuffleWords(n.initializer, injected) ||
+                (splitLocals && n.initializer.expression instanceof IdentifierExpression &&
+                  injected.includes(n.initializer.expression.text) &&
+                  /^i(?:8x16|16x8|32x4|64x2)$/.test(n.initializer.expression.text))))))
         )
           vectors.add(name);
       }
@@ -426,7 +433,13 @@ export function lowerWordExpressions(
     const useSlot = (local: string, call: CallExpression): Expression =>
       Node.createBinaryExpression(Token.Equals,
         Node.createIdentifierExpression(slots.get(local)!, call.range), call, call.range);
-    const rewrite = (node: Node, previous?: { local: string; value: Expression }, reuse?: string): void => {
+    const rewrite = (
+      node: Node,
+      previous?: { local: string; value: Expression },
+      reuse?: string,
+      packed?: WordLocals,
+      pairInput?: Expression,
+    ): void => {
       if (
         node instanceof ReturnStatement &&
         node.value &&
@@ -455,13 +468,18 @@ export function lowerWordExpressions(
         }
       }
       if (!(node instanceof CallExpression)) return;
-      const store = operation(node) === "store" && node.args.length === 2;
+      const offsetStore =
+        packed && node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression;
+      const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
       const reduce = reduction(node, injected);
       const value = !store && !reduce && standaloneValues &&
-        (operations.has(operation(node) ?? "") || laneOperation(node, injected) || wordShift(node, injected) || unaryPermutation(node) ||
+        (pairInput || operations.has(operation(node) ?? "") ||
+          laneOperation(node, injected) || wordShift(node, injected) || unaryPermutation(node) ||
+          (packed && shuffleWords(node, injected, vectors)) ||
           (reuse !== undefined && standaloneShuffles && shuffleWords(node, injected, vectors)));
       if (previous && !value) return;
       if (!store && !reduce && !value) {
+        if (packed) return;
         const shuffle = standaloneShuffles && shuffleWords(node, injected);
         if (!shuffle) return;
         const [lo, hi] = shuffle(["a.lo", "a.hi", "b.lo", "b.hi"]);
@@ -495,6 +513,17 @@ export function lowerWordExpressions(
           }
           const param = "p" + args.length,
             name = "w" + steps.length;
+          const pair = packed?.get(expr.text);
+          if (pair) {
+            const high = "p" + (args.length + 1);
+            args.push(
+              Node.createIdentifierExpression(pair.lo, expr.range),
+              Node.createIdentifierExpression(pair.hi, expr.range),
+            );
+            argTypes.push("u64", "u64");
+            steps.push(`const ${name}lo = ${param}; const ${name}hi = ${high};`);
+            return name;
+          }
           args.push(expr);
           argTypes.push(prefix + ".Vector");
           steps.push(
@@ -524,7 +553,7 @@ export function lowerWordExpressions(
                   arg.expression.text === type &&
                   ["MIN_VALUE", "MAX_VALUE"].includes(arg.property.text));
               if (
-                !constant &&
+                expr !== pairInput && !constant &&
                 !(
                   arg instanceof IdentifierExpression &&
                   scalars.get(arg.text) === type
@@ -558,11 +587,11 @@ export function lowerWordExpressions(
           (expr.args.length === 1 || expr.args.length === 2)
         ) {
           const ptr = expr.args[0];
-          if (
+          if (expr !== pairInput && (
             indexed
               ? !pureAddress(ptr, pointers)
               : !(ptr instanceof IdentifierExpression && pointers.has(ptr.text))
-          )
+          ))
             return;
           low = prefix + ".low(p" + args.length + ")";
           high = prefix + ".high(p" + args.length + ")";
@@ -607,7 +636,7 @@ export function lowerWordExpressions(
           if (scalar) {
             const literal = expr.args[0];
             if (
-              !(
+              expr !== pairInput && !(
                 literal instanceof IntegerLiteralExpression ||
                 literal instanceof FloatLiteralExpression ||
                 (literal instanceof IdentifierExpression &&
@@ -654,8 +683,15 @@ export function lowerWordExpressions(
         priorResult = match(previous.value);
         if (!priorResult) return;
       }
-      const result = match(value ? node : node.args[store ? 1 : 0]);
-      if (!result || (value && vectorOps < (reuse === undefined ? 2 : 1)) || (previous && !usedPrior)) return;
+      const result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]));
+      if (!result || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
+          (previous && !usedPrior)) return;
+      let storeInstruction = `${prefix}.write(p0, ${result}lo, ${result}hi);`;
+      if (store && offsetStore) {
+        storeInstruction = `${prefix}.lane.store(p0, ${result}lo, ${result}hi, p${args.length});`;
+        args.push(node.args[2]);
+        argTypes.push("usize");
+      }
       let resultExpression = `new ${prefix}.Vector(${result}lo, ${result}hi)`;
       if (value && reuse !== undefined) {
         let slot = slots.get(reuse);
@@ -670,10 +706,12 @@ export function lowerWordExpressions(
       const body = [
         ...steps,
         store
-          ? `${prefix}.write(p0, ${result}lo, ${result}hi);`
-          : value
-            ? `return ${resultExpression};`
-            : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
+          ? storeInstruction
+          : pairInput
+            ? `${prefix}.remember(${result}hi); return ${result}lo;`
+            : value
+              ? `return ${resultExpression};`
+              : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
       ].join("\n");
       const key = argTypes.join(",") + body;
       let helper = helpers.get(key);
@@ -687,6 +725,7 @@ export function lowerWordExpressions(
             : "";
         const resultType = store
           ? "void"
+          : pairInput ? "u64"
           : value ? prefix + ".Vector"
           : reduce!.startsWith("bitmask")
             ? "i32"
@@ -702,6 +741,29 @@ export function lowerWordExpressions(
       node.args = args;
       node.typeArguments = null;
     };
+    if (declarations && statement && fn.body instanceof BlockStatement) {
+      const candidates = new Map<string, WordLocal>();
+      for (const name of vectors) {
+        const declaration = declarations.get(name);
+        const scope = vectorScopes.get(name);
+        if (!declaration?.initializer || !scope) continue;
+        const base = prefix + "Local" + candidates.size;
+        candidates.set(name, { lo: base + "Lo", hi: base + "Hi", declaration, scope });
+      }
+      const lowered = lowerWordLocals(
+        fn.body, candidates, prefix, statement,
+        (call, packed, input) => rewrite(call, undefined, undefined, packed, input),
+        () => {
+          const count = definitions.length;
+          return () => {
+            definitions.length = count;
+            for (const [key, helper] of helpers)
+              if (Number(helper.slice(prefix.length)) >= count) helpers.delete(key);
+          };
+        },
+      );
+      for (const name of lowered) vectors.delete(name);
+    }
     if (consecutive) walk(fn.body!, (node) => {
       if (!(node instanceof BlockStatement)) return;
       // Both expressions must match. The packed result of the first becomes

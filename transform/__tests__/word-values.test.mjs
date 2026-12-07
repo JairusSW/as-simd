@@ -77,6 +77,36 @@ export function keepAlias(src: usize, dst: usize, count: u32): void {
   v128.store(dst, saved, 16);
 }
 
+@noinline
+function opaque(v: v128, dst: usize): void {
+  v128.store(dst, v);
+}
+
+export function escapingAlias(src: usize, dst: usize, count: u32): void {
+  let value = v128.load(src);
+  const saved = value;
+  let key = v128.load(src + 16);
+  while (count--) {
+    value = rotate(i32x4.add(value, key));
+    key = v128.xor(key, value);
+  }
+  opaque(saved, dst);
+  v128.store(dst, key, 16);
+}
+
+let calls = 0;
+function address(src: usize): usize {
+  calls++;
+  return src;
+}
+export function fromEffects(src: usize, dst: usize): i32 {
+  calls = 0;
+  const v = v128.load(address(src), 16);
+  const repeated = i32x4.splat(++calls);
+  v128.store(dst, i32x4.add(v, repeated), 16);
+  return calls;
+}
+
 `);
 
 async function compile(profile) {
@@ -86,9 +116,10 @@ async function compile(profile) {
     ...(native ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"]),
     "-o", file], {
     env: { ...process.env,
-      AS_SIMD_WORD_VALUES: ["fused", "assignments", "reuse"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_ASSIGNMENTS: ["assignments", "reuse"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_REUSE_RESULTS: profile === "reuse" ? "1" : "0",
+      AS_SIMD_WORD_VALUES: ["fused", "assignments", "reuse", "locals"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_ASSIGNMENTS: ["assignments", "reuse", "locals"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_REUSE_RESULTS: ["reuse", "locals"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_LOCALS: profile === "locals" ? "1" : "0",
     },
   });
   const bytes = readFileSync(file);
@@ -100,6 +131,8 @@ const scalar = await compile("scalar");
 const fused = await compile("fused");
 const assignments = await compile("assignments");
 const reuse = await compile("reuse");
+const locals = await compile("locals");
+assert.notDeepEqual(locals.bytes, reuse.bytes);
 assert.notDeepEqual(reuse.bytes, assignments.bytes);
 assert.notDeepEqual(assignments.bytes, fused.bytes);
 assert.notDeepEqual(fused.bytes, scalar.bytes);
@@ -116,10 +149,11 @@ for (const width of widths) for (const n of [-1, 0, 1, width / 2, width - 1, wid
   assert.deepEqual(run(scalar.api, width, n), expected);
   assert.deepEqual(run(fused.api, width, n), expected);
   assert.deepEqual(run(assignments.api, width, n), expected);
+  assert.deepEqual(run(locals.api, width, n), expected);
 }
 
 
-for (const api of [native.api, assignments.api]) {
+for (const api of [native.api, assignments.api, locals.api]) {
   const start = api.space();
   const view = new Uint8Array(api.memory.buffer);
   view.set(input, start);
@@ -130,7 +164,7 @@ for (const api of [native.api, assignments.api]) {
   assert.deepEqual(view.slice(start + 32, start + 48), bytes);
 }
 
-const results = [native.api, assignments.api].map(api => {
+const results = [native.api, assignments.api, locals.api].map(api => {
   const start = api.space();
   const view = new Uint8Array(api.memory.buffer);
   view.set(input, start);
@@ -138,14 +172,29 @@ const results = [native.api, assignments.api].map(api => {
   return view.slice(start + 1, start + 17);
 });
 assert.deepEqual(results[1], results[0]);
+assert.deepEqual(results[2], results[0]);
 
-for (const name of ["repeated", "loopInitializer", "keepAlias"]) for (const count of [0, 1, 2, 64]) {
-  const outputs = [native.api, assignments.api, reuse.api].map(api => {
+for (const name of ["repeated", "loopInitializer", "keepAlias", "escapingAlias"]) for (const count of [0, 1, 2, 64]) {
+  const outputs = [native.api, assignments.api, reuse.api, locals.api].map(api => {
     const start = api.space();
     new Uint8Array(api.memory.buffer).set(input, start);
     api[name](start, start + 32, count);
-    return new Uint8Array(api.memory.buffer).slice(start + 32, start + (name === "keepAlias" ? 64 : 48));
+    return new Uint8Array(api.memory.buffer).slice(start + 32, start + (name.endsWith("Alias") ? 64 : 48));
   });
   assert.deepEqual(outputs[1], outputs[0]);
   assert.deepEqual(outputs[2], outputs[0]);
+  assert.deepEqual(outputs[3], outputs[0]);
 }
+
+const effects = [native.api, locals.api].map(api => {
+  const start = api.space();
+  api.memory.grow(1);
+  const view = new Uint8Array(api.memory.buffer);
+  view.set(input, start);
+  assert.equal(api.fromEffects(start, start + 32), 2);
+  const bytes = view.slice(start + 48, start + 64);
+  assert.throws(() => api.fromEffects(start, view.length - 24), WebAssembly.RuntimeError);
+  assert.deepEqual(view.slice(-8), new Uint8Array(8));
+  return bytes;
+});
+assert.deepEqual(effects[1], effects[0]);

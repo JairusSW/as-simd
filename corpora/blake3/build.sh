@@ -7,7 +7,8 @@ suite=${2:-all}
 case "$suite" in
   all) profiles="plain-simd upstream-swar polyfill optimized-simd optimized-swar";;
   reuse) profiles="plain-simd upstream-swar optimized-simd assignments reuse-results";;
-  *) echo "Usage: $0 [blake-as checkout] [all|reuse]" >&2; exit 2;;
+  locals) profiles="plain-simd upstream-swar optimized-simd assignments reuse-results word-locals";;
+  *) echo "Usage: $0 [blake-as checkout] [all|reuse|locals]" >&2; exit 2;;
 esac
 revision=8fe38da6d569e0366fe2de6a6b43bff4a56d49b9
 mkdir -p "$out/upstream"
@@ -19,24 +20,26 @@ for profile in $profiles; do
   optimize=1
   words=0
   reuse=0
+  locals=0
   case "$profile" in
     plain-simd) set -- --enable simd;;
     upstream-swar) swar=1; set -- --disable simd;;
     polyfill) optimize=0; set -- --disable simd --transform ./transform --exportRuntime;;
     optimized-simd) set -- --enable simd --transform ./transform;;
     optimized-swar) set -- --disable simd --transform ./transform --exportRuntime;;
-    assignments|reuse-results)
+    assignments|reuse-results|word-locals)
       words=1
-      if [ "$profile" = reuse-results ]; then reuse=1; fi
+      if [ "$profile" != assignments ]; then reuse=1; fi
+      if [ "$profile" = word-locals ]; then locals=1; fi
       set -- --disable simd --transform ./transform --exportRuntime;;
   esac
   AS_SIMD_OPTIMIZE=$optimize AS_SIMD_TARGET=x64 \
     AS_SIMD_WORD_SHUFFLE_VALUES=$words AS_SIMD_WORD_VALUES=$words \
-    AS_SIMD_WORD_ASSIGNMENTS=$words AS_SIMD_WORD_REUSE_RESULTS=$reuse \
+    AS_SIMD_WORD_ASSIGNMENTS=$words AS_SIMD_WORD_REUSE_RESULTS=$reuse AS_SIMD_WORD_LOCALS=$locals \
     node_modules/.bin/asc "$out/entry.ts" --config none --enable bulk-memory -O3 \
     --use "USE_SWAR=$swar" "$@" -o "$out/$profile.wasm"
 done
 case "$suite" in
   all) node corpora/blake3/run.mjs "$out" check-polyfill;;
-  reuse) node corpora/blake3/run.mjs "$out" check reuse;;
+  reuse|locals) node corpora/blake3/run.mjs "$out" check "$suite";;
 esac

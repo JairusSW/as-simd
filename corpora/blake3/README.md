@@ -121,3 +121,15 @@ The same five Wasm binaries ran on Hub in one reservation with Node 26.10.0 and 
 | JavaScriptCore, 1 MiB | 519 | 529 | 665 | 13.08 | 27.81 |
 
 Under the timing lock, run `node corpora/blake3/run.mjs build/corpora/blake3 forward reuse`. Repeat with `reverse` and with Bun. Run `node corpora/blake3/report.mjs build/corpora/blake3 corpora/results/hub-blake3-reuse-js-bun` to verify the archived JavaScriptCore samples against the Wasm hashes and recalculate MiB/s. Use the `-node` receipt stem for V8.
+
+## Keeping vector locals in two words
+
+The experimental `AS_SIMD_WORD_LOCALS=1` option keeps eligible SIMD-free vector locals in two Wasm `i64` locals. The transform checks all reads and writes before changing a local's representation. Copies between eligible locals take independent snapshots of both words. Passing a value to an opaque function or using an unsupported operation preserves boxed storage for the affected locals.
+
+```sh
+npm run build:transform
+sh corpora/blake3/build.sh /path/to/blake-as locals
+node corpora/blake3/count-allocations.mjs build/corpora/blake3/reuse-results.wasm build/corpora/blake3/word-locals.wasm
+```
+
+For a 1 MiB hash, the candidate cut managed allocations from **923,648 to 135,168**. Use `locals` as the final argument to either timing runner to compare both builds with the existing profiles. The build checks the digest at block boundaries, chunk boundaries and both benchmark sizes.
