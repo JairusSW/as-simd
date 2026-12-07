@@ -338,10 +338,14 @@ export function lowerWordExpressions(
     const scalars = new Map<string, string>();
     const seen = new Set<string>();
     const ambiguous = new Set<string>();
-    const vectorAliases = new Map<string, string>();
+    const vectorAliases = new Map<string, IdentifierExpression>();
+    const vectorScopes = new Map<string, Node>();
     for (const p of fn.signature.parameters) {
       seen.add(p.name.text);
-      if (simpleType(p.type, "v128")) vectors.add(p.name.text);
+      if (simpleType(p.type, "v128")) {
+        vectors.add(p.name.text);
+        vectorScopes.set(p.name.text, fn.body!);
+      }
       if (
         p.type instanceof NamedTypeNode &&
         simpleType(p.type, p.type.name.identifier.text)
@@ -364,7 +368,8 @@ export function lowerWordExpressions(
         if (scope && indexed && addressType(n.type ?? undefined))
           pointers.set(name, scope);
         if (standaloneValues && !n.type && n.initializer instanceof IdentifierExpression)
-          vectorAliases.set(name, n.initializer.text);
+          vectorAliases.set(name, n.initializer);
+        if (scope) vectorScopes.set(name, scope);
         if (
           simpleType(n.type ?? undefined, "v128") ||
           (!n.type && n.initializer && (operation(n.initializer) === "load" ||
@@ -382,8 +387,12 @@ export function lowerWordExpressions(
       vectors.delete(name);
       scalars.delete(name);
     }
-    for (const [name, original] of vectorAliases)
-      if (!ambiguous.has(name) && vectors.has(original)) vectors.add(name);
+    for (const [name, original] of vectorAliases) {
+      if (ambiguous.has(name) || !vectors.has(original.text)) continue;
+      const scope = vectorScopes.get(original.text);
+      if (scope && original.range.start >= scope.range.start &&
+          original.range.end <= scope.range.end) vectors.add(name);
+    }
     const unaryPermutation = (call: CallExpression) =>
       call.expression instanceof IdentifierExpression &&
       !seen.has(call.expression.text) && !call.typeArguments?.length && call.args.length === 1
