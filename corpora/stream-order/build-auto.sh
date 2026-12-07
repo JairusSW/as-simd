@@ -7,7 +7,7 @@ asc=node_modules/.bin/asc
 mkdir -p "$out"
 "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime -o "$out/native.wasm"
 for engine in v8 jsc wago; do
-  for factor in 0 4 8; do
+  for factor in 0 4 8 i16-pair; do
     AS_SIMD_TARGET=$target AS_SIMD_ENGINE=$engine AS_SIMD_GROUPED_STORES=$factor \
       "$asc" corpora/applications/index.ts --config none --enable simd -O3 \
       --exportRuntime --transform ./transform -o "$out/$target-$engine-$factor.wasm"

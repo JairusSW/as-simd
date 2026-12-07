@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-export function groupVectorStores(m, func, body, count, savedCount, label, factor, copyStore) {
+export function groupVectorStores(m, func, body, count, savedCount, label, factor, i16PairOnly, copyStore) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -10,6 +10,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         store.offset !== 0 ||
         b.getExpressionType(store.value) !== b.v128)
         return 0;
+    if (i16PairOnly) {
+        const value = b.getExpressionInfo(store.value);
+        if (value.id !== b.BinaryId ||
+            ![b.SubVecI16x8, b.AddSatSVecI16x8].includes(value.op) ||
+            b.getExpressionId(value.left) !== b.LoadId ||
+            b.getExpressionId(value.right) !== b.LoadId)
+            return 0;
+    }
     const strides = new Map();
     for (const expr of body.slice(1)) {
         const set = b.getExpressionInfo(expr);

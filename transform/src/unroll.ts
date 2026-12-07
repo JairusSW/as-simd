@@ -383,9 +383,10 @@ export class VectorLoopUnroller {
       return expr;
     const body = work.children.slice(0, -1);
     const group = process.env["AS_SIMD_GROUPED_STORES"];
-    if (header && grouped && !tail && body.length && (group === "4" || group === "8")) {
+    const i16PairOnly = group === "i16-pair";
+    if (header && grouped && !tail && body.length && (i16PairOnly || group === "4" || group === "8")) {
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-grouped-stores", Number(group),
+        loop.name + "-as-simd-grouped-stores", group === "8" ? 8 : 4, i16PairOnly,
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
       if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false)]);
     }

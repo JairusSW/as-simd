@@ -9,6 +9,7 @@ export function groupVectorStores(
   savedCount: number,
   label: string,
   factor: number,
+  i16PairOnly: boolean,
   copyStore: (
     store: number,
     offsets: Map<number, number>,
@@ -29,6 +30,16 @@ export function groupVectorStores(
     b.getExpressionType(store.value) !== b.v128
   )
     return 0;
+  if (i16PairOnly) {
+    const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
+    if (
+      value.id !== b.BinaryId ||
+      ![b.SubVecI16x8, b.AddSatSVecI16x8].includes(value.op) ||
+      b.getExpressionId(value.left) !== b.LoadId ||
+      b.getExpressionId(value.right) !== b.LoadId
+    )
+      return 0;
+  }
   const strides = new Map<number, number>();
   for (const expr of body.slice(1)) {
     const set = b.getExpressionInfo(expr) as b.LocalSetInfo;

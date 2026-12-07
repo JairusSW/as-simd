@@ -419,7 +419,7 @@ Run `npm run build:transform && sh corpora/bounded-lookup/build.sh` with the pin
 
 A handwritten four-block schedule checks that the spans are disjoint and in bounds, computes all four results, then issues the stores. Overlapping or potentially trapping spans take the original ordered loop. On thirteen buffer operations this reached **1.19× plain SIMD**, **1.009× the ordered handwritten schedule** and **1.015× the x64 optimizer** at 64 KiB on Ryzen. The sliding-window maximum lost 5% against the automatic schedule. The modest gain over ordered unrolling leaves this an experiment. [Plain SIMD](results/hub-stream-order-native.jsonl), [ordered hand](results/hub-stream-order-handwritten.jsonl), [automatic](results/hub-stream-order-complement.jsonl).
 
-After the main corpus build, run `node corpora/stream-order/build.mjs`. The applications runner uses the thirteen-export `stream-order.wasm` first and the reference second. The speedups above are the reciprocals of its recorded ratios. The build checks aliasing, unaligned inputs and the contents of memory after a fault.
+After the main corpus build, run `node corpora/stream-order/build.mjs`. The applications runner uses the thirteen-export `stream-order.wasm` first and the reference second. The speedups above are the reciprocals of its recorded ratios. The build checks aliasing, unaligned inputs and the contents of memory after a fault. [Automatic grouping and runtime measurements](stream-order).
 
 ### JavaScriptCore application runs
 

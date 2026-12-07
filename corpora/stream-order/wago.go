@@ -1,0 +1,138 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"time"
+
+	"github.com/wago-org/wago"
+)
+
+const length = 65536
+const calls = 33554432 / length
+
+type variant struct {
+	name, hash string
+	instance   *wago.Instance
+	args       [4]uint64
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	if len(os.Args) != 5 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
+		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION")
+	}
+	order, revision := os.Args[3], os.Args[4]
+	payload, err := os.ReadFile(os.Args[2])
+	must(err)
+	if len(payload) == 0 {
+		panic("empty payload")
+	}
+	input := make([]byte, 2*length+16)
+	for i := range input {
+		input[i] = payload[i%len(payload)]
+	}
+
+	rt := wago.NewRuntime()
+	defer rt.Close()
+	var variants []variant
+	for _, name := range []string{"native", "x64-wago-0", "x64-wago-4", "x64-wago-8"} {
+		wasm, err := os.ReadFile(filepath.Join(os.Args[1], name+".wasm"))
+		must(err)
+		imports := wago.NewImports()
+		imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {
+			panic(fmt.Sprintf("AssemblyScript abort at line %d, column %d", call.I32(2), call.I32(3)))
+		}).Params(wago.ValI32, wago.ValI32, wago.ValI32, wago.ValI32)
+		module, err := rt.Compile(wasm)
+		must(err)
+		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
+		must(err)
+		defer instance.Close()
+		ptr, err := instance.Invoke("__new", 5*length, 1)
+		must(err)
+		pin, err := instance.Invoke("__pin", ptr[0])
+		must(err)
+		base := pin[0]
+		if !instance.Write(uint32(base), input) {
+			panic("cannot write input")
+		}
+		variants = append(variants, variant{
+			name, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance,
+			[4]uint64{base + 3*length, base, base + length + 16, length / 16},
+		})
+	}
+	native := variants[0]
+	if order == "reverse" {
+		slices.Reverse(variants)
+	}
+	out := json.NewEncoder(os.Stdout)
+	zeroes := make([]byte, length)
+	for _, kernel := range []string{"pcmMix", "pcmResidual", "lumaBlend", "morphologyHorizontalMax",
+		"bitmapDifference", "raidParity", "lumaBrightness", "pcmMagnitude", "packedByteSwap",
+		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"} {
+		if !native.instance.Write(uint32(native.args[0]), zeroes) {
+			panic("cannot clear plain SIMD output")
+		}
+		_, err := native.instance.Invoke(kernel, native.args[:]...)
+		must(err)
+		output, ok := native.instance.Read(uint32(native.args[0]), length)
+		if !ok {
+			panic("cannot read plain SIMD output")
+		}
+		expected := slices.Clone(output)
+		for _, v := range variants {
+			if !v.instance.Write(uint32(v.args[0]), zeroes) {
+				panic("cannot clear output")
+			}
+			_, err := v.instance.Invoke(kernel, v.args[:]...)
+			must(err)
+			got, ok := v.instance.Read(uint32(v.args[0]), length)
+			if !ok || !bytes.Equal(got, expected) {
+				panic(v.name + ": incorrect " + kernel)
+			}
+		}
+		if order == "check" {
+			continue
+		}
+		samples := make([][]int64, len(variants))
+		for round := 0; round < 11; round++ {
+			for i := range variants {
+				index := (i + round) % len(variants)
+				v := variants[index]
+				start := time.Now()
+				for j := 0; j < calls; j++ {
+					_, err := v.instance.Invoke(kernel, v.args[:]...)
+					must(err)
+				}
+				if round >= 2 {
+					samples[index] = append(samples[index], time.Since(start).Nanoseconds())
+				}
+			}
+		}
+		for i, v := range variants {
+			sorted := slices.Clone(samples[i])
+			slices.Sort(sorted)
+			must(out.Encode(map[string]any{
+				"kernel": kernel, "name": v.name, "size": length, "calls": calls,
+				"samplesNS": samples[i], "medianNS": sorted[4], "sha256": v.hash,
+				"wagoRevision": revision, "order": order, "arch": runtime.GOARCH, "go": runtime.Version(),
+				"inputSha256": fmt.Sprintf("%x", sha256.Sum256(payload)),
+			}))
+		}
+	}
+	if order == "check" {
+		fmt.Println("All Wago stream schedules matched plain SIMD.")
+	}
+}
