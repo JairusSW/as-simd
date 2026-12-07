@@ -200,6 +200,15 @@ for (const engine of ["node", "bun"]) {
     add(host + "-utfbatch-" + engine + "-" + base, base, "portable");
 }
 const packedCohortPairs = [];
+for (const [host, target, bases] of [
+  ["hub", "x64", ["sparse-x64-off", "sparse-blocks"]],
+  ["arm64", "masks", ["sparse-masks-off", "sparse-portable-off"]],
+]) for (const engine of ["node", "bun"]) for (const base of bases) {
+  const prefix = [host, "sparselocal", engine, base].join("-");
+  const candidate = "sparse-" + target + "-local";
+  packedCohortPairs.push([prefix + "-forward", base, candidate], [prefix + "-reverse", candidate, base]);
+}
+
 for (const engine of ["node", "bun"]) {
   for (const base of ["sparse-direct", "cohort-packed-masks"]) {
     const prefix = "hub-sparseblocks-" + engine + "-" + base;
@@ -861,8 +870,9 @@ for (const [receipt, baseline, candidate] of pairs) {
     }
     if (expected.size) throw Error(receipt + " is missing indexed-loop measurements");
   }
+  const sparseLocal = /^(hub|arm64)-sparselocal-/.test(receipt);
   const sparseCounts = /^hub-sparse(?:direct|blocks)?-(?:node|bun)-/.test(receipt);
-  const packedCohort = sparseCounts || /^hub-(?:packedcohort|ctorcohort|inlinecohort|maskcohort)-/.test(receipt);
+  const packedCohort = sparseLocal || sparseCounts || /^hub-(?:packedcohort|ctorcohort|inlinecohort|maskcohort)-/.test(receipt);
   if (packedCohort || equalityRecords || baseline.startsWith("q15/") || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const document = receipt.startsWith("hub-appswizzle-canada-") ? "canada" : "twitter";
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", document + ".min.json"));
@@ -872,7 +882,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     const cursorSize = receipt.startsWith("hub-cursorsize-");
     const permSize = /^hub-perm(size|tail)-/.test(receipt);
     const length = scalarCrcStream || permSize || cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
-    const roundBytes = receipt.startsWith("hub-sparseblocks-") ? 4194304 : sparseCounts ? 2097152 : packedCohort ? 1048576 : equalityRecords ? 33554432 : permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
+    const roundBytes = sparseLocal || receipt.startsWith("hub-sparseblocks-") ? 4194304 : sparseCounts ? 2097152 : packedCohort ? 1048576 : equalityRecords ? 33554432 : permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
         r.callsPerRound !== roundBytes / length || r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))
