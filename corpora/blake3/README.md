@@ -176,3 +176,5 @@ Use `scratch` as the final argument to either timing runner. Both variants alloc
 | Wago | 2,186 | 906 | 188.54 | 188.74 | 212.72 |
 
 Throughput in MiB/s combines the median rates from opposite module orders. The scratch rewrite gained **10.8% on V8, 19.4% on JavaScriptCore and 12.7% on Wago** against the matched inlining control. [V8 samples](../results/hub-blake3-word-scratch-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-word-scratch-bun-forward.jsonl), [Wago samples](../results/hub-blake3-word-scratch-wago-forward.jsonl).
+
+On the M4 Max, the same Wasm gained **22.8% on V8** (480.78 to 590.37 MiB/s) and **86.7% on JavaScriptCore** (66.16 to 123.50 MiB/s) for the 1 MiB hash. The host was on AC power with background desktop and VM work. Each process order independently gave nearly the same candidate-to-control ratio. [V8 samples](../results/arm64-blake3-word-scratch-node-forward.jsonl), [JavaScriptCore samples](../results/arm64-blake3-word-scratch-bun-forward.jsonl).
