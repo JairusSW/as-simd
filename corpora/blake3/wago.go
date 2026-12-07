@@ -75,8 +75,8 @@ func (v variant) digest() string {
 func main() {
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") ||
-		(len(os.Args) == 5 && os.Args[4] != "all" && os.Args[4] != "shuffles" && os.Args[4] != "word-values") {
-		panic("usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values]")
+		(len(os.Args) == 5 && os.Args[4] != "all" && os.Args[4] != "shuffles" && os.Args[4] != "word-values" && os.Args[4] != "assignments") {
+		panic("usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments]")
 	}
 	order, revision := os.Args[2], os.Args[3]
 	rt := wago.NewRuntime()
@@ -88,13 +88,15 @@ func main() {
 	var variants []variant
 	profiles := []string{"plain-simd", "upstream-swar", "optimized-simd"}
 	if len(os.Args) == 5 {
-		if os.Args[4] == "all" {
+		switch os.Args[4] {
+		case "all":
 			profiles = append(profiles, "polyfill", "optimized-swar")
-		} else {
+		case "shuffles":
 			profiles = append(profiles, "boxed-shuffle", "packed-shuffle", "constant-shuffle")
-			if os.Args[4] == "word-values" {
-				profiles = append(profiles, "word-values")
-			}
+		case "word-values":
+			profiles = append(profiles, "boxed-shuffle", "packed-shuffle", "constant-shuffle", "word-values")
+		case "assignments":
+			profiles = append(profiles, "word-values", "assignments")
 		}
 	}
 	for profile, name := range profiles {

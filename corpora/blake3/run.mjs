@@ -10,6 +10,7 @@ const checkPolyfill = mode === "check-polyfill";
 if (checkPolyfill || suite === "all") profiles.push("polyfill", "optimized-swar");
 if (suite === "shuffles" || suite === "word-values") profiles.push("boxed-shuffle", "packed-shuffle", "constant-shuffle");
 if (suite === "word-values") profiles.push("word-values");
+if (suite === "assignments") profiles.push("word-values", "assignments");
 const maxSize = 1024 * 1024;
 const input = Uint8Array.from({ length: maxSize }, (_, i) => i % 251);
 const variants = [];
