@@ -15,8 +15,8 @@ const mutations = [
   ["trapping modular reduction", "u32(pair) % 65521", "u32(pair) % load<u32>(input)"],
   ["nonconstant chunk bound", "size-consumed, 5552", "size-consumed, load<u32>(input)"],
 ];
-function compile(entry, mode, extra = []) {
-  const out = dir + "/" + entry + "-" + mode;
+function compile(entry, mode, extra = [], engine) {
+  const out = dir + "/" + entry + "-" + mode + (engine ? "-" + engine : "");
   execFileSync(
     "node_modules/.bin/asc",
     [
@@ -37,7 +37,8 @@ function compile(entry, mode, extra = []) {
       out + ".wat",
     ],
     {
-      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: mode, AS_SIMD_WEIGHTED_BYTES: "1" },
+      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: mode, AS_SIMD_WEIGHTED_BYTES: "1",
+        ...(engine ? { AS_SIMD_ENGINE: engine } : {}) },
     },
   );
   return readFileSync(out + ".wasm");
@@ -52,7 +53,9 @@ writeFileSync(dir + "/encode.ts", source);
 for (const entry of ["encode", "app"]) {
   const shared = ["--enable", "threads", "--sharedMemory", "--maximumMemory", "16"];
   assert.deepEqual(compile(entry, "1", shared), compile(entry, "0", shared));
-  assert.notDeepEqual(compile(entry, "1"), compile(entry, "0"));
+  const fused = compile(entry, "1");
+  assert.notDeepEqual(fused, compile(entry, "0"));
+  assert.deepEqual(compile(entry, "1", [], "wago"), fused);
   assert.match(readFileSync(dir + "/" + entry + "-1.wat", "utf8"), /v128\.store align=1/);
 }
 execFileSync(process.execPath, ["corpora/zlib/check-fused.mjs", "1", "0", dir], { stdio: "inherit" });
