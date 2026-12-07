@@ -6,4 +6,5 @@ export type WordLocal = {
     scope: Node;
 };
 export type WordLocals = ReadonlyMap<string, WordLocal>;
+export declare function separateShadowedVectors(body: BlockStatement, parameters: ReadonlySet<string>, prefix: string, isVector: (declaration: VariableDeclaration) => boolean): void;
 export declare function lowerWordLocals(body: BlockStatement, locals: Map<string, WordLocal>, prefix: string, statement: (text: string) => Statement, lower: (call: CallExpression, locals: WordLocals, input?: Expression) => void, checkpoint: () => () => void): Iterable<string>;

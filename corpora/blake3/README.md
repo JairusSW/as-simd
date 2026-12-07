@@ -141,3 +141,10 @@ For a 1 MiB hash, the candidate cut managed allocations from **923,648 to 135,16
 | Wago | 2,129 | 897 | 20.50 | 94.46 | 4.61× |
 
 The table reports MiB/s from paired medians in both module orders. At 64 KiB, two-word locals reached 127.09 MiB/s in V8, 125.38 MiB/s in JavaScriptCore and 93.94 MiB/s in Wago. All three used the same six Wasm binaries. [Hub V8](../results/hub-blake3-word-locals-node-forward.jsonl), [Hub JavaScriptCore](../results/hub-blake3-word-locals-bun-forward.jsonl), [Hub Wago](../results/hub-blake3-word-locals-wago-forward.jsonl).
+
+`AS_SIMD_WORD_LOCAL_SCOPES=1` lets the pass distinguish an inner block's vector from a function-local vector with the same name. BLAKE3 uses this pattern for the shuffle temporaries in both chunk compression functions. The 1 MiB hash makes **zero managed allocations during the hash call** with this option. Use `scopes` as the build and timing suite to include this variant and an all-inline experiment on the original two-word build.
+
+```sh
+sh corpora/blake3/build.sh /path/to/blake-as scopes
+node corpora/blake3/count-allocations.mjs build/corpora/blake3/word-locals.wasm build/corpora/blake3/word-locals-scoped.wasm
+```

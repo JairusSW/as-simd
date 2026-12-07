@@ -5,11 +5,14 @@ import {
   CommonFlags,
   Expression,
   ExpressionStatement,
+  FunctionDeclaration,
   IdentifierExpression,
   Node,
+  PropertyAccessExpression,
   Statement,
   Token,
   VariableDeclaration,
+  VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
 
@@ -21,6 +24,85 @@ export type WordLocal = {
 };
 
 export type WordLocals = ReadonlyMap<string, WordLocal>;
+
+/**
+ * Distinguish a nested block's shadow from the function-local vector.
+ * Only rename references whose AST role and lexical block are known.
+ */
+export function separateShadowedVectors(
+  body: BlockStatement,
+  parameters: ReadonlySet<string>,
+  prefix: string,
+  isVector: (declaration: VariableDeclaration) => boolean,
+): void {
+  const parents = new WeakMap<Node, Node>();
+  const bindings = new Map<string, VariableDeclaration[]>();
+  let nested = false;
+  walk(body, (node, parent) => {
+    if (parent) parents.set(node, parent);
+    if (node instanceof FunctionDeclaration) nested = true;
+    if (!(node instanceof VariableDeclaration)) return;
+    const group = bindings.get(node.name.text);
+    if (group) group.push(node);
+    else bindings.set(node.name.text, [node]);
+  });
+  if (nested) return;
+
+  const scopeOf = (node: VariableDeclaration) => {
+    const statement = parents.get(node);
+    const scope =
+      statement instanceof VariableStatement && parents.get(statement);
+    if (
+      scope instanceof BlockStatement &&
+      (node.flags & (CommonFlags.Const | CommonFlags.Let))
+    )
+      return scope;
+    return undefined;
+  };
+  let next = 0;
+  for (const [name, group] of bindings) {
+    if (parameters.has(name) || group.length !== 2 || !group.every(isVector))
+      continue;
+    const outer = group.find((node) => scopeOf(node) === body);
+    if (!outer) continue;
+    const inner = group.find((node) => node !== outer)!;
+    const scope = scopeOf(inner);
+    if (!scope || scope === body) continue;
+
+    const occurrences = [inner.name];
+    let uncertain = false;
+    walk(scope, (node, parent) => {
+      if (
+        !(node instanceof IdentifierExpression) ||
+        node.text !== name ||
+        node === inner.name
+      )
+        return;
+      if (
+        parent instanceof PropertyAccessExpression &&
+        parent.property === node
+      )
+        return;
+      if (
+        node.range.start < inner.range.end ||
+        !(
+          (parent instanceof CallExpression && parent.args.includes(node)) ||
+          (parent instanceof BinaryExpression &&
+            parent.operator === Token.Equals) ||
+          (parent instanceof VariableDeclaration && parent.initializer === node)
+        )
+      ) {
+        uncertain = true;
+        return;
+      }
+      occurrences.push(node);
+    });
+    if (!uncertain) {
+      const replacement = prefix + "Lexical" + next++;
+      for (const node of occurrences) node.text = replacement;
+    }
+  }
+}
 
 /**
  * Commit a representation change only once all reads and writes of each
@@ -45,7 +127,7 @@ export function lowerWordLocals(
       (parent instanceof BinaryExpression &&
         parent.left === node &&
         parent.operator === Token.Equals &&
-        (local.declaration.flags & CommonFlags.Const))
+        local.declaration.flags & CommonFlags.Const)
     ) {
       locals.delete(node.text);
     }

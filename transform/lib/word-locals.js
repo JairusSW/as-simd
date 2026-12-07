@@ -1,5 +1,70 @@
-import { BinaryExpression, CallExpression, ExpressionStatement, IdentifierExpression, Node, VariableDeclaration, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, Node, PropertyAccessExpression, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
+export function separateShadowedVectors(body, parameters, prefix, isVector) {
+    const parents = new WeakMap();
+    const bindings = new Map();
+    let nested = false;
+    walk(body, (node, parent) => {
+        if (parent)
+            parents.set(node, parent);
+        if (node instanceof FunctionDeclaration)
+            nested = true;
+        if (!(node instanceof VariableDeclaration))
+            return;
+        const group = bindings.get(node.name.text);
+        if (group)
+            group.push(node);
+        else
+            bindings.set(node.name.text, [node]);
+    });
+    if (nested)
+        return;
+    const scopeOf = (node) => {
+        const statement = parents.get(node);
+        const scope = statement instanceof VariableStatement && parents.get(statement);
+        if (scope instanceof BlockStatement &&
+            (node.flags & (8 | 16)))
+            return scope;
+        return undefined;
+    };
+    let next = 0;
+    for (const [name, group] of bindings) {
+        if (parameters.has(name) || group.length !== 2 || !group.every(isVector))
+            continue;
+        const outer = group.find((node) => scopeOf(node) === body);
+        if (!outer)
+            continue;
+        const inner = group.find((node) => node !== outer);
+        const scope = scopeOf(inner);
+        if (!scope || scope === body)
+            continue;
+        const occurrences = [inner.name];
+        let uncertain = false;
+        walk(scope, (node, parent) => {
+            if (!(node instanceof IdentifierExpression) ||
+                node.text !== name ||
+                node === inner.name)
+                return;
+            if (parent instanceof PropertyAccessExpression &&
+                parent.property === node)
+                return;
+            if (node.range.start < inner.range.end ||
+                !((parent instanceof CallExpression && parent.args.includes(node)) ||
+                    (parent instanceof BinaryExpression &&
+                        parent.operator === 101) ||
+                    (parent instanceof VariableDeclaration && parent.initializer === node))) {
+                uncertain = true;
+                return;
+            }
+            occurrences.push(node);
+        });
+        if (!uncertain) {
+            const replacement = prefix + "Lexical" + next++;
+            for (const node of occurrences)
+                node.text = replacement;
+        }
+    }
+}
 export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoint) {
     walk(body, (node, parent) => {
         if (!(node instanceof IdentifierExpression))
@@ -12,7 +77,7 @@ export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoi
             (parent instanceof BinaryExpression &&
                 parent.left === node &&
                 parent.operator === 101 &&
-                (local.declaration.flags & 8))) {
+                local.declaration.flags & 8)) {
             locals.delete(node.text);
         }
     });

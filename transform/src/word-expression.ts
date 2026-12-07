@@ -26,7 +26,12 @@ import {
 import { targetScheduleEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
-import { lowerWordLocals, type WordLocal, type WordLocals } from "./word-locals.js";
+import {
+  lowerWordLocals,
+  separateShadowedVectors,
+  type WordLocal,
+  type WordLocals,
+} from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 
 const operations: ReadonlyMap<string, number> = new Map([
@@ -335,6 +340,19 @@ export function lowerWordExpressions(
   const addressType = (type: Node | undefined) =>
     simpleType(type, "usize") ||
     (integerIndices && (simpleType(type, "i32") || simpleType(type, "u32")));
+  const vectorDeclaration = (declaration: VariableDeclaration) => {
+    const { type, initializer } = declaration;
+    if (simpleType(type ?? undefined, "v128")) return true;
+    if (type || !(initializer instanceof CallExpression)) return false;
+    const op = operation(initializer);
+    const target = initializer.expression;
+    return op === "load" || (standaloneValues && Boolean(
+      operations.has(op ?? "") || laneOperation(initializer, injected) ||
+      wordShift(initializer, injected) || shuffleWords(initializer, injected) ||
+      (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
+        /^i(?:8x16|16x8|32x4|64x2)$/.test(target.text))
+    ));
+  };
   for (const fn of functions) {
     const pointers = new Map<string, Node>(
       fn.signature.parameters
@@ -360,6 +378,8 @@ export function lowerWordExpressions(
       )
         scalars.set(p.name.text, p.type.name.identifier.text);
     }
+    if (splitLocals && process.env["AS_SIMD_WORD_LOCAL_SCOPES"] === "1" && fn.body instanceof BlockStatement)
+      separateShadowedVectors(fn.body, seen, prefix, vectorDeclaration);
     let nested = false;
     const scopes = new WeakMap<Node, Node>();
     walk(fn.body!, (n, parent) => {
@@ -379,18 +399,7 @@ export function lowerWordExpressions(
         if (standaloneValues && !n.type && n.initializer instanceof IdentifierExpression)
           vectorAliases.set(name, n.initializer);
         if (scope) vectorScopes.set(name, scope);
-        if (
-          simpleType(n.type ?? undefined, "v128") ||
-          (!n.type && n.initializer && (operation(n.initializer) === "load" ||
-            (standaloneValues && n.initializer instanceof CallExpression &&
-              (operations.has(operation(n.initializer) ?? "") ||
-                laneOperation(n.initializer, injected) || wordShift(n.initializer, injected) ||
-                shuffleWords(n.initializer, injected) ||
-                (splitLocals && n.initializer.expression instanceof IdentifierExpression &&
-                  injected.includes(n.initializer.expression.text) &&
-                  /^i(?:8x16|16x8|32x4|64x2)$/.test(n.initializer.expression.text))))))
-        )
-          vectors.add(name);
+        if (vectorDeclaration(n)) vectors.add(name);
       }
     });
     if (nested) continue;

@@ -107,6 +107,17 @@ export function fromEffects(src: usize, dst: usize): i32 {
   return calls;
 }
 
+export function shadowed(src: usize, dst: usize, count: u32): void {
+  let value = v128.load(src);
+  while (count--) {
+    let value = v128.load(src, 16);
+    value = rotate(i32x4.add(value, value));
+    v128.store(dst, value, 16);
+  }
+  value = rotate(value);
+  v128.store(dst, value);
+}
+
 `);
 
 async function compile(profile) {
@@ -116,10 +127,11 @@ async function compile(profile) {
     ...(native ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"]),
     "-o", file], {
     env: { ...process.env,
-      AS_SIMD_WORD_VALUES: ["fused", "assignments", "reuse", "locals"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_ASSIGNMENTS: ["assignments", "reuse", "locals"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_REUSE_RESULTS: ["reuse", "locals"].includes(profile) ? "1" : "0",
-      AS_SIMD_WORD_LOCALS: profile === "locals" ? "1" : "0",
+      AS_SIMD_WORD_VALUES: ["fused", "assignments", "reuse", "locals", "scopes"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_ASSIGNMENTS: ["assignments", "reuse", "locals", "scopes"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_REUSE_RESULTS: ["reuse", "locals", "scopes"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_LOCALS: ["locals", "scopes"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_LOCAL_SCOPES: profile === "scopes" ? "1" : "0",
     },
   });
   const bytes = readFileSync(file);
@@ -132,6 +144,8 @@ const fused = await compile("fused");
 const assignments = await compile("assignments");
 const reuse = await compile("reuse");
 const locals = await compile("locals");
+const scopes = await compile("scopes");
+assert.notDeepEqual(scopes.bytes, locals.bytes);
 assert.notDeepEqual(locals.bytes, reuse.bytes);
 assert.notDeepEqual(reuse.bytes, assignments.bytes);
 assert.notDeepEqual(assignments.bytes, fused.bytes);
@@ -174,16 +188,17 @@ const results = [native.api, assignments.api, locals.api].map(api => {
 assert.deepEqual(results[1], results[0]);
 assert.deepEqual(results[2], results[0]);
 
-for (const name of ["repeated", "loopInitializer", "keepAlias", "escapingAlias"]) for (const count of [0, 1, 2, 64]) {
-  const outputs = [native.api, assignments.api, reuse.api, locals.api].map(api => {
+for (const name of ["repeated", "loopInitializer", "keepAlias", "escapingAlias", "shadowed"]) for (const count of [0, 1, 2, 64]) {
+  const outputs = [native.api, assignments.api, reuse.api, locals.api, scopes.api].map(api => {
     const start = api.space();
     new Uint8Array(api.memory.buffer).set(input, start);
     api[name](start, start + 32, count);
-    return new Uint8Array(api.memory.buffer).slice(start + 32, start + (name.endsWith("Alias") ? 64 : 48));
+    return new Uint8Array(api.memory.buffer).slice(start + 32, start + (name.endsWith("Alias") || name === "shadowed" ? 64 : 48));
   });
   assert.deepEqual(outputs[1], outputs[0]);
   assert.deepEqual(outputs[2], outputs[0]);
   assert.deepEqual(outputs[3], outputs[0]);
+  assert.deepEqual(outputs[4], outputs[0]);
 }
 
 const effects = [native.api, locals.api].map(api => {
