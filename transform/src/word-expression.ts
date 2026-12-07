@@ -92,6 +92,26 @@ function laneOperation(expr: CallExpression, injected: readonly string[]) {
   );
 }
 
+function wordShift(expr: CallExpression, injected: readonly string[]) {
+  const member = expr.expression;
+  if (!(member instanceof PropertyAccessExpression) ||
+      !(member.expression instanceof IdentifierExpression) ||
+      !injected.includes(member.expression.text) || expr.args.length !== 2) return;
+  const ns = member.expression.text;
+  const op = member.property.text;
+  if (ns === "v128") {
+    const type = genericLaneType(expr);
+    if (type && /^[iu]/.test(type) && (op === "shl" || op === "shr"))
+      return op + "<" + type + ">";
+  } else if (!expr.typeArguments?.length && /^i(?:8x16|16x8|32x4|64x2)$/.test(ns)) {
+    const bits = ns.slice(1).split("x")[0];
+    if (op === "shl") return "shl<i" + bits + ">";
+    if (op === "shr_s") return "shr<i" + bits + ">";
+    if (op === "shr_u") return "shr<u" + bits + ">";
+  }
+  return undefined;
+}
+
 function reduction(
   expr: CallExpression,
   injected: readonly string[],
@@ -255,6 +275,7 @@ export function lowerWordExpressions(
   if (shadowed) return [];
   const helpers = new Map<string, string>();
   const definitions: string[] = [];
+  const standaloneValues = process.env["AS_SIMD_WORD_VALUES"] === "1";
   const standaloneShuffles = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
     process.env["AS_SIMD_WORD_SHUFFLE_VALUES"] === "1";
   const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
@@ -300,7 +321,11 @@ export function lowerWordExpressions(
           pointers.set(name, scope);
         if (
           simpleType(n.type ?? undefined, "v128") ||
-          (!n.type && n.initializer && operation(n.initializer) === "load")
+          (!n.type && n.initializer && (operation(n.initializer) === "load" ||
+            (standaloneValues && n.initializer instanceof CallExpression &&
+              (operations.has(operation(n.initializer) ?? "") ||
+                laneOperation(n.initializer, injected) || wordShift(n.initializer, injected) ||
+                shuffleWords(n.initializer, injected)))))
         )
           vectors.add(name);
       }
@@ -342,7 +367,9 @@ export function lowerWordExpressions(
       if (!(node instanceof CallExpression)) return;
       const store = operation(node) === "store" && node.args.length === 2;
       const reduce = reduction(node, injected);
-      if (!store && !reduce) {
+      const value = !store && !reduce && standaloneValues &&
+        (operations.has(operation(node) ?? "") || laneOperation(node, injected) || wordShift(node, injected));
+      if (!store && !reduce && !value) {
         const shuffle = standaloneShuffles && shuffleWords(node, injected);
         if (!shuffle) return;
         const [lo, hi] = shuffle(["a.lo", "a.hi", "b.lo", "b.hi"]);
@@ -364,6 +391,7 @@ export function lowerWordExpressions(
       const argTypes = store ? ["usize"] : [];
       const steps: string[] = [];
       let budget = 32;
+      let vectorOps = 0;
       const match = (expr: Expression): string | undefined => {
         if (--budget < 0) return;
         if (expr instanceof IdentifierExpression && vectors.has(expr.text)) {
@@ -422,7 +450,9 @@ export function lowerWordExpressions(
         const shuffle =
           process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
           shuffleWords(expr, injected, vectors);
-        if (!op && !lane && !shuffle) return;
+        const shift = standaloneValues && wordShift(expr, injected);
+        if (!op && !lane && !shuffle && !shift) return;
+        if (op !== "load") vectorOps++;
         let low: string, high: string;
         if (
           op === "load" &&
@@ -458,6 +488,15 @@ export function lowerWordExpressions(
           const b = match(expr.args[1]);
           if (!a || !b) return;
           [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
+        } else if (shift) {
+          const word = match(expr.args[0]);
+          const amount = expr.args[1];
+          if (!word || !(amount instanceof IntegerLiteralExpression ||
+              (amount instanceof IdentifierExpression && scalars.get(amount.text) === "i32"))) return;
+          low = `${prefix}.lane.${shift}(${word}lo, ${word}hi, p${args.length})`;
+          high = prefix + ".lane.take_hi()";
+          args.push(amount);
+          argTypes.push("i32");
         } else if (lane) {
           const [method, arity, scalar] = lane;
           if (arity !== expr.args.length) return;
@@ -508,13 +547,15 @@ export function lowerWordExpressions(
         );
         return name;
       };
-      const result = match(node.args[store ? 1 : 0]);
-      if (!result) return;
+      const result = match(value ? node : node.args[store ? 1 : 0]);
+      if (!result || (value && vectorOps < 2)) return;
       const body = [
         ...steps,
         store
           ? `${prefix}.write(p0, ${result}lo, ${result}hi);`
-          : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
+          : value
+            ? `return new ${prefix}.Vector(${result}lo, ${result}hi);`
+            : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
       ].join("\n");
       const key = argTypes.join(",") + body;
       let helper = helpers.get(key);
@@ -528,6 +569,7 @@ export function lowerWordExpressions(
             : "";
         const resultType = store
           ? "void"
+          : value ? prefix + ".Vector"
           : reduce!.startsWith("bitmask")
             ? "i32"
             : "bool";
