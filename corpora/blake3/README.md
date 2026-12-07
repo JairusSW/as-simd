@@ -133,3 +133,11 @@ node corpora/blake3/count-allocations.mjs build/corpora/blake3/reuse-results.was
 ```
 
 For a 1 MiB hash, the candidate cut managed allocations from **923,648 to 135,168**. Use `locals` as the final argument to either timing runner to compare both builds with the existing profiles. The build checks the digest at block boundaries, chunk boundaries and both benchmark sizes.
+
+| Ryzen 7 7800X3D, 1 MiB | Plain SIMD | Upstream SWAR | SWAR slot reuse | SWAR two-word locals | Gain over slot reuse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,951 | 902 | 25.77 | 128.13 | 4.97× |
+| JavaScriptCore | 519 | 531 | 27.67 | 126.45 | 4.57× |
+| Wago | 2,129 | 897 | 20.50 | 94.46 | 4.61× |
+
+The table reports MiB/s from paired medians in both module orders. At 64 KiB, two-word locals reached 127.09 MiB/s in V8, 125.38 MiB/s in JavaScriptCore and 93.94 MiB/s in Wago. All three used the same six Wasm binaries. [Hub V8](../results/hub-blake3-word-locals-node-forward.jsonl), [Hub JavaScriptCore](../results/hub-blake3-word-locals-bun-forward.jsonl), [Hub Wago](../results/hub-blake3-word-locals-wago-forward.jsonl).
