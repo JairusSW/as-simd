@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const files = process.argv.slice(2);
-assert.equal(files.length, 4);
-assert.notDeepEqual(readFileSync(files[1]), readFileSync(files[2]));
-assert.notDeepEqual(readFileSync(files[2]), readFileSync(files[3]));
+assert.equal(files.length, 5);
+for (let i = 2; i < files.length; i++)
+  assert.notDeepEqual(readFileSync(files[i - 1]), readFileSync(files[i]));
 for (const file of files) {
   const {
     instance: { exports: api },

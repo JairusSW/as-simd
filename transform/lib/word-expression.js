@@ -358,7 +358,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
     const byteExtrema = (target === "x64" || target === "arm64" || byteExtremaSetting === "1") &&
         wordProfileEnabled("AS_SIMD_WORD_BYTE_EXTREMA");
     const broadcastMode = process.env["AS_SIMD_WORD_BROADCAST_MULTIPLY"];
-    const broadcastMultiply = broadcastMode === "1" || broadcastMode === "affine";
+    const residualFusion = broadcastMode === "residual";
+    const affineFusion = residualFusion || broadcastMode === "affine";
+    const broadcastMultiply = affineFusion || broadcastMode === "1";
     const halfwordScalars = broadcastMultiply || broadcastMode === "0";
     const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
     const unaryPermutations = new Map();
@@ -728,9 +730,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                     else {
                         const broadcast = broadcastMultiply && method === "mul<i16>"
                             ? terms.findIndex(halfwordSplat) : -1;
-                        const bias = broadcastMode === "affine" && method === "add<i16>"
+                        const bias = affineFusion && method === "add<i16>"
                             ? terms.findIndex(halfwordSplat) : -1;
                         const product = bias >= 0 && products.get(terms[1 - bias]);
+                        const residual = residualFusion && (method === "add<i16>" || method === "sub<i16>") &&
+                            products.get(terms[1]);
                         const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
                         const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
                         let helper = "lane." + method;
@@ -747,6 +751,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                         else if (product) {
                             steps[product.index] = "";
                             low = multiply([...product.operands, operands[bias * 2]]);
+                        }
+                        else if (residual) {
+                            steps[residual.index] = "";
+                            low = `${prefix}.affineBroadcast(${[...residual.operands, ...operands.slice(0, 2), String(method === "sub<i16>")].join(", ")})`;
                         }
                         else
                             low = `${prefix}.${helper}(${operands.join(", ")})`;

@@ -16,10 +16,16 @@ export { v128_swar as lane } from "./fallback";
 @inline export function multiplyBroadcast(
   lo: u64, hi: u64, coefficient: u64, bias: u64 = 0,
 ): u64 {
-  const factor = u64(u16(coefficient));
-  const high = broadcastProduct(hi, factor, bias);
+  return affineBroadcast(lo, hi, coefficient, bias, bias, false);
+}
+
+@inline export function affineBroadcast(
+  lo: u64, hi: u64, coefficient: u64, biasLo: u64, biasHi: u64, negate: bool,
+): u64 {
+  const factor = u64(u16(negate ? 0 - coefficient : coefficient));
+  const high = broadcastProduct(hi, factor, biasHi);
   remember_i16x8_high(high);
-  return v128_swar(broadcastProduct(lo, factor, bias), high);
+  return v128_swar(broadcastProduct(lo, factor, biasLo), high);
 }
 
 
