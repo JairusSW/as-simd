@@ -83,3 +83,5 @@ node corpora/blake3/count-allocations.mjs build/corpora/blake3/boxed-shuffle.was
 ```
 
 Pass `shuffles` as the final argument to either runner to compare all three builds under the host lock.
+
+The experimental `AS_SIMD_WORD_VALUES=1` pass also keeps intermediate results of nested integer shifts, bitwise operations, and lane arithmetic in integer words. It allocates the vector only when returning the result of the expression. Adding this flag to the constant-shuffle build command reduced the 1 MiB count further to **3,009,280**, down 78% from the original fallback. The full hash and isolated tests compare the result with native SIMD, including shift counts that wrap at the lane width.
