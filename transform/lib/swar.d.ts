@@ -6,6 +6,6 @@ export interface SwarOptimizationStats {
     rewrites: number;
 }
 type Width = 32 | 64;
-export declare function optimizeSwarExpressions(module: Module): SwarOptimizationStats;
+export declare function optimizeSwarExpressions(module: Module, functions?: ReadonlySet<number>): SwarOptimizationStats;
 export declare function integerConstantValue(expr: ExpressionRef, width: Width): bigint | null;
 export {};

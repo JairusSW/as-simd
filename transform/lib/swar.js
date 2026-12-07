@@ -468,12 +468,17 @@ function isLaneBroadcast(highMask, shift, laneMask, width) {
     }
     return occupied === all;
 }
-export function optimizeSwarExpressions(module) {
+export function optimizeSwarExpressions(module, functions) {
     let expressions = 0;
     let rewrites = 0;
     for (let pass = 0; pass < 8; pass++) {
         const optimizer = new SwarRewriter(module);
-        optimizer.run();
+        if (functions) {
+            for (const fn of functions)
+                optimizer.runFunction(fn);
+        }
+        else
+            optimizer.run();
         expressions += optimizer.expressions;
         rewrites += optimizer.rewrites;
         if (optimizer.rewrites === 0)

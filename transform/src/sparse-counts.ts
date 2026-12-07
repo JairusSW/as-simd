@@ -1,6 +1,6 @@
 import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
-import { integerConstantValue } from "./swar.js";
+import { integerConstantValue, optimizeSwarExpressions } from "./swar.js";
 
 const info = binaryen.getExpressionInfo;
 const signs = 0x8080808080808080n;
@@ -19,6 +19,7 @@ function maskedWord(node: binaryen.UnaryInfo): number | undefined {
 // Dense bit j maps to bit 7-floor(j/8) in byte j%8 of the sparse word.
 export class SparseCounts extends ExpressionRewriter {
   replacements = 0;
+  readonly changedFunctions = new Set<number>();
   private words = 0;
   private readonly expandBlocks = process.env["AS_SIMD_SPARSE_BLOCKS"] !== "0";
 
@@ -29,6 +30,7 @@ export class SparseCounts extends ExpressionRewriter {
     const sparse = this.expand(node.value, 0, 0);
     if (!sparse || this.words < 2) return expr;
     this.replacements++;
+    this.changedFunctions.add(this.currentFunction);
     return this.module.i32.wrap(this.module.i64.popcnt(sparse));
   }
 
@@ -76,4 +78,50 @@ export class SparseCounts extends ExpressionRewriter {
     if (left && right) return combine(left, right);
     return undefined;
   }
+}
+
+class GatherSites extends ExpressionRewriter {
+  readonly counts = new Set<number>();
+  readonly gathers = new Map<number, number>();
+
+  protected rewrite(expr: number): number {
+    const node = info(expr) as binaryen.BinaryInfo;
+    if (node.id === binaryen.UnaryId && node.op === binaryen.PopcntInt32)
+      this.counts.add(this.currentFunction);
+    if (node.id === binaryen.BinaryId && node.op === binaryen.MulInt64 &&
+        integerConstantValue(node.right, 64) === 0x0002040810204081n)
+      this.gathers.set(this.currentFunction, (this.gathers.get(this.currentFunction) ?? 0) + 1);
+    return expr;
+  }
+}
+
+export function optimizeSparseFunctions(module: binaryen.Module): number {
+  const sites = new GatherSites(module);
+  sites.run();
+  let name = "as-simd.sparse-count-probe";
+  while (module.getFunction(name)) name += ".";
+  const counts = new SparseCounts(module);
+  for (const fn of sites.counts) {
+    if ((sites.gathers.get(fn) ?? 0) < 2) continue;
+    const data = binaryen.getFunctionInfo(fn);
+    const probe = module.addFunction(name, data.params, data.results, data.vars,
+      module.copyExpression(data.body));
+    let matched: boolean;
+    try {
+      module.optimizeFunction(probe);
+      const trial = new SparseCounts(module);
+      trial.runFunction(probe);
+      matched = trial.replacements > 0;
+    } finally {
+      module.removeFunction(name);
+    }
+    if (!matched) continue;
+    module.optimizeFunction(fn);
+    counts.runFunction(fn);
+  }
+  // Forward the locals holding expanded comparison flags before cancelling
+  // the shift and multiply that broadcast each byte sign to a full mask.
+  for (const fn of counts.changedFunctions) module.optimizeFunction(fn);
+  if (counts.replacements) optimizeSwarExpressions(module, counts.changedFunctions);
+  return counts.replacements;
 }

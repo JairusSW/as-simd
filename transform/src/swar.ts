@@ -793,7 +793,7 @@ function isLaneBroadcast(
   return occupied === all;
 }
 
-export function optimizeSwarExpressions(module: Module): SwarOptimizationStats {
+export function optimizeSwarExpressions(module: Module, functions?: ReadonlySet<number>): SwarOptimizationStats {
   let expressions = 0;
   let rewrites = 0;
 
@@ -804,7 +804,9 @@ export function optimizeSwarExpressions(module: Module): SwarOptimizationStats {
   // in two sweeps; the cap is a defensive guard for future rules.
   for (let pass = 0; pass < 8; pass++) {
     const optimizer = new SwarRewriter(module);
-    optimizer.run();
+    if (functions) {
+      for (const fn of functions) optimizer.runFunction(fn);
+    } else optimizer.run();
     expressions += optimizer.expressions;
     rewrites += optimizer.rewrites;
     if (optimizer.rewrites === 0) break;

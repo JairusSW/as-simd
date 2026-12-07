@@ -8,7 +8,7 @@ import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js"
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
-import { SparseCounts } from "./sparse-counts.js";
+import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import {
@@ -99,6 +99,10 @@ export default class AsSimdTransform extends Transform {
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
     vectors.scheduleInlinedLoops();
+    if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "local") {
+      const rewrites = optimizeSparseFunctions(module);
+      if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") console.error(`[as-simd] rewrote ${rewrites} function-local sparse counts`);
+    }
     if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "1") {
       module.optimize();
       const counts = new SparseCounts(module);
