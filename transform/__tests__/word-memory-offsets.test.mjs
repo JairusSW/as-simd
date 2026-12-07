@@ -18,13 +18,13 @@ export function far(src: usize, dst: usize): void {
 `,
 );
 
-async function compile(name, featureArgs, offsets) {
+async function compile(name, featureArgs, offsets, entry = source) {
   const file = dir + "/" + name + ".wasm";
   const wat = dir + "/" + name + ".wat";
   execFileSync(
     "node_modules/.bin/asc",
     [
-      source,
+      entry,
       "--config",
       "none",
       "--runtime",
@@ -101,3 +101,36 @@ for (const variant of [control, immediate, shared])
 console.log(
   "Immediate offsets preserved overlap, non-wrapping addresses, shared memory and whole-vector traps.",
 );
+
+writeFileSync(
+  dir + "/user-load.ts",
+  `
+export function marker<T>(ptr: usize, offset: usize = 0): T {
+  return <T>(ptr + offset + 42);
+}
+`,
+);
+const shadowed = dir + "/shadowed.ts";
+writeFileSync(
+  shadowed,
+  `
+import { marker as load } from "./user-load";
+${readFileSync(source, "utf8")}
+export function marker(): u64 { return load<u64>(0); }
+`,
+);
+const shadowedControl = await compile(
+  "shadowed-control",
+  fallback,
+  false,
+  shadowed,
+);
+const shadowedImmediate = await compile(
+  "shadowed-immediate",
+  fallback,
+  true,
+  shadowed,
+);
+assert.equal(shadowedImmediate.wat, shadowedControl.wat);
+assert.equal(shadowedImmediate.api.marker(), 42n);
+assert.deepEqual(run(shadowedImmediate), expected);
