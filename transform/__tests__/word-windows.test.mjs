@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const dir = "build/word-window-tests";
+mkdirSync(dir, { recursive: true });
+const source = dir + "/input.ts";
+writeFileSync(
+  source,
+  `
+import { v128_swar } from "../../assembly/v128/fallback";
+import { i8x16_swar, remember_i8x16_high } from "../../assembly/v128/lanes";
+export function high(): u64 { return v128_swar.take_hi(); }
+export function laneHigh(): u64 { return i8x16_swar.take_hi(); }
+export function prime(): void {
+  v128_swar(0, 0x1234);
+  remember_i8x16_high(0x5678);
+}
+export function window(dst: usize, src: usize): void {
+  v128.store(dst, i8x16.max_u(i8x16.max_u(v128.load(src, 4), v128.load(src, 5)), v128.load(src, 6)));
+}
+export function oddWindow(dst: usize, src: usize): void {
+  v128.store(dst, i8x16.min_u(i8x16.min_u(v128.load(src), v128.load(src, 2)), v128.load(src, 7)));
+}
+export function compare(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, i8x16.max_u(v128.load(a), v128.load(b)));
+  v128.store(dst, i8x16.min_u(v128.load(a), v128.load(b)), 16);
+}
+`,
+);
+
+async function compile(mode, shared = false) {
+  const name = shared ? "shared" : mode;
+  const out = dir + "/" + name + ".wasm";
+  execFileSync(
+    "node_modules/.bin/asc",
+    [
+      source,
+      "--config",
+      "none",
+      "--disable",
+      "simd",
+      "--runtime",
+      "stub",
+      "--transform",
+      "./transform",
+      "-O3",
+      "-o",
+      out,
+      ...(shared
+        ? ["--enable", "threads", "--sharedMemory", "--maximumMemory", "4"]
+        : []),
+    ],
+    {
+      env: {
+        ...process.env,
+        AS_SIMD_WORD_IMMEDIATE_OFFSETS: "1",
+        AS_SIMD_WORD_BYTE_EXTREMA: "1",
+        AS_SIMD_WORD_WINDOWS: mode,
+      },
+    },
+  );
+  const bytes = readFileSync(out);
+  const {
+    instance: { exports: api },
+  } = await WebAssembly.instantiate(bytes);
+  return { api, bytes };
+}
+
+function run({ api }) {
+  const base = api.memory.grow(1) * 65536;
+  const mem = new Uint8Array(api.memory.buffer);
+  const read = (offset) => BigInt.asUintN(64, offset());
+  const pattern = Uint8Array.from(
+    { length: 64 },
+    (_, i) => (i * 97 + 109) & 255,
+  );
+  const test = (name, offsets, extremum) => {
+    for (const dst of [base, base + 13, base + 40]) {
+      mem.set(pattern, base);
+      const expected = pattern.slice();
+      expected.set(
+        Uint8Array.from({ length: 16 }, (_, i) =>
+          extremum(...offsets.map((offset) => pattern[i + offset])),
+        ),
+        dst - base,
+      );
+      api[name](dst, base);
+      assert.deepEqual(mem.slice(base, base + 64), expected);
+    }
+  };
+  test("window", [4, 5, 6], Math.max);
+  test("oddWindow", [0, 2, 7], Math.min);
+
+  for (let i = 0; i < 24; i++) mem[mem.length - 24 + i] = (i * 229 + 31) & 255;
+  const tail = mem.slice(-24);
+  const packed = (bytes) =>
+    new DataView(bytes.buffer, bytes.byteOffset, 8).getBigUint64(0, true);
+  const goodFirst = packed(tail.slice(16));
+  const goodTwo = packed(
+    Uint8Array.from({ length: 8 }, (_, i) =>
+      Math.max(tail[15 + i], tail[16 + i]),
+    ),
+  );
+  for (const [addr, high, laneHigh] of [
+    [mem.length - 19, 0x1234n, 0x5678n],
+    [mem.length - 20, goodFirst, 0x5678n],
+    [mem.length - 21, goodTwo, goodTwo],
+  ]) {
+    api.prime();
+    assert.throws(() => api.window(base, addr), WebAssembly.RuntimeError);
+    assert.equal(read(api.high), high);
+    assert.equal(read(api.laneHigh), laneHigh);
+  }
+  api.prime();
+  assert.throws(
+    () => api.window(mem.length - 8, base),
+    WebAssembly.RuntimeError,
+  );
+  assert.deepEqual(mem.slice(-24), tail);
+  assert.equal(read(api.high), read(api.laneHigh));
+
+  const a = base + 1,
+    b = base + 18,
+    dst = base + 35;
+  for (let pair = 0; pair < 65536; pair += 16) {
+    for (let i = 0; i < 16; i++) {
+      mem[a + i] = (pair + i) & 255;
+      mem[b + i] = (pair + i) >>> 8;
+    }
+    api.compare(dst, a, b);
+    for (let i = 0; i < 16; i++) {
+      assert.equal(mem[dst + i], Math.max(mem[a + i], mem[b + i]));
+      assert.equal(mem[dst + 16 + i], Math.min(mem[a + i], mem[b + i]));
+    }
+  }
+}
+
+const baseline = await compile("0");
+const direct = await compile("direct");
+const window = await compile("1");
+assert.notDeepEqual(direct.bytes, baseline.bytes);
+assert.notDeepEqual(window.bytes, direct.bytes);
+for (const variant of [baseline, direct, window, await compile("1", true)])
+  run(variant);
+console.log(
+  "Byte windows preserved aliasing, scratch words at each trapping load, shared memory and all unsigned byte comparisons.",
+);

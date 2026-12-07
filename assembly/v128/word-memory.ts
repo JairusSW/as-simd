@@ -3,6 +3,7 @@ import { v128_swar } from "./fallback";
 import { remember_i8x16_high, remember_i16x8_high } from "./lanes";
 export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 export { remember_i32x4_high } from "./lanes";
+export { remember_i8x16_high } from "./lanes";
 export { v128_swar as lane } from "./fallback";
 
 
@@ -43,6 +44,26 @@ export { v128_swar as lane } from "./fallback";
   const hi = saturatingAddWord<T>(aHi, bHi);
   if (sizeof<T>() == 1) remember_i8x16_high(hi);
   else remember_i16x8_high(hi);
+  return v128_swar(lo, hi);
+}
+
+/** The guarded subtraction supplies a borrow in each byte's low seven bits.
+ * Different top bits decide the comparison by themselves. */
+@inline export function byteExtremum<Max>(a: u64, b: u64): u64 {
+  const top: u64 = 0x8080808080808080;
+  const delta = a ^ b;
+  const lowDifference = (a | top) - (b & ~top);
+  const less = ((delta & b) | (~delta & ~lowDifference)) & top;
+  const mask = (less >> 7) * 0xff;
+  return (isBoolean<Max>() ? a : b) ^ (delta & mask);
+}
+
+@inline export function byteExtrema<Max>(
+  aLo: u64, aHi: u64, bLo: u64, bHi: u64,
+): u64 {
+  const lo = byteExtremum<Max>(aLo, bLo);
+  const hi = byteExtremum<Max>(aHi, bHi);
+  remember_i8x16_high(hi);
   return v128_swar(lo, hi);
 }
 

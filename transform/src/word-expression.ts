@@ -36,7 +36,7 @@ import {
 } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 
-const memoryNames = new Set(["load", "store", "ASC_FEATURE_THREADS"]);
+const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 
 const operations: ReadonlyMap<string, number> = new Map([
   ["not", 1],
@@ -292,6 +292,81 @@ function pureAddress(expr: Expression, pointers: Map<string, Node>): boolean {
   );
 }
 
+/** Identify three consecutive evaluations of the same local input cursor.
+ * Keep their original tree on the boundary path where a later load can trap. */
+function wordWindow(expr: Expression, injected: readonly string[]) {
+  if (!(expr instanceof CallExpression) || expr.args.length !== 2) return;
+  const method = laneOperation(expr, injected)?.[0] ?? operation(expr);
+  if (!method || !["max<u8>", "min<u8>", "and", "or", "xor"].includes(method)) return;
+  const [first, last] = expr.args;
+  if (!(first instanceof CallExpression) || first.args.length !== 2 ||
+      (laneOperation(first, injected)?.[0] ?? operation(first)) !== method) return;
+  const loads = [...first.args, last];
+  let name: string | undefined;
+  const offsets: number[] = [];
+  for (const load of loads) {
+    if (!(load instanceof CallExpression) || operation(load) !== "load" ||
+        load.args.length < 1 || load.args.length > 2) return;
+    const [ptr, literal] = load.args;
+    if (!(ptr instanceof IdentifierExpression) || (name && name !== ptr.text)) return;
+    if (literal && !(literal instanceof IntegerLiteralExpression)) return;
+    const offset = literal ? i64_to_f64(literal.value) : 0;
+    if (offset < 0 || offset > 0xfffffff7) return;
+    name = ptr.text;
+    offsets.push(offset);
+  }
+  const [start, middle, end] = offsets;
+  if (start >= middle || middle >= end || end - start >= 8) return;
+  return { method, start, middle, end };
+}
+
+function windowStore(
+  window: NonNullable<ReturnType<typeof wordWindow>>,
+  prefix: string,
+  result: string,
+  store: string,
+  reuseLoads: boolean,
+): string {
+  const { method, start, middle, end } = window;
+  const combineWords = (a: string, b: string) =>
+    method === "max<u8>" || method === "min<u8>"
+      ? `${prefix}.byteExtremum<${method.startsWith("max") ? "bool" : "i32"}>(${a}, ${b})`
+      : combine(method, [a, b]);
+  const offset = (middle - start) * 8;
+  const shift = (end - start) * 8;
+  const advanced = (lo: string, hi: string, bits: number) =>
+    `(${lo} >> ${bits}) | (${hi} << ${64 - bits})`;
+  const rememberByte = method.endsWith("<u8>")
+    ? `${prefix}.remember_i8x16_high(${result}hi);`
+    : "";
+  const tailLoads = reuseLoads
+    ? `const endHi = load<u64>(p1, ${end + 8});
+        const tail = endHi >> ${64 - shift};
+        const midLo = ${advanced("lo", "hi", offset)};
+        const midHi = ${advanced("hi", "tail", offset)};
+        const endLo = ${advanced("lo", "hi", shift)};`
+    : `const midLo = load<u64>(p1, ${middle});
+        const midHi = load<u64>(p1, ${middle + 8});
+        const endLo = load<u64>(p1, ${end});
+        const endHi = load<u64>(p1, ${end + 8});`;
+  return `
+    if (!ASC_FEATURE_THREADS) {
+      const limit = u64(memory.size()) << 16;
+      if (limit >= ${end + 16} && u64(p1) <= limit - ${end + 16}) {
+        const lo = load<u64>(p1, ${start});
+        const hi = load<u64>(p1, ${start + 8});
+        ${tailLoads}
+        const ${result}lo = ${combineWords(combineWords("lo", "midLo"), "endLo")};
+        const ${result}hi = ${combineWords(combineWords("hi", "midHi"), "endHi")};
+        ${rememberByte}
+        ${prefix}.remember(${result}hi);
+        ${store}
+        return;
+      }
+    }
+  `;
+}
+
 /** Materialize vector inputs in source order before storing or reducing. */
 export function lowerWordExpressions(
   source: Source,
@@ -322,6 +397,8 @@ export function lowerWordExpressions(
     ? simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
       wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS")
     : offsetSetting === "1";
+  const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
+  let windows = windowMode === "1" || windowMode === "direct";
   for (const statement of source.statements)
     walk(statement, (node) => {
       if (node instanceof FunctionDeclaration && node.body)
@@ -332,12 +409,15 @@ export function lowerWordExpressions(
         reserved.has(node.name.text)
       )
         shadowed = true;
-      if (immediateOffsets && (
+      if ((windows || immediateOffsets) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           memoryNames.has(node.name.text)) ||
         (node instanceof ImportStatement && node.namespaceName &&
           memoryNames.has(node.namespaceName.text))
-      )) immediateOffsets = false;
+      )) {
+        immediateOffsets = false;
+        windows = false;
+      }
       if (
         (node as FunctionDeclaration).typeParameters?.some((p) =>
           reserved.has(p.name.text),
@@ -358,6 +438,7 @@ export function lowerWordExpressions(
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const { add32, rotate32 } = packedArithmeticSchedule();
   const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
+  const byteExtrema = process.env["AS_SIMD_WORD_BYTE_EXTREMA"] === "1";
   const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
   if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
@@ -727,9 +808,10 @@ export function lowerWordExpressions(
             high = packedAdd32(operands.filter((_, i) => i % 2 !== 0), add32 === "carry");
           } else {
             const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
-            const helper = addSat
-              ? method.replace("add_sat", "saturatingAddUnsigned")
-              : "lane." + method;
+            const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
+            let helper = "lane." + method;
+            if (addSat) helper = method.replace("add_sat", "saturatingAddUnsigned");
+            if (byteExtremum) helper = `byteExtrema<${method.startsWith("max") ? "bool" : "i32"}>`;
             low = `${prefix}.${helper}(${operands.join(", ")})`;
             high = prefix + ".lane.take_hi()";
           }
@@ -793,7 +875,9 @@ export function lowerWordExpressions(
         args.push(Node.createIdentifierExpression(slot, node.range));
         argTypes.push(prefix + ".Vector | null");
       }
+      const window = windows && store && wordWindow(node.args[1], injected);
       const body = [
+        ...(window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1")] : []),
         ...steps,
         store
           ? storeInstruction
