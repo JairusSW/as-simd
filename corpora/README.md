@@ -985,6 +985,17 @@ For the SIMD-free experiment, run `sh corpora/chacha20/swar-build.sh` after the 
 
 Adding private result-slot reuse improved the 64 KiB SIMD-free ChaCha20 build by another **2.31× on M4/V8** in the two process orders. It also passed the 4,096-block OpenSSL check. Pass `reuse` as the second argument to the measurement script to reproduce this comparison. [Forward](results/arm64-chacha20-reuse-node-forward.jsonl), [reverse](results/arm64-chacha20-reuse-node-reverse.jsonl).
 
+The two-word local experiment raised M4 ChaCha20 throughput from **18.02 to 22.20 MiB/s in V8** and **22.28 to 28.84 MiB/s in JavaScriptCore** over slot reuse. The 24-program SIMD-free cohort reached **1.045× in V8 and 1.030× in JavaScriptCore** in the geometric mean, with the largest gain on packed byte swap (2.20× and 1.66×). All 24 outputs matched the native SIMD build on tails, unaligned inputs and overlap cases. The M4 was on AC power and running background desktop and VM work. [ChaCha20 V8](results/arm64-word-locals-chacha20-node-forward.jsonl), [ChaCha20 JavaScriptCore](results/arm64-word-locals-chacha20-bun-forward.jsonl), [cohort V8](results/arm64-word-locals-cohort-node-forward.jsonl), [cohort JavaScriptCore](results/arm64-word-locals-cohort-bun-forward.jsonl).
+
+The ChaCha20 build emits `swar-reuse.wasm` and `swar-locals.wasm`. To reproduce the cohort comparison, compile the same source twice with the settings below and repeat with `AS_SIMD_WORD_LOCALS=0` and a second output path. In the applications runner, use the Twitter payload with `65536 4194304` for ChaCha20 or `65536 16777216` for the cohort. Reverse the module arguments in a new process under the host timing lock.
+
+```sh
+AS_SIMD_TARGET=x64 AS_SIMD_WORD_VALUES=1 AS_SIMD_WORD_SHUFFLE_VALUES=1 \
+  AS_SIMD_WORD_ASSIGNMENTS=1 AS_SIMD_WORD_REUSE_RESULTS=1 AS_SIMD_WORD_LOCALS=1 \
+  node_modules/.bin/asc corpora/applications/index.ts --config none --disable simd -O3 \
+  --transform ./transform -o build/cohort-locals.wasm
+```
+
 ### Population counts in bitmap words
 
 The scalar SWAR transform recognizes the 32- and 64-bit software population count that combines 2-, 4-, and 8-bit groups and multiplies by repeated ones to sum the bytes. It emits Wasm `popcnt` and preserves intermediate assignments when later code observes them. For native SIMD source, the x64 transform recognizes the sum of per-byte bit counts within each 64-bit lane. It keeps both words in GP registers for the final stores. The benchmark computes a count per 64-bit bitmap word for indexing, intersection, or Hamming distance. [SWAR source](word-popcount/index.ts), [SIMD source](word-popcount/simd.ts), [handwritten GP](word-popcount/hand-lanes.ts).
