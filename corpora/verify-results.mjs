@@ -243,6 +243,8 @@ for (const [host, target] of [["arm64", "portable"], ["hub", "x64"]]) {
   }
 }
 const pairs = [
+  ["arm64-chacha20-reuse-node-forward", "chacha20/swar-assignments", "chacha20/swar-reuse"],
+  ["arm64-chacha20-reuse-node-reverse", "chacha20/swar-reuse", "chacha20/swar-assignments"],
   ...["plain", "swar", "swar-values"].flatMap(base => {
     const prefix = "arm64-chacha20-assignments-node-" + base + "-";
     return [[prefix + "forward", "chacha20/" + base, "chacha20/swar-assignments"],
@@ -878,7 +880,7 @@ for (const [receipt, baseline, candidate] of pairs) {
   const sparseLocal = /^(hub|arm64)-sparselocal-/.test(receipt);
   const sparseCounts = /^hub-sparse(?:direct|blocks)?-(?:node|bun)-/.test(receipt);
   const packedCohort = sparseLocal || sparseCounts || /^hub-(?:packedcohort|ctorcohort|inlinecohort|maskcohort)-/.test(receipt);
-  const chachaAssignments = receipt.startsWith("arm64-chacha20-assignments-");
+  const chachaAssignments = /^arm64-chacha20-(assignments|reuse)-/.test(receipt);
   if (chachaAssignments || packedCohort || equalityRecords || baseline.startsWith("q15/") || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const document = receipt.startsWith("hub-appswizzle-canada-") ? "canada" : "twitter";
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", document + ".min.json"));
