@@ -243,6 +243,11 @@ for (const [host, target] of [["arm64", "portable"], ["hub", "x64"]]) {
   }
 }
 const pairs = [
+  ...["plain", "swar", "swar-values"].flatMap(base => {
+    const prefix = "arm64-chacha20-assignments-node-" + base + "-";
+    return [[prefix + "forward", "chacha20/" + base, "chacha20/swar-assignments"],
+      [prefix + "reverse", "chacha20/swar-assignments", "chacha20/" + base]];
+  }),
   ...q15Pairs,
   ...packedCohortPairs,
   ...reductionPairs,
@@ -873,7 +878,8 @@ for (const [receipt, baseline, candidate] of pairs) {
   const sparseLocal = /^(hub|arm64)-sparselocal-/.test(receipt);
   const sparseCounts = /^hub-sparse(?:direct|blocks)?-(?:node|bun)-/.test(receipt);
   const packedCohort = sparseLocal || sparseCounts || /^hub-(?:packedcohort|ctorcohort|inlinecohort|maskcohort)-/.test(receipt);
-  if (packedCohort || equalityRecords || baseline.startsWith("q15/") || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
+  const chachaAssignments = receipt.startsWith("arm64-chacha20-assignments-");
+  if (chachaAssignments || packedCohort || equalityRecords || baseline.startsWith("q15/") || baseline.startsWith("endian/") || baseline.startsWith("compact-backedge/") || baseline.startsWith("word-popcount/") || baseline.startsWith("bit-select/") || baseline.startsWith("xxhash64/") || receipt.startsWith("hub-finalizers-") || receipt.startsWith("hub-chacha20-")) {
     const document = receipt.startsWith("hub-appswizzle-canada-") ? "canada" : "twitter";
     const payload = readFileSync(resolve(corpus, "../../json-as/assembly/__benches__/payloads", document + ".min.json"));
     const hash = createHash("sha256").update(payload).digest("hex");
@@ -882,7 +888,7 @@ for (const [receipt, baseline, candidate] of pairs) {
     const cursorSize = receipt.startsWith("hub-cursorsize-");
     const permSize = /^hub-perm(size|tail)-/.test(receipt);
     const length = scalarCrcStream || permSize || cursorSize || portable || sizedHash || receipt.startsWith("hub-median-") ? Number(receipt.split("-")[3]) : 65536;
-    const roundBytes = sparseLocal || receipt.startsWith("hub-sparseblocks-") ? 4194304 : sparseCounts ? 2097152 : packedCohort ? 1048576 : equalityRecords ? 33554432 : permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
+    const roundBytes = chachaAssignments ? 1048576 : sparseLocal || receipt.startsWith("hub-sparseblocks-") ? 4194304 : sparseCounts ? 2097152 : packedCohort ? 1048576 : equalityRecords ? 33554432 : permSize ? (length < 1024 ? 8388608 : 67108864) : cursorSize ? (length === 64 ? 8388608 : 67108864) : receipt.startsWith("hub-chacha20-") ? 33554432 : portable ? 67108864 : sizedHash && length <= 256 ? 8388608 : 134217728;
     const arm = receipt.startsWith("arm64-");
     if (rows.some(r => r.arch !== (arm ? "arm64" : "x64") || r.inputSha256 !== hash || r.length !== length ||
         r.callsPerRound !== roundBytes / length || r.engine !== (receipt.includes("-bun-") ? "JavaScriptCore" : "V8")))

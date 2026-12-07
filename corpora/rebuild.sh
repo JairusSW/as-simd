@@ -59,6 +59,7 @@ node corpora/compact-backedge/individual.mjs build
 node corpora/compact-backedge/individual.mjs build-jsc
 sh corpora/xxhash64/build.sh
 sh corpora/chacha20/build.sh
+sh corpora/chacha20/swar-build.sh
 sh corpora/word-popcount/build.sh
 sh corpora/compact-backedge/build.sh
 sh corpora/utf-length/packed/build.sh
