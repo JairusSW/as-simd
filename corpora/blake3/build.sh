@@ -9,7 +9,8 @@ case "$suite" in
   reuse) profiles="plain-simd upstream-swar optimized-simd assignments reuse-results";;
   locals) profiles="plain-simd upstream-swar optimized-simd assignments reuse-results word-locals";;
   scopes) profiles="plain-simd upstream-swar optimized-simd assignments reuse-results word-locals word-locals-inline word-locals-scoped";;
-  *) echo "Usage: $0 [blake-as checkout] [all|reuse|locals|scopes]" >&2; exit 2;;
+  scratch) profiles="plain-simd upstream-swar optimized-simd word-locals-scoped word-locals-scratch-expose word-locals-scratch-1";;
+  *) echo "Usage: $0 [blake-as checkout] [all|reuse|locals|scopes|scratch]" >&2; exit 2;;
 esac
 revision=8fe38da6d569e0366fe2de6a6b43bff4a56d49b9
 mkdir -p "$out/upstream"
@@ -24,6 +25,7 @@ for profile in $profiles; do
   locals=0
   scopes=0
   inline=
+  scratch=
   case "$profile" in
     plain-simd) set -- --enable simd;;
     upstream-swar) swar=1; set -- --disable simd;;
@@ -36,18 +38,21 @@ for profile in $profiles; do
       case "$profile" in
         word-locals*) locals=1;;
       esac
-      if [ "$profile" = word-locals-scoped ]; then scopes=1; fi
-      if [ "$profile" = word-locals-inline ]; then inline=1; fi
+      case "$profile" in
+        word-locals-scoped) scopes=1;;
+        word-locals-inline) inline=1;;
+        word-locals-scratch-*) scopes=1; scratch=${profile##*-};;
+      esac
       set -- --disable simd --transform ./transform --exportRuntime;;
   esac
   AS_SIMD_OPTIMIZE=$optimize AS_SIMD_TARGET=x64 \
     AS_SIMD_WORD_SHUFFLE_VALUES=$words AS_SIMD_WORD_VALUES=$words \
     AS_SIMD_WORD_ASSIGNMENTS=$words AS_SIMD_WORD_REUSE_RESULTS=$reuse AS_SIMD_WORD_LOCALS=$locals \
-    AS_SIMD_WORD_LOCAL_SCOPES=$scopes AS_SIMD_INLINE_WORDS=$inline \
+    AS_SIMD_WORD_LOCAL_SCOPES=$scopes AS_SIMD_INLINE_WORDS=$inline AS_SIMD_WORD_SCRATCH=$scratch \
     node_modules/.bin/asc "$out/entry.ts" --config none --enable bulk-memory -O3 \
     --use "USE_SWAR=$swar" "$@" -o "$out/$profile.wasm"
 done
 case "$suite" in
   all) node corpora/blake3/run.mjs "$out" check-polyfill;;
-  reuse|locals|scopes) node corpora/blake3/run.mjs "$out" check "$suite";;
+  reuse|locals|scopes|scratch) node corpora/blake3/run.mjs "$out" check "$suite";;
 esac

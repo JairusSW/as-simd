@@ -14,6 +14,7 @@ if (suite === "assignments") profiles.push("word-values", "assignments");
 if (["reuse", "locals", "scopes"].includes(suite)) profiles.push("assignments", "reuse-results");
 if (suite === "locals" || suite === "scopes") profiles.push("word-locals");
 if (suite === "scopes") profiles.push("word-locals-inline", "word-locals-scoped");
+if (suite === "scratch") profiles.push("word-locals-scoped", "word-locals-scratch-expose", "word-locals-scratch-1");
 const maxSize = 1024 * 1024;
 const input = Uint8Array.from({ length: maxSize }, (_, i) => i % 251);
 const variants = [];

@@ -9,6 +9,7 @@ import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
+import { localizeWordScratch } from "./word-scratch.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import { insertJSONEscapeCopyIntrinsic, insertWideIntrinsicKernels, } from "./wide-intrinsics.js";
 const CLEANUP_PASSES = [
@@ -131,6 +132,29 @@ export default class AsSimdTransform extends Transform {
             console.error(`[as-simd] auto-injected vectors in ${this.fallbackSources} source(s); ` +
                 `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`);
         }
-        return copiesFused + vectors.rewrites + stats.rewrites + loops + constants + wideKernels > 0;
+        let scratch = 0;
+        const scratchMode = process.env["AS_SIMD_WORD_SCRATCH"];
+        if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
+            (scratchMode === "1" || scratchMode === "expose")) {
+            const level = binaryen.getOptimizeLevel();
+            const shrink = binaryen.getShrinkLevel();
+            try {
+                binaryen.setOptimizeLevel(this.program.options.optimizeLevelHint);
+                binaryen.setShrinkLevel(this.program.options.shrinkLevelHint);
+                module.optimize();
+            }
+            finally {
+                binaryen.setOptimizeLevel(level);
+                binaryen.setShrinkLevel(shrink);
+            }
+            if (scratchMode === "1") {
+                scratch = localizeWordScratch(module);
+                if (scratch)
+                    module.runPasses(["simplify-locals", "vacuum"]);
+                if (debug)
+                    console.error(`[as-simd] localized ${scratch} word scratch accesses`);
+            }
+        }
+        return copiesFused + vectors.rewrites + stats.rewrites + loops + constants + wideKernels + scratch > 0;
     }
 }

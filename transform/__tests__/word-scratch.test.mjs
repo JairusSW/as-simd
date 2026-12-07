@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import binaryen from "assemblyscript/binaryen";
+import { localizeWordScratch } from "../lib/word-scratch.js";
+
+const wasm = binaryen.parseText(`(module
+  (import "env" "observe" (func $observe (result i64)))
+  (memory 1)
+  (global $word (mut i64) (i64.const 0))
+  (global $exported (export "exported") (mut i64) (i64.const 0))
+  (func (export "peek") (result i64) (global.get $word))
+  (func (export "arithmetic") (param i64) (result i64)
+    (global.set $word (local.get 0))
+    (global.set $word (i64.add (global.get $word) (i64.const 4)))
+    (global.get $word))
+  (func (export "acrossCall") (result i64) (local i64)
+    (global.set $word (i64.const 7))
+    (local.set 0 (call $observe))
+    (global.set $word (i64.const 8))
+    (local.get 0))
+  (func (export "acrossTrap") (param i32)
+    (global.set $word (i64.const 10))
+    (global.set $word (i64.load (local.get 0))))
+  (func (export "acrossDiv") (param i64)
+    (global.set $word (i64.const 20))
+    (global.set $word (i64.div_u (i64.const 8) (local.get 0))))
+  (func (export "acrossBranch") (param i32)
+    (global.set $word (i64.const 31))
+    (block $exit
+      (br_if $exit (local.get 0))
+      (global.set $word (i64.const 32))))
+  (func (export "writeExport") (param i64)
+    (global.set $exported (local.get 0))
+    (global.set $exported (global.get $exported))))`);
+wasm.setFeatures(wasm.getFeatures() | binaryen.Features.MutableGlobals);
+const original = wasm.emitBinary();
+assert.equal(localizeWordScratch(wasm), 2);
+assert.equal(wasm.validate(), 1);
+for (const candidate of [original, wasm.emitBinary()]) {
+  let api;
+  const { instance } = await WebAssembly.instantiate(candidate, {
+    env: { observe: () => api.peek() },
+  });
+  api = instance.exports;
+  assert.equal(api.arithmetic(42n), 46n);
+  assert.equal(api.peek(), 46n);
+  assert.equal(api.acrossCall(), 7n);
+  assert.equal(api.peek(), 8n);
+  assert.throws(() => api.acrossTrap(65529), WebAssembly.RuntimeError);
+  assert.equal(api.peek(), 10n);
+  assert.throws(() => api.acrossDiv(0n), WebAssembly.RuntimeError);
+  assert.equal(api.peek(), 20n);
+  api.acrossBranch(1);
+  assert.equal(api.peek(), 31n);
+  api.acrossBranch(0);
+  assert.equal(api.peek(), 32n);
+  api.writeExport(19n);
+  assert.equal(api.exported.value, 19n);
+}
+console.log(
+  "Scratch localization preserved calls, traps, branch exits and exported globals.",
+);

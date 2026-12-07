@@ -156,3 +156,15 @@ node corpora/blake3/count-allocations.mjs build/corpora/blake3/word-locals.wasm 
 | Wago | 2,177 | 903 | 20.51 | 94.58 | 86.90 | 188.49 |
 
 The scope-aware build reached **13.68×, 5.00× and 9.19×** slot reuse in V8, JavaScriptCore and Wago, respectively. The all-inline experiment retained 135,168 allocations and expanded the module from 86,203 to 146,671 bytes. It gained 5% on V8 and lost 37% on JavaScriptCore and 8% on Wago. The scope-aware module was 125,800 bytes. Both new variants matched plain SIMD on 384 randomly sized inputs in addition to the standard digest checks. [V8 samples](../results/hub-blake3-word-scopes-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-word-scopes-bun-forward.jsonl), [Wago samples](../results/hub-blake3-word-scopes-wago-forward.jsonl).
+
+## Keeping overwritten scratch values in locals
+
+`AS_SIMD_WORD_SCRATCH=1` moves a private 64-bit global write and its readers to a local when straight-line integer code overwrites the global before any call, trap or control-flow boundary. This gives the Wasm optimizer access to the high-word values across inlined helpers. The pass leaves the last write before an observable boundary in the global. The control build uses `AS_SIMD_WORD_SCRATCH=expose` to run the same preparatory inlining and optimization pipeline without the rewrite.
+
+```sh
+npm run build:transform
+sh corpora/blake3/build.sh /path/to/blake-as scratch
+node corpora/blake3/count-allocations.mjs build/corpora/blake3/word-locals-scratch-expose.wasm build/corpora/blake3/word-locals-scratch-1.wasm
+```
+
+Use `scratch` as the final argument to either timing runner. Both variants allocate zero managed objects during the 1 MiB hash. The candidate lowered the static count of Wasm global writes from 4,730 to 2,150 and global reads from 3,006 to 1,974. The emitted module shrank from 125,514 to 112,234 bytes.
