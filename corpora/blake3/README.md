@@ -148,3 +148,11 @@ The table reports MiB/s from paired medians in both module orders. At 64 KiB, tw
 sh corpora/blake3/build.sh /path/to/blake-as scopes
 node corpora/blake3/count-allocations.mjs build/corpora/blake3/word-locals.wasm build/corpora/blake3/word-locals-scoped.wasm
 ```
+
+| Ryzen 7 7800X3D, 1 MiB | Plain SIMD | Upstream SWAR | SWAR slot reuse | Two-word locals | All helpers inlined | Scope-aware locals |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,977 | 912 | 25.75 | 127.74 | 134.47 | 352.16 |
+| JavaScriptCore | 528 | 531 | 27.31 | 126.54 | 79.87 | 136.60 |
+| Wago | 2,177 | 903 | 20.51 | 94.58 | 86.90 | 188.49 |
+
+The scope-aware build reached **13.68×, 5.00× and 9.19×** slot reuse in V8, JavaScriptCore and Wago, respectively. The all-inline experiment retained 135,168 allocations and expanded the module from 86,203 to 146,671 bytes. It gained 5% on V8 and lost 37% on JavaScriptCore and 8% on Wago. The scope-aware module was 125,800 bytes. Both new variants matched plain SIMD on 384 randomly sized inputs in addition to the standard digest checks. [V8 samples](../results/hub-blake3-word-scopes-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-word-scopes-bun-forward.jsonl), [Wago samples](../results/hub-blake3-word-scopes-wago-forward.jsonl).
