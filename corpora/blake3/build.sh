@@ -14,10 +14,10 @@ for profile in plain-simd upstream-swar polyfill optimized-simd optimized-swar; 
   case "$profile" in
     plain-simd) set -- --enable simd;;
     upstream-swar) swar=1; set -- --disable simd;;
-    polyfill) optimize=0; set -- --disable simd --transform ./transform;;
+    polyfill) optimize=0; set -- --disable simd --transform ./transform --exportRuntime;;
     optimized-simd) set -- --enable simd --transform ./transform;;
-    optimized-swar) set -- --disable simd --transform ./transform;;
+    optimized-swar) set -- --disable simd --transform ./transform --exportRuntime;;
   esac
   AS_SIMD_OPTIMIZE=$optimize AS_SIMD_TARGET=x64 node_modules/.bin/asc "$out/entry.ts" --config none --enable bulk-memory -O3 --use "USE_SWAR=$swar" "$@" -o "$out/$profile.wasm"
 done
-node corpora/blake3/run.mjs "$out" check
+node corpora/blake3/run.mjs "$out" check-polyfill

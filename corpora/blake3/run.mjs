@@ -7,30 +7,36 @@ import { hostSnapshot } from "../host-snapshot.mjs";
 const [dir, mode] = process.argv.slice(2);
 const profiles = ["plain-simd", "upstream-swar", "optimized-simd"];
 const checkPolyfill = mode === "check-polyfill";
-if (checkPolyfill) profiles.push("polyfill", "optimized-swar");
+if (checkPolyfill || process.argv[4] === "all") profiles.push("polyfill", "optimized-swar");
 const maxSize = 1024 * 1024;
 const input = Uint8Array.from({ length: maxSize }, (_, i) => i % 251);
 const variants = [];
 for (const name of profiles) {
   const wasm = readFileSync(dir + "/" + name + ".wasm");
   const { instance } = await WebAssembly.instantiate(wasm, { env: { abort() { throw Error("abort"); } } });
-  const { memory, hash } = instance.exports;
+  const { memory, hash, __new, __pin } = instance.exports;
   const pages = Math.ceil((maxSize + 32) / 65536);
-  const start = memory.grow(pages) * 65536;
-  const bytes = new Uint8Array(memory.buffer);
-  bytes.set(input, start);
+  // The polyfill allocates vector objects. Reserve its buffers through the
+  // AssemblyScript allocator so the heap cannot reuse their address range.
+  const start = __new ? __pin(__new(maxSize + 32, 1)) : memory.grow(pages) * 65536;
+  new Uint8Array(memory.buffer).set(input, start);
   const run = size => hash(start, size, start + maxSize);
-  const digest = () => Buffer.from(bytes.subarray(start + maxSize, start + maxSize + 32)).toString("hex");
+  const digest = () => Buffer.from(new Uint8Array(memory.buffer, start + maxSize, 32)).toString("hex");
   variants.push({ name, run, digest, sha256: createHash("sha256").update(wasm).digest("hex") });
 }
 
-const official = new Map([
+// Published vectors plus independent @noble/hashes outputs for the timing fixture.
+const expectedDigests = new Map([
   [0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"],
   [1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"],
+  [2049, "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"],
+  [4097, "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995"],
+  [65536, "68d647e619a930e7b1082f74f334b0c65a315725569bdc123f0ee11881717bfe"],
+  [maxSize, "74cb441fd087764ca9c3694da742ebe30cbeb3060a17009ca81825c7a8d10343"],
 ]);
-for (const size of [0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 4095, 4096, 4097, 65536, maxSize]) {
+for (const size of [0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097, 65536, maxSize]) {
   for (const variant of variants) variant.run(size);
-  const expected = official.get(size) ?? variants[1].digest();
+  const expected = expectedDigests.get(size) ?? variants[1].digest();
   for (const variant of variants) assert.equal(variant.digest(), expected, variant.name + " at " + size);
 }
 if (mode === "check" || checkPolyfill) {

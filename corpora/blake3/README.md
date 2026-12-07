@@ -8,7 +8,7 @@ sh corpora/blake3/build.sh /path/to/blake-as
 node corpora/blake3/run.mjs build/corpora/blake3 check-polyfill
 ```
 
-The build verifies the three production profiles against published BLAKE3 test vectors and against each other around block and chunk boundaries. The separate strict polyfill check exposes a digest mismatch at 4,095 bytes in both forced fallback builds. Additional mismatches were observed at 4,096 and 4,097 bytes and both timing sizes. Timing covers the three verified profiles.
+The build verifies all five profiles around block and chunk boundaries and against independent BLAKE3 digests at 64 KiB and 1 MiB. The original timing harness placed input in raw grown memory, which collided with the AssemblyScript heap when the fallback allocated vector objects. Allocating and pinning the buffers through the AssemblyScript runtime fixes the earlier digest mismatches. The archived timings cover the three non-allocating profiles. Pass `all` after the order argument to time the corrected fallback builds too.
 
 | Ryzen 7 7800X3D | Plain SIMD | Upstream SWAR | as-simd optimization of SIMD source |
 | --- | ---: | ---: | ---: |
