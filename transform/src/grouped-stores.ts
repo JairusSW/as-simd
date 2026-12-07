@@ -1,0 +1,161 @@
+import b from "assemblyscript/binaryen";
+
+/** Calculate several independent vectors before placing any of their stores. */
+export function groupVectorStores(
+  m: b.Module,
+  func: number,
+  body: number[],
+  count: number,
+  savedCount: number,
+  label: string,
+  factor: number,
+  copyStore: (
+    store: number,
+    offsets: Map<number, number>,
+    index: number,
+  ) => number,
+): number {
+  if (
+    !m.hasMemory() ||
+    m.getMemoryInfo().shared ||
+    m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)
+  )
+    return 0;
+  const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
+  if (
+    store.id !== b.StoreId ||
+    store.bytes !== 16 ||
+    store.offset !== 0 ||
+    b.getExpressionType(store.value) !== b.v128
+  )
+    return 0;
+  const strides = new Map<number, number>();
+  for (const expr of body.slice(1)) {
+    const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    if (
+      set.id !== b.LocalSetId ||
+      set.isTee ||
+      set.index === count ||
+      set.index === savedCount ||
+      strides.has(set.index)
+    )
+      return 0;
+    const add = b.getExpressionInfo(set.value) as b.BinaryInfo;
+    if (
+      add.id !== b.BinaryId ||
+      add.op !== b.AddInt32 ||
+      localIndex(add.left) !== set.index
+    )
+      return 0;
+    const step = b.getExpressionInfo(add.right) as b.ConstInfo;
+    if (step.id !== b.ConstId || step.value !== 16) return 0;
+    strides.set(set.index, 16);
+  }
+  const dst = localIndex(store.ptr);
+  if (dst === undefined || !strides.has(dst)) return 0;
+
+  const reads = new Map<number, number>();
+  function independent(expr: number): boolean {
+    const n = b.getExpressionInfo(expr);
+    if (n.type !== b.v128) return false;
+    switch (n.id) {
+      case b.LoadId: {
+        const load = n as b.LoadInfo;
+        const ptr = localIndex(load.ptr);
+        if (
+          load.isAtomic ||
+          load.bytes !== 16 ||
+          ptr === undefined ||
+          !strides.has(ptr)
+        )
+          return false;
+        reads.set(ptr, Math.max(reads.get(ptr) ?? 0, load.offset >>> 0));
+        return true;
+      }
+      case b.ConstId:
+      case b.LocalGetId:
+        return true;
+      case b.UnaryId:
+        return independent((n as b.UnaryInfo).value);
+      case b.BinaryId:
+      case b.SIMDShuffleId: {
+        const pair = n as b.BinaryInfo;
+        return independent(pair.left) && independent(pair.right);
+      }
+      default:
+        return false;
+    }
+  }
+  if (!independent(store.value) || !reads.size) return 0;
+  const raw = b as unknown as {
+    _BinaryenFunctionAddVar(func: number, type: number): number;
+    _BinaryenStoreSetValue(expr: number, value: number): void;
+  };
+  const get = (index: number) => m.local.get(index, b.i32);
+  const getCount = () => get(count);
+  const bytes = raw._BinaryenFunctionAddVar(func, b.i64);
+  const limit = raw._BinaryenFunctionAddVar(func, b.i64);
+  const wide = (index: number) => m.i64.extend_u(get(index));
+  const end = (index: number, offset: number) =>
+    m.i64.add(
+      wide(index),
+      m.i64.add(m.local.get(bytes, b.i64), m.i64.const(offset)),
+    );
+  const inside = (index: number, offset: number) =>
+    m.i64.le_u(end(index, offset), m.local.get(limit, b.i64));
+  let valid = inside(dst, 0);
+  for (const [src, offset] of reads) {
+    valid = m.i32.and(valid, inside(src, offset));
+    if (src !== dst) {
+      // Forward writes cannot affect later reads when the destination starts
+      // at or below the input. Otherwise require disjoint spans.
+      valid = m.i32.and(
+        valid,
+        m.i32.or(
+          m.i32.le_u(get(dst), get(src)),
+          m.i64.le_u(end(src, offset), wide(dst)),
+        ),
+      );
+    }
+  }
+  const compute: number[] = [];
+  const stores: number[] = [];
+  for (let i = 0; i < factor; ++i) {
+    const operation = copyStore(body[0], strides, i);
+    const value = (b.getExpressionInfo(operation) as b.StoreInfo).value;
+    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+    compute.push(m.local.set(slot, value));
+    raw._BinaryenStoreSetValue(operation, m.local.get(slot, b.v128));
+    stores.push(operation);
+  }
+  const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(factor));
+  const advance = [...strides.keys()].map((i) =>
+    m.local.set(i, m.i32.add(get(i), m.i32.const(factor * 16))),
+  );
+  const loop = m.loop(
+    label,
+    m.block(null, [
+      ...compute,
+      ...stores,
+      ...advance,
+      m.local.set(count, m.i32.sub(getCount(), m.i32.const(factor))),
+      m.br(label, canGroup()),
+    ]),
+  );
+  return m.if(
+    m.i32.ge_u(getCount(), m.i32.const(factor * 4)),
+    m.block(null, [
+      m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
+      m.local.set(
+        limit,
+        m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)),
+      ),
+      m.if(valid, loop),
+    ]),
+  );
+}
+
+function localIndex(expr: number): number | undefined {
+  const n = b.getExpressionInfo(expr) as b.LocalGetInfo;
+  return n.id === b.LocalGetId ? n.index : undefined;
+}

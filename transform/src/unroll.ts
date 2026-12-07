@@ -9,6 +9,7 @@ import { nibbleTableStore } from "./nibble-tables.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
 import { bulkRemainingBytes, bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { groupVectorStores } from "./grouped-stores.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -330,7 +331,7 @@ function pointerTerminatedLoop(
 export class VectorLoopUnroller {
   constructor(private readonly module: b.Module) {}
 
-  rewrite(expr: number, func: number, tail = false): number {
+  rewrite(expr: number, func: number, tail = false, grouped = true): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
     const header = node<b.BlockInfo>(loop.body, b.BlockId);
@@ -381,6 +382,13 @@ export class VectorLoopUnroller {
     if (!jump || jump.name !== loop.name || jump.condition || jump.value)
       return expr;
     const body = work.children.slice(0, -1);
+    const group = process.env["AS_SIMD_GROUPED_STORES"];
+    if (header && grouped && !tail && body.length && (group === "4" || group === "8")) {
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-grouped-stores", Number(group),
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+      if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false)]);
+    }
     if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
       const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewrite(expr, func, tail) : expr, guard.ifTrue, guard.condition, body, counterIndex, savedIndex);
       if (reduced) return reduced;
