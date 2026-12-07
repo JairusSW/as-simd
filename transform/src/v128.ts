@@ -1,6 +1,6 @@
 import { FieldAccessors } from "./field-copy.js";
 import { inlineVectorFields } from "./vector-fields.js";
-import { simdTarget } from "./target.js";
+import { simdTarget, wordProfileEnabled } from "./target.js";
 import {
   CallExpression,
   CommonFlags,
@@ -212,8 +212,8 @@ export function injectPortableVectors(
     }
     if (
       needed.includes("v128") &&
-      (process.env["AS_SIMD_WORD_VALUES"] === "1" || /\b(?:store|bitmask|all_true|any_true|extract_lane(?:_[us])?)\b/.test(source.text) ||
-        (process.env["AS_SIMD_WORD_SHUFFLE_VALUES"] === "1" && /\bshuffle\b/.test(source.text))) &&
+      (wordProfileEnabled("AS_SIMD_WORD_VALUES") || /\b(?:store|bitmask|all_true|any_true|extract_lane(?:_[us])?)\b/.test(source.text) ||
+        (wordProfileEnabled("AS_SIMD_WORD_SHUFFLE_VALUES") && /\bshuffle\b/.test(source.text))) &&
       process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
       process.env["AS_SIMD_WORD_EXPRESSIONS"] !== "0"
     ) {

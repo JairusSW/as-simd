@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 const out = "build/native-target-tests";
 mkdirSync(out, { recursive: true });
-function compile(target) {
-  const file = out + "/" + target + ".wasm";
+function compile(target, arithmetic = "0") {
+  const file = out + "/" + target + "-" + arithmetic + ".wasm";
   execFileSync(
     "node_modules/.bin/asc",
     [
@@ -19,11 +19,16 @@ function compile(target) {
       "-o",
       file,
     ],
-    { env: { ...process.env, AS_SIMD_TARGET: target } },
+    { env: {
+      ...process.env,
+      AS_SIMD_TARGET: target,
+      AS_SIMD_WORD_ARITHMETIC: arithmetic,
+    } },
   );
   return readFileSync(file);
 }
 assert.deepEqual(compile("native"), compile(process.arch));
+assert.deepEqual(compile("native", "1"), compile("native"));
 if (["x64", "arm64"].includes(process.arch))
   assert.notDeepEqual(
     compile("native"),

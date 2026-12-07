@@ -23,7 +23,7 @@ import {
   UnaryPrefixExpression,
   WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
-import { targetScheduleEnabled } from "./target.js";
+import { packedArithmeticSchedule, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
@@ -229,9 +229,10 @@ function rotateWord32(right: number) {
 
 // Recognize a pure unary helper whose only inputs are the argument and
 // immediate lane indices or complementary logical shift counts.
-function unaryWordPermutation(expr: CallExpression, arg: string, injected: readonly string[]) {
+function unaryWordPermutation(
+  expr: CallExpression, arg: string, injected: readonly string[], rotate32: boolean,
+) {
   const isArg = (node: Node | undefined) => node instanceof IdentifierExpression && node.text === arg;
-  const rotate32 = process.env["AS_SIMD_WORD_ROTATE32"] === "scalar";
   if (isArg(expr.args[0]) && isArg(expr.args[1])) {
     const shuffle = shuffleWords(expr, injected);
     if (shuffle) {
@@ -333,11 +334,11 @@ export function lowerWordExpressions(
   if (shadowed) return [];
   const helpers = new Map<string, string>();
   const definitions: string[] = [];
-  const reuseSlots = statement && process.env["AS_SIMD_WORD_REUSE_RESULTS"] === "1";
-  const standaloneValues = process.env["AS_SIMD_WORD_VALUES"] === "1";
-  const splitLocals = statement && standaloneValues && process.env["AS_SIMD_WORD_LOCALS"] === "1";
-  const add32 = process.env["AS_SIMD_WORD_ADD32"];
-  const consecutive = standaloneValues && process.env["AS_SIMD_WORD_ASSIGNMENTS"] === "1";
+  const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
+  const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
+  const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
+  const { add32, rotate32 } = packedArithmeticSchedule();
+  const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
   if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
     for (const fn of source.statements) {
@@ -348,12 +349,12 @@ export function lowerWordExpressions(
       const [ret] = fn.body.statements;
       if (!simpleType(param.type, "v128") || !(ret instanceof ReturnStatement) ||
           !(ret.value instanceof CallExpression)) continue;
-      const permutation = unaryWordPermutation(ret.value, param.name.text, injected);
+      const permutation = unaryWordPermutation(ret.value, param.name.text, injected, rotate32 === "scalar");
       if (permutation) unaryPermutations.set(fn.name.text, permutation);
     }
   }
   const standaloneShuffles = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
-    process.env["AS_SIMD_WORD_SHUFFLE_VALUES"] === "1";
+    wordProfileEnabled("AS_SIMD_WORD_SHUFFLE_VALUES");
   const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
   const setting = process.env["AS_SIMD_INTEGER_INDICES"];
   const integerIndices =
@@ -399,7 +400,7 @@ export function lowerWordExpressions(
       )
         scalars.set(p.name.text, p.type.name.identifier.text);
     }
-    if (splitLocals && process.env["AS_SIMD_WORD_LOCAL_SCOPES"] === "1" && fn.body instanceof BlockStatement)
+    if (splitLocals && wordProfileEnabled("AS_SIMD_WORD_LOCAL_SCOPES") && fn.body instanceof BlockStatement)
       separateShadowedVectors(fn.body, seen, prefix, vectorDeclaration);
     let nested = false;
     const scopes = new WeakMap<Node, Node>();

@@ -1,6 +1,6 @@
 import { CopyChecksums } from "./copy-checksum.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { targetScheduleEnabled } from "./target.js";
+import { targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
@@ -165,7 +165,8 @@ export default class AsSimdTransform extends Transform {
       );
     }
     let scratch = 0;
-    const scratchMode = process.env["AS_SIMD_WORD_SCRATCH"];
+    const scratchMode = process.env["AS_SIMD_WORD_SCRATCH"] ??
+      (this.fallbackSources && wordProfileEnabled("AS_SIMD_WORD_SCRATCH") ? "1" : undefined);
     if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
         (scratchMode === "1" || scratchMode === "expose")) {
       // The final AssemblyScript optimizer would otherwise inline the pair

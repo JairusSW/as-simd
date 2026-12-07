@@ -209,3 +209,19 @@ The table combines median throughputs from both module orders. The M4 runs used 
 | Wago | 212.77 | 253.61 | 268.43 |
 
 The combined independent-lane and carry modules were 75,730 and 79,196 bytes. Both arithmetic forms reduced module size and improved V8 throughput. JavaScriptCore favored independent lanes, so the x64 preset uses that form there and in V8. The Wago preset uses carry correction. [Ryzen V8](../results/hub-blake3-arithmetic-combined-node-forward.jsonl), [Ryzen JavaScriptCore](../results/hub-blake3-arithmetic-combined-bun-forward.jsonl), [Ryzen Wago](../results/hub-blake3-arithmetic-combined-wago-forward.jsonl).
+
+| M4 Max, 1 MiB, MiB/s | Scratch locals | Independent lanes | Independent lanes and rotates | Carry correction and rotates |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 593.60 | 736.45 | 706.70 | 647.60 |
+| JavaScriptCore | 122.69 | 236.08 | 276.60 | 313.44 |
+
+On ARM64 the profile chooses independent lanes for V8 and carries plus scalar rotates for JavaScriptCore. The M4 ran on AC power with background VM and desktop activity. [M4 V8](../results/arm64-blake3-arithmetic-combined-node-forward.jsonl), [M4 JavaScriptCore](../results/arm64-blake3-arithmetic-combined-bun-forward.jsonl).
+
+To select the full SIMD-free profile, compile ordinary SIMD source with `AS_SIMD_WORD_ARITHMETIC=1`, its deployment architecture and the engine hint. For example, run the command below after building the pinned corpus to populate its source fixture. Automatic builds matched the selected measured module byte-for-byte for Ryzen V8, JavaScriptCore and Wago, and for M4 V8 and JavaScriptCore.
+
+```sh
+AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc AS_SIMD_WORD_ARITHMETIC=1 \
+  node_modules/.bin/asc build/corpora/blake3/entry.ts --config none \
+  --enable bulk-memory --disable simd -O3 --use USE_SWAR=0 --transform ./transform \
+  --exportRuntime -o build/corpora/blake3/arithmetic-profile.wasm
+```

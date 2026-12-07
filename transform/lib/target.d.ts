@@ -1,2 +1,7 @@
 export declare function simdTarget(): string | undefined;
 export declare function targetScheduleEnabled(setting: string | undefined, portable: boolean): boolean;
+export declare function wordProfileEnabled(option: string): boolean;
+export declare function packedArithmeticSchedule(): {
+    add32?: string;
+    rotate32?: string;
+};
