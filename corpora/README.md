@@ -1013,6 +1013,21 @@ The late SIMD-free pass moves overwritten high words from Wasm globals to locals
 
 Rebuild the two candidate modules with the cohort command above. Add `--exportRuntime` and `AS_SIMD_WORD_LOCAL_SCOPES=1`. Set `AS_SIMD_WORD_SCRATCH=expose` for the matched control and `AS_SIMD_WORD_SCRATCH=1` for the rewrite. Verify both modules with `corpora/check.mjs` against the native module, then time them with `corpora/applications/run.mjs`, the Twitter payload, and `65536 16777216`. Reverse the module order in a fresh process under the host benchmark lock. [BLAKE3 scratch results](blake3/README.md#keeping-overwritten-scratch-values-in-locals).
 
+### The packed-arithmetic profile across 24 programs
+
+The table compares the full SIMD-free profile with the default fallback and with plain AssemblyScript compiled with SIMD. Each entry is the geometric mean of paired throughput ratios from both process orders at 64 KiB. The M4 ran on battery with background activity.
+
+| Host and runtime | Arithmetic / default fallback | Arithmetic / plain SIMD |
+| --- | ---: | ---: |
+| Ryzen V8 | 1.059× | 0.200× |
+| Ryzen JavaScriptCore | 1.026× | 0.195× |
+| M4 Max V8 | 1.185× | 0.234× |
+| M4 Max JavaScriptCore | 1.105× | 0.233× |
+
+[Ryzen V8 vs fallback](results/hub-offset-cohort-default-node-forward.jsonl), [Ryzen JavaScriptCore vs fallback](results/hub-offset-cohort-default-bun-forward.jsonl), [M4 V8 vs fallback](results/arm64-offset-cohort-default-node-forward.jsonl), [M4 JavaScriptCore vs fallback](results/arm64-offset-cohort-default-bun-forward.jsonl). [Ryzen V8 vs native](results/hub-offset-cohort-native-node-forward.jsonl), [Ryzen JavaScriptCore vs native](results/hub-offset-cohort-native-bun-forward.jsonl), [M4 V8 vs native](results/arm64-offset-cohort-native-node-forward.jsonl), [M4 JavaScriptCore vs native](results/arm64-offset-cohort-native-bun-forward.jsonl).
+
+Build the modules and run the correctness checks with `sh corpora/applications/word-profiles.sh build x64` on AMD64, or substitute `arm64` for the ARM64 build. Under the host timing lock, run `sh corpora/applications/word-profiles.sh measure x64 hub build/twitter.min.json`. The `default` and `native` comparisons reproduce the table and the other comparisons isolate packed-word changes.
+
 ### Population counts in bitmap words
 
 The scalar SWAR transform recognizes the 32- and 64-bit software population count that combines 2-, 4-, and 8-bit groups and multiplies by repeated ones to sum the bytes. It emits Wasm `popcnt` and preserves intermediate assignments when later code observes them. For native SIMD source, the x64 transform recognizes the sum of per-byte bit counts within each 64-bit lane. It keeps both words in GP registers for the final stores. The benchmark computes a count per 64-bit bitmap word for indexing, intersection, or Hamming distance. [SWAR source](word-popcount/index.ts), [SIMD source](word-popcount/simd.ts), [handwritten GP](word-popcount/hand-lanes.ts).
