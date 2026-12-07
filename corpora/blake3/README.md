@@ -110,3 +110,14 @@ sh corpora/blake3/build.sh /path/to/blake-as reuse
 The `reuse` build emits and checks all five modules used in the slot reuse comparison.
 
 At 1 MiB, Hub slot reuse raised throughput from **12.07 to 23.25 MiB/s on V8** and **9.81 to 20.50 MiB/s on Wago**. Plain native SIMD reached 1,933 and 2,143 MiB/s in those same runs. [Hub V8 forward](../results/hub-blake3-reuse-node-forward.jsonl), [Hub V8 reverse](../results/hub-blake3-reuse-node-reverse.jsonl), [Hub Wago forward](../results/hub-blake3-reuse-wago-forward.jsonl), [Hub Wago reverse](../results/hub-blake3-reuse-wago-reverse.jsonl).
+
+The same five Wasm binaries ran on Hub in one reservation with Node 26.10.0 and Bun 1.3.14. Each throughput is the geometric mean of the median MiB/s from processes with opposite module orders. Slot reuse improved the SIMD-free transform by 1.93× on V8 and 2.13× on JavaScriptCore at 1 MiB. [V8 forward](../results/hub-blake3-reuse-js-node-forward.jsonl), [V8 reverse](../results/hub-blake3-reuse-js-node-reverse.jsonl), [JavaScriptCore forward](../results/hub-blake3-reuse-js-bun-forward.jsonl), [JavaScriptCore reverse](../results/hub-blake3-reuse-js-bun-reverse.jsonl).
+
+| Runtime and input | Plain SIMD | Upstream SWAR | Optimized SIMD | SIMD-free assignments | SIMD-free slot reuse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8, 64 KiB | 1,873 | 908 | 1,899 | 12.03 | 23.17 |
+| V8, 1 MiB | 1,972 | 913 | 1,968 | 12.05 | 23.20 |
+| JavaScriptCore, 64 KiB | 512 | 529 | 648 | 13.05 | 27.71 |
+| JavaScriptCore, 1 MiB | 519 | 529 | 665 | 13.08 | 27.81 |
+
+Under the timing lock, run `node corpora/blake3/run.mjs build/corpora/blake3 forward reuse`. Repeat with `reverse` and with Bun. Run `node corpora/blake3/report.mjs build/corpora/blake3 corpora/results/hub-blake3-reuse-js-bun` to verify the archived JavaScriptCore samples against the Wasm hashes and recalculate MiB/s. Use the `-node` receipt stem for V8.
