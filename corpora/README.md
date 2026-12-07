@@ -25,6 +25,8 @@ Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The b
 
 For the current scalar-only x64 cohort, run `sh corpora/applications/packed.sh build` after the main build. The current default is `build/corpora/cohort-packed-masks.wasm`. The script also builds each intermediate scalar profile for paired comparisons. [Scalar cohort measurements](#complete-lossless-audio-encoding).
 
+The byte-window corpus compares native SIMD, two-word SWAR, optimized unsigned byte extrema and handwritten load reuse on V8, JavaScriptCore and Wago. [Throughput and reproduction](byte-windows).
+
 In the earlier folded-range run, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. In the installed utf-as encoder, grouped packing reached 2.76× plain SIMD on V8 and 1.82–1.94× on JavaScriptCore for ASCII input. [Full encoder results and build instructions](#grouped-packing-in-the-installed-utf-as-encoder).
 
 ### Current standalone comparison

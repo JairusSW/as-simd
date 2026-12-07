@@ -438,7 +438,10 @@ export function lowerWordExpressions(
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const { add32, rotate32 } = packedArithmeticSchedule();
   const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
-  const byteExtrema = process.env["AS_SIMD_WORD_BYTE_EXTREMA"] === "1";
+  const target = simdTarget();
+  const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
+  const byteExtrema = (target === "x64" || target === "arm64" || byteExtremaSetting === "1") &&
+    wordProfileEnabled("AS_SIMD_WORD_BYTE_EXTREMA");
   const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
   if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
