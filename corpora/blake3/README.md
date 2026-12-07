@@ -30,7 +30,7 @@ On Hub's Ryzen 7 7800X3D, Wago revision `227dfd64ddb3760ae8547eb69a27da38c6cd867
 | 64 KiB | 2,048 MiB/s | 905 MiB/s (0.44×) | 1,605 MiB/s (0.78×) |
 | 1 MiB | 2,201 MiB/s | 906 MiB/s (0.41×) | 1,702 MiB/s (0.77×) |
 
-The runner enlarges only the initial memory declaration because Wago's host API at this revision does not expose the JavaScript runner's memory growth operation. It records the input Wasm digests before that edit, verifies all three output digests, and times calls after compilation and instantiation. Each process measures nine rounds, rotating the order, and the table combines medians from two processes with reversed profile order. [Forward samples](../results/hub-blake3-wago-forward.jsonl), [reverse samples](../results/hub-blake3-wago-reverse.jsonl).
+For the three original profiles, the runner enlarges only the initial memory declaration to reserve the same space as the JavaScript runner. With the optional `all` argument it also runs both SIMD-free fallback profiles and pins their buffers using AssemblyScript runtime exports. Use `check` in place of the order to verify the digests without timing. It records the input Wasm digests before that edit, verifies all three output digests, and times calls after compilation and instantiation. Each process measures nine rounds, rotating the order, and the table combines medians from two processes with reversed profile order. [Forward samples](../results/hub-blake3-wago-forward.jsonl), [reverse samples](../results/hub-blake3-wago-reverse.jsonl).
 
 Build the runner in a temporary Go module with the pinned Wago checkout. Use absolute paths for the checkout, runner, and Wasm directory. Run both sample orders under the host benchmark lock.
 

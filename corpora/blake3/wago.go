@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 
@@ -72,8 +73,10 @@ func (v variant) digest() string {
 }
 
 func main() {
-	if len(os.Args) != 4 || (os.Args[2] != "forward" && os.Args[2] != "reverse") {
-		panic("usage: blake3-wago WASM_DIR forward|reverse WAGO_REVISION")
+	if len(os.Args) < 4 || len(os.Args) > 5 ||
+		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") ||
+		(len(os.Args) == 5 && os.Args[4] != "all") {
+		panic("usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all]")
 	}
 	order, revision := os.Args[2], os.Args[3]
 	rt := wago.NewRuntime()
@@ -83,22 +86,44 @@ func main() {
 		input[i] = byte(i % 251)
 	}
 	var variants []variant
-	for _, name := range []string{"plain-simd", "upstream-swar", "optimized-simd"} {
+	profiles := []string{"plain-simd", "upstream-swar", "optimized-simd"}
+	if len(os.Args) == 5 {
+		profiles = append(profiles, "polyfill", "optimized-swar")
+	}
+	for _, name := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], name+".wasm"))
 		must(err)
 		digest := fmt.Sprintf("%x", sha256.Sum256(wasm))
-		start := reserveMemory(wasm)
+		var start uint64
+		var options []wago.InstantiateOption
+		allocates := name == "polyfill" || name == "optimized-swar"
+		if allocates {
+			imports := wago.NewImports()
+			imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {
+				panic(fmt.Sprintf("AssemblyScript abort at line %d, column %d", call.I32(2), call.I32(3)))
+			}).Params(wago.ValI32, wago.ValI32, wago.ValI32, wago.ValI32)
+			options = append(options, wago.WithImports(imports))
+		} else {
+			start = reserveMemory(wasm)
+		}
 		module, err := rt.Compile(wasm)
 		must(err)
-		instance, err := rt.Instantiate(context.Background(), module)
+		instance, err := rt.Instantiate(context.Background(), module, options...)
 		must(err)
 		defer instance.Close()
+		if allocates {
+			ptr, err := instance.Invoke("__new", maxSize+32, 1)
+			must(err)
+			pin, err := instance.Invoke("__pin", ptr[0])
+			must(err)
+			start = pin[0]
+		}
 		if !instance.Write(uint32(start), input) {
 			panic("cannot write input")
 		}
 		variants = append(variants, variant{name, digest, instance, start})
 	}
-	for _, size := range []int{1024, 4095, 4096, 4097, 65536, maxSize} {
+	for _, size := range []int{1024, 2048, 2049, 4095, 4096, 4097, 65536, maxSize} {
 		for _, v := range variants {
 			v.run(size)
 		}
@@ -112,12 +137,20 @@ func main() {
 			}
 		}
 	}
+	if order == "check" {
+		fmt.Println("All Wago BLAKE3 digests matched.")
+		return
+	}
 	if order == "reverse" {
 		slices.Reverse(variants)
 	}
 	out := json.NewEncoder(os.Stdout)
 	for _, size := range []int{65536, maxSize} {
-		calls := (16 * 1024 * 1024) / size
+		roundBytes := 16 * 1024 * 1024
+		if len(profiles) > 3 {
+			roundBytes = 2 * 1024 * 1024
+		}
+		calls := roundBytes / size
 		samples := make([][]int64, len(variants))
 		for round := 0; round < 11; round++ {
 			for i := range variants {
@@ -135,7 +168,7 @@ func main() {
 			sorted := slices.Clone(samples[i])
 			slices.Sort(sorted)
 			must(out.Encode(map[string]any{"wagoRevision": revision, "order": order, "name": v.name,
-				"size": size, "calls": calls, "sha256": v.hash, "samplesNS": samples[i], "medianNS": sorted[4],
+				"size": size, "calls": calls, "sha256": v.hash, "arch": runtime.GOARCH, "go": runtime.Version(), "samplesNS": samples[i], "medianNS": sorted[4],
 				"digest": v.digest()}))
 		}
 	}
