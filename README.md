@@ -610,6 +610,8 @@ With `--enable relaxed-simd`, the x64 optimizer can select a relaxed swizzle for
 
 The transform also synthesizes nonlinear four-bit substitutions from Boolean operations in existing SIMD code or eligible 64-bit SWAR stores. It can replace a sequence of masked whole-byte exchanges with a single fixed shuffle. With both optimizations, PRESENT-80 key expansion and 64 KiB encryption measured 1.62× plain SIMD on Ryzen/V8 and 1.90× on Ryzen/JavaScriptCore using the default profile. The ARM64 profile uses a byte-lane shift for the lookup index. [Source, handwritten comparison and measurements](corpora/README.md#nonlinear-nibble-circuits-and-present-80).
 
+Set `AS_SIMD_ENGINE=wago` when targeting Wago to keep AssemblyScript's original SIMD output when the transform finds no applicable rewrite. When a rewrite matches, this profile applies the normal target-specific pipeline. [BLAKE3 and Wago comparison](corpora/blake3/README.md#wago).
+
 For AMD64 deployments on Bun/JavaScriptCore, set `AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc` when compiling. This groups Boolean operations on same-width lane masks before extracting their bits into an integer register. The x64 default retains a schedule measured on V8.
 
 On x64, paired population counts of the same UTF-16 lane predicate can share one byte classifier and mask extraction. Set `AS_SIMD_PACK_PREDICATES=0` to isolate this rule. The runnable corpus includes exhaustive code-unit checks and a handwritten packed-SIMD comparison.

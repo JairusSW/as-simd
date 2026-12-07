@@ -43,8 +43,9 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly unscheduled = new Set<number>();
   private readonly scheduled = new Set<number>();
 
-  scheduleInlinedLoops(): void {
-    if (!this.lateLoops || !this.unroll) return;
+  scheduleInlinedLoops(): number {
+    if (!this.lateLoops || !this.unroll) return 0;
+    let rewrites = 0;
     const retry = new InlinedLoopScheduler(this.module);
     let probe = "as-simd.inline-loop-probe";
     while (this.module.getFunction(probe)) probe += ".";
@@ -59,8 +60,9 @@ export class VectorOptimizer extends ExpressionRewriter {
       } finally {
         this.module.removeFunction(probe);
       }
-      if (matched) retry.schedule(func);
+      if (matched && retry.schedule(func)) rewrites++;
     }
+    return rewrites;
   }
 
   private readonly wholeEquality = process.env["AS_SIMD_WHOLE_EQUALITY"] === "1";

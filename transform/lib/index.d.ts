@@ -7,4 +7,5 @@ export default class AsSimdTransform extends Transform {
     afterParse(parser: Parser): void;
     afterInitialize(program: Program): void;
     afterCompile(module: binaryen.Module): void;
+    private optimizeExpressions;
 }

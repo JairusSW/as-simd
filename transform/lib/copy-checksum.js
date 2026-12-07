@@ -194,6 +194,7 @@ function chunkedReader(children, i, copy) {
     return { low: low, pair, call, inlined, args, operands };
 }
 export class CopyChecksums extends ExpressionRewriter {
+    rewrites = 0;
     copies = new Map();
     rewrite(expr) {
         const children = block(expr);
@@ -262,6 +263,7 @@ export class CopyChecksums extends ExpressionRewriter {
             raw._BinaryenBlockSetChildAt(expr, i + 2, m.block(null, []));
             if (call)
                 raw._BinaryenLocalSetSetValue(low, m.if(g(enabled), fused, pair.value));
+            this.rewrites++;
             i += 4;
         }
         return expr;

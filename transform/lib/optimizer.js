@@ -37,7 +37,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     scheduled = new Set();
     scheduleInlinedLoops() {
         if (!this.lateLoops || !this.unroll)
-            return;
+            return 0;
+        let rewrites = 0;
         const retry = new InlinedLoopScheduler(this.module);
         let probe = "as-simd.inline-loop-probe";
         while (this.module.getFunction(probe))
@@ -54,9 +55,10 @@ export class VectorOptimizer extends ExpressionRewriter {
             finally {
                 this.module.removeFunction(probe);
             }
-            if (matched)
-                retry.schedule(func);
+            if (matched && retry.schedule(func))
+                rewrites++;
         }
+        return rewrites;
     }
     wholeEquality = process.env["AS_SIMD_WHOLE_EQUALITY"] === "1";
     reverseSwizzle = preferReverseSwizzle();

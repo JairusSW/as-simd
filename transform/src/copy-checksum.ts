@@ -202,6 +202,7 @@ function chunkedReader(
 // Find a complete vector copy, its scalar tail, and a chunked read of exactly
 // the same bytes. Keep the original loops for overlap, wrap and trapping spans.
 export class CopyChecksums extends ExpressionRewriter {
+  rewrites = 0;
   private readonly copies = new Map<string, string>();
   protected rewrite(expr: number): number {
     const children = block(expr);
@@ -298,6 +299,7 @@ export class CopyChecksums extends ExpressionRewriter {
       );
       raw._BinaryenBlockSetChildAt(expr, i + 2, m.block(null, []));
       if (call) raw._BinaryenLocalSetSetValue(low, m.if(g(enabled), fused, pair.value));
+      this.rewrites++;
       i += 4;
     }
     return expr;

@@ -43,3 +43,12 @@ go build -mod=mod -o blake3-wago .
 ./blake3-wago /path/to/as-simd/build/corpora/blake3 forward 227dfd64ddb3760ae8547eb69a27da38c6cd8676
 ./blake3-wago /path/to/as-simd/build/corpora/blake3 reverse 227dfd64ddb3760ae8547eb69a27da38c6cd8676
 ```
+
+With `AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago`, the transform emits byte-identical Wasm to plain AssemblyScript for this BLAKE3 source. The transform tried the optimization pipeline on a copy and found no specialized rewrites. In pass-by-pass comparisons, disabling the vector rewrites, SWAR rewrites, or loop-constant hoisting left the earlier slower Wasm unchanged. The generic Binaryen exposure and cleanup stages accounted for the code changes. The Wago profile still applies matched rewrites, including automatic copy-and-checksum fusion in the zlib encoder.
+
+```sh
+AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago node_modules/.bin/asc build/corpora/blake3/entry.ts \
+  --config none --enable bulk-memory --enable simd -O3 --use USE_SWAR=0 \
+  --transform ./transform -o build/corpora/blake3/wago-profile.wasm
+cmp build/corpora/blake3/plain-simd.wasm build/corpora/blake3/wago-profile.wasm
+```

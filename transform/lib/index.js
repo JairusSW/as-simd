@@ -60,16 +60,35 @@ export default class AsSimdTransform extends Transform {
         const useWideIntrinsics = wideIntrinsicsEnabled() &&
             this.fallbackSources === 0 &&
             !!(module.getFeatures() & binaryen.Features.SIMD128);
+        if (!useWideIntrinsics && (module.getFeatures() & binaryen.Features.SIMD128) &&
+            process.env["AS_SIMD_ENGINE"] === "wago") {
+            const probe = binaryen.readBinary(module.emitBinary());
+            try {
+                probe.setFeatures(module.getFeatures());
+                if (!this.optimizeExpressions(probe, false, false))
+                    return;
+            }
+            finally {
+                probe.dispose();
+            }
+        }
+        this.optimizeExpressions(module, useWideIntrinsics, process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1");
+    }
+    optimizeExpressions(module, useWideIntrinsics, debug) {
         let wideKernels = 0;
         if (useWideIntrinsics) {
             wideKernels += insertJSONEscapeCopyIntrinsic(module);
         }
         module.runPasses(EXPOSE_PASSES);
         module.updateMaps();
+        let copiesFused = 0;
         if (weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true) && module.hasMemory() &&
             !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
-            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory)))
-            new CopyChecksums(module).run();
+            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
+            const copies = new CopyChecksums(module);
+            copies.run();
+            copiesFused = copies.rewrites;
+        }
         const vectors = new VectorOptimizer(module);
         if (module.getFeatures() & binaryen.Features.SIMD128)
             vectors.run();
@@ -77,17 +96,17 @@ export default class AsSimdTransform extends Transform {
             rewriteScalarByteLoops(module);
         const stats = optimizeSwarExpressions(module);
         module.runPasses(CLEANUP_PASSES);
-        vectors.scheduleInlinedLoops();
+        const loops = vectors.scheduleInlinedLoops();
         if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "local") {
             const rewrites = optimizeSparseFunctions(module);
-            if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            if (debug)
                 console.error(`[as-simd] rewrote ${rewrites} function-local sparse counts`);
         }
         if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "1") {
             module.optimize();
             const counts = new SparseCounts(module);
             counts.run();
-            if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            if (debug)
                 console.error(`[as-simd] rewrote ${counts.replacements} sparse counts`);
         }
         if (useWideIntrinsics) {
@@ -101,15 +120,17 @@ export default class AsSimdTransform extends Transform {
             module.optimize();
             module.updateMaps();
         }
+        let constants = 0;
         if (process.env["AS_SIMD_LOOP_CONSTANTS"] !== "0" &&
             module.getFeatures() & binaryen.Features.SIMD128) {
-            const count = hoistLoopConstants(module);
-            if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-                console.error(`[as-simd] hoisted vector constants in ${count} functions`);
+            constants = hoistLoopConstants(module);
+            if (debug)
+                console.error(`[as-simd] hoisted vector constants in ${constants} functions`);
         }
-        if (process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+        if (debug) {
             console.error(`[as-simd] auto-injected vectors in ${this.fallbackSources} source(s); ` +
                 `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`);
         }
+        return copiesFused + vectors.rewrites + stats.rewrites + loops + constants + wideKernels > 0;
     }
 }
