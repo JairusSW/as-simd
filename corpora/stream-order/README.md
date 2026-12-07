@@ -14,6 +14,10 @@ At 64 KiB, grouping four PCM operations at a time gave these paired rates in MiB
 
 The four-vector schedule lost 7% on horizontal maximum in V8 and 3% in JavaScriptCore. On the two PCM loops the selective build gained 5–9% at 64 KiB on V8 and JavaScriptCore. It lost 5–7% at 1 KiB and gained 1–2% at 1 MiB. Concurrent Rust compilation appeared in the Ryzen JS snapshots. The rule stays opt-in. [V8 four-vector](../results/grouped-stores-x64-4-node-forward.jsonl), [JavaScriptCore four-vector](../results/grouped-stores-x64-4-bun-forward.jsonl), [Wago](../results/grouped-stores-x64-wago-forward.jsonl), [V8 size sweep](../results/grouped-stores-x64-i16-pair-node-forward-1024.jsonl), [JavaScriptCore size sweep](../results/grouped-stores-x64-i16-pair-bun-forward-1048576.jsonl).
 
+## M4 Max measurements
+
+At 64 KiB, the geometric means across all thirteen buffer loops were 0.87× with four vectors and 0.88× with eight in V8. JavaScriptCore measured 1.01× with four vectors and 0.75× with eight. V8 PCM mix fell from 49,907 to 30,577 MiB/s at four vectors. JavaScriptCore PCM mix fell from 66,134 to 33,741 MiB/s at eight. The M4 ran on battery with background VM, Node and indexing activity. [V8 four-vector](../results/grouped-stores-arm64-4-node-forward.jsonl), [V8 eight-vector](../results/grouped-stores-arm64-8-node-forward.jsonl), [JavaScriptCore four-vector](../results/grouped-stores-arm64-4-bun-forward.jsonl), [JavaScriptCore eight-vector](../results/grouped-stores-arm64-8-bun-forward.jsonl).
+
 ## Reproduce
 
 From the repository root, use the [pinned compiler and payload](../README.md#build-the-24-standalone-programs). Set `AS_SIMD_GROUPED_STORES=4` or `8` to test general grouping. The `i16-pair` setting selects four-way grouping for direct signed saturating additions and subtractions of two 16-bit vectors.
