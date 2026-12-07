@@ -75,8 +75,8 @@ func (v variant) digest() string {
 func main() {
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") ||
-		(len(os.Args) == 5 && os.Args[4] != "all") {
-		panic("usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all]")
+		(len(os.Args) == 5 && os.Args[4] != "all" && os.Args[4] != "shuffles") {
+		panic("usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles]")
 	}
 	order, revision := os.Args[2], os.Args[3]
 	rt := wago.NewRuntime()
@@ -88,15 +88,19 @@ func main() {
 	var variants []variant
 	profiles := []string{"plain-simd", "upstream-swar", "optimized-simd"}
 	if len(os.Args) == 5 {
-		profiles = append(profiles, "polyfill", "optimized-swar")
+		if os.Args[4] == "all" {
+			profiles = append(profiles, "polyfill", "optimized-swar")
+		} else {
+			profiles = append(profiles, "boxed-shuffle", "packed-shuffle", "constant-shuffle")
+		}
 	}
-	for _, name := range profiles {
+	for profile, name := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], name+".wasm"))
 		must(err)
 		digest := fmt.Sprintf("%x", sha256.Sum256(wasm))
 		var start uint64
 		var options []wago.InstantiateOption
-		allocates := name == "polyfill" || name == "optimized-swar"
+		allocates := profile >= 3
 		if allocates {
 			imports := wago.NewImports()
 			imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {

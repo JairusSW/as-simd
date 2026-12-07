@@ -52,3 +52,34 @@ AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago node_modules/.bin/asc build/corpora/blake
   --transform ./transform -o build/corpora/blake3/wago-profile.wasm
 cmp build/corpora/blake3/plain-simd.wasm build/corpora/blake3/wago-profile.wasm
 ```
+
+## Pinned fallback measurements
+
+The corrected Hub runs used the same pinned source and allocator-backed buffers for both SIMD-free fallback builds. These archived results precede the packed shuffle implementation below.
+
+| Runtime and input | Plain SIMD | Upstream SWAR | Standard optimized SIMD | Generic fallback | Optimized fallback |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8, 64 KiB | 1,837 | 899 | 1,868 | 2.01 | 2.03 |
+| V8, 1 MiB | 1,889 | 905 | 1,879 | 2.00 | 2.04 |
+| Wago, 64 KiB | 1,992 | 889 | 1,566 | 1.63 | 1.63 |
+| Wago, 1 MiB | 2,013 | 896 | 1,568 | 1.63 | 1.63 |
+
+Values are MiB/s, calculated from the geometric mean of the two medians in opposite module orders. [V8 samples](../results/hub-blake3-pinned-node-forward.jsonl), [Wago samples](../results/hub-blake3-pinned-wago-forward.jsonl).
+
+## Removing shuffle allocations
+
+The old fallback created a vector object each time it inserted a lane into the result of a generic shuffle. The current fallback inserts directly into two integer words and allocates the final vector once. The opt-in `AS_SIMD_WORD_SHUFFLE_VALUES=1` transform also compiles constant shuffles into masks and shifts when their result is assigned or passed on. It reuses the lane mapping already used for fused stores and avoids allocating a variadic lane array.
+
+At 1 MiB, the generic fallback went from **13,454,080 managed allocations to 5,573,376**, and the constant-shuffle transform brought that to **4,385,536**. The counter increments inside `__new` and excludes allocation of the input and output buffer. The instrumented run checks its digest against an independent reference.
+
+After building this corpus, keep `polyfill.wasm` from revision `48eb959` as `boxed-shuffle.wasm` and use the current `polyfill.wasm` as `packed-shuffle.wasm`. Compile the constant-shuffle candidate as follows.
+
+```sh
+AS_SIMD_TARGET=x64 AS_SIMD_WORD_SHUFFLE_VALUES=1 node_modules/.bin/asc \
+  build/corpora/blake3/entry.ts --config none --enable bulk-memory --disable simd -O3 \
+  --use USE_SWAR=0 --transform ./transform --exportRuntime -o build/corpora/blake3/constant-shuffle.wasm
+node corpora/blake3/count-allocations.mjs build/corpora/blake3/boxed-shuffle.wasm \
+  build/corpora/blake3/packed-shuffle.wasm build/corpora/blake3/constant-shuffle.wasm
+```
+
+Pass `shuffles` as the final argument to either runner to compare all three builds under the host lock.

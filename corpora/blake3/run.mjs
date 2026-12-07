@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { hostSnapshot } from "../host-snapshot.mjs";
 
-const [dir, mode] = process.argv.slice(2);
+const [dir, mode, suite] = process.argv.slice(2);
 const profiles = ["plain-simd", "upstream-swar", "optimized-simd"];
 const checkPolyfill = mode === "check-polyfill";
-if (checkPolyfill || process.argv[4] === "all") profiles.push("polyfill", "optimized-swar");
+if (checkPolyfill || suite === "all") profiles.push("polyfill", "optimized-swar");
+if (suite === "shuffles") profiles.push("boxed-shuffle", "packed-shuffle", "constant-shuffle");
 const maxSize = 1024 * 1024;
 const input = Uint8Array.from({ length: maxSize }, (_, i) => i % 251);
 const variants = [];
