@@ -44,6 +44,39 @@ export function mixAssignments(p: usize, q: usize, dst: usize): void {
   value = swap(value);
   v128.store(dst, value);
 }
+export function repeated(src: usize, dst: usize, count: u32): void {
+  let v = v128.load(src);
+  const key = v128.load(src + 16);
+  while (count--) {
+    v = i32x4.add(v, key);
+    v = rotate(v);
+  }
+  v128.store(dst, v);
+}
+
+export function loopInitializer(src: usize, dst: usize, count: u32): void {
+  let v = v128.load(src);
+  const key = v128.load(src + 16);
+  while (count--) {
+    const sum = i32x4.add(v, key);
+    v = v128.xor(sum, key);
+  }
+  v128.store(dst, v);
+}
+
+export function keepAlias(src: usize, dst: usize, count: u32): void {
+  let v = v128.load(src);
+  const key = v128.load(src + 16);
+  let saved = v;
+  while (count--) {
+    saved = v;
+    v = i32x4.add(v, key);
+    v = rotate(v);
+  }
+  v128.store(dst, v);
+  v128.store(dst, saved, 16);
+}
+
 `);
 
 async function compile(profile) {
@@ -53,8 +86,9 @@ async function compile(profile) {
     ...(native ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"]),
     "-o", file], {
     env: { ...process.env,
-      AS_SIMD_WORD_VALUES: profile === "fused" || profile === "assignments" ? "1" : "0",
-      AS_SIMD_WORD_ASSIGNMENTS: profile === "assignments" ? "1" : "0",
+      AS_SIMD_WORD_VALUES: ["fused", "assignments", "reuse"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_ASSIGNMENTS: ["assignments", "reuse"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_REUSE_RESULTS: profile === "reuse" ? "1" : "0",
     },
   });
   const bytes = readFileSync(file);
@@ -65,6 +99,8 @@ const native = await compile("native");
 const scalar = await compile("scalar");
 const fused = await compile("fused");
 const assignments = await compile("assignments");
+const reuse = await compile("reuse");
+assert.notDeepEqual(reuse.bytes, assignments.bytes);
 assert.notDeepEqual(assignments.bytes, fused.bytes);
 assert.notDeepEqual(fused.bytes, scalar.bytes);
 const input = Uint8Array.from({ length: 32 }, (_, i) => (i * 239 + 133) & 255);
@@ -102,3 +138,14 @@ const results = [native.api, assignments.api].map(api => {
   return view.slice(start + 1, start + 17);
 });
 assert.deepEqual(results[1], results[0]);
+
+for (const name of ["repeated", "loopInitializer", "keepAlias"]) for (const count of [0, 1, 2, 64]) {
+  const outputs = [native.api, assignments.api, reuse.api].map(api => {
+    const start = api.space();
+    new Uint8Array(api.memory.buffer).set(input, start);
+    api[name](start, start + 32, count);
+    return new Uint8Array(api.memory.buffer).slice(start + 32, start + (name === "keepAlias" ? 64 : 48));
+  });
+  assert.deepEqual(outputs[1], outputs[0]);
+  assert.deepEqual(outputs[2], outputs[0]);
+}

@@ -124,7 +124,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             const speedProfile = simdTarget() === "x64" && (parser.options?.optimizeLevelHint ?? 0) >= 3 &&
                 parser.options?.shrinkLevelHint === 0;
             const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
-            const helpers = lowerWordExpressions(source, alias, needed, inline);
+            const helpers = lowerWordExpressions(source, alias, needed, inline, (text) => parseStatement(parser, text, source));
             if (helpers.length) {
                 if (process.env["AS_SIMD_REUSE_LOADS"] !== "0")
                     reuseLoopLoads(source, alias, helpers.length, (text) => parseStatement(parser, text, source));

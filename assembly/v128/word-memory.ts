@@ -35,6 +35,11 @@ export { V128Fallback as Vector } from "./value";
 ): V128Fallback {
   const lo = v128_swar.load(ptr, offset, align);
   const hi = v128_swar.take_hi();
+  return reuseResult(slot, lo, hi);
+}
+
+/** The transform only supplies a private slot, after computing both words. */
+@inline export function reuseResult(slot: V128Fallback | null, lo: u64, hi: u64): V128Fallback {
   if (slot === null) return new V128Fallback(lo, hi);
   store<u64>(changetype<usize>(slot), lo, offsetof<V128Fallback>("lo"));
   store<u64>(changetype<usize>(slot), hi, offsetof<V128Fallback>("hi"));

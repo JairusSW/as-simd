@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { targetScheduleEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
@@ -207,7 +207,7 @@ function pureAddress(expr, pointers) {
         pureAddress(expr.left, pointers) &&
         pureAddress(expr.right, pointers));
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, statement) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -240,6 +240,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
         return [];
     const helpers = new Map();
     const definitions = [];
+    const reuseSlots = statement && process.env["AS_SIMD_WORD_REUSE_RESULTS"] === "1";
     const standaloneValues = process.env["AS_SIMD_WORD_VALUES"] === "1";
     const consecutive = standaloneValues && process.env["AS_SIMD_WORD_ASSIGNMENTS"] === "1";
     const unaryPermutations = new Map();
@@ -334,7 +335,34 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
         const unaryPermutation = (call) => call.expression instanceof IdentifierExpression &&
             !seen.has(call.expression.text) && !call.typeArguments?.length && call.args.length === 1
             ? unaryPermutations.get(call.expression.text) : undefined;
-        const rewrite = (node, previous) => {
+        const privateValues = new Set(vectors);
+        for (const param of fn.signature.parameters)
+            privateValues.delete(param.name.text);
+        const inLoop = new WeakSet();
+        if (reuseSlots && fn.body instanceof BlockStatement)
+            walk(fn.body, (node, parent) => {
+                if (node instanceof ForStatement || node instanceof WhileStatement || node instanceof DoStatement ||
+                    (parent && inLoop.has(parent)))
+                    inLoop.add(node);
+                if (!(node instanceof IdentifierExpression) || !privateValues.has(node.text))
+                    return;
+                if (parent instanceof VariableDeclaration && parent.name === node)
+                    return;
+                if (parent instanceof BinaryExpression && parent.operator === 101 && parent.left === node)
+                    return;
+                if (parent instanceof CallExpression && parent.args.includes(node)) {
+                    const op = operation(parent);
+                    if (op === "store" && parent.args[1] === node ||
+                        op && operations.has(op) || laneOperation(parent, injected) ||
+                        wordShift(parent, injected) || unaryPermutation(parent) ||
+                        reduction(parent, injected) || shuffleWords(parent, injected, vectors))
+                        return;
+                }
+                privateValues.delete(node.text);
+            });
+        const slots = new Map();
+        const useSlot = (local, call) => Node.createBinaryExpression(101, Node.createIdentifierExpression(slots.get(local), call.range), call, call.range);
+        const rewrite = (node, previous, reuse) => {
             if (node instanceof ReturnStatement &&
                 node.value &&
                 process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0") {
@@ -356,7 +384,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
             const store = operation(node) === "store" && node.args.length === 2;
             const reduce = reduction(node, injected);
             const value = !store && !reduce && standaloneValues &&
-                (operations.has(operation(node) ?? "") || laneOperation(node, injected) || wordShift(node, injected) || unaryPermutation(node));
+                (operations.has(operation(node) ?? "") || laneOperation(node, injected) || wordShift(node, injected) || unaryPermutation(node) ||
+                    (reuse !== undefined && standaloneShuffles && shuffleWords(node, injected, vectors)));
             if (previous && !value)
                 return;
             if (!store && !reduce && !value) {
@@ -544,14 +573,25 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
                     return;
             }
             const result = match(value ? node : node.args[store ? 1 : 0]);
-            if (!result || (value && vectorOps < 2) || (previous && !usedPrior))
+            if (!result || (value && vectorOps < (reuse === undefined ? 2 : 1)) || (previous && !usedPrior))
                 return;
+            let resultExpression = `new ${prefix}.Vector(${result}lo, ${result}hi)`;
+            if (value && reuse !== undefined) {
+                let slot = slots.get(reuse);
+                if (!slot) {
+                    slot = prefix + "Result" + slots.size;
+                    slots.set(reuse, slot);
+                }
+                resultExpression = `${prefix}.reuseResult(p${args.length}, ${result}lo, ${result}hi)`;
+                args.push(Node.createIdentifierExpression(slot, node.range));
+                argTypes.push(prefix + ".Vector | null");
+            }
             const body = [
                 ...steps,
                 store
                     ? `${prefix}.write(p0, ${result}lo, ${result}hi);`
                     : value
-                        ? `return new ${prefix}.Vector(${result}lo, ${result}hi);`
+                        ? `return ${resultExpression};`
                         : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
             const key = argTypes.join(",") + body;
@@ -589,7 +629,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
                     const local = expr.left.text;
                     if (!vectors.has(local) || fn.signature.parameters.some(p => p.name.text === local))
                         return undefined;
-                    return { local, value: expr.right };
+                    return { local, value: expr.right, expr };
                 };
                 for (let i = 1; i < node.statements.length; i++) {
                     const previous = assignment(node.statements[i - 1]);
@@ -597,12 +637,41 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
                     if (!previous || next?.local !== previous.local || !(next.value instanceof CallExpression))
                         continue;
                     const callee = next.value.expression;
-                    rewrite(next.value, previous);
-                    if (callee !== next.value.expression)
+                    const reuse = reuseSlots && inLoop.has(next.expr) && privateValues.has(next.local);
+                    rewrite(next.value, previous, reuse ? next.local : undefined);
+                    if (callee !== next.value.expression) {
+                        if (reuse)
+                            next.expr.right = useSlot(next.local, next.value);
                         node.statements.splice(--i, 1);
+                    }
                 }
             });
-        walk(fn.body, node => rewrite(node));
+        const rewriteWithSlot = (call, local) => {
+            const callee = call.expression;
+            rewrite(call, undefined, local);
+            const last = call.args.at(-1);
+            return callee !== call.expression && last instanceof IdentifierExpression &&
+                last.text === slots.get(local) ? useSlot(local, call) : call;
+        };
+        walk(fn.body, (node, parent) => {
+            if (reuseSlots && inLoop.has(node)) {
+                if (node instanceof BinaryExpression && node.operator === 101 &&
+                    node.left instanceof IdentifierExpression && privateValues.has(node.left.text) &&
+                    node.right instanceof CallExpression && parent instanceof ExpressionStatement) {
+                    node.right = rewriteWithSlot(node.right, node.left.text);
+                    return;
+                }
+                if (node instanceof VariableDeclaration && privateValues.has(node.name.text) &&
+                    node.initializer instanceof CallExpression) {
+                    node.initializer = rewriteWithSlot(node.initializer, node.name.text);
+                    return;
+                }
+            }
+            rewrite(node);
+        });
+        if (statement && fn.body instanceof BlockStatement)
+            for (const slot of slots.values())
+                fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
     }
     return inlineHelpers === "all"
         ? definitions.map((definition) => "@inline " + definition)
