@@ -356,6 +356,17 @@ Run `sh corpora/utf-as/build-installed.sh` with the pinned sibling utf-as checko
 
 All three consumer builds matched Node's encoding lengths and output bytes for ASCII and multilingual text in both directions. On Ryzen the x64 optimizer reached 1.03× plain SIMD on multilingual UTF-8 decoding and 0.99–1.00× on the other three conversions. To reproduce, run `node corpora/utf-as/run.mjs build/corpora/installed-utf-native.wasm build/corpora/installed-utf-x64.wasm` under the shared lock. [Full conversion measurements](results/hub-installed-utf.jsonl).
 
+The experimental packed-arithmetic profile improved SIMD-free ASCII decoding in the installed package on Hub. These rates measure complete calls in MiB/s of input with `AS_SIMD_WORD_ARITHMETIC` toggled. Both builds use the same utf-as source revision `ed2a0b277ac90850c644b6d5f99c4f6c139a0345` and the same x64 JavaScriptCore deployment hint. [V8 samples](results/hub-utf-arithmetic-node-forward.jsonl), [JavaScriptCore samples](results/hub-utf-arithmetic-bun-forward.jsonl).
+
+| Conversion | V8 control | V8 profile | JavaScriptCore control | JavaScriptCore profile |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII decode | 118.6 | 392.2 | 128.9 | 419.5 |
+| ASCII encode | 179.0 | 177.5 | 188.1 | 191.5 |
+| Multilingual decode | 16.4 | 18.1 | 17.5 | 19.5 |
+| Multilingual encode | 30.3 | 35.6 | 31.9 | 38.4 |
+
+Run `sh corpora/utf-as/build-installed.sh arithmetic` to build both modules and check their lengths and bytes against Node. Time `installed-utf-arithmetic-0.wasm` and `installed-utf-arithmetic-1.wasm` with the utf-as runner under the host timing lock, then reverse the module order in a new process. The profile comparison measures the bundled SIMD-free changes together.
+
 ### Sparse punctuation sets
 
 For up to sixteen byte values, the x64 compiler searches for four bits that distinguish every member. If a simple bit slice has collisions, it tries XORing two overlapping slices. One SIMD shuffle then returns the expected full byte for each key. Comparing with the original byte rejects nonmembers, including all values that land in an empty slot. Tests cover all 65,536 possible adjacent-byte pairs.

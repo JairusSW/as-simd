@@ -12,6 +12,15 @@ ln -sfn "$pkg" "$stage/node_modules/utf-as"
 ln -sfn "$root" "$stage/node_modules/as-simd"
 cp corpora/utf-as/installed.ts "$stage/index.ts"
 cd "$stage"
+if [ "${1:-}" = arithmetic ]; then
+  for preset in 0 1; do
+    AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc AS_SIMD_WORD_ARITHMETIC=$preset \
+      "$root/node_modules/.bin/asc" index.ts --config none --disable simd -O3 \
+      --exportRuntime --transform as-simd -o "$out/installed-utf-arithmetic-$preset.wasm"
+  done
+  node "$root/corpora/utf-as/run.mjs" "$out"/installed-utf-arithmetic-[01].wasm --verify
+  exit
+fi
 for mode in native x64 jsc swar current current-x64; do
   case "$mode" in
     native) set -- --enable simd ;;
