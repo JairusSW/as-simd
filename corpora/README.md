@@ -996,6 +996,12 @@ AS_SIMD_TARGET=x64 AS_SIMD_WORD_VALUES=1 AS_SIMD_WORD_SHUFFLE_VALUES=1 \
   --transform ./transform -o build/cohort-locals.wasm
 ```
 
+### Localizing overwritten scratch words
+
+The late SIMD-free pass moves overwritten high words from Wasm globals to locals. On the same 24 applications, the paired geometric mean versus the matched inlining control was **1.036× V8 and 0.994× JavaScriptCore on Hub**, and **1.089× V8 and 0.999× JavaScriptCore on M4**. The M4 batch had background VM and desktop activity. Its packed byte swap reached 0.72× in V8 in both process orders, and Hub PCM mixing reached 0.88× in JavaScriptCore. The pass remains opt-in. [Hub V8](results/hub-scratch-cohort-node-forward.jsonl), [Hub JavaScriptCore](results/hub-scratch-cohort-bun-forward.jsonl), [M4 V8](results/arm64-scratch-cohort-node-forward.jsonl), [M4 JavaScriptCore](results/arm64-scratch-cohort-bun-forward.jsonl).
+
+Rebuild the two candidate modules with the cohort command above. Add `--exportRuntime` and `AS_SIMD_WORD_LOCAL_SCOPES=1`. Set `AS_SIMD_WORD_SCRATCH=expose` for the matched control and `AS_SIMD_WORD_SCRATCH=1` for the rewrite. Verify both modules with `corpora/check.mjs` against the native module, then time them with `corpora/applications/run.mjs`, the Twitter payload, and `65536 16777216`. Reverse the module order in a fresh process under the host benchmark lock. [BLAKE3 scratch results](blake3/README.md#keeping-overwritten-scratch-values-in-locals).
+
 ### Population counts in bitmap words
 
 The scalar SWAR transform recognizes the 32- and 64-bit software population count that combines 2-, 4-, and 8-bit groups and multiplies by repeated ones to sum the bytes. It emits Wasm `popcnt` and preserves intermediate assignments when later code observes them. For native SIMD source, the x64 transform recognizes the sum of per-byte bit counts within each 64-bit lane. It keeps both words in GP registers for the final stores. The benchmark computes a count per 64-bit bitmap word for indexing, intersection, or Hamming distance. [SWAR source](word-popcount/index.ts), [SIMD source](word-popcount/simd.ts), [handwritten GP](word-popcount/hand-lanes.ts).
