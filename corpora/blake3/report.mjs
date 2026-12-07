@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const [dir, stem] = process.argv.slice(2);
+assert.ok(dir && stem, "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER");
+function read(order) {
+  const rows = readFileSync(stem + "-" + order + ".jsonl", "utf8")
+    .trim().split("\n").map(JSON.parse);
+  const byProfile = new Map();
+  for (const row of rows) {
+    const { name, size, calls, sha256, samplesNS, samples, median, medianNS } = row;
+    assert.equal(row.order, order);
+    assert.ok([65536, 1048576].includes(size));
+    assert.ok(Number.isInteger(calls) && calls > 0);
+    const observed = createHash("sha256").update(readFileSync(resolve(dir, name + ".wasm"))).digest("hex");
+    assert.equal(sha256, observed, name);
+    const durations = (samplesNS ?? samples).slice().sort((a, b) => a - b);
+    assert.equal(durations.length, 9);
+    assert.ok(durations.every(x => Number.isFinite(x) && x > 0));
+    assert.equal(medianNS ?? median, durations[4]);
+    const key = size + " " + name;
+    assert.ok(!byProfile.has(key), key);
+    byProfile.set(key, calls * size / 1048576 * (samplesNS ? 1e9 : 1e3) / durations[4]);
+  }
+  return byProfile;
+}
+const forward = read("forward");
+const reverse = read("reverse");
+assert.deepEqual(new Set(forward.keys()), new Set(reverse.keys()));
+for (const [key, speed] of forward)
+  console.log(key, Math.sqrt(speed * reverse.get(key)).toFixed(2));
