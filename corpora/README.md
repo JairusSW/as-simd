@@ -981,6 +981,8 @@ At 64 KiB on the Ryzen 7 7800X3D, the generated shuffle implementation reached *
 
 Run `sh corpora/chacha20/build.sh` after building the transform. The script checks that the default x64 profiles emit the measured binaries. To reproduce under the host lock, pass `build/corpora/chacha20/plain.wasm`, `build/corpora/chacha20/auto.wasm`, the Twitter payload, and `65536 33554432` to `corpora/applications/run.mjs` with Node or Bun. Repeat with the Wasm arguments reversed.
 
+For the SIMD-free experiment, run `sh corpora/chacha20/swar-build.sh` after the normal build. It compares nested expression fusion with and without assignment fusion. The latter follows the original inferred aliases for the four working vectors, then keeps complementary shifts on the same packed intermediate. Both builds passed the independent OpenSSL check on 4,096 blocks. Run `sh corpora/chacha20/swar-measure.sh build/corpora/chacha20` under the host benchmark lock for the paired M4/V8 comparison.
+
 ### Population counts in bitmap words
 
 The scalar SWAR transform recognizes the 32- and 64-bit software population count that combines 2-, 4-, and 8-bit groups and multiplies by repeated ones to sum the bytes. It emits Wasm `popcnt` and preserves intermediate assignments when later code observes them. For native SIMD source, the x64 transform recognizes the sum of per-byte bit counts within each 64-bit lane. It keeps both words in GP registers for the final stores. The benchmark computes a count per 64-bit bitmap word for indexing, intersection, or Hamming distance. [SWAR source](word-popcount/index.ts), [SIMD source](word-popcount/simd.ts), [handwritten GP](word-popcount/hand-lanes.ts).
