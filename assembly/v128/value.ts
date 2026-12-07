@@ -46,23 +46,18 @@ export class V128Fallback {
     b: V128Fallback,
     ...lanes: u8[]
   ): V128Fallback {
-    let out = V128Fallback.splat<T>(0 as T);
-    const count = (16 / sizeof<T>()) as i32;
-    for (
-      let i = 0, n = lanes.length < count ? lanes.length : count;
-      i < n;
-      i++
-    ) {
-      const lane = lanes[i] as i32;
-      out = V128Fallback.replace_lane<T>(
-        out,
-        i as u8,
-        lane < count
-          ? V128Fallback.extract_lane<T>(a, lane as u8)
-          : V128Fallback.extract_lane<T>(b, (lane - count) as u8),
-      );
+    let lo: u64 = 0, hi: u64 = 0;
+    const count = 16 / sizeof<T>();
+    const length = min(lanes.length, count);
+    for (let i = 0; i < length; i++) {
+      const lane = unchecked(lanes[i]) as i32;
+      const selected = lane < count
+        ? v128_swar.extract_lane<T>(a.lo, a.hi, lane as u8)
+        : v128_swar.extract_lane<T>(b.lo, b.hi, (lane - count) as u8);
+      lo = v128_swar.replace_lane<T>(lo, hi, i as u8, selected);
+      hi = v128_swar.take_hi();
     }
-    return out;
+    return new V128Fallback(lo, hi);
   }
   // @ts-expect-error: decorator
   @inline static swizzle(a: V128Fallback, s: V128Fallback): V128Fallback {
