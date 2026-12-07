@@ -75,8 +75,8 @@ func (v variant) digest() string {
 func main() {
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") ||
-		(len(os.Args) == 5 && os.Args[4] != "all" && os.Args[4] != "shuffles") {
-		panic("usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles]")
+		(len(os.Args) == 5 && os.Args[4] != "all" && os.Args[4] != "shuffles" && os.Args[4] != "word-values") {
+		panic("usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values]")
 	}
 	order, revision := os.Args[2], os.Args[3]
 	rt := wago.NewRuntime()
@@ -92,6 +92,9 @@ func main() {
 			profiles = append(profiles, "polyfill", "optimized-swar")
 		} else {
 			profiles = append(profiles, "boxed-shuffle", "packed-shuffle", "constant-shuffle")
+			if os.Args[4] == "word-values" {
+				profiles = append(profiles, "word-values")
+			}
 		}
 	}
 	for profile, name := range profiles {
