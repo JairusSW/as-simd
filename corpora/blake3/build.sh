@@ -12,7 +12,8 @@ case "$suite" in
   scratch) profiles="plain-simd upstream-swar optimized-simd word-locals-scoped word-locals-scratch-expose word-locals-scratch-1";;
   arithmetic) profiles="plain-simd upstream-swar optimized-simd word-locals-scratch-1 word-add32-fused word-add32-lanes word-add32-carry word-rotate32";;
   combined) profiles="plain-simd upstream-swar optimized-simd word-locals-scratch-1 word-add32-lanes word-add32-carry word-rotate32 word-lanes-rotate word-carry-rotate";;
-  *) echo "Usage: $0 [blake-as checkout] [all|reuse|locals|scopes|scratch|arithmetic|combined]" >&2; exit 2;;
+  offsets) profiles="plain-simd upstream-swar optimized-simd word-lanes-rotate word-carry-rotate word-lanes-offsets word-carry-offsets";;
+  *) echo "Usage: $0 [blake-as checkout] [all|reuse|locals|scopes|scratch|arithmetic|combined|offsets]" >&2; exit 2;;
 esac
 revision=8fe38da6d569e0366fe2de6a6b43bff4a56d49b9
 mkdir -p "$out/upstream"
@@ -30,13 +31,14 @@ for profile in $profiles; do
   scratch=
   add32=
   rotate32=
+  offsets=0
   case "$profile" in
     plain-simd) set -- --enable simd;;
     upstream-swar) swar=1; set -- --disable simd;;
     polyfill) optimize=0; set -- --disable simd --transform ./transform --exportRuntime;;
     optimized-simd) set -- --enable simd --transform ./transform;;
     optimized-swar) set -- --disable simd --transform ./transform --exportRuntime;;
-    assignments|reuse-results|word-locals*|word-add32-*|word-rotate32|word-*-rotate)
+    assignments|reuse-results|word-locals*|word-add32-*|word-rotate32|word-*-rotate|word-*-offsets)
       words=1
       if [ "$profile" != assignments ]; then reuse=1; fi
       case "$profile" in
@@ -48,10 +50,11 @@ for profile in $profiles; do
         word-locals-scratch-*) scopes=1; scratch=${profile##*-};;
         word-add32-*) locals=1; scopes=1; scratch=1; add32=${profile##*-};;
         word-rotate32) locals=1; scopes=1; scratch=1; rotate32=scalar;;
-        word-*-rotate)
+        word-*-rotate|word-*-offsets)
           locals=1; scopes=1; scratch=1; rotate32=scalar
           add32=${profile#word-}
-          add32=${add32%-rotate};;
+          add32=${add32%-*}
+          case "$profile" in word-*-offsets) offsets=1;; esac;;
       esac
       set -- --disable simd --transform ./transform --exportRuntime;;
   esac
@@ -60,10 +63,11 @@ for profile in $profiles; do
     AS_SIMD_WORD_ASSIGNMENTS=$words AS_SIMD_WORD_REUSE_RESULTS=$reuse AS_SIMD_WORD_LOCALS=$locals \
     AS_SIMD_WORD_LOCAL_SCOPES=$scopes AS_SIMD_INLINE_WORDS=$inline AS_SIMD_WORD_SCRATCH=$scratch \
     AS_SIMD_WORD_ADD32=$add32 AS_SIMD_WORD_ROTATE32=$rotate32 \
+    AS_SIMD_WORD_IMMEDIATE_OFFSETS=$offsets \
     node_modules/.bin/asc "$out/entry.ts" --config none --enable bulk-memory -O3 \
     --use "USE_SWAR=$swar" "$@" -o "$out/$profile.wasm"
 done
 case "$suite" in
   all) node corpora/blake3/run.mjs "$out" check-polyfill;;
-  reuse|locals|scopes|scratch|arithmetic|combined) node corpora/blake3/run.mjs "$out" check "$suite";;
+  reuse|locals|scopes|scratch|arithmetic|combined|offsets) node corpora/blake3/run.mjs "$out" check "$suite";;
 esac

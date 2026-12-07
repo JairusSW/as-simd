@@ -1,10 +1,11 @@
-import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { packedArithmeticSchedule, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
+const memoryNames = new Set(["load", "store", "ASC_FEATURE_THREADS"]);
 const operations = new Map([
     ["not", 1],
     ["or", 2],
@@ -241,6 +242,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
     ]);
     const functions = [];
     let shadowed = false;
+    let immediateOffsets = process.env["AS_SIMD_WORD_IMMEDIATE_OFFSETS"] === "1";
     for (const statement of source.statements)
         walk(statement, (node) => {
             if (node instanceof FunctionDeclaration && node.body)
@@ -249,17 +251,29 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                 node instanceof ParameterNode) &&
                 reserved.has(node.name.text))
                 shadowed = true;
+            if (immediateOffsets && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
+                memoryNames.has(node.name.text)) ||
+                (node instanceof ImportStatement && node.namespaceName &&
+                    memoryNames.has(node.namespaceName.text))))
+                immediateOffsets = false;
             if (node.typeParameters?.some((p) => reserved.has(p.name.text)))
                 shadowed = true;
         });
     if (shadowed)
         return [];
+    const wordOffset = (expr) => {
+        if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression))
+            return undefined;
+        const offset = i64_to_f64(expr.value);
+        return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
+    };
     const helpers = new Map();
     const definitions = [];
     const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
     const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
     const { add32, rotate32 } = packedArithmeticSchedule();
+    const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
     const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
     const unaryPermutations = new Map();
     if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
@@ -411,7 +425,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
             }
             if (!(node instanceof CallExpression))
                 return;
-            const offsetStore = packed && node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression;
+            const storeOffset = node.args.length === 3 ? wordOffset(node.args[2]) : undefined;
+            const offsetStore = storeOffset !== undefined ||
+                (packed && node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression);
             const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
             const reduce = reduction(node, injected);
             const value = !store && !reduce && standaloneValues &&
@@ -523,24 +539,26 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                         ? !pureAddress(ptr, pointers)
                         : !(ptr instanceof IdentifierExpression && pointers.has(ptr.text))))
                         return;
-                    low = prefix + ".low(p" + args.length + ")";
-                    high = prefix + ".high(p" + args.length + ")";
+                    const base = "p" + args.length;
+                    low = `${prefix}.low(${base})`;
+                    high = `${prefix}.high(${base})`;
                     args.push(ptr);
                     argTypes.push("usize");
                     if (expr.args.length === 2) {
                         const offset = expr.args[1];
                         if (!(offset instanceof IntegerLiteralExpression))
                             return;
-                        low =
-                            prefix +
-                                ".lane.load(p" +
-                                (args.length - 1) +
-                                ", p" +
-                                args.length +
-                                ")";
-                        high = prefix + ".lane.take_hi()";
-                        args.push(offset);
-                        argTypes.push("usize");
+                        const immediate = wordOffset(offset);
+                        if (immediate !== undefined) {
+                            low = `ASC_FEATURE_THREADS ? ${prefix}.lane.load(${base}, ${immediate}) : load<u64>(${base}, ${immediate})`;
+                            high = `ASC_FEATURE_THREADS ? ${prefix}.lane.take_hi() : load<u64>(${base}, ${immediate + 8})`;
+                        }
+                        else {
+                            low = `${prefix}.lane.load(${base}, p${args.length})`;
+                            high = `${prefix}.lane.take_hi()`;
+                            args.push(offset);
+                            argTypes.push("usize");
+                        }
                     }
                 }
                 else if (permutation) {
@@ -605,7 +623,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                         high = packedAdd32(operands.filter((_, i) => i % 2 !== 0), add32 === "carry");
                     }
                     else {
-                        low = `${prefix}.lane.${method}(${operands.join(", ")})`;
+                        const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
+                        const helper = addSat
+                            ? method.replace("add_sat", "saturatingAddUnsigned")
+                            : "lane." + method;
+                        low = `${prefix}.${helper}(${operands.join(", ")})`;
                         high = prefix + ".lane.take_hi()";
                     }
                 }
@@ -639,9 +661,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                 return;
             let storeInstruction = `${prefix}.write(p0, ${result}lo, ${result}hi);`;
             if (store && offsetStore) {
-                storeInstruction = `${prefix}.lane.store(p0, ${result}lo, ${result}hi, p${args.length});`;
-                args.push(node.args[2]);
-                argTypes.push("usize");
+                if (storeOffset !== undefined) {
+                    storeInstruction = `if (ASC_FEATURE_THREADS) {
+            ${prefix}.lane.store(p0, ${result}lo, ${result}hi, ${storeOffset});
+          } else {
+            store<u64>(p0, ${result}hi, ${storeOffset + 8});
+            store<u64>(p0, ${result}lo, ${storeOffset});
+          }`;
+                }
+                else {
+                    storeInstruction = `${prefix}.lane.store(p0, ${result}lo, ${result}hi, p${args.length});`;
+                    args.push(node.args[2]);
+                    argTypes.push("usize");
+                }
             }
             let resultExpression = `new ${prefix}.Vector(${result}lo, ${result}hi)`;
             if (value && reuse !== undefined) {

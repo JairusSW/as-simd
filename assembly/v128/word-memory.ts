@@ -1,5 +1,6 @@
 import { V128Fallback } from "./value";
 import { v128_swar } from "./fallback";
+import { remember_i8x16_high, remember_i16x8_high } from "./lanes";
 export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 export { remember_i32x4_high } from "./lanes";
 export { v128_swar as lane } from "./fallback";
@@ -22,6 +23,27 @@ export { v128_swar as lane } from "./fallback";
 
 @inline export function write(ptr: usize, lo: u64, hi: u64): void {
   v128_swar.store(ptr, lo, hi);
+}
+
+@inline function saturatingAddWord<T>(a: u64, b: u64): u64 {
+  const top: u64 = sizeof<T>() == 1 ? 0x8080808080808080 : 0x8000800080008000;
+  const shift = sizeof<T>() * 8 - 1;
+  const sum = (a & ~top) + (b & ~top);
+  // A carry out of a lane's top bit needs two of its three inputs set.
+  // The guarded sum supplies the carry into that bit from the lower bits.
+  const carry = ((a & b) | ((a | b) & sum)) & top;
+  const clamp = (carry >> shift) * ((u64(2) << shift) - 1);
+  return (sum ^ ((a ^ b) & top)) | clamp;
+}
+
+@inline export function saturatingAddUnsigned<T>(
+  aLo: u64, aHi: u64, bLo: u64, bHi: u64,
+): u64 {
+  const lo = saturatingAddWord<T>(aLo, bLo);
+  const hi = saturatingAddWord<T>(aHi, bHi);
+  if (sizeof<T>() == 1) remember_i8x16_high(hi);
+  else remember_i16x8_high(hi);
+  return v128_swar(lo, hi);
 }
 
 export { V128Fallback as Vector } from "./value";

@@ -3,6 +3,11 @@ import { i32x2_scalar } from "../scalar/i32x2";
 
 let __as_simd_i8x16_hi: u64 = 0;
 
+// @ts-expect-error: decorator
+@inline export function remember_i8x16_high(hi: u64): void {
+  __as_simd_i8x16_hi = hi;
+}
+
 export function i8x16_swar(
   a0: i8,
   a1: i8,
@@ -1492,6 +1497,11 @@ export namespace i32x4_swar {
 }
 
 let __as_simd_i16x8_hi: u64 = 0;
+
+// @ts-expect-error: decorator
+@inline export function remember_i16x8_high(hi: u64): void {
+  __as_simd_i16x8_hi = hi;
+}
 
 export function i16x8_swar(
   a: i16,

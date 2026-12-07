@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const dir = "build/word-saturation";
+mkdirSync(dir, { recursive: true });
+const source = dir + "/input.ts";
+writeFileSync(
+  source,
+  `
+export function sat8(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, i8x16.add_sat_u(v128.load(a), v128.load(b)));
+}
+export function sat16(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, i16x8.add_sat_u(v128.load(a), v128.load(b)));
+}
+`,
+);
+async function compile(setting) {
+  const out = dir + "/" + setting + ".wasm";
+  execFileSync(
+    "node_modules/.bin/asc",
+    [
+      source,
+      "--config",
+      "none",
+      "--disable",
+      "simd",
+      "--runtime",
+      "stub",
+      "--transform",
+      "./transform",
+      "-O3",
+      "-o",
+      out,
+    ],
+    { env: { ...process.env, AS_SIMD_WORD_SATURATING_ADDS: setting } },
+  );
+  const bytes = readFileSync(out);
+  const {
+    instance: { exports: api },
+  } = await WebAssembly.instantiate(bytes, {
+    env: {
+      abort() {
+        throw Error("abort");
+      },
+    },
+  });
+  const ptr = api.memory.grow(1) * 65536 + 1;
+  return { api, bytes, ptr, memory: new DataView(api.memory.buffer) };
+}
+
+const baseline = await compile("0");
+const candidate = await compile("1");
+assert.notDeepEqual(candidate.bytes, baseline.bytes);
+const cases = [baseline, candidate];
+for (let pair = 0; pair < 65536; pair += 16) {
+  for (const { api, ptr, memory } of cases) {
+    for (let lane = 0; lane < 16; lane++) {
+      memory.setUint8(ptr + lane, (pair + lane) & 255);
+      memory.setUint8(ptr + 17 + lane, (pair + lane) >>> 8);
+    }
+    api.sat8(ptr + 35, ptr, ptr + 17);
+    for (let lane = 0; lane < 16; lane++) {
+      const x = pair + lane;
+      assert.equal(
+        memory.getUint8(ptr + 35 + lane),
+        Math.min(255, (x & 255) + (x >>> 8)),
+      );
+    }
+  }
+}
+let state = 0x63617272;
+function next() {
+  state ^= state << 13;
+  state ^= state >>> 17;
+  state ^= state << 5;
+  return state & 65535;
+}
+const edge = [0, 1, 0x7fff, 0x8000, 0xfffe, 0xffff];
+for (let i = 0; i < 16000; i++) {
+  const x = Array.from({ length: 8 }, (_, lane) =>
+    i < edge.length ? edge[(i + lane) % edge.length] : next(),
+  );
+  const y = Array.from({ length: 8 }, (_, lane) =>
+    i < edge.length ? edge[(i + 3 * lane) % edge.length] : next(),
+  );
+  for (const { api, ptr, memory } of cases) {
+    for (let lane = 0; lane < 8; lane++) {
+      memory.setUint16(ptr + 2 * lane, x[lane], true);
+      memory.setUint16(ptr + 17 + 2 * lane, y[lane], true);
+    }
+    api.sat16(ptr + 35, ptr, ptr + 17);
+    for (let lane = 0; lane < 8; lane++)
+      assert.equal(
+        memory.getUint16(ptr + 35 + 2 * lane, true),
+        Math.min(65535, x[lane] + y[lane]),
+      );
+  }
+}
+console.log(
+  "Packed carry saturation matched every byte pair and 128,000 halfword pairs.",
+);
