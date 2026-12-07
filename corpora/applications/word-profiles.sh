@@ -37,12 +37,13 @@ if [ "$mode" = build ]; then
 fi
 
 if [ "$mode" != measure ] || [ "$#" -lt 4 ]; then
-  echo "Usage: $0 build [x64|arm64] or measure ARCH HOST PAYLOAD [OUT_DIR]" >&2
+  echo "Usage: $0 build [x64|arm64] or measure ARCH HOST PAYLOAD [OUT_DIR [ROUND_BYTES]]" >&2
   exit 2
 fi
 host=$3
 input=$4
 out=${5:-$dir/results}
+roundBytes=${6:-4194304}
 mkdir -p "$out"
 for order in forward reverse; do
   for comparison in default native offset saturation; do
@@ -57,7 +58,7 @@ for order in forward reverse; do
         *) set -- "$base-arithmetic.wasm" "$base-$comparison.wasm";;
       esac
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
-      "$engine" corpora/applications/run.mjs "$@" "$input" 65536 4194304 \
+      "$engine" corpora/applications/run.mjs "$@" "$input" 65536 "$roundBytes" \
         > "$out/$host-word-profiles-$comparison-$engine-$order.jsonl"
     done
   done
