@@ -5,6 +5,7 @@ import {
   CallExpression,
   DeclarationStatement,
   Expression,
+  ExpressionStatement,
   FunctionDeclaration,
   IntegerLiteralExpression,
   FloatLiteralExpression,
@@ -211,6 +212,33 @@ function shuffleWords(
     );
 }
 
+// Recognize a pure unary helper whose only inputs are the argument and
+// immediate lane indices or complementary logical shift counts.
+function unaryWordPermutation(expr: CallExpression, arg: string, injected: readonly string[]) {
+  const isArg = (node: Node | undefined) => node instanceof IdentifierExpression && node.text === arg;
+  if (isArg(expr.args[0]) && isArg(expr.args[1])) {
+    const shuffle = shuffleWords(expr, injected);
+    if (shuffle) return shuffle;
+  }
+  if (operation(expr) !== "or" || expr.args.length !== 2) return undefined;
+  const [first, second] = expr.args;
+  if (!(first instanceof CallExpression) || !(second instanceof CallExpression)) return undefined;
+  const [left, right] = wordShift(first, injected)?.startsWith("shl") ? [first, second] : [second, first];
+  const shl = wordShift(left, injected)?.match(/^shl<[iu](8|16|32|64)>$/);
+  if (!shl || wordShift(right, injected) !== "shr<u" + shl[1] + ">" ||
+      !isArg(left.args[0]) || !isArg(right.args[0])) return undefined;
+  const [a, b] = [left.args[1], right.args[1]];
+  if (!(a instanceof IntegerLiteralExpression) || !(b instanceof IntegerLiteralExpression)) return undefined;
+  const width = Number(shl[1]);
+  const l = i64_to_f64(a.value), r = i64_to_f64(b.value);
+  if (l <= 0 || l >= width || l + r !== width) return undefined;
+  const lane = (1n << BigInt(width)) - 1n;
+  const replicate = 0xffffffffffffffffn / lane;
+  const mask = (shift: number) => "0x" + ((lane >> BigInt(shift)) * replicate).toString(16);
+  return (words: string[]) => words.slice(0, 2).map(word =>
+    `((${word} & ${mask(l)}) << ${l}) | ((${word} >> ${r}) & ${mask(r)})`);
+}
+
 // These address expressions may be evaluated before an earlier load. Restrict
 // them to non-trapping arithmetic on unshadowed primitive locals.
 function pureAddress(expr: Expression, pointers: Map<string, Node>): boolean {
@@ -276,6 +304,21 @@ export function lowerWordExpressions(
   const helpers = new Map<string, string>();
   const definitions: string[] = [];
   const standaloneValues = process.env["AS_SIMD_WORD_VALUES"] === "1";
+  const consecutive = standaloneValues && process.env["AS_SIMD_WORD_ASSIGNMENTS"] === "1";
+  const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
+  if (consecutive && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
+    for (const fn of source.statements) {
+      if (!(fn instanceof FunctionDeclaration) || fn.typeParameters?.length ||
+          !(fn.body instanceof BlockStatement) || fn.body.statements.length !== 1 ||
+          fn.signature.parameters.length !== 1 || !simpleType(fn.signature.returnType, "v128")) continue;
+      const [param] = fn.signature.parameters;
+      const [ret] = fn.body.statements;
+      if (!simpleType(param.type, "v128") || !(ret instanceof ReturnStatement) ||
+          !(ret.value instanceof CallExpression)) continue;
+      const permutation = unaryWordPermutation(ret.value, param.name.text, injected);
+      if (permutation) unaryPermutations.set(fn.name.text, permutation);
+    }
+  }
   const standaloneShuffles = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
     process.env["AS_SIMD_WORD_SHUFFLE_VALUES"] === "1";
   const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
@@ -336,7 +379,11 @@ export function lowerWordExpressions(
       vectors.delete(name);
       scalars.delete(name);
     }
-    walk(fn.body!, (node) => {
+    const unaryPermutation = (call: CallExpression) =>
+      call.expression instanceof IdentifierExpression &&
+      !seen.has(call.expression.text) && !call.typeArguments?.length && call.args.length === 1
+        ? unaryPermutations.get(call.expression.text) : undefined;
+    const rewrite = (node: Node, previous?: { local: string; value: Expression }): void => {
       if (
         node instanceof ReturnStatement &&
         node.value &&
@@ -368,7 +415,8 @@ export function lowerWordExpressions(
       const store = operation(node) === "store" && node.args.length === 2;
       const reduce = reduction(node, injected);
       const value = !store && !reduce && standaloneValues &&
-        (operations.has(operation(node) ?? "") || laneOperation(node, injected) || wordShift(node, injected));
+        (operations.has(operation(node) ?? "") || laneOperation(node, injected) || wordShift(node, injected) || unaryPermutation(node));
+      if (previous && !value) return;
       if (!store && !reduce && !value) {
         const shuffle = standaloneShuffles && shuffleWords(node, injected);
         if (!shuffle) return;
@@ -392,9 +440,15 @@ export function lowerWordExpressions(
       const steps: string[] = [];
       let budget = 32;
       let vectorOps = 0;
+      let priorResult: string | undefined;
+      let usedPrior = false;
       const match = (expr: Expression): string | undefined => {
         if (--budget < 0) return;
         if (expr instanceof IdentifierExpression && vectors.has(expr.text)) {
+          if (priorResult && expr.text === previous?.local) {
+            usedPrior = true;
+            return priorResult;
+          }
           const param = "p" + args.length,
             name = "w" + steps.length;
           args.push(expr);
@@ -451,7 +505,8 @@ export function lowerWordExpressions(
           process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
           shuffleWords(expr, injected, vectors);
         const shift = standaloneValues && wordShift(expr, injected);
-        if (!op && !lane && !shuffle && !shift) return;
+        const permutation = unaryPermutation(expr);
+        if (!op && !lane && !shuffle && !shift && !permutation) return;
         if (op !== "load") vectorOps++;
         let low: string, high: string;
         if (
@@ -483,6 +538,10 @@ export function lowerWordExpressions(
             args.push(offset);
             argTypes.push("usize");
           }
+        } else if (permutation) {
+          const word = match(expr.args[0]);
+          if (!word) return;
+          [low, high] = permutation([word + "lo", word + "hi"]);
         } else if (shuffle) {
           const a = match(expr.args[0]);
           const b = match(expr.args[1]);
@@ -547,8 +606,12 @@ export function lowerWordExpressions(
         );
         return name;
       };
+      if (previous) {
+        priorResult = match(previous.value);
+        if (!priorResult) return;
+      }
       const result = match(value ? node : node.args[store ? 1 : 0]);
-      if (!result || (value && vectorOps < 2)) return;
+      if (!result || (value && vectorOps < 2) || (previous && !usedPrior)) return;
       const body = [
         ...steps,
         store
@@ -583,7 +646,30 @@ export function lowerWordExpressions(
       );
       node.args = args;
       node.typeArguments = null;
+    };
+    if (consecutive) walk(fn.body!, (node) => {
+      if (!(node instanceof BlockStatement)) return;
+      // Both expressions must match. The packed result of the first becomes
+      // the input to every use of this local in the second.
+      const assignment = (stmt: Node) => {
+        if (!(stmt instanceof ExpressionStatement)) return undefined;
+        const expr = stmt.expression;
+        if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Equals ||
+            !(expr.left instanceof IdentifierExpression)) return undefined;
+        const local = expr.left.text;
+        if (!vectors.has(local) || fn.signature.parameters.some(p => p.name.text === local)) return undefined;
+        return { local, value: expr.right };
+      };
+      for (let i = 1; i < node.statements.length; i++) {
+        const previous = assignment(node.statements[i - 1]);
+        const next = assignment(node.statements[i]);
+        if (!previous || next?.local !== previous.local || !(next.value instanceof CallExpression)) continue;
+        const callee = next.value.expression;
+        rewrite(next.value, previous);
+        if (callee !== next.value.expression) node.statements.splice(--i, 1);
+      }
     });
+    walk(fn.body!, node => rewrite(node));
   }
   return inlineHelpers === "all"
     ? definitions.map((definition) => "@inline " + definition)
