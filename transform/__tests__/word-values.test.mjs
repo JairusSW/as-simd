@@ -31,7 +31,8 @@ function rotate(v: v128): v128 {
 }
 
 export function rotateAssignments(p: usize, q: usize, dst: usize): void {
-  let value = v128.load(p);
+  const initial = v128.load(p);
+  let value = initial;
   value = i32x4.add(value, v128.load(q));
   value = rotate(value);
   v128.store(dst, value);

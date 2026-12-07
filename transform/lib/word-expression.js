@@ -274,6 +274,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
         const scalars = new Map();
         const seen = new Set();
         const ambiguous = new Set();
+        const vectorAliases = new Map();
         for (const p of fn.signature.parameters) {
             seen.add(p.name.text);
             if (simpleType(p.type, "v128"))
@@ -299,6 +300,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
                 seen.add(name);
                 if (scope && indexed && addressType(n.type ?? undefined))
                     pointers.set(name, scope);
+                if (standaloneValues && !n.type && n.initializer instanceof IdentifierExpression)
+                    vectorAliases.set(name, n.initializer.text);
                 if (simpleType(n.type ?? undefined, "v128") ||
                     (!n.type && n.initializer && (operation(n.initializer) === "load" ||
                         (standaloneValues && n.initializer instanceof CallExpression &&
@@ -315,6 +318,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers) {
             vectors.delete(name);
             scalars.delete(name);
         }
+        for (const [name, original] of vectorAliases)
+            if (!ambiguous.has(name) && vectors.has(original))
+                vectors.add(name);
         const unaryPermutation = (call) => call.expression instanceof IdentifierExpression &&
             !seen.has(call.expression.text) && !call.typeArguments?.length && call.args.length === 1
             ? unaryPermutations.get(call.expression.text) : undefined;
