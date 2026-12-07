@@ -191,3 +191,13 @@ sh corpora/blake3/build.sh /path/to/blake-as arithmetic
 ```
 
 Use `arithmetic` as the final argument to either timing runner. The `combined` suite builds and checks both addition forms with scalar lane rotations as well. All measured variants allocate zero managed objects during the 1 MiB hash.
+
+| 1 MiB input, MiB/s | Scratch locals | Fused adds only | Independent lanes | Carry correction | Scalar rotates |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ryzen V8 | 391.93 | 428.11 | 463.08 | 462.75 | 424.46 |
+| Ryzen JavaScriptCore | 163.47 | 257.39 | 266.39 | 200.50 | 276.40 |
+| Ryzen Wago | 213.19 | 240.98 | 238.63 | 254.82 | 223.60 |
+| M4 Max V8 | 589.36 | 704.89 | 728.57 | 674.13 | 576.52 |
+| M4 Max JavaScriptCore | 123.75 | 234.70 | 235.33 | 259.83 | 225.06 |
+
+The table combines median throughputs from both module orders. The M4 runs used AC power with background desktop and VM work. Compared with the 112,234-byte scratch build, the fused, independent-lane, and carry builds were 90,966, 82,898, and 86,364 bytes. [Ryzen V8](../results/hub-blake3-arithmetic-node-forward.jsonl), [Ryzen JavaScriptCore](../results/hub-blake3-arithmetic-bun-forward.jsonl), [Ryzen Wago](../results/hub-blake3-arithmetic-wago-forward.jsonl), [M4 V8](../results/arm64-blake3-arithmetic-node-forward.jsonl), [M4 JavaScriptCore](../results/arm64-blake3-arithmetic-bun-forward.jsonl).
