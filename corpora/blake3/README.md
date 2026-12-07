@@ -168,3 +168,11 @@ node corpora/blake3/count-allocations.mjs build/corpora/blake3/word-locals-scrat
 ```
 
 Use `scratch` as the final argument to either timing runner. Both variants allocate zero managed objects during the 1 MiB hash. The candidate lowered the static count of Wasm global writes from 4,730 to 2,150 and global reads from 3,006 to 1,974. The emitted module shrank from 125,514 to 112,234 bytes.
+
+| Ryzen 7 7800X3D, 1 MiB | Plain SIMD | Upstream SWAR | Scope-aware locals | Matched inlining control | Scratch locals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 2,011 | 916 | 354.72 | 356.96 | 395.47 |
+| JavaScriptCore | 527 | 532 | 136.53 | 137.07 | 163.71 |
+| Wago | 2,186 | 906 | 188.54 | 188.74 | 212.72 |
+
+Throughput in MiB/s combines the median rates from opposite module orders. The scratch rewrite gained **10.8% on V8, 19.4% on JavaScriptCore and 12.7% on Wago** against the matched inlining control. [V8 samples](../results/hub-blake3-word-scratch-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-word-scratch-bun-forward.jsonl), [Wago samples](../results/hub-blake3-word-scratch-wago-forward.jsonl).
