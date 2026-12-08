@@ -1,0 +1,24 @@
+%CPU COMMAND
+ 136 cs2
+ 7.3 meshd
+ 7.2 steamwebhelper
+ 7.1 meshd
+ 6.0 gnome-shell
+ 3.9 steamwebhelper
+ 3.0 Xwayland
+ 2.7 gnome-software
+ 1.1 steam
+ 1.0 steamwebhelper
+ 0.7 steamwebhelper
+%CPU COMMAND
+ 136 cs2
+ 7.3 meshd
+ 7.2 steamwebhelper
+ 7.1 meshd
+ 6.0 gnome-shell
+ 3.9 steamwebhelper
+ 3.0 Xwayland
+ 2.7 gnome-software
+ 1.1 steam
+ 1.0 steamwebhelper
+ 0.7 steamwebhelper
