@@ -39,6 +39,7 @@ func main() {
 	kernels := []string{"pcmMix", "pcmResidual", "lumaBlend", "morphologyHorizontalMax",
 		"bitmapDifference", "raidParity", "lumaBrightness", "pcmMagnitude", "packedByteSwap",
 		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"}
+	scalar := []string{}
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
@@ -51,6 +52,12 @@ func main() {
 		case "wrapping-narrow":
 			profiles = []string{"plain", "control", "auto", "hand", "hand-auto"}
 			kernels = []string{"pcmAffine", "colorPredictor", "coefficientTags"}
+		case "cohort":
+			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
+			scalar = []string{"countEscapes", "csvSpecials", "htmlTextEscapes", "uriUnreserved",
+				"hexDigits", "dnaCanonical", "utf8Codepoints", "base64Alphabet",
+				"jsonWhitespace", "markdownEmphasisMarkers", "httpHeaderDelimiters"}
+			kernels = append(kernels, scalar...)
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
@@ -100,11 +107,18 @@ func main() {
 	out := json.NewEncoder(os.Stdout)
 	zeroes := make([]byte, length)
 	for _, kernel := range kernels {
+		arguments := func(v variant) []uint64 {
+			if slices.Contains(scalar, kernel) {
+				return []uint64{v.args[1], v.args[3]}
+			}
+			return v.args[:]
+		}
 		if !native.instance.Write(uint32(native.args[0]), zeroes) {
 			panic("cannot clear plain SIMD output")
 		}
-		_, err := native.instance.Invoke(kernel, native.args[:]...)
+		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
 		must(err)
+		expectedResult = slices.Clone(expectedResult)
 		output, ok := native.instance.Read(uint32(native.args[0]), length)
 		if !ok {
 			panic("cannot read plain SIMD output")
@@ -114,10 +128,10 @@ func main() {
 			if !v.instance.Write(uint32(v.args[0]), zeroes) {
 				panic("cannot clear output")
 			}
-			_, err := v.instance.Invoke(kernel, v.args[:]...)
+			result, err := v.instance.Invoke(kernel, arguments(v)...)
 			must(err)
 			got, ok := v.instance.Read(uint32(v.args[0]), length)
-			if !ok || !bytes.Equal(got, expected) {
+			if !ok || !bytes.Equal(got, expected) || !slices.Equal(result, expectedResult) {
 				panic(v.name + ": incorrect " + kernel)
 			}
 		}
@@ -129,9 +143,10 @@ func main() {
 			for i := range variants {
 				index := (i + round) % len(variants)
 				v := variants[index]
+				args := arguments(v)
 				start := time.Now()
 				for j := 0; j < calls; j++ {
-					_, err := v.instance.Invoke(kernel, v.args[:]...)
+					_, err := v.instance.Invoke(kernel, args...)
 					must(err)
 				}
 				if round >= 2 {

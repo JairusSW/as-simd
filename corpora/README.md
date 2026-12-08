@@ -31,6 +31,8 @@ The broadcast multiply corpus compares native SIMD, two-word SWAR and packed hal
 
 The wrapping-narrow corpus compares widened SIMD arithmetic against automatic narrowing fusion and handwritten SIMD at the original lane width. [Throughput and reproduction](wrapping-narrow).
 
+The threshold experiments use the installed utf-as decoder on complete documents. [V8, JavaScriptCore and Wago results](utf-as/threshold).
+
 In the earlier folded-range run, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. In the installed utf-as encoder, grouped packing reached 2.76× plain SIMD on V8 and 1.82–1.94× on JavaScriptCore for ASCII input. [Full encoder results and build instructions](#grouped-packing-in-the-installed-utf-as-encoder).
 
 ### Current standalone comparison
@@ -76,6 +78,20 @@ node corpora/loop-constants/current-report.mjs "$payload" build/current-results
 ```
 
 Each input is 64 KiB. Each process alternates module order across nine measured rounds after warmup. Reversing the two arguments in a fresh process gives a second estimate. The report combines the two order-specific median speedups using their geometric mean and weights all programs equally. To verify the checked-in measurements against rebuilt modules and the payload, run `node corpora/loop-constants/current-report.mjs`.
+
+### Full 24-program cohort on Wago
+
+This run uses one module per profile, each containing all 24 programs. The runner checks scalar results and the complete output buffer against plain SIMD. The figures are geometric means of per-program rates calculated from both module orders at 64 KiB on the Ryzen 7 7800X3D.
+
+| Profile | vs plain SIMD | vs handwritten | ≥1.30× | ≥1.50× |
+|---|---:|---:|---:|---:|
+| Portable | 1.67× | 1.01× | 18 | 14 |
+| x64 | 1.85× | 1.12× | 24 | 16 |
+| x64 with Wago hint | 1.84× | 1.11× | 24 | 15 |
+
+The x64 profile ranged from 1.33× to 3.28× plain SIMD. JSON escape counting increased from 13,755 to 28,375 MiB/s, and JSON whitespace classification increased from 11,004 to 27,772 MiB/s. These benchmark rates apply to the respective kernels. [Forward samples](results/hub-wago-applications-forward.jsonl), [reverse samples](results/hub-wago-applications-reverse.jsonl).
+
+Run `npm run build:transform && sh corpora/applications/wago-build.sh`. Build the stream runner using the [Wago setup](stream-order#reproduce), pass `build/corpora/wago-applications` as the module directory and add `cohort` as the final argument. The recorded revision is `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Run both orders under the host lock and save the outputs as `hub-wago-applications-forward.jsonl` and `hub-wago-applications-reverse.jsonl`. Run `node corpora/applications/wago-report.mjs build/twitter.min.json` against the archived receipts to verify the rebuilt module digests and calculate all rates.
 
 ### Earlier baselines
 
