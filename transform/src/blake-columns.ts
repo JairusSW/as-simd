@@ -202,3 +202,103 @@ export function scheduleBlakeWholeBatch(parser: Parser): boolean {
   }
   return false;
 }
+
+function scalarChunkLocals(): string {
+  const lines = [
+    "function __asSimdBlakeScalarChunk(src: usize, key: usize, counter: u64, mode: u32, dst: usize): void {",
+    ...Array.from({ length: 8 }, (_, i) => `let v${i} = load<u32>(key, ${4 * i});`),
+    "for (let block: usize = 0; block < 16; ++block) {",
+    "const ptr = src + block * BLOCK_LEN;",
+    ...Array.from({ length: 4 }, (_, i) => `let v${i + 8} = IV${i};`),
+    "let v12 = <u32>counter;",
+    "let v13 = <u32>(counter >> 32);",
+    "let v14 = BLOCK_LEN;",
+    "let v15 = mode | (block == 0 ? FLAG_CHUNK_START : 0) | (block == 15 ? FLAG_CHUNK_END : 0);",
+    ...Array.from({ length: 16 }, (_, i) => `const m${i} = load<u32>(ptr, ${4 * i});`),
+  ];
+  let schedule = permutation.map((_, i) => i);
+  for (let round = 0; round < 7; round++) {
+    for (let half = 0; half < 2; half++) {
+      for (let group = 0; group < 4; group++) {
+        const [a, b, c, d] = [0, 1, 2, 3].map(row => `v${row * 4 + ((group + half * row) & 3)}`);
+        const i = half * 8 + group * 2;
+        lines.push(
+          `${a} += ${b} + m${schedule[i]};`,
+          `${d} = rotr<u32>(${d} ^ ${a}, 16);`,
+          `${c} += ${d};`,
+          `${b} = rotr<u32>(${b} ^ ${c}, 12);`,
+          `${a} += ${b} + m${schedule[i + 1]};`,
+          `${d} = rotr<u32>(${d} ^ ${a}, 8);`,
+          `${c} += ${d};`,
+          `${b} = rotr<u32>(${b} ^ ${c}, 7);`,
+        );
+      }
+    }
+    schedule = permutation.map(i => schedule[i]);
+  }
+  for (let i = 0; i < 8; i++) lines.push(`v${i} ^= v${i + 8};`);
+  lines.push("}");
+  for (let i = 0; i < 8; i++) lines.push(`store<u32>(dst, v${i}, ${i * 4});`);
+  return lines.concat("}").join("\n");
+}
+
+const scalarChunkCalls = `
+import { compressCV as __asSimdBlakeScalarCV } from "./compress";
+function __asSimdBlakeScalarChunk(src: usize, key: usize, counter: u64, mode: u32, dst: usize): void {
+  memory.copy(dst, key, 32);
+  for (let block: usize = 0; block < 16; ++block) {
+    const flags = mode | (block == 0 ? FLAG_CHUNK_START : 0) | (block == 15 ? FLAG_CHUNK_END : 0);
+    __asSimdBlakeScalarCV(dst, src + block * BLOCK_LEN, counter, BLOCK_LEN, flags, dst);
+  }
+}
+`;
+
+function scalarBatchDispatch(count: number): string {
+  const calls = Array.from({ length: count }, (_, lane) =>
+    `__asSimdBlakeScalarChunk(chunkDataPtr + ${lane} * CHUNK_LEN, keyPtr, baseCounter + ${lane},
+      modeFlags, outCvs + ${lane} * 32);`);
+  return `
+function __asSimdBlakeScalarBatch(): void {
+  const limit = u64(memory.size()) << 16;
+  const inputEnd = u64(chunkDataPtr) + ${count} * CHUNK_LEN;
+  const keyEnd = u64(keyPtr) + 32;
+  const outEnd = u64(outCvs) + ${count} * 32;
+  if (inputEnd <= limit && keyEnd <= limit && outEnd <= limit &&
+      (inputEnd <= outCvs || outEnd <= chunkDataPtr) &&
+      (keyEnd <= outCvs || outEnd <= keyPtr)) {
+    ${calls.join("\n")}
+    return;
+  }
+}
+`;
+}
+
+/** On scalar targets, keep the chunk state in GP words throughout compression. */
+export function scheduleBlakeScalarBatches(parser: Parser, mode: "calls" | "local"): boolean {
+  for (const source of parser.sources) {
+    if (!source.internalPath.endsWith("/compress_simd") || fingerprint(source) !== chunkBatch) continue;
+    const folder = source.internalPath.slice(0, -"compress_simd".length);
+    const definitions = parser.sources.find(node => node.internalPath === folder + "constants");
+    const cv = parser.sources.find(node => node.internalPath === folder + "compress");
+    if (!definitions || fingerprint(definitions) !== constants || !cv || fingerprint(cv) !== compressor)
+      continue;
+    const updates: { body: BlockStatement; update: BlockStatement }[] = [];
+    for (const count of [2, 4, 5]) {
+      const original = source.statements.find(node =>
+        node instanceof FunctionDeclaration && node.name.text === `compress${count}Chunks`);
+      if (!(original instanceof FunctionDeclaration) || !(original.body instanceof BlockStatement)) return false;
+      const [dispatch] = parseGenerated(parser, source, scalarBatchDispatch(count), 1);
+      if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return false;
+      updates.push({ body: original.body, update: dispatch.body });
+    }
+
+    const helpers = mode === "local"
+      ? parseGenerated(parser, source, scalarChunkLocals(), 1)
+      : parseGenerated(parser, source, scalarChunkCalls, 2);
+    if (!(helpers.at(-1) instanceof FunctionDeclaration)) return false;
+    source.statements.push(...helpers);
+    for (const { body, update } of updates) body.statements.unshift(...update.statements);
+    return true;
+  }
+  return false;
+}

@@ -1,4 +1,4 @@
-import { scheduleBlakeColumns, scheduleBlakeWholeBatch } from "./blake-columns.js";
+import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
@@ -58,10 +58,11 @@ export default class AsSimdTransform extends Transform {
     const engine = process.env["AS_SIMD_ENGINE"];
     const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
     const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "fused" : "0");
-    const canSpecialize = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
-        options.hasFeature(Feature.Simd) && !options.hasFeature(Feature.Memory64) &&
+    const privateMemory = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
+        !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
         !options.sharedMemory && !options.globalAliases?.size;
+    const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
     if (canSpecialize &&
         (utfPrefix === "1" || utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused")) {
       if (scheduleSupplementaryUtf(parser, utfPrefix === "1" ? "entry" : utfPrefix) &&
@@ -83,6 +84,12 @@ export default class AsSimdTransform extends Transform {
     const injectV128 =
       process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
       !this.program.options.hasFeature(Feature.Simd);
+    const scalarBatch = process.env["AS_SIMD_BLAKE_SCALAR_BATCH"] ??
+      (simdTarget() === "x64" ? (engine === "wago" ? "calls" : "local") : "0");
+    if (injectV128 && privateMemory && (scalarBatch === "calls" || scalarBatch === "local")) {
+      if (scheduleBlakeScalarBatches(parser, scalarBatch) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+        console.error("[as-simd] scheduled scalar BLAKE3 chunk compression");
+    }
     this.fallbackSources = injectPortableVectors(
       parser,
       injectV128,
