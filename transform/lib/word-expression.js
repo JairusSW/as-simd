@@ -555,7 +555,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
             const args = store ? [node.args[0]] : [];
             const argTypes = store ? ["usize"] : [];
             const steps = [];
-            const products = new Map();
+            const products = affineFusion
+                ? new Map() : undefined;
             const halfwordSplat = (term) => term instanceof CallExpression && term.args.length === 1 &&
                 laneOperation(term, injected)?.[0] === "splat<i16>";
             const multiply = (operands) => `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
@@ -734,9 +735,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                             ? terms.findIndex(halfwordSplat) : -1;
                         const bias = affineFusion && method === "add<i16>"
                             ? terms.findIndex(halfwordSplat) : -1;
-                        const product = bias >= 0 && products.get(terms[1 - bias]);
+                        const product = bias >= 0 && products?.get(terms[1 - bias]);
                         const residual = residualFusion && (method === "add<i16>" || method === "sub<i16>") &&
-                            products.get(terms[1]);
+                            products?.get(terms[1]);
                         const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
                         const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
                         let helper = "lane." + method;
@@ -747,7 +748,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
                         if (broadcast >= 0) {
                             const value = 2 - broadcast * 2;
                             const inputs = [operands[value], operands[value + 1], operands[broadcast * 2]];
-                            products.set(expr, { index: steps.length, operands: inputs });
+                            products?.set(expr, { index: steps.length, operands: inputs });
                             low = multiply(inputs);
                         }
                         else if (product) {
