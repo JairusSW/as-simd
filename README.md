@@ -647,3 +647,5 @@ The transform can keep independent integer sums in SIMD registers across a whole
 For JavaScriptCore deployments, `AS_SIMD_ENGINE=jsc` groups four ordered operations in eligible multi-input loops. On six independently compiled audio, imaging and bitmap programs it reached 1.30× the previous portable throughput on Ryzen and 1.23× on M4, matching handwritten throughput on both. [Standalone results](corpora/README.md#six-independently-compiled-multi-input-streams)
 
 On x64, `AS_SIMD_ENGINE=v8` and `AS_SIMD_ENGINE=jsc` also schedule four outputs together for eligible bitwise loops with three vector loads. The guarded schedule starts at 4 KiB and can be disabled with `AS_SIMD_GROUPED_STORES=0`. [RAID parity benchmarks](corpora/bitmap).
+
+On ARM64, the V8 and JavaScriptCore profiles insert a guarded supplementary-character prefix into the recognized utf-as decoder. Set `AS_SIMD_UTF_SUPPLEMENTARY=0` to disable it, or `1` to try it on another target. [UTF-8 decoder throughput and source requirements](corpora/utf-as/widen-loads#automatic-supplementary-prefix).

@@ -1,8 +1,9 @@
+import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
@@ -52,6 +53,17 @@ export default class AsSimdTransform extends Transform {
     this.fieldAccessors = new FieldAccessors();
     this.fallbackSources = 0;
     if (process.env["AS_SIMD_AUTO_INJECT"] === "0") return;
+    const options = this.program.options;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
+    const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "1" : "0");
+    if (utfPrefix === "1" && !options.isWasm64 &&
+        options.hasFeature(Feature.Simd) && !options.hasFeature(Feature.Memory64) &&
+        !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
+        !options.sharedMemory && !options.globalAliases?.size) {
+      if (scheduleSupplementaryUtf(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+        console.error("[as-simd] scheduled a supplementary UTF-8 prefix");
+    }
     const injectV128 =
       process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
       !this.program.options.hasFeature(Feature.Simd);
