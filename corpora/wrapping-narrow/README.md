@@ -28,6 +28,8 @@ MiB/s of input at 64 KiB. Each number combines the median rates from processes w
 
 On Ryzen at 1 MiB, the automatic code reached 2.71–3.37× plain SIMD in V8 and 2.22–2.35× in JavaScriptCore. At 16 MiB the ranges were 2.02–2.34× and 1.63–1.74×. At 64 KiB, compiling the handwritten source through the same transform brought it within about 5% of the automatic code on all five host and runtime combinations.
 
+With the rule enabled and disabled, the x64 SIMD builds were byte-identical for the existing 24-program cohort, the utf-as transcoder and BLAKE3 adapters, and the Canada, CITM and Twitter json-as models.
+
 [Ryzen V8](../results/wrapping-narrow-x64-plain-node-forward-65536.jsonl), [Ryzen JavaScriptCore](../results/wrapping-narrow-x64-plain-bun-forward-65536.jsonl), [Ryzen Wago](../results/wrapping-narrow-x64-wago-forward.jsonl), [M4 V8](../results/wrapping-narrow-arm64-plain-node-forward-65536.jsonl), [M4 JavaScriptCore](../results/wrapping-narrow-arm64-plain-bun-forward-65536.jsonl).
 
 ## Reproduce
