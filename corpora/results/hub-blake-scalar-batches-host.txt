@@ -1,0 +1,24 @@
+%CPU COMMAND
+ 156 cs2
+ 8.1 meshd
+ 6.1 steamwebhelper
+ 5.8 gnome-shell
+ 3.7 steamwebhelper
+ 3.0 Xwayland
+ 1.1 gnome-software
+ 0.9 steam
+ 0.7 kworker/3:0-events
+ 0.5 gameoverlayui
+ 0.5 steamwebhelper
+%CPU COMMAND
+ 156 cs2
+56.4 meshd
+ 6.1 steamwebhelper
+ 5.8 gnome-shell
+ 3.7 steamwebhelper
+ 3.0 Xwayland
+ 1.1 gnome-software
+ 0.9 steam
+ 0.7 kworker/3:0-events
+ 0.5 gameoverlayui
+ 0.5 steamwebhelper
