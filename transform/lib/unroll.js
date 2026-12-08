@@ -378,10 +378,9 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
             process.env["AS_SIMD_STREAM_FACTOR"] === undefined)
             return expr;
-        const streamFactor = simdTarget() === "x64" &&
-            budget.loads === 1 &&
-            budget.stores === 1
-            ? Number(process.env["AS_SIMD_STREAM_FACTOR"] ?? 4)
+        const streamFactor = simdTarget() === "x64" && budget.stores === 1
+            ? Number((budget.loads === 1 ? process.env["AS_SIMD_STREAM_FACTOR"]
+                : budget.loads >= 2 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined) ?? 4)
             : 4;
         const requested = Number(tail ? 4 : (process.env["AS_SIMD_UNROLL_FACTOR"] ?? streamFactor));
         const factor = [2, 4, 8, 16].includes(requested) ? requested : 4;
@@ -525,7 +524,17 @@ export class VectorLoopUnroller {
         for (const [index, stride] of strides)
             copies.push(m.local.set(index, m.i32.add(m.local.get(index, b.i32), m.i32.const(stride * factor))));
         const cleanup = restorePointers;
-        if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
+        const store = body.length === 1 ? node(body[0], b.StoreId) : undefined;
+        const endCursor = !range && budget.loads >= 2 && store?.bytes === 16 &&
+            process.env["AS_SIMD_STORE_SENTINEL"] === "1"
+            ? node(store.ptr, b.LocalGetId) : undefined;
+        if (endCursor && strides.get(endCursor.index) === 16) {
+            const cursor = () => m.local.get(endCursor.index, b.i32);
+            enough = () => m.i32.and(m.i32.ge_u(getCount(), m.i32.const(factor)), m.i32.lt_u(getCount(), m.i32.const(1 << 28)));
+            initializers.push(m.local.set(savedIndex, m.i32.add(cursor(), m.i32.shl(m.i32.and(getCount(), m.i32.const(-factor)), m.i32.const(4)))), m.local.set(counterIndex, m.i32.and(getCount(), m.i32.const(factor - 1))));
+            copies.push(m.br(label, m.i32.ne(cursor(), m.local.get(savedIndex, b.i32))));
+        }
+        else if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
             initializers.push(m.local.set(savedIndex, m.i32.and(getCount(), m.i32.const(factor - 1))), m.local.set(counterIndex, m.i32.shr_u(getCount(), m.i32.const(Math.log2(factor)))));
             copies.push(m.br(label, m.local.tee(counterIndex, m.i32.sub(getCount(), m.i32.const(1)), b.i32)));
             cleanup.push(m.local.set(counterIndex, m.local.get(savedIndex, b.i32)));

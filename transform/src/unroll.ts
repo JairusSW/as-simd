@@ -457,12 +457,10 @@ export class VectorLoopUnroller {
         simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] !== "jsc" &&
         process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
         process.env["AS_SIMD_STREAM_FACTOR"] === undefined) return expr;
-    const streamFactor =
-      simdTarget() === "x64" &&
-      budget.loads === 1 &&
-      budget.stores === 1
-        ? Number(process.env["AS_SIMD_STREAM_FACTOR"] ?? 4)
-        : 4;
+    const streamFactor = simdTarget() === "x64" && budget.stores === 1
+      ? Number((budget.loads === 1 ? process.env["AS_SIMD_STREAM_FACTOR"]
+        : budget.loads >= 2 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined) ?? 4)
+      : 4;
     const requested = Number(
       tail ? 4 : (process.env["AS_SIMD_UNROLL_FACTOR"] ?? streamFactor),
     );
@@ -639,7 +637,24 @@ export class VectorLoopUnroller {
         ),
       );
     const cleanup: number[] = restorePointers;
-    if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
+    const store = body.length === 1 ? node<b.StoreInfo>(body[0], b.StoreId) : undefined;
+    const endCursor = !range && budget.loads >= 2 && store?.bytes === 16 &&
+      process.env["AS_SIMD_STORE_SENTINEL"] === "1"
+      ? node<b.LocalGetInfo>(store.ptr, b.LocalGetId) : undefined;
+    if (endCursor && strides.get(endCursor.index) === 16) {
+      // Reserve the post-decrement temporary for the end cursor. Fewer than
+      // 2^28 blocks ensures that the grouped loop cannot traverse memory32
+      // more than once, so a wrapped end pointer still has one first match.
+      const cursor = () => m.local.get(endCursor.index, b.i32);
+      enough = () => m.i32.and(m.i32.ge_u(getCount(), m.i32.const(factor)),
+        m.i32.lt_u(getCount(), m.i32.const(1 << 28)));
+      initializers.push(
+        m.local.set(savedIndex, m.i32.add(cursor(),
+          m.i32.shl(m.i32.and(getCount(), m.i32.const(-factor)), m.i32.const(4)))),
+        m.local.set(counterIndex, m.i32.and(getCount(), m.i32.const(factor - 1))),
+      );
+      copies.push(m.br(label, m.i32.ne(cursor(), m.local.get(savedIndex, b.i32))));
+    } else if (!range && process.env["AS_SIMD_COUNT_GROUPS"] === "1") {
       // savedIndex is only used by the original post-decrement header.
       // Reserve the tail there so the hot backedge can branch on --groups.
       initializers.push(

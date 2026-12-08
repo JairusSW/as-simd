@@ -10,13 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/wago-org/wago"
 )
-
-const length = 65536
-const calls = 33554432 / length
 
 type variant struct {
 	name, hash string
@@ -35,6 +33,7 @@ func main() {
 		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [SUITE]")
 	}
 	order, revision := os.Args[3], os.Args[4]
+	length := 65536
 	profiles := []string{"native", "x64-wago-0", "x64-wago-4", "x64-wago-8"}
 	kernels := []string{"pcmMix", "pcmResidual", "lumaBlend", "morphologyHorizontalMax",
 		"bitmapDifference", "raidParity", "lumaBrightness", "pcmMagnitude", "packedByteSwap",
@@ -52,8 +51,19 @@ func main() {
 		case "wrapping-narrow":
 			profiles = []string{"plain", "control", "auto", "hand", "hand-auto"}
 			kernels = []string{"pcmAffine", "colorPredictor", "coefficientTags"}
-		case "cohort":
+		case "cohort", "stream-sweep":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
+			if suite == "stream-sweep" {
+				profiles = []string{"plain", "hand", "x64", "groups", "end4", "factor8", "end8", "factor16"}
+				if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" {
+					var err error
+					length, err = strconv.Atoi(value)
+					must(err)
+					if length < 16 || length > 16*1024*1024 || length%16 != 0 {
+						panic("stream sweep size must be a multiple of 16 up to 16 MiB")
+					}
+				}
+			}
 			scalar = []string{"countEscapes", "csvSpecials", "htmlTextEscapes", "uriUnreserved",
 				"hexDigits", "dnaCanonical", "utf8Codepoints", "base64Alphabet",
 				"jsonWhitespace", "markdownEmphasisMarkers", "httpHeaderDelimiters"}
@@ -64,6 +74,7 @@ func main() {
 	}
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
+	calls := 33554432 / length
 	if len(payload) == 0 {
 		panic("empty payload")
 	}
@@ -87,7 +98,7 @@ func main() {
 		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		must(err)
 		defer instance.Close()
-		ptr, err := instance.Invoke("__new", 5*length, 1)
+		ptr, err := instance.Invoke("__new", uint64(5*length), 1)
 		must(err)
 		pin, err := instance.Invoke("__pin", ptr[0])
 		must(err)
@@ -97,7 +108,7 @@ func main() {
 		}
 		variants = append(variants, variant{
 			name, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance,
-			[4]uint64{base + 3*length, base, base + length + 16, length / 16},
+			[4]uint64{base + uint64(3*length), base, base + uint64(length) + 16, uint64(length / 16)},
 		})
 	}
 	native := variants[0]
@@ -119,7 +130,7 @@ func main() {
 		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
 		must(err)
 		expectedResult = slices.Clone(expectedResult)
-		output, ok := native.instance.Read(uint32(native.args[0]), length)
+		output, ok := native.instance.Read(uint32(native.args[0]), uint32(length))
 		if !ok {
 			panic("cannot read plain SIMD output")
 		}
@@ -130,7 +141,7 @@ func main() {
 			}
 			result, err := v.instance.Invoke(kernel, arguments(v)...)
 			must(err)
-			got, ok := v.instance.Read(uint32(v.args[0]), length)
+			got, ok := v.instance.Read(uint32(v.args[0]), uint32(length))
 			if !ok || !bytes.Equal(got, expected) || !slices.Equal(result, expectedResult) {
 				panic(v.name + ": incorrect " + kernel)
 			}

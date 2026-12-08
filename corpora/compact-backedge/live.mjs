@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const root = "build/corpora/compact-backedge/";
-const files = ["live-off", "live-auto"].map(name => readFileSync(root + name + ".wasm"));
+const paths = process.argv.slice(2);
+if (!paths.length) paths.push("build/corpora/compact-backedge/live-off.wasm",
+  "build/corpora/compact-backedge/live-auto.wasm");
+assert.equal(paths.length, 2);
+const files = paths.map(name => readFileSync(name));
 assert.notDeepEqual(...files);
 const apis = await Promise.all(files.map(async file => (await WebAssembly.instantiate(file)).instance.exports));
-for (const n of [0,1,2,4,17,41]) {
+for (const n of [0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 41]) {
   for (const api of apis) {
     if (api.memory.buffer.byteLength === 0) api.memory.grow(1);
     const bytes = new Uint8Array(api.memory.buffer);
