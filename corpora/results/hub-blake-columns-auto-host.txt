@@ -1,0 +1,24 @@
+%CPU COMMAND
+ 100 hardwareupdater
+72.0 gnome-software
+70.0 hardwareupdater
+40.6 rundll32.exe
+29.4 fossilize_repla
+25.7 steamwebhelper
+25.4 steam
+25.2 xalia.exe
+22.9 steamwebhelper
+22.3 packagekitd
+22.1 gnome-shell
+%CPU COMMAND
+68.6 gnome-software
+63.4 fossilize_repla
+57.5 plugplay.exe
+56.7 winedevice.exe
+28.6 packagekitd
+17.2 gnome-shell
+15.4 srt-bwrap
+15.3 steamwebhelper
+15.2 steam
+12.0 steamwebhelper
+11.9 steamwebhelper
