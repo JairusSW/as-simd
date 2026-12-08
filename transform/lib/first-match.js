@@ -125,6 +125,7 @@ export function groupFirstMatch(m, expr) {
         ? as(window.right, b.ConstId)?.value
         : undefined;
     const windowed = lookahead === 16 || lookahead === 32;
+    const blockBytes = windowed ? lookahead : 16;
     const p = as(windowed && window ? window.left : bound.left, b.LocalGetId)?.index;
     const end = as(bound.right, b.LocalGetId)?.index;
     if (p === undefined || end === undefined || p === end)
@@ -148,7 +149,7 @@ export function groupFirstMatch(m, expr) {
     const stepBytes = add && as(add.right, b.ConstId)?.value;
     if (add?.op !== b.AddInt32 ||
         as(add.left, b.LocalGetId)?.index !== p ||
-        stepBytes !== (windowed ? lookahead : 16))
+        stepBytes !== blockBytes)
         return expr;
     const saved = as(condition, b.LocalSetId);
     if (saved && (!saved.isTee || saved.index === p || saved.index === end))
@@ -160,7 +161,6 @@ export function groupFirstMatch(m, expr) {
         m.getMemoryInfo().shared)
         return expr;
     let loads = 0, budget = 40;
-    const blockBytes = stepBytes;
     const vectorsPerBlock = blockBytes / 16;
     const loadedOffsets = new Set();
     const readLocals = new Set();

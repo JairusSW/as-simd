@@ -721,6 +721,8 @@ Build with `sh corpora/bulk-memory/build.sh`. Under the host timing lock, run `n
 
 ### Short-string entry probes inside json-as
 
+The bounded UTF-16 scan experiment groups four masks after the entry probes. It includes complete Canada, CITM and Twitter parses on V8, JavaScriptCore and Wago. [Measured throughput and reproduction](json-as/window-scan).
+
 The owned Twitter string reader normally checks 16 UTF-16 code units at once. Two handwritten variants check four units with integer SWAR or eight with one SIMD load, then resume the existing scanner. Among 4,754 string values in the minified input, the first quote or escape appeared within four units 719 times, within eight units 1,986 times, and within sixteen units 2,827 times. Run `node corpora/json-as/string-entry/distribution.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json` to reproduce the counts.
 
 On Hub, three fresh V8 processes measured **0.976–0.987×** baseline parse throughput with the SWAR probe and **1.005–1.013×** with the SIMD probe. JavaScriptCore gave **0.990–1.047×** and **0.760–1.049×** respectively. The comparison uses the same x64 transform profile on both sides and includes allocation, garbage collection, and complete model construction. The small V8 SIMD gain and wider JavaScriptCore variation leave the existing scanner as the default. [V8 SWAR](results/hub-string-entry-node-swar-2.jsonl), [V8 SIMD](results/hub-string-entry-node-vector-2.jsonl), [JSC SWAR](results/hub-string-entry-bun-swar-2.jsonl), [JSC SIMD](results/hub-string-entry-bun-vector-3.jsonl).

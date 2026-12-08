@@ -136,6 +136,7 @@ export function groupFirstMatch(m: b.Module, expr: number): number {
       ? as<b.ConstInfo>(window.right, b.ConstId)?.value
       : undefined;
   const windowed = lookahead === 16 || lookahead === 32;
+  const blockBytes = windowed ? lookahead : 16;
   const p = as<b.LocalGetInfo>(
     windowed && window ? window.left : bound.left,
     b.LocalGetId,
@@ -164,7 +165,7 @@ export function groupFirstMatch(m: b.Module, expr: number): number {
   if (
     add?.op !== b.AddInt32 ||
     as<b.LocalGetInfo>(add.left, b.LocalGetId)?.index !== p ||
-    stepBytes !== (windowed ? lookahead : 16)
+    stepBytes !== blockBytes
   )
     return expr;
 
@@ -185,7 +186,6 @@ export function groupFirstMatch(m: b.Module, expr: number): number {
   // would make the predicate iteration-dependent.
   let loads = 0,
     budget = 40;
-  const blockBytes = stepBytes as number;
   const vectorsPerBlock = blockBytes / 16;
   const loadedOffsets = new Set<number>();
   const readLocals = new Set<number>();

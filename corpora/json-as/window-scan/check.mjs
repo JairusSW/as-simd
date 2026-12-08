@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = process.argv[2];
-const files = ["plain", "0", "1", "prefix4"].map((mode) =>
+const files = ["plain", "0", "1", "prefix4", "hand", "hand-auto"].map((mode) =>
   readFileSync(join(dir, "scan-" + mode + ".wasm")),
 );
 assert.notDeepEqual(
