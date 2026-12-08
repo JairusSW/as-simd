@@ -1,0 +1,24 @@
+%CPU COMMAND
+ 100 plugplay.exe
+50.0 python3
+31.5 srt-bwrap
+29.0 steam
+25.0 wineserver
+23.3 steamwebhelper
+19.2 python3
+16.9 steamwebhelper
+15.3 steamwebhelper
+ 7.3 meshd
+ 7.2 meshd
+%CPU COMMAND
+54.3 plugplay.exe
+50.0 winedevice.exe
+29.0 steam
+26.2 steamwebhelper
+18.7 steamwebhelper
+16.0 steamwebhelper
+14.0 srt-bwrap
+ 9.3 wineserver
+ 7.3 meshd
+ 7.2 meshd
+ 5.7 steamwebhelper

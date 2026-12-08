@@ -1,0 +1,24 @@
+%CPU COMMAND
+85.8 rundll32.exe
+50.0 python3
+46.5 steamwebhelper
+26.6 steam
+20.7 steamwebhelper
+19.9 wineserver
+19.3 steamwebhelper
+17.5 xalia.exe
+13.0 plugplay.exe
+10.8 steamwebhelper
+ 9.2 winedevice.exe
+%CPU COMMAND
+84.6 winedevice.exe
+73.1 plugplay.exe
+34.4 steamwebhelper
+29.0 steam
+19.0 steamwebhelper
+17.6 srt-bwrap
+17.0 steamwebhelper
+13.9 wineserver
+ 8.6 steamwebhelper
+ 7.3 meshd
+ 7.2 meshd
