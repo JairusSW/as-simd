@@ -549,6 +549,64 @@ Build the transform and run `sh corpora/alu-mix/build.sh`. In the paired applica
 
 On the battery-powered M4 Max, the automatic ARM64 profile reached **1.13× handwritten** across the same 24 programs at 64 KiB (geometric mean of per-program paired medians, Node 26.4.0). This measures the full profile. The x64 mixed GP/SIMD rule is disabled on ARM64. [M4 Max handwritten comparison](results/arm64-cohort-handwritten.jsonl).
 
+### SIMD-free vector helpers
+
+The experimental `AS_SIMD_WORD_HELPERS=1` rule works with the
+`AS_SIMD_WORD_ARITHMETIC=1` profile and ordinary AssemblyScript vector source. It
+keeps vector arguments, local definitions and returned values in two integer
+words through eligible private, straight-line calls. Argument expressions are
+evaluated once in source order. Calls with effects, alternate name bindings
+or unsupported operations keep their original lowering. Existing specialized
+rotations retain their lowering.
+
+At 64 KiB, four SplitMix64 finalizers dropped from **53,248 managed allocations
+to zero** per call. Four packed GF(16) doublings dropped from **86,016 to
+zero**. The allocation count comes from an instrumented `__new` that excludes
+the benchmark buffers. The standalone build also checks block tails, unaligned
+inputs and overlapping regions. The BLAKE3 and installed utf-as fallback
+comparison modules remained byte-identical with the rule toggled.
+
+| Four SplitMix64 finalizers, 64 KiB, MiB/s | Plain SIMD | SWAR before helper lowering | SWAR with helper lowering | Handwritten GP |
+|---|---:|---:|---:|---:|
+| Ryzen V8 | 1,527 | 34 | 2,420 | 2,429 |
+| Ryzen JavaScriptCore | 1,147 | 37 | 2,490 | 2,408 |
+| Ryzen Wago | 1,645 | 28 | 2,395 | 2,231 |
+| M4 Max V8 | 2,021 | 39 | 4,514 | 4,591 |
+| M4 Max JavaScriptCore | 1,967 | 50 | 4,734 | 4,804 |
+
+Absolute rates are geometric means from opposite process orders, with the
+optimized column taken from the paired plain-SIMD comparison. For the four
+field doublings, helper lowering reached **4,173 and 4,372 MiB/s** on Ryzen V8
+and JavaScriptCore against **21 and 23 MiB/s** with the rule disabled. Wago
+reached **3,640 MiB/s** against **17 MiB/s** with the rule disabled. Plain
+SIMD still led by 3% on V8, 53% on JavaScriptCore and 102% on Wago for that
+fixture. The M4 ran on battery with concurrent desktop and correctness-test
+activity.
+[Ryzen V8 comparison](results/hub-word-helpers-plain-node-forward.jsonl),
+[Ryzen JavaScriptCore comparison](results/hub-word-helpers-plain-bun-forward.jsonl),
+[Ryzen Wago comparison](results/hub-word-helpers-wago-forward.jsonl),
+[M4 V8 comparison](results/arm64-word-helpers-plain-node-forward.jsonl),
+[M4 JavaScriptCore comparison](results/arm64-word-helpers-plain-bun-forward.jsonl).
+
+```sh
+npm run build:transform
+sh corpora/alu-mix/build-word-helpers.sh x64
+node corpora/alu-mix/count-word-helpers.mjs
+modules=build/corpora/word-helpers
+payload=../json-as/assembly/__benches__/payloads/twitter.min.json
+out=build/word-helpers/results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: vector helpers' -- \
+  sh corpora/alu-mix/measure-word-helpers.sh "$modules" "$payload" hub "$out"
+node corpora/alu-mix/report-word-helpers.mjs "$modules" "$payload" "$out"
+```
+
+The M4 replay used the same binaries and `arm64 "$out" 4194304` as the last
+three arguments to the measurement script. For Wago, build the existing
+[stream-order runner](stream-order#reproduce). Pass either
+`"$modules/word-helpers"` or `"$modules/word-helpers-packed"` as the module
+directory and use its last path component as the suite argument. Capture both
+orders under the host lock in `hub-word-helpers[-packed]-wago-{forward,reverse}.jsonl`.
+
 ### Recovering two erased shards
 
 The erasure decoder takes the residual P and Q parity shards of a GF(16) code and recovers both missing source shards. Each byte carries two independent field elements. The build checks the output against an independent nibble-by-nibble encoder, including all 256 possible pairs of field elements. It also compares overlapping buffers, tails and partial progress on traps. Run `sh corpora/erasure/build.sh`. The application runner takes `65536 134217728 2` after the payload path to time recovery of both 64 KiB outputs.

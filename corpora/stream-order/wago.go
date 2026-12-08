@@ -52,6 +52,12 @@ func main() {
 		case "wrapping-narrow":
 			profiles = []string{"plain", "control", "auto", "hand", "hand-auto"}
 			kernels = []string{"pcmAffine", "colorPredictor", "coefficientTags"}
+		case "word-helpers", "word-helpers-packed":
+			profiles = []string{"plain", "swar-0", "swar-1", "hand"}
+			kernels = []string{"finalize64", "xorshift64", "fourFinalizers", "fourXorshifts"}
+			if suite == "word-helpers-packed" {
+				kernels = []string{"fieldDouble", "fourFieldDoubles", "countByteBits"}
+			}
 		case "cohort", "stream-sweep", "wago-width", "wago-width-gated":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "stream-sweep" {
