@@ -23,6 +23,14 @@ for order in forward reverse; do
       candidate="$dir/$arch-$hint/$profile.wasm"
       if [ "$profile" = plain ]; then candidate="$dir/plain.wasm"; fi
       if [ "$profile" = zip-auto ]; then control="$dir/$arch-$hint/zip-both.wasm"; fi
+      if [ "$profile" = auto-plain ]; then
+        control="$dir/plain.wasm"
+        candidate="$dir/$arch-$hint/auto-prefix.wasm"
+      fi
+      if [ "$profile" = auto-hand ]; then
+        control="$dir/$arch-$hint/four-prefix.wasm"
+        candidate="$dir/$arch-$hint/auto-prefix.wasm"
+      fi
       if [ "$order" = reverse ]; then set -- "$candidate" "$control"
       else set -- "$control" "$candidate"; fi
       "$engine" corpora/utf-as/run.mjs "$@" > "$out/$host-utf-widen-$engine-$profile-synthetic-$order.jsonl"
@@ -33,9 +41,18 @@ for order in forward reverse; do
   if [ -n "$wago" ]; then
     cp "$dir/plain.wasm" "$dir/$arch-wago/plain.wasm"
     control=control
+    candidates=$profiles
     if [ "$batch" = zip-auto ]; then control=zip-both; fi
+    if [ "$batch" = auto-plain ]; then
+      control=plain
+      candidates=auto-prefix
+    fi
+    if [ "$batch" = auto-hand ]; then
+      control=four-prefix
+      candidates=auto-prefix
+    fi
     "$wago" "$dir/$arch-wago" "$payloads" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
-      "$control" $profiles > "$out/$host-utf-widen-wago-$batch-$order.jsonl"
+      "$control" $candidates > "$out/$host-utf-widen-wago-$batch-$order.jsonl"
   fi
 done
 if [ -n "$wago" ]; then

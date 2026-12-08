@@ -32,14 +32,46 @@ the original path for buffers where grouping could change writes or traps.
 
 Rates are MiB/s of UTF-8 input, comparing the existing transform with the
 handwritten prefix. The dense fixture repeats `𐐷🎵🚀𠮷𝄞`. The M4 ran on
-battery. The prefix is a corpus experiment. It still regresses some ordinary
-inputs on Ryzen, and the transform does not generate this prefix from the
-upstream loop.
+battery. The prefix still regresses some ordinary inputs on Ryzen.
 [Ryzen V8](../../results/hub-utf-widen-node-four-prefix-synthetic-forward.jsonl),
 [Ryzen JavaScriptCore](../../results/hub-utf-widen-bun-four-prefix-synthetic-forward.jsonl),
 [Wago](../../results/hub-utf-widen-wago-four-prefix-forward.jsonl),
 [M4 V8](../../results/arm64-utf-widen-node-four-prefix-synthetic-forward.jsonl),
 [M4 JavaScriptCore](../../results/arm64-utf-widen-bun-four-prefix-synthetic-forward.jsonl).
+
+## Automatic supplementary prefix
+
+The transform inserts a prefix into the installed decoder when the parsed
+decoder, ASCII helper and table declarations match the pinned utf-as version.
+It checks the live lookup data and falls back if the destination can change
+the lookup row. The ordinary decoder handles the remainder in the same call.
+No source edits are required.
+
+This is the default for the measured ARM64 V8 and JavaScriptCore profiles.
+Set `AS_SIMD_UTF_SUPPLEMENTARY=1` to try it elsewhere, or set it to `0` to
+use the ordinary decoder. Other source versions, shared memory and
+SIMD-disabled targets keep the ordinary decoder.
+
+| Runtime | All-supplementary text, plain → automatic | Complete Twitter file, plain → automatic |
+| --- | ---: | ---: |
+| Ryzen V8 | 2,094 → 6,843 | 9,371 → 9,873 |
+| Ryzen JavaScriptCore | 2,028 → 5,313 | 9,829 → 9,867 |
+| Ryzen Wago | 1,853 → 6,783 | 8,168 → 8,096 |
+| M4 Max V8 | 3,782 → 8,692 | 10,642 → 10,738 |
+| M4 Max JavaScriptCore | 4,166 → 9,776 | 10,920 → 11,035 |
+
+Rates are MiB/s of UTF-8 input from direct comparisons with plain SIMD.
+Paired with the handwritten prefix on supplementary-only text, the
+automatic build was within 1% on both V8 and JavaScriptCore hosts. On Wago
+it moved from 6,371 to 6,764 MiB/s.
+Against the existing transform, the ARM64 Canada, CITM catalog and Twitter
+rates stayed within 2%. Ryzen JavaScriptCore lost about 16% on Canada and
+9% on Twitter against that same baseline, so the x64 profile keeps the
+prefix opt-in. [Ryzen V8](../../results/hub-utf-widen-node-auto-plain-synthetic-forward.jsonl),
+[Ryzen JavaScriptCore](../../results/hub-utf-widen-bun-auto-plain-synthetic-forward.jsonl),
+[Wago](../../results/hub-utf-widen-wago-auto-plain-forward.jsonl),
+[M4 V8](../../results/arm64-utf-widen-node-auto-plain-synthetic-forward.jsonl),
+[M4 JavaScriptCore](../../results/arm64-utf-widen-bun-auto-plain-synthetic-forward.jsonl).
 
 ## Automatic shuffle widening
 
@@ -74,8 +106,9 @@ Use AssemblyScript 0.28.20, the pinned
 [json-as inputs](../../README.md#build-the-24-standalone-programs), and the
 pinned sibling utf-as checkout. The build stages the handwritten variants
 and checks every supplementary code point against Node. It also compares
-malformed inputs, partial writes before traps, and overlapping buffers,
-and verifies the automatic code shape.
+malformed inputs, partial writes before traps, overlapping buffers,
+and mutated lookup data. It verifies the automatic code shape, default
+profile selection and rejection of changed source.
 
 ```sh
 npm run build:transform
@@ -87,8 +120,9 @@ node corpora/utf-as/surrogate-mask/report.mjs ../json-as/assembly/__benches__/pa
 Build `corpora/utf-as/threshold/wago.go` with Wago at revision
 `227dfd64ddb3760ae8547eb69a27da38c6cd8676` and set `WAGO_RUNNER` to its path.
 On Hub, the following captures the first set. Repeat with one of
-`four-byte`, `four-dispatch`, `four-prefix`, or `zip-auto` as the final
-argument for the other sets, leaving a handoff between independent reservations.
+`four-byte`, `four-dispatch`, `four-prefix`, `zip-auto`, `auto-prefix`,
+`auto-plain` or `auto-hand` as the final argument for the other sets,
+leaving a handoff between independent reservations.
 On the M4, use `arm64 arm64 ''` in place of `hub x64 "$WAGO_RUNNER"`.
 
 ```sh

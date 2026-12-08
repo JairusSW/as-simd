@@ -56,11 +56,14 @@ for (const [name, candidate] of [
 }
 writeFileSync(dir + "/four-dispatch-entry.ts", readFileSync("corpora/utf-as/widen-loads/four-dispatch.ts", "utf8"));
 writeFileSync(dir + "/four-prefix-entry.ts", readFileSync("corpora/utf-as/widen-loads/four-prefix.ts", "utf8") + "\n" + codePoints);
-function compile(entry, output, arch, engine, widen = "0") {
+function compile(entry, output, arch, engine, widen = "0", supplementary = "0") {
   execFileSync(root + "/node_modules/.bin/asc", [
     entry, "--config", "none", "--enable", "simd", "--exportRuntime", "-O3",
     ...(arch ? ["--transform", "as-simd"] : []), "-o", output,
-  ], { cwd: dir, stdio: "inherit", env: { ...env, AS_SIMD_TARGET: arch || "", AS_SIMD_ENGINE: engine || "", AS_SIMD_SHUFFLE_WIDEN: widen } });
+  ], { cwd: dir, stdio: "inherit", env: {
+    ...env, AS_SIMD_TARGET: arch || "", AS_SIMD_ENGINE: engine || "", AS_SIMD_SHUFFLE_WIDEN: widen,
+    ...(supplementary === "default" ? {} : { AS_SIMD_UTF_SUPPLEMENTARY: supplementary }),
+  } });
 }
 compile("installed.ts", "plain.wasm");
 for (const arch of ["x64", "arm64"]) {
@@ -68,22 +71,38 @@ for (const arch of ["x64", "arm64"]) {
     const hint = arch + "-" + engine;
     mkdirSync(dir + "/" + hint, { recursive: true });
     compile("installed.ts", hint + "/control.wasm", arch, engine);
+    compile("installed.ts", hint + "/auto-prefix.wasm", arch, engine, "0", "1");
+    compile("installed.ts", hint + "/default-prefix.wasm", arch, engine, "0", "default");
+    assert.deepEqual(readFileSync(dir + "/" + hint + "/default-prefix.wasm"),
+      readFileSync(dir + "/" + hint + (arch === "arm64" ? "/auto-prefix.wasm" : "/control.wasm")));
     for (const name of ["zip-high", "zip-both", "load", "load-test", "four-byte", "four-dispatch", "four-prefix"])
       compile(name + "-entry.ts", hint + "/" + name + ".wasm", arch, engine);
     compile("zip-both-entry.ts", hint + "/zip-auto.wasm", arch, engine, "1");
   }
 }
 execFileSync(process.execPath, [root + "/corpora/utf-as/threshold/check.mjs", "--parity-only",
-  "x64-v8/control.wasm", ...["zip-high", "zip-both", "load", "load-test", "four-byte", "four-dispatch", "four-prefix"].map(name => "x64-v8/" + name + ".wasm")],
+  "x64-v8/control.wasm", ...["zip-high", "zip-both", "load", "load-test", "four-byte", "four-dispatch", "four-prefix", "auto-prefix"].map(name => "x64-v8/" + name + ".wasm")],
 { cwd: dir, stdio: "inherit" });
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-four.mjs",
-  "x64-v8/control.wasm", "x64-v8/four-byte.wasm", "x64-v8/four-dispatch.wasm", "x64-v8/four-prefix.wasm"],
+  "x64-v8/control.wasm", "x64-v8/four-byte.wasm", "x64-v8/four-dispatch.wasm", "x64-v8/four-prefix.wasm", "x64-v8/auto-prefix.wasm"],
 { cwd: dir, stdio: "inherit" });
 for (const hint of ["x64-v8", "x64-jsc", "x64-wago", "arm64-v8", "arm64-jsc"]) {
   const wat = execFileSync(root + "/node_modules/.bin/wasm-dis", [hint + "/zip-auto.wasm", "-o", "-"],
     { cwd: dir, encoding: "utf8" });
   assert.match(wat, /i16x8\.extend_high_i8x16_u/);
   assert.doesNotMatch(wat, /i8x16\.shuffle (0 16 1 16|8 16 9 16)/);
+  const prefix = execFileSync(root + "/node_modules/.bin/wasm-dis", [hint + "/auto-prefix.wasm", "-o", "-"],
+    { cwd: dir, encoding: "utf8" });
+  assert.match(prefix, /v128\.store32_lane offset=56 2/);
 }
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-widen.mjs"],
+  { cwd: dir, stdio: "inherit" });
+
+writeFileSync(dir + "/tables-check.ts", readFileSync(dir + "/installed.ts", "utf8") +
+  'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
+compile("tables-check.ts", "tables-control.wasm", "x64", "v8");
+compile("tables-check.ts", "tables-auto.wasm", "x64", "v8", "0", "1");
+execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix-tables.mjs",
+  "tables-control.wasm", "tables-auto.wasm"], { cwd: dir, stdio: "inherit" });
+execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix-shape.mjs", utf],
   { cwd: dir, stdio: "inherit" });

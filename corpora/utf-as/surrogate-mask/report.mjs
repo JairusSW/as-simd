@@ -8,8 +8,12 @@ const [payloads, modules = "build/utf-surrogate-mask", receipts = "corpora/resul
 assert.ok(suite === "surrogate-mask" || suite === "widen");
 const widening = suite === "widen";
 const variants = widening
-  ? ["zip-high", "zip-both", "zip-auto", "load", "load-test", "four-byte", "four-dispatch", "four-prefix", "plain"]
+  ? ["zip-high", "zip-both", "zip-auto", "load", "load-test", "four-byte", "four-dispatch",
+    "four-prefix", "auto-prefix", "auto-plain", "auto-hand", "plain"]
   : ["plain", "hand", "lazy", "auto", "pack", "auto-pack"];
+const baselines = new Map([
+  ["zip-auto", "zip-both"], ["auto-plain", "plain"], ["auto-hand", "four-prefix"],
+]);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const moduleSha = (hint, name) =>
   sha(readFileSync(join(modules, name === "plain" ? "plain.wasm" : hint + "/" + name + ".wasm")));
@@ -50,7 +54,9 @@ for (const [host, arch] of hosts) {
           const input = synthetic.get(a.seed) ?? a.seed;
           const bytes = inputs.get(input);
           const calls = set === "synthetic" ? 128 : Math.ceil(16777216 / bytes.length);
-          const hashes = [moduleSha(hint, variant === "zip-auto" ? "zip-both" : "control"), moduleSha(hint, variant)];
+          const baseline = baselines.get(variant) ?? "control";
+          const candidate = variant === "auto-plain" || variant === "auto-hand" ? "auto-prefix" : variant;
+          const hashes = [moduleSha(hint, baseline), moduleSha(hint, candidate)];
           for (const [i, row] of [a, b].entries()) {
             assert.equal(row.arch, arch);
             assert.equal(row.engine, engine);
@@ -79,13 +85,16 @@ const wagoBatches = widening ? [
   ["four-byte", ["control", "four-byte"]],
   ["four-dispatch", ["control", "four-dispatch"]],
   ["four-prefix", ["control", "four-prefix"]],
+  ["auto-prefix", ["control", "auto-prefix"]],
+  ["auto-plain", ["plain", "auto-prefix"]],
+  ["auto-hand", ["four-prefix", "auto-prefix"]],
 ] : [
   ["hand", ["plain", "control", "hand", "lazy"]],
   ["packed", ["plain", "control", "auto", "pack"]],
   ["automatic", ["plain", "control", "auto-pack"]],
 ];
 for (const [batch, profiles] of wagoBatches) {
-  const control = batch === "zip-auto" ? "zip-both" : "control";
+  const control = baselines.get(batch) ?? "control";
   const tables = ["forward", "reverse"].map(order => {
     const data = read("hub", "wago-" + batch, order);
     const table = new Map();
