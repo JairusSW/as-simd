@@ -56,6 +56,13 @@ func main() {
 	if order != "forward" && order != "reverse" && order != "check" {
 		panic("invalid run order")
 	}
+	phase := os.Getenv("AS_SIMD_JSON_PHASE")
+	if phase == "" {
+		phase = "parse"
+	}
+	if phase != "parse" && phase != "serialize" {
+		panic("invalid AS_SIMD_JSON_PHASE")
+	}
 	out := json.NewEncoder(os.Stdout)
 	names := []string{"canada", "citm_catalog", "twitter"}
 	profiles := []string{"plain", "0", "1", "prefix4"}
@@ -70,14 +77,14 @@ func main() {
 		for _, u := range units {
 			input = binary.LittleEndian.AppendUint16(input, u)
 		}
-		run(dir, name, order, rev, profiles, input, src, out)
+		run(dir, name, order, rev, phase, profiles, input, src, out)
 	}
 	if order == "check" {
 		fmt.Println("All Wago typed models matched the first profile's serialization.")
 	}
 }
 
-func run(dir, model, order, rev string, profiles []string, input, src []byte, out *json.Encoder) {
+func run(dir, model, order, rev, phase string, profiles []string, input, src []byte, out *json.Encoder) {
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	var variants []*variant
@@ -130,7 +137,11 @@ func run(dir, model, order, rev string, profiles []string, input, src []byte, ou
 			v := variants[index]
 			start := time.Now()
 			for c := 0; c < calls; c++ {
-				v.retain(invoke(v, "parse", v.input))
+				if phase == "serialize" {
+					v.retain(invoke(v, phase, v.model))
+				} else {
+					v.retain(invoke(v, phase, v.input))
+				}
 			}
 			if round >= 2 {
 				samples[index] = append(samples[index], time.Since(start).Nanoseconds())
@@ -141,7 +152,7 @@ func run(dir, model, order, rev string, profiles []string, input, src []byte, ou
 		sorted := slices.Clone(samples[i])
 		slices.Sort(sorted)
 		must(out.Encode(map[string]any{
-			"model": model, "profile": v.name, "phase": "parse", "calls": calls, "length": len(src),
+			"model": model, "profile": v.name, "phase": phase, "calls": calls, "length": len(src),
 			"samplesNS": samples[i], "medianNS": sorted[4], "moduleSha256": v.digest,
 			"inputSha256": fmt.Sprintf("%x", sha256.Sum256(src)), "order": order,
 			"engine": "Wago", "revision": rev, "arch": runtime.GOARCH, "go": runtime.Version(),

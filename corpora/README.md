@@ -1306,6 +1306,10 @@ Five additional programs fold packet parity, status unions and flag intersection
 
 Relative to handwritten SIMD compiled with plain ASC, the automatic version reached 1.01–1.03× on V8 and 1.34–1.98× on JavaScriptCore. Compiling the hand implementation with the transform put both versions within 1% in all ten comparisons. Build with `sh corpora/horizontal-sum/narrow-bits.sh`, then use `entry` as the last argument to the horizontal-sum measurement command. [Ryzen V8](results/hub-hsumentry-node-narrow-plain-forward.jsonl), [Ryzen JavaScriptCore](results/hub-hsumentry-bun-narrow-plain-forward.jsonl), [loop-entry comparison](results/hub-hsumentry-bun-narrow-auto-forward.jsonl).
 
+### Decimal digit schedules in the Canada serializer
+
+The complete Canada model includes 111,126 coordinates. Four GP and SIMD schedules for its binary64 formatter stayed within 1.3% of their matched controls on Ryzen V8, JavaScriptCore, and Wago. [Formatter experiments, correctness checks, and throughput](json-as/float-digits).
+
 ### Whole-model call specialization
 
 Running Binaryen's monomorphization pass before as-simd changed the binary for each full json-as model. On Ryzen, all six model/engine pairs round-tripped exactly. Across parsing and serialization the measured ratios ranged from 0.984× to 1.011× the existing x64 optimizer. On the installed utf-as public encoder, dense emoji, emoji followed by ASCII, and ASCII were all within 1% on both engines. Both low-level transcoders compiled byte-identically. The specialization pass remains an experiment. Rebuild with `sh corpora/specialization/build.sh && sh corpora/specialization/utf.sh` after generating the pinned model fixtures. [Pass](specialization/inject.mjs), [Canada parse and serialize](results/hub-specialize-node-canada-forward.jsonl), [CITM](results/hub-specialize-bun-citm_catalog-forward.jsonl), [Twitter](results/hub-specialize-node-twitter-forward.jsonl).
