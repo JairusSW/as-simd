@@ -1,0 +1,158 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/wago-org/wago"
+)
+
+type variant struct {
+	profile, hash string
+	instance      *wago.Instance
+	base          uint32
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+// Enlarge the single wasm32 memory declaration. Preserve the Wasm code and
+// record the original hash so receipts use the same binaries as the JS runner.
+func reserveMemory(wasm []byte, capacity int) uint32 {
+	for offset := 8; offset < len(wasm); {
+		id := wasm[offset]
+		offset++
+		var size int
+		for shift := 0; ; shift += 7 {
+			next := wasm[offset]
+			offset++
+			size |= int(next&127) << shift
+			if next < 128 {
+				break
+			}
+		}
+		if id == 5 {
+			const page = 65536
+			pages := (capacity + 16 + page - 1) / page
+			if size != 3 || wasm[offset] != 1 || wasm[offset+1] != 0 ||
+				int(wasm[offset+2])+pages >= 128 {
+				panic("expected a small wasm32 memory without a maximum")
+			}
+			base := uint32(wasm[offset+2])*page + 3
+			wasm[offset+2] += byte(pages)
+			return base
+		}
+		offset += size
+	}
+	panic("module has no memory")
+}
+
+func (v variant) test(length int) bool {
+	result, err := v.instance.Invoke("validateUtf8", uint64(v.base), uint64(length))
+	must(err)
+	return result[0] != 0
+}
+
+func main() {
+	if len(os.Args) < 6 {
+		panic("usage: validator-wago WASM_DIR PAYLOAD_DIR forward|reverse|check REVISION PROFILE...")
+	}
+	order, revision := os.Args[3], os.Args[4]
+	if order != "forward" && order != "reverse" && order != "check" {
+		panic("invalid run order")
+	}
+	profiles := os.Args[5:]
+	if order == "reverse" {
+		slices.Reverse(profiles)
+	}
+	type fixture struct {
+		name  string
+		bytes []byte
+	}
+	inputs := []fixture{
+		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 2048))},
+		{"dense", []byte(strings.Repeat("你好世界，🎵🎶Здравствуй!", 2048))},
+		{"mixed", []byte(strings.Repeat(strings.Repeat("Hello, AssemblyScript. ", 6)+"こんにちは! 🎵", 768))},
+	}
+	for _, name := range []string{"canada", "citm_catalog", "twitter"} {
+		input, err := os.ReadFile(filepath.Join(os.Args[2], name+".min.json"))
+		must(err)
+		inputs = append(inputs, fixture{name, input})
+	}
+	capacity := 0
+	for _, in := range inputs {
+		capacity = max(capacity, len(in.bytes))
+	}
+	rt := wago.NewRuntime()
+	defer rt.Close()
+	var variants []variant
+	for _, profile := range profiles {
+		wasm, err := os.ReadFile(filepath.Join(os.Args[1], profile+".wasm"))
+		must(err)
+		hash := fmt.Sprintf("%x", sha256.Sum256(wasm))
+		base := reserveMemory(wasm, capacity)
+		module, err := rt.Compile(wasm)
+		must(err)
+		instance, err := rt.Instantiate(context.Background(), module)
+		must(err)
+		defer instance.Close()
+		variants = append(variants, variant{profile, hash, instance, base})
+	}
+	out := json.NewEncoder(os.Stdout)
+	for _, input := range inputs {
+		want := utf8.Valid(input.bytes)
+		length := len(input.bytes)
+		for _, v := range variants {
+			if !v.instance.Write(v.base, input.bytes) || v.test(length) != want {
+				panic(v.profile + ": failed " + input.name)
+			}
+			at := min(255, length-1)
+			if !v.instance.Write(v.base+uint32(at), []byte{255}) || v.test(length) ||
+				!v.instance.Write(v.base+uint32(at), input.bytes[at:at+1]) {
+				panic(v.profile + ": accepted a malformed sequence or could not restore input")
+			}
+		}
+		if order == "check" {
+			continue
+		}
+		calls := (33554432 + length - 1) / length
+		samples := make([][]int64, len(variants))
+		for round := 0; round < 11; round++ {
+			for i := range variants {
+				j := (round + i) % len(variants)
+				start := time.Now()
+				for k := 0; k < calls; k++ {
+					variants[j].test(length)
+				}
+				if round >= 2 {
+					samples[j] = append(samples[j], time.Since(start).Nanoseconds())
+				}
+			}
+		}
+		for i, v := range variants {
+			values := slices.Clone(samples[i])
+			slices.Sort(values)
+			must(out.Encode(map[string]any{
+				"arch": runtime.GOARCH, "go": runtime.Version(), "revision": revision, "order": order,
+				"name": input.name, "profile": v.profile, "length": length, "calls": calls,
+				"inputSha256":  fmt.Sprintf("%x", sha256.Sum256(input.bytes)),
+				"moduleSha256": v.hash, "samplesNS": samples[i], "medianNS": values[4],
+			}))
+		}
+	}
+	if order == "check" {
+		fmt.Println("All Wago validators matched Go's UTF-8 oracle.")
+	}
+}

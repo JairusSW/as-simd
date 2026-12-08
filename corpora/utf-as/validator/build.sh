@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../../.."
+out=build/utf-clean
+source=${UTF_AS_DIR:-../utf-as}
+inputs=${1:-../json-as/assembly/__benches__/payloads}
+arch=${2:-x64}
+revision=ed2a0b277ac90850c644b6d5f99c4f6c139a0345
+mkdir -p "$out/source"
+git -C "$source" archive "$revision" assembly | tar -x -C "$out/source"
+cp corpora/utf-as/validator/entry.ts "$out/source/entry.ts"
+validator="$out/source/assembly/utf/validate.ts"
+cp "$validator" "$out/validate-original.ts"
+for profile in plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offset2 offset4; do
+  set -- --transform ./transform
+  group=0
+  retry=512
+  case "$profile" in
+    plain) set --;;
+    hand2|hand4|mixed4)
+      node corpora/utf-as/validator/hand.mjs "$validator" "$profile";;
+    auto2) group=2;;
+    auto4) group=4;;
+    auto2-no-retry) group=2; retry=0;;
+    offset2|offset4) group=$profile;;
+  esac
+  AS_SIMD_TARGET="$arch" AS_SIMD_ASCII_RUNS="$group" AS_SIMD_ASCII_RETRY="$retry" \
+    node_modules/.bin/asc "$out/source/entry.ts" --config none --enable simd -O3 "$@" \
+    -o "$out/$profile.wasm"
+  cp "$out/validate-original.ts" "$validator"
+done
+node corpora/utf-as/validator/run.mjs "$out" "$inputs" check \
+  plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offset2 offset4
+node corpora/utf-as/validator/check-ir.mjs
