@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const files = process.argv.slice(2);
-assert.equal(files.length, 7);
-for (const [i, path] of files.entries()) {
-  const wat = readFileSync(path.replace(".wasm", ".wat"), "utf8");
-  assert.equal(
-    (wat.match(/i8x16\.sub_sat_u/g) ?? []).length,
-    i === 0 ? 4 : 1,
-    path,
-  );
+const parityOnly = process.argv.includes("--parity-only");
+const files = process.argv.slice(2).filter(arg => arg !== "--parity-only");
+assert.ok(files.length >= 2);
+if (!parityOnly) {
+  assert.equal(files.length, 7);
+  for (const [i, path] of files.entries()) {
+    const wat = readFileSync(path.replace(".wasm", ".wat"), "utf8");
+    assert.equal(
+      (wat.match(/i8x16\.sub_sat_u/g) ?? []).length,
+      i === 0 ? 4 : 1,
+      path,
+    );
+  }
 }
 const variants = await Promise.all(
   files.map(async (path) => {
@@ -29,6 +33,7 @@ const seeds = [
   Buffer.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(12)),
   Buffer.from("Здравствуй! 你好世界! 🎵 Hello, mixed text. ".repeat(8)),
   Buffer.from("abc 🎵 деф 🇬🇧".repeat(18)),
+  ...(parityOnly ? [Buffer.from("𐐷🎵🚀𠮷𝄞a🎵é中𐐷b🚀ø好𝄞".repeat(12))] : []),
 ];
 function observe(input, shift, destination, { e, base }) {
   const mem = new Uint8Array(e.memory.buffer);

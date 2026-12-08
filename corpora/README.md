@@ -37,6 +37,8 @@ The threshold experiments use the installed utf-as decoder on complete documents
 
 The UTF-8 validator experiment groups consecutive ASCII blocks in the upstream utf-as validation driver. [Complete-document rates and reproduction](utf-as/validator).
 
+The utf-as decoder experiments compare scalar lane dispatch, SIMD bitmasks and tagged-field packing on ordinary documents and supplementary-heavy text. [Ryzen throughput and reproduction](utf-as/surrogate-mask).
+
 In the earlier folded-range run, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. In the installed utf-as encoder, grouped packing reached 2.76× plain SIMD on V8 and 1.82–1.94× on JavaScriptCore for ASCII input. [Full encoder results and build instructions](#grouped-packing-in-the-installed-utf-as-encoder).
 
 ### Current standalone comparison

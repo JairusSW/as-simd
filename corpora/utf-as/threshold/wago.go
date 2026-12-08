@@ -31,8 +31,8 @@ func must(err error) {
 }
 
 func main() {
-	if len(os.Args) != 5 {
-		panic("usage: utf-threshold-wago WASM_DIR PAYLOAD_DIR forward|reverse|check WAGO_REVISION")
+	if len(os.Args) < 5 {
+		panic("usage: utf-threshold-wago WASM_DIR PAYLOAD_DIR forward|reverse|check WAGO_REVISION [PROFILE...]")
 	}
 	order, revision := os.Args[3], os.Args[4]
 	if order != "forward" && order != "reverse" && order != "check" {
@@ -41,6 +41,9 @@ func main() {
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	profiles := []string{"plain", "0", "share", "sign", "both", "hand", "hand-auto"}
+	if len(os.Args) > 5 {
+		profiles = slices.Clone(os.Args[5:])
+	}
 	if order == "reverse" {
 		slices.Reverse(profiles)
 	}
@@ -66,6 +69,14 @@ func main() {
 	}{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
 		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
+	}
+	if os.Getenv("UTF_BENCH_SURROGATES") == "1" {
+		for _, seed := range []string{"𐐷🎵🚀𠮷𝄞", "a🎵é中𐐷b🚀ø好𝄞"} {
+			inputs = append(inputs, struct {
+				name  string
+				input []byte
+			}{seed, []byte(strings.Repeat(seed, 1024))})
+		}
 	}
 	for _, name := range []string{"canada", "citm_catalog", "twitter"} {
 		input, err := os.ReadFile(filepath.Join(os.Args[2], name+".min.json"))

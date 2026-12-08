@@ -24,6 +24,9 @@ const inputs = payloadDir
   : [
       "The quick brown fox jumps over the lazy dog. ",
       "Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ",
+      ...(process.env.UTF_BENCH_SURROGATES === "1"
+        ? ["𐐷🎵🚀𠮷𝄞", "a🎵é中𐐷b🚀ø好𝄞"]
+        : []),
     ].map((seed) => ({ seed, text: seed.repeat(repeats) }));
 const dst = payloadDir
   ? Math.ceil(
