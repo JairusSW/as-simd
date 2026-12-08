@@ -121,11 +121,49 @@ function __asSimdUtfResume(): void {
 }
 `;
 
+const fixedThreeHelper = `
+@inline function __asSimdUtfThree(lanes: v128): v128 {
+  return v128.or(v128.and(lanes, i32x4.splat(0x7f)),
+    v128.or(v128.and(i32x4.shr_u(lanes, 2), i32x4.splat(0xfc0)),
+             v128.and(i32x4.shr_u(lanes, 4), i32x4.splat(0xf000))));
+}
+`;
+
+function fixedThreeDispatch(reload: boolean): string {
+  const groups = Array.from({ length: 5 }, (_, group) => {
+    const offset = group * 12;
+    const vector = offset >>> 4;
+    const start = reload ? 0 : offset & 15;
+    const lanes = Array.from({ length: 4 }, (_, lane) =>
+      [2, 1, 0, 0].map(byte => start + 3 * lane + byte)).flat();
+    const left = reload ? `v128.load(basePtr, ${offset})` : `b${vector}`;
+    const right = reload ? "b0" : `b${Math.min(vector + 1, 3)}`;
+    return `const __tri${group} = __asSimdUtfThree(i8x16.shuffle(${left}, ${right}, ${lanes.join(", ")}));`;
+  });
+  return `
+function __asSimdUtfThreeDispatch(): void {
+  if (continuationMask == 0x6db6db6db6db6db6 && len <= 0x3fffffff &&
+      <u64>out + 40 <= (<u64>memory.size() << 16) &&
+      (<u64>basePtr + 64 <= out || <u64>out + 40 <= basePtr)) {
+    ${groups.join("\n")}
+    v128.store(out, i16x8.narrow_i32x4_u(__tri0, __tri1));
+    v128.store(out, i16x8.narrow_i32x4_u(__tri2, __tri3), 16);
+    v128.store64_lane(out, i16x8.narrow_i32x4_u(__tri4, __tri4), 0, 32);
+    pos += 60;
+    out += 40;
+    continue;
+  }
+}
+`;
+}
+
 /** Specialize the recognized decoder at entry or at an existing loop boundary. */
 export function scheduleSupplementaryUtf(
   parser: Parser,
-  placement: "entry" | "reentry" | "adaptive" | "fused" = "entry",
+  placement: "entry" | "reentry" | "adaptive" | "fused" | "off" = "entry",
+  fixedWidth?: "reuse" | "reload",
 ): boolean {
+  if (placement === "off" && !fixedWidth) return false;
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
     .map(source => [source.internalPath.slice(path.length), source]));
@@ -151,15 +189,18 @@ export function scheduleSupplementaryUtf(
   if (mask < 0) return false;
 
   const entry = placement === "entry" || placement === "adaptive";
-  const reentry = placement !== "entry";
+  const reentry = placement !== "entry" && placement !== "off";
+  const supplementary = entry || reentry;
+  const supplementaryCount = supplementary ? 4 + Number(entry) + Number(reentry) : 0;
   const source = new Source(SourceKind.User, owner.normalizedPath,
-    helpers(placement === "fused") + (entry ? dispatch : "") + (reentry ? resume : ""));
+    (supplementary ? helpers(placement === "fused") : "") + (entry ? dispatch : "") + (reentry ? resume : "") +
+    (fixedWidth ? fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload") : ""));
   const tokenizer = new Tokenizer(source);
   const previous = parser.currentSource;
   const declarations: FunctionDeclaration[] = [];
   parser.currentSource = owner;
   try {
-    for (let i = 0; i < 4 + Number(entry) + Number(reentry); i++) {
+    for (let i = 0; i < supplementaryCount + (fixedWidth ? 2 : 0); i++) {
       const declaration = parser.parseTopLevelStatement(tokenizer);
       if (!(declaration instanceof FunctionDeclaration)) return false;
       declarations.push(declaration);
@@ -169,13 +210,18 @@ export function scheduleSupplementaryUtf(
   }
   const entryBody = entry ? declarations[4]?.body : undefined;
   const resumeBody = reentry ? declarations[entry ? 5 : 4]?.body : undefined;
+  const fixedBody = fixedWidth ? declarations[supplementaryCount + 1]?.body : undefined;
   if ((entry && !(entryBody instanceof BlockStatement)) ||
-      (reentry && !(resumeBody instanceof BlockStatement))) return false;
+      (reentry && !(resumeBody instanceof BlockStatement)) ||
+      (fixedWidth && !(fixedBody instanceof BlockStatement))) return false;
   if (entryBody instanceof BlockStatement)
     decoder.body.statements.splice(4, 0, ...entryBody.statements);
   if (resumeBody instanceof BlockStatement)
     loopStatements.splice(mask + 1, 0, ...resumeBody.statements);
-  declarations.length = 4;
-  owner.statements.push(...declarations);
+  if (fixedBody instanceof BlockStatement) {
+    loopStatements.splice(mask + 1, 0, ...fixedBody.statements);
+    owner.statements.push(declarations[supplementaryCount]);
+  }
+  if (supplementary) owner.statements.push(...declarations.slice(0, 4));
   return true;
 }

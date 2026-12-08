@@ -55,11 +55,14 @@ export default class AsSimdTransform extends Transform {
             !options.hasFeature(32) && !options.hasFeature(32768) &&
             !options.sharedMemory && !options.globalAliases?.size;
         const canSpecialize = privateMemory && options.hasFeature(16);
-        if (canSpecialize &&
-            (utfPrefix === "1" || utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused")) {
-            if (scheduleSupplementaryUtf(parser, utfPrefix === "1" ? "entry" : utfPrefix) &&
+        const supplementary = utfPrefix === "1" ? "entry" :
+            utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused" ? utfPrefix : "off";
+        const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"];
+        const fixedWidth = fixed === "reload" || fixed === "reuse" ? fixed : undefined;
+        if (canSpecialize && (supplementary !== "off" || fixedWidth)) {
+            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-                console.error("[as-simd] scheduled a supplementary UTF-8 prefix");
+                console.error("[as-simd] scheduled UTF-8 decoding runs");
         }
         const x64Batch = simdTarget() === "x64" && (engine === "wago" || engine === "v8");
         const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? (x64Batch ? "1" : "0");
