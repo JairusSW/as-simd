@@ -58,6 +58,9 @@ func main() {
 			if suite == "word-helpers-packed" {
 				kernels = []string{"fieldDouble", "fourFieldDoubles", "countByteBits"}
 			}
+		case "bitmap-schedule":
+			profiles = []string{"plain", "control", "cursor", "group", "mixed", "words", "wide", "relative"}
+			kernels = []string{"raidParity"}
 		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "native-windows" {
@@ -73,25 +76,24 @@ func main() {
 					profiles = append(profiles, "wago-gated")
 				}
 			}
-			if suite != "cohort" {
-				if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" {
-					var err error
-					length, err = strconv.Atoi(value)
-					must(err)
-					if length < 16 || length > 16*1024*1024 || length%16 != 0 {
-						panic("stream sweep size must be a multiple of 16 up to 16 MiB")
-					}
-				}
-			}
 			scalar = []string{"countEscapes", "csvSpecials", "htmlTextEscapes", "uriUnreserved",
 				"hexDigits", "dnaCanonical", "utf8Codepoints", "base64Alphabet",
 				"jsonWhitespace", "markdownEmphasisMarkers", "httpHeaderDelimiters"}
 			kernels = append(kernels, scalar...)
-			if widthSweep && length < 65536 {
-				kernels = []string{"pcmMix", "lumaBlend"}
-			}
 		default:
 			panic("unknown Wago corpus " + suite)
+		}
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || widthSweep) {
+			var err error
+			length, err = strconv.Atoi(value)
+			must(err)
+			if length < 16 || length > 16*1024*1024 || length%16 != 0 {
+				panic("stream sweep size must be a multiple of 16 up to 16 MiB")
+			}
+		}
+		if widthSweep && length < 65536 {
+			kernels = []string{"pcmMix", "lumaBlend"}
 		}
 	}
 	payload, err := os.ReadFile(os.Args[2])

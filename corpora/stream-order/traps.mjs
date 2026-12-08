@@ -35,7 +35,7 @@ for (const name of Object.keys(variants[0]).filter(
     [[103, 101, 100], 37],
     [[101, 101, 101], 37],
     [[windowSize - 16 * 37, 1, 777], 37],
-    [[1, 5003, 10005], 257],
+    ...[255, 256, 257].map(count => [[1, 5003, 10005], count]),
     [[103, 101, 100], 257],
     ...[0, 1, 2].flatMap((index) =>
       [7, 37, 257, 0xffffffff].map((count) => {
@@ -53,13 +53,14 @@ for (const name of Object.keys(variants[0]).filter(
       for (let i = 0; i < region.length; i++) region[i] = (i * 11 + 19) & 255;
       const addresses = offsets.map((offset) => start + offset);
       let trapped = false;
+      let returned;
       try {
-        api[name](...addresses, count);
+        returned = api[name](...addresses, count);
       } catch (error) {
         assert.ok(error instanceof WebAssembly.RuntimeError);
         trapped = true;
       }
-      return { trapped, bytes: region.slice() };
+      return { trapped, returned, bytes: region.slice() };
     });
     for (const actual of result.slice(1))
       assert.deepEqual(

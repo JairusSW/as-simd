@@ -27,6 +27,8 @@ For the current scalar-only x64 cohort, run `sh corpora/applications/packed.sh b
 
 The byte-window corpus compares native SIMD, two-word SWAR, optimized unsigned byte extrema and handwritten load reuse on V8, JavaScriptCore and Wago. [Throughput and reproduction](byte-windows).
 
+The bitmap corpus measures grouped SIMD, GP, and interleaved SIMD/GP schedules for RAID parity on all three engines. [Throughput and reproduction](bitmap).
+
 The broadcast multiply corpus compares native SIMD, two-word SWAR and packed halfword gain, bias and color residuals on the same three engines. [Throughput and reproduction](broadcast-multiply).
 
 The wrapping-narrow corpus compares widened SIMD arithmetic against automatic narrowing fusion and handwritten SIMD at the original lane width. [Throughput and reproduction](wrapping-narrow).

@@ -1,0 +1,88 @@
+# Bitmap and parity kernels
+
+The bitmap corpus includes bitwise difference, in-place three-input XOR,
+and conditional bit selection. Its [plain SIMD](index.ts) and
+[handwritten SWAR](hand.ts) variants share the original operations.
+[Earlier SIMD-free measurements](../README.md).
+
+## RAID parity scheduling
+
+Each iteration reads two source vectors and the existing destination before
+writing the XOR of the three. The handwritten experiment compares four
+sequential SIMD outputs, four SIMD outputs computed before the stores,
+two SIMD outputs interleaved with two GP outputs, and four GP outputs.
+It also compares the existing transform's eight-vector and relative-pointer
+options. The memory guard checks all three spans and keeps the original
+loop for forward overlap or potential traps.
+
+The rates below are MiB/s of input at 1 MiB on the Ryzen 7 7800X3D. Each
+arrow uses its own comparison against the current transform. Each rate
+combines the medians from both module orders.
+
+| Runtime | Current → handwritten grouped SIMD | Current → mixed SIMD/GP | Current → handwritten GP |
+| --- | ---: | ---: | ---: |
+| V8 | 31,924 → 33,430 | 32,197 → 20,436 | 31,092 → 14,645 |
+| JavaScriptCore | 33,979 → 36,739 | 33,545 → 26,653 | 33,729 → 20,260 |
+| Wago | 20,600 → 22,426 | 20,600 → 17,846 | 20,600 → 13,724 |
+
+Other desktop and network-service activity was visible on Hub. The mixed
+version does the same XOR with more loads and stores, using 64-bit accesses
+on the GP blocks. Four queued SIMD results let the engine schedule more
+loads ahead of stores. [V8 raw timings](../results/hub-bitmap-schedule-node-group-forward-1048576.jsonl),
+[JavaScriptCore raw timings](../results/hub-bitmap-schedule-bun-group-forward-1048576.jsonl),
+[Wago raw timings](../results/hub-bitmap-schedule-wago-forward-1048576.jsonl).
+
+### Automatic schedule in the full cohort
+
+The x64 V8 and JavaScriptCore profiles now use four grouped stores for closed
+bitwise expressions over three vector loads, starting at 4 KiB. The transform
+checks bounds and write-to-read overlap once, counts four-vector groups,
+then resumes the ordinary loop with the remaining zero to three vectors.
+The build checks aliased and unaligned buffers, writes before traps,
+the 4 KiB cutoff, and live cursor and count values.
+
+| Ryzen engine, 1 MiB | Plain SIMD → automatic | Previous transform → automatic |
+| --- | ---: | ---: |
+| V8 | 31,686 → 35,299 | 33,174 → 35,522 |
+| JavaScriptCore | 25,610 → 35,096 | 33,881 → 36,101 |
+| Wago, opt-in | 17,383 → 21,411 | 22,385 → 21,411 |
+
+V8 and JavaScriptCore gained about 7% over the previous transform. Across all
+24 programs at 1 MiB, the geometric mean versus the previous transform was
+0.995× on V8 and 0.999× on JavaScriptCore. Wago lost 4–6% on this kernel with the
+automatic schedule and still uses its previous schedule by default. Use
+`AS_SIMD_GROUPED_STORES=0` for the previous codegen, or
+`AS_SIMD_GROUPED_STORES=bitwise` to test the new schedule on other profiles.
+[V8 samples](../results/hub-bitmap-grouped-node-control-forward-1048576.jsonl),
+[JavaScriptCore samples](../results/hub-bitmap-grouped-bun-control-forward-1048576.jsonl),
+[Wago samples](../results/hub-bitmap-grouped-wago-forward-1048576.jsonl).
+
+## Reproduce
+
+Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).
+The Wago stream runner is built as described in [stream-order](../stream-order#reproduce).
+The scripts use Wago revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
+```sh
+npm run build:transform
+sh corpora/bitmap/build-schedule.sh
+sh corpora/bitmap/build-grouped.sh
+node corpora/bitmap/report-schedule.mjs build/twitter.min.json
+node corpora/bitmap/report-grouped.mjs build/twitter.min.json
+```
+
+Capture under Hub's timing lock. `WAGO_RUNNER` is the path to the stream runner.
+The two batches release the lock independently.
+
+```sh
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: bitmap register schedules' -- \
+  sh corpora/bitmap/measure-schedule.sh build/bitmap-schedule build/twitter.min.json \
+    build/bitmap-schedule/results "$WAGO_RUNNER"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: full cohort with grouped bitwise loads' -- \
+  sh corpora/bitmap/measure-grouped.sh build/bitmap-grouped build/twitter.min.json \
+    build/bitmap-grouped/results "$WAGO_RUNNER"
+```
+
+The report commands also accept explicit Wasm and timing directories as their
+second and third arguments. They verify the pinned input and Wasm digests,
+module order, and sample medians before calculating throughput.
