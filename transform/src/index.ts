@@ -1,4 +1,4 @@
-import { scheduleBlakeColumns } from "./blake-columns.js";
+import { scheduleBlakeColumns, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
@@ -67,6 +67,12 @@ export default class AsSimdTransform extends Transform {
       if (scheduleSupplementaryUtf(parser, utfPrefix === "1" ? "entry" : utfPrefix) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled a supplementary UTF-8 prefix");
+    }
+    const x64Batch = simdTarget() === "x64" && (engine === "wago" || engine === "v8");
+    const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? (x64Batch ? "1" : "0");
+    if (canSpecialize && blakeBatch === "1") {
+      if (scheduleBlakeWholeBatch(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+        console.error("[as-simd] scheduled an exact BLAKE3 chunk batch");
     }
     const x64Jsc = simdTarget() === "x64" && engine === "jsc";
     const blakeColumns = process.env["AS_SIMD_BLAKE_COLUMNS"] ?? (x64Jsc ? "1" : "0");

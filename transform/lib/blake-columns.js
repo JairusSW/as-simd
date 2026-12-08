@@ -3,6 +3,7 @@ import { ASTBuilder, BlockStatement, FunctionDeclaration, ImportStatement, Sourc
 const compressor = "272b66c57cd45f8a2a1b2891bdfddabc684a63eba62d7a3bfab6a0c0103e0652";
 const constants = "4869b82a1027602955db794058be5afb276977d4a57845c05ff738809d9b14ed";
 const chunkBatch = "feaddad7476ca10515ca03c430be9d1183181500013fda59f21d57dc0ade8b47";
+const scratchHasher = "4277201df9634e68d23e7fa83874dadd2a74a8226bfa5bfca93e200df3965593";
 const permutation = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
 function fingerprint(source) {
     return createHash("sha256").update(ASTBuilder.build(source)).digest("hex");
@@ -134,6 +135,55 @@ export function scheduleBlakeColumns(parser, includeTail = true) {
             if (chunks)
                 rewriteTail(parser, chunks);
         }
+        return true;
+    }
+    return false;
+}
+const batchDispatch = `
+function __asSimdBlakeWholeBatch(): void {
+  if (inLen == 2 * CHUNK_LEN || inLen == 4 * CHUNK_LEN) {
+    const limit = u64(memory.size()) << 16;
+    const scratchEnd = max<usize>(
+      max<usize>(CHUNK_CV_V + 32, max<usize>(BLOCK_BUF_V + 64, CV_STACK_V + MAX_DEPTH * 32)),
+      max<usize>(max<usize>(PARENT_BUF_V + 64, MERGE_TMP_V + 32),
+        max<usize>(max<usize>(KEY_BUF_V + 32, SIMD_OUT_V + 160), IV_PTR + 32)),
+    );
+    if (inPtr >= scratchEnd && outPtr >= scratchEnd &&
+        u64(inPtr) + inLen <= limit && u64(outPtr) + 32 <= limit) {
+      vInit();
+      if (inLen == 2 * CHUNK_LEN) {
+        compress2Chunks(inPtr, KEY_BUF_V, 0, 0, SIMD_OUT_V);
+      } else {
+        compress4Chunks(inPtr, KEY_BUF_V, 0, 0, SIMD_OUT_V);
+        compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
+        compressCV(IV_PTR, SIMD_OUT_V + 64, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V + 32);
+      }
+      const rootBlock = inLen == 2 * CHUNK_LEN ? SIMD_OUT_V : PARENT_BUF_V;
+      compressCV(IV_PTR, rootBlock, 0, BLOCK_LEN, FLAG_PARENT | FLAG_ROOT, outPtr);
+      return;
+    }
+  }
+}
+`;
+export function scheduleBlakeWholeBatch(parser) {
+    for (const source of parser.sources) {
+        if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher)
+            continue;
+        const folder = source.internalPath.slice(0, -"hasher_simd".length);
+        const matches = (name, digest) => {
+            const dependency = parser.sources.find(candidate => candidate.internalPath === folder + name);
+            return !!dependency && fingerprint(dependency) === digest;
+        };
+        if (!matches("compress", compressor) || !matches("compress_simd", chunkBatch) ||
+            !matches("constants", constants))
+            continue;
+        const hash = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "hashSimdScratch");
+        if (!(hash instanceof FunctionDeclaration) || !(hash.body instanceof BlockStatement))
+            continue;
+        const [dispatch] = parseGenerated(parser, source, batchDispatch, 1);
+        if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement))
+            return false;
+        hash.body.statements.unshift(...dispatch.body.statements);
         return true;
     }
     return false;
