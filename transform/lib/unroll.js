@@ -10,6 +10,7 @@ import { mixedLaneStore } from "./mixed-lanes.js";
 import { bulkRemainingBytes, bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { groupVectorStores } from "./grouped-stores.js";
+import { nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
@@ -265,7 +266,7 @@ export class VectorLoopUnroller {
     constructor(module) {
         this.module = module;
     }
-    rewrite(expr, func, tail = false, grouped = true) {
+    rewrite(expr, func, tail = false, grouped = true, reuseWindows = true) {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)
             return expr;
@@ -312,6 +313,12 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        const windows = header && reuseWindows && !tail && nativeWindowSchedule();
+        if (windows) {
+            const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, windows);
+            if (fast)
+                return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, false)]);
+        }
         const group = process.env["AS_SIMD_GROUPED_STORES"];
         const i16PairOnly = group === "i16-pair";
         if (header && grouped && !tail && body.length && (i16PairOnly || group === "4" || group === "8")) {
