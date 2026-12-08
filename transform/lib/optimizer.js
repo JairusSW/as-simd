@@ -11,6 +11,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
+import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
 import { composeByteRotations, rotateBytes, preferReverseSwizzle, selectReverseSwizzle } from "./byte-rotate.js";
@@ -92,6 +93,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
+    sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
     composePermutations = process.env["AS_SIMD_PERMUTATIONS"] !== "0";
@@ -198,6 +200,12 @@ export class VectorOptimizer extends ExpressionRewriter {
                     this.rewrites++;
                 break;
             case b.BlockId:
+                if (this.sharedByteThreshold) {
+                    const { children } = b.getExpressionInfo(expr);
+                    for (let i = 1; i < children.length; i++)
+                        if (shareByteThreshold(this.module, this.currentFunction, children[i - 1], children[i]))
+                            this.rewrites++;
+                }
                 if (this.gpPacking)
                     this.rewrites += pairPackedStores(this.module, this.currentFunction, b.getExpressionInfo(expr).children);
                 if (this.maskedExtrema && fuseMaskedStore(this.module, expr))

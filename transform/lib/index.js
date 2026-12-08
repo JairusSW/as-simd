@@ -10,6 +10,7 @@ import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { localizeWordScratch } from "./word-scratch.js";
+import { SignTests } from "./threshold-reduction.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import { insertJSONEscapeCopyIntrinsic, insertWideIntrinsicKernels, } from "./wide-intrinsics.js";
 const CLEANUP_PASSES = [
@@ -121,6 +122,13 @@ export default class AsSimdTransform extends Transform {
             module.optimize();
             module.updateMaps();
         }
+        let signRewrites = 0;
+        if (process.env["AS_SIMD_FAST_SIGN_TESTS"] === "1" &&
+            (module.getFeatures() & binaryen.Features.SIMD128)) {
+            const signs = new SignTests(module);
+            signs.run();
+            signRewrites = signs.rewrites;
+        }
         let constants = 0;
         if (process.env["AS_SIMD_LOOP_CONSTANTS"] !== "0" &&
             module.getFeatures() & binaryen.Features.SIMD128) {
@@ -156,6 +164,7 @@ export default class AsSimdTransform extends Transform {
                     console.error(`[as-simd] localized ${scratch} word scratch accesses`);
             }
         }
-        return copiesFused + vectors.rewrites + stats.rewrites + loops + constants + wideKernels + scratch > 0;
+        return copiesFused + vectors.rewrites + stats.rewrites + loops + constants +
+            wideKernels + scratch + signRewrites > 0;
     }
 }
