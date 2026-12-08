@@ -9,6 +9,8 @@ const nativeSchedules = {
   schedule: ["stages", "quarters", "swizzle", "shift", "mixed"],
   pressure: ["scratch", "scratch4", "shift8", "shift16"],
   rotate: ["shift8", "rotate-auto-0", "rotate-auto-1"],
+  columns: ["lane-loads", "message-shuffle", "stationary-b"],
+  "columns-auto": ["lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"],
 };
 const profiles = ["plain-simd", "upstream-swar", ...(nativeSchedules[suite] ?? ["optimized-simd"])];
 const checkPolyfill = mode === "check-polyfill";
@@ -49,7 +51,9 @@ const expectedDigests = new Map([
   [65536, "68d647e619a930e7b1082f74f334b0c65a315725569bdc123f0ee11881717bfe"],
   [maxSize, "74cb441fd087764ca9c3694da742ebe30cbeb3060a17009ca81825c7a8d10343"],
 ]);
-for (const size of [0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097, 65536, maxSize]) {
+const columns = suite === "columns" || suite === "columns-auto";
+const handoffSizes = columns ? [3071, 3072, 3073, 5119, 5120, 5121, 6143, 6144, 6145, 8191, 8192, 8193] : [];
+for (const size of [0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097, ...handoffSizes, 65536, maxSize]) {
   for (const variant of variants) variant.run(size);
   const expected = expectedDigests.get(size) ?? variants[1].digest();
   for (const variant of variants) assert.equal(variant.digest(), expected, variant.name + " at " + size);
@@ -60,8 +64,8 @@ if (mode === "check" || checkPolyfill) {
   assert.ok(mode === "forward" || mode === "reverse");
   if (mode === "reverse") variants.reverse();
   const provenance = { ...hostSnapshot(), arch: process.arch, order: mode };
-  for (const size of [65536, maxSize]) {
-    const calls = (2 * 1024 * 1024) / size;
+  for (const size of columns ? [64, 1024, 4096, 65536, maxSize] : [65536, maxSize]) {
+    const calls = Math.min(8192, (2 * 1024 * 1024) / size);
     const samples = variants.map(() => []);
     for (let round = 0; round < 11; round++) {
       for (let i = 0; i < variants.length; i++) {

@@ -53,6 +53,10 @@ AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago node_modules/.bin/asc build/corpora/blake
 cmp build/corpora/blake3/plain-simd.wasm build/corpora/blake3/wago-profile.wasm
 ```
 
+## SIMD for short hashes and two-chunk tails
+
+The x64 JavaScriptCore profile vectorizes the scalar single-block compressor and uses it for the two-chunk tail. On the pinned v0.2.0 source, the automatic 4 KiB hash reached 676 MiB/s from 355 MiB/s in plain SIMD. [Code, complete hash comparisons and reproduction](columns).
+
 ## Scheduling SIMD rotates
 
 BLAKE3's four-chunk compressor uses SIMD across chunks and has four independent
