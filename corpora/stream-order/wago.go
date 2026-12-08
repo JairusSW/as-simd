@@ -32,7 +32,7 @@ func must(err error) {
 
 func main() {
 	if len(os.Args) < 5 || len(os.Args) > 6 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
-		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [broadcast-multiply]")
+		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [SUITE]")
 	}
 	order, revision := os.Args[3], os.Args[4]
 	profiles := []string{"native", "x64-wago-0", "x64-wago-4", "x64-wago-8"}
@@ -41,14 +41,19 @@ func main() {
 		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"}
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
-		if suite != "broadcast-multiply" && suite != "broadcast-multiply-before-residual" {
-			panic("unknown Wago corpus " + os.Args[5])
+		switch suite {
+		case "broadcast-multiply", "broadcast-multiply-before-residual":
+			profiles = []string{"native", "0", "1", "affine"}
+			if suite == "broadcast-multiply" {
+				profiles = append(profiles, "residual")
+			}
+			kernels = []string{"pcmGain", "colorResidual", "pcmBias"}
+		case "wrapping-narrow":
+			profiles = []string{"plain", "control", "auto", "hand", "hand-auto"}
+			kernels = []string{"pcmAffine", "colorPredictor", "coefficientTags"}
+		default:
+			panic("unknown Wago corpus " + suite)
 		}
-		profiles = []string{"native", "0", "1", "affine"}
-		if suite == "broadcast-multiply" {
-			profiles = append(profiles, "residual")
-		}
-		kernels = []string{"pcmGain", "colorResidual", "pcmBias"}
 	}
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)

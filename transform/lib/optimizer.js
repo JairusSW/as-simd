@@ -91,6 +91,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     armSelect = simdTarget() === "arm64" && process.env["AS_SIMD_ARM_BITSELECT"] !== "0";
     maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
+    wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
     composePermutations = process.env["AS_SIMD_PERMUTATIONS"] !== "0";
@@ -242,7 +243,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 rewritten = fusePackedArithmetic(this.module, expr);
                 if (rewritten !== expr)
                     break;
-                if (process.env["AS_SIMD_WRAPPING_NARROW"] === "1")
+                if (this.wrappingNarrow)
                     rewritten = fuseWrappingNarrow(this.module, expr);
                 if (rewritten !== expr)
                     break;
