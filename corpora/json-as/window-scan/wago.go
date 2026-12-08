@@ -49,15 +49,20 @@ func (v *variant) retain(value uint64) {
 }
 
 func main() {
-	if len(os.Args) != 5 {
-		panic("usage: json-model-wago WASM_DIR PAYLOAD_DIR forward|reverse|check WAGO_REVISION")
+	if len(os.Args) < 5 || len(os.Args) == 6 {
+		panic("usage: json-model-wago WASM_DIR PAYLOAD_DIR forward|reverse|check WAGO_REVISION [MODEL PROFILE...]")
 	}
 	dir, corpus, order, rev := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
 	if order != "forward" && order != "reverse" && order != "check" {
 		panic("invalid run order")
 	}
 	out := json.NewEncoder(os.Stdout)
-	for _, name := range []string{"canada", "citm_catalog", "twitter"} {
+	names := []string{"canada", "citm_catalog", "twitter"}
+	profiles := []string{"plain", "0", "1", "prefix4"}
+	if len(os.Args) > 5 {
+		names, profiles = os.Args[5:6], os.Args[6:]
+	}
+	for _, name := range names {
 		src, err := os.ReadFile(filepath.Join(corpus, name+".min.json"))
 		must(err)
 		units := utf16.Encode([]rune(string(src)))
@@ -65,17 +70,16 @@ func main() {
 		for _, u := range units {
 			input = binary.LittleEndian.AppendUint16(input, u)
 		}
-		run(dir, name, order, rev, input, src, out)
+		run(dir, name, order, rev, profiles, input, src, out)
 	}
 	if order == "check" {
-		fmt.Println("All Wago typed models matched the plain SIMD serialization.")
+		fmt.Println("All Wago typed models matched the first profile's serialization.")
 	}
 }
 
-func run(dir, model, order, rev string, input, src []byte, out *json.Encoder) {
+func run(dir, model, order, rev string, profiles []string, input, src []byte, out *json.Encoder) {
 	rt := wago.NewRuntime()
 	defer rt.Close()
-	profiles := []string{"plain", "0", "1", "prefix4"}
 	var variants []*variant
 	var expected []byte
 	for _, profile := range profiles {

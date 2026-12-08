@@ -909,6 +909,8 @@ Applying the x64 transform directly to the two ordinary AssemblyScript SIMD func
 
 ### Sampling the complete json-as models
 
+The decimal-fold experiment recognizes checked integer folds and compares automatic GP and SIMD schedules with handwritten fraction assembly. [Complete Canada model throughput and reproduction](json-as/decimal-fold).
+
 On Ryzen/V8 the Canada parser spent 954 of 6,786 sampled leaf frames in its fixed-precision coordinate-pair reader and 766 in the general SWAR floating-point element reader. The GC sweep interrupt accounted for 1,417 samples. For CITM that interrupt accounted for 801 of 3,167 parse samples. For Twitter the string reader led with 115 of 651. On the serialization side, 4,210 of 4,224 Canada samples landed in the generated serializer, which contains inlined helpers. Function-level sampling does not distinguish those helpers. [Six profiles with per-function counts and binary hashes](results/hub-owned-profiles.jsonl).
 
 Rebuild with `AS_SIMD_MODEL_VARIANTS=sample-x64 node corpora/json-as/build-models.mjs canada citm_catalog twitter` from the pinned workspace. For a profile, run the command below under the host timing lock. Change the phase to `serialize` for the writer. The captures used 800 iterations for Canada and Twitter and 2,000 for CITM after 32 warmup iterations.
