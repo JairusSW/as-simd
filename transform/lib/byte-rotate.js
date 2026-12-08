@@ -106,3 +106,25 @@ export function selectReverseSwizzle(m, expr) {
         return expr;
     return m.i8x16.swizzle(shuffle.left, m.v128.const(shuffle.mask));
 }
+export function selectRotate8Shifts(m, expr, func) {
+    const { mask, left, right } = b.getExpressionInfo(expr);
+    const bytes = mask[0];
+    if ((bytes !== 1 && bytes !== 3) ||
+        !mask.every((byte, i) => byte === ((i & ~3) | ((i + bytes) & 3))))
+        return expr;
+    const secondId = b.getExpressionId(right);
+    if (secondId !== b.LocalGetId && secondId !== b.ConstId)
+        return expr;
+    const value = b.getExpressionInfo(left);
+    let first = left;
+    let saved;
+    if (value.id === b.LocalGetId || (value.id === b.LocalSetId && value.isTee)) {
+        saved = value.index;
+    }
+    else {
+        const raw = b;
+        saved = raw._BinaryenFunctionAddVar(func, b.v128);
+        first = m.local.tee(saved, left, b.v128);
+    }
+    return m.v128.or(m.i32x4.shr_u(first, m.i32.const(8 * bytes)), m.i32x4.shl(m.local.get(saved, b.v128), m.i32.const(32 - 8 * bytes)));
+}

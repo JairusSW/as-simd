@@ -14,7 +14,7 @@ import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
-import { composeByteRotations, rotateBytes, preferReverseSwizzle, selectReverseSwizzle } from "./byte-rotate.js";
+import { composeByteRotations, rotateBytes, preferReverseSwizzle, selectReverseSwizzle, selectRotate8Shifts } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
@@ -69,6 +69,7 @@ export class VectorOptimizer extends ExpressionRewriter {
 
   private readonly wholeEquality = process.env["AS_SIMD_WHOLE_EQUALITY"] === "1";
   private readonly reverseSwizzle = preferReverseSwizzle();
+  private readonly rotate8Shifts = process.env["AS_SIMD_ROTATE8_SHIFTS"] === "1";
   private readonly rotateChains = process.env["AS_SIMD_ROTATE_CHAINS"] !== "0";
   private readonly swapHalfwords = simdTarget() !== "x64" || process.env["AS_SIMD_ENGINE"] === "jsc";
   private readonly byteRotates = process.env["AS_SIMD_ROTATE_BYTES"] === "1" ||
@@ -178,6 +179,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         break;
       case b.SIMDShuffleId:
         if (this.reverseSwizzle) rewritten = selectReverseSwizzle(this.module, expr);
+        if (rewritten === expr && this.rotate8Shifts)
+          rewritten = selectRotate8Shifts(this.module, expr, this.currentFunction);
         break;
       case b.SIMDTernaryId:
         if (this.laneClamp) rewritten = this.reduction.fuseExtremum(expr);

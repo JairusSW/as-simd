@@ -12,6 +12,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     scheduleInlinedLoops(): number;
     private readonly wholeEquality;
     private readonly reverseSwizzle;
+    private readonly rotate8Shifts;
     private readonly rotateChains;
     private readonly swapHalfwords;
     private readonly byteRotates;
