@@ -1,0 +1,144 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/wago-org/wago"
+)
+
+type variant struct {
+	name, hash string
+	instance   *wago.Instance
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	if len(os.Args) != 5 {
+		panic("usage: utf-threshold-wago WASM_DIR PAYLOAD_DIR forward|reverse|check WAGO_REVISION")
+	}
+	order, revision := os.Args[3], os.Args[4]
+	if order != "forward" && order != "reverse" && order != "check" {
+		panic("unknown order " + order)
+	}
+	rt := wago.NewRuntime()
+	defer rt.Close()
+	profiles := []string{"plain", "0", "share", "sign", "both", "hand", "hand-auto"}
+	if order == "reverse" {
+		slices.Reverse(profiles)
+	}
+	var variants []variant
+	for _, profile := range profiles {
+		wasm, err := os.ReadFile(filepath.Join(os.Args[1], profile+".wasm"))
+		must(err)
+		imports := wago.NewImports()
+		imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {
+			panic(fmt.Sprintf("AssemblyScript abort at line %d, column %d", call.I32(2), call.I32(3)))
+		}).Params(wago.ValI32, wago.ValI32, wago.ValI32, wago.ValI32)
+		module, err := rt.Compile(wasm)
+		must(err)
+		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
+		must(err)
+		defer instance.Close()
+		variants = append(variants, variant{profile, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance})
+	}
+
+	inputs := []struct {
+		name  string
+		input []byte
+	}{
+		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
+		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
+	}
+	for _, name := range []string{"canada", "citm_catalog", "twitter"} {
+		input, err := os.ReadFile(filepath.Join(os.Args[2], name+".min.json"))
+		must(err)
+		inputs = append(inputs, struct {
+			name  string
+			input []byte
+		}{name, input})
+	}
+	out := json.NewEncoder(os.Stdout)
+	for _, in := range inputs {
+		if !utf8.Valid(in.input) {
+			panic("invalid UTF-8 fixture " + in.name)
+		}
+		units := utf16.Encode([]rune(string(in.input)))
+		expected := make([]byte, 0, len(units)*2)
+		for _, unit := range units {
+			expected = binary.LittleEndian.AppendUint16(expected, unit)
+		}
+		const roundBytes = 16 * 1024 * 1024
+		calls := (roundBytes + len(in.input) - 1) / len(in.input)
+		stride := uint64((len(in.input) + 31) &^ 15)
+		addresses := make([][3]uint64, len(variants))
+		for i, v := range variants {
+			ptr, err := v.instance.Invoke("__new", stride+uint64(len(expected))+64, 1)
+			must(err)
+			pin, err := v.instance.Invoke("__pin", ptr[0])
+			must(err)
+			base := pin[0]
+			addresses[i] = [3]uint64{base, uint64(len(in.input)), base + stride}
+			if !v.instance.Write(uint32(base), in.input) {
+				panic("cannot store input")
+			}
+			n, err := v.instance.Invoke("utf8_to_utf16le", addresses[i][:]...)
+			must(err)
+			data, ok := v.instance.Read(uint32(base+stride), uint32(len(expected)))
+			if !ok || n[0] != uint64(len(units)) || !bytes.Equal(data, expected) {
+				panic(v.name + " output disagrees with Go UTF-16 on " + in.name)
+			}
+		}
+		if order != "check" {
+			samples := make([][]int64, len(variants))
+			for round := 0; round < 11; round++ {
+				for i := range variants {
+					slot := (i + round) % len(variants)
+					v := variants[slot]
+					start := time.Now()
+					for j := 0; j < calls; j++ {
+						_, err := v.instance.Invoke("utf8_to_utf16le", addresses[slot][:]...)
+						must(err)
+					}
+					if round >= 2 {
+						samples[slot] = append(samples[slot], time.Since(start).Nanoseconds())
+					}
+				}
+			}
+			for i, v := range variants {
+				sorted := slices.Clone(samples[i])
+				slices.Sort(sorted)
+				must(out.Encode(map[string]any{
+					"input": in.name, "inputBytes": len(in.input), "calls": calls,
+					"variant": v.name, "samplesNS": samples[i], "medianNS": sorted[4],
+					"inputSha256": fmt.Sprintf("%x", sha256.Sum256(in.input)), "moduleSha256": v.hash,
+					"revision": revision, "arch": runtime.GOARCH, "go": runtime.Version(), "order": order,
+				}))
+			}
+		}
+		for i, v := range variants {
+			_, err := v.instance.Invoke("__unpin", addresses[i][0])
+			must(err)
+		}
+	}
+	if order == "check" {
+		fmt.Println("All Wago decoder variants matched Go UTF-16.")
+	}
+}
