@@ -142,13 +142,42 @@ export function trapAfterAdd(src: usize, third: usize, dst: usize): void {
 }
 export function addHigh(): u64 { return i32x4_swar.take_hi(); }
 
+function adjust(a: v128, b: v128): v128 {
+  const twice = i32x4.shl(a, 1);
+  return i32x4.sub(twice, b);
+}
+function assemble(a: v128, b: v128): v128 {
+  a = adjust(a, b);
+  const reverse = adjust(b, a);
+  return v128.xor(a, reverse);
+}
+function different(a: v128, b: v128): v128 { return i32x4.add(a, b); }
+let helperEffects = 0;
+function effectful(a: v128, b: v128): v128 {
+  helperEffects++;
+  return i32x4.sub(a, b);
+}
+export function applyPacked(src: usize, second: usize, dst: usize): void {
+  const value = assemble(v128.load(src), v128.load(second));
+  const key = v128.load(src, 16);
+  v128.store(dst, assemble(value, key));
+}
+export function applyShadowed(src: usize, dst: usize): i32 {
+  const assemble = different;
+  helperEffects = 0;
+  const a = v128.load(src);
+  const b = v128.load(src, 16);
+  v128.store(dst, assemble(a, b));
+  v128.store(dst, effectful(a, b), 16);
+  return helperEffects;
+}
 `);
 
 async function compile(profile) {
   const file = dir + "/" + profile + ".wasm";
   const native = profile === "native";
   const arithmetic = ["fused-add", "lanes", "carry", "rotate"].includes(profile);
-  const locals = arithmetic || profile === "locals" || profile === "scopes";
+  const locals = arithmetic || ["locals", "scopes", "helpers"].includes(profile);
   const reuse = locals || profile === "reuse";
   const assignments = reuse || profile === "assignments";
   execFileSync("node_modules/.bin/asc", [path, "--config", "none", "-O3",
@@ -160,6 +189,7 @@ async function compile(profile) {
       AS_SIMD_WORD_REUSE_RESULTS: reuse ? "1" : "0",
       AS_SIMD_WORD_LOCALS: locals ? "1" : "0",
       AS_SIMD_WORD_LOCAL_SCOPES: profile === "scopes" ? "1" : "0",
+      AS_SIMD_WORD_HELPERS: profile === "helpers" ? "1" : "0",
       AS_SIMD_WORD_ADD32: arithmetic ? profile === "fused-add" ? "fused" : profile : "",
       AS_SIMD_WORD_ROTATE32: profile === "rotate" ? "scalar" : "",
     },
@@ -175,12 +205,29 @@ const assignments = await compile("assignments");
 const reuse = await compile("reuse");
 const locals = await compile("locals");
 const scopes = await compile("scopes");
+const helpers = await compile("helpers");
+assert.notDeepEqual(helpers.bytes, locals.bytes);
 assert.notDeepEqual(scopes.bytes, locals.bytes);
 assert.notDeepEqual(locals.bytes, reuse.bytes);
 assert.notDeepEqual(reuse.bytes, assignments.bytes);
 assert.notDeepEqual(assignments.bytes, fused.bytes);
 assert.notDeepEqual(fused.bytes, scalar.bytes);
 const input = Uint8Array.from({ length: 32 }, (_, i) => (i * 239 + 133) & 255);
+function runHelpers(api) {
+  const start = api.space();
+  const bytes = new Uint8Array(api.memory.buffer);
+  bytes.set(input, start);
+  assert.equal(api.applyShadowed(start, start + 32), 1);
+  const shadowed = bytes.slice(start + 32, start + 64);
+  api.applyPacked(start, start + 16, start + 32);
+  const packed = bytes.slice(start + 32, start + 48);
+  assert.throws(() => api.applyPacked(start, bytes.length - 8, start + 32), WebAssembly.RuntimeError);
+  assert.deepEqual(bytes.slice(start + 32, start + 48), packed);
+  api.applyPacked(start, start + 16, start + 1);
+  assert.deepEqual(bytes.slice(start + 1, start + 17), packed);
+  return [shadowed, packed];
+}
+assert.deepEqual(runHelpers(helpers.api), runHelpers(native.api));
 const run = (api, width, n) => {
   const memory = new Uint8Array(api.memory.buffer);
   const start = api.space();

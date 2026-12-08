@@ -35,6 +35,7 @@ import {
   type WordLocals,
 } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
+import { wordHelpers } from "./word-helpers.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 
@@ -435,6 +436,8 @@ export function lowerWordExpressions(
   const definitions: string[] = [];
   const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
   const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
+  const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"
+    ? wordHelpers(source) : undefined;
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const { add32, rotate32 } = packedArithmeticSchedule();
   const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
@@ -539,6 +542,14 @@ export function lowerWordExpressions(
       }
     });
     if (nested) continue;
+    if (declarations && vectorHelpers) {
+      for (const [name, decl] of declarations) {
+        const call = decl.initializer;
+        if (!decl.type && call instanceof CallExpression && !call.typeArguments?.length &&
+            call.expression instanceof IdentifierExpression && !seen.has(call.expression.text) &&
+            vectorHelpers.get(call.expression.text)?.params.length === call.args.length) vectors.add(name);
+      }
+    }
     for (const name of ambiguous) {
       pointers.delete(name);
       vectors.delete(name);
@@ -551,10 +562,19 @@ export function lowerWordExpressions(
       if (scope && original.range.start >= scope.range.start &&
           original.range.end <= scope.range.end) vectors.add(name);
     }
-    const unaryPermutation = (call: CallExpression) =>
+    const unshadowed = (target: IdentifierExpression, bindings?: ReadonlyMap<string, string>) =>
+      !(bindings ? bindings.has(target.text) : seen.has(target.text));
+    const unaryPermutation = (call: CallExpression, bindings?: ReadonlyMap<string, string>) =>
       call.expression instanceof IdentifierExpression &&
-      !seen.has(call.expression.text) && !call.typeArguments?.length && call.args.length === 1
+      unshadowed(call.expression, bindings) && !call.typeArguments?.length && call.args.length === 1
         ? unaryPermutations.get(call.expression.text) : undefined;
+    const vectorHelper = (call: CallExpression, bindings?: ReadonlyMap<string, string>) => {
+      const target = call.expression;
+      if (!vectorHelpers || !(target instanceof IdentifierExpression) || call.typeArguments?.length ||
+          !unshadowed(target, bindings)) return;
+      const helper = vectorHelpers.get(target.text);
+      return helper?.params.length === call.args.length ? helper : undefined;
+    };
     const privateValues = new Set(vectors);
     for (const param of fn.signature.parameters) privateValues.delete(param.name.text);
     const inLoop = new WeakSet<Node>();
@@ -655,12 +675,13 @@ export function lowerWordExpressions(
         laneOperation(term, injected)?.[0] === "splat<i16>";
       const multiply = (operands: string[]) =>
         `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
-      let budget = 32;
+      let budget = 32, helperBudget = 96;
       let vectorOps = 0;
       let priorResult: string | undefined;
       let usedPrior = false;
-      const match = (expr: Expression): string | undefined => {
-        if (--budget < 0) return;
+      const match = (expr: Expression, bindings?: ReadonlyMap<string, string>): string | undefined => {
+        if ((bindings ? --helperBudget : --budget) < 0) return;
+        if (bindings && expr instanceof IdentifierExpression) return bindings.get(expr.text);
         if (expr instanceof IdentifierExpression && vectors.has(expr.text)) {
           if (priorResult && expr.text === previous?.local) {
             usedPrior = true;
@@ -687,7 +708,27 @@ export function lowerWordExpressions(
           return name;
         }
         if (!(expr instanceof CallExpression)) return;
+        const permutation = unaryPermutation(expr, bindings);
+        if (!permutation && (packed || store || reduce)) {
+          const helper = vectorHelper(expr, bindings);
+          if (helper) {
+            // A local can shadow a helper name before its initializer.
+            const words = new Map(helper.writes.map(({ name }) => [name, ""]));
+            for (const [i, name] of helper.params.entries()) {
+              const word = match(expr.args[i], bindings);
+              if (!word) return;
+              words.set(name, word);
+            }
+            for (const { name, value } of helper.writes) {
+              const word = match(value, words);
+              if (!word) return;
+              words.set(name, word);
+            }
+            return match(helper.result, words);
+          }
+        }
         if (
+          !bindings &&
           expr.expression instanceof IdentifierExpression &&
           !expr.typeArguments?.length &&
           process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0"
@@ -731,9 +772,8 @@ export function lowerWordExpressions(
         const lane = laneOperation(expr, injected);
         const shuffle =
           process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
-          shuffleWords(expr, injected, vectors);
+          shuffleWords(expr, injected, bindings ? undefined : vectors);
         const shift = standaloneValues && wordShift(expr, injected);
-        const permutation = unaryPermutation(expr);
         if (!op && !lane && !shuffle && !shift && !permutation) return;
         if (op !== "load") vectorOps++;
         let low: string, high: string;
@@ -742,6 +782,7 @@ export function lowerWordExpressions(
           op === "load" &&
           (expr.args.length === 1 || expr.args.length === 2)
         ) {
+          if (bindings) return;
           const ptr = expr.args[0];
           if (expr !== pairInput && (
             indexed
@@ -769,19 +810,19 @@ export function lowerWordExpressions(
             }
           }
         } else if (permutation) {
-          const word = match(expr.args[0]);
+          const word = match(expr.args[0], bindings);
           if (!word) return;
           [low, high] = permutation([word + "lo", word + "hi"]);
         } else if (shuffle) {
-          const a = match(expr.args[0]);
-          const b = match(expr.args[1]);
+          const a = match(expr.args[0], bindings);
+          const b = match(expr.args[1], bindings);
           if (!a || !b) return;
           [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
         } else if (shift) {
-          const word = match(expr.args[0]);
+          const word = match(expr.args[0], bindings);
           const amount = expr.args[1];
           if (!word || !(amount instanceof IntegerLiteralExpression ||
-              (amount instanceof IdentifierExpression && scalars.get(amount.text) === "i32"))) return;
+              (!bindings && amount instanceof IdentifierExpression && scalars.get(amount.text) === "i32"))) return;
           low = `${prefix}.lane.${shift}(${word}lo, ${word}hi, p${args.length})`;
           high = prefix + ".lane.take_hi()";
           args.push(amount);
@@ -791,7 +832,7 @@ export function lowerWordExpressions(
           if (arity !== expr.args.length) return;
           const operands: string[] = [];
           let terms = expr.args;
-          if (packed && method === "add<i32>" &&
+          if (!bindings && packed && method === "add<i32>" &&
               (add32 === "lanes" || add32 === "carry" || add32 === "fused")) {
             // Only combine nested adds of captured machine words. An intervening
             // load could trap after the inner add updates the public scratch word.
@@ -805,20 +846,20 @@ export function lowerWordExpressions(
           }
           if (scalar) {
             const literal = expr.args[0];
-            const halfword = halfwordScalars && method === "splat<i16>" &&
+            const halfword = !bindings && halfwordScalars && method === "splat<i16>" &&
               literal instanceof IdentifierExpression && halfwords.get(literal.text);
             const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&
               literal.range.end <= halfword.scope.range.end;
-            const negativeHalfword = halfwordScalars && method === "splat<i16>" &&
+            const negativeLiteral = (bindings || (halfwordScalars && method === "splat<i16>")) &&
               literal instanceof UnaryPrefixExpression && literal.operator === Token.Minus &&
               literal.operand instanceof IntegerLiteralExpression;
             if (
               expr !== pairInput && !(
                 literal instanceof IntegerLiteralExpression ||
                 literal instanceof FloatLiteralExpression ||
-                negativeHalfword ||
+                negativeLiteral ||
                 localHalfword ||
-                (literal instanceof IdentifierExpression &&
+                (!bindings && literal instanceof IdentifierExpression &&
                   scalars.get(literal.text) === scalar)
               )
             )
@@ -828,7 +869,7 @@ export function lowerWordExpressions(
             argTypes.push(scalar);
           } else {
             for (const child of terms) {
-              const value = match(child);
+              const value = match(child, bindings);
               if (!value) return;
               operands.push(value + "lo", value + "hi");
             }
@@ -871,7 +912,7 @@ export function lowerWordExpressions(
           if (!op || operations.get(op) !== expr.args.length) return;
           const values: string[] = [];
           for (const child of expr.args) {
-            const value = match(child);
+            const value = match(child, bindings);
             if (!value) return;
             values.push(value);
           }
