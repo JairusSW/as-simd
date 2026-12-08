@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { simdTarget } from "./target.js";
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
@@ -121,6 +122,66 @@ function counter(expr: number): boolean {
   }
 }
 
+function cursorUpdate(expr: number, operator: number, stride: number) {
+  const update = b.getExpressionInfo(expr) as b.LocalSetInfo;
+  if (update.id !== b.LocalSetId) return;
+  const arithmetic = binary(update.value, operator);
+  if (!arithmetic) return;
+  const cursor = b.getExpressionInfo(arithmetic.left) as b.LocalGetInfo;
+  const step = b.getExpressionInfo(arithmetic.right) as b.ConstInfo;
+  if (cursor.id === b.LocalGetId && cursor.index === update.index &&
+      step.id === b.ConstId && step.value === stride) return update;
+  return undefined;
+}
+
+type Recurrence = NonNullable<ReturnType<typeof recurrence>>;
+
+function recurrenceStripes(
+  m: b.Module,
+  first: Recurrence,
+  second: Recurrence,
+  counters: readonly number[],
+  back: b.BreakInfo,
+  updates: (offset: number) => number[],
+): number {
+  const setting = process.env["AS_SIMD_WORD_RECURRENCE_STRIPES"];
+  const width = setting === undefined && simdTarget() === "x64" &&
+    process.env["AS_SIMD_ENGINE"] === "wago" ? 2 : Number(setting);
+  if ((width !== 2 && width !== 4) || counters.length !== 1) return 0;
+
+  const advance = cursorUpdate(counters[0], b.AddInt32, 32);
+  const compare = binary(back.condition, b.GeUInt32);
+  if (!advance || advance.isTee || !compare) return 0;
+  const remaining = cursorUpdate(compare.left, b.SubInt32, 32);
+  const minimum = b.getExpressionInfo(compare.right) as b.ConstInfo;
+  if (!remaining || !remaining.isTee || advance.index === remaining.index ||
+      minimum.id !== b.ConstId || minimum.value !== 32) return 0;
+  // This grouping rule needs two consecutive loads from the advancing cursor.
+  for (const [lane, r] of [first, second].entries()) {
+    const load = b.getExpressionInfo(r.load.ptr) as b.LocalGetInfo;
+    if (load.id !== b.LocalGetId || load.index !== advance.index ||
+        r.load.offset !== lane * 16) return 0;
+  }
+
+  const take = width * 32;
+  const cursor = () => m.local.get(advance.index, b.i32);
+  const bytes = () => m.local.get(remaining.index, b.i32);
+  // Reserve one original iteration to preserve the do-while and all live
+  // accumulator and counter values. The complete input span lets the group
+  // use literal load offsets even if the unguarded cursor could wrap.
+  const room = () => m.i32.ge_u(bytes(), m.i32.const(take + 32));
+  const inBounds = () => m.i64.le_u(
+    m.i64.add(m.i64.extend_u(cursor()), m.i64.extend_u(bytes())),
+    m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)),
+  );
+  const label = back.name + "-as-simd-stripes";
+  const body = Array.from({ length: width }, (_, i) => updates(i * 32)).flat();
+  body.push(m.local.set(advance.index, m.i32.add(cursor(), m.i32.const(take))));
+  body.push(m.local.set(remaining.index, m.i32.sub(bytes(), m.i32.const(take))));
+  body.push(m.br(label, room()));
+  return m.if(room(), m.if(inBounds(), m.loop(label, m.block(null, body))));
+}
+
 export function lowerWordRecurrences(
   m: b.Module,
   func: number,
@@ -154,7 +215,7 @@ export function lowerWordRecurrences(
     return expr;
 
   const init: number[] = [],
-    updates: number[] = [],
+    updates: ((offset: number) => number)[] = [],
     finish: number[] = [];
   const word = (slot: number) => m.local.get(slot, b.i64);
   const pack = (lo: number, hi: number) =>
@@ -175,26 +236,26 @@ export function lowerWordRecurrences(
       );
       const scalar = (e: number) =>
         m.i64x2.extract_lane(m.copyExpression(e), lane);
-      const load = m.i64.load(
-        r.load.offset + 8 * lane,
-        Math.min(8, r.load.align),
-        m.copyExpression(r.load.ptr),
-      );
-      const next = m.i64.add(word(state), m.i64.mul(load, scalar(r.factor)));
-      const rotated = m.i64.rotl(
-        m.local.tee(sum, next, b.i64),
-        m.i64.const(r.distance),
-      );
-      updates.push(m.local.set(state, m.i64.mul(rotated, scalar(r.scale))));
+      updates.push(offset => {
+        const load = m.i64.load(
+          r.load.offset + 8 * lane + offset,
+          Math.min(8, r.load.align),
+          m.copyExpression(r.load.ptr),
+        );
+        const next = m.i64.add(word(state), m.i64.mul(load, scalar(r.factor)));
+        return m.local.set(state, m.i64.mul(
+          m.i64.rotl(m.local.tee(sum, next, b.i64), m.i64.const(r.distance)),
+          scalar(r.scale),
+        ));
+      });
     }
     finish.push(
       m.local.set(r.state, pack(states[0], states[1])),
       m.local.set(r.sum, pack(sums[0], sums[1])),
     );
   }
-  const run = m.loop(
-    loop.name,
-    m.block(body.name, [...updates, ...steps.slice(2)]),
-  );
-  return m.block(null, [...init, run, ...finish]);
+  const lower = (offset: number) => updates.map(update => update(offset));
+  const stripes = recurrenceStripes(m, a, c, steps.slice(2, -1), back, lower);
+  const run = m.loop(loop.name, m.block(body.name, [...lower(0), ...steps.slice(2)]));
+  return m.block(null, [...init, ...(stripes ? [stripes] : []), run, ...finish]);
 }

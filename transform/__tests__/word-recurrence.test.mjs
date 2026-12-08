@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { lowerWordRecurrences } from "../lib/word-recurrence.js";
 
-function kernel({ shift = 41, scratch = 5, after = "", shared = false } = {}) {
+function kernel({ shift = 41, scratch = 5, after = "", shared = false, byteCount = false, stride = 32 } = {}) {
   const step = (state, sum, offset) => `(local.set ${state}
     (i64x2.mul (v128.const i64x2 19 23) (v128.or
       (i64x2.shr_u (local.tee ${sum} (i64x2.add
@@ -15,8 +15,10 @@ function kernel({ shift = 41, scratch = 5, after = "", shared = false } = {}) {
       (local.set 3 (v128.const i64x2 1 2)) (local.set 4 (v128.const i64x2 3 4))
       (loop $again
         ${step(3, scratch, 0)} ${step(4, 6, 16)} ${after}
-        (local.set 0 (i32.add (local.get 0) (i32.const 32)))
-        (br_if $again (local.tee 1 (i32.sub (local.get 1) (i32.const 1)))))
+        (local.set 0 (i32.add (local.get 0) (i32.const ${stride})))
+        (br_if $again ${byteCount
+          ? "(i32.ge_u (local.tee 1 (i32.sub (local.get 1) (i32.const 32))) (i32.const 32))"
+          : "(local.tee 1 (i32.sub (local.get 1) (i32.const 1)))"}))
       ${[3, 4, 5, 6].map((s, i) => `(v128.store (i32.const ${i * 16}) (local.get ${s}))`).join(" ")})
     (export "process" (func $process)))`);
 }
@@ -76,3 +78,41 @@ for (const options of [
 console.log(
   "Word recurrence lowering preserved four live vector locals, traps and lane order.",
 );
+
+const reference = kernel({byteCount: true});
+for (const width of [2, 4]) {
+  process.env.AS_SIMD_WORD_RECURRENCE_STRIPES = String(width);
+  const striped = kernel({byteCount: true});
+  assert.ok(apply(striped));
+  assert.match(striped.emitText(), /as-simd-stripes/);
+  const changed = kernel({byteCount: true, stride: 31});
+  assert.ok(apply(changed));
+  assert.doesNotMatch(changed.emitText(), /as-simd-stripes/);
+  changed.dispose();
+  const pair = await Promise.all([reference, striped].map(async m => {
+    m.setFeatures(b.Features.SIMD128);
+    assert.ok(m.validate());
+    return (await WebAssembly.instantiate(m.emitBinary())).instance.exports;
+  }));
+  for (const [address, length] of [
+    [99, 32], [101, 63], [7, 64], [16, 95], [11, 96], [5, 128], [127, 159], [7, 160],
+    [65536 - 160, 160], [65536 - 159, 160], [65536 - 32, 192], [0xfffffff8, 192],
+  ]) {
+    const snapshots = pair.map(api => {
+      const bytes = new Uint8Array(api.memory.buffer);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = 7 + i * 21;
+      let trapped = false;
+      try {
+        api.process(address, length, -37n);
+      } catch (e) {
+        if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+        trapped = true;
+      }
+      return [trapped, bytes.slice(0, 64)];
+    });
+    assert.deepEqual(...snapshots);
+  }
+  striped.dispose();
+}
+reference.dispose();
+console.log("Grouped word recurrences preserved tails, cursor wrap and memory-boundary traps.");
