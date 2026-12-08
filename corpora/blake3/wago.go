@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|schedule|pressure|rotate|columns|columns-auto|transpose]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -88,6 +88,7 @@ func main() {
 	var variants []variant
 	profiles := []string{"plain-simd", "upstream-swar", "optimized-simd"}
 	nativeSchedules := false
+	scalarBatches := false
 	if len(os.Args) == 5 {
 		switch os.Args[4] {
 		case "all":
@@ -112,17 +113,19 @@ func main() {
 			profiles = append(profiles, "word-locals-scratch-1", "word-add32-lanes", "word-add32-carry", "word-rotate32", "word-lanes-rotate", "word-carry-rotate")
 		case "offsets":
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
-		case "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose":
+		case "scalar-batches", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose":
 			schedules := map[string][]string{
-				"schedule":     {"stages", "quarters", "swizzle", "shift", "mixed"},
-				"pressure":     {"scratch", "scratch4", "shift8", "shift16"},
-				"rotate":       {"shift8", "rotate-auto-0", "rotate-auto-1"},
-				"transpose":    {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
-				"columns":      {"lane-loads", "message-shuffle", "stationary-b"},
-				"columns-auto": {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
+				"scalar-batches": {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
+				"schedule":       {"stages", "quarters", "swizzle", "shift", "mixed"},
+				"pressure":       {"scratch", "scratch4", "shift8", "shift16"},
+				"rotate":         {"shift8", "rotate-auto-0", "rotate-auto-1"},
+				"transpose":      {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
+				"columns":        {"lane-loads", "message-shuffle", "stationary-b"},
+				"columns-auto":   {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
 			}
 			profiles = append(profiles[:2], schedules[os.Args[4]]...)
 			nativeSchedules = true
+			scalarBatches = os.Args[4] == "scalar-batches"
 		default:
 			panic(usage)
 		}
@@ -133,7 +136,8 @@ func main() {
 		digest := fmt.Sprintf("%x", sha256.Sum256(wasm))
 		var start uint64
 		var options []wago.InstantiateOption
-		allocates := profile >= 3 && !nativeSchedules
+		allocates := (profile >= 3 && !nativeSchedules) ||
+			(scalarBatches && profile >= 2)
 		if allocates {
 			imports := wago.NewImports()
 			imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {
@@ -160,7 +164,11 @@ func main() {
 		}
 		variants = append(variants, variant{name, digest, instance, start})
 	}
-	for _, size := range []int{1024, 2048, 2049, 4095, 4096, 4097, 65536, maxSize} {
+	checks := []int{1024, 2048, 2049, 4095, 4096, 4097, 65536, maxSize}
+	if scalarBatches {
+		checks = append(checks, 5121, 6144, 7169, 8192)
+	}
+	for _, size := range checks {
 		for _, v := range variants {
 			v.run(size)
 		}

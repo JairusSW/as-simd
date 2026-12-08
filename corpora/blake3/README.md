@@ -296,3 +296,10 @@ The immediate-offset rewrite emits 64-bit Wasm loads and stores with literal off
 | Wago | 269.12 | 280.81 |
 
 Build with `sh corpora/blake3/build.sh /path/to/blake-as offsets` and use `offsets` as the final runner argument. The x64 JavaScriptCore arithmetic preset emits its measured candidate byte-for-byte. Set `AS_SIMD_WORD_IMMEDIATE_OFFSETS=1` to select the measured offset schedule for V8 or Wago. [V8 samples](../results/hub-blake3-offsets-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-offsets-bun-forward.jsonl), [Wago samples](../results/hub-blake3-offsets-wago-forward.jsonl).
+
+## Scalar chunk batches
+
+The pinned v0.2.0 SIMD compressor also has an automatic GP schedule for
+SIMD-free x64 builds. At 1 MiB it reached 1.97×, 2.94× and 3.43× the prior
+packed fallback on V8, JavaScriptCore and Wago respectively. [Sources,
+absolute throughput and reproduction](scalar-batches).

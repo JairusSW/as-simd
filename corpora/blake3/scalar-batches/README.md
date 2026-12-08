@@ -1,0 +1,64 @@
+# Scalar chunk batches for the BLAKE3 SIMD fallback
+
+The packed SIMD fallback represents a four-lane vector as two 64-bit words.
+That saves allocations, but BLAKE3 repeatedly splits and repacks its
+32-bit lanes to perform wrapping additions and rotates. On SIMD-free x64
+targets, the transform now recognizes the pinned blake-as chunk compressor
+and evaluates whole chunks directly in GP registers. The two-, four-, and
+five-chunk entry points keep their signatures.
+
+The V8 and JavaScriptCore profiles keep one chunk's eight chaining words in
+locals across all sixteen blocks. Wago calls the existing scalar compressor
+per block. The handwritten experiments also tested scheduling two scalar
+chunks instruction by instruction. That widened schedule helped neither V8
+nor JavaScriptCore enough to justify additional live state and was slower
+than reusing the scalar compressor on Wago.
+
+Both schedules check the complete source, key, and destination spans and
+require disjoint output before writing any chaining values. The ordinary
+fallback handles other address ranges. The optimizer matches the compressor
+and its exact constants before changing any functions. The checks cover full
+BLAKE3 digests and chunk boundaries as well as raw compressor outputs, overlap,
+out-of-bounds spans, mode flags and counter wraparound.
+
+## Complete hash throughput
+
+These are 1 MiB input rates in MiB/s on the Ryzen 7 7800X3D. The table
+uses geometric means of throughput medians from fresh processes with opposite
+module orders. Each engine's automatic rate and packed control use the same
+target settings. The handwritten comparison shows the best of the three
+manual schedules measured in that runtime.
+
+| Runtime | Plain SIMD | Upstream SWAR | Prior packed fallback | Best handwritten | Automatic scalar batch | vs packed fallback |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,903 | 878 | 465 | 913 | 913 | 1.97× |
+| JavaScriptCore | 502 | 515 | 190 | 531 | 560 | 2.94× |
+| Wago | 2,066 | 874 | 251 | 858 | 860 | 3.43× |
+
+At 64 KiB, the automatic rates were 911 MiB/s on V8, 560 on JavaScriptCore
+and 852 on Wago. Hub had an active game and desktop processes during the
+capture. The multi-fold changes held in both module orders. Differences
+of a few percent should be interpreted with that background load in mind.
+[V8 forward](../../results/hub-blake-scalar-batches-node-forward.jsonl),
+[JavaScriptCore forward](../../results/hub-blake-scalar-batches-bun-forward.jsonl),
+[Wago forward](../../results/hub-blake-scalar-batches-wago-forward.jsonl),
+[Host snapshot](../../results/hub-blake-scalar-batches-host.txt).
+
+## Reproduce
+
+Use AssemblyScript 0.28.20 and a sibling blake-as repository containing
+`1b4ce1f73a82524a6a8c42975de998621a0eb56d`. Build the
+[Wago runner](../columns#reproduce) with revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676` and set `WAGO_RUNNER` to its
+path. Select `AS_SIMD_BLAKE_SCALAR_BATCH=0` to isolate the prior fallback,
+or use `calls` or `local` to try either schedule on another target. The
+measurements below enable the packed arithmetic profile in both automatic
+and control builds.
+
+```sh
+npm run build:transform
+python3 corpora/blake3/scalar-batches/build.py ../blake-as
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 scalar batch schedules' -- \
+  sh corpora/blake3/columns/measure.sh build/blake-scalar-batches build/blake-scalar-batches/results hub "$WAGO_RUNNER" scalar-batches
+node corpora/blake3/report.mjs build/blake-scalar-batches corpora/results/hub-blake-scalar-batches-wago
+```
