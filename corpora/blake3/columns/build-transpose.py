@@ -1,0 +1,88 @@
+"""Build two hand-written transposes and the automatic equivalent."""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+REVISION = "1b4ce1f73a82524a6a8c42975de998621a0eb56d"
+
+OUT = Path("build/blake-transpose")
+PROFILES = ("plain-simd", "upstream-swar", "direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch")
+
+
+def transpose(source, profile):
+    start = source.index("export function compress2Chunks(")
+    end = source.index("    // Round 0", start)
+    old = source.index("    const bp0", start)
+    lines = ["const bp0 = c0 + blkOff, bp1 = c1 + blkOff;"]
+    for group in range(4):
+        if profile == "direct-shuffle":
+            lines.extend(f"const {name}{group} = v128.load(bp{index}, {16 * group});"
+                         for index, name in enumerate(("left", "right")))
+        for lane in range(4):
+            word = group * 4 + lane
+            if profile == "direct-shuffle":
+                value = f"v128.shuffle<i32>(left{group}, right{group}, {lane}, {lane+4}, {lane}, {lane+4})"
+            else:
+                lines.extend(f"const word{word}_{i} = load<i32>(bp{i}, {word * 4});" for i in range(2))
+                value = f"i32x4(word{word}_0, word{word}_1, word{word}_0, word{word}_1)"
+            lines.append(f"const m{word} = {value};")
+    prefix = re.sub(r"  const c[23] = .*\n", "", source[start:old])
+    return source[:start] + prefix + "".join(f"    {line}\n" for line in lines) + "\n" + source[end:]
+
+
+def main():
+    os.chdir(ROOT)
+    checkout = sys.argv[1] if len(sys.argv) > 1 else "../blake-as"
+    engine = sys.argv[2] if len(sys.argv) > 2 else "wago"
+    archive = subprocess.check_output(["git", "-C", checkout, "archive", REVISION, "assembly/blake3"])
+    entry = Path("corpora/blake3/entry.ts").read_bytes()
+    native_entry = entry.replace(b'  if (USE_SWAR) hashSWAR(input, length, output);\n  else ', b'  ')
+    assert native_entry != entry
+    env = {key: value for key, value in os.environ.items() if not key.startswith("AS_SIMD_")}
+    for profile in PROFILES:
+        path = OUT / profile
+        upstream = path / "upstream"
+        upstream.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"], input=archive, check=True)
+        scalar = profile == "upstream-swar"
+        automatic = profile in ("target-control", "auto-batch")
+        (path / "entry.ts").write_bytes(entry if scalar else native_entry)
+        if profile in ("direct-shuffle", "load-lanes"):
+            chunks = upstream / "compress_simd.ts"
+            chunks.write_text(transpose(chunks.read_text(), profile))
+        if profile == "exact-batch":
+            hasher = upstream / "hasher_simd.ts"
+            code = hasher.read_text()
+            key = "  vInit();\n  vUpdate(inPtr, inLen);"
+            hook = "  vInit();\n  if (exactBatch(inPtr, inLen, outPtr)) return;\n  vUpdate(inPtr, inLen);"
+            assert code.count(key) == 1
+            helper = Path("corpora/blake3/columns/exact-batch.ts").read_text()
+            hasher.write_text(code.replace(key, hook) + "\n" + helper)
+        selected = env.copy()
+        args = ["node_modules/.bin/asc", str(path / "entry.ts"), "--config", "none",
+                "--enable", "bulk-memory", "--disable" if scalar else "--enable", "simd",
+                "-O3", "-o", str(OUT / (profile + ".wasm"))]
+        if scalar:
+            args += ["--use", "USE_SWAR=1"]
+        if automatic:
+            args += ["--transform", "./transform"]
+            selected.update(AS_SIMD_TARGET="x64", AS_SIMD_ENGINE=engine, AS_SIMD_BLAKE_COLUMNS="0",
+                            AS_SIMD_BLAKE_BATCH="1" if profile == "auto-batch" else "0")
+        subprocess.run(args, check=True, env=selected)
+        if profile == "auto-batch":
+            default = OUT / "default.wasm"
+            args[args.index("-o") + 1] = str(default)
+            del selected["AS_SIMD_BLAKE_BATCH"]
+            subprocess.run(args, check=True, env=selected)
+            assert default.read_bytes() == (OUT / "auto-batch.wasm").read_bytes()
+    assert (OUT / "auto-batch.wasm").read_bytes() != (OUT / "target-control.wasm").read_bytes()
+    subprocess.run(["node", "corpora/blake3/run.mjs", OUT, "check", "transpose"], check=True)
+    subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", OUT], check=True)
+
+
+if __name__ == "__main__":
+    main()

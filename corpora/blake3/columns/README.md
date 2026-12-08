@@ -58,3 +58,50 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 column and tail comp
   sh corpora/blake3/columns/measure.sh build/blake-columns build/blake-columns/results hub "$WAGO_RUNNER" columns-auto
 node corpora/blake3/report.mjs build/blake-columns corpora/results/hub-blake-columns-auto-bun
 ```
+
+## Exact whole-chunk batches
+
+For the pinned one-shot blake-as entry point, the stock streaming logic
+reserves part of the input for finalization. An exact two- or four-chunk
+hash can finish every leaf with the existing parallel compressor, then
+compute the root directly from the resulting chaining values. The x64 V8
+and Wago profiles select this path for exactly 2 KiB and 4 KiB. Its guard
+requires complete input and output spans past the library's static scratch
+buffers. Other lengths and buffers use the existing path. This currently
+matches the pinned unkeyed one-shot implementation and all three compression
+dependencies before changing it.
+
+| Ryzen 7 7800X3D, MiB/s | Bytes | Plain SIMD | Upstream SWAR | Transform control | Handwritten batch | Automatic batch |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 2 KiB | 905 | 897 | 892 | 1,085 | 1,086 |
+| V8 | 4 KiB | 976 | 894 | 963 | 2,025 | 2,027 |
+| Wago | 2 KiB | 783 | 803 | 784 | 1,021 | 1,021 |
+| Wago | 4 KiB | 916 | 836 | 914 | 1,800 | 1,805 |
+| JavaScriptCore | 2 KiB | 517 | 513 | 518 | 265 | 267 |
+| JavaScriptCore | 4 KiB | 350 | 518 | 351 | 513 | 516 |
+
+The JavaScriptCore diagnostic ran the Wago-targeted binaries. The x64
+JavaScriptCore profile keeps the column schedule above. The same study
+tested gathering each message word with one shuffle or with scalar lane
+loads. Neither variant gave a consistent throughput gain. At 1 MiB,
+the exact-batch optimization changed throughput from 1,944 to 1,948 MiB/s
+on V8 and from 2,106 to 2,081 MiB/s on Wago.
+
+Use `AS_SIMD_BLAKE_BATCH=0` to compare with the previous transform.
+Build with the same AssemblyScript and blake-as revisions as above.
+The second argument selects the x64 engine profile. Use `wago` for
+the archived JavaScriptCore diagnostic and `v8` for the V8 receipts. Correctness checks include
+sequential hashes, overlapping output, out-of-bounds spans, and changes to
+the recognized source or its dependencies.
+
+```sh
+npm run build:transform
+python3 corpora/blake3/columns/build-transpose.py ../blake-as wago
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 exact batches' -- \
+  sh corpora/blake3/columns/measure.sh build/blake-transpose build/blake-transpose/results hub "$WAGO_RUNNER" transpose
+node corpora/blake3/report.mjs build/blake-transpose corpora/results/hub-blake-transpose-wago
+```
+
+[Ryzen Wago](../../results/hub-blake-transpose-wago-forward.jsonl),
+[Ryzen V8](../../results/hub-blake-transpose-v8-forward.jsonl),
+[Ryzen JavaScriptCore diagnostic](../../results/hub-blake-transpose-bun-forward.jsonl).

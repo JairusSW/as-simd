@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|schedule|pressure|rotate|columns|columns-auto]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|schedule|pressure|rotate|columns|columns-auto|transpose]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -112,11 +112,12 @@ func main() {
 			profiles = append(profiles, "word-locals-scratch-1", "word-add32-lanes", "word-add32-carry", "word-rotate32", "word-lanes-rotate", "word-carry-rotate")
 		case "offsets":
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
-		case "schedule", "pressure", "rotate", "columns", "columns-auto":
+		case "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose":
 			schedules := map[string][]string{
 				"schedule":     {"stages", "quarters", "swizzle", "shift", "mixed"},
 				"pressure":     {"scratch", "scratch4", "shift8", "shift16"},
 				"rotate":       {"shift8", "rotate-auto-0", "rotate-auto-1"},
+				"transpose":    {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
 				"columns":      {"lane-loads", "message-shuffle", "stationary-b"},
 				"columns-auto": {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
 			}
@@ -182,8 +183,11 @@ func main() {
 	}
 	out := json.NewEncoder(os.Stdout)
 	sizes := []int{65536, maxSize}
-	if len(os.Args) == 5 && (os.Args[4] == "columns" || os.Args[4] == "columns-auto") {
+	if len(os.Args) == 5 && (os.Args[4] == "columns" || os.Args[4] == "columns-auto" || os.Args[4] == "transpose") {
 		sizes = []int{64, 1024, 4096, 65536, maxSize}
+		if os.Args[4] == "transpose" {
+			sizes = slices.Insert(sizes, 2, 2048)
+		}
 	}
 	for _, size := range sizes {
 		roundBytes := 16 * 1024 * 1024

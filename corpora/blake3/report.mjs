@@ -12,7 +12,7 @@ function read(order) {
   for (const row of rows) {
     const { name, size, calls, sha256, samplesNS, samples, median, medianNS } = row;
     assert.equal(row.order, order);
-    assert.ok([64, 1024, 4096, 65536, 1048576].includes(size));
+    assert.ok([64, 1024, 2048, 4096, 65536, 1048576].includes(size));
     assert.ok(Number.isInteger(calls) && calls > 0);
     const observed = createHash("sha256").update(readFileSync(resolve(dir, name + ".wasm"))).digest("hex");
     assert.equal(sha256, observed, name);
