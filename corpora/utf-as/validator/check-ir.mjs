@@ -38,10 +38,14 @@ const dumps = [
 ];
 const vars = [b.i32, b.i32, ...Array(7).fill(b.v128)];
 const args = b.createType([b.i32, b.i32, b.i32]);
-for (const schedule of ["plain", "2", "4", "offset2", "offset4"]) {
+for (const [schedule, retry] of [
+  ["plain", "512"], ["2", "512"], ["4", "512"], ["offset2", "512"], ["offset4", "512"],
+  ["2", "adaptive"], ["4", "adaptive"], ["offset4", "adaptive"], ["offset4", "4096"],
+]) {
   process.env.AS_SIMD_ASCII_RUNS = schedule;
+  process.env.AS_SIMD_ASCII_RETRY = retry;
   const loop = make();
-  const name = "check_" + schedule;
+  const name = schedule === "plain" ? "check_plain" : `check_${schedule}_${retry}`;
   const fn = m.addFunction(name, args, b.none, vars, m.nop());
   const selected = schedule === "plain" ? loop : groupAsciiRuns(m, fn, loop);
   if (schedule !== "plain") assert.notEqual(loop, selected, schedule);
@@ -63,6 +67,20 @@ for (const length of [0, 63, 64, 128, 191, 192, 319, 320, 513, 2048]) {
       assert.deepEqual(bytes.slice(8192, 8312), expected, profile);
       assert.throws(() => api[profile](65536 - 159, 192, 8192), WebAssembly.RuntimeError, profile);
     }
+  }
+}
+// A long intermittent prefix reaches the retry cap. Clean suffixes and their
+// final pointer/vector state must still agree when a later wide probe succeeds.
+const input = Uint8Array.from({ length: 48000 }, (_, j) => (j * 13 + (j % 91)) & 127);
+for (let j = 33; j < 22001; j += 181) input[j] |= 128;
+for (let j = 32017; j < 36001; j += 157) input[j] |= 128;
+for (const length of [22052, 32000, 35777, 48000]) {
+  bytes.set(input, 1);
+  api.check_plain(1, length, 49152);
+  const expected = bytes.slice(49152, 49272);
+  for (const profile of profiles) {
+    api[profile](1, length, 50176);
+    assert.deepEqual(bytes.slice(50176, 50296), expected, profile);
   }
 }
 m.dispose();

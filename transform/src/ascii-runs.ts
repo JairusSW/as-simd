@@ -107,11 +107,16 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   const schedule = asciiSchedule();
   const group = schedule?.endsWith("4") ? 4 : 2;
   const bytes = 64 * group;
-  const cool = Number(process.env["AS_SIMD_ASCII_RETRY"] ?? 512);
-  const cooldown = [0, 256, 512, 1024].includes(cool) ? cool : 512;
+  const retry = process.env["AS_SIMD_ASCII_RETRY"] ??
+    (process.env["AS_SIMD_ASCII_RUNS"] === "1" ? "adaptive" : "512");
+  const adaptive = retry === "adaptive";
+  const cool = Number(retry ?? 512);
+  const cooldown = [0, 256, 512, 1024, 4096].includes(cool) ? cool : 512;
   const addVar = (type: number) => raw._BinaryenFunctionAddVar(func, type);
   const postpone = cooldown ? addVar(b.i32) : undefined;
   const offset = schedule?.startsWith("offset") ? addVar(b.i32) : undefined;
+  const delay = adaptive ? addVar(b.i32) : undefined;
+  const entry = adaptive && offset === undefined ? addVar(b.i32) : undefined;
   const c = (n: number) => m.i32.const(n);
   const get = (i: number) => m.local.get(i, b.i32);
   const pos = () => get(position), limit = () => get(end), base = () => get(loads.base);
@@ -144,6 +149,18 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
     m.local.set(loads.base, m.i32.add(base(), c(bytes))),
     m.local.set(position, m.i32.add(pos(), c(bytes))),
   ] : [m.local.set(offset, m.i32.add(get(offset), c(bytes)))];
+  const failed = [];
+  if (delay !== undefined) {
+    // Successful groups reset the delay. A run of misses increases it only
+    // on the cold exit; the clean inner loop keeps its original schedule.
+    const progressed = offset === undefined ? m.i32.ne(pos(), get(entry!)) : get(offset);
+    const next = m.i32.shl(get(delay), c(1));
+    failed.push(m.local.set(delay, m.if(progressed, c(cooldown),
+      m.select(m.i32.lt_u(get(delay), c(8192)), next, c(8192)))));
+  }
+  if (postpone !== undefined)
+    failed.push(m.local.set(postpone, m.i32.add(advanced(),
+      delay === undefined ? c(cooldown) : get(delay))));
   const scan = m.loop(label, m.if(fits, m.if(
     m.i32.eqz(m.i8x16.bitmask(vectors[0])),
     m.block(null, [
@@ -151,9 +168,10 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
       ...steps,
       m.br(label),
     ]),
-    postpone === undefined ? undefined : m.local.set(postpone, m.i32.add(advanced(), c(cooldown))),
+    failed.length ? m.block(null, failed) : undefined,
   )));
-  const more = offset === undefined ? scan : m.if(enough(), m.block(null, [
+  const direct = entry === undefined ? scan : m.block(null, [m.local.set(entry, pos()), scan]);
+  const more = offset === undefined ? direct : m.if(enough(), m.block(null, [
     m.local.set(offset, c(0)),
     scan,
     m.local.set(loads.base, at()),
@@ -164,6 +182,8 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   if (postpone !== undefined) bulk = m.if(m.i32.ge_u(pos(), get(postpone)), bulk);
   raw._BinaryenIfSetIfTrue(carry.value,
     m.block(null, [clean.children[0], bulk, clean.children[1]], b.v128));
-  return postpone === undefined ? m.block(null, [expr]) :
-    m.block(null, [m.local.set(postpone, c(0)), expr]);
+  const setup = [];
+  if (postpone !== undefined) setup.push(m.local.set(postpone, c(0)));
+  if (delay !== undefined) setup.push(m.local.set(delay, c(cooldown / 2)));
+  return m.block(null, [...setup, expr]);
 }
