@@ -33,7 +33,10 @@ const seeds = [
   Buffer.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(12)),
   Buffer.from("Здравствуй! 你好世界! 🎵 Hello, mixed text. ".repeat(8)),
   Buffer.from("abc 🎵 деф 🇬🇧".repeat(18)),
-  ...(parityOnly ? [Buffer.from("𐐷🎵🚀𠮷𝄞a🎵é中𐐷b🚀ø好𝄞".repeat(12))] : []),
+  ...(parityOnly ? [
+    Buffer.from("𐐷🎵🚀𠮷𝄞a🎵é中𐐷b🚀ø好𝄞".repeat(12)),
+    Buffer.from("𐐷🎵🚀𠮷𝄞".repeat(19)),
+  ] : []),
 ];
 function observe(input, shift, destination, { e, base }) {
   const mem = new Uint8Array(e.memory.buffer);

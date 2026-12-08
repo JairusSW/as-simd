@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [payloads, modules = "build/utf-surrogate-mask", receipts = "corpora/results"] = process.argv.slice(2);
+const [payloads, modules = "build/utf-surrogate-mask", receipts = "corpora/results",
+  suite = "surrogate-mask"] = process.argv.slice(2);
+assert.ok(suite === "surrogate-mask" || suite === "widen");
+const widening = suite === "widen";
+const variants = widening
+  ? ["zip-high", "zip-both", "zip-auto", "load", "load-test", "four-byte", "four-dispatch", "four-prefix", "plain"]
+  : ["plain", "hand", "lazy", "auto", "pack", "auto-pack"];
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const moduleSha = (hint, name) =>
   sha(readFileSync(join(modules, name === "plain" ? "plain.wasm" : hint + "/" + name + ".wasm")));
@@ -23,52 +29,65 @@ function median(values) {
 }
 const rate = (bytes, calls, a, b, clock) =>
   bytes * calls * clock / (1048576 * Math.sqrt(a * b));
-function read(stem, order) {
-  return readFileSync(join(receipts, "hub-utf-surrogate-mask-" + stem + "-" + order + ".jsonl"), "utf8")
+function read(host, stem, order) {
+  return readFileSync(join(receipts, host + "-utf-" + suite + "-" + stem + "-" + order + ".jsonl"), "utf8")
     .trim().split("\n").map(JSON.parse);
 }
 
-for (const [cmd, hint, engine] of [["node", "v8", "V8"], ["bun", "jsc", "JavaScriptCore"]]) {
-  for (const variant of ["plain", "hand", "lazy", "auto", "pack", "auto-pack"]) {
-    for (const suite of ["synthetic", "documents"]) {
-      const stem = [cmd, variant, suite].join("-");
-      const forward = read(stem, "forward");
-      const reverse = read(stem, "reverse");
-      assert.equal(forward.length, suite === "synthetic" ? 4 : 3);
-      assert.equal(reverse.length, forward.length);
-      for (const a of forward) {
-        const b = reverse.find(row => row.seed === a.seed);
-        const input = synthetic.get(a.seed) ?? a.seed;
-        const bytes = inputs.get(input);
-        const calls = suite === "synthetic" ? 128 : Math.ceil(16777216 / bytes.length);
-        const hashes = [moduleSha(hint, "control"), moduleSha(hint, variant)];
-        for (const [i, row] of [a, b].entries()) {
-          assert.equal(row.arch, "x64");
-          assert.equal(row.engine, engine);
-          assert.equal(row.decode, true);
-          assert.equal(row.inputSha256, sha(bytes));
-          assert.equal(row.callsPerRound, calls);
-          assert.deepEqual(row.moduleSha256, i ? [...hashes].reverse() : hashes);
-          assert.equal(row.median, median(row.samples.map(([x, y]) => x / y)));
+const hosts = widening ? [["hub", "x64"], ["arm64", "arm64"]] : [["hub", "x64"]];
+for (const [host, arch] of hosts) {
+  for (const [cmd, target, engine] of [["node", "v8", "V8"], ["bun", "jsc", "JavaScriptCore"]]) {
+    const hint = widening ? arch + "-" + target : target;
+    for (const variant of variants) {
+      for (const set of ["synthetic", "documents"]) {
+        const stem = [cmd, variant, set].join("-");
+        const forward = read(host, stem, "forward");
+        const reverse = read(host, stem, "reverse");
+        assert.equal(forward.length, set === "synthetic" ? 4 : 3);
+        assert.equal(reverse.length, forward.length);
+        for (const a of forward) {
+          const b = reverse.find(row => row.seed === a.seed);
+          const input = synthetic.get(a.seed) ?? a.seed;
+          const bytes = inputs.get(input);
+          const calls = set === "synthetic" ? 128 : Math.ceil(16777216 / bytes.length);
+          const hashes = [moduleSha(hint, variant === "zip-auto" ? "zip-both" : "control"), moduleSha(hint, variant)];
+          for (const [i, row] of [a, b].entries()) {
+            assert.equal(row.arch, arch);
+            assert.equal(row.engine, engine);
+            assert.equal(row.decode, true);
+            assert.equal(row.inputSha256, sha(bytes));
+            assert.equal(row.callsPerRound, calls);
+            assert.deepEqual(row.moduleSha256, i ? [...hashes].reverse() : hashes);
+            assert.equal(row.median, median(row.samples.map(([x, y]) => x / y)));
+          }
+          const throughput = i => rate(bytes.length, calls,
+            median(a.samples.map(values => values[i])), median(b.samples.map(values => values[1 - i])), 1000);
+          console.log(JSON.stringify({
+            ...(widening ? { host } : {}),
+            engine, variant, input, control: throughput(0), rate: throughput(1),
+            paired: Math.sqrt(a.median / b.median),
+          }));
         }
-        const throughput = i => rate(bytes.length, calls,
-          median(a.samples.map(values => values[i])), median(b.samples.map(values => values[1 - i])), 1000);
-        console.log(JSON.stringify({
-          engine, variant, input, control: throughput(0), rate: throughput(1),
-          paired: Math.sqrt(a.median / b.median),
-        }));
       }
     }
   }
 }
 
-for (const [batch, profiles] of [
+const wagoBatches = widening ? [
+  ["layouts", ["control", "zip-high", "zip-both", "load", "load-test", "plain"]],
+  ["zip-auto", ["zip-both", "zip-auto"]],
+  ["four-byte", ["control", "four-byte"]],
+  ["four-dispatch", ["control", "four-dispatch"]],
+  ["four-prefix", ["control", "four-prefix"]],
+] : [
   ["hand", ["plain", "control", "hand", "lazy"]],
   ["packed", ["plain", "control", "auto", "pack"]],
   ["automatic", ["plain", "control", "auto-pack"]],
-]) {
+];
+for (const [batch, profiles] of wagoBatches) {
+  const control = batch === "zip-auto" ? "zip-both" : "control";
   const tables = ["forward", "reverse"].map(order => {
-    const data = read("wago-" + batch, order);
+    const data = read("hub", "wago-" + batch, order);
     const table = new Map();
     assert.equal(data.length, inputs.size * profiles.length);
     for (const row of data) {
@@ -80,7 +99,7 @@ for (const [batch, profiles] of [
       assert.equal(row.inputBytes, input.length);
       assert.equal(row.inputSha256, sha(input));
       assert.equal(row.calls, Math.ceil(16777216 / input.length));
-      assert.equal(row.moduleSha256, moduleSha("wago", row.variant));
+      assert.equal(row.moduleSha256, moduleSha(widening ? "x64-wago" : "wago", row.variant));
       assert.equal(row.medianNS, median(row.samplesNS));
       table.set(row.input + "/" + row.variant, row);
     }
@@ -92,9 +111,9 @@ for (const [batch, profiles] of [
       const [a, b] = tables.map(table => table.get(input + "/" + name));
       return rate(a.inputBytes, a.calls, a.medianNS, b.medianNS, 1e9);
     };
-    for (const variant of profiles.filter(name => name !== "control")) {
-      console.log(JSON.stringify({ engine: "Wago", batch, variant, input,
-        control: throughput("control"), rate: throughput(variant) }));
+    for (const variant of profiles.filter(name => name !== control)) {
+      console.log(JSON.stringify({ ...(widening ? { host: "hub" } : {}), engine: "Wago", batch, variant, input,
+        control: throughput(control), rate: throughput(variant) }));
     }
   }
 }
