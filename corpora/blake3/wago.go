@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|schedule|pressure|rotate]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -87,6 +87,7 @@ func main() {
 	}
 	var variants []variant
 	profiles := []string{"plain-simd", "upstream-swar", "optimized-simd"}
+	nativeSchedules := false
 	if len(os.Args) == 5 {
 		switch os.Args[4] {
 		case "all":
@@ -111,6 +112,14 @@ func main() {
 			profiles = append(profiles, "word-locals-scratch-1", "word-add32-lanes", "word-add32-carry", "word-rotate32", "word-lanes-rotate", "word-carry-rotate")
 		case "offsets":
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
+		case "schedule", "pressure", "rotate":
+			schedules := map[string][]string{
+				"schedule": {"stages", "quarters", "swizzle", "shift", "mixed"},
+				"pressure": {"scratch", "scratch4", "shift8", "shift16"},
+				"rotate":   {"shift8", "rotate-auto-0", "rotate-auto-1"},
+			}
+			profiles = append(profiles[:2], schedules[os.Args[4]]...)
+			nativeSchedules = true
 		default:
 			panic(usage)
 		}
@@ -121,7 +130,7 @@ func main() {
 		digest := fmt.Sprintf("%x", sha256.Sum256(wasm))
 		var start uint64
 		var options []wago.InstantiateOption
-		allocates := profile >= 3
+		allocates := profile >= 3 && !nativeSchedules
 		if allocates {
 			imports := wago.NewImports()
 			imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {

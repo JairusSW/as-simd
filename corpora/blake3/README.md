@@ -53,6 +53,61 @@ AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago node_modules/.bin/asc build/corpora/blake
 cmp build/corpora/blake3/plain-simd.wasm build/corpora/blake3/wago-profile.wasm
 ```
 
+## Scheduling SIMD rotates
+
+BLAKE3's four-chunk compressor uses SIMD across chunks and has four independent
+state updates in each half-round. Interleaving those updates, moving selected
+rotates through GP registers, and spilling transposed messages were all checked
+with the complete hash. The GP experiment extracts four 32-bit lanes, rotates
+them and rebuilds the vector. It reached 0.65× plain SIMD on Ryzen/V8, 0.82×
+on JavaScriptCore and 0.55× on Wago. The handwritten spill variants stayed
+within 5% of plain SIMD. [Schedule samples](../results/hub-blake-schedule-node-forward.jsonl),
+[JavaScriptCore samples](../results/hub-blake-schedule-bun-forward.jsonl),
+[Wago samples](../results/hub-blake-schedule-wago-forward.jsonl).
+
+In the best V8 variant, the 8-bit rotation uses two vector shifts and an OR and
+the 16-bit rotation keeps its shuffle. Set `AS_SIMD_ROTATE8_SHIFTS=1` to select
+that lowering automatically from an ordinary constant shuffle. The rule matches
+one-byte left and right rotations within 32-bit lanes. The original first
+operand is evaluated once, including a live local write. An unused second
+operand still blocks the rewrite if it might have an effect.
+
+| Ryzen 7 7800X3D, 1 MiB input, MiB/s | Plain SIMD | Handwritten shifts | x64 V8 transform control | x64 V8 transform with shifts |
+|---|---:|---:|---:|---:|
+| V8 | 2,025 | 2,197 | 2,020 | 2,189 |
+| JavaScriptCore | 532 | 415 | 694 | 646 |
+| Wago | 2,191 | 2,188 | 1,689 | 1,720 |
+
+Each rate combines median throughputs from opposite module orders. All engines
+ran the same Wasm, including the binaries built for V8. The automatic rule gained
+8.3% against its V8 control and came within 0.4% of the handwritten shifts.
+JavaScriptCore lost 6.9% against the matched pipeline. The rule stays opt-in.
+The Wago stock profile continues to preserve plain SIMD for this compressor.
+[V8 timings](../results/hub-blake-rotate-node-forward.jsonl),
+[JavaScriptCore timings](../results/hub-blake-rotate-bun-forward.jsonl),
+[Wago timings](../results/hub-blake-rotate-wago-forward.jsonl).
+
+The same x64-profile binaries on M4 Max measured 1,797 → 1,680 MiB/s in V8 and
+1,086 → 968 MiB/s in JavaScriptCore against the matched transform controls.
+The laptop was on battery with desktop and build activity. [M4 V8 timings](../results/arm64-blake-rotate-node-forward.jsonl),
+[M4 JavaScriptCore timings](../results/arm64-blake-rotate-bun-forward.jsonl).
+
+Build from the as-simd root with AssemblyScript 0.28.20.
+
+```sh
+npm run build:transform
+python3 corpora/blake3/build-schedules.py ../blake-as rotate
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 rotates' -- \
+  node corpora/blake3/run.mjs build/corpora/blake3-schedules forward rotate
+```
+
+Repeat with `reverse` and with Bun. The build checks reference digests at both
+benchmark sizes and around chunk boundaries. The Wago runner above takes
+`rotate` as its last argument. Use `schedule` or `pressure` in both the build
+and runner to reproduce the other handwritten experiments. For the archived
+receipts, pass the file stem to `report.mjs` with its `-forward.jsonl` or
+`-reverse.jsonl` suffix removed.
+
 ## Pinned fallback measurements
 
 The corrected Hub runs used the same pinned source and allocator-backed buffers for both SIMD-free fallback builds. These archived results precede the packed shuffle implementation below.

@@ -5,7 +5,12 @@ import { performance } from "node:perf_hooks";
 import { hostSnapshot } from "../host-snapshot.mjs";
 
 const [dir, mode, suite] = process.argv.slice(2);
-const profiles = ["plain-simd", "upstream-swar", "optimized-simd"];
+const nativeSchedules = {
+  schedule: ["stages", "quarters", "swizzle", "shift", "mixed"],
+  pressure: ["scratch", "scratch4", "shift8", "shift16"],
+  rotate: ["shift8", "rotate-auto-0", "rotate-auto-1"],
+};
+const profiles = ["plain-simd", "upstream-swar", ...(nativeSchedules[suite] ?? ["optimized-simd"])];
 const checkPolyfill = mode === "check-polyfill";
 if (checkPolyfill || suite === "all") profiles.push("polyfill", "optimized-swar");
 if (suite === "shuffles" || suite === "word-values") profiles.push("boxed-shuffle", "packed-shuffle", "constant-shuffle");
