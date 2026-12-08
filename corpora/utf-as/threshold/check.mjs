@@ -36,6 +36,8 @@ const seeds = [
   ...(parityOnly ? [
     Buffer.from("𐐷🎵🚀𠮷𝄞a🎵é中𐐷b🚀ø好𝄞".repeat(12)),
     Buffer.from("𐐷🎵🚀𠮷𝄞".repeat(19)),
+    Buffer.from("世界漢字中文東京京都。".repeat(10)),
+    Buffer.from("ПриветмирЗдравствуй".repeat(10)),
   ] : []),
 ];
 function observe(input, shift, destination, { e, base }) {

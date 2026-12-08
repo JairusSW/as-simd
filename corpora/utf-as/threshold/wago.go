@@ -76,8 +76,20 @@ func main() {
 			inputs = append(inputs, fixture{seed, []byte(strings.Repeat(seed, 1024))})
 		}
 	}
-	for _, name := range []string{"canada", "citm_catalog", "twitter"} {
-		input, err := os.ReadFile(filepath.Join(os.Args[2], name+".min.json"))
+	if os.Getenv("UTF_BENCH_FIXED_WIDTH") == "1" {
+		for _, seed := range []string{"世界漢字中文東京京都。", "ПриветмирЗдравствуй", "Heading. Heading. 世界漢字中文東京京都。"} {
+			inputs = append(inputs, fixture{seed, []byte(strings.Repeat(seed, 1024))})
+		}
+	}
+	fixtureDir := os.Args[2]
+	names, extension := []string{"canada", "citm_catalog", "twitter"}, ".min.json"
+	if wikipedia := os.Getenv("UTF_BENCH_WIKIPEDIA"); wikipedia != "" {
+		inputs = nil
+		fixtureDir = wikipedia
+		names, extension = []string{"chinese", "english", "japanese", "russian"}, ".html"
+	}
+	for _, name := range names {
+		input, err := os.ReadFile(filepath.Join(fixtureDir, name+extension))
 		must(err)
 		inputs = append(inputs, fixture{name, input})
 	}

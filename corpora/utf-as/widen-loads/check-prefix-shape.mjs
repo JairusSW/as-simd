@@ -31,10 +31,26 @@ for (const placement of ["reentry", "adaptive", "fused"]) {
   assert.ok(ASTBuilder.build(src).includes("continuationMask == 17216961135462248174"));
 }
 
+for (const mode of ["reuse", "reload"]) {
+  const current = parse();
+  assert.equal(scheduleSupplementaryUtf(current, "off", mode), true);
+  const src = current.sources.find(source => source.internalPath.endsWith("/utf8"));
+  const emitted = ASTBuilder.build(src);
+  assert.match(emitted, /__asSimdUtfThree\(/);
+  assert.doesNotMatch(emitted, /__asSimdUtfPrefix\(/);
+  assert.equal(scheduleSupplementaryUtf(current, "off", mode), false);
+}
+const combined = parse();
+assert.equal(scheduleSupplementaryUtf(combined, "fused", "reload"), true);
+const combinedSource = ASTBuilder.build(combined.sources.find(source => source.internalPath.endsWith("/utf8")));
+assert.match(combinedSource, /__asSimdUtfThree\(/);
+assert.match(combinedSource, /__asSimdUtfPrefix\(/);
+
 for (const name of dependencies) {
   const changed = parse(name);
   const before = changed.sources.map(source => ASTBuilder.build(source));
   assert.equal(scheduleSupplementaryUtf(changed), false, name);
+  assert.equal(scheduleSupplementaryUtf(changed, "off", "reuse"), false, name);
   assert.deepEqual(changed.sources.map(source => ASTBuilder.build(source)), before);
 }
 assert.equal(scheduleSupplementaryUtf(parse(undefined, true)), false);

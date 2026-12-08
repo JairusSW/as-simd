@@ -12,9 +12,12 @@ const repeatCalls = Number(process.env.UTF_BENCH_CALLS ?? 128);
 assert.ok(Number.isSafeInteger(repeats) && repeats > 0 && repeats <= 1024);
 assert.ok(Number.isSafeInteger(repeatCalls) && repeatCalls > 0);
 const payloadDir = process.env.UTF_BENCH_PAYLOADS;
-const inputs = payloadDir
-  ? ["canada", "citm_catalog", "twitter"].map((seed) => {
-      const data = readFileSync(join(payloadDir, seed + ".min.json"));
+const wikipedia = process.env.UTF_BENCH_WIKIPEDIA;
+const documents = payloadDir || wikipedia;
+const names = wikipedia ? ["chinese", "english", "japanese", "russian"] : ["canada", "citm_catalog", "twitter"];
+const inputs = documents
+  ? names.map((seed) => {
+      const data = readFileSync(join(documents, seed + (wikipedia ? ".html" : ".min.json")));
       return {
         seed,
         text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
@@ -30,8 +33,11 @@ const inputs = payloadDir
       ...(process.env.UTF_BENCH_SURROGATES === "1"
         ? ["𐐷🎵🚀𠮷𝄞", "a🎵é中𐐷b🚀ø好𝄞"]
         : []),
+      ...(process.env.UTF_BENCH_FIXED_WIDTH === "1"
+        ? ["世界漢字中文東京京都。", "ПриветмирЗдравствуй", "Heading. Heading. 世界漢字中文東京京都。"]
+        : []),
     ].map((seed) => ({ seed, text: seed.repeat(repeats) }));
-const dst = payloadDir
+const dst = documents
   ? Math.ceil(
       Math.max(
         ...inputs.map(({ text }) =>
@@ -61,7 +67,7 @@ for (const { seed, text } of inputs) {
     ? [true]
     : [true, false]) {
     const input = Buffer.from(text, decode ? "utf8" : "utf16le");
-    const callsPerRound = payloadDir
+    const callsPerRound = documents
       ? Math.ceil(16777216 / input.length)
       : repeatCalls;
     const expected = Buffer.from(text, decode ? "utf16le" : "utf8");
@@ -94,7 +100,7 @@ for (const { seed, text } of inputs) {
         inputSha256: hash(input),
         moduleSha256: modules.map((module) => module.moduleHash),
         callsPerRound,
-        ...(payloadDir ? { payload: seed } : { repeats }),
+        ...(documents ? { payload: seed } : { repeats }),
         decode,
         seed,
         arch: process.arch,
