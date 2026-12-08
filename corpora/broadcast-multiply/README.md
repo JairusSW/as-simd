@@ -1,0 +1,39 @@
+# Packed halfword gain and bias
+
+The optimizer recognizes wrapping `i16x8.mul` with a uniform coefficient from `i16x8.splat`. It separates alternating halfwords into two groups. Each product plus a 16-bit bias fits in a 32-bit slot, so one 64-bit multiplication and addition handle two products at a time. The optimizer masks and combines the slots to recover the wrapping result. For `a - b * gain`, it uses `a` as the bias and negates the coefficient modulo 65536. It retains the order of the original loads and preserves the high-word scratch values on traps.
+
+With SIMD disabled, `AS_SIMD_WORD_ARITHMETIC=1` selects the rewrite on `x64` and `arm64`. Set `AS_SIMD_WORD_BROADCAST_MULTIPLY=off` to disable it. The benchmark's `0` profile keeps the same scalar capture rules to isolate the arithmetic. Profiles `1`, `affine` and `residual` add uniform multiplication, uniform bias fusion and vector bias fusion respectively.
+
+## Throughput
+
+All values are MiB/s at 64 KiB. The plain SIMD run pairs that module with the original SWAR lowering. The other two columns come from the final fusion comparison. Each value combines medians from fresh processes with the module order reversed. Ryzen JS snapshots show concurrent Rust compilation. The M4 was on battery with VM and indexing activity.
+
+| Engine | Workload | Plain SIMD | SWAR control | Optimized SWAR |
+| --- | --- | ---: | ---: | ---: |
+| Ryzen V8 | PCM gain and bias | 28,916 | 3,231 | 7,921 |
+| Ryzen JavaScriptCore | PCM gain and bias | 32,510 | 3,745 | 9,436 |
+| Ryzen Wago | PCM gain and bias | 14,345 | 2,923 | 6,270 |
+| M4 V8 | PCM gain and bias | 56,295 | 6,507 | 14,128 |
+| M4 JavaScriptCore | PCM gain and bias | 58,391 | 9,134 | 18,351 |
+| Ryzen V8 | Color residual | 25,163 | 3,826 | 7,931 |
+| Ryzen JavaScriptCore | Color residual | 26,843 | 3,733 | 7,681 |
+| Ryzen Wago | Color residual | 16,073 | 3,613 | 5,899 |
+| M4 V8 | Color residual | 47,502 | 6,600 | 11,950 |
+| M4 JavaScriptCore | Color residual | 46,804 | 7,378 | 12,724 |
+
+At 1 MiB on Ryzen, gain and bias reached 7,929 MiB/s in V8 and 9,452 in JavaScriptCore, up from 3,102 and 4,264. The corresponding color residual rates were 7,857 and 7,647 MiB/s, up from 3,786 and 3,765. The standalone gain loop and all intermediate profiles are in the receipts. [Ryzen V8](../results/broadcast-multiply-x64-residual-node-forward.jsonl), [Ryzen JavaScriptCore](../results/broadcast-multiply-x64-residual-bun-forward.jsonl), [Ryzen Wago](../results/broadcast-multiply-x64-residual-wago-forward.jsonl), [M4 V8](../results/broadcast-multiply-arm64-residual-node-forward.jsonl), [M4 JavaScriptCore](../results/broadcast-multiply-arm64-residual-bun-forward.jsonl).
+
+## Reproduce
+
+Build from the repository root with the [pinned compiler and payload](../README.md#build-the-24-standalone-programs). Substitute `arm64` on the M4. The build checks against plain SIMD, exhaustively tests all 65,536 gain values against a scalar oracle, and checks overlapping writes and scratch words after traps.
+
+```sh
+npm run build:transform
+sh corpora/broadcast-multiply/build.sh x64
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed affine products' -- \
+  sh corpora/broadcast-multiply/measure.sh x64 build/corpora/broadcast-multiply/x64 \
+  build/twitter.min.json build/broadcast-multiply/results
+node corpora/broadcast-multiply/report.mjs x64 build/twitter.min.json build/broadcast-multiply/results
+```
+
+Append `'native residual' 1048576` to the measure command for the 1 MiB sweep. For Wago, build the [stream benchmark runner](../stream-order#reproduce) and add `broadcast-multiply` as its final argument. Save the two outputs as `broadcast-multiply-x64-residual-wago-forward.jsonl` and `broadcast-multiply-x64-residual-wago-reverse.jsonl`. Use `broadcast-multiply-before-residual` to reproduce the four-profile capture.

@@ -442,7 +442,9 @@ export function lowerWordExpressions(
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
   const byteExtrema = (target === "x64" || target === "arm64" || byteExtremaSetting === "1") &&
     wordProfileEnabled("AS_SIMD_WORD_BYTE_EXTREMA");
-  const broadcastMode = process.env["AS_SIMD_WORD_BROADCAST_MULTIPLY"];
+  const broadcastMode = process.env["AS_SIMD_WORD_BROADCAST_MULTIPLY"] ??
+    ((target === "x64" || target === "arm64") && wordProfileEnabled("AS_SIMD_WORD_BROADCAST_MULTIPLY")
+      ? "residual" : undefined);
   const residualFusion = broadcastMode === "residual";
   const affineFusion = residualFusion || broadcastMode === "affine";
   const broadcastMultiply = affineFusion || broadcastMode === "1";

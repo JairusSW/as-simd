@@ -31,10 +31,25 @@ func must(err error) {
 }
 
 func main() {
-	if len(os.Args) != 5 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
-		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION")
+	if len(os.Args) < 5 || len(os.Args) > 6 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
+		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [broadcast-multiply]")
 	}
 	order, revision := os.Args[3], os.Args[4]
+	profiles := []string{"native", "x64-wago-0", "x64-wago-4", "x64-wago-8"}
+	kernels := []string{"pcmMix", "pcmResidual", "lumaBlend", "morphologyHorizontalMax",
+		"bitmapDifference", "raidParity", "lumaBrightness", "pcmMagnitude", "packedByteSwap",
+		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"}
+	if len(os.Args) == 6 {
+		suite := os.Args[5]
+		if suite != "broadcast-multiply" && suite != "broadcast-multiply-before-residual" {
+			panic("unknown Wago corpus " + os.Args[5])
+		}
+		profiles = []string{"native", "0", "1", "affine"}
+		if suite == "broadcast-multiply" {
+			profiles = append(profiles, "residual")
+		}
+		kernels = []string{"pcmGain", "colorResidual", "pcmBias"}
+	}
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	if len(payload) == 0 {
@@ -48,7 +63,7 @@ func main() {
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	var variants []variant
-	for _, name := range []string{"native", "x64-wago-0", "x64-wago-4", "x64-wago-8"} {
+	for _, name := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], name+".wasm"))
 		must(err)
 		imports := wago.NewImports()
@@ -79,9 +94,7 @@ func main() {
 	}
 	out := json.NewEncoder(os.Stdout)
 	zeroes := make([]byte, length)
-	for _, kernel := range []string{"pcmMix", "pcmResidual", "lumaBlend", "morphologyHorizontalMax",
-		"bitmapDifference", "raidParity", "lumaBrightness", "pcmMagnitude", "packedByteSwap",
-		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"} {
+	for _, kernel := range kernels {
 		if !native.instance.Write(uint32(native.args[0]), zeroes) {
 			panic("cannot clear plain SIMD output")
 		}
@@ -133,6 +146,6 @@ func main() {
 		}
 	}
 	if order == "check" {
-		fmt.Println("All Wago stream schedules matched plain SIMD.")
+		fmt.Println("All Wago variants matched plain SIMD.")
 	}
 }

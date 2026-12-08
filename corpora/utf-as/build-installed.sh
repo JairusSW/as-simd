@@ -22,7 +22,7 @@ arithmetic|arithmetic-offsets)
       offsets=$variant
     fi
     AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc AS_SIMD_WORD_ARITHMETIC=$preset \
-      AS_SIMD_WORD_BYTE_EXTREMA=0 \
+      AS_SIMD_WORD_BYTE_EXTREMA=0 AS_SIMD_WORD_BROADCAST_MULTIPLY=off \
       AS_SIMD_WORD_IMMEDIATE_OFFSETS=$offsets \
       "$root/node_modules/.bin/asc" index.ts --config none --disable simd -O3 \
       --exportRuntime --transform as-simd -o "$out/installed-utf-$1-$variant.wasm"

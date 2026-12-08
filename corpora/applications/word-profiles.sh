@@ -27,7 +27,7 @@ if [ "$mode" = build ]; then
         saturation) saturation=1;;
       esac
       AS_SIMD_TARGET=$target AS_SIMD_ENGINE=$engine AS_SIMD_WORD_ARITHMETIC=$arithmetic \
-        AS_SIMD_WORD_BYTE_EXTREMA=0 \
+        AS_SIMD_WORD_BYTE_EXTREMA=0 AS_SIMD_WORD_BROADCAST_MULTIPLY=off \
         AS_SIMD_WORD_IMMEDIATE_OFFSETS=$offsets AS_SIMD_WORD_SATURATING_ADDS=$saturation \
         "$asc" "$source" --config none --disable simd -O3 --exportRuntime \
         --transform ./transform -o "$base-$profile.wasm"

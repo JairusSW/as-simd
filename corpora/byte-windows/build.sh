@@ -19,6 +19,7 @@ for profile in control extrema direct window hand; do
   esac
   AS_SIMD_TARGET="$target" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_IMMEDIATE_OFFSETS=1 \
     AS_SIMD_WORD_BYTE_EXTREMA="$extrema" AS_SIMD_WORD_WINDOWS="$window" \
+    AS_SIMD_WORD_BROADCAST_MULTIPLY=off \
     "$asc" "corpora/byte-windows/$source.ts" --config none --disable simd -O3 \
     --exportRuntime --transform ./transform -o "$out/$profile.wasm"
 done
