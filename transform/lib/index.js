@@ -1,4 +1,5 @@
 import { CopyChecksums } from "./copy-checksum.js";
+import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
 import { targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
@@ -81,6 +82,9 @@ export default class AsSimdTransform extends Transform {
         if (useWideIntrinsics) {
             wideKernels += insertJSONEscapeCopyIntrinsic(module);
         }
+        const decimalFolds = foldDecimalDigits(module);
+        if (debug && decimalFolds)
+            console.error(`[as-simd] rewrote ${decimalFolds} decimal digit folds and calls`);
         module.runPasses(EXPOSE_PASSES);
         module.updateMaps();
         let copiesFused = 0;
@@ -165,6 +169,6 @@ export default class AsSimdTransform extends Transform {
             }
         }
         return copiesFused + vectors.rewrites + stats.rewrites + loops + constants +
-            wideKernels + scratch + signRewrites > 0;
+            wideKernels + scratch + signRewrites + decimalFolds > 0;
     }
 }

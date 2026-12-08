@@ -1,4 +1,5 @@
 import { CopyChecksums } from "./copy-checksum.js";
+import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
 import { targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
@@ -106,6 +107,8 @@ export default class AsSimdTransform extends Transform {
     // Valent-block style rewriting needs the whole pure expression island.
     // Expose it first by inlining AssemblyScript's tiny SWAR helpers and
     // forwarding locals, then run the domain-specific rules bottom-up.
+    const decimalFolds = foldDecimalDigits(module);
+    if (debug && decimalFolds) console.error(`[as-simd] rewrote ${decimalFolds} decimal digit folds and calls`);
     module.runPasses(EXPOSE_PASSES);
     (module as binaryen.Module & { updateMaps(): void }).updateMaps();
     let copiesFused = 0;
@@ -196,6 +199,6 @@ export default class AsSimdTransform extends Transform {
       }
     }
     return copiesFused + vectors.rewrites + stats.rewrites + loops + constants +
-      wideKernels + scratch + signRewrites > 0;
+      wideKernels + scratch + signRewrites + decimalFolds > 0;
   }
 }
