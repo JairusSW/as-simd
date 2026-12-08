@@ -319,10 +319,12 @@ export class VectorLoopUnroller {
             if (fast)
                 return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, false)]);
         }
-        const group = process.env["AS_SIMD_GROUPED_STORES"];
-        const i16PairOnly = group === "i16-pair";
-        if (header && grouped && !tail && body.length && (i16PairOnly || group === "4" || group === "8")) {
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", group === "8" ? 8 : 4, i16PairOnly, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+        const engine = process.env["AS_SIMD_ENGINE"];
+        const group = process.env["AS_SIMD_GROUPED_STORES"] ??
+            (simdTarget() === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
+        const kind = group === "i16-pair" || group === "bitwise" ? group : "all";
+        if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", group === "8" ? 8 : 4, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
                 return this.module.block(null, [fast, this.rewrite(expr, func, tail, false)]);
         }

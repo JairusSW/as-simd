@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-export function groupVectorStores(m, func, body, count, savedCount, label, factor, i16PairOnly, copyStore) {
+export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyStore) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -10,7 +10,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         store.offset !== 0 ||
         b.getExpressionType(store.value) !== b.v128)
         return 0;
-    if (i16PairOnly) {
+    if (kind === "i16-pair") {
         const value = b.getExpressionInfo(store.value);
         if (value.id !== b.BinaryId ||
             ![b.SubVecI16x8, b.AddSatSVecI16x8].includes(value.op) ||
@@ -18,6 +18,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             b.getExpressionId(value.right) !== b.LoadId)
             return 0;
     }
+    if (kind === "bitwise" && bitwiseLoads(store.value) !== 3)
+        return 0;
     const strides = new Map();
     for (const expr of body.slice(1)) {
         const set = b.getExpressionInfo(expr);
@@ -99,19 +101,37 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         stores.push(operation);
     }
     const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(factor));
+    const counted = kind === "bitwise";
+    const groups = () => get(savedCount);
+    const backedge = counted
+        ? [m.br(label, m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32))]
+        : [m.local.set(count, m.i32.sub(getCount(), m.i32.const(factor))), m.br(label, canGroup())];
     const advance = [...strides.keys()].map((i) => m.local.set(i, m.i32.add(get(i), m.i32.const(factor * 16))));
     const loop = m.loop(label, m.block(null, [
         ...compute,
         ...stores,
         ...advance,
-        m.local.set(count, m.i32.sub(getCount(), m.i32.const(factor))),
-        m.br(label, canGroup()),
+        ...backedge,
     ]));
-    return m.if(m.i32.ge_u(getCount(), m.i32.const(factor * 4)), m.block(null, [
+    return m.if(m.i32.ge_u(getCount(), m.i32.const(counted ? 256 : factor * 4)), m.block(null, [
         m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
         m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
-        m.if(valid, loop),
+        m.if(valid, counted ? m.block(null, [
+            m.local.set(savedCount, m.i32.shr_u(getCount(), m.i32.const(Math.log2(factor)))),
+            m.local.set(count, m.i32.and(getCount(), m.i32.const(factor - 1))),
+            loop,
+        ]) : loop),
     ]));
+}
+function bitwiseLoads(expr) {
+    const n = b.getExpressionInfo(expr);
+    if (n.id === b.LoadId)
+        return 1;
+    if (n.id !== b.BinaryId || ![b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(n.op))
+        return 0;
+    const left = bitwiseLoads(n.left);
+    const right = bitwiseLoads(n.right);
+    return left && right ? left + right : 0;
 }
 function localIndex(expr) {
     const n = b.getExpressionInfo(expr);
