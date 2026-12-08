@@ -39,6 +39,7 @@ func main() {
 		"bitmapDifference", "raidParity", "lumaBrightness", "pcmMagnitude", "packedByteSwap",
 		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"}
 	scalar := []string{}
+	widthSweep := false
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
@@ -51,10 +52,19 @@ func main() {
 		case "wrapping-narrow":
 			profiles = []string{"plain", "control", "auto", "hand", "hand-auto"}
 			kernels = []string{"pcmAffine", "colorPredictor", "coefficientTags"}
-		case "cohort", "stream-sweep":
+		case "cohort", "stream-sweep", "wago-width", "wago-width-gated":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "stream-sweep" {
 				profiles = []string{"plain", "hand", "x64", "groups", "end4", "factor8", "end8", "factor16"}
+			}
+			if suite == "wago-width" || suite == "wago-width-gated" {
+				widthSweep = true
+				profiles = []string{"plain", "hand", "wago", "wago-wide"}
+				if suite == "wago-width-gated" {
+					profiles = append(profiles, "wago-gated")
+				}
+			}
+			if suite != "cohort" {
 				if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" {
 					var err error
 					length, err = strconv.Atoi(value)
@@ -68,6 +78,9 @@ func main() {
 				"hexDigits", "dnaCanonical", "utf8Codepoints", "base64Alphabet",
 				"jsonWhitespace", "markdownEmphasisMarkers", "httpHeaderDelimiters"}
 			kernels = append(kernels, scalar...)
+			if widthSweep && length < 65536 {
+				kernels = []string{"pcmMix", "lumaBlend"}
+			}
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
@@ -75,6 +88,9 @@ func main() {
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	calls := 33554432 / length
+	if widthSweep {
+		calls = min(calls, 32768)
+	}
 	if len(payload) == 0 {
 		panic("empty payload")
 	}

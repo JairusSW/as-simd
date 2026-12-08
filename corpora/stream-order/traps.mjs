@@ -9,6 +9,7 @@ if (!files.length)
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
+const windowSize = 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -33,11 +34,13 @@ for (const name of Object.keys(variants[0]).filter(
     [[100, 101, 103], 37],
     [[103, 101, 100], 37],
     [[101, 101, 101], 37],
-    [[4096 - 16 * 37, 1, 777], 37],
+    [[windowSize - 16 * 37, 1, 777], 37],
+    [[1, 5003, 10005], 257],
+    [[103, 101, 100], 257],
     ...[0, 1, 2].flatMap((index) =>
-      [7, 37, 0xffffffff].map((count) => {
+      [7, 37, 257, 0xffffffff].map((count) => {
         const args = [0, 1537, 3075];
-        args[index] = 4096 - 40;
+        args[index] = windowSize - 40;
         return [args, count];
       }),
     ),
@@ -45,8 +48,8 @@ for (const name of Object.keys(variants[0]).filter(
   for (const [offsets, count] of cases) {
     const result = variants.map((api) => {
       const size = api.memory.buffer.byteLength;
-      const start = size - 4096;
-      const region = new Uint8Array(api.memory.buffer, start, 4096);
+      const start = size - windowSize;
+      const region = new Uint8Array(api.memory.buffer, start, windowSize);
       for (let i = 0; i < region.length; i++) region[i] = (i * 11 + 19) & 255;
       const addresses = offsets.map((offset) => start + offset);
       let trapped = false;

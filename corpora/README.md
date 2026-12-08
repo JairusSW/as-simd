@@ -91,6 +91,8 @@ This run uses one module per profile, each containing all 24 programs. The runne
 
 The x64 profile ranged from 1.33× to 3.28× plain SIMD. JSON escape counting increased from 13,755 to 28,375 MiB/s, and JSON whitespace classification increased from 11,004 to 27,772 MiB/s. These benchmark rates apply to the respective kernels. [Forward samples](results/hub-wago-applications-forward.jsonl), [reverse samples](results/hub-wago-applications-reverse.jsonl).
 
+The current x64 Wago profile uses a larger loop group for PCM mixing and luma blending at 4 KiB and above. The earlier build below retains the original four-vector schedule for reproduction. [Current Wago results and size sweep](stream-cursors).
+
 Run `npm run build:transform && sh corpora/applications/wago-build.sh`. Build the stream runner using the [Wago setup](stream-order#reproduce), pass `build/corpora/wago-applications` as the module directory and add `cohort` as the final argument. The recorded revision is `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Run both orders under the host lock and save the outputs as `hub-wago-applications-forward.jsonl` and `hub-wago-applications-reverse.jsonl`. Run `node corpora/applications/wago-report.mjs build/twitter.min.json` against the archived receipts to verify the rebuilt module digests and calculate all rates.
 
 ### Earlier baselines

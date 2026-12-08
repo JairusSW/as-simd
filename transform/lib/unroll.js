@@ -378,11 +378,23 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
             process.env["AS_SIMD_STREAM_FACTOR"] === undefined)
             return expr;
+        const wagoWidth = process.env["AS_SIMD_WAGO_WIDE_STREAMS"] ?? "1";
+        const wagoStream = simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "wago" &&
+            (wagoWidth === "1" || wagoWidth === "unguarded") && header &&
+            budget.loads === 2 && budget.stores === 1;
+        const firstStore = wagoStream && node(body[0], b.StoreId);
+        const streamOp = firstStore && node(firstStore.value, b.BinaryId);
+        const wagoWideStream = !!firstStore && firstStore.bytes === 16 && !!streamOp &&
+            (streamOp.op === b.AddSatSVecI16x8 || streamOp.op === b.AvgrUVecI8x16) &&
+            b.getExpressionId(streamOp.left) === b.LoadId && b.getExpressionId(streamOp.right) === b.LoadId;
         const streamFactor = simdTarget() === "x64" && budget.stores === 1
             ? Number((budget.loads === 1 ? process.env["AS_SIMD_STREAM_FACTOR"]
-                : budget.loads >= 2 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined) ?? 4)
+                : budget.loads >= 2 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined)
+                ?? (wagoWideStream ? 16 : 4))
             : 4;
         const requested = Number(tail ? 4 : (process.env["AS_SIMD_UNROLL_FACTOR"] ?? streamFactor));
+        const gateWideStream = !tail && wagoWideStream && wagoWidth !== "unguarded" &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
         const factor = [2, 4, 8, 16].includes(requested) ? requested : 4;
         const m = this.module;
         const getCount = () => m.local.get(counterIndex, b.i32);
@@ -547,15 +559,17 @@ export class VectorLoopUnroller {
         const unrolled = m.loop(label, m.block(null, copies));
         const remainder = !range &&
             factor > 4 &&
-            budget.loads === 1 &&
-            budget.stores === 1 &&
-            process.env["AS_SIMD_STREAM_TAIL"] === "1"
+            (wagoWideStream || (budget.loads === 1 &&
+                budget.stores === 1 &&
+                process.env["AS_SIMD_STREAM_TAIL"] === "1"))
             ? this.rewrite(expr, func, true)
             : expr;
         return m.block(null, [
             ...(batchedCounts ? [batchedCounts] : []),
             ...(bulk ? [bulk.expression] : []),
-            m.if(enough(), initializers.length
+            m.if(gateWideStream
+                ? m.i32.and(enough(), m.i32.ge_u(getCount(), m.i32.const(256)))
+                : enough(), initializers.length
                 ? m.block(null, [...initializers, unrolled, ...cleanup])
                 : unrolled),
             remainder,
