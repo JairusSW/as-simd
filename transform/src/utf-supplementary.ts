@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer,
+  VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
 // These signatures describe the parsed utf-as decoder, its ASCII branch and
@@ -13,22 +14,37 @@ const recognized = new Map([
   ["tables", "3d275bf5548365ad3ba14c7ada8ba9ef943259f4cc17cd7c72edfce26e7cae00"],
 ]);
 
-const helpers = `
+const validateCodePoints = `
+    const lo = i32x4.min_u(i32x4.min_u(p, q), i32x4.min_u(r, s));
+    const hi = i32x4.max_u(i32x4.max_u(p, q), i32x4.max_u(r, s));
+    if (v128.any_true(v128.or(i32x4.lt_u(lo, i32x4.splat(0x10000)),
+                              i32x4.gt_u(hi, i32x4.splat(0x10ffff))))) break;
+`;
+
+// After subtracting 0x10000 in unsigned lanes, a legal point fits in 20 bits.
+// The same biased lanes then supply both halves of each surrogate pair.
+const validateBiased = `
+    const bits = v128.or(v128.or(p, q), v128.or(r, s));
+    if (v128.any_true(v128.and(bits, i32x4.splat(0xfff00000)))) break;
+`;
+
+const helpers = (biased: boolean) => `
 @inline function __asSimdUtfShape(input: v128): v128 {
   return v128.xor(v128.and(input, i32x4.splat(0xc0c0c0f8)), i32x4.splat(0x808080f0));
 }
 
 @inline function __asSimdUtfCodePoints(input: v128): v128 {
-  return v128.or(
+  ${biased ? "const cp = " : "return "}v128.or(
     v128.or(i32x4.shl(v128.and(input, i32x4.splat(7)), 18),
             i32x4.shl(v128.and(input, i32x4.splat(0x3f00)), 4)),
     v128.or(v128.and(i32x4.shr_u(input, 10), i32x4.splat(0xfc0)),
             v128.and(i32x4.shr_u(input, 24), i32x4.splat(0x3f))),
   );
+  ${biased ? "return i32x4.sub(cp, i32x4.splat(0x10000));" : ""}
 }
 
 @inline function __asSimdUtfPair(cp: v128): v128 {
-  const biased = i32x4.sub(cp, i32x4.splat(0x10000));
+  const biased = ${biased ? "cp" : "i32x4.sub(cp, i32x4.splat(0x10000))"};
   const high = i32x4.shr_u(biased, 10);
   const low = v128.and(i32x4.shl(biased, 16), i32x4.splat(0x03ff0000));
   return v128.or(v128.or(high, low), i32x4.splat(0xdc00d800));
@@ -65,10 +81,7 @@ function __asSimdUtfPrefix(src: usize, len: i32, dst: usize): i32 {
     const q = __asSimdUtfCodePoints(b);
     const r = __asSimdUtfCodePoints(c);
     const s = __asSimdUtfCodePoints(d);
-    const lo = i32x4.min_u(i32x4.min_u(p, q), i32x4.min_u(r, s));
-    const hi = i32x4.max_u(i32x4.max_u(p, q), i32x4.max_u(r, s));
-    if (v128.any_true(v128.or(i32x4.lt_u(lo, i32x4.splat(0x10000)),
-                              i32x4.gt_u(hi, i32x4.splat(0x10ffff))))) break;
+    ${biased ? validateBiased : validateCodePoints}
 
     // The final word establishes the boundary after 60 bytes. The generic
     // loop consumes only its first three four-byte characters at this point.
@@ -95,8 +108,24 @@ function __asSimdUtfDispatch(): void {
 }
 `;
 
-/** Insert a supplementary prefix before the loop of a recognized decoder. */
-export function scheduleSupplementaryUtf(parser: Parser): boolean {
+const resume = `
+function __asSimdUtfResume(): void {
+  if (continuationMask == 0xeeeeeeeeeeeeeeee && len <= 0x3fffffff && len - pos >= 128) {
+    const run = __asSimdUtfPrefix(src + <usize>pos, len - pos, out);
+    if (run) {
+      pos += run;
+      out += <usize>run;
+      continue;
+    }
+  }
+}
+`;
+
+/** Specialize the recognized decoder at entry or at an existing loop boundary. */
+export function scheduleSupplementaryUtf(
+  parser: Parser,
+  placement: "entry" | "reentry" | "adaptive" | "fused" = "entry",
+): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
     .map(source => [source.internalPath.slice(path.length), source]));
@@ -112,13 +141,25 @@ export function scheduleSupplementaryUtf(parser: Parser): boolean {
   if (!(decoder instanceof FunctionDeclaration) || !(decoder.body instanceof BlockStatement))
     return false;
 
-  const source = new Source(SourceKind.User, owner.normalizedPath, helpers + dispatch);
+  const loop = decoder.body.statements[5];
+  if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
+    return false;
+  const loopStatements = loop.body.statements;
+  const mask = loopStatements.findIndex(stmt =>
+    stmt instanceof VariableStatement &&
+      stmt.declarations.some(declaration => declaration.name.text === "continuationMask"));
+  if (mask < 0) return false;
+
+  const entry = placement === "entry" || placement === "adaptive";
+  const reentry = placement !== "entry";
+  const source = new Source(SourceKind.User, owner.normalizedPath,
+    helpers(placement === "fused") + (entry ? dispatch : "") + (reentry ? resume : ""));
   const tokenizer = new Tokenizer(source);
   const previous = parser.currentSource;
   const declarations: FunctionDeclaration[] = [];
   parser.currentSource = owner;
   try {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4 + Number(entry) + Number(reentry); i++) {
       const declaration = parser.parseTopLevelStatement(tokenizer);
       if (!(declaration instanceof FunctionDeclaration)) return false;
       declarations.push(declaration);
@@ -126,9 +167,15 @@ export function scheduleSupplementaryUtf(parser: Parser): boolean {
   } finally {
     parser.currentSource = previous;
   }
-  const entry = declarations.pop()?.body;
-  if (!(entry instanceof BlockStatement)) return false;
-  decoder.body.statements.splice(4, 0, ...entry.statements);
+  const entryBody = entry ? declarations[4]?.body : undefined;
+  const resumeBody = reentry ? declarations[entry ? 5 : 4]?.body : undefined;
+  if ((entry && !(entryBody instanceof BlockStatement)) ||
+      (reentry && !(resumeBody instanceof BlockStatement))) return false;
+  if (entryBody instanceof BlockStatement)
+    decoder.body.statements.splice(4, 0, ...entryBody.statements);
+  if (resumeBody instanceof BlockStatement)
+    loopStatements.splice(mask + 1, 0, ...resumeBody.statements);
+  declarations.length = 4;
   owner.statements.push(...declarations);
   return true;
 }

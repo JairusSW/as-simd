@@ -56,12 +56,15 @@ export default class AsSimdTransform extends Transform {
     const options = this.program.options;
     const engine = process.env["AS_SIMD_ENGINE"];
     const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
-    const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "1" : "0");
-    if (process.env["AS_SIMD_OPTIMIZE"] !== "0" && utfPrefix === "1" && !options.isWasm64 &&
+    const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "fused" : "0");
+    if (process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
+        (utfPrefix === "1" || utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused") &&
+        !options.isWasm64 &&
         options.hasFeature(Feature.Simd) && !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
         !options.sharedMemory && !options.globalAliases?.size) {
-      if (scheduleSupplementaryUtf(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+      if (scheduleSupplementaryUtf(parser, utfPrefix === "1" ? "entry" : utfPrefix) &&
+          process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled a supplementary UTF-8 prefix");
     }
     const injectV128 =
