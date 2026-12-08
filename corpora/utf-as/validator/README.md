@@ -51,7 +51,9 @@ checkouts. The build extracts utf-as revision
 the ignored build tree. JavaScript uses Node's UTF-8 oracle for valid,
 malformed and truncated input, including unaligned and random cases. A
 Binaryen fixture checks all observable pointer and vector locals and that an
-out-of-bounds access still traps.
+out-of-bounds access still traps. The build also checks the public
+`UTF8.validateUnsafe` dispatcher with the rule enabled. Benchmark times are
+for the full SIMD driver selected by that dispatcher on these inputs.
 
 ```sh
 npm run build:transform

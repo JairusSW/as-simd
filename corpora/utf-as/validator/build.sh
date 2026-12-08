@@ -32,3 +32,8 @@ done
 node corpora/utf-as/validator/run.mjs "$out" "$inputs" check \
   plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offset2 offset4
 node corpora/utf-as/validator/check-ir.mjs
+cp corpora/utf-as/validator/public-entry.ts "$out/source/public-entry.ts"
+AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=jsc AS_SIMD_ASCII_RUNS=1 \
+  node_modules/.bin/asc "$out/source/public-entry.ts" --config none --enable simd -O3 \
+  --transform ./transform -o "$out/public-preset.wasm"
+node corpora/utf-as/validator/run.mjs "$out" "$inputs" check public-preset
