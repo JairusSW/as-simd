@@ -72,6 +72,28 @@ visible on Wago's Twitter run, where throughput went from 21,186 to 20,329 MiB/s
 [M4 V8](../../results/arm64-utf-validator-retry-node-forward.jsonl),
 [M4 JavaScriptCore](../../results/arm64-utf-validator-retry-bun-forward.jsonl).
 
+## Public UTF8.validateUnsafe
+
+The same adaptive presets apply through the public dispatcher. Each entry
+below is plain SIMD → preset in MiB/s, measured with the deployment hint for
+that engine.
+
+| Host and engine | Canada | CITM catalog | Twitter |
+|---|---:|---:|---:|
+| Ryzen V8 | 78,001 → 97,462 | 72,123 → 86,946 | 13,918 → 13,753 |
+| Ryzen JavaScriptCore | 28,902 → 96,054 | 28,942 → 90,214 | 17,581 → 19,877 |
+| Ryzen Wago | 46,103 → 86,009 | 45,613 → 78,297 | 20,634 → 20,429 |
+| M4 Max V8 | 73,255 → 94,004 | 69,456 → 86,462 | 19,323 → 19,389 |
+| M4 Max JavaScriptCore | 72,898 → 94,140 | 69,623 → 87,014 | 22,708 → 23,340 |
+
+Mixed text still lost 2–8% through the public dispatcher. The host checks
+matched Node's and Go's UTF-8 oracles, including malformed input.
+[Ryzen V8](../../results/hub-utf-validator-public-node-forward.jsonl),
+[Ryzen JavaScriptCore](../../results/hub-utf-validator-public-bun-forward.jsonl),
+[Ryzen Wago](../../results/hub-utf-validator-public-wago-forward.jsonl),
+[M4 V8](../../results/arm64-utf-validator-public-node-forward.jsonl),
+[M4 JavaScriptCore](../../results/arm64-utf-validator-public-bun-forward.jsonl).
+
 ## Reproduce
 
 From the as-simd root, use AssemblyScript 0.28.20 and sibling utf-as and json-as
@@ -81,8 +103,7 @@ the ignored build tree. JavaScript uses Node's UTF-8 oracle for valid,
 malformed and truncated input, including unaligned and random cases. A
 Binaryen fixture checks all observable pointer and vector locals and that an
 out-of-bounds access still traps. The build also checks the public
-`UTF8.validateUnsafe` dispatcher with the rule enabled. Benchmark times are
-for the full SIMD driver selected by that dispatcher on these inputs.
+`UTF8.validateUnsafe` dispatcher with the rule enabled.
 
 ```sh
 npm run build:transform
@@ -107,5 +128,6 @@ case for every document against Go's UTF-8 oracle. Its runner enlarges the
 initial memory declaration before instantiation to match buffer placement
 in the JS harness and records the hash of the original Wasm.
 
-Pass `retry` as the sixth argument to `measure.sh` to reproduce the retry sweep.
-Use an empty fifth argument if running only the JS engines.
+Pass `retry` or `public` as the sixth argument to `measure.sh` to reproduce
+the retry sweep or the public dispatcher comparison. Use an empty fifth
+argument if running only the JS engines.

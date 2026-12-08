@@ -16,12 +16,21 @@ for order in forward reverse; do
     fi
   fi
   for engine in node bun; do
+    if [ "$sweep" = public ]; then
+      target=arm64; hint=jsc
+      if [ "$host" = hub ]; then target=x64; fi
+      if [ "$engine" = node ]; then hint=v8; fi
+      set -- public-plain "public-$target-$hint"
+    fi
     "$engine" corpora/utf-as/validator/run.mjs "$dir" "$input" "$order" "$@" \
       > "$out/$host-utf-validator-$sweep-$engine-$order.jsonl"
   done
   if [ -n "$runner" ]; then
     if [ "$sweep" = retry ]; then
       set -- plain current offset4 offset4-4096 offset4-adaptive
+    fi
+    if [ "$sweep" = public ]; then
+      set -- public-plain public-x64-wago
     fi
     "$runner" "$dir" "$input" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$@" \
       > "$out/$host-utf-validator-$sweep-wago-$order.jsonl"

@@ -17,7 +17,7 @@ const profiles = {
   final: ["plain", "current", "hand2", "hand4", "auto2", "auto4", "offset4"],
 };
 for (const file of readdirSync(receipts)) {
-  const match = /^(hub|arm64)-utf-validator-(spike|auto|cursor|final|retry)-(node|bun|wago)-forward\.jsonl$/.exec(file);
+  const match = /^(hub|arm64)-utf-validator-(spike|auto|cursor|final|retry|public)-(node|bun|wago)-forward\.jsonl$/.exec(file);
   if (!match) continue;
   const [, host, suite, engine] = match;
   const candidate = read(file);
@@ -27,6 +27,11 @@ for (const file of readdirSync(receipts)) {
   if (suite === "retry") {
     const stems = wago ? ["offset4"] : host === "arm64" ? ["auto4"] : ["auto2", "auto4"];
     schedules = ["plain", "current", ...stems.flatMap(stem => [stem, stem + "-4096", stem + "-adaptive"])];
+  }
+  if (suite === "public") {
+    const arch = host === "hub" ? "x64" : "arm64";
+    const hint = wago ? "wago" : engine === "node" ? "v8" : "jsc";
+    schedules = ["public-plain", `public-${arch}-${hint}`];
   }
   const expected = [...input.keys()].flatMap(name => schedules.map(profile => name + "/" + profile));
   for (const batch of [candidate, reverse])

@@ -39,7 +39,18 @@ node corpora/utf-as/validator/run.mjs "$out" "$inputs" check \
   auto2-adaptive auto4-adaptive offset4-adaptive auto2-4096 auto4-4096 offset4-4096
 node corpora/utf-as/validator/check-ir.mjs
 cp corpora/utf-as/validator/public-entry.ts "$out/source/public-entry.ts"
-AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=jsc AS_SIMD_ASCII_RUNS=1 \
-  node_modules/.bin/asc "$out/source/public-entry.ts" --config none --enable simd -O3 \
-  --transform ./transform -o "$out/public-preset.wasm"
-node corpora/utf-as/validator/run.mjs "$out" "$inputs" check public-preset
+node_modules/.bin/asc "$out/source/public-entry.ts" --config none --enable simd -O3 \
+  -o "$out/public-plain.wasm"
+set -- public-plain
+for target in x64 arm64; do
+  engines="v8 jsc"
+  if [ "$target" = x64 ]; then engines="$engines wago"; fi
+  for engine in $engines; do
+    profile="public-$target-$engine"
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_ASCII_RUNS=1 \
+      node_modules/.bin/asc "$out/source/public-entry.ts" --config none --enable simd -O3 \
+      --transform ./transform -o "$out/$profile.wasm"
+    set -- "$@" "$profile"
+  done
+done
+node corpora/utf-as/validator/run.mjs "$out" "$inputs" check "$@"
