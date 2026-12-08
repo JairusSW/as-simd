@@ -1,3 +1,4 @@
+import { fuseExtractMask } from "./extract-mask.js";
 import { foldWeightedBytes, weightedBytesEnabled } from "./weighted-sum.js";
 import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { wholeVectorEquality } from "./vector-equality.js";
@@ -9,7 +10,7 @@ import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
-import { fusePackedArithmetic } from "./packed-arithmetic.js";
+import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -36,6 +37,8 @@ import { VectorLoopUnroller } from "./unroll.js";
  * then simplify their consumers and schedule the enclosing loop last. */
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
+  private readonly extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
+  private readonly packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
   private readonly popcountInputs = new Map<number, number>();
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
@@ -258,6 +261,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
+        if (this.extractMasks) rewritten = fuseExtractMask(this.module, expr);
+        if (rewritten !== expr) break;
         if (this.wholeEquality) rewritten = wholeVectorEquality(this.module, expr);
         if (rewritten !== expr) break;
         if (this.lanePopcounts) rewritten = lanePopcount(this.module, this.currentFunction, expr, this.popcountInputs);
@@ -267,6 +272,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.maskedExtrema) rewritten = maskedExtremum(this.module, expr);
         if (rewritten !== expr) break;
         if (this.armSelect) rewritten = armBitselect(this.module, expr);
+        if (rewritten !== expr) break;
+        if (this.packedTags) rewritten = fusePackedTags(this.module, expr);
         if (rewritten !== expr) break;
         rewritten = fusePackedArithmetic(this.module, expr);
         if (rewritten !== expr) break;

@@ -1,5 +1,43 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+export function fusePackedTags(m, expr) {
+    const union = b.getExpressionInfo(expr);
+    if (union.op !== b.OrVec128)
+        return expr;
+    const shift = b.getExpressionInfo(union.right);
+    if (shift.id !== b.SIMDShiftId || shift.op !== b.ShlVecI32x4)
+        return expr;
+    const amount = b.getExpressionInfo(shift.shift);
+    if (amount.id !== b.ConstId || typeof amount.value !== "number" ||
+        amount.value < 1 || amount.value >= 32)
+        return expr;
+    const place = amount.value;
+    function field(expr) {
+        const add = b.getExpressionInfo(expr);
+        if (add.id !== b.BinaryId || add.op !== b.AddVecI32x4)
+            return undefined;
+        const tag = integerSplat(m, add.right, 32);
+        if (tag === undefined)
+            return undefined;
+        const mask = b.getExpressionInfo(add.left);
+        if (mask.id !== b.BinaryId || mask.op !== b.AndVec128)
+            return undefined;
+        const bits = integerSplat(m, mask.right, 32);
+        if (bits === undefined || (bits & tag))
+            return undefined;
+        return { payload: mask.left, masked: add.left, bits, tag };
+    }
+    const low = field(union.left);
+    const high = field(shift.vec);
+    if (!low || !high)
+        return expr;
+    const upperMask = high.bits << place;
+    const tags = low.tag | (high.tag << place);
+    if ((low.bits & upperMask) || ((low.bits | upperMask) & tags))
+        return expr;
+    const shiftedPayload = m.v128.and(m.i32x4.shl(high.payload, shift.shift), m.i32x4.splat(m.i32.const(upperMask)));
+    return m.v128.or(m.v128.or(low.masked, shiftedPayload), m.i32x4.splat(m.i32.const(tags)));
+}
 function local(expr) {
     const info = b.getExpressionInfo(expr);
     if (info.id === b.LocalGetId || (info.id === b.LocalSetId && info.isTee))
