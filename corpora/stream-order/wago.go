@@ -49,6 +49,9 @@ func main() {
 				profiles = append(profiles, "residual")
 			}
 			kernels = []string{"pcmGain", "colorResidual", "pcmBias"}
+		case "rotate-chains":
+			profiles = []string{"plain", "control", "mixed", "gp", "hand", "auto"}
+			kernels = []string{"rotateMix", "hashRounds", "rotateScramble"}
 		case "wrapping-narrow":
 			profiles = []string{"plain", "control", "auto", "hand", "hand-auto"}
 			kernels = []string{"pcmAffine", "colorPredictor", "coefficientTags"}

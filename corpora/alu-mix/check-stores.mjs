@@ -10,12 +10,12 @@ for (const suite of suites) {
   for (const path of suite) {
     const {
       instance: { exports: api },
-    } = await WebAssembly.instantiate(readFileSync(path));
+    } = await WebAssembly.instantiate(readFileSync(path), {env: {abort() { throw Error("abort"); }}});
     api.memory.grow(1);
     variants.push(api);
   }
   const end = variants[0].memory.buffer.byteLength;
-  for (const fn of Object.keys(variants[0]).filter((k) => k !== "memory")) {
+  for (const fn of Object.keys(variants[0]).filter(k => typeof variants[0][k] === "function" && !k.startsWith("__"))) {
     for (const n of [0, 1, 3, 4, 5, 8, 9]) {
       for (const [dst, src] of [
         [2, 1],
