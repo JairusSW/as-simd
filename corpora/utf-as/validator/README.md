@@ -6,19 +6,21 @@ that carry. The new transform recognizes this state transition and checks
 two or four additional blocks at once. It preserves the final vector and pointer
 locals and leaves dirty blocks and tails in the original loop. It only probes
 within a verified private memory span. After a failed probe it waits 512 bytes
-before trying again.
+before trying again. The preset increases that delay when probes repeatedly
+fail and resets it after a successful run.
 
 Enable the rule with `AS_SIMD_ASCII_RUNS=1` and the deployment architecture and
 engine hints. The x64 V8 profile uses 128-byte groups. JavaScriptCore and ARM64
 use 256-byte groups. x64 Wago uses 256-byte groups with an offset relative to
-the original base address. The setting is opt-in because the mixed-text fixture
-lost 4–12% against plain SIMD depending on the engine. Explicit settings
+the original base address. The preset uses adaptive retry and remains opt-in
+because throughput still varies with the input. Explicit settings
 `2`, `4`, `offset2`, and `offset4` select the measured schedules.
-`AS_SIMD_ASCII_RETRY=0` disables the retry delay.
+`AS_SIMD_ASCII_RETRY=512` selects the original fixed delay.
+`AS_SIMD_ASCII_RETRY=0` disables the delay.
 
 ## Complete validation rates
 
-The table shows plain SIMD → selected automatic schedule in MiB/s. These are
+The table shows plain SIMD → automatic schedule with fixed 512-byte retry in MiB/s. These are
 complete UTF-8 validation calls over the minified documents. Each value is the
 geometric mean of median rates from opposite module orders.
 
@@ -42,6 +44,33 @@ SIMD. The M4 ran on battery with background desktop and compilation activity.
 [Ryzen Wago](../../results/hub-utf-validator-final-wago-forward.jsonl),
 [M4 V8](../../results/arm64-utf-validator-final-node-forward.jsonl),
 [M4 JavaScriptCore](../../results/arm64-utf-validator-final-bun-forward.jsonl).
+
+## Adaptive retry
+
+The preset starts at a 512-byte delay after the first miss and doubles it after
+each consecutive probe that skips no bytes, up to 8 KiB. A miss after any
+successful group resets the delay to 512 bytes. The successful inner loop keeps
+the original load schedule. This helped mixed text on all five runtime and
+host combinations in the retry sweep.
+
+| Mixed-text validation, MiB/s | Grouping disabled | Fixed 512 B | Fixed 4 KiB | Adaptive preset |
+|---|---:|---:|---:|---:|
+| Ryzen V8 | 13,687 | 13,145 | 13,595 | 13,413 |
+| Ryzen JavaScriptCore | 18,354 | 16,215 | 17,778 | 17,705 |
+| Ryzen Wago | 15,150 | 14,236 | 15,162 | 14,884 |
+| M4 Max V8 | 16,623 | 15,466 | 16,035 | 16,152 |
+| M4 Max JavaScriptCore | 18,962 | 17,446 | 18,270 | 18,013 |
+
+Adaptive retry recovered 2–9% over the old delay on mixed text. Canada throughput
+stayed within 3% of the fixed-delay result for all five combinations. On Ryzen
+JavaScriptCore, adaptive retry reduced CITM throughput by 2.4% against fixed 512 B,
+compared with 11.0% for fixed 4 KiB. The cost of the adaptive schedule was most
+visible on Wago's Twitter run, where throughput went from 21,186 to 20,329 MiB/s.
+[Ryzen V8](../../results/hub-utf-validator-retry-node-forward.jsonl),
+[Ryzen JavaScriptCore](../../results/hub-utf-validator-retry-bun-forward.jsonl),
+[Ryzen Wago](../../results/hub-utf-validator-retry-wago-forward.jsonl),
+[M4 V8](../../results/arm64-utf-validator-retry-node-forward.jsonl),
+[M4 JavaScriptCore](../../results/arm64-utf-validator-retry-bun-forward.jsonl).
 
 ## Reproduce
 
@@ -77,3 +106,6 @@ as the fifth argument to `measure.sh`. Wago verifies a valid and malformed
 case for every document against Go's UTF-8 oracle. Its runner enlarges the
 initial memory declaration before instantiation to match buffer placement
 in the JS harness and records the hash of the original Wasm.
+
+Pass `retry` as the sixth argument to `measure.sh` to reproduce the retry sweep.
+Use an empty fifth argument if running only the JS engines.

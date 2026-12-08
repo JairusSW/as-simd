@@ -11,7 +11,8 @@ git -C "$source" archive "$revision" assembly | tar -x -C "$out/source"
 cp corpora/utf-as/validator/entry.ts "$out/source/entry.ts"
 validator="$out/source/assembly/utf/validate.ts"
 cp "$validator" "$out/validate-original.ts"
-for profile in plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offset2 offset4; do
+for profile in plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offset2 offset4 \
+  auto2-adaptive auto4-adaptive offset4-adaptive auto2-4096 auto4-4096 offset4-4096; do
   set -- --transform ./transform
   group=0
   retry=512
@@ -23,6 +24,10 @@ for profile in plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offse
     auto4) group=4;;
     auto2-no-retry) group=2; retry=0;;
     offset2|offset4) group=$profile;;
+    *-adaptive|*-4096)
+      group=${profile%-*}
+      group=${group#auto}
+      retry=${profile##*-};;
   esac
   AS_SIMD_TARGET="$arch" AS_SIMD_ASCII_RUNS="$group" AS_SIMD_ASCII_RETRY="$retry" \
     node_modules/.bin/asc "$out/source/entry.ts" --config none --enable simd -O3 "$@" \
@@ -30,7 +35,8 @@ for profile in plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offse
   cp "$out/validate-original.ts" "$validator"
 done
 node corpora/utf-as/validator/run.mjs "$out" "$inputs" check \
-  plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offset2 offset4
+  plain current hand2 hand4 mixed4 auto2 auto4 auto2-no-retry offset2 offset4 \
+  auto2-adaptive auto4-adaptive offset4-adaptive auto2-4096 auto4-4096 offset4-4096
 node corpora/utf-as/validator/check-ir.mjs
 cp corpora/utf-as/validator/public-entry.ts "$out/source/public-entry.ts"
 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=jsc AS_SIMD_ASCII_RUNS=1 \

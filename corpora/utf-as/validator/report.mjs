@@ -17,14 +17,18 @@ const profiles = {
   final: ["plain", "current", "hand2", "hand4", "auto2", "auto4", "offset4"],
 };
 for (const file of readdirSync(receipts)) {
-  const match = /^(hub|arm64)-utf-validator-(spike|auto|cursor|final)-(node|bun|wago)-forward\.jsonl$/.exec(file);
+  const match = /^(hub|arm64)-utf-validator-(spike|auto|cursor|final|retry)-(node|bun|wago)-forward\.jsonl$/.exec(file);
   if (!match) continue;
   const [, host, suite, engine] = match;
   const candidate = read(file);
   const reverse = read(file.replace("-forward", "-reverse"));
   const wago = engine === "wago";
-  const expected = [...input.keys()].flatMap(name =>
-    profiles[suite].map(profile => name + "/" + profile));
+  let schedules = profiles[suite];
+  if (suite === "retry") {
+    const stems = wago ? ["offset4"] : host === "arm64" ? ["auto4"] : ["auto2", "auto4"];
+    schedules = ["plain", "current", ...stems.flatMap(stem => [stem, stem + "-4096", stem + "-adaptive"])];
+  }
+  const expected = [...input.keys()].flatMap(name => schedules.map(profile => name + "/" + profile));
   for (const batch of [candidate, reverse])
     assert.deepEqual(batch.map(row => row.name + "/" + row.profile).sort(), [...expected].sort());
   for (const a of candidate) {
