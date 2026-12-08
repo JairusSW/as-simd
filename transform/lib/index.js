@@ -1,3 +1,4 @@
+import { scheduleBlakeColumns } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
@@ -49,15 +50,21 @@ export default class AsSimdTransform extends Transform {
         const engine = process.env["AS_SIMD_ENGINE"];
         const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
         const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "fused" : "0");
-        if (process.env["AS_SIMD_OPTIMIZE"] !== "0" &&
-            (utfPrefix === "1" || utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused") &&
-            !options.isWasm64 &&
+        const canSpecialize = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
             options.hasFeature(16) && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768) &&
-            !options.sharedMemory && !options.globalAliases?.size) {
+            !options.sharedMemory && !options.globalAliases?.size;
+        if (canSpecialize &&
+            (utfPrefix === "1" || utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused")) {
             if (scheduleSupplementaryUtf(parser, utfPrefix === "1" ? "entry" : utfPrefix) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled a supplementary UTF-8 prefix");
+        }
+        const x64Jsc = simdTarget() === "x64" && engine === "jsc";
+        const blakeColumns = process.env["AS_SIMD_BLAKE_COLUMNS"] ?? (x64Jsc ? "1" : "0");
+        if (canSpecialize && (blakeColumns === "1" || blakeColumns === "block")) {
+            if (scheduleBlakeColumns(parser, blakeColumns === "1") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+                console.error("[as-simd] scheduled the four BLAKE3 compression columns");
         }
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
             !this.program.options.hasFeature(16);

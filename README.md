@@ -648,4 +648,6 @@ For JavaScriptCore deployments, `AS_SIMD_ENGINE=jsc` groups four ordered operati
 
 On x64, `AS_SIMD_ENGINE=v8` and `AS_SIMD_ENGINE=jsc` also schedule four outputs together for eligible bitwise loops with three vector loads. The guarded schedule starts at 4 KiB and can be disabled with `AS_SIMD_GROUPED_STORES=0`. [RAID parity benchmarks](corpora/bitmap).
 
+On x64 JavaScriptCore, the transform vectorizes the recognized blake-as single-block compression and two-chunk tail. Set `AS_SIMD_BLAKE_COLUMNS=0` to disable this rule. [BLAKE3 hash rates and reproduction](corpora/blake3/columns).
+
 On ARM64, the V8 and JavaScriptCore profiles specialize long runs of supplementary characters in the recognized utf-as decoder. Set `AS_SIMD_UTF_SUPPLEMENTARY=0` to disable it, or `fused` to try it on another target. [UTF-8 decoder throughput and source requirements](corpora/utf-as/widen-loads#automatic-supplementary-prefix).
