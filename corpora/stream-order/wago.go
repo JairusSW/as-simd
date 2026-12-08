@@ -58,8 +58,11 @@ func main() {
 			if suite == "word-helpers-packed" {
 				kernels = []string{"fieldDouble", "fourFieldDoubles", "countByteBits"}
 			}
-		case "cohort", "stream-sweep", "wago-width", "wago-width-gated":
+		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
+			if suite == "native-windows" {
+				profiles = []string{"plain", "hand", "control", "auto"}
+			}
 			if suite == "stream-sweep" {
 				profiles = []string{"plain", "hand", "x64", "groups", "end4", "factor8", "end8", "factor16"}
 			}

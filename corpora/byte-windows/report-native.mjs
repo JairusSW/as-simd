@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+const [dir, input, receipts = "corpora/results"] = process.argv.slice(2);
+const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const inputDigest = hash(input);
+const digest = path => hash(join(dir, path + ".wasm"));
+const parse = name => readFileSync(join(receipts, name), "utf8").trim().split("\n").map(JSON.parse);
+const median = values => [...values].sort((a, b) => a - b)[4];
+const rate = (length, calls, first, reverse, clock) =>
+  length * calls * clock / (1048576 * Math.sqrt(first * reverse));
+
+for (const file of readdirSync(receipts)) {
+  const wago = /^(hub)-window-(native(?:-auto)?|size|cohort)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
+  const js = /^(hub|arm64)-window-(native|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
+  if (!wago && !js) continue;
+  const rows = parse(file);
+  const reverse = parse(file.replace("-forward", "-reverse"));
+  assert.equal(rows.length, reverse.length);
+  if (wago) {
+    const [, host, suite, size = "65536"] = wago;
+    const expected = {
+      native: ["native", "current", "0", "1", "2"],
+      "native-auto": ["native", "current", "2", "roll2", "roll4", "roll8", "reload4", "reload8"],
+      size: ["native", "x64-wago-control", "x64-wago-min8", "x64-wago-min64", "x64-wago-min256"],
+      cohort: ["plain", "hand", "control", "auto"],
+    };
+    const kernels = suite === "cohort" ? 24 : 3;
+    assert.equal(rows.length, kernels * expected[suite].length);
+    for (const a of rows) {
+      assert.ok(expected[suite].includes(a.name));
+      const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
+      for (const [row, order] of [[a, "forward"], [opposite, "reverse"]]) {
+        const module = suite === "cohort" ? "cohort/wago/" + a.name : a.name;
+        assert.equal(row.sha256, digest(module));
+        assert.equal(row.inputSha256, inputDigest);
+        assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+        assert.equal(row.arch, "amd64");
+        assert.equal(row.order, order);
+        assert.equal(row.size, Number(size));
+        assert.equal(row.calls, suite === "cohort" ? 33554432 / row.size : Math.min(16777216 / row.size, 32768));
+        assert.equal(row.samplesNS.length, 9);
+        assert.equal(row.medianNS, median(row.samplesNS));
+      }
+      console.log(JSON.stringify({
+        host, suite, engine: "wago", profile: a.name, kernel: a.kernel, size: a.size,
+        rate: rate(a.size, a.calls, a.medianNS, opposite.medianNS, 1e9),
+      }));
+    }
+    continue;
+  }
+  const [, host, suite, profile, engine, size] = js;
+  const arch = host === "hub" ? "x64" : "arm64";
+  const target = arch + "-" + (engine === "node" ? "v8" : "jsc");
+  const modules = suite === "native" ? ["current", profile] : suite === "size"
+    ? [target + "-control", target + "-" + profile]
+    : ["cohort/" + (profile === "control" ? target + "-control" : profile), "cohort/" + target + "-auto"];
+  const hashes = modules.map(digest);
+  assert.equal(rows.length, suite === "cohort" ? 24 : 3);
+  for (const a of rows) {
+    const r = reverse.find(row => row.name === a.name);
+    for (const row of [a, r]) {
+      assert.equal(row.name, a.name);
+      assert.equal(row.inputSha256, inputDigest);
+      assert.equal(row.arch, arch);
+      assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
+      assert.equal(row.length, Number(size));
+      const bytes = suite === "cohort" ? 33554432 :
+        row.length >= 65536 ? 67108864 : 1048576;
+      assert.equal(row.callsPerRound, bytes / row.length);
+      assert.equal(row.samples.length, 9);
+      assert.equal(row.median, median(row.samples.map(([x, y]) => x / y)));
+    }
+    assert.deepEqual(a.moduleSha256, hashes);
+    assert.deepEqual(r.moduleSha256, [...hashes].reverse());
+    const throughput = j => rate(a.length, a.callsPerRound,
+      median(a.samples.map(x => x[j])), median(r.samples.map(x => x[1 - j])), 1000);
+    console.log(JSON.stringify({
+      host, suite, engine, profile, kernel: a.name, size: a.length, baseline: throughput(0),
+      rate: throughput(1), speedup: Math.sqrt(a.median / r.median),
+    }));
+  }
+}

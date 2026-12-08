@@ -39,6 +39,8 @@ In the earlier folded-range run, the 24 independently compiled programs measured
 
 ### Current standalone comparison
 
+The latest native-window capture compares all 24 programs after enabling load reuse for horizontal filtering. [Throughput, cutoff sweep and reproduction](byte-windows#native-simd-load-reuse).
+
 The Ryzen 7 7800X3D gave the following geometric means across all 24 programs. The last two columns count programs meeting each throughput threshold against plain SIMD. System snapshots recorded concurrent Helldivers 2 activity. Small differences near parity can be sensitive to this background load.
 
 | Profile | Engine | vs plain SIMD | vs handwritten | ≥1.30× | ≥1.50× |

@@ -10,13 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/wago-org/wago"
 )
-
-const length = 65536
-const calls = 16777216 / length
 
 type variant struct {
 	name, hash string
@@ -31,10 +29,24 @@ func must(err error) {
 }
 
 func main() {
-	if len(os.Args) != 5 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
-		panic("usage: byte-windows-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION")
+	if len(os.Args) < 5 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
+		panic("usage: byte-windows-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [PROFILE...]")
 	}
 	order, revision := os.Args[3], os.Args[4]
+	length := 65536
+	if size := os.Getenv("AS_SIMD_WINDOW_BYTES"); size != "" {
+		value, err := strconv.Atoi(size)
+		must(err)
+		if value < 16 || value > 16*1024*1024 || value%16 != 0 {
+			panic("use a 16-byte multiple up to 16 MiB")
+		}
+		length = value
+	}
+	calls := min(16777216/length, 32768)
+	profiles := []string{"native", "control", "extrema", "direct", "window", "hand"}
+	if len(os.Args) > 5 {
+		profiles = os.Args[5:]
+	}
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	if len(payload) == 0 {
@@ -48,7 +60,7 @@ func main() {
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	var variants []variant
-	for _, name := range []string{"native", "control", "extrema", "direct", "window", "hand"} {
+	for _, name := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], name+".wasm"))
 		must(err)
 		imports := wago.NewImports()
@@ -60,7 +72,7 @@ func main() {
 		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		must(err)
 		defer instance.Close()
-		ptr, err := instance.Invoke("__new", 5*length, 1)
+		ptr, err := instance.Invoke("__new", uint64(5*length), 1)
 		must(err)
 		pin, err := instance.Invoke("__pin", ptr[0])
 		must(err)
@@ -70,7 +82,7 @@ func main() {
 		}
 		variants = append(variants, variant{
 			name, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance,
-			[3]uint64{base + 3*length, base, length / 16},
+			[3]uint64{base + 3*uint64(length), base, uint64(length / 16)},
 		})
 	}
 	if order == "reverse" {
@@ -93,7 +105,7 @@ func main() {
 		for _, v := range variants {
 			_, err := v.instance.Invoke(kernel, v.args[:]...)
 			must(err)
-			got, ok := v.instance.Read(uint32(v.args[0]), length)
+			got, ok := v.instance.Read(uint32(v.args[0]), uint32(length))
 			if !ok || !bytes.Equal(got, expected) {
 				panic(v.name + ": incorrect " + kernel)
 			}

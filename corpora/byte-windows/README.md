@@ -2,6 +2,79 @@
 
 Each loop combines three neighboring input bytes for horizontal unsigned maximum, minimum or XOR parity. The plain SIMD and automatic variants compile the same AssemblyScript source. The handwritten version uses three overlapping 64-bit loads to reconstruct the three logical 16-byte vectors. A bounds check guards the fast path, with the ordinary sequence preserving individual load traps.
 
+## Native SIMD load reuse
+
+For four outputs, the native transform reuses the last vector from the previous
+group and loads four new vectors. Two byte shuffles per output assemble the
+shifted windows. The transform checks the full readable and writable spans
+before loading ahead. It keeps the original ordered loop for forward overlap,
+out-of-bounds spans and the last partial group. The build checks exact memory
+boundaries, overlap in both directions, live loop cursors and writes before
+a trap.
+
+The x64 V8 and Wago profiles and the ARM64 profile now select this schedule.
+The fast path starts at 1 KiB of input, or 4 KiB on Wago. On x64 JavaScriptCore,
+the reusable-load variants were 19–26% slower at 64 KiB, so that profile keeps
+the overlapping-load schedule. Use `AS_SIMD_NATIVE_WINDOWS=0` to isolate the
+previous schedule.
+
+### Horizontal maximum in the full cohort
+
+Rates are MiB/s at 64 KiB per call. The two comparison pairs ran in separate
+processes with opposite module order. The cohort columns are geometric means
+of per-program speedups, over all 24 programs.
+
+| Host and engine | Plain SIMD → scheduled | Previous profile → scheduled | 24-program speedup vs plain | Programs ≥1.5× |
+|---|---:|---:|---:|---:|
+| Ryzen V8 | 34,004 → 43,931 | 35,797 → 46,726 | 1.90× | 16 |
+| Ryzen Wago | 16,018 → 25,657 | 21,531 → 25,657 | 1.88× | 19 |
+| M4 Max V8 | 49,046 → 57,915 | 44,944 → 55,529 | 1.69× | 11 |
+| M4 Max JavaScriptCore | 43,643 → 56,821 | 54,637 → 58,171 | 1.95× | 18 |
+
+At 1 MiB, Wago reached **1.99×** across all 24, with 23 reaching 1.5×.
+Horizontal maximum reached **29,579 MiB/s**, up from 17,295 MiB/s in plain SIMD.
+The Ryzen V8 and M4 JavaScriptCore candidates also beat the cohort's
+handwritten horizontal-maximum loop in both size classes. M4 ran on battery.
+[Ryzen V8 control](../results/hub-window-cohort-control-node-forward-65536.jsonl),
+[Ryzen V8 plain SIMD](../results/hub-window-cohort-plain-node-forward-65536.jsonl),
+[Wago 64 KiB](../results/hub-window-cohort-wago-forward-65536.jsonl),
+[Wago 1 MiB](../results/hub-window-cohort-wago-forward-1048576.jsonl),
+[M4 V8](../results/arm64-window-cohort-plain-node-forward-65536.jsonl),
+[M4 JavaScriptCore](../results/arm64-window-cohort-plain-bun-forward-65536.jsonl).
+
+The standalone tests also compare rolling and reloaded groups at two, four
+and eight vectors, including the handwritten two-vector loop. At 64 KiB on
+Ryzen, the automatic four-vector version beat that handwritten loop on all
+three operations in V8 and Wago. The Wago maximum rose from 26,047 to
+27,352 MiB/s. The x64 V8 paired comparisons against the same current transform
+gave 1.04× for the handwritten loop and 1.17× for the automatic loop.
+[Standalone V8](../results/hub-window-native-roll4-node-forward-65536.jsonl),
+[Standalone Wago](../results/hub-window-native-auto-wago-forward.jsonl),
+[Wago size sweep](../results/hub-window-size-wago-forward-1024.jsonl).
+
+### Reproduce native schedules
+
+Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs).
+The native build and cohort build produce all checked-in benchmark configurations.
+
+```sh
+npm run build:transform
+sh corpora/byte-windows/build-native.sh
+sh corpora/byte-windows/build-native-cohort.sh
+dir=build/window-native
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: full cohort with byte windows' -- \
+  sh corpora/byte-windows/measure-native-cohort.sh "$dir/cohort" build/twitter.min.json hub "$dir/results"
+node corpora/byte-windows/report-native.mjs "$dir" build/twitter.min.json "$dir/results"
+```
+
+Use `arm64` for an M4 capture. For the Wago cohort, build
+[the stream runner](../stream-order#reproduce) and pass its path as the fifth
+argument to the measurement script. To replay the layouts and short inputs,
+run `measure-native-layouts.sh` and `measure-native-sizes.sh` with
+`"$dir"` as the first argument. Their optional fifth argument is the path to
+the [byte-windows Wago runner](wago.go). Both Wago runners were built at
+revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
 ## Throughput
 
 MiB/s of input for a 64 KiB prefix of the pinned Twitter fixture. Each number combines median rates from two fresh processes with opposite module orders. The JS variants use a separately paired SWAR control for each comparison. The SWAR build uses the packed arithmetic profile with the byte-extrema rule disabled. Hub saw concurrent Rust compilation during parts of the run. The M4 ran on battery with an active VM and desktop work.
