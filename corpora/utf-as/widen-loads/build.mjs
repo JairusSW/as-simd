@@ -75,19 +75,23 @@ for (const arch of ["x64", "arm64"]) {
     mkdirSync(dir + "/" + hint, { recursive: true });
     compile("installed.ts", hint + "/control.wasm", arch, engine);
     compile("installed.ts", hint + "/auto-prefix.wasm", arch, engine, "0", "1");
+    compile("installed.ts", hint + "/reentry.wasm", arch, engine, "0", "reentry");
+    compile("installed.ts", hint + "/adaptive.wasm", arch, engine, "0", "adaptive");
+    compile("installed.ts", hint + "/fused.wasm", arch, engine, "0", "fused");
     compile("installed.ts", hint + "/default-prefix.wasm", arch, engine, "0", "default");
     assert.deepEqual(readFileSync(dir + "/" + hint + "/default-prefix.wasm"),
-      readFileSync(dir + "/" + hint + (arch === "arm64" ? "/auto-prefix.wasm" : "/control.wasm")));
+      readFileSync(dir + "/" + hint + (arch === "arm64" ? "/fused.wasm" : "/control.wasm")));
     for (const name of ["zip-high", "zip-both", "load", "load-test", "four-byte", "four-dispatch", "four-prefix"])
       compile(name + "-entry.ts", hint + "/" + name + ".wasm", arch, engine);
     compile("zip-both-entry.ts", hint + "/zip-auto.wasm", arch, engine, "1");
   }
 }
 execFileSync(process.execPath, [root + "/corpora/utf-as/threshold/check.mjs", "--parity-only",
-  "x64-v8/control.wasm", ...["zip-high", "zip-both", "load", "load-test", "four-byte", "four-dispatch", "four-prefix", "auto-prefix"].map(name => "x64-v8/" + name + ".wasm")],
+  "x64-v8/control.wasm", ...["zip-high", "zip-both", "load", "load-test", "four-byte", "four-dispatch", "four-prefix", "auto-prefix", "reentry", "adaptive", "fused"].map(name => "x64-v8/" + name + ".wasm")],
 { cwd: dir, stdio: "inherit" });
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-four.mjs",
-  "x64-v8/control.wasm", "x64-v8/four-byte.wasm", "x64-v8/four-dispatch.wasm", "x64-v8/four-prefix.wasm", "x64-v8/auto-prefix.wasm"],
+  "x64-v8/control.wasm", "x64-v8/four-byte.wasm", "x64-v8/four-dispatch.wasm", "x64-v8/four-prefix.wasm", "x64-v8/auto-prefix.wasm",
+  "x64-v8/reentry.wasm", "x64-v8/adaptive.wasm", "x64-v8/fused.wasm"],
 { cwd: dir, stdio: "inherit" });
 for (const hint of ["x64-v8", "x64-jsc", "x64-wago", "arm64-v8", "arm64-jsc"]) {
   const wat = execFileSync(root + "/node_modules/.bin/wasm-dis", [hint + "/zip-auto.wasm", "-o", "-"],
@@ -105,7 +109,8 @@ writeFileSync(dir + "/tables-check.ts", readFileSync(dir + "/installed.ts", "utf
   'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
 compile("tables-check.ts", "tables-control.wasm", "x64", "v8");
 compile("tables-check.ts", "tables-auto.wasm", "x64", "v8", "0", "1");
+compile("tables-check.ts", "tables-fused.wasm", "x64", "v8", "0", "fused");
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix-tables.mjs",
-  "tables-control.wasm", "tables-auto.wasm"], { cwd: dir, stdio: "inherit" });
+  "tables-control.wasm", "tables-auto.wasm", "tables-fused.wasm"], { cwd: dir, stdio: "inherit" });
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix-shape.mjs", utf],
   { cwd: dir, stdio: "inherit" });

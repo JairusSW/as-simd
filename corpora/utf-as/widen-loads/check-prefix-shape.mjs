@@ -24,6 +24,13 @@ const decoder = exact.sources.find(source => source.internalPath.endsWith("/utf8
 assert.match(ASTBuilder.build(decoder), /out \+= <usize>pos/);
 assert.equal(scheduleSupplementaryUtf(exact), false, "do not insert a second prefix");
 
+for (const placement of ["reentry", "adaptive", "fused"]) {
+  const current = parse();
+  assert.equal(scheduleSupplementaryUtf(current, placement), true);
+  const src = current.sources.find(source => source.internalPath.endsWith("/utf8"));
+  assert.ok(ASTBuilder.build(src).includes("continuationMask == 17216961135462248174"));
+}
+
 for (const name of dependencies) {
   const changed = parse(name);
   const before = changed.sources.map(source => ASTBuilder.build(source));

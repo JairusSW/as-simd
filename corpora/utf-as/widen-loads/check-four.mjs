@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { lateRuns } from "../late-runs.mjs";
 
 const modules = await Promise.all(process.argv.slice(2).map(async path => {
   const { instance: { exports: e } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const base = e.__pin(e.__new(65536, 1));
+  const base = e.__pin(e.__new(262144, 1));
   return { e, base };
 }));
 
@@ -19,6 +20,32 @@ for (let first = 0x10000; first < 0x110000; first += 4096) {
     new Uint8Array(e.memory.buffer, src, input.length).set(input);
     assert.equal(e.utf8_to_utf16le(src, input.length, dst), text.length);
     assert.deepEqual(Buffer.from(e.memory.buffer, dst, expected.length), expected);
+  }
+}
+
+for (const text of lateRuns.values()) {
+  const source = Buffer.from(text);
+  const expected = Buffer.from(text, "utf16le");
+  for (const { e, base } of modules) {
+    const src = base + 3;
+    const dst = base + 65537;
+    new Uint8Array(e.memory.buffer, src, source.length).set(source);
+    assert.equal(e.utf8_to_utf16le(src, source.length, dst), text.length);
+    assert.deepEqual(Buffer.from(e.memory.buffer, dst, expected.length), expected);
+  }
+  const first = source.findIndex(byte => byte >= 0xf0);
+  for (const offset of [0, 16, 60, 61, 64, 127, 128, 180]) {
+    const input = Buffer.from(source);
+    input[first + offset] = 0xf5;
+    const pairs = modules.map(({ e, base }) => {
+      const src = base + 3;
+      const dst = base + 65537;
+      new Uint8Array(e.memory.buffer, src, input.length).set(input);
+      const output = new Uint8Array(e.memory.buffer, dst, input.length * 2);
+      output.fill(0xb9);
+      return [e.utf8_to_utf16le(src, input.length, dst), output.slice()];
+    });
+    for (const actual of pairs.slice(1)) assert.deepEqual(actual, pairs[0]);
   }
 }
 
@@ -40,4 +67,4 @@ for (const [fromEnd, toEnd] of [[77, 1800], [1800, 77], [1800, 1738], [1700, 173
   });
   for (const actual of observations.slice(1)) assert.deepEqual(actual, observations[0]);
 }
-console.log("All supplementary code points matched Node, with matching overlap and end-of-memory behavior.");
+console.log("Supplementary code points and late runs matched Node, with identical errors, overlap and end-of-memory behavior.");

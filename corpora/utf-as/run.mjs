@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { lateRuns } from "./late-runs.mjs";
 import { hostSnapshot } from "../host-snapshot.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -21,7 +22,9 @@ const inputs = payloadDir
         ),
       };
     })
-  : [
+  : process.env.UTF_BENCH_LATE_RUNS === "1"
+    ? [...lateRuns].map(([seed, text]) => ({ seed, text }))
+    : [
       "The quick brown fox jumps over the lazy dog. ",
       "Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ",
       ...(process.env.UTF_BENCH_SURROGATES === "1"

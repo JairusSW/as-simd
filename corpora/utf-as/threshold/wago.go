@@ -63,28 +63,31 @@ func main() {
 		variants = append(variants, variant{profile, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance})
 	}
 
-	inputs := []struct {
+	type fixture struct {
 		name  string
 		input []byte
-	}{
+	}
+	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
 		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
 	}
 	if os.Getenv("UTF_BENCH_SURROGATES") == "1" {
 		for _, seed := range []string{"𐐷🎵🚀𠮷𝄞", "a🎵é中𐐷b🚀ø好𝄞"} {
-			inputs = append(inputs, struct {
-				name  string
-				input []byte
-			}{seed, []byte(strings.Repeat(seed, 1024))})
+			inputs = append(inputs, fixture{seed, []byte(strings.Repeat(seed, 1024))})
 		}
 	}
 	for _, name := range []string{"canada", "citm_catalog", "twitter"} {
 		input, err := os.ReadFile(filepath.Join(os.Args[2], name+".min.json"))
 		must(err)
-		inputs = append(inputs, struct {
-			name  string
-			input []byte
-		}{name, input})
+		inputs = append(inputs, fixture{name, input})
+	}
+	if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" {
+		const heading = "English heading. "
+		const run = "𐐷🎵🚀𠮷𝄞"
+		inputs = append(inputs,
+			fixture{"after-ascii", []byte(strings.Repeat(heading, 256) + strings.Repeat(run, 2048))},
+			fixture{"after-bmp", []byte(strings.Repeat("漢字中文。", 256) + strings.Repeat(run, 2048))},
+			fixture{"repeated-runs", []byte(strings.Repeat(strings.Repeat(heading, 16)+strings.Repeat(run, 32), 64))})
 	}
 	out := json.NewEncoder(os.Stdout)
 	for _, in := range inputs {

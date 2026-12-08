@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { lateRuns } from "../late-runs.mjs";
 
 const [payloads, modules = "build/utf-surrogate-mask", receipts = "corpora/results",
   suite = "surrogate-mask"] = process.argv.slice(2);
@@ -9,11 +10,14 @@ assert.ok(suite === "surrogate-mask" || suite === "widen");
 const widening = suite === "widen";
 const variants = widening
   ? ["zip-high", "zip-both", "zip-auto", "load", "load-test", "four-byte", "four-dispatch",
-    "four-prefix", "auto-prefix", "auto-plain", "auto-hand", "plain"]
+    "four-prefix", "auto-prefix", "auto-plain", "auto-hand", "plain", "reentry", "adaptive", "fused", "fused-plain"]
   : ["plain", "hand", "lazy", "auto", "pack", "auto-pack"];
 const baselines = new Map([
   ["zip-auto", "zip-both"], ["auto-plain", "plain"], ["auto-hand", "four-prefix"],
+  ["resume", "auto-prefix"], ["adaptive", "auto-prefix"], ["reentry", "auto-prefix"],
+  ["fused-plain", "plain"],
 ]);
+const lateBatches = new Set(["resume", "reentry", "adaptive", "fused", "fused-plain"]);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const moduleSha = (hint, name) =>
   sha(readFileSync(join(modules, name === "plain" ? "plain.wasm" : hint + "/" + name + ".wasm")));
@@ -27,6 +31,7 @@ const inputs = new Map([...synthetic].map(([seed, name]) => [name, Buffer.from(s
 for (const name of ["canada", "citm_catalog", "twitter"]) {
   inputs.set(name, readFileSync(join(payloads, name + ".min.json")));
 }
+const late = new Map([...lateRuns].map(([name, text]) => [name, Buffer.from(text)]));
 function median(values) {
   assert.equal(values.length, 9);
   return [...values].sort((a, b) => a - b)[4];
@@ -43,7 +48,9 @@ for (const [host, arch] of hosts) {
   for (const [cmd, target, engine] of [["node", "v8", "V8"], ["bun", "jsc", "JavaScriptCore"]]) {
     const hint = widening ? arch + "-" + target : target;
     for (const variant of variants) {
-      for (const set of ["synthetic", "documents"]) {
+      const sets = ["synthetic", "documents"];
+      if (lateBatches.has(variant)) sets.push("late");
+      for (const set of sets) {
         const stem = [cmd, variant, set].join("-");
         const forward = read(host, stem, "forward");
         const reverse = read(host, stem, "reverse");
@@ -52,10 +59,12 @@ for (const [host, arch] of hosts) {
         for (const a of forward) {
           const b = reverse.find(row => row.seed === a.seed);
           const input = synthetic.get(a.seed) ?? a.seed;
-          const bytes = inputs.get(input);
-          const calls = set === "synthetic" ? 128 : Math.ceil(16777216 / bytes.length);
-          const baseline = baselines.get(variant) ?? "control";
-          const candidate = variant === "auto-plain" || variant === "auto-hand" ? "auto-prefix" : variant;
+          const bytes = inputs.get(input) ?? late.get(input);
+          const calls = set === "documents" ? Math.ceil(16777216 / bytes.length) : 128;
+          const baseline = variant === "fused" && arch === "arm64"
+            ? "auto-prefix" : baselines.get(variant) ?? "control";
+          const candidate = variant === "auto-plain" || variant === "auto-hand" ? "auto-prefix"
+            : variant === "fused-plain" ? "fused" : variant;
           const hashes = [moduleSha(hint, baseline), moduleSha(hint, candidate)];
           for (const [i, row] of [a, b].entries()) {
             assert.equal(row.arch, arch);
@@ -88,6 +97,9 @@ const wagoBatches = widening ? [
   ["auto-prefix", ["control", "auto-prefix"]],
   ["auto-plain", ["plain", "auto-prefix"]],
   ["auto-hand", ["four-prefix", "auto-prefix"]],
+  ["resume", ["auto-prefix", "reentry", "adaptive"]],
+  ["fused", ["control", "fused"]],
+  ["fused-plain", ["plain", "fused"]],
 ] : [
   ["hand", ["plain", "control", "hand", "lazy"]],
   ["packed", ["plain", "control", "auto", "pack"]],
@@ -95,12 +107,13 @@ const wagoBatches = widening ? [
 ];
 for (const [batch, profiles] of wagoBatches) {
   const control = baselines.get(batch) ?? "control";
+  const fixtures = lateBatches.has(batch) ? new Map([...inputs, ...late]) : inputs;
   const tables = ["forward", "reverse"].map(order => {
     const data = read("hub", "wago-" + batch, order);
     const table = new Map();
-    assert.equal(data.length, inputs.size * profiles.length);
+    assert.equal(data.length, fixtures.size * profiles.length);
     for (const row of data) {
-      const input = inputs.get(row.input);
+      const input = fixtures.get(row.input);
       assert.ok(profiles.includes(row.variant));
       assert.equal(row.arch, "amd64");
       assert.equal(row.revision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
@@ -115,7 +128,7 @@ for (const [batch, profiles] of wagoBatches) {
     assert.equal(table.size, data.length);
     return table;
   });
-  for (const input of inputs.keys()) {
+  for (const input of fixtures.keys()) {
     const throughput = name => {
       const [a, b] = tables.map(table => table.get(input + "/" + name));
       return rate(a.inputBytes, a.calls, a.medianNS, b.medianNS, 1e9);

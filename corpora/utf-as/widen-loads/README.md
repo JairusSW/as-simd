@@ -47,10 +47,9 @@ It checks the live lookup data and falls back if the destination can change
 the lookup row. The ordinary decoder handles the remainder in the same call.
 No source edits are required.
 
-This is the default for the measured ARM64 V8 and JavaScriptCore profiles.
-Set `AS_SIMD_UTF_SUPPLEMENTARY=1` to try it elsewhere, or set it to `0` to
-use the ordinary decoder. Other source versions, shared memory and
-SIMD-disabled targets keep the ordinary decoder.
+Set `AS_SIMD_UTF_SUPPLEMENTARY=1` to reproduce the original entry-only
+schedule. The rule requires the pinned source, private Wasm32 memory and
+SIMD support.
 
 | Runtime | All-supplementary text, plain → automatic | Complete Twitter file, plain → automatic |
 | --- | ---: | ---: |
@@ -72,6 +71,38 @@ prefix opt-in. [Ryzen V8](../../results/hub-utf-widen-node-auto-plain-synthetic-
 [Wago](../../results/hub-utf-widen-wago-auto-plain-forward.jsonl),
 [M4 V8](../../results/arm64-utf-widen-node-auto-plain-synthetic-forward.jsonl),
 [M4 JavaScriptCore](../../results/arm64-utf-widen-bun-auto-plain-synthetic-forward.jsonl).
+
+### Resuming at later runs
+
+The decoder's existing continuation mask identifies windows that consist of
+four-byte sequences. The transform uses it to enter the guarded SIMD loop
+after ASCII or BMP text and to enter again on later runs. The fused version
+subtracts `0x10000` once per code point. The result fits in 20 bits exactly
+when the code point is supplementary and valid, and those same bits form
+the two surrogates. The original outer loop resumes at the first window
+with a different shape or an invalid point.
+
+| Runtime | After an ASCII heading, plain → fused | Repeated runs, plain → fused |
+| --- | ---: | ---: |
+| Ryzen V8 | 2,254 → 6,440 | 2,746 → 6,048 |
+| Ryzen JavaScriptCore | 2,167 → 4,980 | 2,542 → 4,922 |
+| Ryzen Wago | 2,044 → 9,365 | 2,483 → 6,575 |
+| M4 Max V8 | 3,999 → 8,923 | 2,942 → 7,482 |
+| M4 Max JavaScriptCore | 4,527 → 10,924 | 2,892 → 8,118 |
+
+Rates are MiB/s of UTF-8 input. The first fixture starts with a 4,352-byte
+ASCII heading and then a 40 KiB supplementary run. The second alternates
+272 ASCII bytes with 640 supplementary bytes. M4 ran on AC power. Its
+Canada, CITM catalog and Twitter rates were within 2% of the prior ARM64
+transform. The fused schedule is now the ARM64 V8 and JavaScriptCore
+default. On x64, use `AS_SIMD_UTF_SUPPLEMENTARY=fused` to opt in. Some
+Ryzen documents ran slower against the existing transform, including
+Twitter on all three engines. Set the flag to `0` to disable the rule.
+[Ryzen V8](../../results/hub-utf-widen-node-fused-plain-late-forward.jsonl),
+[Ryzen JavaScriptCore](../../results/hub-utf-widen-bun-fused-plain-late-forward.jsonl),
+[Wago](../../results/hub-utf-widen-wago-fused-plain-forward.jsonl),
+[M4 V8](../../results/arm64-utf-widen-node-fused-plain-late-forward.jsonl),
+[M4 JavaScriptCore](../../results/arm64-utf-widen-bun-fused-plain-late-forward.jsonl).
 
 ## Automatic shuffle widening
 
@@ -121,8 +152,9 @@ Build `corpora/utf-as/threshold/wago.go` with Wago at revision
 `227dfd64ddb3760ae8547eb69a27da38c6cd8676` and set `WAGO_RUNNER` to its path.
 On Hub, the following captures the first set. Repeat with one of
 `four-byte`, `four-dispatch`, `four-prefix`, `zip-auto`, `auto-prefix`,
-`auto-plain` or `auto-hand` as the final argument for the other sets,
-leaving a handoff between independent reservations.
+`auto-plain`, `auto-hand`, `fused` or `fused-plain` as the final argument
+for the other sets. The intermediate placements use the two final
+arguments `reentry adaptive`. Leave a handoff between independent reservations.
 On the M4, use `arm64 arm64 ''` in place of `hub x64 "$WAGO_RUNNER"`.
 
 ```sh

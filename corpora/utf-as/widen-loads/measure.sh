@@ -12,6 +12,9 @@ mkdir -p "$out"
 export UTF_BENCH_DECODE_ONLY=1 UTF_BENCH_SURROGATES=1
 batch=layouts
 if [ "$#" -eq 1 ]; then batch=$1; fi
+if [ "$profiles" = "reentry adaptive" ]; then batch=resume; fi
+late=0
+case "$batch" in resume|fused|fused-plain) late=1;; esac
 if [ -n "$wago" ]; then
   ps -eo pcpu,comm --sort=-pcpu | head -12 > "$out/$host-utf-widen-$batch-host.txt"
 fi
@@ -31,11 +34,21 @@ for order in forward reverse; do
         control="$dir/$arch-$hint/four-prefix.wasm"
         candidate="$dir/$arch-$hint/auto-prefix.wasm"
       fi
+      if [ "$batch" = resume ]; then control="$dir/$arch-$hint/auto-prefix.wasm"; fi
+      if [ "$profile" = fused ] && [ "$arch" = arm64 ]; then control="$dir/$arch-$hint/auto-prefix.wasm"; fi
+      if [ "$profile" = fused-plain ]; then
+        control="$dir/plain.wasm"
+        candidate="$dir/$arch-$hint/fused.wasm"
+      fi
       if [ "$order" = reverse ]; then set -- "$candidate" "$control"
       else set -- "$control" "$candidate"; fi
       "$engine" corpora/utf-as/run.mjs "$@" > "$out/$host-utf-widen-$engine-$profile-synthetic-$order.jsonl"
       UTF_BENCH_PAYLOADS="$payloads" "$engine" corpora/utf-as/run.mjs "$@" \
         > "$out/$host-utf-widen-$engine-$profile-documents-$order.jsonl"
+      if [ "$late" = 1 ]; then
+        UTF_BENCH_LATE_RUNS=1 "$engine" corpora/utf-as/run.mjs "$@" \
+          > "$out/$host-utf-widen-$engine-$profile-late-$order.jsonl"
+      fi
     done
   done
   if [ -n "$wago" ]; then
@@ -51,7 +64,14 @@ for order in forward reverse; do
       control=four-prefix
       candidates=auto-prefix
     fi
-    "$wago" "$dir/$arch-wago" "$payloads" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
+    if [ "$batch" = resume ]; then
+      control=auto-prefix
+    fi
+    if [ "$batch" = fused-plain ]; then
+      control=plain
+      candidates=fused
+    fi
+    UTF_BENCH_LATE_RUNS="$late" "$wago" "$dir/$arch-wago" "$payloads" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
       "$control" $candidates > "$out/$host-utf-widen-wago-$batch-$order.jsonl"
   fi
 done
