@@ -1,0 +1,25 @@
+Linux hub 7.0.0-44-generic #44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+%CPU COMMAND
+ 100 ps
+25.0 python3
+ 7.3 meshd
+ 7.2 meshd
+ 6.4 zen
+ 3.5 gnome-shell
+ 2.7 Isolated Web Co
+ 2.5 resources-proce
+ 1.5 kworker/3:1-events
+ 0.5 Isolated Web Co
+ 0.4 resources
+%CPU COMMAND
+ 7.3 meshd
+ 7.2 meshd
+ 6.4 zen
+ 3.5 gnome-shell
+ 2.7 Isolated Web Co
+ 2.5 resources-proce
+ 1.5 kworker/3:1-events
+ 0.5 Isolated Web Co
+ 0.4 resources
+ 0.4 tracker-extract
+ 0.3 Isolated Web Co
