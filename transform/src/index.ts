@@ -57,7 +57,7 @@ export default class AsSimdTransform extends Transform {
     const engine = process.env["AS_SIMD_ENGINE"];
     const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
     const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "1" : "0");
-    if (utfPrefix === "1" && !options.isWasm64 &&
+    if (process.env["AS_SIMD_OPTIMIZE"] !== "0" && utfPrefix === "1" && !options.isWasm64 &&
         options.hasFeature(Feature.Simd) && !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
         !options.sharedMemory && !options.globalAliases?.size) {

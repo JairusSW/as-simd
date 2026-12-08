@@ -56,16 +56,19 @@ for (const [name, candidate] of [
 }
 writeFileSync(dir + "/four-dispatch-entry.ts", readFileSync("corpora/utf-as/widen-loads/four-dispatch.ts", "utf8"));
 writeFileSync(dir + "/four-prefix-entry.ts", readFileSync("corpora/utf-as/widen-loads/four-prefix.ts", "utf8") + "\n" + codePoints);
-function compile(entry, output, arch, engine, widen = "0", supplementary = "0") {
+function compile(entry, output, arch, engine, widen = "0", supplementary = "0", optimize = "1") {
   execFileSync(root + "/node_modules/.bin/asc", [
     entry, "--config", "none", "--enable", "simd", "--exportRuntime", "-O3",
     ...(arch ? ["--transform", "as-simd"] : []), "-o", output,
   ], { cwd: dir, stdio: "inherit", env: {
     ...env, AS_SIMD_TARGET: arch || "", AS_SIMD_ENGINE: engine || "", AS_SIMD_SHUFFLE_WIDEN: widen,
+    AS_SIMD_OPTIMIZE: optimize,
     ...(supplementary === "default" ? {} : { AS_SIMD_UTF_SUPPLEMENTARY: supplementary }),
   } });
 }
 compile("installed.ts", "plain.wasm");
+compile("installed.ts", "optimizer-off.wasm", "arm64", "v8", "0", "default", "0");
+assert.deepEqual(readFileSync(dir + "/optimizer-off.wasm"), readFileSync(dir + "/plain.wasm"));
 for (const arch of ["x64", "arm64"]) {
   for (const engine of arch === "x64" ? ["v8", "jsc", "wago"] : ["v8", "jsc"]) {
     const hint = arch + "-" + engine;
