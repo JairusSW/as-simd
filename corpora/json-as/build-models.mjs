@@ -1,9 +1,10 @@
-import { readSchema } from "../../../json-as/bench/simdjson/generate.mjs";
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-const root = path.resolve("../json-as");
-const out = path.resolve("build/corpora/models");
+import { pathToFileURL } from "node:url";
+const root = path.resolve(process.env.JSON_AS_DIR ?? "../json-as");
+const out = path.resolve(process.env.AS_SIMD_MODEL_OUT ?? "build/corpora/models");
+const { readSchema } = await import(pathToFileURL(path.join(root, "bench/simdjson/generate.mjs")));
 mkdirSync(out, { recursive: true });
 copyFileSync(
   path.join(root, "bench/simdjson/check-model.py"),
@@ -41,6 +42,7 @@ for (const { name, source, root: type } of workloads) {
       type +
       ">(value); }\n",
   );
+  if (process.env.AS_SIMD_MODEL_PREPARE_ONLY === "1") continue;
   const variants = process.env.AS_SIMD_MODEL_VARIANTS?.split(",") ?? [
     "native",
     "portable",

@@ -50,6 +50,10 @@ const vectorUnary = new Set([
     b.SplatVecI32x4,
     b.SplatVecI64x2,
 ]);
+const narrowing = new Set([
+    b.NarrowSVecI16x8ToVecI8x16,
+    b.NarrowUVecI16x8ToVecI8x16,
+]);
 function scalarReturn(expr) {
     if (!expr)
         return true;
@@ -115,7 +119,13 @@ export function groupFirstMatch(m, expr) {
     const bound = as(guard.condition, b.BinaryId);
     if (!bound || (bound.op !== b.LtUInt32 && bound.op !== b.LeUInt32))
         return expr;
-    const p = as(bound.left, b.LocalGetId)?.index;
+    const window = process.env["AS_SIMD_WINDOW_SCAN_GROUPS"] === "1" &&
+        as(bound.left, b.BinaryId);
+    const lookahead = window && window.op === b.AddInt32 && bound.op === b.LeUInt32
+        ? as(window.right, b.ConstId)?.value
+        : undefined;
+    const windowed = lookahead === 16 || lookahead === 32;
+    const p = as(windowed && window ? window.left : bound.left, b.LocalGetId)?.index;
     const end = as(bound.right, b.LocalGetId)?.index;
     if (p === undefined || end === undefined || p === end)
         return expr;
@@ -135,9 +145,10 @@ export function groupFirstMatch(m, expr) {
         step.index !== p)
         return expr;
     const add = as(step.value, b.BinaryId);
+    const stepBytes = add && as(add.right, b.ConstId)?.value;
     if (add?.op !== b.AddInt32 ||
         as(add.left, b.LocalGetId)?.index !== p ||
-        as(add.right, b.ConstId)?.value !== 16)
+        stepBytes !== (windowed ? lookahead : 16))
         return expr;
     const saved = as(condition, b.LocalSetId);
     if (saved && (!saved.isTee || saved.index === p || saved.index === end))
@@ -149,6 +160,9 @@ export function groupFirstMatch(m, expr) {
         m.getMemoryInfo().shared)
         return expr;
     let loads = 0, budget = 40;
+    const blockBytes = stepBytes;
+    const vectorsPerBlock = blockBytes / 16;
+    const loadedOffsets = new Set();
     const readLocals = new Set();
     const copy = (e, offset) => {
         if (--budget < 0)
@@ -156,21 +170,36 @@ export function groupFirstMatch(m, expr) {
         const n = b.getExpressionInfo(e);
         if (n.id === b.LoadId) {
             const load = n;
-            if (++loads > 1 ||
+            const address = windowed && as(load.ptr, b.BinaryId);
+            const addend = address && address.op === b.AddInt32
+                ? as(address.right, b.ConstId)?.value
+                : 0;
+            const base = address && address.op === b.AddInt32 ? address.left : load.ptr;
+            const literal = typeof addend === "number" && addend >= 0
+                ? (load.offset >>> 0) + addend
+                : -1;
+            if (++loads > vectorsPerBlock ||
                 load.type !== b.v128 ||
                 load.bytes !== 16 ||
-                load.offset ||
+                literal < 0 ||
+                literal > blockBytes - 16 ||
+                literal % 16 !== 0 ||
+                loadedOffsets.has(literal) ||
                 load.isAtomic ||
-                as(load.ptr, b.LocalGetId)?.index !== p)
+                as(base, b.LocalGetId)?.index !== p)
                 return 0;
-            return m.v128.load(offset, load.align, m.copyExpression(load.ptr));
+            loadedOffsets.add(literal);
+            return m.v128.load(offset + literal, load.align, m.copyExpression(base));
         }
         if (n.id === b.LocalSetId) {
             const tee = n;
+            const packed = windowed && as(tee.value, b.BinaryId);
             if (!tee.isTee ||
                 n.type !== b.v128 ||
                 readLocals.has(tee.index) ||
-                b.getExpressionId(tee.value) !== b.LoadId)
+                (b.getExpressionId(tee.value) !== b.LoadId &&
+                    !(packed &&
+                        (narrowing.has(packed.op) || vectorBinary.has(packed.op)))))
                 return 0;
             const v = copy(tee.value, offset);
             return v ? m.local.tee(tee.index, v, b.v128) : 0;
@@ -197,15 +226,15 @@ export function groupFirstMatch(m, expr) {
         if (n.id !== b.BinaryId)
             return 0;
         const op = n;
-        if (!vectorBinary.has(op.op))
+        if (!vectorBinary.has(op.op) && !(windowed && narrowing.has(op.op)))
             return 0;
         const a = copy(op.left, offset), c = copy(op.right, offset);
         return a && c ? raw._BinaryenBinary(m.ptr, op.op, a, c) : 0;
     };
     const width = Number(process.env["AS_SIMD_SCAN_GROUP"] ?? 4);
     const group = width === 8 || width === 16 ? width : 4;
-    const span = group * 16;
-    const packed = process.env["AS_SIMD_PACK_SCANS"] !== "0"
+    const span = group * blockBytes;
+    const packed = !windowed && process.env["AS_SIMD_PACK_SCANS"] !== "0"
         ? packScanNeedles(m, mask, p, group)
         : undefined;
     let vectors = packed?.vectors ?? [];
@@ -214,8 +243,9 @@ export function groupFirstMatch(m, expr) {
             loads = 0;
             budget = 40;
             readLocals.clear();
-            const v = copy(mask.value, i * 16);
-            if (!v || loads !== 1)
+            loadedOffsets.clear();
+            const v = copy(mask.value, i * blockBytes);
+            if (!v || loads !== vectorsPerBlock)
                 return expr;
             vectors.push(v);
         }
@@ -257,13 +287,23 @@ export function groupFirstMatch(m, expr) {
     const bytes = m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const valid = m.i32.and(m.i32.ge_u(limit(), m.i32.const(span)), m.i64.le_u(m.i64.extend_u(limit()), bytes));
     const immediate = as(hit, b.ReturnId);
-    const first = immediate && scalarReturn(immediate.value)
-        ? [
-            m.if(m.copyExpression(guard.condition), m.block(null, [
-                m.if(m.copyExpression(condition), m.copyExpression(hit)),
-                m.copyExpression(advance),
-            ])),
-        ]
+    const exit = windowed && as(hit, b.BreakId);
+    const scalarHit = immediate
+        ? scalarReturn(immediate.value)
+        : !!exit &&
+            !exit.condition &&
+            exit.name !== loop.name &&
+            exit.name !== work?.name &&
+            scalarReturn(exit.value);
+    const prefix = windowed
+        ? Number(process.env["AS_SIMD_WINDOW_SCAN_PREFIX"] ?? 1)
+        : 1;
+    const entries = [0, 1, 2, 4].includes(prefix) ? prefix : 1;
+    const first = scalarHit
+        ? Array.from({ length: entries }, () => m.if(m.copyExpression(guard.condition), m.block(null, [
+            m.if(m.copyExpression(condition), m.copyExpression(hit)),
+            m.copyExpression(advance),
+        ])))
         : [];
     const bulk = m.if(valid, m.loop(label, m.if(enough, m.if(noMatch, m.block(null, updates)))));
     if (body.resume) {
