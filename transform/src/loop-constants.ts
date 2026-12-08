@@ -10,7 +10,7 @@ export function commonBytePredicates(): boolean {
 }
 
 // Limit the entry cost to leaf functions with straight-line operations and loops.
-const supported = new Set([
+export const vectorLoopExpressions = new Set([
   b.BlockId,
   b.IfId,
   b.LoopId,
@@ -53,7 +53,7 @@ class Constants extends ExpressionRewriter {
   }
   protected visit(expr: number): number {
     if (!expr || !this.eligible) return expr;
-    if (!supported.has(b.getExpressionId(expr))) {
+    if (!vectorLoopExpressions.has(b.getExpressionId(expr))) {
       this.eligible = false;
       return expr;
     }

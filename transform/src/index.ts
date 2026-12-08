@@ -1,3 +1,4 @@
+import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
@@ -120,7 +121,15 @@ export default class AsSimdTransform extends Transform {
       copiesFused = copies.rewrites;
     }
     const vectors = new VectorOptimizer(module);
-    if (module.getFeatures() & binaryen.Features.SIMD128) vectors.run();
+    let widenedShuffles = 0;
+    if (module.getFeatures() & binaryen.Features.SIMD128) {
+      if (process.env["AS_SIMD_SHUFFLE_WIDEN"] !== "0") {
+        const widener = new ShuffleWidener(module);
+        widener.run();
+        widenedShuffles = widener.rewrites;
+      }
+      vectors.run();
+    }
     else rewriteScalarByteLoops(module);
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
@@ -172,7 +181,7 @@ export default class AsSimdTransform extends Transform {
     if (debug) {
       console.error(
         `[as-simd] auto-injected vectors in ${this.fallbackSources} source(s); ` +
-          `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`,
+          `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites + widenedShuffles} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`,
       );
     }
     let scratch = 0;
@@ -198,7 +207,7 @@ export default class AsSimdTransform extends Transform {
         if (debug) console.error(`[as-simd] localized ${scratch} word scratch accesses`);
       }
     }
-    return copiesFused + vectors.rewrites + stats.rewrites + loops + constants +
+    return copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
       wideKernels + scratch + signRewrites + decimalFolds > 0;
   }
 }

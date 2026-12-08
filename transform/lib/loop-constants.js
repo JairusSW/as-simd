@@ -5,7 +5,7 @@ export function commonBytePredicates() {
         (process.env["AS_SIMD_PORTABLE_PREDICATES"] !== "0" &&
             process.env["AS_SIMD_LOOP_CONSTANTS"] !== "0"));
 }
-const supported = new Set([
+export const vectorLoopExpressions = new Set([
     b.BlockId,
     b.IfId,
     b.LoopId,
@@ -46,7 +46,7 @@ class Constants extends ExpressionRewriter {
     visit(expr) {
         if (!expr || !this.eligible)
             return expr;
-        if (!supported.has(b.getExpressionId(expr))) {
+        if (!vectorLoopExpressions.has(b.getExpressionId(expr))) {
             this.eligible = false;
             return expr;
         }
