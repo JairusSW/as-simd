@@ -1084,6 +1084,8 @@ Run `npm run build:transform && sh corpora/xxhash64/build.sh` to build the varia
 node corpora/applications/run.mjs build/corpora/xxhash64/bench-simd.wasm build/corpora/xxhash64/bench-auto.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728
 ```
 
+With the x64 Wago profile, the automatic loop now groups two XXH64 stripes at a time. Full 64 KiB hashes reached 16,847 MiB/s against 10,448 MiB/s plain SIMD and 12,642 MiB/s with the previous transform. [Complete hash sizes, Wago timings and reproduction](xxhash64/stripe).
+
 ### ChaCha20 block function
 
 Two complementary shifts of the same vector followed by OR or XOR can rotate each integer lane. When the rotation is byte-aligned, the x64 JavaScriptCore profile emits a fixed byte shuffle. The ChaCha20 block function uses this for its 8- and 16-bit rotations and keeps shifts for its 7- and 12-bit rotations. The build checks 4,096 blocks from each variant against OpenSSL and tests overlapping and unaligned spans. [Source](chacha20/index.ts), [OpenSSL check](chacha20/check.mjs).

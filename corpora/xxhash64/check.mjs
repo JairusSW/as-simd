@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 const expected = "2d767729cf910f032fc2d64bbbe0c39e2c1aa977d561a770550f4fb113d764a4";
 for (const file of process.argv.slice(2)) {
-  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file));
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
   const base = api.memory.grow(1) * 65536;
   const bytes = new Uint8Array(api.memory.buffer, base, 8192);
   for (let i = 0; i < bytes.length; ++i) bytes[i] = (i * 71) ^ (i >>> 3);

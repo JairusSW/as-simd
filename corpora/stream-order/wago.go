@@ -49,6 +49,10 @@ func main() {
 				profiles = append(profiles, "residual")
 			}
 			kernels = []string{"pcmGain", "colorResidual", "pcmBias"}
+		case "xxh-stripe":
+			profiles = []string{"bench-plain", "bench-control", "bench-hand", "bench-preload", "bench-unroll2", "bench-unroll4", "bench-premultiply", "bench-gp-vector-load", "bench-auto", "bench-auto4"}
+			kernels = []string{"xxh64"}
+			scalar = kernels
 		case "rotate-chains":
 			profiles = []string{"plain", "control", "mixed", "gp", "hand", "auto"}
 			kernels = []string{"rotateMix", "hashRounds", "rotateScramble"}
@@ -87,7 +91,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || widthSweep) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
