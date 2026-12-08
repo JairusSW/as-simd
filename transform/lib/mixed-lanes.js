@@ -1,5 +1,7 @@
 import { simdTarget } from "./target.js";
 import b from "assemblyscript/binaryen";
+import { vectorLoopExpressions } from "./loop-constants.js";
+import { ExpressionRewriter } from "./visitor.js";
 const gp = new Map([
     [b.XorVec128, b.XorInt64],
     [b.AndVec128, b.AndInt64],
@@ -23,7 +25,83 @@ function address(expr) {
             address(p.left) &&
             address(p.right)));
 }
-export function mixedLaneStore(m, func, expr) {
+function laneRotate(value, temporary) {
+    if (value.op !== b.OrVec128 && value.op !== b.XorVec128)
+        return;
+    const first = b.getExpressionInfo(value.left);
+    const second = b.getExpressionInfo(value.right);
+    if (first.id !== b.SIMDShiftId || second.id !== b.SIMDShiftId ||
+        !((first.op === b.ShlVecI64x2 && second.op === b.ShrUVecI64x2) ||
+            (first.op === b.ShrUVecI64x2 && second.op === b.ShlVecI64x2)))
+        return;
+    const amount = b.getExpressionInfo(first.shift);
+    const opposite = b.getExpressionInfo(second.shift);
+    let firstCount;
+    let secondCount;
+    if (amount.id === b.ConstId && opposite.id === b.ConstId) {
+        firstCount = amount.value;
+        secondCount = opposite.value;
+    }
+    else {
+        const write = amount;
+        const diff = opposite;
+        if (write.id !== b.LocalSetId || !write.isTee ||
+            diff.id !== b.BinaryId || diff.op !== b.SubInt32)
+            return;
+        const initial = b.getExpressionInfo(write.value);
+        const width = b.getExpressionInfo(diff.left);
+        const read = b.getExpressionInfo(diff.right);
+        if (initial.id !== b.ConstId || width.id !== b.ConstId ||
+            read.id !== b.LocalGetId || read.index !== write.index ||
+            !temporary(write.index))
+            return;
+        firstCount = initial.value;
+        secondCount = width.value - firstCount;
+    }
+    firstCount &= 63;
+    secondCount &= 63;
+    if (firstCount + secondCount !== 64)
+        return;
+    const producer = b.getExpressionInfo(first.vec);
+    const read = b.getExpressionInfo(second.vec);
+    if (read.id !== b.LocalGetId)
+        return;
+    if (producer.id === b.LocalGetId) {
+        if (producer.index !== read.index)
+            return;
+    }
+    else if (producer.id === b.LocalSetId) {
+        const write = producer;
+        if (!write.isTee || write.index !== read.index)
+            return;
+    }
+    else
+        return;
+    return { input: first.vec, distance: first.op === b.ShlVecI64x2 ? firstCount : secondCount };
+}
+class LocalReadCounts extends ExpressionRewriter {
+    counts = new Map();
+    complete = true;
+    visit(expr) {
+        if (!expr || !this.complete || b.getExpressionId(expr) === b.NopId)
+            return expr;
+        try {
+            this.complete = vectorLoopExpressions.has(b.getExpressionInfo(expr).id);
+        }
+        catch {
+            this.complete = false;
+        }
+        return this.complete ? super.visit(expr) : expr;
+    }
+    rewrite(expr) {
+        if (b.getExpressionId(expr) === b.LocalGetId) {
+            const { index } = b.getExpressionInfo(expr);
+            this.counts.set(index, (this.counts.get(index) ?? 0) + 1);
+        }
+        return expr;
+    }
+}
+export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const store = b.getExpressionInfo(expr);
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
@@ -34,6 +112,23 @@ export function mixedLaneStore(m, func, expr) {
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
         m.getMemoryInfo().shared)
         return;
+    const target = simdTarget();
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const requested = process.env["AS_SIMD_MIXED_ROTATES"];
+    const defaultSchedule = allowDefaultRotates && requested === undefined && target === "x64" &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+    const rotateSchedule = requested ?? (defaultSchedule ? (engine === "jsc" ? "gp" : "mixed") : "");
+    const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
+    const rotates = new Map();
+    let reads;
+    const temporary = (index) => {
+        if (!reads) {
+            const scan = new LocalReadCounts(m);
+            scan.runFunction(func);
+            reads = scan.complete ? scan.counts : new Map();
+        }
+        return reads.get(index) === 1;
+    };
     let shifts = 0, multiplies = 0, masks = 0, loads = 0;
     const defined = new Set();
     function supported(expr) {
@@ -73,6 +168,14 @@ export function mixedLaneStore(m, func, expr) {
             }
             case b.BinaryId: {
                 const v = n;
+                if (lowerRotates) {
+                    const rotate = laneRotate(v, temporary);
+                    if (rotate) {
+                        rotates.set(expr, rotate);
+                        shifts += 2;
+                        return supported(rotate.input);
+                    }
+                }
                 if (v.op === b.AndVec128)
                     masks++;
                 if (v.op === b.MulVecI64x2)
@@ -90,12 +193,13 @@ export function mixedLaneStore(m, func, expr) {
                 return false;
         }
     }
-    if (!supported(store.value) || (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8))
+    if (!supported(store.value) || (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8 && rotates.size < 2))
         return;
-    const target = simdTarget();
+    if (defaultSchedule && rotates.size && multiplies < 2 && engine !== "jsc")
+        return mixedLaneStore(m, func, expr, false);
     if (target !== "x64" && (loads !== 1 || masks !== 0))
         return;
-    const jsc = target === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc";
+    const jsc = target === "x64" && engine === "jsc";
     if (loads === 2 && jsc && process.env["AS_SIMD_MIXED_TWO_LOADS"] !== "1")
         return;
     let period = 2;
@@ -110,6 +214,10 @@ export function mixedLaneStore(m, func, expr) {
         if (schedule === "gp" || (schedule !== "mixed" && multiplies >= 8))
             period = 1;
     }
+    if (rotates.size >= 2 && rotateSchedule === "gp")
+        period = 1;
+    if (rotates.size >= 2 && rotateSchedule === "mixed")
+        period = defaultSchedule && engine === "v8" && multiplies >= 3 ? 1 : 2;
     const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);
     const binary = (op, a, c) => raw._BinaryenBinary(m.ptr, op, a, c);
     const locals = new Map();
@@ -153,7 +261,10 @@ export function mixedLaneStore(m, func, expr) {
             }
             case b.BinaryId: {
                 const v = n;
-                return binary(gp.get(v.op), lane(v.left, high), lane(v.right, high));
+                const rotate = rotates.get(expr);
+                return rotate
+                    ? m.i64.rotl(lane(rotate.input, high), m.i64.const(rotate.distance))
+                    : binary(gp.get(v.op), lane(v.left, high), lane(v.right, high));
             }
             default: {
                 const v = n;

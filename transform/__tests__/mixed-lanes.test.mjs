@@ -56,3 +56,53 @@ for (let seed = 0; seed < 256; seed++) {
 console.log(
   "GP scheduling preserved live vector locals, signed shifts and distinct lane constants.",
 );
+
+process.env.AS_SIMD_MIXED_ROTATES = "gp";
+const first = `(v128.or
+  (i64x2.shl (local.tee $x (v128.load (local.get $src))) (local.tee $distance (i32.const 71)))
+  (i64x2.shr_u (local.get $x) (i32.sub (i32.const 64) (local.get $distance))))`;
+const shifted = `(v128.xor
+  (i64x2.shr_u (local.tee $x ${first}) (i32.const 13))
+  (i64x2.shl (local.get $x) (i32.const 51)))`;
+async function rotateModule(active, liveDistance = false) {
+  const m = b.parseText(`(module (memory (export "memory") 1)
+    (func $rotates (export "rotates") (param $dst i32) (param $src i32)
+      (local $x v128) (local $distance i32)
+      (v128.store (local.get $dst) ${shifted})
+      ${liveDistance ? '(i32.store offset=16 (local.get $dst) (local.get $distance))' : '(nop)'}))`);
+  m.setFeatures(b.Features.SIMD128);
+  if (active) {
+    const func = m.getFunction("rotates");
+    const { body } = b.getFunctionInfo(func);
+    const store = b.getExpressionInfo(body).children[0];
+    const plan = mixedLaneStore(m, func, store);
+    if (liveDistance) assert.equal(plan, undefined);
+    else {
+      assert.equal(plan?.period, 1);
+      b._BinaryenBlockSetChildAt(body, 0, plan.body);
+      assert.equal((m.emitText().match(/\(i64\.rotl/g) ?? []).length, 4);
+    }
+  }
+  assert.ok(m.validate());
+  const { instance } = await WebAssembly.instantiate(m.emitBinary());
+  m.dispose();
+  return instance.exports;
+}
+await rotateModule(true, true);
+const rotatePair = await Promise.all([rotateModule(false), rotateModule(true)]);
+for (const [dst, src] of [[1, 8], [7, 2], [11, 11], [65529, 0], [4, 65527]]) {
+  const results = rotatePair.map(api => {
+    const memory = new Uint8Array(api.memory.buffer);
+    for (let i = 0; i < 64; i++) memory[i] = memory[65535 - i] = (17 * i + 99) & 255;
+    let trapped = false;
+    try {
+      api.rotates(dst, src);
+    } catch (e) {
+      if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+      trapped = true;
+    }
+    return [trapped, memory.slice(0, 64), memory.slice(-64)];
+  });
+  assert.deepEqual(...results);
+}
+console.log("Packed rotates preserve writes before traps and leave live shift counts in place.");
