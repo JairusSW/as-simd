@@ -10,6 +10,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic } from "./packed-arithmetic.js";
+import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
 import { composeByteRotations, rotateBytes, preferReverseSwizzle, selectReverseSwizzle } from "./byte-rotate.js";
@@ -254,6 +255,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.armSelect) rewritten = armBitselect(this.module, expr);
         if (rewritten !== expr) break;
         rewritten = fusePackedArithmetic(this.module, expr);
+        if (rewritten !== expr) break;
+        if (process.env["AS_SIMD_WRAPPING_NARROW"] === "1")
+          rewritten = fuseWrappingNarrow(this.module, expr);
         if (rewritten !== expr) break;
         if (this.relaxSwizzles) rewritten = boundedSwizzle(this.module, expr);
         if (rewritten !== expr) break;
