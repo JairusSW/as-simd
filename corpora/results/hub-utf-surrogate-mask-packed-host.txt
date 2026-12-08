@@ -1,0 +1,24 @@
+%CPU COMMAND
+ 7.3 meshd
+ 7.2 meshd
+ 6.3 zen
+ 3.5 gnome-shell
+ 2.6 Isolated Web Co
+ 2.5 resources-proce
+ 1.6 kworker/3:0-events
+ 0.5 Isolated Web Co
+ 0.4 resources
+ 0.3 Isolated Web Co
+ 0.3 tailscaled
+%CPU COMMAND
+ 7.3 meshd
+ 7.2 meshd
+ 6.3 zen
+ 3.5 gnome-shell
+ 2.6 Isolated Web Co
+ 2.5 resources-proce
+ 1.6 kworker/3:0-events
+ 0.5 Isolated Web Co
+ 0.4 resources
+ 0.3 Isolated Web Co
+ 0.3 tailscaled
