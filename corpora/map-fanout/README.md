@@ -196,3 +196,10 @@ The existing entry guard applies from 1 KiB onward. Explicit schedule
 flags override the selection. Use `--fingerprint-default` with the
 measurement script and `--fingerprint` with the verifier to check the
 unmodified default build.
+
+At 64 KiB on Ryzen JavaScriptCore, the default image loop reached
+**14,706 MiB/s** from **8,985 MiB/s**. The PCM loop reached
+**15,163 MiB/s** from **8,611 MiB/s**. In separate paired comparisons,
+the default was 1.16× and 1.21× grouped SIMD, and 1.20× and 1.35× the
+handwritten mixed loops. At 512 bytes the default reached 0.96–1.00×
+plain SIMD. [Default-build samples](fingerprint-default-results).
