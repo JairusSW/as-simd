@@ -301,3 +301,9 @@ At 16 KiB the default gained 44% across the four kernels and matched
 the four-vector handwritten loops in direct comparisons. Across all
 24 programs, it gained 6.1% over the previous transform at that size.
 [Default-build samples](pair-preset-results).
+
+At 2 KiB and 1 MiB, the initial comparisons across the four affected
+kernels reached 0.95× and 0.96× the previous transform. Independent
+repeat runs reached 1.05× and 1.02×. The same Wasm compiled as both sides
+of the comparison reached 1.00× and 0.95× in those repeat batches.
+[Fallback and identical-build comparisons](pair-fallback-results).

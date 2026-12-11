@@ -68,8 +68,10 @@ for (const file of readdirSync(receipts)) {
   } else {
     const pairPreset = suite === "stream-pairs" && arch === "arm64" && engine === "v8";
     assert.ok((profiles.includes(profile) && profile !== "control") ||
-      (pairPreset && (profile === "auto" || profile === "auto-hand")));
-    const hashes = (profile === "auto-hand" ? ["hand", "auto"] : ["control", profile]).map(moduleHash);
+      (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)));
+    const comparison = profile === "auto-hand" ? ["hand", "auto"] :
+      ["control", profile === "control-repeat" ? "control" : profile];
+    const hashes = comparison.map(moduleHash);
     for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(row => row.name)).size, rows.length);
     for (const a of forward) {
       const b = reverse.find(row => row.name === a.name);
