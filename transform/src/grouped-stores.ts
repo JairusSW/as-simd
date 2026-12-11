@@ -25,6 +25,27 @@ class HoistVectorLoads extends ExpressionRewriter {
   }
 }
 
+class EndIndexedAddresses extends ExpressionRewriter {
+  constructor(
+    module: b.Module,
+    private readonly cursors: ReadonlyMap<number, number>,
+    private readonly position: number,
+  ) {
+    super(module);
+  }
+
+  rewriteStore(store: number): number {
+    return this.visit(store);
+  }
+
+  protected rewrite(expr: number): number {
+    const index = localIndex(expr);
+    if (index === undefined || !this.cursors.has(index)) return expr;
+    const m = this.module;
+    return m.i32.add(expr, m.local.get(this.position, b.i32));
+  }
+}
+
 /** Calculate several independent vectors before placing any of their stores. */
 export function groupVectorStores(
   m: b.Module,
@@ -36,7 +57,7 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp",
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index",
   copyAt: (
     expression: number,
     offsets: Map<number, number>,
@@ -148,10 +169,11 @@ export function groupVectorStores(
   const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
     kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
   const groupLoads = kind === "loads" || descending || tiled || paired;
+  const endIndexed = kind === "end-index";
   if (!independent(store.value) || !reads.size ||
-      (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
+      ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   // Larger expression trees need their intermediate vector registers.
-  if ((factor === "auto" || tiled || paired) && operations >= loadCount) return 0;
+  if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const get = (index: number) => m.local.get(index, b.i32);
   const getCount = () => get(count);
@@ -166,6 +188,10 @@ export function groupVectorStores(
   const inside = (index: number, offset: number) =>
     m.i64.le_u(end(index, offset), m.local.get(limit, b.i64));
   let valid = inside(dst, 0);
+  // Zero is the loop sentinel. A complete 4 GiB span cannot use it as
+  // the initial wrapped displacement, so leave that span to the fallback.
+  if (endIndexed)
+    valid = m.i32.and(valid, m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
   for (const [src, offset] of reads) {
     valid = m.i32.and(valid, inside(src, offset));
     if (src !== dst) {
@@ -184,8 +210,10 @@ export function groupVectorStores(
   const stores: number[] = [];
   const iterationLoads: number[][] = [];
   const bodySchedule: number[] = [];
+  const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
   for (let i = 0; i < width; ++i) {
-    const operation = copyAt(body[0], strides, i);
+    let operation = copyAt(body[0], strides, i);
+    if (addresses) operation = addresses.rewriteStore(operation);
     const copy = b.getExpressionInfo(operation) as b.StoreInfo;
     if (wordGroup && (kind === "gp" || i % 2 === 0)) {
       for (const offset of [0, 8]) {
@@ -243,9 +271,11 @@ export function groupVectorStores(
     bodySchedule.push(...compute, ...stores);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-  const counted = kind === "bitwise" || groupLoads || wordGroup;
+  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed;
   const groups = () => get(savedCount);
-  const backedge = counted
+  const backedge = endIndexed
+    ? [m.br(label, m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(width * 16)), b.i32))]
+    : counted
     ? [m.br(label, m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32))]
     : [m.local.set(count, m.i32.sub(getCount(), m.i32.const(width))), m.br(label, canGroup())];
   const advance = [...strides.keys()].map((i) =>
@@ -283,8 +313,17 @@ export function groupVectorStores(
       ]);
     }
   } else {
-    loop = m.loop(label, m.block(null, [...bodySchedule, ...advance, ...backedge]));
+    loop = m.loop(label, m.block(null, [...bodySchedule, ...(endIndexed ? [] : advance), ...backedge]));
   }
+  const groupCount = m.i32.shr_u(getCount(), m.i32.const(Math.log2(width)));
+  const setup = endIndexed
+    ? [
+      m.local.set(savedCount, m.i32.mul(groupCount, m.i32.const(-width * 16))),
+      // Advance each cursor to its value at the start of the tail. The
+      // negative displacement then visits the body in original order.
+      ...[...strides.keys()].map(i => m.local.set(i, m.i32.sub(get(i), groups()))),
+    ]
+    : [m.local.set(savedCount, groupCount)];
   const minBlocks = kind === "bitwise-loads-desc" ? 4096 :
     selection === "i16-pair" ? 1024 : counted ? 256 : width * 4;
   const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
@@ -299,7 +338,7 @@ export function groupVectorStores(
         m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)),
       ),
       m.if(valid, counted ? m.block(null, [
-        m.local.set(savedCount, m.i32.shr_u(getCount(), m.i32.const(Math.log2(width)))),
+        ...setup,
         m.local.set(count, m.i32.and(getCount(), m.i32.const(width - 1))),
         loop,
       ]) : loop),
