@@ -258,6 +258,20 @@ overlap, output before traps, and short tails with plain SIMD.
 alternates SIMD results and GP word results. `gp4` computes the grouped
 loop in GP words and uses SIMD for cleanup.
 
+On M4, each cell below shows the previous transform followed by the best
+tested width for that engine at 1 MiB, in MiB/s. V8 uses four blocks in the
+comparison, and JavaScriptCore and Wago use eight.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| RAID parity | 25,697 → 27,934 | 27,245 → 27,703 | 26,123 → 26,645 |
+| Masked delta | 25,686 → 27,864 | 27,078 → 27,660 | 26,197 → 25,975 |
+| Bitmap clear | 25,967 → 27,693 | 26,837 → 27,362 | 26,110 → 27,241 |
+
+At 64 KiB, Wago's sixteen-block schedule gained 6–7% across the three
+kernels. The mixed four-block and all-GP schedules were slower across all
+three engines at both sizes. [Raw schedule sweep](ternary-results/arm64).
+
 ```sh
 node corpora/stream-cursors/build-ternary.mjs "$arch"
 out="build/stream-ternary/results-$arch"
