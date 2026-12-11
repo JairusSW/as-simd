@@ -171,6 +171,17 @@ fixture. The M4 ran on battery with background virtualization and desktop
 activity. [Mask layouts](mask-results/arm64), [shared gates](mask-follow/arm64),
 [adaptive sweep](mask-adaptive/arm64), [repeat](mask-repeat/arm64).
 
+On Ryzen, GP reloads reduced Twitter decoding from 10,489 to 9,178 MiB/s
+on V8, from 10,736 to 9,152 on JavaScriptCore, and from 8,167 to 7,179 on
+Wago. The half-SIMD schedule reduced the loss. The shared SIMD maximum
+alone stayed closer to the prior profile. These experiments are opt-in
+on x64. [Ryzen mask layouts](mask-results/x64), [Ryzen repeat](mask-follow/x64).
+
+The M4 JavaScriptCore size sweep compared the selected default with the
+prior transform on 33-byte to 4 KiB buffers. The mixed fixture gained
+4–7% above 80 bytes. The 608-byte dense two-byte fixture lost 7%, and
+the 2,432-byte version stayed within 1%. [Short-buffer samples](mask-short/arm64).
+
 Use `AS_SIMD_UTF_CONTINUATION=0` to compare with the prior transform.
 The build checks per-byte mutations across all four input vectors, along
 with lookup-table mutation, overlap, bounds traps, and composition with
@@ -194,6 +205,11 @@ UTF_FIXED_BASELINE=mask-control python3 ~/benchmark-lock.py --wait --owner as-si
 UTF_FIXED_BASELINE=mask-control node corpora/utf-as/fixed-width/report.mjs \
   "$arch" wiki "$wiki" "$out" '' plain mask-loads mask-adaptive
 ```
+
+Use `arch=x64` for the first two sweeps on Hub. Measure and report
+`plain mask-words mask-mixed mask-loads` for the first sweep and
+`mask-loads mask-mixed-loads mask-gate mask-load-gate` for the follow-up.
+Build those profiles with the same names before timing them.
 
 ## Reproduce
 
