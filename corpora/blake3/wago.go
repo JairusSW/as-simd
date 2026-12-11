@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -113,6 +113,8 @@ func main() {
 			profiles = append(profiles, "word-locals-scratch-1", "word-add32-lanes", "word-add32-carry", "word-rotate32", "word-lanes-rotate", "word-carry-rotate")
 		case "offsets":
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
+		case "privacy":
+			profiles = append(profiles, "word-private-base", "word-private-expose", "word-private-inline", "word-private-expose-masks", "word-private-masks")
 		case "scalar-batches", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose":
 			schedules := map[string][]string{
 				"scalar-batches": {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},

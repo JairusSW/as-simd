@@ -27,6 +27,7 @@ if (suite === "scratch") profiles.push("word-locals-scoped", "word-locals-scratc
 if (suite === "arithmetic") profiles.push("word-locals-scratch-1", "word-add32-fused", "word-add32-lanes", "word-add32-carry", "word-rotate32");
 if (suite === "combined") profiles.push("word-locals-scratch-1", "word-add32-lanes", "word-add32-carry", "word-rotate32", "word-lanes-rotate", "word-carry-rotate");
 if (suite === "offsets") profiles.push("word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets");
+if (suite === "privacy") profiles.push("word-private-base", "word-private-expose", "word-private-inline", "word-private-expose-masks", "word-private-masks");
 const maxSize = 1024 * 1024;
 const input = Uint8Array.from({ length: maxSize }, (_, i) => i % 251);
 const variants = [];

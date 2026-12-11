@@ -13,7 +13,8 @@ case "$suite" in
   arithmetic) profiles="plain-simd upstream-swar optimized-simd word-locals-scratch-1 word-add32-fused word-add32-lanes word-add32-carry word-rotate32";;
   combined) profiles="plain-simd upstream-swar optimized-simd word-locals-scratch-1 word-add32-lanes word-add32-carry word-rotate32 word-lanes-rotate word-carry-rotate";;
   offsets) profiles="plain-simd upstream-swar optimized-simd word-lanes-rotate word-carry-rotate word-lanes-offsets word-carry-offsets";;
-  *) echo "Usage: $0 [blake-as checkout] [all|reuse|locals|scopes|scratch|arithmetic|combined|offsets]" >&2; exit 2;;
+  privacy) profiles="plain-simd upstream-swar optimized-simd word-private-base word-private-expose word-private-inline word-private-expose-masks word-private-masks";;
+  *) echo "Usage: $0 [blake-as checkout] [all|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy]" >&2; exit 2;;
 esac
 revision=8fe38da6d569e0366fe2de6a6b43bff4a56d49b9
 mkdir -p "$out/upstream"
@@ -38,7 +39,7 @@ for profile in $profiles; do
     polyfill) optimize=0; set -- --disable simd --transform ./transform --exportRuntime;;
     optimized-simd) set -- --enable simd --transform ./transform;;
     optimized-swar) set -- --disable simd --transform ./transform --exportRuntime;;
-    assignments|reuse-results|word-locals*|word-add32-*|word-rotate32|word-*-rotate|word-*-offsets)
+    assignments|reuse-results|word-locals*|word-add32-*|word-rotate32|word-*-rotate|word-*-offsets|word-private-*)
       words=1
       if [ "$profile" != assignments ]; then reuse=1; fi
       case "$profile" in
@@ -50,6 +51,15 @@ for profile in $profiles; do
         word-locals-scratch-*) scopes=1; scratch=${profile##*-};;
         word-add32-*) locals=1; scopes=1; scratch=1; add32=${profile##*-};;
         word-rotate32) locals=1; scopes=1; scratch=1; rotate32=scalar;;
+        word-private-*)
+          locals=1; scopes=1; add32=lanes; rotate32=scalar; offsets=1
+          case "$profile" in
+            word-private-base) scratch=1;;
+            word-private-expose) scratch=expose; inline=1;;
+            word-private-inline) scratch=private; inline=1;;
+            word-private-expose-masks) scratch=expose; inline=masks;;
+            word-private-masks) scratch=private; inline=masks;;
+          esac;;
         word-*-rotate|word-*-offsets)
           locals=1; scopes=1; scratch=1; rotate32=scalar
           add32=${profile#word-}
@@ -69,5 +79,5 @@ for profile in $profiles; do
 done
 case "$suite" in
   all) node corpora/blake3/run.mjs "$out" check-polyfill;;
-  reuse|locals|scopes|scratch|arithmetic|combined|offsets) node corpora/blake3/run.mjs "$out" check "$suite";;
+  reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy) node corpora/blake3/run.mjs "$out" check "$suite";;
 esac

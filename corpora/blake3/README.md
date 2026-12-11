@@ -297,6 +297,25 @@ The immediate-offset rewrite emits 64-bit Wasm loads and stores with literal off
 
 Build with `sh corpora/blake3/build.sh /path/to/blake-as offsets` and use `offsets` as the final runner argument. The x64 JavaScriptCore arithmetic preset emits its measured candidate byte-for-byte. Set `AS_SIMD_WORD_IMMEDIATE_OFFSETS=1` to select the measured offset schedule for V8 or Wago. [V8 samples](../results/hub-blake3-offsets-node-forward.jsonl), [JavaScriptCore samples](../results/hub-blake3-offsets-bun-forward.jsonl), [Wago samples](../results/hub-blake3-offsets-wago-forward.jsonl).
 
+## Private scratch
+
+The `privacy` suite compares the x64 packed-word arithmetic and literal-offset
+build with four variants. `word-private-expose` inlines the word helpers and
+runs cleanup. `word-private-inline` adds private scratch localization to the
+same build. `word-private-expose-masks` and `word-private-masks` make the
+same comparison with the extra inlining limited to mask helpers.
+The suite also includes plain SIMD, upstream SWAR, and optimized SIMD.
+
+```sh
+sh corpora/blake3/build.sh ../blake-as privacy
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 private scratch' -- \
+  node corpora/blake3/run.mjs build/corpora/blake3 forward privacy
+```
+
+Repeat with `reverse` and with Bun. Pass `privacy` as the last argument to
+the Wago runner. The build checks reference digests before measuring the
+64 KiB and 1 MiB hashes.
+
 ## Scalar chunk batches
 
 The pinned v0.2.0 SIMD compressor also has an automatic GP schedule for
