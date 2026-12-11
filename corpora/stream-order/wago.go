@@ -52,11 +52,15 @@ func main() {
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
+	mapOutputs := len(os.Args) == 6 && os.Args[5] == "map-outputs"
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
 		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "map-outputs":
+			profiles = []string{"plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"}
+			kernels = []string{"exposureAndHighlights", "mixAndResidual", "gainAndConjugate"}
 		case "text-statistics", "text-statistics-hand", "word-text-statistics", "word-text-hand", "word-text-shared":
 			profiles = []string{"plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"}
 			kernels = []string{"summarizeJson", "summarizeCsv"}
@@ -174,7 +178,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || textStatistics) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || textStatistics || mapOutputs) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -224,6 +228,9 @@ func main() {
 		outSize *= 2
 		modulePrefix = "app-"
 	}
+	if mapOutputs {
+		outSize *= 2
+	}
 	for _, name := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], modulePrefix+name+".wasm"))
 		must(err)
@@ -259,6 +266,9 @@ func main() {
 	zeroes := make([]byte, outSize)
 	for _, kernel := range kernels {
 		arguments := func(v variant) []uint64 {
+			if mapOutputs {
+				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
+			}
 			if mapFusion || textStatistics {
 				return []uint64{v.args[0], v.args[1], v.args[3]}
 			}

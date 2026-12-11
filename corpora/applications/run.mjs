@@ -50,19 +50,20 @@ for (const path of [baseline, candidate]) {
 }
 for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
-  const calls = variants.map(({ exports, base }) =>
-    fn.length === 2
-      ? () => exports[name](base, length / 16)
-      : fn.length === 3
-        ? () => exports[name](base + length * 3, base, length / 16)
-        : () =>
-            exports[name](
-              base + length * 3,
-              base,
-              base + length + 16,
-              length / 16,
-            ),
-  );
+  const calls = variants.map(({ exports, base }) => {
+    const blocks = length / 16;
+    const dst = base + length * 3;
+    const secondSource = base + length + 16;
+    switch (fn.length) {
+      case 2: return () => exports[name](base, blocks);
+      case 3: return () => exports[name](dst, base, blocks);
+      case 4: return () => exports[name](dst, base, secondSource, blocks);
+      case 5:
+        assert.equal(outputSpans, 2, name);
+        return () => exports[name](dst, dst + length, base, secondSource, blocks);
+      default: throw new Error(`unsupported benchmark arity for ${name}`);
+    }
+  });
   const outputs = variants.map(({ view }, i) => {
     view().fill(0, length * 3);
     return [calls[i](), view().slice(length * 3, length * (3 + outputSpans))];

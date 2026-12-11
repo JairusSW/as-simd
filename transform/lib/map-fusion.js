@@ -270,11 +270,63 @@ function loopLocals(stages) {
 }
 function invariantBases(stages, reductions = []) {
     const { indices, offsets } = loopLocals([...stages, ...reductions]);
-    const { blocks, dst } = stages[0];
-    const invariants = new Set([blocks, dst, ...stages.flatMap(stage => stage.sources)]);
+    const { blocks } = stages[0];
+    const invariants = new Set([blocks, ...stages.flatMap(stage => [stage.dst, ...stage.sources])]);
     return ![...indices].some(n => invariants.has(n) || offsets.has(n)) &&
         ![...offsets].some(n => invariants.has(n)) &&
         !reductions.some(({ accumulator }) => invariants.has(accumulator) || indices.has(accumulator) || offsets.has(accumulator));
+}
+function independentMaps(children, start, first) {
+    const stages = [first];
+    if (first.sources.includes(first.dst))
+        return stages;
+    const outputs = new Set([first.dst]);
+    const sources = new Set(first.sources);
+    for (let i = start + 2; i + 1 < children.length && stages.length < 4; i += 2) {
+        const next = mapLoop(children[i], children[i + 1]);
+        if (!next || next.blocks !== first.blocks || outputs.has(next.dst) || sources.has(next.dst) ||
+            next.sources.some(src => outputs.has(src) || src === next.dst) ||
+            !next.sources.some(src => sources.has(src)) || !invariantBases([...stages, next]))
+            break;
+        stages.push(next);
+        outputs.add(next.dst);
+        for (const src of next.sources)
+            sources.add(src);
+    }
+    return stages;
+}
+const wordOperations = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
+function sharedWordMap(expr) {
+    const n = b.getExpressionInfo(expr);
+    if (n.id === b.LoadId)
+        return true;
+    if (n.id === b.ConstId)
+        return n.type === b.v128;
+    if (n.id !== b.BinaryId)
+        return false;
+    const op = n;
+    return wordOperations.has(op.op) && sharedWordMap(op.left) && sharedWordMap(op.right);
+}
+function mapWord(m, expr, lane, load) {
+    const n = b.getExpressionInfo(expr);
+    if (n.id === b.LoadId)
+        return load();
+    if (n.id === b.ConstId) {
+        const bytes = n.value;
+        let bits = 0n;
+        for (let i = 0; i < 8; i++)
+            bits |= BigInt(bytes[lane * 8 + i] & 255) << BigInt(i * 8);
+        return m.i64.const(BigInt.asIntN(64, bits));
+    }
+    const op = n;
+    const left = mapWord(m, op.left, lane, load);
+    const right = mapWord(m, op.right, lane, load);
+    switch (op.op) {
+        case b.AndVec128: return m.i64.and(left, right);
+        case b.OrVec128: return m.i64.or(left, right);
+        case b.XorVec128: return m.i64.xor(left, right);
+        default: return m.i64.and(left, m.i64.xor(right, m.i64.const(-1)));
+    }
 }
 class SubstituteLoad extends ExpressionRewriter {
     replace(value, privateLoads) {
@@ -303,6 +355,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
     scanRewrites = 0;
     scanSchedule;
+    parallelOutputs = process.env["AS_SIMD_MAP_OUTPUTS"];
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
     statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
@@ -366,6 +419,16 @@ export class VectorMapFusion extends ExpressionRewriter {
                 }
             }
             if (stages.length === 1 && !reductions.length) {
+                const choice = this.parallelOutputs;
+                if (choice === "1" || choice === "4" || choice === "mixed" || choice === "extract") {
+                    const outputs = independentMaps(children, i, first);
+                    if (outputs.length > 1) {
+                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), choice));
+                        this.rewrites++;
+                        i += outputs.length * 2 - 1;
+                        continue;
+                    }
+                }
                 merged.push(children[i]);
                 continue;
             }
@@ -374,6 +437,77 @@ export class VectorMapFusion extends ExpressionRewriter {
             i = end - 1;
         }
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
+    }
+    fuseOutputs(stages, original, schedule) {
+        const m = this.module;
+        const { blocks, label } = stages[0];
+        const { indices, offsets } = loopLocals(stages);
+        const api = b;
+        const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
+        const outputs = stages.map(stage => stage.dst);
+        const sources = [...new Set(stages.flatMap(stage => stage.sources))];
+        const cursors = new Map([...sources, ...outputs].map(ptr => [ptr, slot(b.i32)]));
+        const vectors = new Map(sources.map(src => [src, slot(b.v128)]));
+        const remaining = slot(b.i32), span = slot(b.i64), capacity = slot(b.i64);
+        const get = (n) => m.local.get(n, b.i32);
+        const c = (n) => m.i32.const(n);
+        const cursor = (n) => get(cursors.get(n));
+        const vector = (n) => m.local.get(vectors.get(n), b.v128);
+        const extend = (n) => m.i64.extend_u(get(n));
+        const end = (n) => m.i64.add(extend(n), m.local.get(span, b.i64));
+        const disjoint = (a, d) => m.i32.or(m.i64.le_u(end(a), extend(d)), m.i64.le_u(end(d), extend(a)));
+        const checks = [...cursors.keys()].map(ptr => m.i64.le_u(end(ptr), m.local.get(capacity, b.i64)));
+        for (let i = 0; i < outputs.length; i++) {
+            for (const src of sources)
+                checks.push(disjoint(outputs[i], src));
+            for (const other of outputs.slice(0, i))
+                checks.push(disjoint(outputs[i], other));
+        }
+        const replace = new SubstituteLoad(m);
+        const eligible = stages.map(stage => sharedWordMap(stage.value));
+        const useWords = (schedule === "mixed" || schedule === "extract") && eligible.includes(false);
+        const vectorSources = useWords && schedule === "mixed"
+            ? new Set(stages.flatMap((stage, i) => eligible[i] ? [] : stage.sources))
+            : new Set(sources);
+        const emit = (offset) => [
+            ...[...vectorSources].map(src => m.local.set(vectors.get(src), m.v128.load(offset, 1, cursor(src)))),
+            ...stages.flatMap((stage, i) => {
+                if (!useWords || !eligible[i])
+                    return [m.v128.store(offset, 1, cursor(stage.dst), replace.replace(stage.value, stage.sources.map(vector)))];
+                return [0, 1].map(lane => {
+                    let next = 0;
+                    const load = () => {
+                        const src = stage.sources[next++];
+                        return schedule === "extract" ? m.i64x2.extract_lane(vector(src), lane) :
+                            m.i64.load(offset + lane * 8, 1, cursor(src));
+                    };
+                    return m.i64.store(offset + lane * 8, 1, cursor(stage.dst), mapWord(m, stage.value, lane, load));
+                });
+            }),
+        ];
+        const run = (width, suffix) => {
+            const loop = label + "-as-simd-outputs-" + suffix;
+            const enough = () => m.i32.ge_u(get(remaining), c(width));
+            return m.if(enough(), m.loop(loop, m.block(null, [
+                ...Array.from({ length: width }, (_, i) => i * 16).flatMap(emit),
+                ...[...cursors.values()].map(ptr => m.local.set(ptr, m.i32.add(get(ptr), c(16 * width)))),
+                m.local.set(remaining, m.i32.sub(get(remaining), c(width))),
+                m.br(loop, enough()),
+            ])));
+        };
+        const fast = m.block(null, [
+            ...[...cursors].map(([ptr, local]) => m.local.set(local, get(ptr))),
+            m.local.set(remaining, get(blocks)),
+            ...(schedule === "1" ? [] : [run(4, "group")]), run(1, "tail"),
+            ...[...indices].map(index => m.local.set(index, get(blocks))),
+            ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
+        ]);
+        const guard = m.if(m.i32.ge_u(get(blocks), c(4)), m.block(null, [
+            m.local.set(span, m.i64.shl(extend(blocks), m.i64.const(4))),
+            m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
+            checks.reduce((a, d) => m.i32.and(a, d)),
+        ], b.i32), c(0));
+        return m.if(guard, fast, m.block(null, original));
     }
     fuseScans(scans) {
         const m = this.module;
