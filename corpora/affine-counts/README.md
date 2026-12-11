@@ -86,6 +86,10 @@ and input hashes, and sample medians. Build checks compare outputs against
 plain SIMD and a scalar oracle for unaligned inputs, all-match lanes, batch
 boundaries, live locals, wrapping totals, and memory traps.
 
+For the SIMD-free compatibility build, compile `index.ts` with the
+as-simd transform and omit `--enable simd`. Both architecture hints
+passed the same output oracle and Wasm validation with SIMD disabled.
+
 Use `sh corpora/affine-counts/build-preset.sh "$arch"` to check the defaults
 against the measured code and to build the handwritten head-to-head.
 Under the shared host lock, run `measure-preset.sh` with the same arguments
