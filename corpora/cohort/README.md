@@ -100,6 +100,15 @@ backedges. A group count decrements once per unrolled group. The destination
 cursor variant (`AS_SIMD_STORE_SENTINEL=unary`) instead compares the pointer
 already updated by the store loop against its final value.
 
+At 64 KiB, the default threshold loop reached 72,767 MiB/s against
+95,253 for handwritten SIMD. At 1 MiB it reached 57,503 against 54,013.
+The two-vector and eight-vector schedules lost throughput on the seven
+single-input kernels at 64 KiB. The end-cursor profile held near parity on
+the threshold kernel at 64 KiB and gained 3.5% at 1 MiB. The apparent 6.3%
+aggregate end-cursor gain at 64 KiB included a disrupted conjugation run
+in one process order. The end-cursor rewrite remains opt-in.
+[Manifest, paired samples and per-kernel rates](results/jsc-streams).
+
 ```sh
 node corpora/cohort/build-v8-streams.mjs jsc
 out=build/jsc-streams/results

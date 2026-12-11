@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import b from "assemblyscript/binaryen";
 
 const [engine = "v8"] = process.argv.slice(2);
 assert.ok(engine === "v8" || engine === "jsc");
@@ -49,6 +50,28 @@ if (engine === "jsc") {
   const digest = profile => createHash("sha256").update(readFileSync(`${out}/${profile}.wasm`)).digest("hex");
   const sha256 = Object.fromEntries(Object.keys(profiles).map(profile => [profile, digest(profile)]));
   assert.equal(new Set(Object.values(sha256)).size, Object.keys(profiles).length);
+  function bodies(profile) {
+    const wasm = b.readBinary(readFileSync(`${out}/${profile}.wasm`));
+    try {
+      const bodies = new Map();
+      for (let i = 0; i < wasm.getNumExports(); i++) {
+        const { name, kind, value } = b.getExportInfo(wasm.getExportByIndex(i));
+        if (kind === b.ExternalFunction && !name.startsWith("__"))
+          bodies.set(name, b.emitText(b.getFunctionInfo(wasm.getFunction(value)).body));
+      }
+      return bodies;
+    } finally {
+      wasm.dispose();
+    }
+  }
+  const unary = ["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain",
+    "vectorBias", "complexConjugate", "packedByteSwap"];
+  const baseline = bodies("default");
+  assert.equal(baseline.size, 24);
+  for (const profile of ["compact", "pairs2", "groups8", "end-cursor"]) {
+    const changed = [...bodies(profile)].filter(([name, body]) => baseline.get(name) !== body).map(([name]) => name);
+    assert.deepEqual(new Set(changed), new Set(unary), profile);
+  }
   const manifest = {
     arch: "arm64",
     commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
