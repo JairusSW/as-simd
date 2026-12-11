@@ -3,6 +3,7 @@ import {
   BlockStatement,
   ForStatement,
   CallExpression,
+  CommonFlags,
   DeclarationStatement,
   DoStatement,
   Expression,
@@ -165,11 +166,15 @@ function reduction(
 
 // Group bytes that move the same distance from the same source word.
 // Limit the number of groups so irregular shuffles retain their normal lowering.
+type PackedShuffle = ((words: string[]) => string[]) & { laneScratch?: boolean };
+type ReverseMode = "lanes" | "wide" | "stages";
+
 function shuffleWords(
   expr: CallExpression,
   injected: readonly string[],
   vectors?: Set<string>,
-) {
+  reverse?: { prefix: string; mode: ReverseMode },
+): PackedShuffle | undefined {
   const member = expr.expression;
   if (
     !(member instanceof PropertyAccessExpression) ||
@@ -196,6 +201,7 @@ function shuffleWords(
     return;
   const bytes = 16 / count;
   const groups = [new Map<number, bigint>(), new Map<number, bigint>()];
+  const sources: number[] = [];
   for (let i = 0; i < count; i++) {
     const lane = expr.args[i + 2];
     if (!(lane instanceof IntegerLiteralExpression)) return;
@@ -205,12 +211,42 @@ function shuffleWords(
     for (let j = 0; j < bytes; j++) {
       const from = src * bytes + j,
         to = i * bytes + j;
+      if (reverse) sources.push(from);
       const key = (from >> 3) * 16 + (to % 8) - (from % 8) + 7;
       const half = groups[to >> 3];
       half.set(key, (half.get(key) ?? 0n) | (255n << BigInt(8 * (from % 8))));
     }
   }
-  if (groups.some((g) => g.size > 4)) return;
+  const complex = groups.some(g => g.size > 4);
+  if (reverse) {
+    const startOfReverse = (at: number, size: number) => {
+      const start = sources[at] - (size - 1);
+      if (start < 0 || start % size !== 0) return undefined;
+      for (let byte = 1; byte < size; byte++)
+        if (sources[at + byte] !== sources[at] - byte) return undefined;
+      return start;
+    };
+    const halves = [0, 8].map(at => {
+      const whole = startOfReverse(at, 8);
+      if (whole !== undefined) return (words: string[]) =>
+        `${reverse.prefix}.${reverse.mode === "stages" ? "exchangeByteWord" : "reverse64"}(${words[whole >> 3]})`;
+      const low = startOfReverse(at, 4), high = startOfReverse(at + 4, 4);
+      if (low === undefined || high === undefined) return undefined;
+      if (reverse.mode !== "lanes" && low % 8 === 0 && high === low + 4) return (words: string[]) =>
+        `${reverse.prefix}.${reverse.mode === "stages" ? "exchangeBytePairs" : "reverse32Pair"}(${words[low >> 3]})`;
+      const lane = (words: string[], from: number) =>
+        `u64(${reverse.prefix}.reverse32(u32(${words[from >> 3]}${from % 8 ? " >> 32" : ""})))`;
+      return (words: string[]) => `${lane(words, low)} | (${lane(words, high)} << 32)`;
+    });
+    if (halves.every(half => half !== undefined)) {
+      const result: PackedShuffle = words => halves.map(half => half!(words));
+      // A lane shuffle that previously used the portable constructor writes
+      // its lane scratch. Existing packed shuffles already use the generic slot.
+      if (complex && ns === "i8x16") result.laneScratch = true;
+      return result;
+    }
+  }
+  if (complex) return;
   return (words: string[]) =>
     groups.map((g) =>
       Array.from(g, ([key, mask]) => {
@@ -376,6 +412,7 @@ export function lowerWordExpressions(
   injected: readonly string[],
   inlineHelpers: false | "masks" | "all",
   byteCounts: string,
+  speedBuild: boolean,
   statement?: (text: string) => Statement,
 ): string[] {
   const reserved = new Set([
@@ -442,7 +479,15 @@ export function lowerWordExpressions(
   const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
   const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"
     ? wordHelpers(source) : undefined;
+  const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
+  const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
+  const reverseMode = process.env["AS_SIMD_WORD_REVERSE"];
+  const reverse: { prefix: string; mode: ReverseMode } | undefined =
+    reverseMode === "wide" || reverseMode === "lanes" || reverseMode === "stages"
+    ? { prefix, mode: reverseMode } : undefined;
+  const packedShuffle = (expr: CallExpression, vectors?: Set<string>) =>
+    shuffleWords(expr, injected, vectors, reverse);
   const { add32, rotate32 } = packedArithmeticSchedule();
   const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
   const target = simdTarget();
@@ -490,7 +535,7 @@ export function lowerWordExpressions(
     const target = initializer.expression;
     return op === "load" || (standaloneValues && Boolean(
       operations.has(op ?? "") || laneOperation(initializer, injected) ||
-      wordShift(initializer, injected) || shuffleWords(initializer, injected) ||
+      wordShift(initializer, injected) || packedShuffle(initializer) ||
       (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
         /^i(?:8x16|16x8|32x4|64x2)$/.test(target.text))
     ));
@@ -508,7 +553,7 @@ export function lowerWordExpressions(
     const ambiguous = new Set<string>();
     const vectorAliases = new Map<string, IdentifierExpression>();
     const vectorScopes = new Map<string, Node>();
-    const declarations = splitLocals ? new Map<string, VariableDeclaration>() : undefined;
+    const declarations = splitLocals || splitCaptures ? new Map<string, VariableDeclaration>() : undefined;
     for (const p of fn.signature.parameters) {
       seen.add(p.name.text);
       if (simpleType(p.type, "v128")) {
@@ -534,7 +579,8 @@ export function lowerWordExpressions(
       if (n instanceof FunctionDeclaration) nested = true;
       if (n instanceof VariableDeclaration) {
         const name = n.name.text;
-        declarations?.set(name, n);
+        if (splitLocals || (n.flags & CommonFlags.Const && n.initializer && operation(n.initializer) === "load"))
+          declarations?.set(name, n);
         if (seen.has(name)) ambiguous.add(name);
         seen.add(name);
         if (scope && indexed && addressType(n.type ?? undefined))
@@ -597,7 +643,7 @@ export function lowerWordExpressions(
         if (op === "store" && parent.args[1] === node ||
             op && operations.has(op) || laneOperation(parent, injected) ||
             wordShift(parent, injected) || unaryPermutation(parent) ||
-            reduction(parent, injected) || shuffleWords(parent, injected, vectors)) return;
+            reduction(parent, injected) || packedShuffle(parent, vectors)) return;
       }
       privateValues.delete(node.text);
     });
@@ -646,19 +692,20 @@ export function lowerWordExpressions(
         (packed && node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression);
       const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
       const reduce = reduction(node, injected);
-      const value = !store && !reduce && standaloneValues &&
-        (pairInput || operations.has(operation(node) ?? "") ||
+      const value = !store && !reduce && (pairInput || standaloneValues &&
+        (operations.has(operation(node) ?? "") ||
           laneOperation(node, injected) || wordShift(node, injected) || unaryPermutation(node) ||
-          (packed && shuffleWords(node, injected, vectors)) ||
-          (reuse !== undefined && standaloneShuffles && shuffleWords(node, injected, vectors)));
+          (packed && packedShuffle(node, vectors)) ||
+          (reuse !== undefined && standaloneShuffles && packedShuffle(node, vectors))));
       if (previous && !value) return;
       if (!store && !reduce && !value) {
         if (packed) return;
-        const shuffle = standaloneShuffles && shuffleWords(node, injected);
+        const shuffle = standaloneShuffles && packedShuffle(node);
         if (!shuffle) return;
         const [lo, hi] = shuffle(["a.lo", "a.hi", "b.lo", "b.hi"]);
+        const publish = shuffle.laneScratch ? "remember_i8x16_high" : "remember";
         const body = `const lo: u64 = ${lo}; const hi: u64 = ${hi};
-          ${prefix}.remember(hi); return new ${prefix}.Vector(lo, hi);`;
+          ${prefix}.${publish}(hi); return new ${prefix}.Vector(lo, hi);`;
         const key = "shuffle" + body;
         let name = helpers.get(key);
         if (!name) {
@@ -778,12 +825,13 @@ export function lowerWordExpressions(
         const lane = laneOperation(expr, injected);
         const shuffle =
           process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
-          shuffleWords(expr, injected, bindings ? undefined : vectors);
+          packedShuffle(expr, bindings ? undefined : vectors);
         const shift = standaloneValues && wordShift(expr, injected);
         if (!op && !lane && !shuffle && !shift && !permutation) return;
         if (op !== "load") vectorOps++;
         let low: string, high: string;
         let publishI32 = false;
+        let shuffleLaneScratch = false;
         if (
           op === "load" &&
           (expr.args.length === 1 || expr.args.length === 2)
@@ -820,10 +868,12 @@ export function lowerWordExpressions(
           if (!word) return;
           [low, high] = permutation([word + "lo", word + "hi"]);
         } else if (shuffle) {
+          if (pairInput && shuffle.laneScratch) return;
           const a = match(expr.args[0], bindings);
           const b = match(expr.args[1], bindings);
           if (!a || !b) return;
           [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
+          shuffleLaneScratch = shuffle.laneScratch === true;
         } else if (shift) {
           const word = match(expr.args[0], bindings);
           const amount = expr.args[1];
@@ -941,7 +991,7 @@ export function lowerWordExpressions(
         steps.push(
           `const ${name}lo = ${low}; const ${name}hi = ${high}; ` +
           (publishI32 ? `${prefix}.remember_i32x4_high(${name}hi); ` : "") +
-          `${prefix}.remember(${name}hi);`,
+          `${prefix}.${shuffleLaneScratch ? "remember_i8x16_high" : "remember"}(${name}hi);`,
         );
         return name;
       };

@@ -6,6 +6,29 @@ export { remember_i32x4_high } from "./lanes";
 export { remember_i8x16_high } from "./lanes";
 export { v128_swar as lane } from "./fallback";
 
+@inline export function reverse32(value: u32): u32 {
+  return bswap(value);
+}
+
+@inline export function reverse64(value: u64): u64 {
+  return bswap(value);
+}
+
+@inline export function reverse32Pair(value: u64): u64 {
+  return rotr(bswap(value), 32);
+}
+
+@inline export function exchangeBytePairs(value: u64): u64 {
+  const bytes: u64 = 0x00ff00ff00ff00ff;
+  const halfwords: u64 = 0x0000ffff0000ffff;
+  const paired = ((value & bytes) << 8) | ((value >> 8) & bytes);
+  return ((paired & halfwords) << 16) | ((paired >> 16) & halfwords);
+}
+
+@inline export function exchangeByteWord(value: u64): u64 {
+  return rotr(exchangeBytePairs(value), 32);
+}
+
 @inline function broadcastProduct(word: u64, factor: u64, bias: u64): u64 {
   const even: u64 = 0x0000ffff0000ffff;
   // A 16-bit product plus a 16-bit bias still fits one 32-bit slot.
