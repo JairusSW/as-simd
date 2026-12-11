@@ -484,11 +484,22 @@ export class VectorLoopUnroller {
         const countMode = process.env["AS_SIMD_BATCH_SINGLE"] ?? countPreset;
         const countSchedule = countMode === "simple" || countMode === "compare" ? countMode : "any";
         const countWidth = countSchedule === "any" ? Number(countMode) : 4;
+        const affine = process.env["AS_SIMD_BATCH_AFFINE"];
+        const affineWidth = Number(affine);
+        const wideAffine = process.env["AS_SIMD_BATCH_AFFINE_LANES"] === "16";
+        const canBatchAffine = !tail && batchCounts && [2, 4, 8].includes(affineWidth) &&
+            strides.size === 1 && budget.loads >= 1 && budget.loads <= 2 && !budget.stores;
         if (header && !tail && batchCounts && [2, 4, 8].includes(countWidth) &&
             strides.size === 1 && budget.loads === 1 && !budget.stores) {
             const [cursor, step] = strides.entries().next().value;
             if (step === 16) {
                 batchedCounts = batchMaskCounts(m, func, body, cursor, label + "-lane-count", () => m.i32.ge_u(getCount(), m.i32.const(128)), (value, i) => new InductionOffsets(m, strides, i).copy(value), { counter: counterIndex, width: countWidth, schedule: countSchedule });
+            }
+        }
+        if (!batchedCounts && header && canBatchAffine) {
+            const [cursor, step] = strides.entries().next().value;
+            if (step === 16 || step === 32) {
+                batchedCounts = batchMaskCounts(m, func, body, cursor, label + "-affine-count", () => m.i32.ge_u(getCount(), m.i32.const(64)), (value, i) => new InductionOffsets(m, strides, i).copy(value), { counter: counterIndex, width: affineWidth, schedule: "any", affineStep: step, wide: wideAffine });
             }
         }
         const groupedCursor = !range && simdTarget() === "x64" && budget.loads >= 2 &&
@@ -530,6 +541,11 @@ export class VectorLoopUnroller {
             if (windowed && inclusive && step === 16 && strides.size === 1 &&
                 budget.loads === 1 && !budget.stores && batchCounts) {
                 batchedCounts = batchMaskCounts(m, func, body, induction.index, label + "-counts", () => m.i32.and(m.copyExpression(guard.condition), m.i32.ge_u(distance(), m.i32.const(127 * step))), (x, i) => new InductionOffsets(m, strides, i).copy(x));
+            }
+            if (!batchedCounts && canBatchAffine && (step === 16 || step === 32)) {
+                batchedCounts = batchMaskCounts(m, func, body, induction.index, label + "-affine-count", () => m.i32.and(m.copyExpression(guard.condition), inclusive
+                    ? m.i32.ge_u(distance(), m.i32.const(63 * step))
+                    : m.i32.gt_u(distance(), m.i32.const(63 * step))), (x, i) => new InductionOffsets(m, strides, i).copy(x), { width: affineWidth, schedule: "any", affineStep: step, wide: wideAffine });
             }
             if (windowed && simdTarget() !== "x64")
                 return batchedCounts ? m.block(null, [batchedCounts, expr]) : expr;

@@ -12,6 +12,11 @@ const byteComparisons = new Set([
     b.GeSVecI8x16,
     b.GeUVecI8x16,
 ]);
+const halfwordComparisons = new Set([
+    b.EqVecI16x8, b.NeVecI16x8, b.LtSVecI16x8, b.LtUVecI16x8,
+    b.LeSVecI16x8, b.LeUVecI16x8, b.GtSVecI16x8, b.GtUVecI16x8,
+    b.GeSVecI16x8, b.GeUVecI16x8,
+]);
 function independent(expr, counters, extended = false) {
     const n = b.getExpressionInfo(expr);
     const operand = (child) => independent(child, counters, extended);
@@ -49,18 +54,18 @@ function independent(expr, counters, extended = false) {
             return false;
     }
 }
-function canonicalMask(expr) {
+function canonicalMask(expr, comparisons = byteComparisons) {
     const n = b.getExpressionInfo(expr);
     if (n.id === b.BlockId)
-        return canonicalMask(n.children.at(-1));
+        return canonicalMask(n.children.at(-1), comparisons);
     if (n.id === b.UnaryId && n.op === b.NotVec128)
-        return canonicalMask(n.value);
+        return canonicalMask(n.value, comparisons);
     if (n.id !== b.BinaryId)
         return false;
     const op = n;
-    return byteComparisons.has(op.op) ||
+    return comparisons.has(op.op) ||
         ([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(op.op) &&
-            canonicalMask(op.left) && canonicalMask(op.right));
+            canonicalMask(op.left, comparisons) && canonicalMask(op.right, comparisons));
 }
 function comparisonMask(m, expr) {
     if (canonicalMask(expr))
@@ -139,23 +144,103 @@ function vectorMask(m, expr, schedule) {
         default: return { bits: m.v128.xor(a.bits, c.bits), high: a.high ^ c.high };
     }
 }
-export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, counted) {
-    if (counted ? !body.length || body.length > 2 : body.length !== 2)
+function affineUpdate(m, set, schedule, wide, step) {
+    const masks = [];
+    let bias = 0;
+    let readsTotal = false;
+    function collect(expr) {
+        const n = b.getExpressionInfo(expr);
+        if (n.id === b.BinaryId && n.op === b.AddInt32) {
+            const sum = n;
+            return collect(sum.left) && collect(sum.right);
+        }
+        if (n.id === b.BinaryId && n.op === b.SubInt32) {
+            const difference = n;
+            const constant = b.getExpressionInfo(difference.right);
+            if (constant.id !== b.ConstId || constant.type !== b.i32)
+                return false;
+            bias = (bias - Number(constant.value)) | 0;
+            return collect(difference.left);
+        }
+        if (n.id === b.ConstId && n.type === b.i32) {
+            bias = (bias + Number(n.value)) | 0;
+            return true;
+        }
+        if (n.id === b.LocalGetId && n.index === set.index && !readsTotal) {
+            readsTotal = true;
+            return true;
+        }
+        if (n.id !== b.UnaryId || n.op !== b.PopcntInt32 || masks.length === 2)
+            return false;
+        masks.push(n.value);
+        return true;
+    }
+    if (!collect(set.value) || !readsTotal || !masks.length)
+        return;
+    let halfwords = masks.map(expr => {
+        const mask = b.getExpressionInfo(expr);
+        return mask.id === b.UnaryId && mask.op === b.BitmaskVecI16x8 ? mask.value : 0;
+    });
+    if (masks.length === 1 && !halfwords[0]) {
+        const mask = b.getExpressionInfo(masks[0]);
+        if (mask.id === b.UnaryId && mask.op === b.BitmaskVecI8x16) {
+            const pack = b.getExpressionInfo(mask.value);
+            if (pack.id === b.BinaryId && pack.op === b.NarrowSVecI16x8ToVecI8x16)
+                halfwords = [pack.left, pack.right];
+        }
+    }
+    let predicate;
+    let lanes = 8;
+    if (halfwords.every(Boolean)) {
+        const canonical = halfwords.every(value => canonicalMask(value, halfwordComparisons));
+        if (!canonical && schedule === "simple")
+            return;
+        if (wide) {
+            lanes = 16;
+            const full = halfwords.map(value => canonicalMask(value, halfwordComparisons)
+                ? value : m.i16x8.shr_s(value, m.i32.const(15)));
+            predicate = full.length === 2 ? m.i16x8.add(full[0], full[1]) : full[0];
+        }
+        else {
+            predicate = m.i8x16.narrow_i16x8_s(halfwords[0], halfwords[1] ?? m.i8x16.splat(m.i32.const(0)));
+            if (!canonical)
+                predicate = m.i8x16.shr_s(predicate, m.i32.const(7));
+        }
+    }
+    else {
+        if (!bias && masks.length === 1 && step === 16)
+            return;
+        const counts = masks.map(expr => vectorMask(m, expr, schedule));
+        if (!counts[0] || counts[0].high || (counts.length === 2 && (!counts[1] || counts[1].high)))
+            return;
+        predicate = counts[1] ? m.i8x16.add(counts[0].bits, counts[1].bits) : counts[0].bits;
+    }
+    return { index: set.index, predicate, bias, lanes };
+}
+export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, single) {
+    if (single ? !body.length || body.length > 2 : body.length !== 2)
         return 0;
-    const setup = counted ? body.slice(0, -1) : [];
+    const setup = single ? body.slice(0, -1) : [];
     if (!setup.every(expr => b.getExpressionId(expr) === b.LocalSetId))
         return 0;
     const updates = [];
-    for (const expr of counted ? body.slice(-1) : body) {
+    for (const expr of single ? body.slice(-1) : body) {
         const set = b.getExpressionInfo(expr);
         if (set.id !== b.LocalSetId || set.isTee)
             return 0;
+        if (single?.affineStep) {
+            const update = affineUpdate(m, set, single.schedule, !!single.wide, single.affineStep);
+            if (!update)
+                return 0;
+            updates.push(update);
+            continue;
+        }
         const add = b.getExpressionInfo(set.value);
         if (add.id !== b.BinaryId || add.op !== b.AddInt32)
             return 0;
         let read = b.getExpressionInfo(add.left);
         let count = b.getExpressionInfo(add.right);
-        if (counted && read.id !== b.LocalGetId) {
+        if (single && read.id !== b.LocalGetId) {
             read = b.getExpressionInfo(add.right);
             count = b.getExpressionInfo(add.left);
         }
@@ -164,11 +249,11 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, count
             count.id !== b.UnaryId ||
             count.op !== b.PopcntInt32)
             return 0;
-        if (counted) {
-            const mask = vectorMask(m, count.value, counted.schedule);
+        if (single) {
+            const mask = vectorMask(m, count.value, single.schedule);
             if (!mask || mask.high)
                 return 0;
-            updates.push({ index: set.index, predicate: mask.bits });
+            updates.push({ index: set.index, predicate: mask.bits, bias: 0, lanes: 8 });
         }
         else {
             const mask = b.getExpressionInfo(count.value);
@@ -177,13 +262,13 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, count
             const pred = b.getExpressionInfo(mask.value);
             if (pred.id !== b.BinaryId || !byteComparisons.has(pred.op))
                 return 0;
-            updates.push({ index: set.index, predicate: mask.value });
+            updates.push({ index: set.index, predicate: mask.value, bias: 0, lanes: 8 });
         }
     }
     const counters = new Set(updates.map((update) => update.index));
-    if (counters.size !== (counted ? 1 : 2) ||
+    if (counters.size !== (single ? 1 : 2) ||
         !setup.every(expr => independent(expr, counters, true)) ||
-        !updates.every(u => independent(u.predicate, counters, !!counted)))
+        !updates.every(u => independent(u.predicate, counters, !!single)))
         return 0;
     const raw = b;
     const local = (type) => raw._BinaryenFunctionAddVar(func, type);
@@ -191,7 +276,10 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, count
     const vec = (i) => m.local.get(i, b.v128);
     const end = local(b.i32);
     const requested = Number(process.env["AS_SIMD_BATCH_WIDTH"]);
-    const width = counted?.width ?? ([2, 8].includes(requested) ? requested : 4);
+    const width = single?.width ?? ([2, 8].includes(requested) ? requested : 4);
+    const batch = single?.affineStep ? 64 : 128;
+    const step = single?.affineStep ?? 16;
+    const lanes = updates[0].lanes === 16 ? m.i16x8 : m.i8x16;
     const sums = updates.map(() => Array.from({ length: width }, () => local(b.v128)));
     const init = sums
         .flat()
@@ -202,7 +290,7 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, count
             steps.push(copyAt(expr, k));
         for (const [i, update] of updates.entries()) {
             const acc = sums[i][k];
-            steps.push(m.local.set(acc, m.i8x16.sub(vec(acc), copyAt(update.predicate, k))));
+            steps.push(m.local.set(acc, lanes.sub(vec(acc), copyAt(update.predicate, k))));
         }
     }
     const flush = updates.map((u, i) => {
@@ -210,29 +298,33 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, count
         while (parts.length > 1) {
             const pairs = [];
             for (let j = 0; j < parts.length; j += 2)
-                pairs.push(m.i8x16.add(parts[j], parts[j + 1]));
+                pairs.push(lanes.add(parts[j], parts[j + 1]));
             parts = pairs;
         }
-        const bytes = parts[0];
+        const packed = parts[0];
         const tmp = local(b.v128);
-        const widened = m.i32x4.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(bytes));
+        const widened = m.i32x4.extadd_pairwise_i16x8_u(u.lanes === 16 ? packed : m.i16x8.extadd_pairwise_i8x16_u(packed));
         const lane = (n) => m.i32x4.extract_lane(vec(tmp), n);
+        const total = word(u.index);
+        const biased = u.bias ? m.i32.add(total, m.i32.const(Math.imul(u.bias, batch))) : total;
         return m.block(null, [
             m.local.set(tmp, widened),
-            m.local.set(u.index, m.i32.add(word(u.index), m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3))))),
+            m.local.set(u.index, m.i32.add(biased, m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3))))),
         ]);
     });
     const inner = label + "-inner";
     return m.if(enough(), m.loop(label, m.block(null, [
         ...init,
-        m.local.set(end, m.i32.add(word(pos), m.i32.const(2048))),
+        m.local.set(end, m.i32.add(word(pos), m.i32.const(batch * step))),
         m.loop(inner, m.block(null, [
             ...steps,
-            m.local.set(pos, m.i32.add(word(pos), m.i32.const(16 * width))),
+            m.local.set(pos, m.i32.add(word(pos), m.i32.const(step * width))),
             m.br(inner, m.i32.ne(word(pos), word(end))),
         ])),
         ...flush,
-        ...(counted ? [m.local.set(counted.counter, m.i32.sub(word(counted.counter), m.i32.const(128)))] : []),
+        ...(single?.counter !== undefined
+            ? [m.local.set(single.counter, m.i32.sub(word(single.counter), m.i32.const(batch)))]
+            : []),
         m.br(label, enough()),
     ])));
 }
