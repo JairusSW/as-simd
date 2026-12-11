@@ -19,7 +19,7 @@ affine constants, and intermediate locals that remain live after a store.
 
 ## Throughput
 
-M4 Max results at 1 MiB in MiB/s of input:
+The table reports MiB/s of input at 1 MiB on M4 Max.
 
 | Runtime | Plain SIMD | Packed control | Handwritten SWAR | Automatic SWAR | vs packed control |
 | --- | ---: | ---: | ---: | ---: | ---: |
