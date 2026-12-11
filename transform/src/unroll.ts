@@ -396,7 +396,7 @@ export class VectorLoopUnroller {
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
         loop.name + "-as-simd-grouped-stores", group === "8" ? 8 : 4, kind,
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
-      if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false)]);
+      if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
     }
     if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
       const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewrite(expr, func, tail) : expr, guard.ifTrue, guard.condition, body, counterIndex, savedIndex);
