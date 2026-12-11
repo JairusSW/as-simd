@@ -279,6 +279,13 @@ JavaScriptCore. V8 favored four blocks for this kernel. Pass
 `--ternary-preset` on x64 to compare the presets directly with handwritten SIMD.
 [Ryzen schedule sweep](ternary-results/x64).
 
+In the direct Ryzen comparison at 1 MiB, the automatic schedule beat
+handwritten SIMD on all three kernels. Wago reached 26,194 versus
+23,566 MiB/s for RAID parity, 25,048 versus 23,151 for masked delta,
+and 25,017 versus 22,815 for bitmap clear. The corresponding
+JavaScriptCore gains were 8.2%, 4.0%, and 7.3%.
+[Direct comparisons and raw samples](ternary-results/x64-preset).
+
 The ARM64 V8 profile selects four-block folding for eligible three-input
 bitwise streams. At 1 MiB, the selected build reached 27,390 MiB/s for RAID
 parity versus 27,180 for handwritten SIMD. The masked delta reached 27,690

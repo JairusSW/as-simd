@@ -181,6 +181,11 @@ on JavaScriptCore, and 1.90–2.00× on Wago against the matched unfused
 fallback. Native SIMD reached higher throughput for all three kernels on
 all three engines. [Raw samples and MiB/s by kernel](results/arm64-general-words).
 
+On Ryzen at the same size, the corresponding gains were 2.05–2.16× on V8,
+1.81–1.97× on JavaScriptCore, and 1.79–1.86× on Wago. The three Wago
+kernels went from 4,345–4,514 MiB/s to 8,069–8,091 MiB/s. [Ryzen
+samples and per-kernel rates](results/x64-general-words).
+
 ```sh
 for engine in v8 jsc wago; do
   node corpora/mask-helpers/build-unsigned.mjs "$arch" "$engine" general

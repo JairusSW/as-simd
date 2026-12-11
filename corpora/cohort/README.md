@@ -89,6 +89,19 @@ The paired runs used AC power with background VM activity.
 
 [Build manifest, raw samples, and per-kernel results at both sizes](results/deployment/arm64).
 
+## Ryzen default profile confirmation
+
+The same revision and compiler produced the x64 builds. These are
+geometric mean rates in MiB/s across all 24 kernels at 1 MiB.
+
+| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels at or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 20,480 | 25,223 | 39,944 | 1.95× | 22/24 |
+| JavaScriptCore | 20,386 | 36,221 | 40,902 | 2.01× | 15/24 |
+| Wago | 15,505 | 26,804 | 30,629 | 1.98× | 23/24 |
+
+[Build manifest, raw samples, and per-kernel results at both sizes](results/deployment/x64).
+
 ### JavaScriptCore single-input loop widths
 
 The width sweep measures compact loops and two-, four-, and eight-vector
