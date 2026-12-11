@@ -117,7 +117,15 @@ reached 51,263 MiB/s versus 26,126 at 64 KiB and 47,077 versus 25,282 at
 1 MiB. It reached parity or better on all 24 programs at 64 KiB and 23
 programs at 1 MiB. RAID parity was the exception at 1 MiB, with 25,419 MiB/s
 against 27,501 for the handwritten code.
-[Handwritten comparison](results/v8-streams-hand/summary.jsonl).
+[Handwritten comparison at `e3eb8240`](results/v8-streams-hand/summary.jsonl).
+
+With three-input folding enabled, a fresh paired run measured 46,509
+MiB/s against 24,983 for handwritten SIMD at 1 MiB. All 24 programs met
+or exceeded the handwritten rate. RAID parity reached 27,832 versus
+27,436 MiB/s, and it was the only cohort function whose Wasm body changed
+with this pass. At 64 KiB the geometric means were 53,765 and 27,602 MiB/s,
+and 21 programs met or exceeded their handwritten rates.
+[Current handwritten comparison](results/v8-streams-ternary/summary.jsonl).
 
 Set `AS_SIMD_STREAM_FACTOR=4` for the previous unroll policy, `1` for compact
 single-input loops, or `2` for two-vector groups. To reproduce the size sweep, pass
