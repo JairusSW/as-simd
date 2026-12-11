@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
 import { groupAdlerCopy } from "./adler-groups.js";
+import { adlerByteDotSchedule, relaxedByteDotAdd, signedByteBias } from "./dot-product.js";
 
 import { targetScheduleEnabled } from "./target.js";
 
@@ -87,10 +88,16 @@ export function foldWeightedBytes(
       i.add(w.extract_lane(v(n), 0), w.extract_lane(v(n), 1)),
       i.add(w.extract_lane(v(n), 2), w.extract_lane(v(n), 3)),
     );
-  const weighted = w.add(
+  const byteDot = adlerByteDotSchedule(m);
+  const signed = byteDot ? slot(b.v128) : 0;
+  const weighted = byteDot ? relaxedByteDotAdd(m, v(signed),
+    m.v128.const(Array.from({ length: 16 }, (_, i) => 16 - i)), v(weights)) : w.add(
     w.dot_i16x8_s(m.i16x8.extend_low_i8x16_u(v(input)), coeff(16)),
     w.dot_i16x8_s(m.i16x8.extend_high_i8x16_u(v(input)), coeff(8)),
   );
+  const blockSum = byteDot === "both"
+    ? relaxedByteDotAdd(m, v(signed), m.i8x16.splat(c(1)), w.splat(c(512)))
+    : w.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(v(input)));
   const label = loop.name + ".as-simd-weighted";
   const remain = () => i.sub(g(end), g(pointer));
   const fast = m.block(null, [
@@ -105,18 +112,21 @@ export function foldWeightedBytes(
         ...(copyDelta === undefined
           ? []
           : [m.v128.store(0, 1, i.add(g(pointer), g(copyDelta)), v(input))]),
+        ...(byteDot ? [set(signed, signedByteBias(m, v(input)))] : []),
         set(prior, w.add(v(prior), v(sums))),
         set(
           sums,
-          w.add(v(sums), w.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(v(input)))),
+          w.add(v(sums), blockSum),
         ),
-        set(weights, w.add(v(weights), weighted)),
+        set(weights, byteDot ? weighted : w.add(v(weights), weighted)),
         set(pointer, i.add(g(pointer), c(16))),
         m.br(label, i.ge_u(remain(), c(16))),
       ]),
     ),
     set(weights, w.add(v(weights), w.shl(v(prior), c(4)))),
-    set(total, i.add(g(total), i.add(i.mul(i.sub(g(pointer), g(start)), g(sum)), hsum(weights)))),
+    set(total, i.add(g(total), i.add(i.mul(i.sub(g(pointer), g(start)), g(sum)), byteDot
+      ? i.add(hsum(weights), i.mul(i.shr_u(i.sub(g(pointer), g(start)), c(4)), c(17408)))
+      : hsum(weights)))),
     set(sum, i.add(g(sum), hsum(sums))),
   ]);
   if (copyDelta !== undefined) {

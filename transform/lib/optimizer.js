@@ -12,6 +12,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
+import { fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -39,6 +40,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
     gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
+    byteDots = !!(this.module.getFeatures() & b.Features.RelaxedSIMD) &&
+        (process.env["AS_SIMD_BYTE_DOT"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
     asciiFunctions = new Set();
     asciiRuns = ["1", "2", "4", "offset2", "offset4", "adjacent2", "adjacent4"].includes(asciiRunMode());
     lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
@@ -240,10 +243,16 @@ export class VectorOptimizer extends ExpressionRewriter {
                 break;
             case b.UnaryId:
                 rewritten = this.reduction.rewrite(expr);
+                if (this.byteDots && rewritten === expr)
+                    rewritten = widenRelaxedByteDots(this.module, expr);
                 if (this.thresholds && rewritten === expr)
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.byteDots)
+                    rewritten = fuseNarrowByteDots(this.module, expr);
+                if (rewritten !== expr)
+                    break;
                 if (this.narrowShifts)
                     rewritten = narrowByteShift(this.module, expr);
                 if (rewritten !== expr)

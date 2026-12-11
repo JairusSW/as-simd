@@ -1,4 +1,155 @@
 import b from "assemblyscript/binaryen";
+import { integerSplat } from "./integer-splat.js";
+import { simdTarget } from "./target.js";
+const raw = b;
+export function relaxedByteDotAdd(m, input, weights, accumulator) {
+    return raw._BinaryenSIMDTernary(m.ptr, b.RelaxedDotI8x16I7x16AddSToVecI32x4, input, weights, accumulator);
+}
+export function signedByteBias(m, input) {
+    return m.v128.xor(input, m.v128.const(new Array(16).fill(128)));
+}
+export function adlerByteDotSchedule(m) {
+    if (!(m.getFeatures() & b.Features.RelaxedSIMD))
+        return;
+    const arm = simdTarget() === "arm64";
+    const preset = arm ? process.env["AS_SIMD_ENGINE"] === "jsc" ? "both" : "weights" : undefined;
+    const mode = process.env["AS_SIMD_ADLER_BYTE_DOT"] ?? preset;
+    return mode === "weights" || mode === "both" ? mode : undefined;
+}
+function constantBytes(m, expr) {
+    const n = b.getExpressionInfo(expr);
+    if (n.id === b.ConstId && Array.isArray(n.value))
+        return n.value.map(byte => byte & 255);
+    const byte = integerSplat(m, expr, 8);
+    return byte === undefined ? undefined : new Array(16).fill(byte & 255);
+}
+function boundedWeights(m, expr) {
+    const n = b.getExpressionInfo(expr);
+    const value = n.id === b.LocalSetId && n.isTee ? n.value : expr;
+    const bounded = (value) => constantBytes(m, value)?.every(byte => byte < 128);
+    if (bounded(value))
+        return true;
+    const op = b.getExpressionInfo(value);
+    return op.id === b.BinaryId && (op.op === b.AndVec128 || op.op === b.MinUVecI8x16) &&
+        !!(bounded(op.left) || bounded(op.right));
+}
+function byteOperands(expr) {
+    const n = b.getExpressionInfo(expr);
+    if (n.id === b.BinaryId && n.op === b.DotSVecI16x8ToVecI32x4)
+        return n;
+    const pair = n;
+    if (pair.id !== b.UnaryId || pair.op !== b.ExtAddPairwiseSVecI16x8ToI32x4)
+        return;
+    const product = b.getExpressionInfo(pair.value);
+    return product.id === b.BinaryId && product.op === b.MulVecI16x8 ? product : undefined;
+}
+function sourcePair(low, high) {
+    const lo = b.getExpressionInfo(low);
+    const hi = b.getExpressionInfo(high);
+    if (lo.id !== b.UnaryId || hi.id !== b.UnaryId)
+        return;
+    const unsigned = lo.op === b.ExtendLowUVecI8x16ToVecI16x8;
+    if (!unsigned && lo.op !== b.ExtendLowSVecI8x16ToVecI16x8)
+        return;
+    if (hi.op !== (unsigned ? b.ExtendHighUVecI8x16ToVecI16x8 : b.ExtendHighSVecI8x16ToVecI16x8))
+        return;
+    const first = b.getExpressionInfo(lo.value);
+    const second = b.getExpressionInfo(hi.value);
+    if (first.id === b.LocalGetId && second.id === b.LocalGetId && first.index === second.index)
+        return { value: lo.value, unsigned };
+    const tee = first;
+    if (tee.id === b.LocalSetId && tee.isTee && second.id === b.LocalGetId && tee.index === second.index)
+        return { value: lo.value, unsigned };
+    return;
+}
+function weightConstants(m, low, high) {
+    const halves = [];
+    for (const [half, expr] of [low, high].entries()) {
+        const extend = b.getExpressionInfo(expr);
+        const extendOps = half ? [b.ExtendHighUVecI8x16ToVecI16x8, b.ExtendHighSVecI8x16ToVecI16x8] :
+            [b.ExtendLowUVecI8x16ToVecI16x8, b.ExtendLowSVecI8x16ToVecI16x8];
+        if (extend.id === b.UnaryId && extendOps.includes(extend.op)) {
+            const bytes = constantBytes(m, extend.value)?.slice(8 * half, 8 * (half + 1));
+            if (!bytes || bytes.some(v => v >= 128))
+                return;
+            halves.push(bytes);
+            continue;
+        }
+        const splat = integerSplat(m, expr, 16);
+        if (splat !== undefined) {
+            if (splat < 0 || splat > 127)
+                return;
+            halves.push(new Array(8).fill(splat));
+            continue;
+        }
+        const bytes = constantBytes(m, expr);
+        if (!bytes || bytes.some((v, i) => i % 2 ? v !== 0 : v > 127))
+            return;
+        halves.push(bytes.filter((_, i) => i % 2 === 0));
+    }
+    return halves.flat();
+}
+function stableWeightOperand(m, first, second) {
+    const weight = b.getExpressionInfo(second);
+    if (weight.id !== b.LocalSetId)
+        return true;
+    const sample = b.getExpressionInfo(first);
+    if (sample.index === weight.index)
+        return false;
+    const mask = b.getExpressionInfo(weight.value);
+    if (mask.id !== b.BinaryId)
+        return false;
+    return [mask.left, mask.right].every(expr => {
+        const n = b.getExpressionInfo(expr);
+        if (n.id === b.LocalGetId || constantBytes(m, expr))
+            return true;
+        if (n.id !== b.LoadId || n.isAtomic)
+            return false;
+        const address = b.getExpressionId(n.ptr);
+        return address === b.LocalGetId || address === b.ConstId;
+    });
+}
+export function fuseNarrowByteDots(m, expr) {
+    const narrow = b.getExpressionInfo(expr);
+    if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8)
+        return expr;
+    const low = byteOperands(narrow.left), high = byteOperands(narrow.right);
+    if (!low || !high)
+        return expr;
+    const samples = sourcePair(low.left, high.left);
+    if (!samples)
+        return expr;
+    const coefficients = weightConstants(m, low.right, high.right);
+    const weights = coefficients ? { value: m.v128.const(coefficients), unsigned: true } :
+        sourcePair(low.right, high.right);
+    if (!weights || !boundedWeights(m, weights.value))
+        return expr;
+    if (!coefficients && !stableWeightOperand(m, samples.value, weights.value))
+        return expr;
+    if (samples.unsigned && (!coefficients || coefficients.some((c, i) => i % 2 === 0 && c + coefficients[i + 1] > 128)))
+        return expr;
+    const input = samples.unsigned ? signedByteBias(m, samples.value) : samples.value;
+    const dot = raw._BinaryenBinary(m.ptr, b.RelaxedDotI8x16I7x16SToVecI16x8, input, weights.value);
+    if (!samples.unsigned)
+        return dot;
+    const corrections = coefficients.flatMap((c, i, all) => {
+        if (i % 2)
+            return [];
+        const bias = (c + all[i + 1]) * 128;
+        return [bias & 255, bias >>> 8];
+    });
+    return m.i16x8.add(dot, m.v128.const(corrections));
+}
+export function widenRelaxedByteDots(m, expr) {
+    const sum = b.getExpressionInfo(expr);
+    if (sum.op !== b.ExtAddPairwiseSVecI16x8ToI32x4)
+        return expr;
+    const dot = b.getExpressionInfo(sum.value);
+    if (dot.id !== b.BinaryId || dot.op !== b.RelaxedDotI8x16I7x16SToVecI16x8 ||
+        !boundedWeights(m, dot.right))
+        return expr;
+    return relaxedByteDotAdd(m, dot.left, dot.right, m.i32x4.splat(m.i32.const(0)));
+}
 function signedLaneRange(expr) {
     const node = b.getExpressionInfo(expr);
     if (node.id === b.LocalSetId && node.isTee)

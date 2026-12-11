@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { simdTarget } from "./target.js";
+import { adlerByteDotSchedule, relaxedByteDotAdd, signedByteBias } from "./dot-product.js";
 
 const shapes = {
   vec2: [false, false],
@@ -28,6 +29,7 @@ export function groupAdlerCopy(
   const shape = shapes[setting as keyof typeof shapes] as readonly boolean[];
   const width = shape.length * 16;
   const shift = Math.log2(width);
+  const byteDot = width < 128 ? adlerByteDotSchedule(m) : undefined;
   const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
   const c = i.const, k = w.const;
   const get = (index: number) => m.local.get(index, b.i32);
@@ -62,6 +64,7 @@ export function groupAdlerCopy(
   const mask = () => k(0x00ff00ff00ff00ffn);
   const vectorSums: number[] = [], vectorWeights: number[] = [];
   const gpSums: number[] = [], gpWeights: number[] = [];
+  let weightBias = 0;
   for (const [index, scalar] of shape.entries()) {
     const offset = 16 * index;
     const gap = width - offset - 16;
@@ -71,6 +74,19 @@ export function groupAdlerCopy(
       body.push(
         m.local.set(input, m.v128.load(offset, 1, get(pointer))),
         m.v128.store(offset, 1, destination(), vec(input)),
+      );
+      if (byteDot) {
+        const signed = slot(b.v128);
+        const coefficients = Array.from({ length: 16 }, (_, i) => gap + 16 - i);
+        weightBias += 128 * (gap * 16 + 136);
+        body.push(
+          m.local.set(signed, signedByteBias(m, vec(input))),
+          m.local.set(blockSum, byteDot === "both"
+            ? relaxedByteDotAdd(m, vec(signed), m.i8x16.splat(c(1)), lanes.splat(c(512)))
+            : lanes.extadd_pairwise_i16x8_u(halves.extadd_pairwise_i8x16_u(vec(input)))),
+          m.local.set(blockWeight, relaxedByteDotAdd(m, vec(signed), m.v128.const(coefficients), vectorZero())),
+        );
+      } else body.push(
         m.local.set(blockSum, lanes.extadd_pairwise_i16x8_u(halves.extadd_pairwise_i8x16_u(vec(input)))),
         m.local.set(blockWeight, lanes.add(
           lanes.dot_i16x8_s(halves.extend_low_i8x16_u(vec(input)), coeff(gap + 16)),
@@ -128,6 +144,10 @@ export function groupAdlerCopy(
     flush.push(addVector(vector.weight, lanes.shl(vec(vector.prior), c(shift))));
     sums.push(horizontal(vector.sum));
     weights.push(horizontal(vector.weight));
+    if (weightBias) {
+      const groups = i.shr_u(i.sub(get(pointer), get(start)), c(shift));
+      weights.push(i.mul(groups, c(weightBias)));
+    }
   }
   if (gp) {
     if (!compactGP)
