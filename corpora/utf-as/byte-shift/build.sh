@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export AS_SIMD_UTF8_DIRTY_BLOCKS=0
 cd "$(dirname "$0")/../../.."
 arch=${1:?pass arm64 or x64}
 input=${2:-../json-as/assembly/__benches__/payloads}

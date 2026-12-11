@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export AS_SIMD_UTF8_DIRTY_BLOCKS=0
 export AS_SIMD_BYTE_LANE_SHIFTS=0
 cd "$(dirname "$0")/../../.."
 out=build/utf-clean

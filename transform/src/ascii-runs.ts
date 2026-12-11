@@ -63,8 +63,13 @@ export function tunedAsciiRuns(): boolean {
     simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
 }
 
+export function tunedX64Validator(): boolean {
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return simdTarget() === "x64" && (engine === "v8" || engine === "jsc");
+}
+
 export function asciiRunMode(): string {
-  return process.env["AS_SIMD_ASCII_RUNS"] ?? (tunedAsciiRuns() ? "1" : "");
+  return process.env["AS_SIMD_ASCII_RUNS"] ?? (tunedAsciiRuns() || tunedX64Validator() ? "1" : "");
 }
 
 function asciiSchedule() {

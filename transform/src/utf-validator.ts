@@ -186,35 +186,75 @@ function __asSimdUtfDispatchWords(): void {
 }
 `;
 
-/** Lower full 64-byte blocks using adjacent 64-bit words. Retain the
- * validator's original tail, including its writes to exported scratch. */
-export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule): number {
+function* matchedValidators(parser: Parser): Iterable<Source> {
   const sources = new Map(parser.sources.map(source => [source.internalPath, source]));
-  let rewrites = 0;
   for (const owner of parser.sources) {
     if (!owner.internalPath.endsWith("/utf/validate") || digest(owner) !== validatorDigest) continue;
     const imported = owner.statements.find(stmt =>
       stmt instanceof ImportStatement && stmt.path.value === "./common");
     const common = imported instanceof ImportStatement && sources.get(imported.internalPath);
     if (!common || digest(common) !== commonDigest) continue;
+    yield owner;
+  }
+}
+
+function parseValidatorFunctions(parser: Parser, owner: Source, text: string, count: number): FunctionDeclaration[] {
+  const synthetic = new Source(SourceKind.User, owner.normalizedPath, text);
+  const tokenizer = new Tokenizer(synthetic);
+  const saved = parser.currentSource;
+  const declarations: FunctionDeclaration[] = [];
+  parser.currentSource = owner;
+  try {
+    for (let i = 0; i < count; i++) {
+      const declaration = parser.parseTopLevelStatement(tokenizer);
+      if (!(declaration instanceof FunctionDeclaration)) break;
+      declarations.push(declaration);
+    }
+  } finally {
+    parser.currentSource = saved;
+  }
+  return declarations;
+}
+
+const mergedChecks = `
+function __asSimdUtfMergedChecks(): v128 {
+  ${["prevInput", "b0", "b1", "b2"].map((prev, i) => `
+  if (i8x16.bitmask(b${i})) {
+    error = check_chunk(b${i}, ${prev}, error);
+  } else {
+    error = v128.or(error, ${i ? `is_incomplete(${prev})` : "prevIncomplete"});
+  }`).join("")}
+  return error;
+}
+`;
+
+/** In an ASCII lane the incomplete-sequence check is identically zero.
+ * Moving it to the next chunk's clean arm preserves every error bit, even
+ * when the helper is called separately with arbitrary carry and error masks. */
+export function mergeUtfValidatorChunks(parser: Parser): number {
+  let rewrites = 0;
+  for (const owner of matchedValidators(parser)) {
+    const fn = owner.statements.find(stmt =>
+      stmt instanceof FunctionDeclaration && stmt.name.text === "check_block_subdivided");
+    if (!(fn instanceof FunctionDeclaration)) continue;
+    const body = parseValidatorFunctions(parser, owner, mergedChecks, 1)[0]?.body;
+    if (!(body instanceof BlockStatement)) continue;
+    fn.body = body;
+    rewrites++;
+  }
+  return rewrites;
+}
+
+/** Lower full 64-byte blocks using adjacent 64-bit words. Retain the
+ * validator's original tail, including its writes to exported scratch. */
+export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule): number {
+  let rewrites = 0;
+  for (const owner of matchedValidators(parser)) {
     const fn = owner.statements.find(stmt =>
       stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
         !(fn.body.statements[4] instanceof WhileStatement)) continue;
-    const synthetic = new Source(SourceKind.User, owner.normalizedPath, words(mode));
-    const tokenizer = new Tokenizer(synthetic);
-    const saved = parser.currentSource;
-    const declarations: FunctionDeclaration[] = [];
-    parser.currentSource = owner;
-    try {
-      for (let i = 0; i < 4; i++) {
-        const declaration = parser.parseTopLevelStatement(tokenizer);
-        if (!(declaration instanceof FunctionDeclaration)) break;
-        declarations.push(declaration);
-      }
-    } finally {
-      parser.currentSource = saved;
-    }
+    const declarations = parseValidatorFunctions(parser, owner, words(mode), 4);
     const entry = declarations[3]?.body;
     if (!(entry instanceof BlockStatement)) continue;
     owner.statements.push(...declarations.slice(0, 3));
