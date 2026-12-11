@@ -45,6 +45,7 @@ func main() {
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
 	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
+	mapReduction := len(os.Args) == 6 && (os.Args[5] == "map-reduction" || os.Args[5] == "map-reduction4")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
@@ -54,6 +55,9 @@ func main() {
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}
+		case "map-reduction", "map-reduction4":
+			profiles = []string{"plain", "hand", "control", "auto"}
+			kernels = []string{"pcmMixPeak", "lumaBlendSum", "floatBlendSum"}
 		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4", "map-clamp", "map-clamp-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" || suite == "map-clamp-hand4" {
@@ -129,7 +133,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || chachaSwizzle || bitwiseGroups) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -156,7 +160,7 @@ func main() {
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	calls := 33554432 / length
-	if widthSweep || armStreams || mapFusion || mapChain || chachaSwizzle {
+	if widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle {
 		calls = min(calls, 32768)
 	}
 	if len(payload) == 0 {

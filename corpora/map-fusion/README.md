@@ -90,6 +90,44 @@ of plain SIMD in V8 and Wago and was about 5% lower in JavaScriptCore.
 [JavaScriptCore handwritten](../results/x64-map-clamp-bun-hand4-forward-1048576.jsonl),
 [Wago handwritten](../results/x64-map-clamp-wago4-forward-1048576.jsonl).
 
+## Fusing a map with output statistics
+
+The reduction fixtures mix PCM and report its peak, blend luma and sum the
+output intensities, and blend and bias a float buffer before summing it.
+The transform recognizes an adjacent counted reduction over the completed
+destination. The accumulator starts with a constant vector and has one
+load from that destination per iteration. The fused loop keeps the store
+and feeds the computed vector directly into the accumulator, removing
+the reload. It preserves the order of floating-point additions and
+restores the final loop cursors. Alias-sensitive inputs and spans that
+could trap use the original passes.
+
+The ARM64 profile uses a four-vector group and a tail loop. The grouped
+schedule preserves the accumulator's dependencies, including all the
+original rounding steps. Set `AS_SIMD_MAP_REDUCTION=0` to isolate the rule,
+`1` to generate the regular fused loop, or `4` to generate the explicit
+four-vector schedule. The build checks that the ARM64 default matches
+the measured four-vector binary and that the handwritten binary is
+distinct from plain SIMD.
+
+At 1 MiB on the AC-powered M4 Max, each arrow shows plain SIMD → automatic
+in MiB/s. Background VM and desktop activity appeared in the host snapshots.
+
+| Runtime | PCM mix and peak | Luma blend and sum | Float blend and sum |
+| --- | ---: | ---: | ---: |
+| V8 | 16,491 → 29,720 | 12,815 → 19,758 | 11,208 → 25,056 |
+| JavaScriptCore | 16,628 → 29,780 | 16,641 → 29,860 | 12,147 → 24,497 |
+| Wago | 14,076 → 26,337 | 11,972 → 23,982 | 8,749 → 22,987 |
+
+At 1 MiB, the generated loop matched the four-vector handwritten
+implementation within 3% in both JavaScript engines and reached
+1.03–1.28× handwritten in Wago. At 64 bytes the original map and
+reduction still run separately. The automatic float case there was
+about 16% slower than the handwritten JavaScriptCore loop, which can
+enter its fused loop at that size. [M4 V8](../results/arm64-map-reduction4-node-plain-forward-1048576.jsonl),
+[M4 JavaScriptCore](../results/arm64-map-reduction4-bun-plain-forward-1048576.jsonl),
+[M4 Wago](../results/arm64-map-reduction4-wago-forward-1048576.jsonl).
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The
@@ -162,3 +200,10 @@ argument, `AS_SIMD_MAP_SUITE=clamp` in both measurement commands, and
 `build/map-clamp/results` as the results directory. Add 4 MiB to both
 batches. The fusion control uses `AS_SIMD_FLOAT_CLAMP=0`. The handwritten
 module is an independent four-vector loop compiled without the transform.
+
+Pass `reduction4` as the second build argument to compare plain SIMD,
+the handwritten four-vector loop, the regular automatic fusion and the
+automatic four-vector fusion. Set `AS_SIMD_MAP_SUITE=reduction4` for the
+first measurement command and use `build/map-reduction4/results` as the
+results directory. Run 64, 1024, 65536, 1048576 and 4194304 bytes in that
+one batch.
