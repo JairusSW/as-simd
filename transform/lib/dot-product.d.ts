@@ -1,8 +1,22 @@
 import b from "assemblyscript/binaryen";
+import { ExpressionRewriter } from "./visitor.js";
 export declare function relaxedByteDotAdd(m: b.Module, input: number, weights: number, accumulator: number): number;
 export declare function signedByteBias(m: b.Module, input: number): number;
 export declare function byteDotsEnabled(m: b.Module): boolean;
 export declare function adlerByteDotSchedule(m: b.Module): "weights" | "both" | undefined;
+type StrictDotSchedule = "pack" | "shuffle" | "guard";
+export declare function strictByteDotSchedule(m: b.Module): StrictDotSchedule | undefined;
+export declare class StrictByteDots extends ExpressionRewriter {
+    private readonly schedule;
+    rewrites: number;
+    constructor(module: b.Module, schedule: StrictDotSchedule);
+    protected visit(expr: number): number;
+    private unsignedSamples;
+    protected rewrite(expr: number): number;
+    private lowerIfBounded;
+    private lower;
+}
 export declare function fuseNarrowByteDots(m: b.Module, expr: number): number;
 export declare function widenRelaxedByteDots(m: b.Module, expr: number): number;
 export declare function fusePairwiseProduct(module: b.Module, reduction: b.UnaryInfo, expr: number): number;
+export {};

@@ -1,10 +1,12 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
+import { ExpressionRewriter } from "./visitor.js";
 
 const raw = b as unknown as {
   _BinaryenBinary(module: number, op: number, left: number, right: number): number;
   _BinaryenSIMDTernary(module: number, op: number, a: number, b: number, c: number): number;
+  _BinaryenFunctionAddVar(func: number, type: number): number;
 };
 
 export function relaxedByteDotAdd(m: b.Module, input: number, weights: number, accumulator: number): number {
@@ -50,6 +52,115 @@ function boundedWeights(m: b.Module, expr: number): boolean {
   const op = b.getExpressionInfo(value) as b.BinaryInfo;
   return op.id === b.BinaryId && (op.op === b.AndVec128 || op.op === b.MinUVecI8x16) &&
     !!(bounded(op.left) || bounded(op.right));
+}
+
+type StrictDotSchedule = "pack" | "shuffle" | "guard";
+
+export function strictByteDotSchedule(m: b.Module): StrictDotSchedule | undefined {
+  if (!(m.getFeatures() & b.Features.RelaxedSIMD)) return;
+  const setting = process.env["AS_SIMD_STRICT_BYTE_DOTS"];
+  if (setting !== undefined)
+    return setting === "pack" || setting === "shuffle" || setting === "guard" ? setting : undefined;
+  // Explicit relaxed schedules remain available for engine comparisons.
+  const adler = process.env["AS_SIMD_ADLER_BYTE_DOT"];
+  if (process.env["AS_SIMD_BYTE_DOT"] === "1" || adler === "weights" || adler === "both") return;
+  return simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "pack" : undefined;
+}
+
+export class StrictByteDots extends ExpressionRewriter {
+  rewrites = 0;
+
+  constructor(module: b.Module, private readonly schedule: StrictDotSchedule) {
+    super(module);
+  }
+
+  protected visit(expr: number): number {
+    if (expr && b.getExpressionId(expr) === b.BinaryId) {
+      const add = b.getExpressionInfo(expr) as b.BinaryInfo;
+      if (add.op === b.AddVecI16x8) {
+        const dot = b.getExpressionInfo(add.left) as b.BinaryInfo;
+        if (dot.id === b.BinaryId && dot.op === b.RelaxedDotI8x16I7x16SToVecI16x8) {
+          const unsigned = this.unsignedSamples(dot, add.right);
+          if (unsigned) return this.lower(this.visit(unsigned), this.visit(dot.right), 0, true);
+        }
+      }
+    }
+    return super.visit(expr);
+  }
+
+  private unsignedSamples(dot: b.BinaryInfo, correction: number): number {
+    const signed = b.getExpressionInfo(dot.left) as b.BinaryInfo;
+    if (signed.id !== b.BinaryId || signed.op !== b.XorVec128 ||
+        !constantBytes(this.module, signed.right)?.every(byte => byte === 128)) return 0;
+    const weights = constantBytes(this.module, dot.right);
+    const bias = constantBytes(this.module, correction);
+    if (!weights || !bias || weights.some(byte => byte > 127)) return 0;
+    for (let i = 0; i < 16; i += 2) {
+      const sum = weights[i] + weights[i + 1];
+      if (sum > 128 || (bias[i] | (bias[i + 1] << 8)) !== sum * 128) return 0;
+    }
+    return signed.left;
+  }
+
+  protected rewrite(expr: number): number {
+    const id = b.getExpressionId(expr);
+    if (id === b.BinaryId) {
+      const dot = b.getExpressionInfo(expr) as b.BinaryInfo;
+      if (dot.op === b.RelaxedDotI8x16I7x16SToVecI16x8)
+        return this.lowerIfBounded(expr, dot.left, dot.right, 0);
+    } else if (id === b.SIMDTernaryId) {
+      const dot = b.getExpressionInfo(expr) as b.SIMDTernaryInfo;
+      if (dot.op === b.RelaxedDotI8x16I7x16AddSToVecI32x4)
+        return this.lowerIfBounded(expr, dot.a, dot.b, dot.c);
+    }
+    return expr;
+  }
+
+  private lowerIfBounded(expr: number, input: number, weights: number, accumulator: number): number {
+    if (boundedWeights(this.module, weights)) return this.lower(input, weights, accumulator, false);
+    if (this.schedule !== "guard" || constantBytes(this.module, weights)) return expr;
+    return this.lower(input, weights, accumulator, false, true);
+  }
+
+  private lower(input: number, weights: number, accumulator: number, unsigned: boolean, guard = false): number {
+    const m = this.module;
+    const { i16x8: half, i32x4: word } = m;
+    const slot = () => raw._BinaryenFunctionAddVar(this.currentFunction, b.v128);
+    const get = (index: number) => m.local.get(index, b.v128);
+    // Snapshot both values before using either twice. In particular, the
+    // weights may change a local read by the first operand.
+    const a = slot(), bInput = slot();
+    const statements = [m.local.set(a, input), m.local.set(bInput, weights)];
+    let acc = accumulator;
+    if (guard && accumulator) {
+      const saved = slot();
+      statements.push(m.local.set(saved, accumulator));
+      acc = get(saved);
+    }
+    const extendLow = unsigned ? half.extend_low_i8x16_u : half.extend_low_i8x16_s;
+    const extendHigh = unsigned ? half.extend_high_i8x16_u : half.extend_high_i8x16_s;
+    const low = word.dot_i16x8_s(extendLow(get(a)), half.extend_low_i8x16_u(get(bInput)));
+    const high = word.dot_i16x8_s(extendHigh(get(a)), half.extend_high_i8x16_u(get(bInput)));
+    let result: number;
+    if (accumulator && this.schedule === "shuffle") {
+      const lo = slot(), hi = slot();
+      statements.push(m.local.set(lo, low), m.local.set(hi, high));
+      const gather = (offset: number) => m.i8x16.shuffle(get(lo), get(hi),
+        Array.from({ length: 16 }, (_, i) => 8 * (i >>> 2) + offset + (i & 3)));
+      result = word.add(gather(0), gather(4));
+    } else {
+      const pairs = half.narrow_i32x4_s(low, high);
+      result = accumulator ? word.extadd_pairwise_i16x8_s(pairs) : pairs;
+    }
+    if (acc) result = word.add(result, acc);
+    if (guard) {
+      const slow = acc ? relaxedByteDotAdd(m, get(a), get(bInput), m.copyExpression(acc)) :
+        raw._BinaryenBinary(m.ptr, b.RelaxedDotI8x16I7x16SToVecI16x8, get(a), get(bInput));
+      result = m.if(m.i32.eqz(m.i8x16.bitmask(get(bInput))), result, slow);
+    }
+    this.rewrites++;
+    return m.block(null, [...statements, result], b.v128);
+  }
 }
 
 function byteOperands(expr: number): b.BinaryInfo | undefined {

@@ -16,6 +16,7 @@ import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
+import { StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
 import { localizeWordScratch } from "./word-scratch.js";
 import { lowerUtfValidatorWords, mergeUtfValidatorChunks, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
@@ -174,6 +175,14 @@ export default class AsSimdTransform extends Transform {
                 widenedShuffles = widener.rewrites;
             }
             vectors.run();
+            const strictDot = strictByteDotSchedule(module);
+            if (strictDot) {
+                const dots = new StrictByteDots(module, strictDot);
+                dots.run();
+                mapsFused += dots.rewrites;
+                if (debug && dots.rewrites)
+                    console.error(`[as-simd] lowered ${dots.rewrites} byte dots to standard SIMD`);
+            }
         }
         else
             rewriteScalarByteLoops(module);
