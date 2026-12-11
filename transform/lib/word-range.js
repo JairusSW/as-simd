@@ -8,7 +8,10 @@ function signedLiteral(expr) {
     return undefined;
 }
 export function wordRange(input, reduction, operation, laneCall, helper, allowUnsigned, allowGeneral) {
-    const width = /^all_true<i(8|16|32)>$/.exec(reduction)?.[1];
+    const bitmask = reduction.startsWith("bitmask");
+    const width = /^(?:all_true|bitmask)<i(8|16|32)>$/.exec(reduction)?.[1];
+    if (bitmask && !allowGeneral)
+        return;
     if (!width || (helper && helper.params.length !== 1) ||
         !(input instanceof CallExpression) || operation(input) !== "and" || input.args.length !== 2)
         return;
@@ -71,10 +74,13 @@ export function wordRange(input, reduction, operation, laneCall, helper, allowUn
     }
     return {
         value: first.value,
-        type: (last.signed ? "i" : "u") + width,
-        lastLower: last.lower ? "bool" : "i32",
+        types: [
+            (last.signed ? "i" : "u") + width,
+            last.lower ? "bool" : "i32",
+            ...(bitmask ? [mask ? "bool" : "i32"] : []),
+        ].join(", "),
         bias: repeated(-lower),
-        fn: mask ? "rangeAll" : "boundedRangeAll",
+        fn: bitmask ? "rangeMask" : mask ? "rangeAll" : "boundedRangeAll",
         outside: repeated(mask ? ~(length - 1) : length - 1),
         lastLimit: repeated(last.n),
     };

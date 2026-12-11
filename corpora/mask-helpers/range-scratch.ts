@@ -138,3 +138,46 @@ export function checkUnsignedIrregularWords(p: usize, out: usize): bool {
 export function nativeIrregularBytes(p: usize): bool { return irregularBytes(v128.load(p)); }
 export function nativeIrregularSamples(p: usize): bool { return irregularSamples(v128.load(p)); }
 export function nativeIrregularWords(p: usize): bool { return irregularWords(v128.load(p)); }
+
+function irregularByteMask(x: v128): i32 {
+  const low = i8x16.lt_s(i8x16.splat(-111), x);
+  const high = i8x16.gt_s(i8x16.splat(90), x);
+  return i8x16.bitmask(v128.and(high, low));
+}
+
+export function maskIrregularBytes(p: usize, out: usize): i32 {
+  const result = irregularByteMask(v128.load(p));
+  store<u64>(out, i8x16_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function maskIrregularSamples(p: usize, out: usize): i32 {
+  const x = v128.load(p);
+  const result = v128.bitmask<i16>(v128.and(
+    i16x8.le_u(x, i16x8.splat(-30536)), i16x8.gt_u(x, i16x8.splat(30000)),
+  ));
+  store<u64>(out, i16x8_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function maskIrregularWords(p: usize, out: usize): i32 {
+  const x = v128.load(p);
+  const result = i32x4.bitmask(v128.and(
+    i32x4.gt_u(x, i32x4.splat(0x7ffff010)), i32x4.lt_u(x, i32x4.splat(-0x7fff8ffc)),
+  ));
+  store<u64>(out, i32x4_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function maskUnsignedBytes(p: usize, out: usize): i32 {
+  const x = v128.load(p);
+  const result = i8x16.bitmask(v128.and(
+    i8x16.ge_u(x, i8x16.splat(-96)), i8x16.le_u(x, i8x16.splat(-65)),
+  ));
+  store<u64>(out, i8x16_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}

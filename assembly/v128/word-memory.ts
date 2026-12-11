@@ -176,16 +176,33 @@ export { v128_swar as lane } from "./fallback";
   remember(expandLaneFlags<T>(inRange));
 }
 
+@inline function zeroLaneFlags(value: u64, top: u64): u64 {
+  return ~(((value & ~top) + ~top) | value) & top;
+}
+
 @inline export function rangeAll<T, LastLower>(
   lo: u64, hi: u64, bias: u64, outsideMask: u64, lastLimit: u64,
 ): bool {
   const top = laneTop<T>();
-  const lowerBits = ~top;
   const loOutside = biasRangeWord(lo, bias, top) & outsideMask;
   const hiOutside = biasRangeWord(hi, bias, top) & outsideMask;
-  const inRange = ~(((hiOutside & lowerBits) + lowerBits) | hiOutside) & top;
-  publishRangeHigh<T, LastLower>(hi, inRange, lastLimit);
+  publishRangeHigh<T, LastLower>(hi, zeroLaneFlags(hiOutside, top), lastLimit);
   return (loOutside | hiOutside) == 0;
+}
+
+@inline function rangeFlags<PowerOfTwo>(value: u64, limit: u64, top: u64): u64 {
+  if (isBoolean<PowerOfTwo>()) return zeroLaneFlags(value & limit, top);
+  return top ^ unsignedGreaterFlags(value, limit, top);
+}
+
+@inline export function rangeMask<T, LastLower, PowerOfTwo>(
+  lo: u64, hi: u64, bias: u64, limit: u64, lastLimit: u64,
+): i32 {
+  const top = laneTop<T>();
+  const loFlags = rangeFlags<PowerOfTwo>(biasRangeWord(lo, bias, top), limit, top);
+  const hiFlags = rangeFlags<PowerOfTwo>(biasRangeWord(hi, bias, top), limit, top);
+  publishRangeHigh<T, LastLower>(hi, hiFlags, lastLimit);
+  return v128_swar.bitmask<T>(loFlags, hiFlags);
 }
 
 @inline export function boundedRangeAll<T, LastLower>(

@@ -1082,7 +1082,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges, generalRanges) : undefined;
             let result;
             if (range) {
-                if (helperReduce && maskHelper?.returnType !== "bool")
+                if (helperReduce && (maskHelper?.returnType === "bool") !== (reductionType === "bool"))
                     return;
                 result = match(helperReduce ? node.args[0] : range.value);
             }
@@ -1138,7 +1138,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         : value
                             ? `return ${resultExpression};`
                             : range
-                                ? `return ${prefix}.${range.fn}<${range.type}, ${range.lastLower}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit});`
+                                ? `return ${prefix}.${range.fn}<${range.types}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit});`
                                 : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :

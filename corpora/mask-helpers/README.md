@@ -186,6 +186,13 @@ On Ryzen at the same size, the corresponding gains were 2.05–2.16× on V8,
 kernels went from 4,345–4,514 MiB/s to 8,069–8,091 MiB/s. [Ryzen
 samples and per-kernel rates](results/x64-general-words).
 
+The same option fuses `bitmask(and(lower, upper))` into packed lane flags.
+This lets counting and filtering code consume a scalar mask while preserving
+the two scratch words. At 64 KiB on M4 Max, three lane-count kernels gained
+1.11–1.28× on V8, 1.13–1.31× on JavaScriptCore, and 1.24–1.56× on Wago
+against the matched fallback. Wago's byte range count went from
+6,130 to 9,551 MiB/s. [Raw samples and per-kernel rates](results/arm64-general-range-masks).
+
 ```sh
 for engine in v8 jsc wago; do
   node corpora/mask-helpers/build-unsigned.mjs "$arch" "$engine" general
@@ -198,6 +205,9 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: arbitrary packed intervals'
   sh corpora/mask-helpers/measure.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
 node corpora/mask-helpers/report.mjs "$arch" "$input" "$out"
 ```
+
+Pass `general-mask` instead of `general` to the build script and use
+`AS_SIMD_RANGE_MODULES=build/general-range-masks` for the mask sweep.
 
 ## Reproduce
 

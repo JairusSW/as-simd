@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
 
 const dir = "build/mask-helpers/scratch";
 mkdirSync(dir, { recursive: true });
@@ -26,16 +27,31 @@ for (const simd of [false, true]) {
 }
 for (const mode of [1, 2, 3, 5, 6]) assert.notDeepEqual(variants[mode - 1].bytes, variants[mode].bytes);
 assert.deepEqual(variants[6].bytes, variants[7].bytes);
-for (const [check, native, width, min, max, lastLower, start, end] of [
+const bitmaskExports = ["maskUnsignedBytes", "maskIrregularBytes", "maskIrregularSamples", "maskIrregularWords"];
+function bodies(bytes) {
+  const wasm = b.readBinary(bytes);
+  try {
+    return bitmaskExports.map(name => {
+      const { value } = b.getExportInfo(wasm.getExport(name));
+      return b.emitText(b.getFunctionInfo(wasm.getFunction(value)).body);
+    });
+  } finally {
+    wasm.dispose();
+  }
+}
+const control = bodies(variants[2].bytes);
+const fused = bodies(variants[3].bytes);
+for (const [i, name] of bitmaskExports.entries()) assert.notEqual(fused[i], control[i], name);
+for (const [check, native, width, min, max, lastLower, start, end, bitmask] of [
   ["checkBytes", "nativeBytes", 1, -100, -69, false, -128, 127],
   ["checkSamples", "nativeSamples", 2, -512, 511, true, -32768, 32767],
   ["checkWords", "nativeWords", 4, 4096, 8191, false, 4088, 8199],
-  ["checkUnsignedBytes", "nativeUnsignedBytes", 1, 160, 191, false, 0, 255],
+  ["checkUnsignedBytes", "nativeUnsignedBytes", 1, 160, 191, false, 0, 255, "maskUnsignedBytes"],
   ["checkUnsignedSamples", "nativeUnsignedSamples", 2, 32256, 33279, true, 0, 65535],
   ["checkUnsignedWords", "nativeUnsignedWords", 4, 0x7ffff800, 0x800007ff, false, 0x7ffff7f8, 0x80000807],
-  ["checkIrregularBytes", "nativeIrregularBytes", 1, -110, 89, false, -128, 127],
-  ["checkUnsignedIrregularSamples", "nativeIrregularSamples", 2, 30001, 35000, true, 0, 65535],
-  ["checkUnsignedIrregularWords", "nativeIrregularWords", 4, 0x7ffff011, 0x80007003, false, 0x7ffff00a, 0x80007009],
+  ["checkIrregularBytes", "nativeIrregularBytes", 1, -110, 89, false, -128, 127, "maskIrregularBytes"],
+  ["checkUnsignedIrregularSamples", "nativeIrregularSamples", 2, 30001, 35000, true, 0, 65535, "maskIrregularSamples"],
+  ["checkUnsignedIrregularWords", "nativeIrregularWords", 4, 0x7ffff011, 0x80007003, false, 0x7ffff00a, 0x80007009, "maskIrregularWords"],
 ]) {
   const lanes = 16 / width;
   const input = Buffer.alloc(16);
@@ -44,12 +60,14 @@ for (const [check, native, width, min, max, lastLower, start, end] of [
     const last = Buffer.alloc(8);
     const range = Buffer.alloc(8);
     let expected = true;
+    let expectedMask = 0;
     for (let lane = 0; lane < lanes; lane++) {
       const sample = lane === varyingLane ? value : min;
       if (check.startsWith("checkUnsigned")) input.writeUIntLE(sample, lane * width, width);
       else input.writeIntLE(sample, lane * width, width);
       const valid = sample >= min && sample <= max;
       expected &&= valid;
+      if (valid) expectedMask |= 1 << lane;
       if (lane < lanes / 2) continue;
       const byte = (lane - lanes / 2) * width;
       if (valid) range.fill(255, byte, byte + width);
@@ -58,14 +76,15 @@ for (const [check, native, width, min, max, lastLower, start, end] of [
     for (const { api, address, simd } of variants) {
       new Uint8Array(api.memory.buffer, address, 16).set(input);
       if (check === "checkSamples") assert.equal(api.directSamples(address), Number(expected), "directSamples");
-      if (simd) {
-        assert.equal(api[native](address), Number(expected), native);
-        continue;
+      function verify(name, result) {
+        assert.equal(api[name](address, address + 32), result, name);
+        if (simd) return;
+        const actual = new Uint8Array(api.memory.buffer, address + 32, 16);
+        assert.deepEqual(Buffer.from(actual.subarray(0, 8)), last, name + " lane scratch");
+        assert.deepEqual(Buffer.from(actual.subarray(8)), range, name + " combined scratch");
       }
-      assert.equal(api[check](address, address + 32), Number(expected), check);
-      const actual = new Uint8Array(api.memory.buffer, address + 32, 16);
-      assert.deepEqual(Buffer.from(actual.subarray(0, 8)), last, check + " lane scratch");
-      assert.deepEqual(Buffer.from(actual.subarray(8)), range, check + " combined scratch");
+      verify(simd ? native : check, Number(expected));
+      if (bitmask) verify(bitmask, expectedMask);
     }
   }
 }
