@@ -42,7 +42,19 @@ done
   AS_SIMD_TARGET="$arch" "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 \
     --disable simd --transform ./transform -o "$out/default.wasm"
 )
-cmp "$out/default.wasm" "$out/captures.wasm"
+selected=captures
+if [ "$arch" = x64 ]; then selected=wide; fi
+cmp "$out/default.wasm" "$out/$selected.wasm"
+if [ "$arch" = arm64 ]; then
+  (
+    unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_WORD_LOCALS AS_SIMD_WORD_VALUES AS_SIMD_WORD_REVERSE
+    "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 \
+      --disable simd --transform ./transform -o "$out/portable-default.wasm"
+    AS_SIMD_WORD_LOCALS=captures "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 \
+      --disable simd --transform ./transform -o "$out/portable-captures.wasm"
+    cmp "$out/portable-default.wasm" "$out/portable-captures.wasm"
+  )
+fi
 node corpora/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/captures.wasm" "$out/lanes.wasm" "$out/wide.wasm" "$out/full.wasm" "$out/stages.wasm"
 # The whole-page trap test fills allocator bookkeeping in the boxed control.
 # The isolated fixtures below check its observable input and output instead.

@@ -482,7 +482,9 @@ export function lowerWordExpressions(
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
-  const reverseMode = process.env["AS_SIMD_WORD_REVERSE"];
+  const target = simdTarget();
+  const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
+    (target === "x64" && localsMode === undefined && splitCaptures && !splitLocals ? "wide" : undefined);
   const reverse: { prefix: string; mode: ReverseMode } | undefined =
     reverseMode === "wide" || reverseMode === "lanes" || reverseMode === "stages"
     ? { prefix, mode: reverseMode } : undefined;
@@ -490,7 +492,6 @@ export function lowerWordExpressions(
     shuffleWords(expr, injected, vectors, reverse);
   const { add32, rotate32 } = packedArithmeticSchedule();
   const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
-  const target = simdTarget();
   const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
     (target === "x64" && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : "0");
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];

@@ -35,6 +35,14 @@ all 24 programs, depending on the host and engine. The captured
 byte-swap program has no allocation calls in its loop on either
 architecture. [Raw measurements](capture-results).
 
+SIMD-free `-O3` builds at shrink level zero select captured words.
+The x64 target also selects the wide reversal in this profile.
+The staged experiment swaps bytes, then halfwords, with masks.
+On Ryzen its 1 MiB rates were 9,088 MiB/s on V8, 10,193 on
+JavaScriptCore and 8,044 on Wago. On M4 it raised V8 throughput from
+14,179 to 15,071 MiB/s and reduced Wago from 11,336 to 10,430 MiB/s.
+The M4 profile uses the ordinary captured-word shuffle.
+
 ## Reproduce
 
 Use the [pinned AssemblyScript compiler and Twitter payload](../README.md#build-the-24-standalone-programs).
@@ -58,3 +66,6 @@ Use `arch=arm64` on Apple Silicon. Pass
 directory to verify the archived Wasm hashes, fixture and medians.
 Set `AS_SIMD_WORD_LOCALS=0` to disable capture lowering. The broad
 `AS_SIMD_WORD_LOCALS=1` profile still works with the word-value options.
+Set `AS_SIMD_WORD_REVERSE=0` to isolate the x64 capture, or use
+`lanes`, `wide` or `stages` to select an explicit reversal.
+Pass `--stages` after the Wago executable to reproduce that comparison.
