@@ -11,13 +11,15 @@ for (const entry of ["encode", "app"]) {
       );
       const {
         instance: { exports: api },
-      } = await WebAssembly.instantiate(bytes);
+      } = await WebAssembly.instantiate(bytes, {
+        env: { abort() { throw new WebAssembly.RuntimeError("AssemblyScript abort"); } },
+      });
       api.memory.grow(5);
       return api;
     }),
   );
   for (const n of [
-    0, 1, 15, 16, 17, 5551, 5552, 5553, 5568, 65520, 65535, 65536, 131072,
+    0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 5551, 5552, 5553, 5568, 65520, 65535, 65536, 131072,
     131073,
   ]) {
     if (entry === "app" && n % 16) continue;

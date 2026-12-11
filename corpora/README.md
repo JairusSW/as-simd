@@ -1418,6 +1418,9 @@ On the M4 Max the same scalar encoder reached **2.88× the byte checksum on V8 a
 
 ### Automatic copy and checksum fusion
 
+The [grouped Adler measurements](zlib) compare two- and four-slice SIMD
+loops with GP and mixed schedules in the complete zlib encoder.
+
 When an ordinary vector copy and byte tail precede a chunked weighted checksum of the source, the transform can feed each vector load to the store and both reductions. Before moving any writes it checks that both spans fit, the source end fits in a memory32 pointer, and the buffers are disjoint. Overlapping or trapping spans retain the original two-pass order. The rule recognizes callable and inlined checksum helpers. The plain encoder and the transformed encoder compile from the same source.
 
 | 64 KiB zlib encoder | vs plain ASC | vs previous automatic two-pass | vs handwritten one-pass |

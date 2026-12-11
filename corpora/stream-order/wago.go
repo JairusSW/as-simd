@@ -51,9 +51,13 @@ func main() {
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
+	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "adler-groups":
+			profiles = []string{"plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"}
+			kernels = []string{"encodeStored"}
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}
@@ -153,7 +157,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -197,15 +201,23 @@ func main() {
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	var variants []variant
+	outSize := length
+	modulePrefix := ""
+	if adlerGroups {
+		outSize *= 2
+		modulePrefix = "app-"
+	}
 	for _, name := range profiles {
-		wasm, err := os.ReadFile(filepath.Join(os.Args[1], name+".wasm"))
+		wasm, err := os.ReadFile(filepath.Join(os.Args[1], modulePrefix+name+".wasm"))
 		must(err)
 		imports := wago.NewImports()
 		imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {
 			panic(fmt.Sprintf("AssemblyScript abort at line %d, column %d", call.I32(2), call.I32(3)))
 		}).Params(wago.ValI32, wago.ValI32, wago.ValI32, wago.ValI32)
 		module, err := rt.Compile(wasm)
-		must(err)
+		if err != nil {
+			panic(fmt.Errorf("compile %s: %w", name, err))
+		}
 		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		must(err)
 		defer instance.Close()
@@ -227,7 +239,7 @@ func main() {
 		slices.Reverse(variants)
 	}
 	out := json.NewEncoder(os.Stdout)
-	zeroes := make([]byte, length)
+	zeroes := make([]byte, outSize)
 	for _, kernel := range kernels {
 		arguments := func(v variant) []uint64 {
 			if mapFusion {
@@ -244,7 +256,7 @@ func main() {
 		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
 		must(err)
 		expectedResult = slices.Clone(expectedResult)
-		output, ok := native.instance.Read(uint32(native.args[0]), uint32(length))
+		output, ok := native.instance.Read(uint32(native.args[0]), uint32(outSize))
 		if !ok {
 			panic("cannot read plain SIMD output")
 		}
@@ -255,7 +267,7 @@ func main() {
 			}
 			result, err := v.instance.Invoke(kernel, arguments(v)...)
 			must(err)
-			got, ok := v.instance.Read(uint32(v.args[0]), uint32(length))
+			got, ok := v.instance.Read(uint32(v.args[0]), uint32(outSize))
 			if !ok || !bytes.Equal(got, expected) || !slices.Equal(result, expectedResult) {
 				panic(v.name + ": incorrect " + kernel)
 			}

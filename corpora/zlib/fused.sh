@@ -2,6 +2,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+# Reproduce the earlier one-vector fusion captures.
+export AS_SIMD_ADLER_SCHEDULE=0
 out=build/corpora/zlib
 src="$out/fused-source"
 mkdir -p "$src"

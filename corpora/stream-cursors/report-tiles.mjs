@@ -13,6 +13,7 @@ const suiteProfiles = {
   "word-captures": ["plain", "hand", "control", "captures", "lanes", "wide", "full"],
   "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
   "word-lane-algebra": ["plain", "hand", "control", "core", "compare", "all"],
+  "adler-groups": ["plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"],
 };
 const read = name => {
   const bytes = readFileSync(join(receipts, name));
@@ -27,7 +28,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra)-(?:([a-z0-9]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -36,14 +37,17 @@ for (const file of readdirSync(receipts)) {
   const calls = 33554432 / size;
   const engine = wago || (js === "node" ? "v8" : "jsc");
   const dir = suite.startsWith("word-capture") ? join("build/word-captures", arch) :
-    suite === "word-lane-algebra" ? join("build", suite, arch) : join("build/stream-tiles", arch, engine);
+    suite === "word-lane-algebra" || suite === "adler-groups"
+      ? join("build", suite, arch) : join("build/stream-tiles", arch, engine);
+  const moduleHash = profile => hash(join(dir, (suite === "adler-groups" ? "app-" : "") + profile + ".wasm"));
+  const kernels = suite === "adler-groups" ? 1 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
-  assert.equal(forward.length, wago ? profiles.length * 24 : 24);
+  assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);
   if (wago) {
     const key = row => `${row.kernel}/${row.name}`;
     for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(key)).size, rows.length);
-    const hashes = new Map(profiles.map(p => [p, hash(join(dir, p + ".wasm"))]));
+    const hashes = new Map(profiles.map(p => [p, moduleHash(p)]));
     for (const a of forward) {
       const b = reverse.find(row => key(row) === key(a));
       for (const [row, order] of [[a, "forward"], [b, "reverse"]]) {
@@ -62,7 +66,7 @@ for (const file of readdirSync(receipts)) {
     }
   } else {
     assert.ok(profiles.includes(profile) && profile !== "control");
-    const hashes = ["control", profile].map(p => hash(join(dir, p + ".wasm")));
+    const hashes = ["control", profile].map(moduleHash);
     for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(row => row.name)).size, rows.length);
     for (const a of forward) {
       const b = reverse.find(row => row.name === a.name);

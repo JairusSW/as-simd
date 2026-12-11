@@ -1,0 +1,75 @@
+# Grouped copy and Adler-32
+
+The transform recognizes a vector copy followed by a chunked Adler-32
+checksum over the same bytes. It can copy and checksum in one traversal
+when the complete input and output spans are valid and disjoint. The
+original loops handle overlap, possible traps, and address wrap.
+
+Each group computes a byte sum and a position-weighted sum. A SIMD slice
+uses the loaded vector for both its store and its checksum. A GP slice
+uses the same two 64-bit words for its stores and packed arithmetic.
+The mixed schedules keep independent totals in each register class
+throughout the loop and combine them at the end. The group weights
+preserve the original position of every byte within the checksum.
+
+The experiments compare the previous fused encoder with two or four
+SIMD slices (`vec2`, `vec4`), one GP slice in a two- or four-slice
+group (`mix2`, `mix4`), and two GP slices (`gp2`). They run the
+complete zlib stored-block encoder, including headers and the trailer.
+The handwritten comparison includes the original one-vector fused
+loop and an explicit two-slice mixed loop.
+
+## Throughput
+
+Complete encoder throughput in MiB/s at 1 MiB. Each rate combines
+medians from opposite module orders. For the JS engines, the previous
+transform column comes from the paired comparison with the selected
+schedule. The plain and handwritten columns have their own pairs.
+
+| Host and engine | Plain AssemblyScript | Handwritten fused SIMD | Previous transform | Automatic schedule | Automatic |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Ryzen V8 | 3,302 | 9,986 | 10,253 | Two SIMD slices | 13,497 |
+| Ryzen JavaScriptCore | 3,662 | 12,360 | 12,274 | Two SIMD slices | 13,218 |
+| Ryzen Wago | 2,056 | 8,777 | 8,853 | Four SIMD slices | 10,350 |
+| M4 V8 | 3,130 | 13,823 | 14,165 | Three SIMD, one GP | 17,855 |
+| M4 JavaScriptCore | 3,268 | 17,351 | 17,444 | Three SIMD, one GP | 24,252 |
+| M4 Wago | 2,769 | 12,857 | 13,712 | Two SIMD slices | 14,324 |
+
+On M4 JavaScriptCore, the automatic two-slice mixed schedule reached
+22,875 MiB/s against 18,371 MiB/s for the handwritten mixed implementation.
+The four-slice mixed schedule also gained about 13% over the previous
+transform on Ryzen V8. Two SIMD slices were faster there. The GP-only
+schedule required shorter-lived accumulators for the pinned ARM64 Wago
+compiler. [Archived measurements](schedule-results).
+
+The portable profile selects two SIMD slices. With a matching native
+deployment hint, ARM64 V8 and JavaScriptCore select the four-slice mixed
+schedule and x64 Wago selects four SIMD slices.
+
+## Reproduce
+
+Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)
+and the [Wago stream runner](../stream-order#reproduce) at revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set `WAGO_STREAM_RUNNER`
+to its executable path.
+
+```sh
+npm run build:transform
+arch=x64
+input=build/twitter.min.json
+out=build/adler-groups/receipts
+sh corpora/zlib/build-schedules.sh "$arch"
+node corpora/zlib/check-adler-groups.mjs
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped Adler encoders' -- \
+  sh corpora/zlib/measure-schedules.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" \
+    4096 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
+```
+
+Use `arch=arm64` on Apple Silicon. The build checks complete streams
+with Node's independent inflater, overlapping buffers, and writes before
+traps. The additional checksum test checks both architectures' code
+generation with wrapping seeds and all-255 inputs.
+Set `AS_SIMD_ADLER_SCHEDULE=0` to isolate the new schedules. To verify
+the original timings, pass `corpora/zlib/schedule-results` as the
+receipt directory.
