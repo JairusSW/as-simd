@@ -38,6 +38,23 @@ compiled and ran, ranging from 306 to 310 MiB/s.
 [JavaScript samples](results/arm64/js), [Wago Canada](results/arm64/wago-canada),
 [Wago CITM](results/arm64/wago-citm).
 
+## Ryzen 7 7800X3D measurements
+
+The same packed SIMD variant on Hub, in MiB/s from the paired control and
+candidate. Whole models use UTF-8 input bytes. The short-string kernel uses
+UTF-16 input bytes.
+
+| Workload | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Short clean Twitter strings | 1,426 → 1,818 | 1,193 → 2,027 | |
+| Complete Canada serialization | 495 → 499 | 496 → 497 | 375 → 376 |
+| Complete CITM serialization | 1,098 → 1,027 | 959 → 985 | 1,204 → 1,264 |
+| Complete Twitter serialization | 1,188 → 1,236 | 1,086 → 1,120 | 3,104 → 2,845 |
+
+All three models ran on x64 Wago. The short-writer gains were larger than
+the gains on full models, and Wago's Twitter throughput fell by 8%.
+The writer schedules remain opt-in. [Raw Hub samples](results/x64).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and a sibling json-as checkout with installed
