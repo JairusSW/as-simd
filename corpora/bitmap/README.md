@@ -103,7 +103,19 @@ parity and conditional selection use the regular compiler pipeline.
 The build also checks the complete 24-program cohort for both targeted
 profiles. Comparing exported function bodies in each cohort shows that
 only bitmap difference changes.
+
+| Ryzen bitmap difference | 64 KiB, prior → selective | 1 MiB, prior → selective |
+| --- | ---: | ---: |
+| JavaScriptCore | 39,556 → 44,279 | 34,610 → 39,264 |
+| Wago | 26,790 → 27,698 | 27,158 → 27,586 |
+
+Rates are MiB/s of input. Below the cutoff, at 32 KiB, JavaScriptCore
+was 2.6% slower and Wago was 1.1% faster versus the matched control.
+The profile stays opt-in. V8 compiled to identical Wasm with the rule
+enabled and disabled.
 [Ryzen native timings](../results/x64-native-bitwise-wago-forward-1048576.jsonl),
+[Selective JavaScriptCore timings](../results/x64-bitwise-preset-bun-auto-forward-1048576.jsonl),
+[Selective Wago timings](../results/x64-bitwise-preset-wago-forward-1048576.jsonl),
 [M4 native timings](../results/arm64-native-bitwise-wago-forward-1048576.jsonl),
 [M4 mixed timings](../results/arm64-bitwise-groups-wago-forward-1048576.jsonl).
 
