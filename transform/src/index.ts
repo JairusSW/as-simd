@@ -1,5 +1,6 @@
 import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
+import { scheduleUtf16Length } from "./utf-length.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -70,6 +71,12 @@ export default class AsSimdTransform extends Transform {
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
         !options.sharedMemory && !options.globalAliases?.size;
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
+    const utfLength = process.env["AS_SIMD_UTF16_LENGTH"];
+    if (canSpecialize && (utfLength === "seams" || utfLength === "ascii" || utfLength === "resume") &&
+        scheduleUtf16Length(parser, utfLength) &&
+        process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error("[as-simd] batched UTF-16 sizing across surrogate boundaries");
+    }
     const packing = utfPrefix === "packed" || utfPrefix === "dot" || utfPrefix === "hybrid" ||
       utfPrefix === "hybrid-dot" || utfPrefix === "half" || utfPrefix === "words" ? utfPrefix : undefined;
     const supplementary = packing ? "fused" : utfPrefix === "1" ? "entry" :
