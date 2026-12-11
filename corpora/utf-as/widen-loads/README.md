@@ -94,15 +94,67 @@ Rates are MiB/s of UTF-8 input. The first fixture starts with a 4,352-byte
 ASCII heading and then a 40 KiB supplementary run. The second alternates
 272 ASCII bytes with 640 supplementary bytes. M4 ran on AC power. Its
 Canada, CITM catalog and Twitter rates were within 2% of the prior ARM64
-transform. The fused schedule is now the ARM64 V8 and JavaScriptCore
-default. On x64, use `AS_SIMD_UTF_SUPPLEMENTARY=fused` to opt in. Some
-Ryzen documents ran slower against the existing transform, including
+transform. The ARM64 V8 and JavaScriptCore profiles now use the packed
+schedule below. Use `AS_SIMD_UTF_SUPPLEMENTARY=fused` for this earlier
+schedule. Some Ryzen documents ran slower against the existing transform, including
 Twitter on all three engines. Set the flag to `0` to disable the rule.
 [Ryzen V8](../../results/hub-utf-widen-node-fused-plain-late-forward.jsonl),
 [Ryzen JavaScriptCore](../../results/hub-utf-widen-bun-fused-plain-late-forward.jsonl),
 [Wago](../../results/hub-utf-widen-wago-fused-plain-forward.jsonl),
 [M4 V8](../../results/arm64-utf-widen-node-fused-plain-late-forward.jsonl),
 [M4 JavaScriptCore](../../results/arm64-utf-widen-bun-fused-plain-late-forward.jsonl).
+
+### Packing with SIMD and GP registers
+
+After reversing each four-byte sequence, the payload starts at bit positions
+0, 8, 16 and 24 in its SIMD lane. Two masks and a shift join the bytes into
+two groups. A standard signed halfword dot with coefficients 1 and 4,096
+then joins the groups into a code point. Both groups fit in positive signed
+halfwords. A shift-and-mask version joins the same groups without the dot.
+
+The selected ARM64 JavaScript schedule computes the first 48 bytes in SIMD.
+It loads the last 16 bytes as two GP words, validates the fields, and writes
+the final 12 bytes. The last four input bytes still establish the boundary
+of the original 60-byte group. The full-span and lookup-table guards stay
+in place, including when the destination can alias a table.
+
+These M4 Max rates are MiB/s of input for a 20 KiB supplementary-only
+fixture. The handwritten prefix runs at entry and uses SIMD. The all-SIMD dot,
+mixed, and all-GP variants all use the same guarded reentry point.
+
+| Runtime | Plain SIMD | Handwritten prefix | Prior fused | SIMD dot | SIMD dot + GP | All GP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 3,686 | 8,456 | 8,244 | 9,625 | 11,348 | 9,029 |
+| JavaScriptCore | 3,840 | 9,503 | 10,117 | 11,531 | 15,246 | 8,459 |
+| Wago | 2,129 | 7,700 | 7,454 | 8,224 | 7,609 | 5,398 |
+
+The mixed build reached 1.36× the prior fused decoder on V8 and 1.52× on
+JavaScriptCore. A long run after an ASCII heading reached 12,131 and
+16,352 MiB/s, respectively. The three complete JSON documents stayed within
+3% of the previous profile in paired comparisons. Wago favored the all-SIMD
+dot on dense runs, while scattered supplementary text lost about 9%, so
+the Wago profile keeps the existing default. The M4 ran on AC power with
+desktop and virtualization activity. Each JavaScript column has a separate
+paired comparison with the prior fused decoder. Wago timed the variants in
+one process per order. [Raw samples](packing-results).
+
+Use the pinned compiler, sibling utf-as checkout, payloads and Wago runner
+from the instructions below. Test the selected schedule against the previous
+fused decoder with `AS_SIMD_UTF_SUPPLEMENTARY=fused`. The build verifies
+default Wasm identity and compares every supplementary code point with
+Node, including late runs, malformed input, overlap and trapping spans.
+
+```sh
+npm run build:transform
+arch=arm64
+payloads=../json-as/assembly/__benches__/payloads
+sh corpora/utf-as/widen-loads/build-packing.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner as-simd-utf-packing -- \
+  sh corpora/utf-as/widen-loads/measure-packing.sh "$arch" "$payloads" \
+  build/utf-packing/results "$WAGO_RUNNER"
+node corpora/utf-as/widen-loads/report-packing.mjs "$payloads" \
+  corpora/utf-as/widen-loads/packing-results "$arch"
+```
 
 ## Automatic shuffle widening
 

@@ -78,9 +78,10 @@ for (const arch of ["x64", "arm64"]) {
     compile("installed.ts", hint + "/reentry.wasm", arch, engine, "0", "reentry");
     compile("installed.ts", hint + "/adaptive.wasm", arch, engine, "0", "adaptive");
     compile("installed.ts", hint + "/fused.wasm", arch, engine, "0", "fused");
+    if (arch === "arm64") compile("installed.ts", hint + "/hybrid-dot.wasm", arch, engine, "0", "hybrid-dot");
     compile("installed.ts", hint + "/default-prefix.wasm", arch, engine, "0", "default");
     assert.deepEqual(readFileSync(dir + "/" + hint + "/default-prefix.wasm"),
-      readFileSync(dir + "/" + hint + (arch === "arm64" ? "/fused.wasm" : "/control.wasm")));
+      readFileSync(dir + "/" + hint + (arch === "arm64" ? "/hybrid-dot.wasm" : "/control.wasm")));
     for (const name of ["zip-high", "zip-both", "load", "load-test", "four-byte", "four-dispatch", "four-prefix"])
       compile(name + "-entry.ts", hint + "/" + name + ".wasm", arch, engine);
     compile("zip-both-entry.ts", hint + "/zip-auto.wasm", arch, engine, "1");
@@ -110,7 +111,9 @@ writeFileSync(dir + "/tables-check.ts", readFileSync(dir + "/installed.ts", "utf
 compile("tables-check.ts", "tables-control.wasm", "x64", "v8");
 compile("tables-check.ts", "tables-auto.wasm", "x64", "v8", "0", "1");
 compile("tables-check.ts", "tables-fused.wasm", "x64", "v8", "0", "fused");
+compile("tables-check.ts", "tables-hybrid-dot.wasm", "arm64", "jsc", "0", "hybrid-dot");
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix-tables.mjs",
-  "tables-control.wasm", "tables-auto.wasm", "tables-fused.wasm"], { cwd: dir, stdio: "inherit" });
+  "tables-control.wasm", "tables-auto.wasm", "tables-fused.wasm", "tables-hybrid-dot.wasm"],
+{ cwd: dir, stdio: "inherit" });
 execFileSync(process.execPath, [root + "/corpora/utf-as/widen-loads/check-prefix-shape.mjs", utf],
   { cwd: dir, stdio: "inherit" });

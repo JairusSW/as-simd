@@ -34,9 +34,13 @@ for (const text of lateRuns.values()) {
     assert.deepEqual(Buffer.from(e.memory.buffer, dst, expected.length), expected);
   }
   const first = source.findIndex(byte => byte >= 0xf0);
-  for (const offset of [0, 16, 60, 61, 64, 127, 128, 180]) {
+  const malformed = [0, 16, 60, 61, 64, 127, 128, 180].map(offset => [offset, [0xf5]]);
+  for (const offset of [0, 28, 48, 52, 56, 60, 120, 172]) {
+    malformed.push([offset, [0xf0, 0x80, 0x80, 0x80]], [offset, [0xf4, 0x90, 0x80, 0x80]]);
+  }
+  for (const [offset, replacement] of malformed) {
     const input = Buffer.from(source);
-    input[first + offset] = 0xf5;
+    input.set(replacement, first + offset);
     const pairs = modules.map(({ e, base }) => {
       const src = base + 3;
       const dst = base + 65537;
