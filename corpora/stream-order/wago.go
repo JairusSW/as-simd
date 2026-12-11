@@ -51,6 +51,7 @@ func main() {
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
+	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
@@ -167,13 +168,19 @@ func main() {
 		case "bitwise-preset":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
-		case "cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts":
+		case "cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "native-windows" || suite == "stream-tile-preset" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}
 			}
 			if swarByteCounts {
 				profiles = []string{"plain", "hand", "control", "prior", "value", "auto"}
+			}
+			if suite == "batch-single" {
+				profiles = []string{"plain", "hand", "hand-batch", "control", "lanes2", "lanes4", "lanes8"}
+			}
+			if suite == "batch-single-refine" {
+				profiles = []string{"plain", "control", "simple", "compare"}
 			}
 			if suite == "stream-sweep" {
 				profiles = []string{"plain", "hand", "x64", "groups", "end4", "factor8", "end8", "factor16"}
@@ -214,7 +221,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || erasure) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)

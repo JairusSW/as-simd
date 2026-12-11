@@ -13,6 +13,8 @@ const suiteProfiles = {
   "stream-pipeline": ["plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"],
   "stream-pipeline-compact": ["plain", "hand", "control", "pipeline4", "pipeline4c"],
   "stream-tile-preset": ["plain", "hand", "control", "auto"],
+  "batch-single": ["plain", "hand", "hand-batch", "control", "lanes2", "lanes4", "lanes8"],
+  "batch-single-refine": ["plain", "control", "simple", "compare"],
   "word-captures": ["plain", "hand", "control", "captures", "lanes", "wide", "full"],
   "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
   "word-lane-algebra": ["plain", "hand", "control", "core", "compare", "all"],
@@ -36,7 +38,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -54,7 +56,8 @@ for (const file of readdirSync(receipts)) {
     suite.startsWith("word-capture") ? join("build/word-captures", arch) :
     suite === "word-lane-algebra" || suite === "adler-groups"
       ? join("build", suite, arch) : join("build",
-        suite === "stream-tile-preset" ? "stream-tiles" : compact ? "stream-pipeline" : suite, arch, engine);
+        suite === "stream-tile-preset" ? "stream-tiles" : compact ? "stream-pipeline" :
+          suite === "batch-single-refine" ? "batch-single" : suite, arch, engine);
   const moduleHash = profile => hash(join(dir, (adler ? "app-" : byteDots ? "dot-" : "") + profile + ".wasm"));
   const kernels = adler ? 1 : guardedDots ? 2 : constantDots ? 5 : byteDots ? 4 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);

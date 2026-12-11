@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+arch=$1
+root=build/batch-single/$arch
+asc=node_modules/.bin/asc
+mkdir -p "$root"
+if [ "${2:-}" = refine ]; then
+  for engine in v8 jsc wago; do
+    dir="$root/$engine"
+    for mode in simple compare; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BATCH_SINGLE="$mode" \
+        "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime \
+        --transform ./transform -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
+      test "$(rg -c 'loop \$[^ ]+-lane-count$' "$dir/$mode.wat")" -gt 0
+    done
+    node corpora/check.mjs "$dir/plain.wasm" "$dir/simple.wasm" "$dir/compare.wasm"
+    node corpora/batch-single/check.mjs "$dir/plain.wasm" "$dir/simple.wasm" "$dir/compare.wasm"
+  done
+  exit
+fi
+"$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime -o "$root/plain.wasm"
+"$asc" corpora/handwritten/index.ts --config none --enable simd -O3 --exportRuntime -o "$root/hand.wasm"
+"$asc" corpora/batch-single/hand-batch.ts --config none --enable simd -O3 --exportRuntime -o "$root/hand-batch.wasm"
+for engine in v8 jsc wago; do
+  dir="$root/$engine"
+  mkdir -p "$dir"
+  cp "$root/plain.wasm" "$root/hand.wasm" "$root/hand-batch.wasm" "$dir/"
+  for width in 0 2 4 8; do
+    profile=lanes$width
+    if [ "$width" = 0 ]; then profile=control; fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BATCH_SINGLE="$width" \
+      "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime \
+      --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+    if [ "$width" != 0 ]; then
+      test "$(rg -c 'loop \$[^ ]+-lane-count$' "$dir/$profile.wat")" -eq 11
+    fi
+  done
+  node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/hand-batch.wasm" "$dir/control.wasm" "$dir"/lanes*.wasm
+  node corpora/batch-single/check.mjs "$dir/plain.wasm" "$dir/hand-batch.wasm" "$dir/control.wasm" "$dir"/lanes*.wasm
+  node corpora/batch-single/check-code.mjs "$dir/control.wat" "$dir"/lanes*.wat
+  (
+    unset AS_SIMD_BATCH_SINGLE
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" corpora/applications/index.ts --config none \
+      --enable simd -O3 --exportRuntime --transform ./transform -o "$dir/default.bin"
+  )
+  expected=control
+  if [ "$arch" = arm64 ]; then
+    expected=lanes4
+    if [ "$engine" = wago ]; then expected=lanes8; fi
+  fi
+  cmp "$dir/$expected.wasm" "$dir/default.bin"
+done
+for width in 0 4; do
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_BATCH_SINGLE="$width" \
+    "$asc" corpora/batch-single/live.ts --config none --enable simd -O3 --transform ./transform \
+    -o "$root/live-$width.wasm" -t "$root/live-$width.wat"
+done
+test "$(rg -c 'loop \$[^ ]+-lane-count$' "$root/live-4.wat")" -eq 1
+node corpora/batch-single/check-live.mjs "$root/live-0.wasm" "$root/live-4.wasm"

@@ -1,0 +1,91 @@
+# Batched counts for SIMD scanners
+
+Eleven programs in the [24-program cohort](../README.md) count byte
+classes such as JSON escapes, CSV delimiters, and UTF-8 code-point starts.
+Their AssemblyScript loops use `popcnt(i8x16.bitmask(...))`. The
+transform keeps each predicate in a SIMD register, subtracts it from a
+vector accumulator, and widens and sums after 128 vectors. The original
+schedule handles short buffers and the remainder.
+
+The matcher handles Boolean combinations of lane masks. It expands
+arbitrary sign bits before accumulation and checks that the scalar mask
+has no additional bits above the 16 lanes. It also checks that no load
+or predicate depends on the running count. Each byte lane receives at
+most 128 increments. The batch keeps the pointer arithmetic modulo
+Wasm32 and preserves the load order. The build verifies that only the
+eleven scanner bodies change.
+
+The [handwritten batch](hand-batch.ts) uses its own SIMD predicates
+and four accumulators. The oracle covers all-match lanes, unaligned
+addresses, exact memory boundaries and tails around the batch size.
+It checks live vector and scalar locals, wrapping counts and unsafe
+cases that keep the original loop.
+
+## M4 Max throughput
+
+Rates are geometric means in MiB/s of input at 64 KiB across the eleven
+scanners. JavaScript rates combine opposite execution orders using a
+shared control in separate comparisons. Wago times all profiles in
+each process. The M4 ran on battery with background virtualization and
+compilation activity.
+
+| Runtime | Plain SIMD | Handwritten batch | Prior transform | Selected batch |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 6,681 | 22,685 | 17,776 | 47,047 |
+| JavaScriptCore | 5,952 | 35,312 | 15,571 | 47,416 |
+| Wago | 6,838 | 20,335 | 29,269 | 34,585 |
+
+The ARM64 V8 and JavaScriptCore profiles select four accumulators. Wago
+selects eight. Compared with their previous profiles, those choices
+improved the eleven-scanner geometric mean by 2.65×, 3.05×, and 1.18×
+at 64 KiB. The respective gains at 1 MiB were 2.64×, 3.07×, and 1.23×.
+At 1 KiB the scanner means stayed within 1%.
+
+Across all 24 programs at 64 KiB, the selected profiles reached
+2.67× plain SIMD on V8, 3.29× on JavaScriptCore, and 2.60× on Wago.
+The number of programs reaching 1.5× was 11, 20, and 13, respectively.
+[Raw M4 measurements](results/arm64).
+
+## Ryzen throughput
+
+The first Ryzen sweep used the same eleven scanners, with these geometric
+means at 64 KiB, in MiB/s.
+
+| Runtime | Plain SIMD | Handwritten batch | Prior transform | Four accumulators |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 11,524 | 12,763 | 34,614 | 37,239 |
+| JavaScriptCore | 12,124 | 32,425 | 34,997 | 35,849 |
+| Wago | 10,806 | 20,234 | 26,629 | 24,777 |
+
+On x64, the ordinary bitmask and scalar popcount are relatively cheap.
+The unrestricted schedule also expands the sign bits of saturating
+arithmetic before accumulating them. JSON escape counting uses this
+pattern and lost throughput on all three Ryzen engines in the first
+sweep. [Raw Ryzen measurements](results/x64).
+
+## Reproduce
+
+Use the [pinned compiler and Twitter fixture](../README.md#build-the-24-standalone-programs)
+and build the [Wago stream runner](../stream-order#reproduce) at
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+Set `AS_SIMD_BATCH_SINGLE=0` to reproduce the prior transformed control
+or to rebuild historical corpus experiments with this rule disabled.
+Set it to `2`, `4`, or `8` to force the corresponding width.
+
+```sh
+npm run build:transform
+arch=arm64
+input=build/twitter.min.json
+out=build/batch-single/results
+sh corpora/batch-single/build.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner as-simd-batch-single -- \
+  sh corpora/batch-single/measure.sh "$arch" "$input" "$out" "$WAGO_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs "$input" "$out" > build/batch-single/rates.jsonl
+node corpora/batch-single/summary.mjs build/batch-single/rates.jsonl
+```
+
+Use `arch=x64` on Hub. The default uses 1 KiB, 64 KiB, and 1 MiB.
+The reporter checks input and Wasm hashes, all 24 program receipts
+per comparison, and the medians from both execution orders. Use
+`corpora/batch-single/results/$arch` as the report directory to verify
+the archived measurements.
