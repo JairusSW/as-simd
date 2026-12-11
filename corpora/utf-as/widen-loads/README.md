@@ -138,6 +138,22 @@ desktop and virtualization activity. Each JavaScript column has a separate
 paired comparison with the prior fused decoder. Wago timed the variants in
 one process per order. [Raw samples](packing-results).
 
+The same supplementary fixture on Hub's Ryzen 7 7800X3D ran as follows, in
+MiB/s of input.
+
+| Runtime | Plain SIMD | Handwritten prefix | SIMD dot | SIMD dot + GP | All GP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 2,036 | 6,657 | 6,588 | 7,697 | 5,185 |
+| JavaScriptCore | 2,004 | 5,103 | 8,697 | 7,409 | 4,124 |
+| Wago | 1,844 | 6,508 | 8,949 | 6,878 | 3,521 |
+
+V8 favored the mixed schedule. JavaScriptCore and Wago favored the all-SIMD
+dot. An independent first sweep reproduced the all-SIMD dot gains over
+the old fused decoder on all three engines. The x64 schedules remain
+opt-in. Concurrent Go compiler activity appeared in Hub's host snapshots,
+and small differences on the full JSON documents varied across pairs.
+`AS_SIMD_UTF_SUPPLEMENTARY=dot` and `hybrid-dot` select the two schedules.
+
 Use the pinned compiler, sibling utf-as checkout, payloads and Wago runner
 from the instructions below. Test the selected schedule against the previous
 fused decoder with `AS_SIMD_UTF_SUPPLEMENTARY=fused`. The build verifies
@@ -155,6 +171,8 @@ python3 ~/benchmark-lock.py --wait --owner as-simd-utf-packing -- \
 node corpora/utf-as/widen-loads/report-packing.mjs "$payloads" \
   corpora/utf-as/widen-loads/packing-results "$arch"
 ```
+
+Use `arch=x64` on Hub.
 
 ## Automatic shuffle widening
 
