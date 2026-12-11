@@ -6,6 +6,32 @@ input=$2
 out=$3
 runner=${4:-}
 mkdir -p "$out"
+
+suite=${5:-}
+if [ "$suite" = adaptive ] || [ "$suite" = cohort ]; then
+  dir=build/window-pairs/arm64-jsc
+  sizes="1024 4096 8192 16384 32768 65536 131072 262144 524288 1048576"
+  bases="current hand5"
+  optimized=adaptive
+  if [ "$suite" = cohort ]; then
+    dir=build/window-pairs/cohort
+    sizes="65536 1048576"
+    bases="plain current"
+    optimized=auto
+  fi
+  for order in forward reverse; do
+    for size in $sizes; do
+      for base in $bases; do
+        set -- "$dir/$base.wasm" "$dir/$optimized.wasm"
+        if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+        bun corpora/applications/run.mjs "$@" "$input" "$size" 16777216 \
+          > "$out/arm64-jsc-$base-$suite-$order-$size.jsonl"
+      done
+    done
+  done
+  exit
+fi
+
 for target in "$arch-v8" "$arch-jsc" "$arch-wago"; do
   engine=${target#*-}
   dir=build/window-pairs/$target

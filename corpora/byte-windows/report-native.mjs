@@ -78,12 +78,16 @@ for (const file of readdirSync(receipts)) {
   const [, host, suite, profile, engine, size] = js;
   const arch = host === "hub" ? "x64" : "arm64";
   const target = arch + "-" + (engine === "node" ? "v8" : "jsc");
-  const modules = suite === "pairs" ? [target + "/current", target + "/" + profile] :
+  const adaptive = suite === "pairs" && /^(current|hand5)-adaptive$/.exec(profile);
+  const pairCohort = suite === "pairs" && /^(current|plain)-cohort$/.exec(profile);
+  const modules = pairCohort ? ["cohort/" + pairCohort[1], "cohort/auto"] :
+    adaptive ? [target + "/" + adaptive[1], target + "/adaptive"] :
+    suite === "pairs" ? [target + "/current", target + "/" + profile] :
     suite === "native" || suite === "overlap" ? ["current", profile] : suite === "size"
     ? [target + "-control", target + "-" + profile]
     : ["cohort/" + (profile === "control" ? target + "-control" : profile), "cohort/" + target + "-auto"];
   const hashes = modules.map(digest);
-  assert.equal(rows.length, suite === "cohort" ? 24 : 3);
+  assert.equal(rows.length, suite === "cohort" || pairCohort ? 24 : 3);
   for (const a of rows) {
     const r = reverse.find(row => row.name === a.name);
     for (const row of [a, r]) {

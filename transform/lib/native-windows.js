@@ -15,13 +15,18 @@ export function nativeWindowSchedule() {
     const target = simdTarget();
     const profile = (target === "x64" && (engine === "v8" || engine === "wago")) ||
         (target === "arm64" && (!engine || engine === "v8" || engine === "jsc" || engine === "wago"));
-    const layout = setting ?? (profile ? "roll4" : "");
+    const adaptive = setting === "adaptive" || (setting === undefined && target === "arm64" && engine === "jsc");
+    const layout = setting === "adaptive" ? "roll4" : setting ?? (profile ? "roll4" : "");
     if (!["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
         "pairs4", "pairs8", "pairs-overlap"].includes(layout))
         return;
-    const cutoff = setting === undefined ? (target === "x64" && engine === "wago" ? 256 : 64) : 8;
+    const cutoff = setting === undefined || setting === "adaptive"
+        ? (target === "x64" && engine === "wago" ? 256 : 64) : 8;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"] ?? cutoff);
-    return { layout, minimum: [8, 16, 32, 64, 256].includes(requested) ? requested : cutoff };
+    return {
+        layout, minimum: [8, 16, 32, 64, 256].includes(requested) ? requested : cutoff,
+        adaptive,
+    };
 }
 export function reuseNativeWindows(m, func, body, count, saved, loopName, schedule) {
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
@@ -73,6 +78,12 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     }
     if (!cursors.has(src) || !cursors.has(dst))
         return 0;
+    if (schedule.adaptive && outer.op !== b.XorVec128) {
+        const withinRange = m.i32.le_u(m.i32.sub(m.local.get(count, b.i32), m.i32.const(256)), m.i32.const(8192 - 256));
+        const pairs = reuseNativeWindows(m, func, body, count, saved, loopName + "-pairs", { layout: "pairs4", minimum, adaptive: false });
+        const rolling = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, adaptive: false });
+        return pairs && rolling ? m.if(withinRange, pairs, rolling) : 0;
+    }
     const provisionalBytes = layout === "pairs-overlap" ? laneBytes : layout === "overlap" || layout === "zero" ? 2 : 0;
     const width = provisionalBytes ? 16 / provisionalBytes - 1 :
         layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;

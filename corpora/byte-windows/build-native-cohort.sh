@@ -20,6 +20,9 @@ for target in x64-v8 x64-wago x64-jsc arm64-v8 arm64-jsc arm64-wago; do
     unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS
     AS_SIMD_NATIVE_WINDOWS=0 "$asc" corpora/applications/index.ts --config none --enable simd -O3 \
       --exportRuntime --transform ./transform -o "$dir/$target-control.wasm"
+    if [ "$target" = arm64-jsc ]; then
+      export AS_SIMD_NATIVE_WINDOWS=roll4 AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64
+    fi
     "$asc" corpora/applications/index.ts --config none --enable simd -O3 \
       --exportRuntime --transform ./transform -o "$dir/$target-auto.wasm"
   )
