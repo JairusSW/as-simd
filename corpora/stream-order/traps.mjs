@@ -39,6 +39,9 @@ for (const name of Object.keys(variants[0]).filter(
     [[windowSize - 16 * 37, 1, 777], 37],
     ...[255, 256, 257].map(count => [[1, 5003, 10005], count]),
     [[103, 101, 100], 257],
+    [[1, 65, 10005], 257],
+    [[1, 1, 97], 257],
+    [[65, 1, 10005], 257],
     ...[0, 1, 2].flatMap((index) =>
       [7, 37, 257, 0xffffffff].map((count) => {
         const args = [0, 1537, 3075];
