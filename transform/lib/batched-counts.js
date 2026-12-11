@@ -67,6 +67,7 @@ function canonicalMask(expr, comparisons = byteComparisons) {
         ([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(op.op) &&
             canonicalMask(op.left, comparisons) && canonicalMask(op.right, comparisons));
 }
+export const affineBatchSize = 64;
 function comparisonMask(m, expr) {
     if (canonicalMask(expr))
         return expr;
@@ -144,7 +145,7 @@ function vectorMask(m, expr, schedule) {
         default: return { bits: m.v128.xor(a.bits, c.bits), high: a.high ^ c.high };
     }
 }
-function affineUpdate(m, set, schedule, wide, step) {
+function affineUpdate(m, set, schedule, wide, step, halfwordSelection) {
     const masks = [];
     let bias = 0;
     let readsTotal = false;
@@ -189,6 +190,8 @@ function affineUpdate(m, set, schedule, wide, step) {
                 halfwords = [pack.left, pack.right];
         }
     }
+    if (halfwordSelection === "single" && (bias || halfwords.length !== 1))
+        return;
     let predicate;
     let lanes = 8;
     if (halfwords.every(Boolean)) {
@@ -208,7 +211,7 @@ function affineUpdate(m, set, schedule, wide, step) {
         }
     }
     else {
-        if (!bias && masks.length === 1 && step === 16)
+        if (halfwordSelection || (!bias && masks.length === 1 && step === 16))
             return;
         const counts = masks.map(expr => vectorMask(m, expr, schedule));
         if (!counts[0] || counts[0].high || (counts.length === 2 && (!counts[1] || counts[1].high)))
@@ -229,7 +232,7 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, singl
         if (set.id !== b.LocalSetId || set.isTee)
             return 0;
         if (single?.affineStep) {
-            const update = affineUpdate(m, set, single.schedule, !!single.wide, single.affineStep);
+            const update = affineUpdate(m, set, single.schedule, !!single.wide, single.affineStep, single.halfwordSelection);
             if (!update)
                 return 0;
             updates.push(update);
@@ -277,7 +280,7 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, singl
     const end = local(b.i32);
     const requested = Number(process.env["AS_SIMD_BATCH_WIDTH"]);
     const width = single?.width ?? ([2, 8].includes(requested) ? requested : 4);
-    const batch = single?.affineStep ? 64 : 128;
+    const batch = single?.affineStep ? affineBatchSize : 128;
     const step = single?.affineStep ?? 16;
     const lanes = updates[0].lanes === 16 ? m.i16x8 : m.i8x16;
     const sums = updates.map(() => Array.from({ length: width }, () => local(b.v128)));

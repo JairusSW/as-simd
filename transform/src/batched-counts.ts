@@ -74,6 +74,8 @@ function canonicalMask(expr: number, comparisons = byteComparisons): boolean {
 
 /** Materialize the low sixteen scalar mask bits as whole-byte predicates. */
 type MaskSchedule = "any" | "simple" | "compare";
+type HalfwordSelection = "single" | "any";
+export const affineBatchSize = 64;
 
 function comparisonMask(m: b.Module, expr: number): number {
   if (canonicalMask(expr)) return expr;
@@ -137,7 +139,10 @@ function vectorMask(m: b.Module, expr: number, schedule: MaskSchedule): { bits: 
   }
 }
 
-function affineUpdate(m: b.Module, set: b.LocalSetInfo, schedule: MaskSchedule, wide: boolean, step: number) {
+function affineUpdate(
+  m: b.Module, set: b.LocalSetInfo, schedule: MaskSchedule, wide: boolean, step: number,
+  halfwordSelection?: HalfwordSelection,
+) {
   const masks: number[] = [];
   let bias = 0;
   let readsTotal = false;
@@ -181,6 +186,7 @@ function affineUpdate(m: b.Module, set: b.LocalSetInfo, schedule: MaskSchedule, 
         halfwords = [pack.left, pack.right];
     }
   }
+  if (halfwordSelection === "single" && (bias || halfwords.length !== 1)) return;
   let predicate: number;
   let lanes = 8;
   if (halfwords.every(Boolean)) {
@@ -196,7 +202,7 @@ function affineUpdate(m: b.Module, set: b.LocalSetInfo, schedule: MaskSchedule, 
       if (!canonical) predicate = m.i8x16.shr_s(predicate, m.i32.const(7));
     }
   } else {
-    if (!bias && masks.length === 1 && step === 16) return;
+    if (halfwordSelection || (!bias && masks.length === 1 && step === 16)) return;
     const counts = masks.map(expr => vectorMask(m, expr, schedule));
     if (!counts[0] || counts[0].high || (counts.length === 2 && (!counts[1] || counts[1].high))) return;
     predicate = counts[1] ? m.i8x16.add(counts[0].bits, counts[1].bits) : counts[0].bits;
@@ -212,7 +218,14 @@ export function batchMaskCounts(
   label: string,
   enough: () => number,
   copyAt: (expr: number, block: number) => number,
-  single?: { counter?: number; width: number; schedule: MaskSchedule; affineStep?: number; wide?: boolean },
+  single?: {
+    counter?: number;
+    width: number;
+    schedule: MaskSchedule;
+    affineStep?: number;
+    wide?: boolean;
+    halfwordSelection?: HalfwordSelection;
+  },
 ): number {
   if (single ? !body.length || body.length > 2 : body.length !== 2) return 0;
   const setup = single ? body.slice(0, -1) : [];
@@ -222,7 +235,8 @@ export function batchMaskCounts(
     const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
     if (set.id !== b.LocalSetId || set.isTee) return 0;
     if (single?.affineStep) {
-      const update = affineUpdate(m, set, single.schedule, !!single.wide, single.affineStep);
+      const update = affineUpdate(m, set, single.schedule, !!single.wide, single.affineStep,
+        single.halfwordSelection);
       if (!update) return 0;
       updates.push(update);
       continue;
@@ -271,7 +285,7 @@ export function batchMaskCounts(
   const end = local(b.i32);
   const requested = Number(process.env["AS_SIMD_BATCH_WIDTH"]);
   const width = single?.width ?? ([2, 8].includes(requested) ? requested : 4);
-  const batch = single?.affineStep ? 64 : 128;
+  const batch = single?.affineStep ? affineBatchSize : 128;
   const step = single?.affineStep ?? 16;
   const lanes = updates[0].lanes === 16 ? m.i16x8 : m.i8x16;
   const sums = updates.map(() =>
