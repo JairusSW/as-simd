@@ -14,12 +14,13 @@ const median = samples => {
 const rate = (size, calls, multiplier, a, b) => size * calls * multiplier / (1048576 * Math.sqrt(a * b));
 let matched = 0;
 for (const path of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-map-(fusion|chain|clamp|reduction4?)-(?:(node|bun)-(plain|hand|hand4|control|prior)|(wago4?))-forward-(\d+)\.jsonl$/.exec(path);
+  const match = /^(x64|arm64)-map-(fusion|chain|clamp|reduction4?|statistics(?:-packed)?)-(?:(node|bun)-(plain|hand|hand4|control|prior)|(wago4?))-forward-(\d+)\.jsonl$/.exec(path);
   if (!match) continue;
   matched++;
   const [, arch, suite, engine, control, wago, size] = match;
   const kernels = suite === "fusion" ? ["pcmLimit", "lumaThreshold", "floatGainBias"] :
     suite.startsWith("reduction") ? ["pcmMixPeak", "lumaBlendSum", "floatBlendSum"] :
+    suite.startsWith("statistics") ? ["pcmStatistics", "lumaStatistics", "floatStatistics"] :
     ["pcmMixChain", "lumaMaskChain", "floatBlendChain"];
   const length = Number(size);
   const opposite = path.replace("-forward-", "-reverse-");

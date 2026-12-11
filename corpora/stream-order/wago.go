@@ -45,7 +45,8 @@ func main() {
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
 	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
-	mapReduction := len(os.Args) == 6 && (os.Args[5] == "map-reduction" || os.Args[5] == "map-reduction4")
+	mapReduction := len(os.Args) == 6 && (os.Args[5] == "map-reduction" || os.Args[5] == "map-reduction4" ||
+		os.Args[5] == "map-statistics" || os.Args[5] == "map-statistics-packed")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
@@ -58,6 +59,9 @@ func main() {
 		case "map-reduction", "map-reduction4":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"pcmMixPeak", "lumaBlendSum", "floatBlendSum"}
+		case "map-statistics", "map-statistics-packed":
+			profiles = []string{"plain", "hand", "control", "auto"}
+			kernels = []string{"pcmStatistics", "lumaStatistics", "floatStatistics"}
 		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4", "map-clamp", "map-clamp-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" || suite == "map-clamp-hand4" {

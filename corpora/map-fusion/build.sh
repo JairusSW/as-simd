@@ -9,6 +9,7 @@ case "$suite" in
   chain) source=chains; modes="plain hand hand4 control prior auto";;
   clamp) source=chains; modes="plain hand4 control auto";;
   reduction|reduction4) source=reductions; modes="plain hand control auto";;
+  statistics|statistics-packed) source=statistics; modes="plain hand control auto";;
   *) exit 2;;
 esac
 dir="build/map-$suite/$profile"
@@ -25,10 +26,20 @@ for mode in $modes; do
   unset AS_SIMD_MAP_FUSION
   unset AS_SIMD_FLOAT_CLAMP
   export AS_SIMD_MAP_REDUCTION=0
+  export AS_SIMD_MAP_EXTRA_REDUCTIONS=0
   if [ "$suite" = reduction ] && [ "$mode" = auto ]; then export AS_SIMD_MAP_REDUCTION=1; fi
   if [ "$suite" = reduction4 ]; then
     if [ "$mode" = control ]; then export AS_SIMD_MAP_REDUCTION=1; fi
     if [ "$mode" = auto ]; then export AS_SIMD_MAP_REDUCTION=4; fi
+  fi
+  if [ "$suite" = statistics ]; then
+    export AS_SIMD_MAP_REDUCTION=4
+    if [ "$mode" = auto ]; then export AS_SIMD_MAP_EXTRA_REDUCTIONS=1; fi
+  fi
+  if [ "$suite" = statistics-packed ]; then
+    export AS_SIMD_MAP_REDUCTION=4
+    if [ "$mode" = auto ]; then export AS_SIMD_MAP_EXTRA_REDUCTIONS=pack; fi
+    if [ "$mode" = control ]; then export AS_SIMD_MAP_EXTRA_REDUCTIONS=1; fi
   fi
   if [ "$suite" != clamp ] || [ "$mode" = control ]; then export AS_SIMD_FLOAT_CLAMP=0; fi
   set -- --transform ./transform
@@ -45,6 +56,47 @@ for mode in $modes; do
     "$asc" "corpora/map-fusion/$file.ts" --config none --enable simd -O3 --use HANDWRITTEN="$hand" \
       --exportRuntime "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
 done
+if [ "$source" = statistics ]; then
+  test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/auto.wat")" -eq 3
+  countsInGroups() {
+    awk '/loop .*fused-reduction-group4$/ { group = 1; next }
+      $1 == "loop" { group = 0 }
+      group && $1 == "i32.popcnt" { ++n }
+      END { print n+0 }' "$1"
+  }
+  if [ "$suite" = statistics ]; then
+    test "$(countsInGroups "$dir/auto.wat")" -eq 12
+    test "$(countsInGroups "$dir/control.wat")" -eq 0
+  else
+    test "$(countsInGroups "$dir/auto.wat")" -eq 6
+    test "$(countsInGroups "$dir/control.wat")" -eq 12
+  fi
+  if { [ "$target" = x64 ] && [ "$suite" = statistics ]; } ||
+     { [ "$target" = arm64 ] && [ "$suite" = statistics-packed ]; }; then
+    (
+      unset AS_SIMD_MAP_REDUCTION AS_SIMD_MAP_EXTRA_REDUCTIONS
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/statistics.ts \
+        --config none --enable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
+        -o "$dir/default.wasm"
+    )
+    cmp "$dir/default.wasm" "$dir/auto.wasm"
+  fi
+  if cmp -s "$dir/plain.wasm" "$dir/hand.wasm"; then
+    echo "The handwritten statistics build must contain the four-vector loop." >&2
+    exit 1
+  fi
+  node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+  node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+  "$asc" corpora/map-fusion/statistics-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
+  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/statistics-live.ts \
+    --config none --enable simd -O3 --transform ./transform -t "$dir/live-auto.wat" -o "$dir/live-auto.wasm"
+  test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/live-auto.wat")" -eq 1
+  awk '/loop .*fused-reduction-group4$/ { group = 1; next }
+    $1 == "loop" { group = 0 }
+    group && ($1 == "v128.xor" || $1 == "i32.div_u") { exit 1 }' "$dir/live-auto.wat"
+  node corpora/stream-order/traps.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  exit 0
+fi
 if [ "$source" = reductions ]; then
   test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction$' "$dir/auto.wat")" -eq 3
   if [ "$suite" = reduction4 ]; then

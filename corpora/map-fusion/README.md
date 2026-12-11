@@ -144,6 +144,53 @@ transform. [Ryzen V8](../results/x64-map-reduction4-node-plain-forward-1048576.j
 [Ryzen JavaScriptCore](../results/x64-map-reduction4-bun-plain-forward-1048576.jsonl),
 [Ryzen Wago](../results/x64-map-reduction4-wago-forward-1048576.jsonl).
 
+## Computing two output statistics in one pass
+
+The statistics suite writes a mixed PCM stream while computing its peak and
+counting clipped samples, blends luma while computing its sum and counting
+bright pixels, and blends floats while computing their sum and counting
+lanes above a threshold. The original programs each use three passes.
+
+The optimizer can append independent reductions to the same fused loop.
+The sum or peak remains in a vector accumulator and the count uses a SIMD
+lane mask and an integer population count. Each statistic observes vectors
+in the original order. If a later reduction reads an earlier accumulator,
+it stays in its original pass. The group also keeps the original passes
+for possibly trapping spans or forward overlap.
+
+On ARM64 the default narrows four halfword or word sign masks using signed
+saturation, preserving each lane's sign. One population count handles
+the four-vector group. Byte predicates and the x64 and portable profiles
+count each vector separately. Set `AS_SIMD_MAP_EXTRA_REDUCTIONS=0` to keep
+only the original vector reduction, `1` for per-vector counts, or `pack`
+to try the packed schedule on another target.
+
+At 1 MiB, the arrows show plain SIMD → automatic in MiB/s of input.
+
+| Host and engine | PCM peak and clipping | Luma sum and bright pixels | Float sum and threshold count |
+| --- | ---: | ---: | ---: |
+| Ryzen V8 | 10,065 → 23,138 | 9,023 → 20,319 | 7,093 → 18,878 |
+| Ryzen JavaScriptCore | 9,582 → 25,446 | 7,870 → 16,334 | 8,271 → 18,809 |
+| Ryzen Wago | 7,656 → 17,429 | 5,823 → 11,265 | 6,720 → 15,055 |
+| M4 V8 | 9,998 → 26,403 | 8,244 → 16,788 | 8,476 → 23,835 |
+| M4 JavaScriptCore | 9,265 → 23,469 | 9,209 → 14,106 | 9,514 → 24,007 |
+| M4 Wago | 7,925 → 17,068 | 9,786 → 18,574 | 7,198 → 20,257 |
+
+Across 64 KiB, 1 MiB and 4 MiB, the defaults delivered 1.54–2.98× plain
+SIMD. At 1 MiB, they matched or beat the handwritten four-vector loops,
+with the largest gains around 70% for floating-point statistics in Ryzen
+V8 and M4 Wago. In the direct packed comparison at 1 MiB, packing gained
+23–32% for PCM and 16–43% for floats on M4. On Ryzen the same schedules
+ranged from a 3% loss to a 3% gain. At 64 bytes, the automatic guard uses
+the original separate passes. The M4 JavaScriptCore variants were
+15–18% slower than the handwritten fused loop at that size.
+[Ryzen V8](../results/x64-map-statistics-node-plain-forward-1048576.jsonl),
+[Ryzen JavaScriptCore](../results/x64-map-statistics-bun-plain-forward-1048576.jsonl),
+[Ryzen Wago](../results/x64-map-statistics-wago-forward-1048576.jsonl),
+[M4 V8](../results/arm64-map-statistics-packed-node-plain-forward-1048576.jsonl),
+[M4 JavaScriptCore](../results/arm64-map-statistics-packed-bun-plain-forward-1048576.jsonl),
+[M4 Wago](../results/arm64-map-statistics-packed-wago-forward-1048576.jsonl).
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The
@@ -223,3 +270,11 @@ automatic four-vector fusion. Set `AS_SIMD_MAP_SUITE=reduction4` for the
 first measurement command and use `build/map-reduction4/results` as the
 results directory. Run 64, 1024, 65536, 1048576 and 4194304 bytes in that
 one batch.
+
+Use `statistics` to compare separate passes, the handwritten four-vector
+loop, automatic fusion of the vector statistic alone and automatic fusion
+of both statistics. Use `statistics-packed` to compare the packed masks
+against the generated loop that counts each vector separately. Pass either
+name as the second build argument and as `AS_SIMD_MAP_SUITE` for one
+measurement batch. The corresponding results directories are
+`build/map-statistics/results` and `build/map-statistics-packed/results`.
