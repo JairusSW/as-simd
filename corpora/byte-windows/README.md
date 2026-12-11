@@ -13,6 +13,8 @@ boundaries, overlap in both directions, live loop cursors and writes before
 a trap.
 
 The x64 V8 and Wago profiles and the ARM64 profile now select this schedule.
+The explicit ARM64 JavaScriptCore profile selects the paired schedule below
+for medium-size byte extrema.
 The fast path starts at 1 KiB of input, or 4 KiB on x64 Wago. On x64 JavaScriptCore,
 the reusable-load variants were 19–26% slower at 64 KiB, so that profile keeps
 the overlapping-load schedule. Use `AS_SIMD_NATIVE_WINDOWS=0` to isolate the
@@ -207,6 +209,28 @@ group boundary and on read and write traps. The timing harness checks the
 results and processes 16 MiB per round in both module orders. Use the
 [pinned Wago runner](#reproduce-native-schedules) for Wago measurements.
 
+On ARM64 JavaScriptCore the optimizer now selects four-vector pair reuse
+for 4–128 KiB of unsigned byte extrema. It uses the preceding rolling
+schedule outside that range. At 64 KiB on M4 Max, the maximum rose from
+58,892 to 73,306 MiB/s and the minimum from 58,725 to 73,528 MiB/s. Both
+gained 25% over the previous transform and 14–15% over the handwritten
+four-vector pair loop. At 1 KiB the new profile lost 4–5%. At 256 KiB
+through 1 MiB it stayed within 1%. Use `AS_SIMD_NATIVE_WINDOWS=adaptive`
+to select the size rule explicitly.
+
+At 64 KiB on Ryzen, JavaScriptCore's four-vector pair schedule gained 7%
+on maximum and lost 6% on minimum. V8 and Wago favored the previous
+schedule. The [raw samples](pairs-results) include both operations, each
+handwritten variant, and the parity control on both hosts.
+
+In the complete 24-program M4 JavaScriptCore module, horizontal maximum
+reached 71,770 MiB/s from 45,105 MiB/s with plain SIMD at 64 KiB. In the
+direct comparison with the previous transform it reached 68,391 from
+54,557 MiB/s. The geometric mean across all 24 was 1.98× plain SIMD at
+64 KiB and 1.56× at 1 MiB, with 19 and 10 programs reaching 1.5× at the
+respective sizes. Against the previous transform the cohort moved by
+1.0% and 1.3%. The M4 was on AC power.
+
 ```sh
 npm run build:transform
 arch=x64
@@ -217,3 +241,8 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired extrema' -- \
   sh corpora/byte-windows/measure-pairs.sh "$arch" "$input" "$out" "${WAGO_WINDOW_RUNNER:-}"
 node corpora/byte-windows/report-native.mjs build/window-pairs "$input" "$out"
 ```
+
+For the M4 size sweep and complete 24-program comparison, use `arch=arm64`
+and pass `adaptive` or `cohort` as the fifth argument to the same measurement
+script. The build checks the selected ARM64 JavaScriptCore default against
+the measured Wasm byte for byte.
