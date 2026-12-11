@@ -95,23 +95,42 @@ function mapLoop(init: number, expr: number) {
 
 type MapLoop = NonNullable<ReturnType<typeof mapLoop>>;
 
-function reductionLoop(seed: number, init: number, expr: number, dst: number) {
+function countPredicate(value: number, accumulator: number): number | undefined {
+  const add = binary(value, b.AddInt32);
+  if (!add) return;
+  const delta = local(add.left) === accumulator ? add.right :
+    local(add.right) === accumulator ? add.left : 0;
+  const count = node<b.UnaryInfo>(delta, b.UnaryId);
+  if (count?.op !== b.PopcntInt32) return;
+  const mask = node<b.UnaryInfo>(count.value, b.UnaryId);
+  if (mask && [b.BitmaskVecI8x16, b.BitmaskVecI16x8,
+      b.BitmaskVecI32x4, b.BitmaskVecI64x2].includes(mask.op)) return mask.value;
+  return undefined;
+}
+
+function reductionLoop(seed: number, init: number, expr: number, dst: number, allowCount: boolean) {
   const loop = countedLoop(init, expr);
   const initial = node<b.LocalSetInfo>(seed, b.LocalSetId);
-  if (!loop || !initial || initial.isTee || b.getExpressionType(initial.value) !== b.v128) return;
+  if (!loop || !initial || initial.isTee) return;
+  const type = b.getExpressionType(initial.value);
+  const count = type === b.i32 && allowCount;
+  if (type !== b.v128 && !count) return;
   if (!node(initial.value, b.ConstId)) {
     const literal = node<b.UnaryInfo>(initial.value, b.UnaryId);
-    if (!literal || ![b.SplatVecI8x16, b.SplatVecI16x8, b.SplatVecI32x4,
+    if (count || !literal || ![b.SplatVecI8x16, b.SplatVecI16x8, b.SplatVecI32x4,
         b.SplatVecI64x2, b.SplatVecF32x4, b.SplatVecF64x2].includes(literal.op) ||
         !node(literal.value, b.ConstId)) return;
   }
   const update = node<b.LocalSetInfo>(loop.write, b.LocalSetId);
-  if (!update || update.isTee || update.index !== initial.index || b.getExpressionType(update.value) !== b.v128) return;
-  const inputs = vectorInputs(update.value);
+  if (!update || update.isTee || update.index !== initial.index || b.getExpressionType(update.value) !== type) return;
+  const expression = count ? countPredicate(update.value, update.index) : update.value;
+  if (!expression) return;
+  const inputs = vectorInputs(expression);
+  if (count) inputs?.reads.add(update.index);
   if (!inputs || inputs.loads.length !== 1 || !inputs.reads.has(update.index)) return;
   const read = binary(inputs.loads[0].ptr, b.AddInt32);
   if (!read || local(read.left) !== dst || !scale(read.right, loop.index)) return;
-  return { ...loop, offset: undefined, accumulator: update.index, value: update.value, seed };
+  return { ...loop, offset: undefined, accumulator: update.index, value: update.value, seed, reads: inputs.reads };
 }
 
 type ReductionLoop = NonNullable<ReturnType<typeof reductionLoop>>;
@@ -122,12 +141,14 @@ function loopLocals(stages: readonly (MapLoop | ReductionLoop)[]) {
   return { indices, offsets };
 }
 
-function invariantBases(stages: readonly MapLoop[], reduction?: ReductionLoop): boolean {
-  const { indices, offsets } = loopLocals(reduction ? [...stages, reduction] : stages);
+function invariantBases(stages: readonly MapLoop[], reductions: readonly ReductionLoop[] = []): boolean {
+  const { indices, offsets } = loopLocals([...stages, ...reductions]);
   const { blocks, dst } = stages[0];
   const invariants = new Set([blocks, dst, ...stages.flatMap(stage => stage.sources)]);
   return ![...indices].some(n => invariants.has(n) || offsets.has(n)) &&
-    ![...offsets].some(n => invariants.has(n));
+    ![...offsets].some(n => invariants.has(n)) &&
+    !reductions.some(({ accumulator }) =>
+      invariants.has(accumulator) || indices.has(accumulator) || offsets.has(accumulator));
 }
 
 class SubstituteLoad extends ExpressionRewriter {
@@ -148,6 +169,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   rewrites = 0;
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
+  private readonly extraReductions = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] === "1";
 
   protected rewrite(expr: number): number {
     const block = node<b.BlockInfo>(expr, b.BlockId);
@@ -169,27 +191,35 @@ export class VectorMapFusion extends ExpressionRewriter {
         stages.push(stage);
       }
       let end = i + stages.length * 2;
-      const reduce = this.reductionSchedule === "1" || this.reductionSchedule === "4";
-      const tail = reduce ? reductionLoop(children[end], children[end + 1], children[end + 2], first.dst) : undefined;
-      const reduction = tail && tail.blocks === first.blocks &&
-        stages.every(stage => !stage.reads.has(tail.accumulator)) && invariantBases(stages, tail) ? tail : undefined;
-      if (stages.length === 1 && !reduction) {
+      const reductions: ReductionLoop[] = [];
+      if (this.reductionSchedule === "1" || this.reductionSchedule === "4") {
+        const limit = this.extraReductions ? 4 : 1;
+        while (reductions.length < limit && end + 2 < children.length) {
+          const tail = reductionLoop(children[end], children[end + 1], children[end + 2], first.dst, this.extraReductions);
+          if (!tail || tail.blocks !== first.blocks ||
+              stages.some(stage => stage.reads.has(tail.accumulator)) ||
+              reductions.some(other => other.reads.has(tail.accumulator) || tail.reads.has(other.accumulator)) ||
+              !invariantBases(stages, [...reductions, tail])) break;
+          reductions.push(tail);
+          end += 3;
+        }
+      }
+      if (stages.length === 1 && !reductions.length) {
         merged.push(children[i]);
         continue;
       }
-      if (reduction) end += 3;
-      merged.push(this.fuse(stages, children.slice(i, end), reduction));
+      merged.push(this.fuse(stages, children.slice(i, end), reductions));
       this.rewrites++;
       i = end - 1;
     }
     return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
   }
 
-  private fuse(stages: readonly MapLoop[], original: number[], reduction?: ReductionLoop): number {
+  private fuse(stages: readonly MapLoop[], original: number[], reductions: readonly ReductionLoop[]): number {
     const m = this.module;
     const [first, ...later] = stages;
     const { dst, blocks } = first;
-    const { indices, offsets } = loopLocals(reduction ? [...stages, reduction] : stages);
+    const { indices, offsets } = loopLocals([...stages, ...reductions]);
     const api = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
     const slot = (type: number) => api._BinaryenFunctionAddVar(this.currentFunction, type);
     const auxiliary = new Set(later.flatMap(stage => stage.sources.filter(src => src !== dst)));
@@ -216,26 +246,27 @@ export class VectorMapFusion extends ExpressionRewriter {
       safe = m.i32.and(safe, independent);
     }
     const substitute = new SubstituteLoad(m);
-    const label = first.label + (reduction ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
-    const mapped = reduction ? slot(b.v128) : 0;
+    const label = first.label + (reductions.length ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
+    const mapped = reductions.length ? slot(b.v128) : 0;
     const emit = (offset: number): number[] => {
       const load = (source: number) => m.v128.load(offset, 1, get(inputs.get(source)!));
       let value = substitute.replace(first.value, first.sources.map(load));
       for (const stage of later)
         value = substitute.replace(stage.value, stage.sources.map(src => src === dst ? value : load(src)));
-      if (!reduction) return [m.v128.store(offset, 1, get(output), value)];
+      if (!reductions.length) return [m.v128.store(offset, 1, get(output), value)];
       const getMapped = () => m.local.get(mapped, b.v128);
       return [
         m.local.set(mapped, value),
         m.v128.store(offset, 1, get(output), getMapped()),
-        m.local.set(reduction.accumulator, substitute.replace(reduction.value, [getMapped()])),
+        ...reductions.map(reduction => m.local.set(reduction.accumulator,
+          substitute.replace(reduction.value, [getMapped()]))),
       ];
     };
     const advance = (size: number) => [...inputs.values(), output].map(input =>
       m.local.set(input, m.i32.add(get(input), c(size))));
     const group = label + "-group4";
     const fourRemaining = () => m.i32.ge_u(get(remaining), c(4));
-    const grouped = reduction && this.reductionSchedule === "4" ? [m.if(fourRemaining(),
+    const grouped = reductions.length && this.reductionSchedule === "4" ? [m.if(fourRemaining(),
       m.loop(group, m.block(null, [
         ...[0, 16, 32, 48].flatMap(emit),
         ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
@@ -250,7 +281,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       ])),
     ]));
     const fast = m.block(null, [
-      ...(reduction ? [m.copyExpression(reduction.seed)] : []),
+      ...reductions.map(reduction => m.copyExpression(reduction.seed)),
       ...[...inputs].map(([source, input]) => m.local.set(input, get(source))),
       m.local.set(output, get(dst)), m.local.set(remaining, get(blocks)), ...grouped, loop,
       ...[...indices].map(n => m.local.set(n, get(blocks))),
