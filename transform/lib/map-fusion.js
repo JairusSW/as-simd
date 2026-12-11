@@ -286,16 +286,17 @@ function outputMaps(children, start, first, limit, forward) {
         return stages;
     const outputs = new Map([[first.dst, 1]]);
     const sources = new Set(first.sources);
+    const scanLimit = Math.max(limit, forward?.joinLimit ?? 0);
     let matched = 1;
     let chain = true;
-    for (let i = start + 2; i + 1 < children.length && stages.length < limit; i += 2) {
+    for (let i = start + 2; i + 1 < children.length && stages.length < scanLimit; i += 2) {
         const next = mapLoop(children[i], children[i + 1]);
         if (!next || next.blocks !== first.blocks || outputs.has(next.dst) ||
             (!exactAliases && (sources.has(next.dst) || next.sources.includes(next.dst))) ||
             !invariantBases([...stages, next]))
             break;
         const previous = next.sources.reduce((mask, src) => mask | (outputs.get(src) ?? 0), 0);
-        if (forward ? !previous && !forward.join : previous || !next.sources.some(src => sources.has(src)))
+        if (forward ? !previous && !forward.joinLimit : previous || !next.sources.some(src => sources.has(src)))
             break;
         const ancestry = previous | (1 << stages.length);
         stages.push(next);
@@ -303,7 +304,8 @@ function outputMaps(children, start, first, limit, forward) {
         for (const src of next.sources)
             sources.add(src);
         chain &&= previous !== 0;
-        if (!forward || chain || ancestry === (1 << stages.length) - 1)
+        const stageLimit = chain || !forward ? limit : forward.joinLimit;
+        if (stages.length <= stageLimit && (!forward || chain || ancestry === (1 << stages.length) - 1))
             matched = stages.length;
     }
     return stages.slice(0, matched);
@@ -397,20 +399,27 @@ export class VectorMapFusion extends ExpressionRewriter {
     extraReductions = this.packCounts || this.statisticsSchedule === "1";
     forwardSchedule;
     forwardAliases;
-    forwardJoin = process.env["AS_SIMD_MAP_FORWARD_JOIN"] === "1";
     constructor(module, speedBuild = false) {
         super(module);
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const forward = process.env["AS_SIMD_MAP_FORWARD"];
         const aliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"];
+        const join = process.env["AS_SIMD_MAP_FORWARD_JOIN"];
         const tunedForward = forward === undefined && speedBuild && target === "arm64" &&
             (engine === "v8" || engine === "wago");
         if (forward === "1" || forward === "grouped") {
-            this.forwardSchedule = { mode: forward === "grouped" ? "forward-group" : "forward", limit: 4, reuseInput: false };
+            this.forwardSchedule = {
+                mode: forward === "grouped" ? "forward-group" : "forward",
+                limit: 4, joinLimit: join === "1" ? 4 : 0, reuseInput: false,
+            };
         }
         else if (tunedForward) {
-            this.forwardSchedule = { mode: "forward-group", limit: 2, reuseInput: engine === "v8" };
+            this.forwardSchedule = {
+                mode: "forward-group", limit: 2,
+                joinLimit: engine === "wago" && (join === undefined || join === "1") ? 3 : 0,
+                reuseInput: engine === "v8",
+            };
         }
         if (aliases === "1")
             this.forwardAliases = "always";
@@ -475,13 +484,11 @@ export class VectorMapFusion extends ExpressionRewriter {
             }
             if (stages.length === 1 && !reductions.length) {
                 if (this.forwardSchedule) {
-                    const { mode, limit, reuseInput } = this.forwardSchedule;
+                    const { mode, limit, joinLimit, reuseInput } = this.forwardSchedule;
                     const next = reuseInput || this.forwardAliases === "shared-input" ? mapLoop(children[i + 2], children[i + 3]) : undefined;
                     const sharedInput = next?.sources.some(src => src !== first.dst && first.sources.includes(src)) ?? false;
                     const exactAliases = this.forwardAliases === "always" || (this.forwardAliases === "shared-input" && sharedInput);
-                    const outputs = outputMaps(children, i, first, limit, {
-                        exactAliases, join: this.forwardJoin,
-                    });
+                    const outputs = outputMaps(children, i, first, limit, { exactAliases, joinLimit });
                     if (outputs.length > 1 && (!reuseInput || sharedInput)) {
                         merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), mode, exactAliases));
                         this.rewrites++;

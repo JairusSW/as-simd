@@ -134,6 +134,9 @@ two-pass forwarding control. At 1 MiB, the JavaScript engines reached
 The M4 ran on AC with background activity recorded in the JavaScript
 receipts. [Raw samples and per-engine comparisons](forward-results/arm64-join).
 
+The ARM64 Wago speed profile selects grouped forwarding for a three-pass
+join. Set `AS_SIMD_MAP_FORWARD_JOIN=0` to disable this selection.
+
 ```sh
 arch=arm64
 export AS_SIMD_FANOUT_MODULES=build/map-join
