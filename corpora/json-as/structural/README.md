@@ -136,3 +136,28 @@ paths to check in-bounds scans with pinned runtime buffers. The boxed vector
 fallback allocates and can grow linear memory. A differential edge case
 showed such growth turning a native out-of-bounds trap into a zero result
 when the supplied length extended past the original end of memory.
+
+## Allocation-free SWAR lowering
+
+`AS_SIMD_JSON_STRUCTURAL=words` lowers the recognized scanner when targeting
+Wasm without SIMD. It reads four UTF-16 units per integer word and packs
+exact quote, backslash, opening, and closing masks. The scanner combines
+these masks across a 64-unit window, carries escape parity, and visits
+events in order when the root could close. The short quoted-value and
+scalar-value loops also use word loads.
+
+The corpus forces the same public dispatcher to select the SIMD source in
+both fallback builds. Check the word lowering against plain SIMD with the
+unpinned memory-edge tests, including overlong supplied spans. The checker
+also compares all 65,536 UTF-16 values at each of the four classifier lanes.
+
+```sh
+node corpora/json-as/structural/build.mjs "$arch" words
+node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
+  "$out/$arch/v8/plain.wasm" "$out/$arch/v8/words.wasm"
+wasm-tools validate --features all,-simd,-relaxed-simd "$out/$arch/v8/words.wasm"
+export JSON_STRUCTURAL_SWEEP=words
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON packed word scans' -- \
+  sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/word-rates" "$WAGO_STREAM_RUNNER"
+node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/word-rates"
+```

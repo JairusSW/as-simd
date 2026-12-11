@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { classifyBrackets } from "./classify.mjs";
+import { jsonStructuralWordHelpers } from "../../../transform/lib/json-structural-words.js";
 
 const [arch, stage] = process.argv.slice(2);
 assert.ok(["arm64", "x64"].includes(arch));
@@ -40,16 +41,21 @@ const end = original.indexOf("  while (ptr <= srcEnd16) {", begin);
 assert.ok(begin >= 0 && end > begin);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const oracleSource = fixture + "/oracle.ts";
-writeFileSync(oracleSource, hand + "\n" + subtract);
+writeFileSync(oracleSource, hand + "\n" + subtract + jsonStructuralWordHelpers + `
+const COMMA = 44, BRACE_RIGHT = 125, BRACKET_RIGHT = 93;
+export function wordClasses(word: u64): u64 { return __jsonWordClasses(word); }
+`);
 execFileSync(resolve("node_modules/.bin/asc"), [
   oracleSource, "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
-const profiles = stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
+const profiles = stage === "words" ? ["words"] :
+  stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
 if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
 try {
   for (const mode of profiles) {
-    const noSimd = mode === "swar" || mode === "polyfill";
-    writeFileSync(dispatcherPath, mode === "polyfill" ?
+    const forceScanner = mode === "polyfill" || mode === "words";
+    const noSimd = mode === "swar" || forceScanner;
+    writeFileSync(dispatcherPath, forceScanner ?
       originalDispatcher.replace(simdDispatch, "if (true) return scanValueEnd_SIMD<T>(ptr, srcEnd);") :
       originalDispatcher);
     const handMode = mode === "escapes" ? 1 : mode === "bits" || experiments.includes(mode) ? 2 : 0;
@@ -76,7 +82,7 @@ try {
         ...env, JSON_MODE: mode === "swar" ? "SWAR" : "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
         ...(mode === "default" ? {} : {
-          AS_SIMD_JSON_STRUCTURAL: mode.startsWith("auto-") ? mode.slice(5) : "0",
+          AS_SIMD_JSON_STRUCTURAL: mode.startsWith("auto-") ? mode.slice(5) : mode === "words" ? "words" : "0",
         }),
       } });
     }

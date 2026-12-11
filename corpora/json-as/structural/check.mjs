@@ -42,13 +42,33 @@ for (let j = 0; j < 4096; j++) {
   maskState = BigInt.asUintN(64, 6364136223846793005n * maskState + 1442695040888963407n);
   checkEscapeMask(maskState);
 }
+const markers = [34, 92, 91, 93];
+for (let lane = 0; lane < 4; lane++) {
+  const codes = markers.slice();
+  for (let code = 0; code <= 0xffff; code++) {
+    codes[lane] = code;
+    let word = 0n;
+    for (let i = 0; i < 4; i++) word |= BigInt(codes[i]) << BigInt(16 * i);
+    let expected = 0n;
+    for (let i = 0; i < 4; i++) {
+      const folded = i >= 2;
+      for (let j = 0; j < 4; j++) {
+        if ((folded ? codes[j] & 0xffdf : codes[j]) === markers[i]) {
+          expected |= 1n << BigInt(16 * i + j);
+        }
+      }
+    }
+    assert.equal(BigInt.asUintN(64, oracle.wordClasses(word)), expected);
+  }
+}
 
 function scan(text, options = {}) {
   const bytes = Buffer.from(text, "utf16le");
   const length = options.length ?? bytes.length;
   let plain;
   for (const [i, { api, base, file }] of variants.entries()) {
-    const pointer = options.edge ? api.memory.buffer.byteLength - bytes.length : base + 3;
+    const capacity = api.memory.buffer.byteLength;
+    const pointer = options.edge ? capacity - bytes.length : base + 3;
     new Uint8Array(api.memory.buffer, pointer, bytes.length).set(bytes);
     let result;
     try {
@@ -58,10 +78,23 @@ function scan(text, options = {}) {
       assert.ok(error instanceof WebAssembly.RuntimeError);
       result = "trap";
     }
+    if (!managed) assert.equal(api.memory.buffer.byteLength, capacity, file + " grew memory during scan");
     if (i === 0) {
       plain = result;
       if (options.expected !== undefined) assert.equal(plain, options.expected);
     } else assert.equal(result, plain, file + " for " + JSON.stringify(text.slice(0, 80)));
+  }
+}
+for (let lane = 0; lane < 16; lane++) {
+  const prefix = "x".repeat(lane);
+  for (const ending of ['"', '\\"x"', "\\", "\u8009", "\u0009", "]", "}", ",", " "]) {
+    for (const text of ['"' + prefix + ending + "xxxxxxxx", prefix + ending + "xxxxxxxx"]) {
+      scan(text);
+      if (!managed) {
+        scan(text, { edge: true });
+        scan(text, { edge: true, length: text.length * 2 + 18 });
+      }
+    }
   }
 }
 for (let prefix = 0; prefix < 140; prefix++) {

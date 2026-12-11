@@ -3,21 +3,24 @@ import {
   ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind,
   Tokenizer, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
+import {
+  jsonStructuralWordEvents, jsonStructuralWordHelpers, jsonStructuralWordQuotes,
+} from "./json-structural-words.js";
 
-type StructuralSchedule = "escapes" | "bits";
+type StructuralSchedule = "escapes" | "bits" | "words";
 
-// Preserve the exact delimiter classifier, scanner state, and tail from the
-// recognized json-as module. The new loop only replaces its 64-unit window.
+// The SIMD inputs and control flow must match the expected scanner.
 const signature = "a6b81700a16c5b7c9c7b15ebd72196acb22b25354ddaea4f3aa00787fdf3af52";
 
-const implementation = `
-// The four vectors represent consecutive groups of sixteen UTF-16 lanes.
+const simdHelpers = `
 @inline
 function __structuralBits(a: v128, b: v128, c: v128, d: v128): u64 {
   return <u64>i8x16.bitmask(a) | (<u64>i8x16.bitmask(b) << 16) |
     (<u64>i8x16.bitmask(c) << 32) | (<u64>i8x16.bitmask(d) << 48);
 }
+`;
 
+const parityHelpers = `
 @inline
 function __structuralOddFollowers(slashes: u64, carried: bool): u64 {
   const starts = slashes & ~(slashes << 1);
@@ -40,28 +43,41 @@ function __structuralInside(quotes: u64, previous: bool): u64 {
   quotes ^= quotes << 32;
   return previous ? ~quotes : quotes;
 }
+`;
 
-function __structuralDispatch(): void {
-  while (ptr <= srcEnd128) {
-    const a = i8x16.narrow_i16x8_u(load<v128>(ptr), load<v128>(ptr, 16));
+const simdQuotes = `    const a = i8x16.narrow_i16x8_u(load<v128>(ptr), load<v128>(ptr, 16));
     const b = i8x16.narrow_i16x8_u(load<v128>(ptr, 32), load<v128>(ptr, 48));
     const c = i8x16.narrow_i16x8_u(load<v128>(ptr, 64), load<v128>(ptr, 80));
     const d = i8x16.narrow_i16x8_u(load<v128>(ptr, 96), load<v128>(ptr, 112));
     const quote = i8x16.splat(34);
     const quotes = __structuralBits(i8x16.eq(a, quote), i8x16.eq(b, quote),
       i8x16.eq(c, quote), i8x16.eq(d, quote));
-    if (!quotes && inString) {
+`;
+
+const simdEvents = `    let events =
+      <u64>packedStructuralOrQuoteMask(a) | (<u64>packedStructuralOrQuoteMask(b) << 16) |
+      (<u64>packedStructuralOrQuoteMask(c) << 32) | (<u64>packedStructuralOrQuoteMask(d) << 48);
+`;
+
+function scannerLoop(mode: StructuralSchedule): string {
+  const words = mode === "words";
+  const slashVectors = `      const slash = i8x16.splat(92);
+      const sa = i8x16.eq(a, slash), sb = i8x16.eq(b, slash);
+      const sc = i8x16.eq(c, slash), sd = i8x16.eq(d, slash);
+`;
+  const escapeCondition = words ? "carried || slashes" : "carried || v128.any_true(v128.or(v128.or(sa,sb), v128.or(sc,sd)))";
+  const closingCandidates = words ? "closingCandidates" : `__structuralBits(
+        i8x16.shl(a, 5), i8x16.shl(b, 5), i8x16.shl(c, 5), i8x16.shl(d, 5),
+      )`;
+  return `
+function __structuralDispatch(): void {
+  while (ptr <= srcEnd128) {
+${words ? jsonStructuralWordQuotes : simdQuotes}    if (!quotes && inString) {
       ptr += 128;
       continue;
     }
-    let events =
-      <u64>packedStructuralOrQuoteMask(a) | (<u64>packedStructuralOrQuoteMask(b) << 16) |
-      (<u64>packedStructuralOrQuoteMask(c) << 32) | (<u64>packedStructuralOrQuoteMask(d) << 48);
-    if (quotes) {
-      const slash = i8x16.splat(92);
-      const sa = i8x16.eq(a, slash), sb = i8x16.eq(b, slash);
-      const sc = i8x16.eq(c, slash), sd = i8x16.eq(d, slash);
-      let carried = false;
+${words ? jsonStructuralWordEvents : simdEvents}    if (quotes) {
+${words ? "      const slashes = __jsonWordField(a, b, c, d, 16);\n" : slashVectors}      let carried = false;
       if (inString) {
         let before = ptr - 2;
         while (before > srcStart && load<u16>(before) == BACK_SLASH) {
@@ -70,9 +86,8 @@ function __structuralDispatch(): void {
         }
       }
       let escapedQuotes: u64 = 0;
-      if (carried || v128.any_true(v128.or(v128.or(sa,sb), v128.or(sc,sd)))) {
-        const slashes = __structuralBits(sa,sb,sc,sd);
-        escapedQuotes = quotes & __structuralOddFollowers(slashes, carried);
+      if (${escapeCondition}) {
+${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}        escapedQuotes = quotes & __structuralOddFollowers(slashes, carried);
       }
       const inside = __structuralInside(quotes & ~escapedQuotes, inString);
       if ((escapedQuotes & ~inside) != 0) {
@@ -104,11 +119,8 @@ function __structuralDispatch(): void {
       inString = <i64>inside < 0;
       events &= ~inside & ~quotes;
     }
-    if (STRUCTURAL_MODE == 2 && events) {
-      // Bit two distinguishes closing brackets and braces from opening ones.
-      const closing = events & __structuralBits(
-        i8x16.shl(a, 5), i8x16.shl(b, 5), i8x16.shl(c, 5), i8x16.shl(d, 5),
-      );
+    if (${mode === "escapes" ? 1 : 2} == 2 && events) {
+      const closing = events & ${closingCandidates};
       const count = <i32>popcnt(closing);
       if (depth > count) {
         // No prefix can close the root when there are fewer closes than depth.
@@ -132,9 +144,34 @@ function __structuralDispatch(): void {
     }
     ptr += 128;
   }
-
 }
 `;
+}
+
+const wordTail = `
+function __structuralWordTail(): void {
+  {
+    const mask = i32(__jsonWordQuoteMask(load<u64>(srcStart)) |
+      (__jsonWordQuoteMask(load<u64>(srcStart, 8)) << 4));
+  }
+  {
+    let mask = i32(__jsonWordEventMask(load<u64>(ptr)) |
+      (__jsonWordEventMask(load<u64>(ptr, 8)) << 4));
+  }
+  {
+    const mask = i32(__jsonWordTerminatorMask(load<u64>(srcStart)) |
+      (__jsonWordTerminatorMask(load<u64>(srcStart, 8)) << 4));
+  }
+}
+`;
+
+function loops(source: Source, name: string): BlockStatement[] {
+  const declaration = source.statements.find(node =>
+    node instanceof FunctionDeclaration && node.name.text === name);
+  if (!(declaration instanceof FunctionDeclaration) || !(declaration.body instanceof BlockStatement)) return [];
+  return declaration.body.statements.flatMap(node =>
+    node instanceof WhileStatement && node.body instanceof BlockStatement ? [node.body] : []);
+}
 
 export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule): boolean {
   for (const owner of parser.sources) {
@@ -148,21 +185,36 @@ export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule)
     const wide = body.findIndex(node => node instanceof WhileStatement);
     if (wide < 0) return false;
 
+    const words = mode === "words";
     const source = new Source(SourceKind.User, owner.normalizedPath,
-      implementation.replace("STRUCTURAL_MODE", mode === "bits" ? "2" : "1"));
+      (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers +
+      scannerLoop(mode) + (words ? wordTail : ""));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
     parser.currentSource = owner;
     try {
       const helpers: FunctionDeclaration[] = [];
-      for (let i = 0; i < 3; i++) {
-        const helper = parser.parseTopLevelStatement(tokenizer);
-        if (!(helper instanceof FunctionDeclaration)) return false;
-        helpers.push(helper);
+      let dispatch = parser.parseTopLevelStatement(tokenizer);
+      while (dispatch instanceof FunctionDeclaration && dispatch.name.text !== "__structuralDispatch") {
+        helpers.push(dispatch);
+        dispatch = parser.parseTopLevelStatement(tokenizer);
       }
-      const dispatch = parser.parseTopLevelStatement(tokenizer);
       if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement) ||
           !(dispatch.body.statements[0] instanceof WhileStatement)) return false;
+      if (words) {
+        const quoteTail = loops(owner, "scanQuotedValueEnd_SIMD")[0];
+        const compositeTail = loops(owner, "scanCompositeValueEnd_SIMD")[1];
+        const scalarTail = loops(owner, "scanScalarValueEnd_SIMD")[0];
+        if (!quoteTail || !compositeTail || !scalarTail) return false;
+        const tail = parser.parseTopLevelStatement(tokenizer);
+        if (!(tail instanceof FunctionDeclaration) || !(tail.body instanceof BlockStatement)) return false;
+        const [quote, composite, scalar] = tail.body.statements;
+        if (!(quote instanceof BlockStatement) || !(composite instanceof BlockStatement) ||
+            !(scalar instanceof BlockStatement)) return false;
+        quoteTail.statements.splice(0, 2, quote.statements[0]);
+        compositeTail.statements.splice(0, 1, composite.statements[0]);
+        scalarTail.statements.splice(0, 1, scalar.statements[0]);
+      }
       body[wide] = dispatch.body.statements[0];
       owner.statements.push(...helpers);
       return true;

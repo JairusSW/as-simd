@@ -138,6 +138,11 @@ export default class AsSimdTransform extends Transform {
     const injectV128 =
       process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
       !this.program.options.hasFeature(Feature.Simd);
+    if (injectV128 && privateMemory && jsonStructural === "words" &&
+        scheduleJsonStructural(parser, "words") &&
+        process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error("[as-simd] lowered JSON structural scanning to allocation-free words");
+    }
     const validatorWords = process.env["AS_SIMD_UTF8_SWAR_VALIDATION"];
     if (injectV128 && privateMemory && validatorWords !== "0") {
       const lowered = lowerUtfValidatorWords(parser, utfWordSchedule(validatorWords, simdTarget(), engine));

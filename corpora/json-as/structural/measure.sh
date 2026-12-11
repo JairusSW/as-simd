@@ -19,10 +19,10 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials="subtract classify compact"
     suite=json-structural-experiments
     ;;
-  polyfill)
+  polyfill|words)
     control_mode=plain
-    trials=polyfill
-    suite=json-structural-polyfill
+    trials=$JSON_STRUCTURAL_SWEEP
+    suite=json-structural-$JSON_STRUCTURAL_SWEEP
     ;;
   *) exit 2 ;;
 esac
