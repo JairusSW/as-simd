@@ -108,6 +108,15 @@ forces the original SIMD scanner through the as-simd fallback with Wasm SIMD
 disabled. The fallbacks and automatic schedules use the same SIMD scanner
 source. The separate `swar.wasm` profile dispatches to json-as's own SWAR source.
 
+On M4 Max battery power, the boxed fallback scanned CITM at 62 MiB/s on V8,
+74 MiB/s on JavaScriptCore, and 52 MiB/s on Wago. Their paired plain SIMD rates
+were 7,126, 9,741, and 7,482 MiB/s. Separating the opening and closing masks
+improved Canada from 14,597 to 16,198 MiB/s on V8 and from 14,036 to 14,904
+MiB/s on JavaScriptCore, while Twitter fell from 15,883 to 14,926 MiB/s
+and from 16,295 to 14,226 MiB/s. The native SIMD defaults stayed with the
+previous schedule. [Mask samples](results/arm64-experiments),
+[boxed fallback samples](results/arm64-polyfill).
+
 ```sh
 node corpora/json-as/structural/build.mjs "$arch" experiments
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
