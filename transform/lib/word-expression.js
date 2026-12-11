@@ -46,7 +46,7 @@ function operation(expr) {
     return undefined;
 }
 const genericLanes = new Map([...wordLanes.values()].map((spec) => [spec[0], spec]));
-function laneOperation(expr, injected) {
+function laneOperation(expr, injected, unsignedSplats = false) {
     const member = expr.expression;
     if (!(member instanceof PropertyAccessExpression) ||
         !(member.expression instanceof IdentifierExpression))
@@ -62,7 +62,11 @@ function laneOperation(expr, injected) {
         !(type instanceof NamedTypeNode) ||
         !simpleType(type, type.name.identifier.text))
         return;
-    return genericLanes.get(member.property.text + "<" + type.name.identifier.text + ">");
+    const scalar = type.name.identifier.text;
+    const method = member.property.text + "<" + scalar + ">";
+    if (unsignedSplats && member.property.text === "splat" && /^u(?:8|16|32)$/.test(scalar))
+        return [method, 1, scalar];
+    return genericLanes.get(method);
 }
 function wordShift(expr, injected) {
     const member = expr.expression;
@@ -399,7 +403,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         ? { prefix, mode: reverseMode } : undefined;
     const packedShuffle = (expr, vectors) => shuffleWords(expr, injected, vectors, reverse);
     const { add32, rotate32 } = packedArithmeticSchedule();
-    const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
+    const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
+    const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
+    const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
+    const laneCall = (call) => laneOperation(call, injected, packedComparisons);
+    const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
+        (packedCore ? "1" : "0")) === "1";
     const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
         (target === "x64" && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : "0");
     const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
@@ -445,7 +454,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             return false;
         const op = operation(initializer);
         const target = initializer.expression;
-        return op === "load" || (standaloneValues && Boolean(operations.has(op ?? "") || laneOperation(initializer, injected) ||
+        return op === "load" || (standaloneValues && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
             wordShift(initializer, injected) || packedShuffle(initializer) ||
             (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
                 /^i(?:8x16|16x8|32x4|64x2)$/.test(target.text))));
@@ -558,7 +567,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (parent instanceof CallExpression && parent.args.includes(node)) {
                     const op = operation(parent);
                     if (op === "store" && parent.args[1] === node ||
-                        op && operations.has(op) || laneOperation(parent, injected) ||
+                        op && operations.has(op) || laneCall(parent) ||
                         wordShift(parent, injected) || unaryPermutation(parent) ||
                         reduction(parent, injected) || packedShuffle(parent, vectors))
                         return;
@@ -593,7 +602,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const reduce = reduction(node, injected);
             const value = !store && !reduce && (pairInput || standaloneValues &&
                 (operations.has(operation(node) ?? "") ||
-                    laneOperation(node, injected) || wordShift(node, injected) || unaryPermutation(node) ||
+                    laneCall(node) || wordShift(node, injected) || unaryPermutation(node) ||
                     (packed && packedShuffle(node, vectors)) ||
                     (reuse !== undefined && standaloneShuffles && packedShuffle(node, vectors))));
             if (previous && !value)
@@ -626,7 +635,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const products = affineFusion
                 ? new Map() : undefined;
             const halfwordSplat = (term) => term instanceof CallExpression && term.args.length === 1 &&
-                laneOperation(term, injected)?.[0] === "splat<i16>";
+                laneCall(term)?.[0] === "splat<i16>";
+            const literalSplat = (term, width) => {
+                if (!(term instanceof CallExpression) || term.args.length !== 1)
+                    return false;
+                const op = laneCall(term)?.[0];
+                if (op !== `splat<i${width}>` && op !== `splat<u${width}>`)
+                    return false;
+                const value = term.args[0];
+                return value instanceof IntegerLiteralExpression ||
+                    (value instanceof UnaryPrefixExpression && value.operator === 82 &&
+                        value.operand instanceof IntegerLiteralExpression);
+            };
             const multiply = (operands) => `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
             let budget = 32, helperBudget = 96;
             let vectorOps = 0;
@@ -711,7 +731,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     }
                 }
                 const op = operation(expr);
-                const lane = laneOperation(expr, injected);
+                const lane = laneCall(expr);
                 const shuffle = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
                     packedShuffle(expr, bindings ? undefined : vectors);
                 const shift = standaloneValues && wordShift(expr, injected);
@@ -789,7 +809,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     if (!bindings && packed && method === "add<i32>" &&
                         (add32 === "lanes" || add32 === "carry" || add32 === "fused")) {
                         const flattened = expr.args.flatMap(term => term instanceof CallExpression && term.args.length === 2 &&
-                            laneOperation(term, injected)?.[0] === method ? term.args : [term]);
+                            laneCall(term)?.[0] === method ? term.args : [term]);
                         if (flattened.length === 3 && flattened.every(term => term instanceof IdentifierExpression && packed.has(term.text)))
                             terms = flattened;
                         publishI32 = add32 !== "fused" || terms !== expr.args;
@@ -800,7 +820,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             literal instanceof IdentifierExpression && halfwords.get(literal.text);
                         const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&
                             literal.range.end <= halfword.scope.range.end;
-                        const negativeLiteral = (bindings || (halfwordScalars && method === "splat<i16>")) &&
+                        const negativeLiteral = (bindings || (halfwordScalars && method === "splat<i16>") ||
+                            (packedComparisons && /^splat<i(?:8|16|32)>$/.test(method))) &&
                             literal instanceof UnaryPrefixExpression && literal.operator === 82 &&
                             literal.operand instanceof IntegerLiteralExpression;
                         if (expr !== pairInput && !(literal instanceof IntegerLiteralExpression ||
@@ -836,9 +857,16 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             products?.get(terms[1]);
                         const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
                         const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
+                        const minMax = packedComparisons && /^(max|min)<([iu](?:8|16|32))>$/.exec(method);
+                        const comparison = packedComparisons && /^(lt|le|gt|ge)<([iu](8|16|32))>$/.exec(method);
+                        const bound = comparison ? terms.findIndex(term => literalSplat(term, comparison[3])) : -1;
                         let helper = "lane." + method;
                         if (addSat)
                             helper = method.replace("add_sat", "saturatingAddUnsigned");
+                        if (packedCore && /^sub_sat<u(?:8|16)>$/.test(method))
+                            helper = method.replace("sub_sat", "saturatingSubtractUnsigned");
+                        if (packedCore && /^abs<i(?:8|16|32)>$/.test(method))
+                            helper = method.replace("abs", "absolute");
                         if ((signedSaturation === "1" || signedSaturation === "branch") &&
                             /^(add|sub)_sat<i(?:8|16)>$/.test(method)) {
                             const type = method.slice(method.indexOf("<") + 1, -1);
@@ -847,6 +875,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         }
                         if (byteExtremum)
                             helper = `byteExtrema<${method.startsWith("max") ? "bool" : "i32"}>`;
+                        else if (minMax && !(minMax[2] === "u8" && byteExtremaSetting === "0"))
+                            helper = `laneExtrema<${minMax[2]}, ${minMax[1] === "max" ? "bool" : "i32"}>`;
                         if (broadcast >= 0) {
                             const value = 2 - broadcast * 2;
                             const inputs = [operands[value], operands[value + 1], operands[broadcast * 2]];
@@ -860,6 +890,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         else if (residual) {
                             steps[residual.index] = "";
                             low = `${prefix}.affineBroadcast(${[...residual.operands, ...operands.slice(0, 2), String(method === "sub<i16>")].join(", ")})`;
+                        }
+                        else if (comparison && bound >= 0) {
+                            const op = comparison[1];
+                            const reverse = (op === "lt" || op === "ge") !== (bound === 0);
+                            const invert = op === "le" || op === "ge";
+                            const ordered = bound === 0 ? [...operands.slice(2), ...operands.slice(0, 2)] : operands;
+                            low = `${prefix}.uniformThreshold<${comparison[2]}, ${reverse ? "bool" : "i32"}, ${invert ? "bool" : "i32"}>(${ordered.join(", ")})`;
                         }
                         else
                             low = `${prefix}.${helper}(${operands.join(", ")})`;

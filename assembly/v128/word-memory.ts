@@ -1,6 +1,6 @@
 import { V128Fallback } from "./value";
 import { v128_swar } from "./fallback";
-import { remember_i8x16_high, remember_i16x8_high } from "./lanes";
+import { remember_i8x16_high, remember_i16x8_high, remember_i32x4_high } from "./lanes";
 export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 export { remember_i32x4_high } from "./lanes";
 export { remember_i8x16_high } from "./lanes";
@@ -69,6 +69,85 @@ export { v128_swar as lane } from "./fallback";
 
 @inline export function write(ptr: usize, lo: u64, hi: u64): void {
   v128_swar.store(ptr, lo, hi);
+}
+
+@inline function laneTop<T>(): u64 {
+  if (sizeof<T>() == 1) return 0x8080808080808080;
+  if (sizeof<T>() == 2) return 0x8000800080008000;
+  return 0x8000000080000000;
+}
+
+@inline function publishLanePair<T>(lo: u64, hi: u64): u64 {
+  if (sizeof<T>() == 1) remember_i8x16_high(hi);
+  else if (sizeof<T>() == 2) remember_i16x8_high(hi);
+  else remember_i32x4_high(hi);
+  return v128_swar(lo, hi);
+}
+
+@inline function expandLaneFlags<T>(flags: u64): u64 {
+  return flags | (flags - (flags >> (sizeof<T>() * 8 - 1)));
+}
+
+@inline function absoluteWord<T>(value: u64): u64 {
+  const negative = value & laneTop<T>();
+  // Complementing a negative lane clears its sign. The increment cannot
+  // leave that lane, including when its input was the minimum signed value.
+  return (value ^ expandLaneFlags<T>(negative)) + (negative >> (sizeof<T>() * 8 - 1));
+}
+
+@inline export function absolute<T>(lo: u64, hi: u64): u64 {
+  return publishLanePair<T>(absoluteWord<T>(lo), absoluteWord<T>(hi));
+}
+
+@inline function lessLaneFlags(a: u64, b: u64, top: u64, difference: u64): u64 {
+  const different = a ^ b;
+  return ((different & b) | (~different & ~difference)) & top;
+}
+
+@inline function saturatingSubtractWord<T>(a: u64, b: u64): u64 {
+  const top = laneTop<T>();
+  const difference = (a | top) - (b & ~top);
+  const wrapped = difference ^ ((a ^ ~b) & top);
+  return wrapped & ~expandLaneFlags<T>(lessLaneFlags(a, b, top, difference));
+}
+
+@inline export function saturatingSubtractUnsigned<T>(
+  aLo: u64, aHi: u64, bLo: u64, bHi: u64,
+): u64 {
+  return publishLanePair<T>(saturatingSubtractWord<T>(aLo, bLo), saturatingSubtractWord<T>(aHi, bHi));
+}
+
+@inline function laneExtremum<T, Max>(a: u64, b: u64): u64 {
+  const top = laneTop<T>();
+  const lowDifference = (a | top) - (b & ~top);
+  const less = isSigned<T>() ? ((a ^ b) & a | (~(a ^ b) & ~lowDifference)) & top :
+    lessLaneFlags(a, b, top, lowDifference);
+  return (isBoolean<Max>() ? a : b) ^ ((a ^ b) & expandLaneFlags<T>(less));
+}
+
+@inline export function laneExtrema<T, Max>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
+  return publishLanePair<T>(laneExtremum<T, Max>(aLo, bLo), laneExtremum<T, Max>(aHi, bHi));
+}
+
+@inline function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
+  const top = laneTop<T>();
+  if (isSigned<T>()) { x ^= top; bound ^= top; }
+  if (isBoolean<Reverse>()) { x = ~x; bound = ~bound; }
+  // Add the distance from the bound to the low-bit ceiling. The guard bit
+  // carries exactly where the low bits exceed the bound's low bits.
+  const sum = (x & ~top) + (~bound & ~top);
+  const flags = ((bound & top) == 0 ? (x | sum) : (x & sum)) & top;
+  const result = expandLaneFlags<T>(flags);
+  return isBoolean<Invert>() ? ~result : result;
+}
+
+@inline export function uniformThreshold<T, Reverse, Invert>(
+  xLo: u64, xHi: u64, boundLo: u64, boundHi: u64,
+): u64 {
+  return publishLanePair<T>(
+    greaterThanUniformWord<T, Reverse, Invert>(xLo, boundLo),
+    greaterThanUniformWord<T, Reverse, Invert>(xHi, boundHi),
+  );
 }
 
 @inline function saturatingAddWord<T>(a: u64, b: u64): u64 {
