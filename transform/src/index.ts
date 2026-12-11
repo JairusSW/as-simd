@@ -16,7 +16,7 @@ import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { localizeWordScratch } from "./word-scratch.js";
-import { lowerUtfValidatorWords } from "./utf-validator.js";
+import { lowerUtfValidatorWords, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
 import { SignTests } from "./threshold-reduction.js";
@@ -93,9 +93,7 @@ export default class AsSimdTransform extends Transform {
       !this.program.options.hasFeature(Feature.Simd);
     const validatorWords = process.env["AS_SIMD_UTF8_SWAR_VALIDATION"];
     if (injectV128 && privateMemory && validatorWords !== "0") {
-      const wordSchedule = validatorWords === "grouped" || validatorWords === "sparse" || validatorWords === "wide"
-        ? validatorWords : simdTarget() === "x64" ? "wide" : "sparse";
-      const lowered = lowerUtfValidatorWords(parser, wordSchedule);
+      const lowered = lowerUtfValidatorWords(parser, utfWordSchedule(validatorWords, simdTarget(), engine));
       if (lowered && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error(`[as-simd] lowered ${lowered} UTF-8 validators to packed words`);
     }

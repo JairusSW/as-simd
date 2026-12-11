@@ -26,48 +26,125 @@ function asciiPrefix(): string {
 `;
 }
 
-export type UtfWordSchedule = "grouped" | "sparse" | "wide";
+export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short"] as const;
+export type UtfWordSchedule = typeof utfWordSchedules[number];
+
+export function utfWordSchedule(requested: string | undefined, arch: string | undefined, engine: string | undefined): UtfWordSchedule {
+  const mode = requested as UtfWordSchedule;
+  if (utfWordSchedules.includes(mode)) return mode;
+  if (arch === "arm64") return "adaptive";
+  if (arch !== "x64") return "sparse";
+  if (engine === "jsc") return "short";
+  if (engine === "v8" || engine === "wago") return "adaptive";
+  return "wide";
+}
+
+function resumeAscii(): string {
+  return `if (pos - lastProbe >= 256) {
+    ${asciiPrefix()}
+    lastProbe = pos;
+  }`;
+}
+
+function shortScan(mode: "short" | "resume" | "carry" | "adaptive-short"): string {
+  const carry = mode === "carry";
+  const stat = carry ? "state" : "bad";
+  return `
+  let ${stat}: u64 = 0;
+  ${asciiPrefix()}
+  ${mode === "adaptive-short" ? "let lastProbe = pos;" : ""}
+  while (len - pos >= 32) {
+    const ptr = buf + <usize>pos;
+    const a = load<u64>(ptr);
+    const b = load<u64>(ptr, 8);
+    const c = load<u64>(ptr, 16);
+    const d = load<u64>(ptr, 24);
+    if (((a | b | c | d) & top) == 0) {
+      ${carry ? "state = (state & 0x0101010101010101) | <u64>((state & 0x808080) != 0);" :
+        "if (previous & 0x8080800000000000) bad |= __asSimdUtfWordError(0, previous);"}
+      previous = 0;
+      pos += 32;
+      ${mode === "resume" ? asciiPrefix() : mode === "adaptive-short" ? resumeAscii() : ""}
+      continue;
+    }
+    ${carry ? `state = __asSimdUtfWordError(a, previous, state);
+    state = __asSimdUtfWordError(b, a, state);
+    state = __asSimdUtfWordError(c, b, state);
+    state = __asSimdUtfWordError(d, c, state);` :
+    `bad |= (__asSimdUtfWordError(a, previous) | __asSimdUtfWordError(b, a)) |
+      (__asSimdUtfWordError(c, b) | __asSimdUtfWordError(d, c));`}
+    previous = d;
+    pos += 32;
+  }
+  return ${carry ? "(state & 0x0101010101010101)" : "bad"} != 0;
+`;
+}
+
+
+const pairChecks = (mode: UtfWordSchedule) => mode === "pairs" || mode === "adaptive" || mode === "adaptive-short";
 
 const words = (mode: UtfWordSchedule) => `
 @inline function __asSimdUtfWordEq(a: u64, b: u64): u64 {
-  const low: u64 = 0x7f7f7f7f7f7f7f7f;
+  ${pairChecks(mode) ? `const delta = a ^ b;
+  // A borrow can mark the following lane as well. This result is consumed
+  // only by the whole-word error reduction, which ignores extra lanes.
+  return (delta - 0x0101010101010101) & ~delta & 0x8080808080808080;` :
+  `const low: u64 = 0x7f7f7f7f7f7f7f7f;
   const delta = a ^ b;
-  return ~(((delta & low) + low) | delta) & 0x8080808080808080;
+  return ~(((delta & low) + low) | delta) & 0x8080808080808080;`}
 }
 
-@inline function __asSimdUtfWordError(current: u64, preceding: u64): u64 {
+@inline function __asSimdUtfWordError(current: u64, preceding: u64${mode === "carry" ? ", state: u64" : ""}): u64 {
   const top: u64 = 0x8080808080808080;
-  ${mode !== "grouped" ? "if (((current | preceding) & top) == 0) return 0;" : ""}
-  // Carry the previous three bytes into each lookback lane.
+  ${mode === "carry" ? "if ((current & top) == 0) return (state & 0x0101010101010101) | <u64>((state & 0x808080) != 0);" :
+    mode === "edge" || mode === "short" || mode === "resume" || pairChecks(mode)
+      ? "if (((current & top) | (preceding & 0x8080800000000000)) == 0) return 0;"
+      : mode !== "grouped" ? "if (((current | preceding) & top) == 0) return 0;" : ""}
+  // The previous word provides the lead for the first lane.
   const p1 = (preceding >> 56) | (current << 8);
-  const p2 = (preceding >> 48) | (current << 16);
+  ${mode === "carry" ? `const lead = current & (current << 1) & top;
+  const lead3 = lead & (current << 2);
+  const lead4 = lead3 & (current << 3);
+  const next = (lead >> 56) | (lead3 >> 48) | (lead4 >> 40);
+  const required = (state & 0x808080) | (lead << 8) | (lead3 << 16) | (lead4 << 24);
+  const continuation = current & ~(current << 1);
+  const misplaced = (continuation ^ required) & top;` :
+  `const p2 = (preceding >> 48) | (current << 16);
   const p3 = (preceding >> 40) | (current << 24);
-  // A continuation is required after a lead, at distance two after a
-  // three-byte lead, and at distance three after a four-byte lead.
   const lead = p1 & (p1 << 1);
   const lead3 = p2 & (p2 << 1) & (p2 << 2);
   const lead4 = p3 & (p3 << 1) & (p3 << 2) & (p3 << 3);
   const continuation = current & ~(current << 1);
-  const misplaced = (continuation ^ (lead | lead3 | lead4)) & top;
+  const misplaced = (continuation ^ (lead | lead3 | lead4)) & top;`}
   // Prohibit C0/C1 and F5–FF even if the following bytes fit their shape.
   const illegalShort = __asSimdUtfWordEq(current & 0xfefefefefefefefe, 0xc0c0c0c0c0c0c0c0);
   const illegalLong = ((current & 0x7f7f7f7f7f7f7f7f) + 0x0b0b0b0b0b0b0b0b) & current & top;
   // E0, ED, F0 and F4 constrain the next continuation's high nibble.
-  const bit5 = current << 2;
+  ${pairChecks(mode) ? `const bit5: u64 = 0x2020202020202020;
+  const bits45: u64 = 0x3030303030303030;
+  // Check both bytes before reducing. A mismatch in either byte keeps
+  // the lane nonzero, so no lane mask is needed after the lookup.
+  const special = __asSimdUtfWordEq((p1 ^ 0xe0e0e0e0e0e0e0e0) | (current & bit5), 0)
+    | __asSimdUtfWordEq((p1 ^ 0xedededededededed) | (~current & bit5), 0)
+    | __asSimdUtfWordEq((p1 ^ 0xf0f0f0f0f0f0f0f0) | (current & bits45), 0)
+    | __asSimdUtfWordEq((p1 ^ 0xf4f4f4f4f4f4f4f4) | (~(current | (current << 1)) & bit5), 0);` :
+  `const bit5 = current << 2;
   const bits45 = bit5 | (current << 3);
   const special = (__asSimdUtfWordEq(p1, 0xe0e0e0e0e0e0e0e0) & ~bit5)
     | (__asSimdUtfWordEq(p1, 0xedededededededed) & bit5)
     | (__asSimdUtfWordEq(p1, 0xf0f0f0f0f0f0f0f0) & ~bits45)
-    | (__asSimdUtfWordEq(p1, 0xf4f4f4f4f4f4f4f4) & bits45);
-  return misplaced | illegalShort | illegalLong | special;
+    | (__asSimdUtfWordEq(p1, 0xf4f4f4f4f4f4f4f4) & bits45);`}
+  const errors = misplaced | illegalShort | illegalLong | special;
+  return ${mode === "carry" ? "next | (state & 0x0101010101010101) | (errors >> 7)" : "errors"};
 }
 
 function __asSimdUtfWords(buf: usize, len: i32): bool {
   const top: u64 = 0x8080808080808080;
   let pos = 0;
   let previous: u64 = 0;
-  let bad: u64 = 0;
-  ${mode === "wide" ? asciiPrefix() : ""}
+  ${mode === "short" || mode === "resume" || mode === "carry" || mode === "adaptive-short" ? shortScan(mode) : `let bad: u64 = 0;
+  ${mode === "wide" || mode === "edge" || pairChecks(mode) ? asciiPrefix() : ""}
+  ${mode === "adaptive" ? "let lastProbe = pos;" : ""}
   while (len - pos >= 64) {
     const ptr = buf + <usize>pos;
     const a = load<u64>(ptr);
@@ -80,6 +157,10 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
     const h = load<u64>(ptr, 56);
     if (((a | b | c | d | e | f | g | h) & top) == 0) {
       if (previous & 0x8080800000000000) bad |= __asSimdUtfWordError(0, previous);
+      ${mode === "adaptive" ? `previous = 0;
+      pos += 64;
+      ${resumeAscii()}
+      continue;` : ""}
     } else {
       const first = (__asSimdUtfWordError(a, previous) | __asSimdUtfWordError(b, a)) | (__asSimdUtfWordError(c, b) | __asSimdUtfWordError(d, c));
       const second = (__asSimdUtfWordError(e, d) | __asSimdUtfWordError(f, e)) | (__asSimdUtfWordError(g, f) | __asSimdUtfWordError(h, g));
@@ -88,7 +169,7 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
     previous = h;
     pos += 64;
   }
-  return bad != 0;
+  return bad != 0;`}
 }
 
 function __asSimdUtfDispatchWords(): void {
