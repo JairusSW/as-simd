@@ -48,17 +48,25 @@ Pass `--preset 256 1024 65536 1048576` after the runner path and use
 `wide-default` with the verifier for the actual defaults. The preset
 capture also builds and times the transform without target or engine hints.
 
-At 64 KiB, the actual default produced these seven-lane unsigned
-maximum rates on M4 Max, in MiB/s of input:
+At 64 KiB, the actual defaults produced these seven-lane unsigned
+maximum rates, in MiB/s of input:
 
-| Runtime | Plain SIMD | as-simd default | vs handwritten |
-| --- | ---: | ---: | ---: |
-| V8 | 22,665 | 45,762 | 1.23× |
-| JavaScriptCore | 23,629 | 46,164 | 1.57× |
-| Wago | 6,055 | 23,378 | 1.33× |
+| Host | Runtime | Plain SIMD | as-simd default | vs handwritten |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 22,665 | 45,762 | 1.23× |
+| M4 Max | JavaScriptCore | 23,629 | 46,164 | 1.57× |
+| M4 Max | Wago | 6,055 | 23,378 | 1.33× |
+| Ryzen 7 7800X3D | V8 | 16,579 | 32,195 | 1.15× |
+| Ryzen 7 7800X3D | JavaScriptCore | 16,685 | 23,548 | 1.25× |
+| Ryzen 7 7800X3D | Wago | 10,039 | 20,618 | 1.39× |
 
 The no-hint build reached 43,919 MiB/s on V8, 47,548 MiB/s on
 JavaScriptCore, and 20,165 MiB/s on Wago for the same kernel.
+On Ryzen, that build reached 29,640 MiB/s on V8, 22,476 MiB/s on
+JavaScriptCore, and 20,515 MiB/s on Wago. The JavaScript comparisons
+with handwritten SIMD ran separately from the plain SIMD comparisons.
+At 256 bytes, where the guard bypasses the wider loop, the M4
+JavaScriptCore seven-lane maximum reached 0.90× plain SIMD in this run.
 [Schedule comparisons](wide-results), [default and portable measurements](wide-default-results).
 
 ## Native SIMD load reuse
