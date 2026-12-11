@@ -217,23 +217,60 @@ function isByteMask(expr) {
     const unary = node(expr, b.UnaryId);
     return unary?.op === b.NotVec128 && isByteMask(unary.value);
 }
-function splatByte(expr, byte) {
+function splatByte(expr) {
     const splat = node(expr, b.UnaryId);
     if (splat?.op === b.SplatVecI8x16) {
         const value = node(splat.value, b.ConstId)?.value;
-        return typeof value === "number" && (value & 255) === byte;
+        return typeof value === "number" ? value & 255 : undefined;
     }
     const literal = node(expr, b.ConstId);
-    return literal?.type === b.v128 && Array.isArray(literal.value) && literal.value.every(v => v === byte);
+    const bytes = literal?.value;
+    return literal?.type === b.v128 && Array.isArray(bytes) && bytes.every(v => v === bytes[0])
+        ? bytes[0] : undefined;
 }
 function isContinuationMask(scan) {
     if (scan.scratch !== undefined)
         return false;
     const eq = binary(scan.mask.value, b.EqVecI8x16);
-    if (!eq || !splatByte(eq.right, 128))
+    if (!eq || splatByte(eq.right) !== 128)
         return false;
     const masked = binary(eq.left, b.AndVec128);
-    return !!masked && b.getExpressionId(masked.left) === b.LoadId && splatByte(masked.right, 192);
+    return !!masked && b.getExpressionId(masked.left) === b.LoadId && splatByte(masked.right) === 192;
+}
+function scanBytes(scan) {
+    const bytes = new Set();
+    function read(expr) {
+        const or = binary(expr, b.OrVec128);
+        if (or)
+            return read(or.left) && read(or.right);
+        const eq = binary(expr, b.EqVecI8x16);
+        if (!eq)
+            return false;
+        const byte = splatByte(eq.right);
+        const source = b.getExpressionInfo(eq.left);
+        if (byte === undefined ||
+            !(source.id === b.LoadId || source.id === b.LocalSetId || source.id === b.LocalGetId))
+            return false;
+        bytes.add(byte);
+        return true;
+    }
+    return read(scan.mask.value) ? bytes : undefined;
+}
+function sharedScanBytes(scans) {
+    const masks = scans.map(scanBytes);
+    const differences = new Map();
+    const reused = new Set();
+    for (const [i, mask] of masks.entries()) {
+        if (!mask || reused.has(i))
+            continue;
+        const from = masks.findIndex((other, j) => !!other && !differences.has(j) &&
+            other.size < mask.size && [...other].every(byte => mask.has(byte)));
+        if (from === -1)
+            continue;
+        reused.add(from);
+        differences.set(i, { from, bytes: [...mask].filter(byte => !masks[from].has(byte)) });
+    }
+    return differences;
 }
 function scanGroup(children, start) {
     const scans = [];
@@ -292,13 +329,23 @@ function packedMaskCount(m, op, values) {
 export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
     scanRewrites = 0;
-    scanSchedule = process.env["AS_SIMD_SCAN_FUSION"];
+    scanSchedule;
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
     statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
         (simdTarget() === "arm64" ? "pack" : "1");
     packCounts = this.statisticsSchedule === "pack";
     extraReductions = this.packCounts || this.statisticsSchedule === "1";
+    constructor(module, tuneScans = false) {
+        super(module);
+        const engine = process.env["AS_SIMD_ENGINE"];
+        const target = simdTarget();
+        let schedule;
+        if (tuneScans && (target === "x64" || target === "arm64") &&
+            (engine === "v8" || engine === "jsc" || engine === "wago"))
+            schedule = target === "arm64" && engine === "jsc" ? "batch-shared" : "batch";
+        this.scanSchedule = process.env["AS_SIMD_SCAN_FUSION"] ?? schedule;
+    }
     rewrite(expr) {
         const block = node(expr, b.BlockId);
         if (!block || block.children.length < 4)
@@ -308,7 +355,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         for (let i = 0; i < children.length; ++i) {
             const first = mapLoop(children[i], children[i + 1]);
             if (!first || !invariantBases([first])) {
-                if (this.scanSchedule === "1" || this.scanSchedule === "mixed" || this.scanSchedule === "batch") {
+                if (this.scanSchedule === "1" || this.scanSchedule === "mixed" ||
+                    this.scanSchedule === "batch" || this.scanSchedule === "batch-shared") {
                     const scans = scanGroup(children, i);
                     if (scans.length > 1) {
                         merged.push(this.fuseScans(scans));
@@ -384,7 +432,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         ])));
         const otherIndices = new Set(scans.map(scan => scan.index));
         otherIndices.delete(first.index);
-        const batch = this.scanSchedule === "batch" && scans.every(scan => isByteMask(scan.mask.value))
+        const batch = (this.scanSchedule === "batch" || this.scanSchedule === "batch-shared") &&
+            scans.every(scan => isByteMask(scan.mask.value))
             ? this.batchScans(scans, shared, address, substitute, label, slot) : [];
         return m.block(null, [
             m.local.set(first.index, m.i32.const(0)), ...batch,
@@ -402,14 +451,25 @@ export class VectorMapFusion extends ExpressionRewriter {
         const tmp = slot(b.v128);
         const outer = label + "-batch";
         const inner = outer + "-group";
+        const differences = this.scanSchedule === "batch-shared" ? sharedScanBytes(scans) : undefined;
         const steps = [0, 16, 32, 48].flatMap(offset => [
             m.local.set(shared, m.v128.load(0, 1, m.i32.add(m.copyExpression(address), m.i32.const(offset)))),
-            ...scans.map((scan, i) => m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), substitute.replace(scan.mask.value, [vector(shared)])))),
+            ...scans.flatMap((scan, i) => {
+                const residual = differences?.get(i);
+                if (!residual)
+                    return [m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), substitute.replace(scan.mask.value, [vector(shared)])))];
+                const predicate = residual.bytes.map(byte => m.i8x16.eq(vector(shared), m.i8x16.splat(m.i32.const(byte))))
+                    .reduce((a, b) => m.v128.or(a, b));
+                const step = m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), predicate));
+                return scan.scratch === undefined ? [step] : [m.local.set(scan.scratch, vector(shared)), step];
+            }),
         ]);
         const flush = scans.flatMap((scan, i) => {
             const lane = (n) => m.i32x4.extract_lane(vector(tmp), n);
+            const residual = differences?.get(i);
+            const total = residual ? m.i8x16.add(vector(sums[i]), vector(sums[residual.from])) : vector(sums[i]);
             return [
-                m.local.set(tmp, m.i32x4.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(vector(sums[i])))),
+                m.local.set(tmp, m.i32x4.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(total))),
                 m.local.set(scan.accumulator, m.i32.add(read(scan.accumulator), m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3))))),
             ];
         });

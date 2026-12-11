@@ -4,7 +4,31 @@ arch=$1
 input=$2
 out=$3
 wago=${4:-}
+base=plain
+candidates="control hand hand-mixed fused mixed batch"
+suite=text-statistics
+wagoSuffix=
+if [ "${5:-}" = hand ]; then
+  base=hand-batch
+  candidates=batch
+  suite=text-statistics-hand
+  wagoSuffix=-batch-hand
+fi
 mkdir -p "$out"
+if [ "${5:-}" = shared ]; then
+  dir=build/text-statistics/arm64-jsc
+  for size in 1024 65536 1048576; do
+    for compare in plain hand-batch batch; do
+      for order in forward reverse; do
+        set -- "$dir/$compare.wasm" "$dir/batch-shared.wasm"
+        if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+        bun corpora/applications/run.mjs "$@" "$input" "$size" 33554432 \
+          > "$out/arm64-jsc-$compare-share-$order-$size.jsonl"
+      done
+    done
+  done
+  exit
+fi
 for engine in v8 jsc wago; do
   dir="build/text-statistics/$arch-$engine"
   if [ "$engine" = wago ] && [ -z "$wago" ]; then continue; fi
@@ -12,16 +36,18 @@ for engine in v8 jsc wago; do
     for order in forward reverse; do
       if [ "$engine" = wago ]; then
         AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$dir" "$input" "$order" \
-          227dfd64ddb3760ae8547eb69a27da38c6cd8676 text-statistics \
-          > "$out/$arch-wago-$order-$size.jsonl"
+          227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" \
+          > "$out/$arch-wago$wagoSuffix-$order-$size.jsonl"
         continue
       fi
       case "$engine" in v8) program=node;; jsc) program=bun;; esac
-      for profile in control hand hand-mixed fused mixed batch; do
-        set -- "$dir/plain.wasm" "$dir/$profile.wasm"
+      for profile in $candidates; do
+        set -- "$dir/$base.wasm" "$dir/$profile.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+        label=$profile
+        if [ "$base" = hand-batch ]; then label=batch-hand; fi
         "$program" corpora/applications/run.mjs "$@" "$input" "$size" 33554432 \
-          > "$out/$arch-$engine-$profile-$order-$size.jsonl"
+          > "$out/$arch-$engine-$label-$order-$size.jsonl"
       done
     done
   done

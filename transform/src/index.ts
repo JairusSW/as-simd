@@ -181,7 +181,8 @@ export default class AsSimdTransform extends Transform {
     if (module.getFeatures() & binaryen.Features.SIMD128) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
-        const maps = new VectorMapFusion(module);
+        const options = this.program.options;
+        const maps = new VectorMapFusion(module, options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0);
         maps.run();
         mapsFused = maps.rewrites + maps.scanRewrites;
         if (debug && maps.scanRewrites) console.error(`[as-simd] fused ${maps.scanRewrites} groups of text scans`);

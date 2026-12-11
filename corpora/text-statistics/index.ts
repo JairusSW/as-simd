@@ -29,11 +29,68 @@
   store<u32>(dst, third, 8);
 }
 
+@inline function lineEnd(bytes: v128): v128 {
+  return v128.or(equal(bytes, 10), equal(bytes, 13));
+}
+
+@inline function firstMask(bytes: v128, json: bool): v128 {
+  return json ? escapes(bytes) : equal(bytes, 34);
+}
+
+@inline function secondMask(bytes: v128, json: bool): v128 {
+  return json ? whitespace(bytes) : v128.or(lineEnd(bytes), equal(bytes, 44));
+}
+
+@inline function thirdMask(bytes: v128, json: bool): v128 {
+  return json ? continuations(bytes) : lineEnd(bytes);
+}
+
+@inline function addFour(a: v128, b: v128, c: v128, d: v128): v128 {
+  return i8x16.add(i8x16.add(a, b), i8x16.add(c, d));
+}
+
+@inline function sum(counts: v128): u32 {
+  const widened = i32x4.extadd_pairwise_i16x8_u(i16x8.extadd_pairwise_i8x16_u(counts));
+  return i32x4.extract_lane(widened, 0) + i32x4.extract_lane(widened, 1) +
+    i32x4.extract_lane(widened, 2) + i32x4.extract_lane(widened, 3);
+}
+
+@inline function handwrittenBatch(dst: usize, src: usize, blocks: u32, json: bool): void {
+  let first: u32 = 0, second: u32 = 0, third: u32 = 0;
+  const length = blocks << 4;
+  while (blocks >= 128) {
+    let x = i8x16.splat(0), y = i8x16.splat(0), z = i8x16.splat(0);
+    for (let group = 0; group < 32; ++group) {
+      const a = v128.load(src), b = v128.load(src + 16);
+      const c = v128.load(src + 32), d = v128.load(src + 48);
+      x = i8x16.sub(x, addFour(firstMask(a, json), firstMask(b, json), firstMask(c, json), firstMask(d, json)));
+      y = i8x16.sub(y, addFour(secondMask(a, json), secondMask(b, json), secondMask(c, json), secondMask(d, json)));
+      z = i8x16.sub(z, addFour(thirdMask(a, json), thirdMask(b, json), thirdMask(c, json), thirdMask(d, json)));
+      src += 64;
+    }
+    first += sum(x);
+    second += sum(y);
+    third += sum(z);
+    blocks -= 128;
+  }
+  while (blocks--) {
+    const next = v128.load(src);
+    first += hits(firstMask(next, json));
+    second += hits(secondMask(next, json));
+    third += hits(thirdMask(next, json));
+    src += 16;
+  }
+  write(dst, first, second, json ? length - third : third);
+}
+
 export function summarizeJson(dst: usize, src: usize, blocks: u32): void {
   let escaped: u32 = 0;
   let spaces: u32 = 0;
   let continuation: u32 = 0;
-  if (HAND != 0) {
+  if (HAND == 3) {
+    handwrittenBatch(dst, src, blocks, true);
+    return;
+  } else if (HAND != 0) {
     for (let i: u32 = 0; i < blocks; ++i) {
       const ptr = src + (usize(i) << 4);
       const bytes = v128.load(ptr);
@@ -64,7 +121,10 @@ export function summarizeCsv(dst: usize, src: usize, blocks: u32): void {
   let quotes: u32 = 0;
   let separators: u32 = 0;
   let breaks: u32 = 0;
-  if (HAND != 0) {
+  if (HAND == 3) {
+    handwrittenBatch(dst, src, blocks, false);
+    return;
+  } else if (HAND != 0) {
     for (let i: u32 = 0; i < blocks; ++i) {
       const bytes = v128.load(src + (usize(i) << 4));
       const line = v128.or(equal(bytes, 10), equal(bytes, 13));

@@ -1,3 +1,4 @@
+import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 export declare class VectorMapFusion extends ExpressionRewriter {
     rewrites: number;
@@ -7,6 +8,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly statisticsSchedule;
     private readonly packCounts;
     private readonly extraReductions;
+    constructor(module: b.Module, tuneScans?: boolean);
     protected rewrite(expr: number): number;
     private fuseScans;
     private batchScans;

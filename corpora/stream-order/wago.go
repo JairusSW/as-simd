@@ -52,13 +52,16 @@ func main() {
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
-	textStatistics := len(os.Args) == 6 && os.Args[5] == "text-statistics"
+	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
-		case "text-statistics":
+		case "text-statistics", "text-statistics-hand":
 			profiles = []string{"plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"}
 			kernels = []string{"summarizeJson", "summarizeCsv"}
+			if suite == "text-statistics-hand" {
+				profiles = []string{"hand-batch", "batch"}
+			}
 		case "adler-groups":
 			profiles = []string{"plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"}
 			kernels = []string{"encodeStored"}

@@ -34,7 +34,8 @@ for (const file of readdirSync(receipts)) {
   const calls = 33554432 / bytes;
   assert.equal(forward.length, reverse.length);
   if (engine === "wago") {
-    const expected = kernels.flatMap(kernel => wagoProfiles.map(name => kernel + "/" + name)).sort();
+    const profiles = profile === "batch-hand" ? ["hand-batch", "batch"] : wagoProfiles;
+    const expected = kernels.flatMap(kernel => profiles.map(name => kernel + "/" + name)).sort();
     for (const batch of [forward, reverse]) {
       assert.deepEqual(batch.map(row => row.kernel + "/" + row.name).sort(), expected);
     }
@@ -57,7 +58,10 @@ for (const file of readdirSync(receipts)) {
     continue;
   }
 
-  const hashes = [wasmHash(target, "plain"), wasmHash(target, profile)];
+  const shared = /^(plain|hand-batch|batch)-share$/.exec(profile);
+  const hashes = shared ? [wasmHash(target, shared[1]), wasmHash(target, "batch-shared")] :
+    profile === "batch-hand" ? [wasmHash(target, "hand-batch"), wasmHash(target, "batch")] :
+    [wasmHash(target, "plain"), wasmHash(target, profile)];
   for (const batch of [forward, reverse]) {
     assert.deepEqual(batch.map(row => row.name).sort(), [...kernels].sort());
   }
