@@ -2,19 +2,28 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results"] = process.argv.slice(2);
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const digest = path => hash(join(dir, path + ".wasm"));
-const parse = name => readFileSync(join(receipts, name), "utf8").trim().split("\n").map(JSON.parse);
+const parse = name => {
+  const bytes = readFileSync(join(receipts, name));
+  return (name.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8")
+    .trim().split("\n").map(JSON.parse);
+};
 const median = values => [...values].sort((a, b) => a - b)[4];
 const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
 for (const file of readdirSync(receipts)) {
-  const wago = /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort|streams|unary|swizzle|memory|chacha)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
-  const js = /^(hub|arm64)-window-(native|overlap|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
+  const pairs = /^(x64|arm64)-(v8|jsc|wago)(?:-(.+?))?-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const pairHost = pairs && (pairs[1] === "x64" ? "hub" : "arm64");
+  const wago = pairs?.[2] === "wago" ? [file, pairHost, "pairs", pairs[4]] :
+    /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort|streams|unary|swizzle|memory|chacha)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
+  const js = pairs && !wago ? [file, pairHost, "pairs", pairs[3], pairs[2] === "v8" ? "node" : "bun", pairs[4]] :
+    /^(hub|arm64)-window-(native|overlap|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
   if (!wago && !js) continue;
   const rows = parse(file);
   const reverse = parse(file.replace("-forward", "-reverse"));
@@ -27,6 +36,7 @@ for (const file of readdirSync(receipts)) {
       native: ["native", "current", "0", "1", "2"],
       "native-auto": ["native", "current", "2", "roll2", "roll4", "roll8", "reload4", "reload8"],
       "native-overlap": ["native", "current", "roll4", "3", "4", "overlap", "zero"],
+      pairs: ["current", "plain", "roll4", "pairs4", "pairs8", "pairs-overlap", "hand5", "hand6", "hand7"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],
@@ -44,7 +54,8 @@ for (const file of readdirSync(receipts)) {
       assert.ok(expected[suite].includes(a.name));
       const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
       for (const [row, order] of [[a, "forward"], [opposite, "reverse"]]) {
-        const module = cohort ? `cohort/${arm64 ? "wago-arm64" : "wago"}${streams ? `-${suite}` : ""}/${a.name}` : a.name;
+        const module = suite === "pairs" ? `${target}/${a.name}` :
+          cohort ? `cohort/${arm64 ? "wago-arm64" : "wago"}${streams ? `-${suite}` : ""}/${a.name}` : a.name;
         assert.equal(row.sha256, digest(module));
         assert.equal(row.inputSha256, inputDigest);
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
@@ -67,7 +78,8 @@ for (const file of readdirSync(receipts)) {
   const [, host, suite, profile, engine, size] = js;
   const arch = host === "hub" ? "x64" : "arm64";
   const target = arch + "-" + (engine === "node" ? "v8" : "jsc");
-  const modules = suite === "native" || suite === "overlap" ? ["current", profile] : suite === "size"
+  const modules = suite === "pairs" ? [target + "/current", target + "/" + profile] :
+    suite === "native" || suite === "overlap" ? ["current", profile] : suite === "size"
     ? [target + "-control", target + "-" + profile]
     : ["cohort/" + (profile === "control" ? target + "-control" : profile), "cohort/" + target + "-auto"];
   const hashes = modules.map(digest);
@@ -80,7 +92,7 @@ for (const file of readdirSync(receipts)) {
       assert.equal(row.arch, arch);
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, Number(size));
-      const bytes = suite === "cohort" ? 33554432 :
+      const bytes = suite === "pairs" ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, bytes / row.length);
       assert.equal(row.samples.length, 9);

@@ -14,12 +14,13 @@ for (const file of files) {
 const size = 16384;
 const initial = Uint8Array.from({ length: size }, (_, i) => (i * 29 + (i >>> 3)) & 255);
 const cases = [];
-for (const count of [0, 1, 7, 8, 9, 14, 15, 16, 31, 37, 257]) {
+for (const count of [0, 1, 7, 8, 9, 14, 15, 16, 17, 30, 31, 37, 257]) {
   const bytes = count * 16;
   cases.push([17, 1027, count], [17, 21, count], [21, 17, count], [17, 17, count]);
   cases.push([17, 18, count], [17, 19, count]);
   if (bytes > 0) {
-    cases.push([0, size - bytes - 2, count], [0, size - bytes - 1, count]);
+    for (let lookahead = 0; lookahead <= 8; lookahead++)
+      cases.push([0, size - bytes - lookahead, count]);
     cases.push([size - bytes, 1, count], [size - bytes + 1, 1, count]);
   }
 }

@@ -5,6 +5,11 @@ function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined
   return b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
 }
 const local = (expr: number) => as<b.LocalGetInfo>(expr, b.LocalGetId)?.index;
+const extremaWidth = new Map([
+  [b.MinSVecI8x16, 1], [b.MinUVecI8x16, 1], [b.MaxSVecI8x16, 1], [b.MaxUVecI8x16, 1],
+  [b.MinSVecI16x8, 2], [b.MinUVecI16x8, 2], [b.MaxSVecI16x8, 2], [b.MaxUVecI16x8, 2],
+  [b.MinSVecI32x4, 4], [b.MinUVecI32x4, 4], [b.MaxSVecI32x4, 4], [b.MaxUVecI32x4, 4],
+]);
 
 export function nativeWindowSchedule() {
   const setting = process.env["AS_SIMD_NATIVE_WINDOWS"];
@@ -14,7 +19,8 @@ export function nativeWindowSchedule() {
     (target === "x64" && (engine === "v8" || engine === "wago")) ||
     (target === "arm64" && (!engine || engine === "v8" || engine === "jsc" || engine === "wago"));
   const layout = setting ?? (profile ? "roll4" : "");
-  if (!["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero"].includes(layout)) return;
+  if (!["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
+    "pairs4", "pairs8", "pairs-overlap"].includes(layout)) return;
   const cutoff = setting === undefined ? (target === "x64" && engine === "wago" ? 256 : 64) : 8;
   const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"] ?? cutoff);
   return { layout, minimum: [8, 16, 32, 64, 256].includes(requested) ? requested : cutoff };
@@ -37,8 +43,12 @@ export function reuseNativeWindows(
   if (!store || store.bytes !== 16 || store.offset || store.isAtomic) return 0;
   const dst = local(store.ptr);
   const outer = as<b.BinaryInfo>(store.value, b.BinaryId);
-  if (dst === undefined || !outer ||
-      ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)) return 0;
+  if (dst === undefined || !outer) return 0;
+  const { layout, minimum } = schedule;
+  const paired = layout.startsWith("pairs");
+  const laneBytes = paired ? extremaWidth.get(outer.op) : 1;
+  if (!laneBytes || (!paired && ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
+    return 0;
 
   const inputs: b.LoadInfo[] = [];
   function read(expr: number, depth: number): boolean {
@@ -55,7 +65,7 @@ export function reuseNativeWindows(
   if (!read(store.value, 0) || inputs.length !== 3) return 0;
   const src = local(inputs[0].ptr);
   if (src === undefined || inputs.some(x => local(x.ptr) !== src) ||
-      inputs.map(x => x.offset).sort((a, d) => a - d).some((x, i) => x !== i)) return 0;
+      inputs.map(x => x.offset).sort((a, d) => a - d).some((x, i) => x !== i * laneBytes)) return 0;
 
   const cursors = new Set<number>();
   for (const expr of body.slice(1)) {
@@ -69,10 +79,12 @@ export function reuseNativeWindows(
   }
   if (!cursors.has(src) || !cursors.has(dst)) return 0;
 
-  const { layout, minimum } = schedule;
-  const overlap = layout === "overlap" || layout === "zero";
-  const width = overlap ? 7 : layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;
-  const rolling = layout.startsWith("roll");
+  // min/max are idempotent: f(a, b, c) = f(f(a, b), f(b, c)).
+  // Retaining adjacent pairs removes one shuffle from each output.
+  const provisionalBytes = layout === "pairs-overlap" ? laneBytes : layout === "overlap" || layout === "zero" ? 2 : 0;
+  const width = provisionalBytes ? 16 / provisionalBytes - 1 :
+    layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;
+  const rolling = layout.startsWith("roll") || (paired && !provisionalBytes);
   const raw = b as unknown as {
     _BinaryenFunctionAddVar(func: number, type: number): number;
     _BinaryenBinary(module: number, op: number, left: number, right: number): number;
@@ -87,29 +99,36 @@ export function reuseNativeWindows(
   const fits = (p: number, extra: number) => m.i64.le_u(end(p, extra), m.local.get(limit, b.i64));
   // An overlapping store writes two provisional bytes. Leave them behind the
   // next load or require the whole output to start after the input.
-  const preceding = overlap ? m.i64.le_u(
-    m.i64.add(m.i64.extend_u(at(dst)), m.i64.const(2)), m.i64.extend_u(at(src)),
+  const preceding = provisionalBytes ? m.i64.le_u(
+    m.i64.add(m.i64.extend_u(at(dst)), m.i64.const(provisionalBytes)), m.i64.extend_u(at(src)),
   ) : m.i32.le_u(at(dst), at(src));
-  const safe = m.i32.and(m.i32.and(fits(src, 2), fits(dst, 0)), m.i32.or(
-    preceding, m.i64.le_u(end(src, 2), m.i64.extend_u(at(dst))),
+  const tapBytes = laneBytes * 2;
+  const safe = m.i32.and(m.i32.and(fits(src, tapBytes), fits(dst, 0)), m.i32.or(
+    preceding, m.i64.le_u(end(src, tapBytes), m.i64.extend_u(at(dst))),
   ));
-  const masks = [1, 2].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
-  const vectors = Array.from({ length: overlap ? 1 : width + 1 }, () => slot(b.v128));
+  const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
+  const vectors = Array.from({ length: provisionalBytes ? 1 : width + 1 }, () => slot(b.v128));
   const vector = (i: number) => m.local.get(vectors[i], b.v128);
   const combine = (a: number, d: number) => raw._BinaryenBinary(m.ptr, outer.op, a, d);
-  const load = (i: number) => m.local.set(vectors[i], m.v128.load(i * 16, 1, at(src)));
+  const inputAt = (offset: number) => {
+    const first = m.v128.load(offset, 1, at(src));
+    return paired ? combine(first, m.v128.load(offset + laneBytes, 1, at(src))) : first;
+  };
+  const load = (i: number) => m.local.set(vectors[i], inputAt(i * 16));
   const output = (offset: number, first: () => number, second: () => number) => {
-    const taps = masks.map(mask => m.i8x16.shuffle(first(), second(), mask));
-    return m.v128.store(offset, 1, at(dst), combine(combine(first(), taps[0]), taps[1]));
+    const adjacent = combine(first(), m.i8x16.shuffle(first(), second(), masks[0]));
+    const result = paired ? adjacent : combine(adjacent, m.i8x16.shuffle(first(), second(), masks[1]));
+    return m.v128.store(offset, 1, at(dst), result);
   };
   const label = loopName + "-as-simd-native-windows";
   const steps: number[] = [];
-  if (overlap) {
-    // Eight 14-byte steps advance the original loop by seven vectors.
+  if (provisionalBytes) {
+    // Follow the provisional bytes with a store that overwrites them.
+    // A full group advances by a multiple of the original vector width.
     const input = () => vector(0);
     const fill = layout === "zero" ? () => m.v128.const(Array(16).fill(0)) : input;
-    for (let offset = 0; offset < width * 16; offset += 14) {
-      steps.push(m.local.set(vectors[0], m.v128.load(offset, 1, at(src))));
+    for (let offset = 0; offset < width * 16; offset += 16 - provisionalBytes) {
+      steps.push(m.local.set(vectors[0], inputAt(offset)));
       steps.push(output(offset, input, fill));
     }
   } else {

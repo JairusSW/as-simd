@@ -186,3 +186,34 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: byte windows' -- \
 ```
 
 The build checks each module against plain SIMD. The Wago driver also compares every distinct kernel output against an independent byte-by-byte reference. In a temporary Go module, copy `wago.go`, require `github.com/wago-org/wago@v0.0.0`, replace it with the local Wago checkout, and run `go build -mod=mod -o byte-windows-wago .`. The recorded Wago revision was `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Pass the built Wasm directory, payload, order and revision to the runner. Use `check` for correctness only and time `forward` and `reverse` under the host lock.
+
+### Reusing adjacent extrema
+
+A three-lane minimum or maximum is the minimum or maximum of its two
+adjacent pairs. The paired schedules retain the last pair vector and build
+each new one from two overlapping loads. Each output then needs one byte
+shuffle and one min or max. The rule accepts signed and unsigned 8-, 16-
+and 32-bit lanes. The XOR filter keeps its ordinary loop in these profiles.
+
+Set `AS_SIMD_NATIVE_WINDOWS=pairs4` or `pairs8` to group four or eight
+vectors. `pairs-overlap` uses a one-input shuffle and writes one provisional
+lane per store. It permits the fast path when the output is disjoint or
+precedes the input by at least one lane. The following store replaces the
+provisional lane. The original tail and overlap fallback preserve write
+order and traps.
+
+The build compares live cursors and complete memory contents around the
+group boundary and on read and write traps. The timing harness checks the
+results and processes 16 MiB per round in both module orders. Use the
+[pinned Wago runner](#reproduce-native-schedules) for Wago measurements.
+
+```sh
+npm run build:transform
+arch=x64
+input=build/twitter.min.json
+out=build/window-pairs/receipts
+sh corpora/byte-windows/build-pairs.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired extrema' -- \
+  sh corpora/byte-windows/measure-pairs.sh "$arch" "$input" "$out" "${WAGO_WINDOW_RUNNER:-}"
+node corpora/byte-windows/report-native.mjs build/window-pairs "$input" "$out"
+```
