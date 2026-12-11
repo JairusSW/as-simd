@@ -3,4 +3,4 @@ export declare const utfWordSchedules: readonly ["grouped", "sparse", "wide", "e
 export type UtfWordSchedule = typeof utfWordSchedules[number];
 export declare function utfWordSchedule(requested: string | undefined, arch: string | undefined, engine: string | undefined): UtfWordSchedule;
 export declare function mergeUtfValidatorChunks(parser: Parser): number;
-export declare function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule): number;
+export declare function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule, foldPrefixPair: boolean): number;

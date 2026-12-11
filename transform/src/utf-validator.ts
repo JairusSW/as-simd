@@ -252,9 +252,8 @@ export function mergeUtfValidatorChunks(parser: Parser): number {
 
 /** Lower full 64-byte blocks using adjacent 64-bit words. Retain the
  * validator's original tail, including its writes to exported scratch. */
-export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule): number {
+export function lowerUtfValidatorWords(parser: Parser, mode: UtfWordSchedule, foldPrefixPair: boolean): number {
   let rewrites = 0;
-  const foldPrefixPair = process.env["AS_SIMD_UTF8_PREFIX_PAIR"] === "1";
   for (const owner of matchedValidators(parser)) {
     const fn = owner.statements.find(stmt =>
       stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");

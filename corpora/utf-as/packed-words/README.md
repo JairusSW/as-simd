@@ -123,6 +123,9 @@ node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" bu
 F0 continuation restrictions in the `pairs`, `adaptive`, and
 `adaptive-short` schedules. The preceding byte's bit 4 distinguishes the
 two cases and determines which bits to inspect in the next byte.
+The ARM64 V8, JavaScriptCore, and Wago profiles and the x64 V8 and Wago
+profiles enable the fused predicate at `-O3`. Set `AS_SIMD_UTF8_PREFIX_PAIR=0`
+to reproduce the separate checks.
 
 On M4 Max, the fused predicate improved the dense multilingual fixture in
 all three runtimes. The table uses MiB/s, with the same adaptive schedule

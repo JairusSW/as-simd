@@ -21,7 +21,7 @@ if [ "$action" = build ]; then
         binary="$out/$arch-$profile-check.wasm"
         set -- "$@" "$binary"
       fi
-      AS_SIMD_TARGET="$arch" AS_SIMD_SWAR_BOOLEAN_ZERO=0 AS_SIMD_UTF8_SWAR_VALIDATION="$profile" \
+      AS_SIMD_TARGET="$arch" AS_SIMD_SWAR_BOOLEAN_ZERO=0 AS_SIMD_UTF8_SWAR_VALIDATION="$profile" AS_SIMD_UTF8_PREFIX_PAIR=0 \
         node_modules/.bin/asc "$base/source/$variant-entry.ts" --config none \
         --disable simd --exportRuntime -O3 --transform ./transform -o "$binary"
     done
@@ -33,7 +33,7 @@ if [ "$action" = build ]; then
     if [ "$arch" = x64 ] && [ "$engine" = jsc ]; then selected=short; fi
     (
       unset AS_SIMD_UTF8_SWAR_VALIDATION AS_SIMD_SWAR_BOOLEAN_ZERO
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF8_PREFIX_PAIR=0 \
         node_modules/.bin/asc "$base/source/direct-entry.ts" --config none --disable simd \
         --exportRuntime -O3 --transform ./transform -o "$out/$arch-$engine-default.wasm"
     )
@@ -63,6 +63,17 @@ elif [ "$action" = prefix-build ]; then
     echo "Expected the fused prefix build to change the validator." >&2
     exit 1
   fi
+  engines="v8 wago"
+  if [ "$arch" = arm64 ]; then engines="$engines jsc"; fi
+  for engine in $engines; do
+    (
+      unset AS_SIMD_UTF8_SWAR_VALIDATION AS_SIMD_UTF8_PREFIX_PAIR
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SWAR_BOOLEAN_ZERO=0 \
+        node_modules/.bin/asc "$base/source/direct-entry.ts" --config none --disable simd \
+        --exportRuntime -O3 --transform ./transform -o "$out/$arch-prefix-$engine-default.wasm"
+    )
+    cmp "$out/$arch-prefix-fused.wasm" "$out/$arch-prefix-$engine-default.wasm"
+  done
   node corpora/utf-as/packed-words/check.mjs "$base/$arch-direct-check.wasm" \
     "$out/$arch-prefix-control-check.wasm" "$out/$arch-prefix-fused-check.wasm"
   AS_SIMD_UTF8_MANAGED_INPUT=1 node corpora/utf-as/validator/run.mjs "$out" "$payloads" check \

@@ -237,9 +237,8 @@ export function mergeUtfValidatorChunks(parser) {
     }
     return rewrites;
 }
-export function lowerUtfValidatorWords(parser, mode) {
+export function lowerUtfValidatorWords(parser, mode, foldPrefixPair) {
     let rewrites = 0;
-    const foldPrefixPair = process.env["AS_SIMD_UTF8_PREFIX_PAIR"] === "1";
     for (const owner of matchedValidators(parser)) {
         const fn = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
