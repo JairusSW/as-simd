@@ -5,6 +5,34 @@ arch=$1
 root=build/batch-single/$arch
 asc=node_modules/.bin/asc
 mkdir -p "$root"
+if [ "${2:-}" = misses ]; then
+  root=build/batch-single-misses/$arch
+  for engine in v8 jsc; do
+    dir="$root/$engine"
+    mkdir -p "$dir"
+    "$asc" corpora/handwritten/index.ts --config none --enable simd -O3 --exportRuntime -o "$dir/hand.wasm"
+    for mode in 0 1; do
+      profile=control
+      if [ "$mode" = 1 ]; then profile=misses; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BATCH_COUNT_MISSES="$mode" \
+        "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime \
+        --transform ./transform -o "$dir/$profile.wasm"
+    done
+    node corpora/check.mjs "$dir/hand.wasm" "$dir/control.wasm" "$dir/misses.wasm"
+    node corpora/batch-single/check.mjs "$dir/hand.wasm" "$dir/control.wasm" "$dir/misses.wasm"
+    node corpora/batch-single/check-misses.mjs "$dir/control.wasm" "$dir/misses.wasm"
+    (
+      unset AS_SIMD_BATCH_COUNT_MISSES
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime \
+        --transform ./transform -o "$dir/default.wasm"
+    )
+    chosen=control
+    if [ "$arch" = arm64 ]; then chosen=misses; fi
+    cmp "$dir/default.wasm" "$dir/$chosen.wasm"
+  done
+  exit
+fi
 build_mode() {
   mode=$1
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BATCH_SINGLE="$mode" \

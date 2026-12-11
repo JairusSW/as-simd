@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { simdTarget } from "./target.js";
 const byteComparisons = new Set([
     b.EqVecI8x16,
     b.NeVecI8x16,
@@ -66,6 +67,20 @@ function canonicalMask(expr, comparisons = byteComparisons) {
     return comparisons.has(op.op) ||
         ([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(op.op) &&
             canonicalMask(op.left, comparisons) && canonicalMask(op.right, comparisons));
+}
+function equalInsteadOfNotEqual(m, expr) {
+    const node = b.getExpressionInfo(expr);
+    if (node.id === b.BlockId) {
+        const { name, children } = node;
+        if (name || !children.length)
+            return 0;
+        const equal = equalInsteadOfNotEqual(m, children.at(-1));
+        return equal ? m.block(null, [...children.slice(0, -1), equal], b.v128) : 0;
+    }
+    if (node.id !== b.BinaryId)
+        return 0;
+    const { op, left, right } = node;
+    return op === b.NeVecI8x16 ? m.i8x16.eq(left, right) : 0;
 }
 export const affineBatchSize = 64;
 function comparisonMask(m, expr) {
@@ -283,6 +298,12 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, singl
     const batch = single?.affineStep ? affineBatchSize : 128;
     const step = single?.affineStep ?? 16;
     const lanes = updates[0].lanes === 16 ? m.i16x8 : m.i8x16;
+    const missOption = process.env["AS_SIMD_BATCH_COUNT_MISSES"];
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const preferMisses = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
+    const countMisses = !!single && !single.affineStep &&
+        (missOption === "1" || (missOption === undefined && preferMisses));
+    const equal = countMisses ? equalInsteadOfNotEqual(m, updates[0].predicate) : 0;
     const sums = updates.map(() => Array.from({ length: width }, () => local(b.v128)));
     const init = sums
         .flat()
@@ -293,7 +314,7 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, singl
             steps.push(copyAt(expr, k));
         for (const [i, update] of updates.entries()) {
             const acc = sums[i][k];
-            steps.push(m.local.set(acc, lanes.sub(vec(acc), copyAt(update.predicate, k))));
+            steps.push(m.local.set(acc, lanes.sub(vec(acc), copyAt(equal || update.predicate, k))));
         }
     }
     const flush = updates.map((u, i) => {
@@ -310,9 +331,10 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, singl
         const lane = (n) => m.i32x4.extract_lane(vec(tmp), n);
         const total = word(u.index);
         const biased = u.bias ? m.i32.add(total, m.i32.const(Math.imul(u.bias, batch))) : total;
+        const sum = m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3)));
         return m.block(null, [
             m.local.set(tmp, widened),
-            m.local.set(u.index, m.i32.add(biased, m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3))))),
+            m.local.set(u.index, m.i32.add(biased, equal ? m.i32.sub(m.i32.const(batch * 16), sum) : sum)),
         ]);
     });
     const inner = label + "-inner";

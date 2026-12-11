@@ -22,6 +22,7 @@ const suiteProfiles = {
   "stream-tile-preset": ["plain", "hand", "control", "auto"],
   "batch-single": ["plain", "hand", "hand-batch", "control", "lanes2", "lanes4", "lanes8"],
   "batch-single-refine": ["plain", "control", "simple", "compare"],
+  "batch-single-misses": ["control", "hand", "misses"],
   "word-captures": ["plain", "hand", "control", "captures", "lanes", "wide", "full"],
   "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
   "word-lane-algebra": ["plain", "hand", "control", "core", "compare", "all"],
@@ -45,7 +46,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-ternary(?:-preset)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-ternary(?:-preset)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;

@@ -76,6 +76,33 @@ ordinary comparisons before batching. On V8, it raised the JSON
 escape result from 55% of the prior control in the first sweep to
 96% in the follow-up. [Ryzen predicate follow-up](refine-results).
 
+## Counting nonmatches
+
+When a batch counts a byte inequality, the ARM64 V8 and JavaScriptCore
+profiles count equality instead and subtract from the batch size once.
+The build verifies that only the URI and Base64 scanners change in the
+24-program cohort. Their 1 MiB rates on M4 Max were:
+
+| Engine | Scanner | Prior as-simd | Selected as-simd | Gain |
+| --- | --- | ---: | ---: | ---: |
+| V8 | URI unreserved | 29,483 MiB/s | 33,535 MiB/s | 13.7% |
+| V8 | Base64 alphabet | 29,641 MiB/s | 33,722 MiB/s | 13.8% |
+| JavaScriptCore | URI unreserved | 29,395 MiB/s | 33,485 MiB/s | 13.9% |
+| JavaScriptCore | Base64 alphabet | 29,488 MiB/s | 33,506 MiB/s | 13.6% |
+
+The 64 KiB pairs gained 13–14% as well. [Raw samples and paired rates](misses-results/arm64).
+Set `AS_SIMD_BATCH_COUNT_MISSES=0` to restore the former schedule or
+`1` to measure the equality-based schedule on other profiles.
+
+```sh
+arch=arm64
+out=build/batch-single-misses/results-$arch
+sh corpora/batch-single/build.sh "$arch" misses
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: count nonmatches' -- \
+  sh corpora/batch-single/measure.sh "$arch" build/twitter.min.json "$out" - --misses 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter fixture](../README.md#build-the-24-standalone-programs)
@@ -83,6 +110,7 @@ and build the [Wago stream runner](../stream-order#reproduce) at
 `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
 Set `AS_SIMD_BATCH_SINGLE=0` to reproduce the prior transformed control
 or to rebuild historical corpus experiments with this rule disabled.
+Set `AS_SIMD_BATCH_COUNT_MISSES=0` when rebuilding the earlier width sweep.
 Set it to `2`, `4`, or `8` to force the corresponding width.
 The `simple` and `compare` modes use four accumulators.
 
