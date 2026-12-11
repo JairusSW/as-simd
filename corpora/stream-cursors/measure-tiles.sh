@@ -19,11 +19,18 @@ elif [ "${1:-}" = --pipeline ]; then
   suite=stream-pipeline
   root=build/stream-pipeline
   profiles="plain hand tiles4 tiles8r pipeline4 pipeline8r"
-elif [ "${1:-}" = --ternary ]; then
+elif [ "${1:-}" = --ternary ] || [ "${1:-}" = --ternary-preset ]; then
+  mode=$1
   shift
   suite=stream-ternary
   root=build/stream-ternary
   profiles="plain hand loads4r pairs4m gp4 fold4r fold8r fold16r"
+  if [ "$mode" = --ternary-preset ]; then
+    [ "$arch" = arm64 ] || exit 2
+    profiles="auto auto-hand"
+    engines=node
+    runWago=false
+  fi
 elif [ "${1:-}" = --pipeline-compact ]; then
   shift
   suite=stream-pipeline-compact

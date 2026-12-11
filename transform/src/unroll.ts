@@ -435,6 +435,12 @@ export class VectorLoopUnroller {
         shortPairs ? "paired-binary" : engine === "wago" ? "bitwise-pair" : "i16-pair",
         shortPairs ? 2048 : undefined);
       if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
+      if (shortPairs) {
+        const folded = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+          loop.name + "-as-simd-grouped-stores", 4, "fold-bitwise",
+          (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+        if (folded) return this.module.block(null, [folded, this.rewrite(expr, func, tail, false, reuseWindows)]);
+      }
     }
     const group = groupOption ??
       (target === "arm64" && engine === "wago" ? "loadsAuto" :

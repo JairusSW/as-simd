@@ -272,6 +272,15 @@ At 64 KiB, Wago's sixteen-block schedule gained 6–7% across the three
 kernels. The mixed four-block and all-GP schedules were slower across all
 three engines at both sizes. [Raw schedule sweep](ternary-results/arm64).
 
+The ARM64 V8 profile selects four-block folding for eligible three-input
+bitwise streams. At 1 MiB, the selected build reached 27,390 MiB/s for RAID
+parity versus 27,180 for handwritten SIMD. The masked delta reached 27,690
+versus 27,165, and bitmap clear reached 27,206 versus 26,807. Across the
+three kernels and five sizes from 4 KiB to 1 MiB, it gained 2–13% over the
+previous transform and stayed within 1.1% of handwritten SIMD or better.
+Pass `--ternary-preset` to reproduce the direct handwritten comparison.
+[Preset samples](ternary-results/arm64-preset).
+
 ```sh
 node corpora/stream-cursors/build-ternary.mjs "$arch"
 out="build/stream-ternary/results-$arch"

@@ -96,8 +96,10 @@ for (const file of readdirSync(receipts)) {
     }
   } else {
     const pairPreset = suite === "stream-pairs" && arch === "arm64" && engine === "v8";
+    const ternaryPreset = suite === "stream-ternary" && arch === "arm64" && engine === "v8";
     assert.ok((profiles.includes(profile) && profile !== "control") ||
-      (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)));
+      (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)) ||
+      (ternaryPreset && ["auto", "auto-hand"].includes(profile)));
     const comparison = suite === "affine-counts-preset" ? ["handwide", profile] :
       strictDots ? ["relaxed", profile] : compact ? ["pipeline4", profile] :
       profile === "auto-hand" ? ["hand", "auto"] :
