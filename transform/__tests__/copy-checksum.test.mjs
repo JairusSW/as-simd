@@ -37,7 +37,7 @@ function compile(entry, mode, extra = [], engine) {
       out + ".wat",
     ],
     {
-      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: mode, AS_SIMD_WEIGHTED_BYTES: "1",
+      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: mode, AS_SIMD_WEIGHTED_BYTES: "1", AS_SIMD_ADLER_SCHEDULE: "0",
         ...(engine ? { AS_SIMD_ENGINE: engine } : {}) },
     },
   );

@@ -1,0 +1,112 @@
+import b from "assemblyscript/binaryen";
+import { simdTarget } from "./target.js";
+const shapes = {
+    vec2: [false, false],
+    vec4: [false, false, false, false],
+    mix2: [false, true],
+    mix4: [false, true, false, false],
+    gp2: [true, true],
+};
+export function groupAdlerCopy(m, slot, label, pointer, end, sum, total, delta) {
+    const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
+    const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ??
+        (target === "arm64" && (engine === "v8" || engine === "jsc") ? "mix4" :
+            target === "x64" && engine === "wago" ? "vec4" : "vec2");
+    if (!Object.hasOwn(shapes, setting))
+        return 0;
+    const shape = shapes[setting];
+    const width = shape.length * 16;
+    const shift = Math.log2(width);
+    const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
+    const c = i.const, k = w.const;
+    const get = (index) => m.local.get(index, b.i32);
+    const word = (index) => m.local.get(index, b.i64);
+    const vec = (index) => m.local.get(index, b.v128);
+    const init = [], body = [];
+    const addInit = (type, zero) => {
+        const index = slot(type);
+        init.push(m.local.set(index, zero));
+        return index;
+    };
+    const vectorZero = () => m.v128.const(Array(16).fill(0));
+    const accumulator = (type, zero) => ({
+        sum: addInit(type, zero()),
+        prior: addInit(type, zero()),
+        weight: addInit(type, zero()),
+    });
+    const vector = shape.includes(false) ? accumulator(b.v128, vectorZero) : undefined;
+    const gp = shape.includes(true) ? accumulator(b.i32, () => c(0)) : undefined;
+    const compactGP = !vector && target !== "x64";
+    const addVector = (index, value) => m.local.set(index, lanes.add(vec(index), value));
+    const addGP = (index, value) => m.local.set(index, i.add(get(index), value));
+    const start = slot(b.i32);
+    if (vector)
+        body.push(addVector(vector.prior, vec(vector.sum)));
+    if (gp)
+        body.push(addGP(gp.prior, get(gp.sum)));
+    const destination = () => i.add(get(pointer), get(delta));
+    const coeff = (n) => m.v128.const(Array.from({ length: 16 }, (_, j) => j % 2 === 0 ? n - (j >> 1) : 0));
+    const top = (value) => i.wrap(w.shr_u(value, k(48)));
+    const ones = () => k(0x0001000100010001n);
+    const mask = () => k(0x00ff00ff00ff00ffn);
+    const vectorSums = [], vectorWeights = [];
+    const gpSums = [], gpWeights = [];
+    for (const [index, scalar] of shape.entries()) {
+        const offset = 16 * index;
+        const gap = width - offset - 16;
+        if (!scalar) {
+            const input = slot(b.v128);
+            const blockSum = slot(b.v128), blockWeight = slot(b.v128);
+            body.push(m.local.set(input, m.v128.load(offset, 1, get(pointer))), m.v128.store(offset, 1, destination(), vec(input)), m.local.set(blockSum, lanes.extadd_pairwise_i16x8_u(halves.extadd_pairwise_i8x16_u(vec(input)))), m.local.set(blockWeight, lanes.add(lanes.dot_i16x8_s(halves.extend_low_i8x16_u(vec(input)), coeff(gap + 16)), lanes.dot_i16x8_s(halves.extend_high_i8x16_u(vec(input)), coeff(gap + 8)))));
+            vectorSums.push(vec(blockSum));
+            vectorWeights.push(vec(blockWeight));
+            continue;
+        }
+        const unpack = (at) => {
+            const raw = slot(b.i64), even = slot(b.i64), pairs = slot(b.i64);
+            body.push(m.local.set(raw, w.load(at, 1, get(pointer))), w.store(at, 1, destination(), word(raw)), m.local.set(even, w.and(word(raw), mask())), m.local.set(pairs, w.add(word(even), w.and(w.shr_u(word(raw), k(8)), mask()))));
+            return { even, pairs };
+        };
+        const lo = unpack(offset), hi = unpack(offset + 8);
+        const blockSum = slot(b.i32), blockWeight = slot(b.i32);
+        body.push(m.local.set(blockSum, top(w.mul(w.add(word(lo.pairs), word(hi.pairs)), ones()))), m.local.set(blockWeight, top(w.add(w.mul(w.add(word(lo.even), word(hi.even)), ones()), w.add(w.mul(word(lo.pairs), k(0x000f000d000b0009n)), w.mul(word(hi.pairs), k(0x0007000500030001n)))))));
+        const weight = gap ? i.add(get(blockWeight), i.mul(get(blockSum), c(gap))) : get(blockWeight);
+        if (compactGP) {
+            body.push(addGP(gp.sum, get(blockSum)), addGP(gp.weight, weight));
+        }
+        else {
+            gpSums.push(get(blockSum));
+            gpWeights.push(weight);
+        }
+    }
+    const combine = (values, add) => values.length === 4 ? add(add(values[0], values[1]), add(values[2], values[3])) : values.reduce(add);
+    const horizontal = (index) => i.add(i.add(lanes.extract_lane(vec(index), 0), lanes.extract_lane(vec(index), 1)), i.add(lanes.extract_lane(vec(index), 2), lanes.extract_lane(vec(index), 3)));
+    const sums = [get(sum)];
+    const weights = [get(total), i.mul(i.sub(get(pointer), get(start)), get(sum))];
+    const flush = [];
+    if (vector) {
+        body.push(addVector(vector.sum, combine(vectorSums, lanes.add)), addVector(vector.weight, combine(vectorWeights, lanes.add)));
+        flush.push(addVector(vector.weight, lanes.shl(vec(vector.prior), c(shift))));
+        sums.push(horizontal(vector.sum));
+        weights.push(horizontal(vector.weight));
+    }
+    if (gp) {
+        if (!compactGP)
+            body.push(addGP(gp.sum, combine(gpSums, i.add)), addGP(gp.weight, combine(gpWeights, i.add)));
+        sums.push(get(gp.sum));
+        weights.push(i.add(get(gp.weight), i.shl(get(gp.prior), c(shift))));
+    }
+    const enough = () => i.ge_u(i.sub(get(end), get(pointer)), c(width));
+    return m.if(i.and(i.lt_u(get(pointer), get(end)), enough()), m.block(null, [
+        m.local.set(start, get(pointer)),
+        ...init,
+        m.loop(label, m.block(null, [
+            ...body,
+            m.local.set(pointer, i.add(get(pointer), c(width))),
+            m.br(label, enough()),
+        ])),
+        ...flush,
+        m.local.set(total, combine(weights, i.add)),
+        m.local.set(sum, combine(sums, i.add)),
+    ]));
+}

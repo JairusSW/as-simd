@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
+import { groupAdlerCopy } from "./adler-groups.js";
 import { targetScheduleEnabled } from "./target.js";
 export function weightedBytesEnabled() {
     return targetScheduleEnabled(process.env["AS_SIMD_WEIGHTED_BYTES"], true);
@@ -52,6 +53,8 @@ export function foldWeightedBytes(m, func, expr, copyDelta) {
     const slot = (t) => raw._BinaryenFunctionAddVar(func, t);
     if (!(m.getFeatures() & b.Features.SIMD128))
         return packedWeighted(m, slot, parsed.loop.name, expr, pointer, end, sum, total);
+    const grouped = copyDelta === undefined ? 0 :
+        groupAdlerCopy(m, slot, loop.name + ".as-simd-adler-group", pointer, end, sum, total, copyDelta);
     const v = (n) => m.local.get(n, b.v128), g = (n) => m.local.get(n, b.i32);
     const set = m.local.set, i = m.i32, w = m.i32x4, c = i.const;
     const input = slot(b.v128), sums = slot(b.v128), prior = slot(b.v128), weights = slot(b.v128), start = slot(b.i32);
@@ -87,6 +90,7 @@ export function foldWeightedBytes(m, func, expr, copyDelta) {
         raw._BinaryenBlockInsertChildAt(guard.ifTrue, 0, i.store8(0, 1, i.add(g(pointer), g(copyDelta)), i.load8_u(0, 1, g(pointer))));
     }
     return m.block(null, [
+        ...(grouped ? [grouped] : []),
         m.if(i.and(i.lt_u(g(pointer), g(end)), i.ge_u(remain(), c(16))), fast),
         expr,
     ]);

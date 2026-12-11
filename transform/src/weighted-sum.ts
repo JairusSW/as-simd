@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
+import { groupAdlerCopy } from "./adler-groups.js";
 
 import { targetScheduleEnabled } from "./target.js";
 
@@ -65,6 +66,8 @@ export function foldWeightedBytes(
   const slot = (t: number) => raw._BinaryenFunctionAddVar(func, t);
   if (!(m.getFeatures() & b.Features.SIMD128))
     return packedWeighted(m, slot, parsed.loop.name, expr, pointer, end, sum, total);
+  const grouped = copyDelta === undefined ? 0 :
+    groupAdlerCopy(m, slot, loop.name + ".as-simd-adler-group", pointer, end, sum, total, copyDelta);
   const v = (n: number) => m.local.get(n, b.v128),
     g = (n: number) => m.local.get(n, b.i32);
   const set = m.local.set,
@@ -129,6 +132,7 @@ export function foldWeightedBytes(
     );
   }
   return m.block(null, [
+    ...(grouped ? [grouped] : []),
     m.if(i.and(i.lt_u(g(pointer), g(end)), i.ge_u(remain(), c(16))), fast),
     expr,
   ]);
