@@ -16,6 +16,7 @@ import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { localizeWordScratch } from "./word-scratch.js";
+import { lowerUtfValidatorWords } from "./utf-validator.js";
 import { tunedAsciiRuns } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
 import { SignTests } from "./threshold-reduction.js";
@@ -90,6 +91,14 @@ export default class AsSimdTransform extends Transform {
     const injectV128 =
       process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
       !this.program.options.hasFeature(Feature.Simd);
+    const validatorWords = process.env["AS_SIMD_UTF8_SWAR_VALIDATION"];
+    if (injectV128 && privateMemory && validatorWords !== "0") {
+      const wordSchedule = validatorWords === "grouped" || validatorWords === "sparse" || validatorWords === "wide"
+        ? validatorWords : simdTarget() === "x64" ? "wide" : "sparse";
+      const lowered = lowerUtfValidatorWords(parser, wordSchedule);
+      if (lowered && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+        console.error(`[as-simd] lowered ${lowered} UTF-8 validators to packed words`);
+    }
     const scalarBatch = process.env["AS_SIMD_BLAKE_SCALAR_BATCH"] ??
       (simdTarget() === "x64" ? (engine === "wago" ? "calls" : "local") : "0");
     if (injectV128 && privateMemory && (scalarBatch === "calls" || scalarBatch === "local")) {
