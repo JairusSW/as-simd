@@ -107,17 +107,22 @@ independent scalar implementation before collecting samples.
 
 Seven-lane unsigned maximum at 64 KiB, in MiB/s of input:
 
-| M4 Max engine | Plain SIMD | Direct fallback | Packed control | Handwritten SWAR | Automatic overlapping loads |
+| Host and engine | Plain SIMD | Direct fallback | Packed control | Handwritten SWAR | Automatic overlapping loads |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| V8 | 22,653 | 1,583 | 1,902 | 2,227 | 2,450 |
-| JavaScriptCore | 23,867 | 1,812 | 2,195 | 2,480 | 2,723 |
-| Wago | 6,164 | 1,379 | 1,784 | 2,248 | 2,324 |
+| M4 Max V8 | 22,653 | 1,583 | 1,902 | 2,227 | 2,450 |
+| M4 Max JavaScriptCore | 23,867 | 1,812 | 2,195 | 2,480 | 2,723 |
+| M4 Max Wago | 6,164 | 1,379 | 1,784 | 2,248 | 2,324 |
+| Ryzen V8 | 16,540 | 950 | 1,234 | 1,419 | 1,536 |
+| Ryzen JavaScriptCore | 16,176 | 829 | 1,095 | 1,421 | 1,461 |
+| Ryzen Wago | 10,031 | 737 | 1,156 | 1,378 | 1,429 |
 
 The JavaScript columns use separate paired processes with opposite module
 orders. In direct pairs against the packed control, overlapping loads gained
-26% on V8, 23% on JavaScriptCore, and 30% on Wago for this filter. The
-five-tap minimum slowed by 11–18% across the three engines. Both schedules
-remain opt-in. The M4 was on AC with Docker and a virtual machine active.
+26% on M4 V8, 23% on M4 JavaScriptCore, and 30% on M4 Wago for this filter.
+Ryzen gained 25% on V8, 35% on JavaScriptCore, and 24% on Wago.
+Both schedules remain opt-in after regressions on the five-tap minimum.
+The M4 was on AC with Docker and a virtual machine active. Hub recorded a
+concurrent Go correctness test. [Samples and host snapshots](wide-swar-results).
 
 Build with the compiler versions in the [corpus guide](../README.md).
 Run the measurements under the shared timing lock on each host. Use
