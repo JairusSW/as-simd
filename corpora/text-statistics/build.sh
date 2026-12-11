@@ -26,14 +26,14 @@ for target in "$@"; do
     echo "Expected distinct fused schedules for $target" >&2
     exit 1
   fi
-  if [ "$target" = arm64-jsc ]; then
+  if [ "$engine" = jsc ]; then
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_FUSION=batch-shared \
       "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
         --transform ./transform -o "$dir/batch-shared.wasm"
   fi
   if [ "$arch" = arm64 ] || [ "$arch" = x64 ]; then
     schedule=batch
-    if [ "$target" = arm64-jsc ]; then schedule=batch-shared; fi
+    if [ "$engine" = jsc ]; then schedule=batch-shared; fi
     (
       unset AS_SIMD_SCAN_FUSION
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \

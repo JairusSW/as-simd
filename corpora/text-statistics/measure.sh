@@ -4,6 +4,7 @@ arch=$1
 input=$2
 out=$3
 wago=${4:-}
+modules=build/text-statistics
 base=plain
 candidates="control hand hand-mixed fused mixed batch"
 suite=text-statistics
@@ -13,24 +14,34 @@ if [ "${5:-}" = hand ]; then
   candidates=batch
   suite=text-statistics-hand
   wagoSuffix=-batch-hand
+elif [ "${5:-}" = words ]; then
+  modules=build/text-words
+  base=direct
+  candidates="plain fused batch packed fused-packed"
+  suite=word-text-statistics
+elif [ "${5:-}" = word-hand ]; then
+  modules=build/text-words
+  base=hand-words
+  candidates="fused batch fused-packed"
+  suite=word-text-hand
 fi
 mkdir -p "$out"
 if [ "${5:-}" = shared ]; then
-  dir=build/text-statistics/arm64-jsc
+  dir=build/text-statistics/$arch-jsc
   for size in 1024 65536 1048576; do
     for compare in plain hand-batch batch; do
       for order in forward reverse; do
         set -- "$dir/$compare.wasm" "$dir/batch-shared.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
         bun corpora/applications/run.mjs "$@" "$input" "$size" 33554432 \
-          > "$out/arm64-jsc-$compare-share-$order-$size.jsonl"
+          > "$out/$arch-jsc-$compare-share-$order-$size.jsonl"
       done
     done
   done
   exit
 fi
 for engine in v8 jsc wago; do
-  dir="build/text-statistics/$arch-$engine"
+  dir="$modules/$arch-$engine"
   if [ "$engine" = wago ] && [ -z "$wago" ]; then continue; fi
   for size in 1024 65536 1048576; do
     for order in forward reverse; do

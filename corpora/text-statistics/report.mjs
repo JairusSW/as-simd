@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [modules, input, receipts] = process.argv.slice(2);
+const [modules, input, receipts, suite] = process.argv.slice(2);
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
 const wasmHash = (target, name) => hash(join(modules, target, name + ".wasm"));
@@ -20,7 +20,9 @@ const median = samples => {
 const rate = (first, reverse, bytes, calls, clock) => bytes * calls * clock /
   (1048576 * Math.sqrt(first * reverse));
 const kernels = ["summarizeJson", "summarizeCsv"];
-const wagoProfiles = ["plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"];
+const wagoProfiles = suite === "words" ? ["plain", "direct", "fused", "batch", "packed", "fused-packed"] :
+  suite === "word-hand" ? ["hand-words", "fused", "batch", "fused-packed"] :
+    ["plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"];
 
 let count = 0;
 for (const file of readdirSync(receipts)) {
@@ -61,7 +63,8 @@ for (const file of readdirSync(receipts)) {
   const shared = /^(plain|hand-batch|batch)-share$/.exec(profile);
   const hashes = shared ? [wasmHash(target, shared[1]), wasmHash(target, "batch-shared")] :
     profile === "batch-hand" ? [wasmHash(target, "hand-batch"), wasmHash(target, "batch")] :
-    [wasmHash(target, "plain"), wasmHash(target, profile)];
+    [wasmHash(target, suite === "words" ? "direct" : suite === "word-hand" ? "hand-words" : "plain"),
+      wasmHash(target, profile)];
   for (const batch of [forward, reverse]) {
     assert.deepEqual(batch.map(row => row.name).sort(), [...kernels].sort());
   }

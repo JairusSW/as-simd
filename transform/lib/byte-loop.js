@@ -31,6 +31,38 @@ export function load(x, bytes) {
         ? info
         : undefined;
 }
+function as(expr, id) {
+    return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
+}
+export function countedLoop(init, expr, allowReversed = false) {
+    const zero = as(init, b.LocalSetId);
+    const loop = as(expr, b.LoopId);
+    if (!zero || zero.isTee || !constant(zero.value, 0) || !loop)
+        return;
+    const index = zero.index;
+    const guard = as(loop.body, b.IfId);
+    if (!guard || guard.ifFalse)
+        return;
+    const less = binary(guard.condition, b.LtUInt32);
+    const greater = allowReversed ? binary(guard.condition, b.GtUInt32) : undefined;
+    const bound = less ?? greater;
+    if (!bound || local(less ? bound.left : bound.right) !== index)
+        return;
+    const blocks = local(less ? bound.right : bound.left);
+    if (blocks === undefined)
+        return;
+    const body = as(guard.ifTrue, b.BlockId);
+    if (body?.children.length !== 3)
+        return;
+    const [write, increment, jump] = body.children;
+    const next = as(increment, b.LocalSetId);
+    const add = next && binary(next.value, b.AddInt32);
+    const back = as(jump, b.BreakId);
+    if (!next || next.isTee || next.index !== index || !add || local(add.left) !== index ||
+        !constant(add.right, 1) || back?.name !== loop.name || back.value || back.condition)
+        return;
+    return { label: loop.name, blocks, index, write };
+}
 export function byteLoop(expr) {
     const loop = b.getExpressionInfo(expr);
     if (b.getExpressionId(loop.body) !== b.IfId)

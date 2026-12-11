@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { binary, constant, local } from "./byte-loop.js";
+import { binary, constant, countedLoop, local } from "./byte-loop.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 function node(expr, id) {
@@ -45,33 +45,6 @@ function vectorInputs(value) {
 function scale(expr, index) {
     const shift = binary(expr, b.ShlInt32);
     return !!shift && local(shift.left) === index && constant(shift.right, 4);
-}
-function countedLoop(init, expr) {
-    const zero = node(init, b.LocalSetId);
-    const loop = node(expr, b.LoopId);
-    if (!zero || zero.isTee || !constant(zero.value, 0) || !loop)
-        return;
-    const index = zero.index;
-    const guard = node(loop.body, b.IfId);
-    if (!guard || guard.ifFalse)
-        return;
-    const bound = binary(guard.condition, b.LtUInt32);
-    if (!bound || local(bound.left) !== index)
-        return;
-    const blocks = local(bound.right);
-    if (blocks === undefined)
-        return;
-    const body = node(guard.ifTrue, b.BlockId);
-    if (body?.children.length !== 3)
-        return;
-    const [write, increment, jump] = body.children;
-    const next = node(increment, b.LocalSetId);
-    const add = next && binary(next.value, b.AddInt32);
-    const back = node(jump, b.BreakId);
-    if (!next || next.isTee || next.index !== index || !add || local(add.left) !== index ||
-        !constant(add.right, 1) || back?.name !== loop.name || back.value || back.condition)
-        return;
-    return { label: loop.name, blocks, index, write };
 }
 function mapLoop(init, expr) {
     const loop = countedLoop(init, expr);
@@ -343,7 +316,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         let schedule;
         if (tuneScans && (target === "x64" || target === "arm64") &&
             (engine === "v8" || engine === "jsc" || engine === "wago"))
-            schedule = target === "arm64" && engine === "jsc" ? "batch-shared" : "batch";
+            schedule = engine === "jsc" ? "batch-shared" : "batch";
         this.scanSchedule = process.env["AS_SIMD_SCAN_FUSION"] ?? schedule;
     }
     rewrite(expr) {

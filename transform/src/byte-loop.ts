@@ -29,6 +29,35 @@ export function load(x: number, bytes: number): b.LoadInfo | undefined {
     : undefined;
 }
 
+function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
+  return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
+}
+
+/** Match a zero-based unsigned loop with a single update and unit stride. */
+export function countedLoop(init: number, expr: number, allowReversed = false) {
+  const zero = as<b.LocalSetInfo>(init, b.LocalSetId);
+  const loop = as<b.LoopInfo>(expr, b.LoopId);
+  if (!zero || zero.isTee || !constant(zero.value, 0) || !loop) return;
+  const index = zero.index;
+  const guard = as<b.IfInfo>(loop.body, b.IfId);
+  if (!guard || guard.ifFalse) return;
+  const less = binary(guard.condition, b.LtUInt32);
+  const greater = allowReversed ? binary(guard.condition, b.GtUInt32) : undefined;
+  const bound = less ?? greater;
+  if (!bound || local(less ? bound.left : bound.right) !== index) return;
+  const blocks = local(less ? bound.right : bound.left);
+  if (blocks === undefined) return;
+  const body = as<b.BlockInfo>(guard.ifTrue, b.BlockId);
+  if (body?.children.length !== 3) return;
+  const [write, increment, jump] = body.children;
+  const next = as<b.LocalSetInfo>(increment, b.LocalSetId);
+  const add = next && binary(next.value, b.AddInt32);
+  const back = as<b.BreakInfo>(jump, b.BreakId);
+  if (!next || next.isTee || next.index !== index || !add || local(add.left) !== index ||
+      !constant(add.right, 1) || back?.name !== loop.name || back.value || back.condition) return;
+  return { label: loop.name, blocks, index, write };
+}
+
 /** Unsigned pointer loop with one-byte advancement and no exit value. */
 export function byteLoop(expr: number) {
   const loop = b.getExpressionInfo(expr) as b.LoopInfo;

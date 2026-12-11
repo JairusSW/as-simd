@@ -7,6 +7,7 @@ import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
 import { simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
+import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js";
@@ -197,6 +198,18 @@ export default class AsSimdTransform extends Transform {
     else rewriteScalarByteLoops(module);
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
+    let wordScans = 0;
+    const { optimizeLevelHint, shrinkLevelHint } = this.program.options;
+    const wordScanSchedule = wordScanSetting(optimizeLevelHint >= 3 && shrinkLevelHint === 0);
+    if ((wordScanSchedule === "1" || wordScanSchedule === "batch" || wordScanSchedule === "pack") &&
+        !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 | binaryen.Features.MultiMemory)) &&
+        module.hasMemory() && !module.getMemoryInfo().shared) {
+      const scans = new WordScanFusion(module, wordScanSchedule);
+      scans.run();
+      wordScans = scans.rewrites;
+      if (wordScans) module.runPasses(CLEANUP_PASSES);
+      if (debug && wordScans) console.error(`[as-simd] fused ${wordScans} packed-word scan groups`);
+    }
     const loops = vectors.scheduleInlinedLoops();
     if (!(module.getFeatures() & binaryen.Features.SIMD128) && process.env["AS_SIMD_SPARSE_COUNTS"] === "local") {
       const rewrites = optimizeSparseFunctions(module);
@@ -289,7 +302,7 @@ export default class AsSimdTransform extends Transform {
         if (debug) console.error(`[as-simd] localized ${scratch} word scratch accesses`);
       }
     }
-    return mapsFused + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
+    return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
       wideKernels + scratch + signRewrites + transitions + decimalFolds > 0;
   }
 }
