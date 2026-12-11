@@ -138,6 +138,12 @@ Wago's mixed-text rate fell from 6,382 to 6,278 MiB/s. The raw samples also
 include plain SIMD and utf-as's own SIMD-free dispatcher.
 [M4 samples and all six fixtures](prefix-results/arm64).
 
+Ryzen Twitter JSON improved from 6,220 to 6,485 MiB/s on V8, from 4,909
+to 5,173 on JavaScriptCore, and from 4,402 to 4,758 on Wago. The dense
+multilingual fixture gained 5–9% across the three engines. Plain SIMD on
+Twitter reached 13,623, 17,470, and 20,038 MiB/s respectively.
+[Ryzen samples](prefix-results/x64).
+
 ```sh
 sh corpora/utf-as/packed-words/tune.sh "$arch" prefix-build "$payloads"
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 prefix pair fusion' -- \

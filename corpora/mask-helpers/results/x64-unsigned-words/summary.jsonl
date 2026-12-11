@@ -1,0 +1,15 @@
+{"arch":"x64","engine":"wago","payload":"windows","kernel":"lumaWindowBlocks","rates":{"word-range":351.61935329677664,"plain":14279.585066227264,"word-control":330.84755328847484}}
+{"arch":"x64","engine":"v8","payload":"windows","kernel":"lumaWindowBlocks","rates":{"plain":15346.556837084074,"word-range":453.5279281555081}}
+{"arch":"x64","engine":"v8","payload":"windows","kernel":"lumaWindowBlocks","rates":{"word-control":426.3833366599198,"word-range":455.07341389018427}}
+{"arch":"x64","engine":"jsc","payload":"windows","kernel":"lumaWindowBlocks","rates":{"plain":20180.35545759552,"word-range":490.3663233564832}}
+{"arch":"x64","engine":"jsc","payload":"windows","kernel":"lumaWindowBlocks","rates":{"word-control":463.1295682345629,"word-range":491.69142742731987}}
+{"arch":"x64","engine":"wago","payload":"windows","kernel":"sampleWindowBlocks","rates":{"word-range":350.7831052230291,"plain":14257.175912050121,"word-control":332.8639075033108}}
+{"arch":"x64","engine":"v8","payload":"windows","kernel":"sampleWindowBlocks","rates":{"plain":15353.35966438562,"word-range":454.0722147245771}}
+{"arch":"x64","engine":"v8","payload":"windows","kernel":"sampleWindowBlocks","rates":{"word-control":432.50563247215473,"word-range":453.22005913496326}}
+{"arch":"x64","engine":"jsc","payload":"windows","kernel":"sampleWindowBlocks","rates":{"plain":20325.218114073483,"word-range":487.0860615104421}}
+{"arch":"x64","engine":"jsc","payload":"windows","kernel":"sampleWindowBlocks","rates":{"word-control":468.11955609980544,"word-range":488.84603077717986}}
+{"arch":"x64","engine":"wago","payload":"windows","kernel":"wordWindowBlocks","rates":{"word-range":351.92242981398005,"plain":14308.637671711165,"word-control":333.6403667416561}}
+{"arch":"x64","engine":"v8","payload":"windows","kernel":"wordWindowBlocks","rates":{"plain":14990.877454401132,"word-range":452.5991038919703}}
+{"arch":"x64","engine":"v8","payload":"windows","kernel":"wordWindowBlocks","rates":{"word-control":433.4673523008076,"word-range":453.4315212004498}}
+{"arch":"x64","engine":"jsc","payload":"windows","kernel":"wordWindowBlocks","rates":{"plain":18318.109654907537,"word-range":486.42551424158285}}
+{"arch":"x64","engine":"jsc","payload":"windows","kernel":"wordWindowBlocks","rates":{"word-control":469.11715372624604,"word-range":489.18126294257235}}

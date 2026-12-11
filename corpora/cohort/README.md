@@ -45,9 +45,12 @@ activity and the module and input digests.
 | V8 | 1 MiB | 20,395 | 25,124 | 40,261 | 14 of 24 |
 | JavaScriptCore | 64 KiB | 19,852 | 36,799 | 41,099 | 17 of 24 |
 | JavaScriptCore | 1 MiB | 20,159 | 35,874 | 40,825 | 15 of 24 |
+| Wago | 64 KiB | 14,475 | 24,217 | 27,439 | 23 of 24 |
+| Wago | 1 MiB | 15,355 | 26,534 | 30,308 | 23 of 24 |
 
 [V8 rates](results/x64/v8-summary.jsonl),
 [JavaScriptCore rates](results/x64/jsc-summary.jsonl),
+[Wago rates](results/x64/wago-summary.jsonl),
 [raw samples and module manifest](results/x64).
 
 ## Reproduce

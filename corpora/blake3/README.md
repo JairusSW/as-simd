@@ -335,6 +335,14 @@ over privatization. Plain SIMD led the fallback variants on all three
 engines. The M4 ran on AC power with background VM activity.
 [Raw samples](privacy-results/arm64).
 
+### Ryzen 7 7800X3D throughput
+
+For the same complete 1 MiB hashes, private scratch raised the matched
+full-inlining fallback from 429 to 522 MiB/s on V8, from 326 to 326 on
+JavaScriptCore, and from 236 to 302 on Wago. The existing packed baseline
+reached 508, 325, and 256 MiB/s respectively. Plain SIMD reached 1,923,
+524, and 2,189 MiB/s. [Ryzen samples](privacy-results/x64).
+
 ## Scalar chunk batches
 
 The pinned v0.2.0 SIMD compressor also has an automatic GP schedule for

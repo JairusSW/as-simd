@@ -1,0 +1,16 @@
+65536 plain-simd 2019.80
+65536 upstream-swar 906.23
+65536 optimized-simd 1600.65
+65536 word-private-base 252.84
+65536 word-private-expose 232.57
+65536 word-private-inline 298.50
+65536 word-private-expose-masks 231.22
+65536 word-private-masks 235.43
+1048576 plain-simd 2189.22
+1048576 upstream-swar 898.91
+1048576 optimized-simd 1666.33
+1048576 word-private-base 256.49
+1048576 word-private-expose 235.86
+1048576 word-private-inline 301.89
+1048576 word-private-expose-masks 233.18
+1048576 word-private-masks 238.19

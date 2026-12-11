@@ -144,6 +144,16 @@ Each cell gives the matched fallback control followed by unsigned fusion.
 
 [Raw samples](results/arm64-unsigned-words).
 
+### Ryzen 7 7800X3D results
+
+At 64 KiB, native halfword fusion changed 20,423 to 26,300 MiB/s on V8,
+21,914 to 25,849 on JavaScriptCore, and 16,158 to 17,887 on Wago.
+The native word window gained 30%, 18%, and 11%, respectively. The native
+byte window fell 5% on JavaScriptCore. SIMD-free builds gained 4–7%
+over their matched fallback controls across the nine engine and kernel
+combinations. [Native samples](results/x64-unsigned-simd),
+[fallback samples](results/x64-unsigned-words).
+
 ```sh
 for engine in v8 jsc wago; do
   node corpora/mask-helpers/build-unsigned.mjs "$arch" "$engine"
