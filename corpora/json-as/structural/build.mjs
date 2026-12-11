@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { classifyBrackets } from "./classify.mjs";
 
 const [arch, stage] = process.argv.slice(2);
 assert.ok(["arm64", "x64"].includes(arch));
@@ -26,27 +27,46 @@ if (!existsSync(upstream + "/node_modules")) symlinkSync(root + "/node_modules",
 copyFileSync(source + "/entry.ts", fixture + "/index.ts");
 const path = upstream + "/assembly/util/scanValueEndSimd.ts";
 const original = readFileSync(path, "utf8");
+const dispatcherPath = upstream + "/assembly/index.ts";
+const originalDispatcher = readFileSync(dispatcherPath, "utf8");
+const simdDispatch = "if (ASC_FEATURE_SIMD) return scanValueEnd_SIMD<T>(ptr, srcEnd);";
+assert.equal(originalDispatcher.split(simdDispatch).length, 2);
 const hand = readFileSync(source + "/hand.ts", "utf8");
 const loop = readFileSync(source + "/loop.txt", "utf8");
+const experiments = ["subtract", "classify", "compact"];
+const subtract = readFileSync(source + "/subtract.ts", "utf8");
 const begin = original.indexOf("  while (ptr <= srcEnd128) {");
 const end = original.indexOf("  while (ptr <= srcEnd16) {", begin);
 assert.ok(begin >= 0 && end > begin);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
+const oracleSource = fixture + "/oracle.ts";
+writeFileSync(oracleSource, hand + "\n" + subtract);
 execFileSync(resolve("node_modules/.bin/asc"), [
-  source + "/hand.ts", "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
+  oracleSource, "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
-const profiles = ["plain", "swar", "control", "escapes", "bits"];
+const profiles = stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
 if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
 try {
   for (const mode of profiles) {
-    const handMode = mode === "escapes" ? 1 : mode === "bits" ? 2 : 0;
-    writeFileSync(path, handMode ? original.slice(0, begin) + loop + original.slice(end) + "\n" + hand : original);
-    for (const engine of mode === "plain" || mode === "swar" ? ["v8"] : ["v8", "jsc", "wago"]) {
+    const noSimd = mode === "swar" || mode === "polyfill";
+    writeFileSync(dispatcherPath, mode === "polyfill" ?
+      originalDispatcher.replace(simdDispatch, "if (true) return scanValueEnd_SIMD<T>(ptr, srcEnd);") :
+      originalDispatcher);
+    const handMode = mode === "escapes" ? 1 : mode === "bits" || experiments.includes(mode) ? 2 : 0;
+    const pairedClasses = mode === "classify" || mode === "compact";
+    const oneSubtract = mode === "subtract" || mode === "compact";
+    let body = pairedClasses ? classifyBrackets(loop) : loop;
+    if (oneSubtract) body = body.replace("__structuralOddFollowers(", "__structuralSubtract(");
+    writeFileSync(path, handMode ?
+      original.slice(0, begin) + body + original.slice(end) + "\n" + hand + (oneSubtract ? "\n" + subtract : "") :
+      original);
+    const common = mode === "plain" || noSimd;
+    for (const engine of common ? ["v8"] : ["v8", "jsc", "wago"]) {
       const dir = out + "/" + arch + "/" + engine;
       mkdirSync(dir, { recursive: true });
       execFileSync(resolve("node_modules/.bin/asc"), [
         fixture + "/index.ts", "--config", "none", "-O3", "--exportRuntime",
-        ...(mode === "swar" ? [] : ["--enable", "simd"]),
+        ...(noSimd ? [] : ["--enable", "simd"]),
         "--transform", upstream + "/transform",
         ...(mode === "plain" ? [] : ["--transform", "./transform"]),
         ...(handMode ? ["--use", "STRUCTURAL_MODE=" + handMode] : []),
@@ -60,7 +80,7 @@ try {
         }),
       } });
     }
-    if (mode === "plain" || mode === "swar") {
+    if (common) {
       for (const engine of ["jsc", "wago"]) {
         mkdirSync(out + "/" + arch + "/" + engine, { recursive: true });
         copyFileSync(out + "/" + arch + "/v8/" + mode + ".wasm",
@@ -69,6 +89,7 @@ try {
     }
   }
 } finally {
+  writeFileSync(dispatcherPath, originalDispatcher);
   writeFileSync(path, original);
 }
 if (stage === "auto") {

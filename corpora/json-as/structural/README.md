@@ -24,8 +24,8 @@ in MiB/s of UTF-16 input.
 | CITM catalog | 6,864 → 13,160 | 10,286 → 12,860 | 7,856 → 9,796 |
 | Twitter | 14,206 → 15,449 | 15,757 → 16,037 | 12,526 → 12,087 |
 
-For the JavaScript runtimes, each cell below gives plain SIMD / SIMD-free
-SWAR polyfill / automatic SIMD + SWAR, in MiB/s. Each profile was measured
+For the JavaScript runtimes, each cell below gives plain SIMD / json-as's own
+SIMD-free SWAR scanner / automatic SIMD + SWAR, in MiB/s. Each profile was measured
 against the previous transform in two fresh processes with opposite module
 orders.
 
@@ -47,6 +47,24 @@ its previous default because the candidate slowed Twitter by about 4%.
 Set `AS_SIMD_JSON_STRUCTURAL=0` to disable the rule or use `escapes` or
 `bits` to force either schedule. The hand and automatic builds match
 byte-for-byte with the same optimizer profile.
+
+## Ryzen 7 7800X3D
+
+Each cell below is plain SIMD / json-as SWAR / opt-in SIMD + SWAR, in
+MiB/s of UTF-16 input.
+
+| Complete document | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Canada | 15,962 / 4,467 / 17,394 | 18,151 / 3,628 / 21,543 | 13,273 / 3,452 / 18,275 |
+| CITM catalog | 12,170 / 3,635 / 14,248 | 12,497 / 3,493 / 15,834 | 9,085 / 3,043 / 8,737 |
+| Twitter | 17,975 / 4,851 / 15,566 | 21,342 / 4,698 / 20,746 | 14,802 / 3,942 / 9,622 |
+
+The opt-in build also improved the escape-heavy array from 7,404 to 9,872
+MiB/s on V8 and from 8,945 to 10,490 MiB/s on JavaScriptCore against plain
+SIMD. The previous transform on Wago reached 6,356 MiB/s on CITM and 10,600
+MiB/s on Twitter. The candidate improved on that control for CITM, while
+plain SIMD had the highest rate on those two documents. The x64 defaults
+keep their prior schedules. [Raw Hub samples](results/x64).
 
 ## Reproduce
 
@@ -74,3 +92,38 @@ handwritten variants and checks the default profile. The compatibility
 check covers 65,536 slash patterns with both carry states, malformed
 quotes, slash runs crossing 64-unit boundaries, root exits, and traps.
 The SIMD-free build validates with both SIMD and relaxed SIMD disabled.
+
+## Escape arithmetic and bracket classification experiments
+
+After the baseline build, run `build.mjs "$arch" experiments` to add three
+handwritten variants. `subtract` replaces the two additions for escaped
+followers with a single subtraction. `classify` folds braces and brackets
+together and extracts separate opening and closing masks. `compact`
+combines both changes. The checker validates both escape algorithms against
+an independent scalar implementation and compares all three scanners with
+plain SIMD.
+
+The experiment build also produces `polyfill.wasm`. Its public dispatcher
+forces the original SIMD scanner through the as-simd fallback with Wasm SIMD
+disabled. The fallbacks and automatic schedules use the same SIMD scanner
+source. The separate `swar.wasm` profile dispatches to json-as's own SWAR source.
+
+```sh
+node corpora/json-as/structural/build.mjs "$arch" experiments
+node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
+  "$out/$arch/v8/plain.wasm" "$out/$arch/v8/bits.wasm" "$out/$arch/v8/subtract.wasm" \
+  "$out/$arch/v8/classify.wasm" "$out/$arch/v8/compact.wasm"
+export JSON_STRUCTURAL_SWEEP=experiments
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON escape and bracket experiments' -- \
+  sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/experiments" "$WAGO_STREAM_RUNNER"
+node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/experiments"
+```
+
+Set `JSON_STRUCTURAL_SWEEP=polyfill` and choose a separate output directory
+to compare the SIMD-free lowering directly with plain SIMD. Pass a fixture
+name such as `citm_catalog` after the Wago runner path to capture one document.
+Use `node corpora/json-as/structural/check.mjs "$out/oracle.wasm" --managed` with the plain and polyfill Wasm
+paths to check in-bounds scans with pinned runtime buffers. The boxed vector
+fallback allocates and can grow linear memory. A differential edge case
+showed such growth turning a native out-of-bounds trap into a zero result
+when the supplied length extended past the original end of memory.

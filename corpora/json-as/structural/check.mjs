@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [oracleFile, ...files] = process.argv.slice(2);
+const [oracleFile, ...arguments_] = process.argv.slice(2);
+const managed = arguments_[0] === "--managed";
+const files = managed ? arguments_.slice(1) : arguments_;
 const { instance: { exports: oracle } } = await WebAssembly.instantiate(readFileSync(oracleFile));
 const variants = await Promise.all(files.map(async file => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("abort"); } },
   });
-  const base = api.memory.grow(2) * 65536;
+  const base = managed ? api.__pin(api.__new(2 * 65536, 1)) : api.memory.grow(2) * 65536;
   return { api, base, file };
 }));
 assert.ok(variants.length > 1);
@@ -22,16 +24,23 @@ function oracleMask(mask, carried) {
   }
   return expected;
 }
-for (let j = 0; j < 65536; j++) {
-  const mask = (BigInt(j) << 48n) | BigInt(j);
+function checkEscapeMask(mask) {
   for (const carried of [false, true]) {
     const expected = oracleMask(mask, carried);
     assert.equal(BigInt.asUintN(64, oracle.escapedFollowers(mask, carried)), expected);
+    assert.equal(BigInt.asUintN(64, oracle.subtractedFollowers(mask, carried)), expected);
   }
 }
+for (let j = 0; j < 65536; j++) {
+  checkEscapeMask((BigInt(j) << 48n) | BigInt(j));
+}
 for (const mask of [0n, 0xffffffffffffffffn, 0xfffffffffffffffen, 0x7fffffffffffffffn]) {
-  for (const carried of [false, true])
-    assert.equal(BigInt.asUintN(64, oracle.escapedFollowers(mask, carried)), oracleMask(mask, carried));
+  checkEscapeMask(mask);
+}
+let maskState = 217n;
+for (let j = 0; j < 4096; j++) {
+  maskState = BigInt.asUintN(64, 6364136223846793005n * maskState + 1442695040888963407n);
+  checkEscapeMask(maskState);
 }
 
 function scan(text, options = {}) {
@@ -60,8 +69,10 @@ for (let prefix = 0; prefix < 140; prefix++) {
     for (const before of ['["', "[", '[{},["', '[{},"']) {
       const text = before + "a".repeat(prefix) + "\\".repeat(run) + '"[{}]"{}]' + "[]".repeat(85);
       scan(text);
-      scan(text, { edge: true });
-      scan(text, { edge: true, length: text.length * 2 + 50 });
+      if (!managed) {
+        scan(text, { edge: true });
+        scan(text, { edge: true, length: text.length * 2 + 50 });
+      }
     }
   }
 }
@@ -79,4 +90,6 @@ for (const text of [
   JSON.stringify(Array.from({ length: 1400 }, (_, i) => [i, JSON.stringify(i)])),
 ]) scan(text + "  [0]", { expected: text.length * 2 });
 
-console.log("Structural scanners agreed on odd runs, malformed quotes, root ends, and memory traps.");
+console.log(managed
+  ? "Structural scanners agreed on odd runs, malformed quotes, and root ends in pinned buffers."
+  : "Structural scanners agreed on odd runs, malformed quotes, root ends, and memory traps.");

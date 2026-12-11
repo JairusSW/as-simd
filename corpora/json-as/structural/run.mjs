@@ -8,13 +8,15 @@ const [fixture, ...files] = process.argv.slice(2);
 assert.equal(files.length, 2);
 const input = readFileSync(fixture);
 const expected = input.length;
+const managedInput = process.env.JSON_STRUCTURAL_SWEEP === "polyfill";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = await Promise.all(files.map(async file => {
   const bytes = readFileSync(file);
   const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
     env: { abort() { throw Error("abort"); } },
   });
-  const base = api.memory.grow(Math.ceil(input.length / 65536)) * 65536;
+  const base = managedInput ? api.__pin(api.__new(input.length, 1)) :
+    api.memory.grow(Math.ceil(input.length / 65536)) * 65536;
   new Uint8Array(api.memory.buffer, base, input.length).set(input);
   const call = () => api.scan(base, input.length);
   assert.equal(call(), base + expected);
@@ -33,6 +35,6 @@ for (let round = -2; round < 9; round++) {
   if (round >= 0) samples.push(elapsed);
 }
 console.log(JSON.stringify({
-  ...host, arch: process.arch, size: input.length, calls, inputSha256: hash(input),
+  ...host, arch: process.arch, size: input.length, calls, inputSha256: hash(input), managedInput,
   moduleSha256: variants.map(v => v.hash), samples,
 }));

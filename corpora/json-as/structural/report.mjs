@@ -1,11 +1,20 @@
+import assert from "node:assert/strict";
 import { join } from "node:path";
 import { reportDocumentPairs } from "../../document-pairs.mjs";
 
 const [arch, inputDir, results] = process.argv.slice(2);
+const sweep = process.env.JSON_STRUCTURAL_SWEEP ?? "default";
+const profiles = {
+  default: ["plain", "control", "swar", "escapes", "bits"],
+  experiments: ["bits", "subtract", "classify", "compact"],
+  polyfill: ["plain", "polyfill"],
+};
+assert.ok(Object.hasOwn(profiles, sweep));
+const modes = profiles[sweep];
 reportDocumentPairs({
   arch, inputDir, results,
-  modes: ["plain", "control", "swar", "escapes", "bits"],
-  baselineProfile: "control",
+  modes,
+  baselineProfile: sweep === "default" ? "control" : modes[0],
   kernel: "scan",
   modulePath: (engine, profile) => join("build/json-structural", arch, engine, profile + ".wasm"),
   jsName: (engine, profile, input, order) => [engine, input, profile, order].join("-"),

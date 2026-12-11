@@ -9,14 +9,31 @@ if [ "$#" -eq 0 ]; then set -- canada citm_catalog twitter escapes brackets; fi
 fixtures="$*"
 root=build/json-structural/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+control_mode=control
+trials="plain swar escapes bits"
+suite=json-structural
+case "${JSON_STRUCTURAL_SWEEP:-default}" in
+  default) ;;
+  experiments)
+    control_mode=bits
+    trials="subtract classify compact"
+    suite=json-structural-experiments
+    ;;
+  polyfill)
+    control_mode=plain
+    trials=polyfill
+    suite=json-structural-polyfill
+    ;;
+  *) exit 2 ;;
+esac
 mkdir -p "$out"
 for order in forward reverse; do
   for fixture in $fixtures; do
     input="$inputs/$fixture.utf16le"
     for runtime in node bun; do
       case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
-      for mode in plain swar escapes bits; do
-        control="$root/$engine/control.wasm"
+      for mode in $trials; do
+        control="$root/$engine/$control_mode.wasm"
         trial="$root/$engine/$mode.wasm"
         if [ "$order" = forward ]; then set -- "$control" "$trial"
         else set -- "$trial" "$control"; fi
@@ -28,6 +45,6 @@ done
 for order in forward reverse; do
   for fixture in $fixtures; do
     input="$inputs/$fixture.utf16le"
-    "$wago" "$root/wago" "$input" "$order" "$revision" json-structural > "$out/wago-$fixture-$order.jsonl"
+    "$wago" "$root/wago" "$input" "$order" "$revision" "$suite" > "$out/wago-$fixture-$order.jsonl"
   done
 done

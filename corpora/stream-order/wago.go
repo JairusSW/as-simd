@@ -53,7 +53,8 @@ func main() {
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
-	jsonStructural := len(os.Args) == 6 && os.Args[5] == "json-structural"
+	jsonStructural := len(os.Args) == 6 &&
+		(os.Args[5] == "json-structural" || os.Args[5] == "json-structural-experiments" || os.Args[5] == "json-structural-polyfill")
 	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
@@ -66,6 +67,12 @@ func main() {
 		switch suite {
 		case "json-structural":
 			profiles = []string{"plain", "control", "swar", "escapes", "bits"}
+			kernels = []string{"scan"}
+		case "json-structural-experiments":
+			profiles = []string{"bits", "subtract", "classify", "compact"}
+			kernels = []string{"scan"}
+		case "json-structural-polyfill":
+			profiles = []string{"plain", "polyfill"}
 			kernels = []string{"scan"}
 		case "utf16-length-group":
 			profiles = []string{"plain", "control", "hand1", "hand2", "hand3", "hand4"}
