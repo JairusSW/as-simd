@@ -95,6 +95,14 @@ bytes of dense Cyrillic. It took the path zero times on the four HTML
 documents and three JSON documents. The two-byte schedules remain opt-in.
 [Ryzen paired samples](two-results/x64).
 
+The `two-window-probe` repeat checks the first four pairs together in a
+GP word before testing the whole window. On dense Cyrillic it was 4–7%
+slower than the one-byte check on M4 and 1–4% slower on Ryzen. In the
+repeat Russian HTML comparison on JavaScriptCore, the probe reached
+4,034 MiB/s against 3,933 for the control on M4, and 3,514 against 4,116
+on Ryzen. The M4 repeat recorded concurrent virtualization and indexing.
+[Repeat samples](two-follow).
+
 Build the same modules from the pinned sources below. The two-byte
 correctness check exhausts valid code points in this width and compares
 the normal decoder's partial writes, lookup mutations and bounds traps.
@@ -118,6 +126,9 @@ UTF_FIXED_BASELINE=two-control node corpora/utf-as/fixed-width/report.mjs \
 
 For the complete documents, use `files "$json"` or `wiki "$wiki"` in
 place of `text "$json"`. Use `arch=x64` on Hub.
+To reproduce the repeat, build `two-window-probe` on each engine and pass
+`two-window two-window-probe` after the runner path. Use the same two
+profile names at the end of the report command.
 
 ```sh
 node corpora/utf-as/fixed-width/count-windows.mjs \
