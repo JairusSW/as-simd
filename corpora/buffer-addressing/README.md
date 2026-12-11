@@ -35,6 +35,37 @@ transformed modules. The M4 ran on battery with a background VM. Compare
 the handwritten schedules directly to isolate address induction.
 [M4 raw samples](hand-results/arm64), [Ryzen raw samples](hand-results/x64).
 
+## Automatic schedules
+
+The transform matches a single SIMD store with two or three loads from
+distinct cursors. It computes four results before writing, advances the
+original cursors to the start of the tail, and uses a shared negative
+displacement within the grouped loop. It checks span bounds and
+forward-write hazards before moving the cursors.
+
+These 64 KiB rates are geometric means across the five programs, in
+MiB/s. The JavaScript engines pair each module with its own control.
+
+| Host | Runtime | Current as-simd | Handwritten end-relative | Automatic four-vector |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 44,578 | 30,268 | 31,300 |
+| M4 Max | JavaScriptCore | 57,381 | 57,671 | 56,794 |
+| M4 Max | Wago | 26,690 | 30,453 | 30,302 |
+| Ryzen 7 7800X3D | V8 | 43,151 | 42,861 | 43,605 |
+| Ryzen 7 7800X3D | JavaScriptCore | 43,523 | 42,226 | 43,147 |
+| Ryzen 7 7800X3D | Wago | 25,814 | 23,400 | 21,826 |
+
+The ARM64 Wago profile selects four vectors from 64 KiB upward. In the
+full 24-program build, the five changed kernels averaged **28,904 MiB/s** at
+64 KiB, up from 27,009 MiB/s with the prior transform and 19,988 MiB/s
+with plain SIMD. At 1 MiB the mean rose from 32,702 to 34,106 MiB/s.
+At 4 KiB, 16 KiB and one vector below the cutoff, the five-kernel means
+stayed within 0.8% of the previous profile. The build compared exported
+bodies and found only these five functions changed.
+[Automatic M4 samples](auto-results/arm64),
+[Automatic Ryzen samples](auto-results/x64),
+[Full ARM64 Wago cohort](preset-results).
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter fixture](../README.md#build-the-24-standalone-programs).
@@ -61,3 +92,10 @@ four- and eight-vector end-relative schedules against the handwritten
 version. In an ordinary build, set `AS_SIMD_GROUPED_STORES=end4`
 or `AS_SIMD_GROUPED_STORES=end8` to select either experimental schedule.
 Both preserve the original cursors and count at the start of the tail.
+
+To reproduce the full ARM64 Wago profile comparison, prepare its modules
+with `sh corpora/buffer-addressing/build-preset.sh`. Under the host lock,
+run `sh corpora/buffer-addressing/measure-preset.sh build/twitter.min.json
+build/buffer-addressing/preset-results "$WAGO_STREAM_RUNNER"` and pass the
+result directory to the same reporter. `AS_SIMD_END_INDEX=0` builds the
+previous profile for comparison.

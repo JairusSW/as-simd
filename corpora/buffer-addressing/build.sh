@@ -18,7 +18,7 @@ done
 for engine in v8 jsc wago; do
   mkdir -p "$out/$arch/$engine"
   (
-    export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
+    export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_END_INDEX=0
     compile corpora/buffer-addressing/index.ts --transform ./transform \
       -o "$out/$arch/$engine/control.wasm"
     for width in 4 8; do

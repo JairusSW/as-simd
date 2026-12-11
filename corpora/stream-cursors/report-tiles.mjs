@@ -47,7 +47,7 @@ for (const file of readdirSync(receipts)) {
   const profiles = suiteProfiles[suite];
   const size = Number(bytes);
   const constantDots = suite === "constant-byte-dots";
-  const calls = (constantDots ? 16777216 : 33554432) / size;
+  const calls = Math.floor((constantDots ? 16777216 : 33554432) / size);
   const engine = wago || (js === "node" ? "v8" : "jsc");
   const compact = suite === "stream-pipeline-compact";
   const byteDots = suite.endsWith("byte-dots");

@@ -100,6 +100,12 @@ control. Short-buffer and 1 MiB results are also available. The earlier
 native-window capture isolates load reuse for horizontal filtering.
 [Scanner results](batch-single), [Native window results](byte-windows#native-simd-load-reuse).
 
+A follow-up ARM64 Wago run enabled end-relative indexing in five buffer
+loops. Across all 24 programs at 64 KiB, it measured 33,066 MiB/s, up from
+32,646 MiB/s with the prior transform and 12,442 MiB/s with plain SIMD.
+Nineteen programs reached 1.5× plain SIMD in that paired run.
+[Full follow-up](buffer-addressing#automatic-schedules).
+
 The Ryzen 7 7800X3D gave the following geometric means across all 24 programs. The last two columns count programs meeting each throughput threshold against plain SIMD. System snapshots recorded concurrent Helldivers 2 activity. Small differences near parity can be sensitive to this background load.
 
 | Profile | Engine | vs plain SIMD | vs handwritten | ≥1.30× | ≥1.50× |
