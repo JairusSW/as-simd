@@ -321,23 +321,36 @@ export class VectorLoopUnroller {
         }
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
         if (header && grouped && !tail && body.length && target === "x64" &&
             process.env["AS_SIMD_BITWISE_LOADS"] === "1" && (engine === "wago" || engine === "jsc")) {
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-bitwise-loads", engine === "wago" ? 4 : 8, "bitwise-loads-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
                 return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
         }
-        const group = process.env["AS_SIMD_GROUPED_STORES"] ??
+        if (header && grouped && !tail && body.length && target === "x64" &&
+            groupOption === undefined && process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+            process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
+            process.env["AS_SIMD_GROUP_CURSOR"] !== "1" &&
+            (engine === "v8" || engine === "jsc" || engine === "wago")) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-stream-preset", 8, engine === "jsc" ? "loads-desc" : "tiles-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), engine === "wago" ? "bitwise-pair" : "i16-pair");
+            if (fast)
+                return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
+        }
+        const group = groupOption ??
             (target === "arm64" && engine === "wago" ? "loadsAuto" :
                 target === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
         const loadGroup = /^loads([248])(r?)$/.exec(group ?? "");
+        const tileGroup = /^tiles([48])(r?)$/.exec(group ?? "");
         const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
         const kind = wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
-            group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
-                loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
+            tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
+                group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
+                    loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
         if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
             const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
-                loadGroup ? Number(loadGroup[1]) : group === "8" ? 8 : 4;
+                tileGroup || loadGroup ? Number((tileGroup ?? loadGroup)[1]) : group === "8" ? 8 : 4;
             const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", scheduleWidth, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)

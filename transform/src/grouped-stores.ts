@@ -34,12 +34,14 @@ export function groupVectorStores(
   savedCount: number,
   label: string,
   factor: number | "auto",
-  kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" | "mixed" | "gp",
+  kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
+    "tiles" | "tiles-desc" | "mixed" | "gp",
   copyStore: (
     store: number,
     offsets: Map<number, number>,
     index: number,
   ) => number,
+  selection?: "i16-pair" | "bitwise-pair",
 ): number {
   if (
     !m.hasMemory() ||
@@ -56,7 +58,7 @@ export function groupVectorStores(
     b.getExpressionType(store.value) !== b.v128
   )
     return 0;
-  if (kind === "i16-pair") {
+  if (kind === "i16-pair" || selection === "i16-pair") {
     const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
     if (
       value.id !== b.BinaryId ||
@@ -71,7 +73,7 @@ export function groupVectorStores(
     const inputs = bitwiseLoads(store.value);
     if (inputs < 2 || inputs > 3) return 0;
   } else if (kind === "bitwise" && bitwiseLoads(store.value) !== 3) return 0;
-  else if (kind === "bitwise-loads-desc" && bitwiseLoads(store.value) !== 2) return 0;
+  else if ((kind === "bitwise-loads-desc" || selection === "bitwise-pair") && bitwiseLoads(store.value) !== 2) return 0;
   const strides = new Map<number, number>();
   for (const expr of body.slice(1)) {
     const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
@@ -134,12 +136,13 @@ export function groupVectorStores(
         return false;
     }
   }
-  const descending = kind === "loads-desc" || kind === "bitwise-loads-desc";
-  const groupLoads = kind === "loads" || descending;
+  const tiled = kind === "tiles" || kind === "tiles-desc";
+  const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "tiles-desc";
+  const groupLoads = kind === "loads" || descending || tiled;
   if (!independent(store.value) || !reads.size ||
       (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   // Larger expression trees need their intermediate vector registers.
-  if (factor === "auto" && operations >= loadCount) return 0;
+  if ((factor === "auto" || tiled) && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const get = (index: number) => m.local.get(index, b.i32);
   const getCount = () => get(count);
@@ -195,15 +198,32 @@ export function groupVectorStores(
     }
     stores.push(operation);
   }
-  if (groupLoads) {
+  if (groupLoads && descending && !tiled) {
     // Accessing the farthest lane first lets a backend reuse that bounds check
     // for the lower offsets. The complete-span guard already proved all accesses.
-    if (descending) {
-      iterationLoads.reverse();
-      stores.reverse();
+    iterationLoads.reverse();
+    stores.reverse();
+  }
+  const bodySchedule: number[] = [];
+  if (tiled) {
+    // Look ahead by one pair. Only two pairs' input vectors can be live at a
+    // time, and the stores of the previous pair run between input batches.
+    // Pairs move forward even when their offsets descend. Reversing pairs
+    // could overwrite an unread input when dst starts below an overlapping src.
+    const pair = 2;
+    const order = descending ? [1, 0] : [0, 1];
+    for (let start = 0; start < width; start += pair) {
+      for (let input = 0; input < loadCount; ++input)
+        for (const index of order) bodySchedule.push(iterationLoads[start + index][input]);
+      if (start) for (const index of order) bodySchedule.push(stores[start - pair + index]);
     }
-    for (let input = 0; input < loadCount; ++input)
-      for (const iteration of iterationLoads) compute.push(iteration[input]);
+    for (const index of order) bodySchedule.push(stores[width - pair + index]);
+  } else {
+    if (groupLoads) {
+      for (let input = 0; input < loadCount; ++input)
+        for (const iteration of iterationLoads) compute.push(iteration[input]);
+    }
+    bodySchedule.push(...compute, ...stores);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
   const counted = kind === "bitwise" || groupLoads || wordGroup;
@@ -217,14 +237,15 @@ export function groupVectorStores(
   const loop = m.loop(
     label,
     m.block(null, [
-      ...compute,
-      ...stores,
+      ...bodySchedule,
       ...advance,
       ...backedge,
     ]),
   );
+  const minBlocks = kind === "bitwise-loads-desc" ? 4096 :
+    selection === "i16-pair" ? 1024 : counted ? 256 : width * 4;
   return m.if(
-    m.i32.ge_u(getCount(), m.i32.const(kind === "bitwise-loads-desc" ? 4096 : counted ? 256 : width * 4)),
+    m.i32.ge_u(getCount(), m.i32.const(minBlocks)),
     m.block(null, [
       m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
       m.local.set(
