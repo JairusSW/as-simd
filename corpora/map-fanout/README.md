@@ -107,6 +107,17 @@ The x64 runs use `AS_SIMD_FORWARD_LAYOUT=grouped` and
 `AS_SIMD_FORWARD_HAND=2`.
 [Separate-buffer samples](forward-results/x64-tuned), [in-place samples](forward-results/x64-final-input).
 
+The x64 V8 speed profile groups two dependent passes and permits exact
+runtime aliases for their inputs and outputs once the original reads
+are complete. At 1 MiB, the final-input guard reached **1.62–1.85×** the
+disjoint-only schedule on in-place calls. Separate-buffer calls stayed
+within 2% with the guard enabled across all three sizes. With separate
+buffers, grouped forwarding ran **1.58–1.79×** the previous optimizer
+at 1 MiB.
+[In-place guard](forward-results/x64-v8-final-input-guard),
+[separate-buffer guard](forward-results/x64-v8-separate-guard),
+[previous optimizer comparison](forward-results/x64-v8-separate-preset).
+
 ### Two producers feeding a third output
 
 The join experiment groups adjacent loops when a later loop reads the output
@@ -134,8 +145,10 @@ two-pass forwarding control. At 1 MiB, the JavaScript engines reached
 The M4 ran on AC with background activity recorded in the JavaScript
 receipts. [Raw samples and per-engine comparisons](forward-results/arm64-join).
 
-The ARM64 Wago speed profile selects grouped forwarding for a three-pass
-join. Set `AS_SIMD_MAP_FORWARD_JOIN=0` to disable this selection.
+The ARM64 Wago, x64 V8, and x64 JavaScriptCore speed profiles select
+grouped forwarding for a three-pass join. The x64 Wago speed profile
+interleaves the stores. Set `AS_SIMD_MAP_FORWARD_JOIN=0` to disable the
+selection.
 
 On Ryzen at 1 MiB, grouped forwarding reached **1.74–1.90× plain SIMD**
 on V8 and **1.78–1.87×** on JavaScriptCore. It beat the two-pass control
@@ -159,6 +172,8 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --join
 Use the current Wago stream runner and the host's handoff interval.
 The experiment uses `AS_SIMD_MAP_FORWARD_JOIN=1` with
 `AS_SIMD_MAP_FORWARD=grouped` or `AS_SIMD_MAP_FORWARD=1`.
+Set `AS_SIMD_FORWARD_JOIN_PROFILE=selected` to build the runtime defaults
+for the targets that select this rule.
 
 ### Forwarding output into statistics
 
@@ -192,10 +207,11 @@ On Wago, the packed schedule was **2.17–2.29× plain SIMD** and
 background activity recorded in the JavaScript receipts.
 [Raw samples and per-engine comparisons](forward-results/arm64-statistics).
 
-ARM64 V8, JavaScriptCore, and Wago speed profiles select packing for
-two dependent maps followed by a vector summary and an independent
-16-bit lane count over the final output. Set
-`AS_SIMD_MAP_FORWARD_REDUCE=0` to disable the rule.
+ARM64 and x64 speed profiles for V8, JavaScriptCore, and Wago forward
+two dependent maps into a vector summary and an independent 16-bit
+lane count over the final output. ARM64 selects packing and x64
+selects direct scalar counts. Set `AS_SIMD_MAP_FORWARD_REDUCE=0` to
+disable the rule.
 
 The selected defaults measured the following at 1 MiB. These rates
 come from the direct plain-SIMD comparison.
@@ -236,7 +252,7 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --statistics
 ```
 
 Use the current Wago stream runner and the host's handoff interval.
-To reproduce the ARM64 default-profile comparison, set
+To reproduce the default-profile builds, set
 `AS_SIMD_FORWARD_STATS_PROFILE=selected` and use a separate output
 directory. The control in that comparison disables only the
 trailing-statistics rule.

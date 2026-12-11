@@ -53,7 +53,8 @@ for target in "$@"; do
         if [ "$profile" = selected ]; then continue; fi
         expected=0 ;;
       packed) expected=1 ;;
-      default) if [ "$profile" = selected ]; then expected=1; else expected=4; fi ;;
+      default)
+        if [ "$profile" = selected ] && [ "${target%-*}" = arm64 ]; then expected=1; else expected=4; fi ;;
     esac
     if ! awk -v expected="$expected" '
       /loop .*as-simd-outputs-group$/ { active = 1; loads = 0; stores = 0; counts = 0 }

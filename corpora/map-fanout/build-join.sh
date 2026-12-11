@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 out=${AS_SIMD_FANOUT_MODULES:-build/map-join}
+profile=${AS_SIMD_FORWARD_JOIN_PROFILE:-experimental}
 asc=node_modules/.bin/asc
 for target in "$@"; do
   dir="$out/$target"
@@ -17,14 +18,25 @@ for target in "$@"; do
       interleaved) join=1; forward=1 ;;
       default) join=1 ;;
     esac
-    AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD="$forward" \
-      AS_SIMD_MAP_FORWARD_JOIN="$join" AS_SIMD_MAP_FORWARD_ALIASES=0 \
+    (
+      export AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD="$forward"
+      export AS_SIMD_MAP_FORWARD_JOIN="$join" AS_SIMD_MAP_FORWARD_ALIASES=0
+      if [ "$profile" = selected ]; then
+        case "$variant" in
+          control|default) unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_ALIASES ;;
+        esac
+        if [ "$variant" = default ]; then unset AS_SIMD_MAP_FORWARD_JOIN; fi
+      fi
       "$asc" corpora/map-fanout/join.ts --config none --enable simd -O3 --exportRuntime \
-      --use "HAND=$hand" "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
+        --use "HAND=$hand" "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
+    )
   done
   for variant in control interleaved default; do
     expected=12
-    if [ "$variant" = control ]; then expected=8; fi
+    if [ "$variant" = control ]; then
+      if [ "$profile" = selected ]; then continue; fi
+      expected=8
+    fi
     if ! awk -v expected="$expected" '
       /loop .*as-simd-outputs-group$/ { active = 1; loads = 0; stores = 0 }
       active && /v128.load/ { loads++ }
