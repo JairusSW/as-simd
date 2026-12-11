@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
-import { targetScheduleEnabled } from "./target.js";
+import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
@@ -115,7 +115,7 @@ function countPredicate(value, accumulator) {
     const mask = node(count.value, b.UnaryId);
     if (mask && [b.BitmaskVecI8x16, b.BitmaskVecI16x8,
         b.BitmaskVecI32x4, b.BitmaskVecI64x2].includes(mask.op))
-        return mask.value;
+        return mask;
     return undefined;
 }
 function reductionLoop(seed, init, expr, dst, allowCount) {
@@ -137,7 +137,8 @@ function reductionLoop(seed, init, expr, dst, allowCount) {
     const update = node(loop.write, b.LocalSetId);
     if (!update || update.isTee || update.index !== initial.index || b.getExpressionType(update.value) !== type)
         return;
-    const expression = count ? countPredicate(update.value, update.index) : update.value;
+    const mask = count ? countPredicate(update.value, update.index) : undefined;
+    const expression = count ? mask?.value : update.value;
     if (!expression)
         return;
     const inputs = vectorInputs(expression);
@@ -148,7 +149,7 @@ function reductionLoop(seed, init, expr, dst, allowCount) {
     const read = binary(inputs.loads[0].ptr, b.AddInt32);
     if (!read || local(read.left) !== dst || !scale(read.right, loop.index))
         return;
-    return { ...loop, offset: undefined, accumulator: update.index, value: update.value, seed, reads: inputs.reads };
+    return { ...loop, offset: undefined, accumulator: update.index, value: update.value, seed, reads: inputs.reads, mask };
 }
 function loopLocals(stages) {
     const indices = new Set(stages.map(stage => stage.index));
@@ -175,11 +176,25 @@ class SubstituteLoad extends ExpressionRewriter {
         return b.getExpressionId(expr) === b.LoadId ? this.replacements[this.index++] : expr;
     }
 }
+function packedMaskCount(m, op, values) {
+    const [first, second, third, fourth] = values;
+    if (op === b.BitmaskVecI32x4) {
+        const low = m.i16x8.narrow_i32x4_s(first, second);
+        const high = m.i16x8.narrow_i32x4_s(third, fourth);
+        return m.i32.popcnt(m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(low, high)));
+    }
+    const low = m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(first, second));
+    const high = m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(third, fourth));
+    return m.i32.popcnt(m.i32.or(low, m.i32.shl(high, m.i32.const(16))));
+}
 export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
-    extraReductions = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] === "1";
+    statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
+        (simdTarget() === "arm64" ? "pack" : "1");
+    packCounts = this.statisticsSchedule === "pack";
+    extraReductions = this.packCounts || this.statisticsSchedule === "1";
     rewrite(expr) {
         const block = node(expr, b.BlockId);
         if (!block || block.children.length < 4)
@@ -255,7 +270,14 @@ export class VectorMapFusion extends ExpressionRewriter {
         const substitute = new SubstituteLoad(m);
         const label = first.label + (reductions.length ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
         const mapped = reductions.length ? slot(b.v128) : 0;
-        const emit = (offset) => {
+        const packed = new Map();
+        if (this.packCounts && this.reductionSchedule === "4") {
+            for (const reduction of reductions) {
+                if (reduction.mask?.op === b.BitmaskVecI16x8 || reduction.mask?.op === b.BitmaskVecI32x4)
+                    packed.set(reduction, Array.from({ length: 4 }, () => slot(b.v128)));
+            }
+        }
+        const emit = (offset, lane) => {
             const load = (source) => m.v128.load(offset, 1, get(inputs.get(source)));
             let value = substitute.replace(first.value, first.sources.map(load));
             for (const stage of later)
@@ -266,14 +288,20 @@ export class VectorMapFusion extends ExpressionRewriter {
             return [
                 m.local.set(mapped, value),
                 m.v128.store(offset, 1, get(output), getMapped()),
-                ...reductions.map(reduction => m.local.set(reduction.accumulator, substitute.replace(reduction.value, [getMapped()]))),
+                ...reductions.map(reduction => {
+                    const predicate = lane === undefined ? undefined : packed.get(reduction)?.[lane];
+                    return predicate === undefined ?
+                        m.local.set(reduction.accumulator, substitute.replace(reduction.value, [getMapped()])) :
+                        m.local.set(predicate, substitute.replace(reduction.mask.value, [getMapped()]));
+                }),
             ];
         };
         const advance = (size) => [...inputs.values(), output].map(input => m.local.set(input, m.i32.add(get(input), c(size))));
         const group = label + "-group4";
         const fourRemaining = () => m.i32.ge_u(get(remaining), c(4));
         const grouped = reductions.length && this.reductionSchedule === "4" ? [m.if(fourRemaining(), m.loop(group, m.block(null, [
-                ...[0, 16, 32, 48].flatMap(emit),
+                ...[0, 16, 32, 48].flatMap((offset, lane) => emit(offset, lane)),
+                ...[...packed].map(([reduction, words]) => m.local.set(reduction.accumulator, m.i32.add(get(reduction.accumulator), packedMaskCount(m, reduction.mask.op, words.map(word => m.local.get(word, b.v128)))))),
                 ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
                 m.br(group, fourRemaining()),
             ])))] : [];
