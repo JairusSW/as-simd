@@ -38,7 +38,7 @@ class EndIndexedAddresses extends ExpressionRewriter {
         return m.i32.add(expr, m.local.get(this.position, b.i32));
     }
 }
-export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyAt, selection, maxBlocks) {
+export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyAt, selection, maxBlocks, minBlocksOverride) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -275,8 +275,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             ...[...strides.keys()].map(i => m.local.set(i, m.i32.sub(get(i), groups()))),
         ]
         : [m.local.set(savedCount, groupCount)];
-    const minBlocks = kind === "bitwise-loads-desc" ? 4096 :
-        selection === "i16-pair" ? 1024 : counted ? 256 : width * 4;
+    const minBlocks = minBlocksOverride ?? (kind === "bitwise-loads-desc" ? 4096 :
+        selection === "i16-pair" ? 1024 : counted ? 256 : width * 4);
     const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
     const inRange = maxBlocks === undefined ? minimum :
         m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));

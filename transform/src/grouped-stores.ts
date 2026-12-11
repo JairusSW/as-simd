@@ -65,6 +65,7 @@ export function groupVectorStores(
   ) => number,
   selection?: "i16-pair" | "bitwise-pair" | "paired-binary",
   maxBlocks?: number,
+  minBlocksOverride?: number,
 ): number {
   if (
     !m.hasMemory() ||
@@ -324,8 +325,8 @@ export function groupVectorStores(
       ...[...strides.keys()].map(i => m.local.set(i, m.i32.sub(get(i), groups()))),
     ]
     : [m.local.set(savedCount, groupCount)];
-  const minBlocks = kind === "bitwise-loads-desc" ? 4096 :
-    selection === "i16-pair" ? 1024 : counted ? 256 : width * 4;
+  const minBlocks = minBlocksOverride ?? (kind === "bitwise-loads-desc" ? 4096 :
+    selection === "i16-pair" ? 1024 : counted ? 256 : width * 4);
   const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
   const inRange = maxBlocks === undefined ? minimum :
     m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));

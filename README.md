@@ -662,6 +662,8 @@ For JavaScriptCore deployments, `AS_SIMD_ENGINE=jsc` groups four ordered operati
 
 On x64, `AS_SIMD_ENGINE=v8` and `AS_SIMD_ENGINE=jsc` also schedule four outputs together for eligible bitwise loops with three vector loads. The guarded schedule starts at 4 KiB and can be disabled with `AS_SIMD_GROUPED_STORES=0`. [RAID parity benchmarks](corpora/bitmap).
 
+On ARM64, `AS_SIMD_ENGINE=wago` selects four-vector end-relative addressing for eligible two- or three-input SIMD buffer loops starting at 64 KiB. The guarded loop shares a byte index across the buffers and keeps the existing schedule for short buffers and overlap that could affect later reads. Set `AS_SIMD_END_INDEX=0` to select the previous ARM64 Wago profile. [Buffer addressing benchmarks](corpora/buffer-addressing).
+
 On x64 V8 and Wago, the transform batches all leaves of recognized whole 2 KiB and 4 KiB blake-as hashes and builds the root directly. Set `AS_SIMD_BLAKE_BATCH=0` to disable whole-chunk batching. On x64 JavaScriptCore, the transform vectorizes the recognized blake-as single-block compression and two-chunk tail. Set `AS_SIMD_BLAKE_COLUMNS=0` to disable this rule. [BLAKE3 hash rates and reproduction](corpora/blake3/columns).
 
 On ARM64, the V8 and JavaScriptCore profiles use mixed SIMD and GP registers for long runs of supplementary characters in the recognized utf-as decoder. Set `AS_SIMD_UTF_SUPPLEMENTARY=0` to disable it or `fused` to compare the earlier SIMD-only schedule. [UTF-8 decoder throughput and source requirements](corpora/utf-as/widen-loads#packing-with-simd-and-gp-registers).

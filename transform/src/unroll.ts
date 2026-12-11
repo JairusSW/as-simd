@@ -332,7 +332,7 @@ function pointerTerminatedLoop(
 export class VectorLoopUnroller {
   constructor(private readonly module: b.Module) {}
 
-  rewrite(expr: number, func: number, tail = false, grouped = true, reuseWindows = true): number {
+  rewrite(expr: number, func: number, tail = false, grouped = true, reuseWindows = true, endIndex = true): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
     const header = node<b.BlockInfo>(loop.body, b.BlockId);
@@ -391,6 +391,19 @@ export class VectorLoopUnroller {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+    if (header && grouped && endIndex && !tail && body.length && target === "arm64" && engine === "wago" &&
+        groupOption === undefined && process.env["AS_SIMD_END_INDEX"] !== "0" &&
+        process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
+        process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+        process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
+        process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-end-index", 4, "end-index",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        undefined, undefined, 4096);
+      // Keep the normal grouped schedule for short buffers and unsafe spans.
+      if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, reuseWindows, false)]);
+    }
     if (header && grouped && !tail && body.length && target === "x64" &&
         process.env["AS_SIMD_BITWISE_LOADS"] === "1" && (engine === "wago" || engine === "jsc")) {
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
