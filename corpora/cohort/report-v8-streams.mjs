@@ -4,11 +4,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
 const [input, results, suite = "widths"] = process.argv.slice(2);
-assert.ok(suite === "widths" || suite === "adaptive");
+assert.ok(["widths", "adaptive", "hand"].includes(suite));
 const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = digest(input);
-const profiles = suite === "adaptive" ? ["plain", "control", "adaptive"] :
-  ["plain", "hand", "control", "compact", "pairs2", "no-short-pairs"];
+const profiles = {
+  adaptive: ["plain", "control", "adaptive"],
+  hand: ["hand", "adaptive"],
+  widths: ["plain", "hand", "control", "compact", "pairs2", "no-short-pairs"],
+}[suite];
 const hashes = Object.fromEntries(profiles.map(profile => [profile, digest(`build/v8-streams/${profile}.wasm`)]));
 const unary = new Set(["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias", "complexConjugate", "packedByteSwap"]);
 const median = samples => {
@@ -17,9 +20,12 @@ const median = samples => {
   return samples.toSorted((a, b) => a - b)[4];
 };
 const geo = values => Math.exp(values.reduce((total, x) => total + Math.log(x), 0) / values.length);
-for (const tier of ["default", "turbofan"]) {
-  const pairs = suite === "adaptive" ? [["plain", "adaptive"], ["control", "adaptive"]] :
-    [["plain", "control"], ["control", "compact"], ["control", "no-short-pairs"]];
+for (const tier of suite === "hand" ? ["default"] : ["default", "turbofan"]) {
+  const pairs = {
+    adaptive: [["plain", "adaptive"], ["control", "adaptive"]],
+    hand: [["hand", "adaptive"]],
+    widths: [["plain", "control"], ["control", "compact"], ["control", "no-short-pairs"]],
+  }[suite];
   if (suite === "widths" && tier === "default") pairs.push(["hand", "control"], ["control", "pairs2"]);
   const sizes = suite === "adaptive" ? [65536, 131072, 262144, 524288, 1048576] : [65536, 1048576];
   for (const size of sizes) {

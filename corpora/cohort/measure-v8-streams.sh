@@ -5,12 +5,15 @@ out=$2
 suite=${3:-widths}
 mkdir -p "$out"
 case "$suite" in
-  widths) sizes="65536 1048576" ;;
+  widths|hand) sizes="65536 1048576" ;;
   adaptive) sizes="65536 131072 262144 524288 1048576" ;;
   *) exit 2 ;;
 esac
 for tier in default turbofan; do
-  if [ "$suite" = adaptive ]; then
+  if [ "$suite" = hand ]; then
+    [ "$tier" = default ] || continue
+    comparisons="hand:adaptive"
+  elif [ "$suite" = adaptive ]; then
     comparisons="plain:adaptive control:adaptive"
   elif [ "$tier" = default ]; then
     comparisons="plain:control hand:control control:compact control:pairs2 control:no-short-pairs"

@@ -112,8 +112,16 @@ V8 transform. With TurboFan forced, the corresponding gains were 10.6% and
 3.0%. At 128 KiB and 256 KiB, the full-cohort rates stayed within 0.6% in
 both tiers. [Size sweep](results/v8-streams-adaptive/summary.jsonl).
 
+Against handwritten SIMD in a direct paired run, the selected profile
+reached 51,263 MiB/s versus 26,126 at 64 KiB and 47,077 versus 25,282 at
+1 MiB. It reached parity or better on all 24 programs at 64 KiB and 23
+programs at 1 MiB. RAID parity was the exception at 1 MiB, with 25,419 MiB/s
+against 27,501 for the handwritten code.
+[Handwritten comparison](results/v8-streams-hand/summary.jsonl).
+
 Set `AS_SIMD_STREAM_FACTOR=4` for the previous unroll policy, `1` for compact
 single-input loops, or `2` for two-vector groups. To reproduce the size sweep, pass
 `adaptive` as the third argument to the measurement and reporting scripts
-and use a separate output directory. Compact loops still apply eligible
-bulk-memory rewrites.
+and use a separate output directory. Pass `hand` to compare the selected
+schedule directly with handwritten SIMD at 64 KiB and 1 MiB. Compact loops
+still apply eligible bulk-memory rewrites.
