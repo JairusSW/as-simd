@@ -73,7 +73,9 @@ export default class AsSimdTransform extends Transform {
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
         !options.sharedMemory && !options.globalAliases?.size;
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
-    const jsonStructural = process.env["AS_SIMD_JSON_STRUCTURAL"];
+    const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
+    const jsonStructural = process.env["AS_SIMD_JSON_STRUCTURAL"] ??
+      (armJs && speedProfile ? "bits" : undefined);
     if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits") &&
         scheduleJsonStructural(parser, jsonStructural) &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
@@ -85,7 +87,6 @@ export default class AsSimdTransform extends Transform {
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] packed bounds-checked JSON string copies");
     }
-    const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
     let utfLengthPreset = "0";
     if (speedProfile) {
       if (armJs || (simdTarget() === "arm64" && engine === "wago")) utfLengthPreset = "ascii";
