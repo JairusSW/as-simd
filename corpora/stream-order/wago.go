@@ -52,7 +52,7 @@ func main() {
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
-	byteDots := len(os.Args) == 6 && os.Args[5] == "byte-dots"
+	byteDots := len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots")
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" || os.Args[5] == "map-fingerprint")
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
@@ -96,6 +96,12 @@ func main() {
 		case "byte-dots":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"quantizedPairs", "pixelFilter", "quantizedQuads", "colorClipped"}
+		case "strict-byte-dots":
+			profiles = []string{"plain", "hand", "relaxed", "pack", "shuffle", "auto"}
+			kernels = []string{"quantizedPairs", "pixelFilter", "quantizedQuads", "colorClipped"}
+		case "guarded-byte-dots":
+			profiles = []string{"relaxed", "guard"}
+			kernels = []string{"quantizedPairs", "quantizedQuads"}
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}

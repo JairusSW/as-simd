@@ -71,3 +71,60 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/byte-d
 
 Use `x64` on Hub. Pass `corpora/dot/byte-results` to the report command
 to verify the archived module hashes, input hash, and both sample orders.
+
+## Standard SIMD lowering for explicit byte dots
+
+The AMD64 Wago profile lowers explicit byte dots when it can prove each
+coefficient is in 0–127. It evaluates the inputs once in order, uses two
+standard halfword dot products, and then packs the pairs or combines them
+into four-byte sums. When an unsigned filter uses an exact sign-bit bias and
+constant correction, the transform recovers the original unsigned samples
+and widens them directly.
+
+Ryzen Wago rates are MiB/s of input at 64 KiB. The middle column is
+same-source explicit Relaxed SIMD compiled with the lowering disabled.
+Plain SIMD uses the original widening implementation.
+
+| Kernel | Plain SIMD | Explicit relaxed byte dots | AMD64 Wago default |
+| --- | ---: | ---: | ---: |
+| Signed byte pairs | 10,147 | 1,519 | 13,897 |
+| Unsigned pixel filter | 13,914 | 1,534 | 19,804 |
+| Signed groups of four bytes | 9,531 | 1,365 | 12,420 |
+
+The default uses packing and pairwise widening for the four-byte sum.
+The shuffle alternative was slower for that kernel on both hosts under
+Wago. The build validates the fully lowered modules with Relaxed SIMD
+disabled and checks execution order, overlap, and stores before traps.
+Set `AS_SIMD_STRICT_BYTE_DOTS=0` to isolate the default. Use `pack` or
+`shuffle` to select either layout explicitly.
+[Static lowering samples](strict-results).
+
+The optional `AS_SIMD_STRICT_BYTE_DOTS=guard` path checks the weight
+vector's sign bits when there is no static bound. It evaluates the
+original instruction for vectors that have a sign bit set. The guard
+corpus derives two inputs from the pinned Twitter fixture, with every
+high bit cleared in one input and set in the other. At 64 KiB on AMD64
+Wago, the guard raised byte-pair throughput from 1,515 to 11,169 MiB/s
+and four-byte throughput from 1,325 to 9,295 MiB/s for nonnegative
+weights. With every weight's sign bit set, the comparisons were
+1,521 → 1,469 and 1,333 → 1,332 MiB/s. V8, JavaScriptCore, and ARM64
+Wago favored the original instruction. The guard remains opt-in.
+[Guard measurements](guarded-results).
+
+```sh
+npm run build:transform
+arch=x64
+sh corpora/dot/build-strict.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner as-simd-strict-dots -- \
+  sh corpora/dot/measure-strict.sh "$arch" build/twitter.min.json \
+  build/strict-byte-dots/results "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/strict-byte-dots/results
+
+sh corpora/dot/guarded.sh build build/twitter.min.json "$arch"
+python3 ~/benchmark-lock.py --wait --owner as-simd-guarded-dots -- \
+  sh corpora/dot/guarded.sh measure build/guarded-byte-dots/results "$WAGO_STREAM_RUNNER" "$arch"
+for payload in nonnegative sign-bit; do
+  node corpora/stream-cursors/report-tiles.mjs "build/guarded-byte-dots/$payload.bin" \
+    "build/guarded-byte-dots/results/$payload"
+done
+```

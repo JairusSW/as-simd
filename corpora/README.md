@@ -224,7 +224,9 @@ The separate `pixels` and `dot` programs exercise widening loads and arithmetic 
 
 With Relaxed SIMD enabled, a separate byte-dot rule fuses paired
 halfword dots and accelerates the Adler-32 checksum in the full zlib
-encoder. [Source, throughput, and architecture presets](dot).
+encoder. The AMD64 Wago profile lowers explicit byte dots with proven
+coefficient bounds to standard halfword SIMD.
+[Source, throughput, and architecture presets](dot).
 
 With masked-range synthesis enabled, the 64 KiB AMD64 cohort measured 1.21× plain SIMD. The UTF-8 codepoint counter improved from 1.03× to 1.29× plain SIMD. The compiler tests each possible byte before discarding an irrelevant input bit and uses a signed comparison for contiguous or wrapping ranges. [Paired measurements](results/hub-byte-range.jsonl).
 
