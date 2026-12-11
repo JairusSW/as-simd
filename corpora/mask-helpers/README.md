@@ -29,6 +29,19 @@ AC power and 64 KiB buffers, alternating module order.
 
 [Raw samples](results/arm64).
 
+## Ryzen 7 7800X3D
+
+Each cell gives the paired previous fallback → automatic fallback in MiB/s.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| JSON structural masks | 41 → 2,913 | 45 → 3,067 | 33 → 2,787 |
+| UTF-8 high-bit blocks | 455 → 23,069 | 502 → 25,432 | 356 → 16,965 |
+| Quiet PCM16 blocks | 75 → 4,304 | 82 → 4,869 | 60 → 3,925 |
+
+The JavaScriptCore high-bit scan reached 25,487 MiB/s in its separate paired
+comparison with plain SIMD at 25,475 MiB/s. [Raw samples](results/x64).
+
 ## Bounded PCM16 levels
 
 The quiet PCM kernel accepts eight signed samples in the interval
