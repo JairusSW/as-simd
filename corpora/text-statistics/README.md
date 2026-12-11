@@ -19,12 +19,44 @@ count unless the predicate is proven to generate entire byte masks.
   the tail.
 - `AS_SIMD_SCAN_FUSION=mixed` counts UTF-8 continuation patterns in two
   GP words while SIMD handles the remaining predicates.
+- `AS_SIMD_SCAN_FUSION=batch-shared` also reuses a count when its set of
+  byte values is a strict subset of another. In CSV, the separator
+  accumulator only counts commas in the loop. The line-ending count is
+  added when the batch is flushed.
+
+The x64 and ARM64 speed profiles with an explicit V8, JavaScriptCore or
+Wago hint select batching. ARM64 JavaScriptCore also reuses subset counts.
+Set `AS_SIMD_SCAN_FUSION=0` to isolate the rewrite. The 24 independent
+programs in the original corpus compile to identical Wasm either way.
 
 The handwritten runs test one-pass SIMD and a one-pass schedule with the
 continuation count in GP words. The separate SIMD runs compile ordinary
 AssemblyScript intrinsics without the transform. The build checks an
 independent byte oracle, alternative seeds, live cursors, overlap, exact
 memory ends, and out-of-bounds source reads.
+
+## Throughput
+
+Rates are MiB/s of input at 64 KiB, with plain SIMD → automatic in each
+cell. The JSON fixture uses Twitter JSON and the CSV fixture uses the
+quoted CSV projection.
+
+| Host | Engine | JSON | CSV |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 4,844 → 17,177 | 5,356 → 22,255 |
+| M4 Max | JavaScriptCore | 5,162 → 18,577 | 5,774 → 29,910 |
+| M4 Max | Wago | 7,831 → 16,514 | 10,090 → 21,410 |
+| Ryzen | V8 | 5,248 → 14,308 | |
+| Ryzen | JavaScriptCore | 8,504 → 12,753 | |
+| Ryzen | Wago | 4,766 → 13,357 | |
+
+On M4, the automatic 64 KiB JSON scan reached 1.84×, 1.32×, and 1.76×
+the handwritten batched loop on V8, JavaScriptCore, and Wago. On CSV,
+it reached 1.30×, 1.11×, and 1.19× respectively. The same JSON-only
+comparison on Ryzen reached 2.74×, 1.45× and 1.27×. The mixed GP/SIMD
+scan improved M4 V8 JSON from 6,416 to 7,614 MiB/s over the fused
+per-vector counts. The batched SIMD loop reached 17,177 MiB/s.
+[Raw measurements](results).
 
 ## Reproduce
 
@@ -53,3 +85,6 @@ Use `arch=arm64` on Apple Silicon. For CSV, use
 `build/text-statistics/results/csv` as the results directory. The report
 checks the input and Wasm hashes as well as the medians from both process
 orders.
+
+Pass `hand` as the fifth measurement argument for the batched handwritten
+comparison, or `shared` for the nested byte-class sweep on ARM64 JavaScriptCore.

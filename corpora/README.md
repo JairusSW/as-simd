@@ -33,6 +33,8 @@ The SIMD-free UTF-8 corpus compares as-simd’s direct SIMD translation with aut
 
 The native UTF-8 chunk corpus tests merged validation branches and ASCII probes on V8, JavaScriptCore and Wago. [Throughput and reproduction](utf-as/native-dirty).
 
+The text statistics corpus fuses independent JSON and CSV byte counts and compares per-vector population counts, GP word counts, and batched SIMD counts. [Throughput and reproduction](text-statistics).
+
 The UTF-8 byte-shift corpus compares the automatic carry schedule with handwritten validator loops and tests byte shifts in GF(256) recovery. [Throughput and reproduction](utf-as/byte-shift).
 
 The text-mask corpus compares boolean SIMD tests and deferred lane masks in the full json-as typed parser and public utf-as validator. [Throughput and reproduction](text-masks).
