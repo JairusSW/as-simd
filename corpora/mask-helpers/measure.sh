@@ -10,24 +10,28 @@ fixtures="twitter pcm16"
 controls="plain control hand"
 candidate=auto
 suite=word-mask-helpers
-if [ "${MASK_HELPERS_SWEEP:-helpers}" = ranges ]; then
-  fixtures=pcm16
-  controls="plain auto hand"
-  candidate=range
-  suite=word-mask-ranges
-fi
-if [ "${MASK_HELPERS_SWEEP:-helpers}" = simd-ranges ]; then
-  fixtures=pcm16
-  controls="plain simd-control hand"
-  candidate=simd-range
-  suite=simd-mask-ranges
-fi
-if [ "${MASK_HELPERS_SWEEP:-helpers}" = pcm-mix ]; then
-  fixtures=pcm16
-  controls="pcm-simd pcm-mix2 pcm-gp"
-  candidate=pcm-mix1
-  suite=pcm-mask-mix
-fi
+case "${MASK_HELPERS_SWEEP:-helpers}" in
+  helpers) ;;
+  ranges)
+    fixtures=pcm16
+    controls="plain auto hand"
+    candidate=range
+    suite=word-mask-ranges
+    ;;
+  simd-ranges)
+    fixtures=pcm16
+    controls="plain simd-control hand"
+    candidate=simd-range
+    suite=simd-mask-ranges
+    ;;
+  pcm-mix)
+    fixtures=pcm16
+    controls="pcm-simd pcm-mix2 pcm-gp"
+    candidate=pcm-mix1
+    suite=pcm-mask-mix
+    ;;
+  *) exit 2 ;;
+esac
 mkdir -p "$out"
 for order in forward reverse; do
   for fixture in $fixtures; do
