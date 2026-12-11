@@ -1,0 +1,59 @@
+# Native UTF-8 chunk dispatch
+
+The pinned utf-as validator checks four 16-byte chunks per iteration. Its
+dense and subdivided paths duplicate the same byte checks. The transform
+matches the validator and the imported lookup code, removes the duplicate
+path, and checks an incomplete sequence when the following chunk is ASCII.
+The incomplete-sequence mask is zero for an ASCII predecessor, so the rewrite
+preserves every error bit.
+
+The x64 V8 and JavaScriptCore profiles combine this with the existing
+adaptive ASCII probe. Their probe widths are 128 and 256 bytes respectively.
+Set `AS_SIMD_UTF8_DIRTY_BLOCKS=0` to isolate chunk dispatch or
+`AS_SIMD_ASCII_RUNS=0` to turn off the grouped ASCII probe.
+
+## Throughput
+
+Rates are plain AssemblyScript SIMD → selected as-simd profile in MiB/s.
+They combine medians from nine samples in each of two opposite module orders,
+with approximately 16 MiB processed per round. The fixture calls utf-as's
+SIMD validator directly on pinned inputs.
+
+| Host and runtime | Dense Unicode | Mixed text | Canada | CITM Catalog | Twitter | Geometric mean across six fixtures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ryzen V8 | 3,866 → 4,020 | 13,456 → 14,560 | 76,656 → 98,747 | 72,644 → 89,236 | 13,758 → 14,455 | 1.15× |
+| Ryzen JavaScriptCore | 7,228 → 7,559 | 16,863 → 22,498 | 29,371 → 98,747 | 29,017 → 94,064 | 17,351 → 23,186 | 2.02× |
+| M4 Max V8 | 5,875 → 7,166 | 16,480 → 19,819 | 74,555 → 96,748 | 68,947 → 85,112 | 19,538 → 23,142 | 1.34× |
+| M4 Max JavaScriptCore | 7,923 → 10,928 | 18,120 → 29,795 | 60,219 → 95,397 | 57,553 → 90,382 | 22,010 → 32,408 | 1.67× |
+| Ryzen Wago | 8,308 → 8,368 | 15,491 → 15,444 | 44,801 → 44,083 | 44,772 → 44,108 | 19,990 → 19,749 | 0.99× |
+
+The sixth fixture is ASCII text. The merged schedule with smaller ASCII
+probes reached 24,112 MiB/s on Ryzen JavaScriptCore for Twitter. The selected
+schedule had the highest geometric mean. Grouped loads alone made mixed
+text slower. On Wago, the merged 256-byte offset probe ran
+dense Unicode at 6,753 MiB/s and Canada at 93,693 MiB/s. The existing Wago
+profile is selected in the table. The ARM64 rows use the existing carry and
+sign-test schedules.
+
+## Reproduce
+
+Use AssemblyScript 0.28.20 and the sibling utf-as and json-as repositories.
+Set `arch=arm64` for Apple Silicon. For Wago, use the pinned
+[validator runner](../validator#reproduce) and set `UTF_WAGO_RUNNER` to its path.
+
+```sh
+npm run build:transform
+arch=x64
+payloads=../json-as/assembly/__benches__/payloads
+sh corpora/utf-as/native-dirty/build.sh "$arch" "$payloads"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: native UTF-8 chunks' -- \
+  sh corpora/utf-as/native-dirty/measure.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}"
+node corpora/utf-as/packed-words/report.mjs build/utf-native-dirty "$payloads" \
+  build/utf-native-dirty/presets native
+```
+
+The build compares 4,096 exact error masks covering every combination of
+clean and dirty chunks, plus boundary, malformed-input, and trapping cases
+against Node's UTF-8 oracle. It compares the x64 defaults byte for byte with
+the timed schedules. Pass [the archived results](results) directory to the
+reporter to check input hashes, Wasm hashes, and both sample orders.
