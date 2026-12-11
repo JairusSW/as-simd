@@ -64,8 +64,14 @@ export default class AsSimdTransform extends Transform {
             !options.sharedMemory && !options.globalAliases?.size;
         const canSpecialize = privateMemory && options.hasFeature(16);
         const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
-        const utfLength = process.env["AS_SIMD_UTF16_LENGTH"] ??
-            (speedProfile && (armJs || (simdTarget() === "arm64" && engine === "wago")) ? "ascii" : "0");
+        let utfLengthPreset = "0";
+        if (speedProfile) {
+            if (armJs || (simdTarget() === "arm64" && engine === "wago"))
+                utfLengthPreset = "ascii";
+            else if (simdTarget() === "x64" && engine === "v8")
+                utfLengthPreset = "resume";
+        }
+        const utfLength = process.env["AS_SIMD_UTF16_LENGTH"] ?? utfLengthPreset;
         if (canSpecialize && (utfLength === "seams" || utfLength === "ascii" || utfLength === "resume") &&
             scheduleUtf16Length(parser, utfLength) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
