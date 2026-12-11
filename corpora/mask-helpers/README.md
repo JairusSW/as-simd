@@ -5,13 +5,29 @@ buffer loops. It sums structural byte masks over JSON text, counts blocks
 with high UTF-8 bits, and counts groups of eight PCM16 samples that fall
 within a quiet range. The handwritten build uses two 64-bit words per block.
 
-`AS_SIMD_WORD_MASK_HELPERS=1` enables the SIMD-free compiler rule. It handles
+The SIMD-free compiler uses this rule at `-O3`. Set
+`AS_SIMD_WORD_MASK_HELPERS=0` to compare the previous fallback. It handles
 same-source private helpers that take vector arguments and return a lane
 mask, `any_true`, or `all_true`. The helper's straight-line vector operations
 are lowered with the call's arguments so an eligible local can stay in two
 integer words across the call. The correctness check exercises unaligned
 loads, both ends of the PCM range, partial memory spans, and mask and
 boolean returns.
+
+## M4 Max
+
+Each cell gives **previous fallback / automatic fallback / handwritten SWAR /
+plain SIMD** in MiB/s. The JavaScript rates for the automatic fallback come
+from the corresponding comparison with the previous fallback. The runs used
+AC power and 64 KiB buffers, alternating module order.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| JSON structural masks | 49 / 5,206 / 7,812 / 14,676 | 59 / 6,147 / 8,953 / 16,913 | 42 / 3,426 / 5,259 / 13,524 |
+| UTF-8 high-bit blocks | 552 / 28,964 / 35,996 / 39,378 | 670 / 33,555 / 35,244 / 41,203 | 453 / 18,066 / 29,011 / 23,422 |
+| Quiet PCM16 blocks | 89 / 8,250 / 22,927 / 33,036 | 108 / 9,135 / 23,678 / 35,422 | 75 / 6,085 / 14,118 / 22,588 |
+
+[Raw samples](results/arm64).
 
 ## Reproduce
 

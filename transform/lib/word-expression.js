@@ -479,7 +479,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
     const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"
         ? wordHelpers(source, ["v128"]) : undefined;
-    const maskHelpers = process.env["AS_SIMD_WORD_MASK_HELPERS"] === "1"
+    const maskHelperMode = process.env["AS_SIMD_WORD_MASK_HELPERS"] ?? (speedBuild ? "1" : "0");
+    const maskHelpers = maskHelperMode === "1"
         ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
