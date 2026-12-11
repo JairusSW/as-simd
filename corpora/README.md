@@ -1119,6 +1119,13 @@ For the current x64 build, disabling only `AS_SIMD_MIXED_LANES` produced identic
 
 Both engines ran the same x64 Wasm on the Ryzen 7 7800X3D. Ratios combine the paired medians from two processes with reversed module arguments. [V8 forward](results/hub-mix-attribution-node-forward.jsonl), [V8 reverse](results/hub-mix-attribution-node-reverse.jsonl), [JavaScriptCore forward](results/hub-mix-attribution-bun-forward.jsonl), [JavaScriptCore reverse](results/hub-mix-attribution-bun-reverse.jsonl).
 
+For four consecutive xorshift advances at 64 KiB on Ryzen, the mixed GP and
+SIMD schedule reached 10,715 MiB/s from 8,920 with all SIMD on V8. On
+JavaScriptCore it reached 5,522 from 4,449 MiB/s. The separate all-GP
+comparison reached 4,728 MiB/s on V8 and 4,740 on JavaScriptCore. Run
+`node corpora/alu-mix/check-attribution.mjs --mibps` to verify the input and
+module hashes and print absolute rates alongside the paired ratios.
+
 Run the following commands from the project root with dependencies installed. The first runner records both module hashes per program. Only the three differing binaries need timing. Under the host lock run `node corpora/alu-mix/run-attribution.mjs forward PATH_TO_TWITTER_JSON`. Repeat with `reverse` and with Bun.
 
 ```sh

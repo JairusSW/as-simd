@@ -3,8 +3,10 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const results = "corpora/results/";
+const printThroughput = process.argv.includes("--mibps");
 const read = file => readFileSync(file, "utf8").trim().split("\n").map(JSON.parse);
 const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const median = samples => samples.toSorted((a, b) => a - b)[4];
 const root = "build/corpora/mix-attribution/";
 const rebuilt = read(root + "modules.jsonl");
 assert.deepEqual(rebuilt, read(results + "mix-attribution-modules.jsonl"));
@@ -35,11 +37,17 @@ for (const [series, arch, modes] of [
       const ratios = r.samples.map(([a,b]) => {
         assert.ok(a > 0 && b > 0 && Number.isFinite(a) && Number.isFinite(b));
         return a/b;
-      }).sort((a,b) => a-b);
-      assert.equal(r.median, ratios[4]);
-      return r.median;
+      });
+      assert.equal(r.median, median(ratios));
+      return { ratio: r.median, bytes: r.length * r.callsPerRound,
+        times: [0, 1].map(i => median(r.samples.map(sample => sample[i]))) };
     }));
   }
-  for (const [i,r] of changed.entries())
-    console.log(series, engine, r.name, Math.sqrt(medians[0][i]/medians[1][i]).toFixed(3));
+  for (const [i, r] of changed.entries()) {
+    const [forward, reverse] = medians.map(rows => rows[i]);
+    const ratio = Math.sqrt(forward.ratio / reverse.ratio).toFixed(3);
+    const mibps = printThroughput ? [0, 1].map(j =>
+      (forward.bytes * 1000 / (1048576 * Math.sqrt(forward.times[j] * reverse.times[1 - j]))).toFixed(0)) : [];
+    console.log(series, engine, r.name, ratio, ...mibps);
+  }
 }
