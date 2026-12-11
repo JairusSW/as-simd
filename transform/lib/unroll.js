@@ -332,7 +332,8 @@ export class VectorLoopUnroller {
         if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
             const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
                 loadGroup ? Number(loadGroup[1]) : group === "8" ? 8 : 4;
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", width, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+            const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", scheduleWidth, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
                 return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
         }

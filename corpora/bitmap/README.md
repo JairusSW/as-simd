@@ -79,10 +79,10 @@ fastest measured mixed width for each row and its matched control.
 | Wago RAID parity | 16,833 | 13,089 | 21,740 → 16,900 |
 
 The mixed schedules also lost to the existing SIMD transform at 64 KiB.
-Replacing a vector with two words doubles that block's memory operations
+Replacing a vector with two words doubles that block's Wasm memory operations
 and increases the number of results live until the stores. The default
-profile keeps SIMD. A wider experimental build hit a GP register-allocation
-error in the ARM64 Wago compiler, so the mixed capture below is x64 only.
+profile keeps SIMD. On ARM64 Wago, the GP-only schedule limits the group
+to four vectors to avoid exhausting the compiler's GP registers.
 [V8 samples](../results/x64-bitwise-groups-node-mixed4-forward-1048576.jsonl),
 [JavaScriptCore samples](../results/x64-bitwise-groups-bun-mixed4-forward-1048576.jsonl),
 [Wago samples](../results/x64-bitwise-groups-wago-forward-1048576.jsonl).
