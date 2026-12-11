@@ -92,3 +92,57 @@ for (let pattern = 0; pattern < 65536; pattern++) {
 console.log(
   "Threshold sharing preserved fallthrough behavior and sign tests matched every bit pattern.",
 );
+
+const text = new b.Module();
+text.setFeatures(b.Features.SIMD128);
+text.setMemory(1, 1, "memory");
+const load = () => text.v128.load(0, 1, text.local.get(0, b.i32));
+const positive = () => text.i8x16.gt_u(load(), text.i8x16.splat(text.i32.const(32)));
+const equal16 = () => text.i16x8.eq(load(), text.i16x8.splat(text.i32.const(0x3001)));
+const predicateMask = () => text.i8x16.bitmask(positive());
+const raw = () => text.i8x16.bitmask(load());
+function addTextTest(name, locals, body) {
+  text.addFunction(name, b.i32, b.i32, locals, body);
+  text.addFunctionExport(name, name);
+}
+addTextTest("direct", [], text.select(predicateMask(), text.i32.const(11), text.i32.const(12)));
+addTextTest("wider", [], text.i32.eqz(text.i8x16.bitmask(equal16())));
+addTextTest("narrower", [], text.if(text.i16x8.bitmask(positive()),
+  text.i32.const(1), text.i32.const(0)));
+addTextTest("numerical", [], predicateMask());
+addTextTest("raw", [], text.if(raw(), text.i32.const(1), text.i32.const(0)));
+addTextTest("lazy", [b.i32], text.block(null, [
+  text.local.set(1, text.i32.const(-1)),
+  text.block("hit", [
+    text.br("hit", text.local.tee(1, predicateMask(), b.i32)),
+  ]),
+  text.local.get(1, b.i32),
+], b.i32));
+addTextTest("valueBreak", [b.i32], text.block("withValue", [
+  text.drop(text.br("withValue", text.local.tee(1, predicateMask(), b.i32), text.i32.const(23))),
+  text.local.get(1, b.i32),
+], b.i32));
+const lazy = new SignTests(text, "lazy");
+lazy.run();
+assert.equal(lazy.rewrites, 3);
+assert.ok(text.validate());
+const t = new WebAssembly.Instance(new WebAssembly.Module(text.emitBinary())).exports;
+text.dispose();
+const input = new Uint8Array(t.memory.buffer);
+input.fill(1, 0, 16);
+for (let pos = 0; pos < 16; pos++) {
+  input[pos] = 48;
+  assert.equal(t.direct(0), 11);
+  assert.equal(t.wider(0), pos % 2 === 0 ? 1 : 0);
+  assert.equal(t.narrower(0), pos % 2);
+  assert.equal(t.raw(0), 0);
+  assert.equal(t.numerical(0), 1 << pos);
+  assert.equal(t.lazy(0), 1 << pos);
+  assert.equal(t.valueBreak(0), 23);
+  input[pos] = 1;
+}
+assert.equal(t.direct(0), 12);
+assert.equal(t.lazy(0), 0);
+assert.equal(t.valueBreak(0), 0);
+assert.throws(() => t.lazy(input.length - 15), WebAssembly.RuntimeError);
+console.log("Boolean tests respected lane widths, preserved numeric masks, and deferred branch masks safely.");

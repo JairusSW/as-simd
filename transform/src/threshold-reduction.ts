@@ -131,14 +131,79 @@ const maskWidths = new Map([
   [b.BitmaskVecI64x2, 8],
 ]);
 
-/** A boolean sign test needs one reduction, with no packing of lane bits. */
+const comparisonWidths = new Map<number, number>();
+const opcodes = b as unknown as Record<string, number | undefined>;
+for (const [width, lane] of [
+  [1, "I8x16"], [2, "I16x8"], [4, "I32x4"], [8, "I64x2"],
+  [4, "F32x4"], [8, "F64x2"],
+] as const) {
+  for (const op of ["Eq", "Ne", "Lt", "Le", "Gt", "Ge", "LtS", "LtU",
+    "LeS", "LeU", "GtS", "GtU", "GeS", "GeU"]) {
+    const id = opcodes[op + "Vec" + lane];
+    if (id !== undefined) comparisonWidths.set(id, width);
+  }
+}
+
+const predicateCombiners = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
+
+// Comparison lanes contain all zeros or all ones. Boolean operations preserve
+// this property at the finest width shared by their two operands.
+function predicateWidth(expr: number, depth = 6): number {
+  if (!depth) return 0;
+  const node = b.getExpressionInfo(expr);
+  if (node.id === b.LocalSetId && (node as b.LocalSetInfo).isTee)
+    return predicateWidth((node as b.LocalSetInfo).value, depth - 1);
+  if (node.id === b.UnaryId && (node as b.UnaryInfo).op === b.NotVec128)
+    return predicateWidth((node as b.UnaryInfo).value, depth - 1);
+  if (node.id !== b.BinaryId) return 0;
+  const binary = node as b.BinaryInfo;
+  return predicateCombiners.has(binary.op)
+    ? Math.min(predicateWidth(binary.left, depth - 1), predicateWidth(binary.right, depth - 1))
+    : comparisonWidths.get(binary.op) ?? 0;
+}
+
+function signMask(expr: number) {
+  if (b.getExpressionId(expr) !== b.UnaryId) return;
+  const node = b.getExpressionInfo(expr) as b.UnaryInfo;
+  const width = maskWidths.get(node.op);
+  return width ? { node, width } : undefined;
+}
+
+/** Keep boolean tests in SIMD and optionally gather lane bits only on a hit. */
 export class SignTests extends ExpressionRewriter {
   rewrites = 0;
+
+  constructor(m: b.Module, private readonly mode = "1") {
+    super(m);
+  }
+
+  private booleanMask(expr: number): number {
+    const mask = signMask(expr);
+    if (!mask) return expr;
+    const m = this.module;
+    let vector = mask.node.value;
+    if (this.mode === "1" || predicateWidth(vector) < mask.width) {
+      if (this.mode === "predicate" || this.mode === "lazy") return expr;
+      const sign = m.v128.const(
+        Array.from({ length: 16 }, (_, i) => ((i + 1) % mask.width === 0 ? 128 : 0)),
+      );
+      vector = m.v128.and(vector, sign);
+    }
+    this.rewrites++;
+    return m.v128.any_true(vector);
+  }
+
+  protected visitCondition(expr: number): number {
+    const rewritten = super.visitCondition(expr);
+    return this.mode === "1" ? rewritten : this.booleanMask(rewritten);
+  }
 
   protected rewrite(expr: number): number {
     const id = b.getExpressionId(expr);
     let mask: number;
     let equal: boolean;
+    if (id === b.BreakId && this.mode === "lazy")
+      return this.delayBranchMask(expr);
     if (id === b.UnaryId) {
       const n = b.getExpressionInfo(expr) as b.UnaryInfo;
       if (n.op !== b.EqZInt32) return expr;
@@ -155,16 +220,27 @@ export class SignTests extends ExpressionRewriter {
       if (!mask) return expr;
       equal = n.op === b.EqInt32;
     } else return expr;
-    if (b.getExpressionId(mask) !== b.UnaryId) return expr;
-    const n = b.getExpressionInfo(mask) as b.UnaryInfo;
-    const width = maskWidths.get(n.op);
-    if (!width) return expr;
+    const any = this.booleanMask(mask);
+    return any === mask ? expr : equal ? this.module.i32.eqz(any) : any;
+  }
+
+  private delayBranchMask(expr: number): number {
+    const branch = b.getExpressionInfo(expr) as b.BreakInfo;
+    if (branch.value || !branch.condition ||
+        b.getExpressionId(branch.condition) !== b.LocalSetId) return expr;
+    const tee = b.getExpressionInfo(branch.condition) as b.LocalSetInfo;
+    if (!tee.isTee) return expr;
+    const mask = signMask(tee.value);
+    if (!mask || predicateWidth(mask.node.value) < mask.width) return expr;
+
     const m = this.module;
-    const sign = m.v128.const(
-      Array.from({ length: 16 }, (_, i) => ((i + 1) % width === 0 ? 128 : 0)),
-    );
-    const any = m.v128.any_true(m.v128.and(n.value, sign));
+    const vector = raw._BinaryenFunctionAddVar(this.currentFunction, b.v128);
+    const saved = m.local.tee(vector, mask.node.value, b.v128);
+    raw._BinaryenUnarySetValue(tee.value, m.local.get(vector, b.v128));
     this.rewrites++;
-    return equal ? m.i32.eqz(any) : any;
+    // The original tee sets the local on both paths, including a miss.
+    return m.if(m.v128.any_true(saved),
+      m.block(null, [m.local.set(tee.index, tee.value), m.br(branch.name)]),
+      m.local.set(tee.index, m.i32.const(0)));
   }
 }

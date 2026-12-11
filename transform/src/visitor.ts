@@ -105,6 +105,10 @@ export abstract class ExpressionRewriter {
     this.currentFunction = 0;
   }
 
+  protected visitCondition(expr: ExpressionRef): ExpressionRef {
+    return this.visit(expr);
+  }
+
   protected visit(expr: ExpressionRef): ExpressionRef {
     if (!expr) return expr;
     this.expressions++;
@@ -172,7 +176,7 @@ export abstract class ExpressionRewriter {
       }
       case binaryen.IfId: {
         const node = info as binaryen.IfInfo;
-        raw._BinaryenIfSetCondition(expr, this.visit(node.condition));
+        raw._BinaryenIfSetCondition(expr, this.visitCondition(node.condition));
         raw._BinaryenIfSetIfTrue(expr, this.visit(node.ifTrue));
         if (node.ifFalse)
           raw._BinaryenIfSetIfFalse(expr, this.visit(node.ifFalse));
@@ -187,7 +191,7 @@ export abstract class ExpressionRewriter {
       case binaryen.BreakId: {
         const node = info as binaryen.BreakInfo;
         if (node.condition)
-          raw._BinaryenBreakSetCondition(expr, this.visit(node.condition));
+          raw._BinaryenBreakSetCondition(expr, this.visitCondition(node.condition));
         if (node.value)
           raw._BinaryenBreakSetValue(expr, this.visit(node.value));
         break;
@@ -274,7 +278,7 @@ export abstract class ExpressionRewriter {
         const node = info as binaryen.SelectInfo;
         raw._BinaryenSelectSetIfTrue(expr, this.visit(node.ifTrue));
         raw._BinaryenSelectSetIfFalse(expr, this.visit(node.ifFalse));
-        raw._BinaryenSelectSetCondition(expr, this.visit(node.condition));
+        raw._BinaryenSelectSetCondition(expr, this.visitCondition(node.condition));
         break;
       }
       case binaryen.DropId:

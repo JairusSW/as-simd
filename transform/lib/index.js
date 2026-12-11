@@ -181,9 +181,10 @@ export default class AsSimdTransform extends Transform {
             module.updateMaps();
         }
         let signRewrites = 0;
-        if (process.env["AS_SIMD_FAST_SIGN_TESTS"] === "1" &&
+        const signMode = process.env["AS_SIMD_FAST_SIGN_TESTS"];
+        if (signMode && ["1", "boolean", "predicate", "lazy"].includes(signMode) &&
             (module.getFeatures() & binaryen.Features.SIMD128)) {
-            const signs = new SignTests(module);
+            const signs = new SignTests(module, signMode);
             signs.run();
             signRewrites = signs.rewrites;
         }

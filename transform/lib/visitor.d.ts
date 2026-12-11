@@ -8,6 +8,7 @@ export declare abstract class ExpressionRewriter {
     constructor(module: Module);
     run(): void;
     runFunction(func: number): void;
+    protected visitCondition(expr: ExpressionRef): ExpressionRef;
     protected visit(expr: ExpressionRef): ExpressionRef;
     protected abstract rewrite(expr: ExpressionRef): ExpressionRef;
 }
