@@ -121,6 +121,19 @@ original three passes, a handwritten four-vector loop, and automatic
 grouped and interleaved schedules. Both three-pass fused loops load eight
 input vectors and write twelve output vectors per iteration.
 
+At 4 KiB on the M4, grouped forwarding reached **2.07–2.25× plain SIMD**
+across both workloads on V8 and JavaScriptCore. It gained 21–31% over the
+two-pass forwarding control. At 1 MiB, the JavaScript engines reached
+1.14–1.16× plain SIMD. The Wago rates at 1 MiB were as follows, in MiB/s.
+
+| Workload | Plain SIMD | Two-pass forwarding | Handwritten | Automatic three-pass forwarding |
+| --- | ---: | ---: | ---: | ---: |
+| Stereo level mix | 9,460 | 12,984 | 13,674 | 14,810 |
+| Frame highlight changes | 9,352 | 13,143 | 14,719 | 14,612 |
+
+The M4 ran on AC with background activity recorded in the JavaScript
+receipts. [Raw samples and per-engine comparisons](forward-results/arm64-join).
+
 ```sh
 arch=arm64
 export AS_SIMD_FANOUT_MODULES=build/map-join
