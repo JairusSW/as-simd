@@ -116,6 +116,21 @@ windows. The input includes fully accepted blocks and single-lane misses.
 It compares plain SIMD, a handwritten biased comparison, transformed SIMD
 with and without unsigned fusion, and the two SIMD-free lowering variants.
 
+### M4 Max native SIMD results
+
+MiB/s at 64 KiB. Each cell gives the matched transform control followed by
+unsigned fusion. The JavaScript processes used Node 26.4.0 and Bun 1.4.0.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Luminance window | 40,837 → 41,241 | 41,166 → 41,601 | 26,501 → 26,574 |
+| Sample window | 40,124 → 41,375 | 41,118 → 41,575 | 24,045 → 26,438 |
+| Word window | 40,875 → 41,239 | 40,811 → 41,405 | 23,974 → 25,917 |
+
+The optimized Wago sample and word windows also beat the handwritten
+comparisons at 21,981 and 21,954 MiB/s. The JavaScript gains against the
+matched controls were 1–3%. [Raw samples](results/arm64-unsigned-simd).
+
 ```sh
 for engine in v8 jsc wago; do
   node corpora/mask-helpers/build-unsigned.mjs "$arch" "$engine"
