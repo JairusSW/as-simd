@@ -3,12 +3,13 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [arch, inputs, receipts] = process.argv.slice(2);
+const [arch, inputs, receipts, ...selected] = process.argv.slice(2);
 assert.ok(arch === "x64" || arch === "arm64");
 const modules = `build/swar-clean-runs/${arch}`;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const manifest = JSON.parse(readFileSync(join(inputs, "manifest.json"), "utf8"));
-const profiles = ["plain", "simd", "control", "group4", "group8", "group16", "entry8", "hand"];
+const profiles = selected.length ? selected :
+  ["plain", "simd", "control", "group4", "group8", "group16", "entry8", "hand"];
 const moduleHashes = new Map(profiles.map(profile => [profile, hash(join(modules, profile + ".wasm"))]));
 const key = (name, dir, profile) => JSON.stringify([name, dir, profile]);
 

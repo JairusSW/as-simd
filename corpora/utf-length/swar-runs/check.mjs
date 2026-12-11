@@ -59,6 +59,14 @@ for (const length of [0, 1, 3, 4, 5, 7, 8, 9, 31, 32, 33, 63, 64, 65, 127, 128, 
     check(input, fromUtf16);
   }
 }
+// Exercise multiple group failures, resumption after a scalar window, and
+// exit from the bounded word loop into the original surrogate tail.
+const repeated = "a".repeat(333) + "犬🎶" + "b".repeat(222) + "🎵é" + "c".repeat(1400);
+check(Buffer.from(repeated.repeat(4)), fromUtf8);
+check(Buffer.from(repeated.repeat(4), "utf16le"), fromUtf16);
+const lateInvalid = Buffer.from(repeated.repeat(4), "utf16le");
+lateInvalid.writeUInt16LE(0xd800, lateInvalid.length - 20);
+check(lateInvalid, fromUtf16);
 for (const [i, { file, api, bytes }] of modules.entries()) {
   bytes.fill(0, end[i] - 128);
   assert.throws(() => api[fromUtf8](end[i] - 69, 70), WebAssembly.RuntimeError, file);

@@ -13,6 +13,13 @@ the first eligible clean word. The pass is opt-in. On Ryzen the eight-word
 rule drops the mixed UTF-8 fixture from 19,562 to 7,798 MiB/s on V8 and
 from 17,829 to 6,966 MiB/s on JavaScriptCore.
 
+The `window8` and `window8k` schedules probe eight words together at
+entry. After a failed probe they run the original word loop with a
+256-byte or 1 KiB window, respectively. This keeps the retry check off
+the clean-word and dirty-word paths. The transform requires a stable
+loop limit and resumes probing only when the scalar loop exhausts its
+temporary bound. Early exits still enter the original tail.
+
 ## Throughput
 
 Rates are MiB/s of input bytes. Each result combines the medians of
@@ -41,6 +48,33 @@ as-simd build with SIMD enabled. For CITM UTF-8 it reached 44,510 and
 43,996 MiB/s on Ryzen V8 and JavaScriptCore and 47,445 and 45,854 MiB/s
 on M4. The M4 was on AC power with VM activity. The Ryzen snapshots
 show some concurrent Rust compilation.
+
+### Window schedules
+
+The table compares the two window sizes with the previous eight-word
+pass and existing SWAR. Rates are MiB/s of UTF-8 input, paired across
+opposite module orders.
+
+| Engine and fixture | Existing SWAR | Eight-word pass | 256-byte window | 1 KiB window |
+| --- | ---: | ---: | ---: | ---: |
+| Ryzen V8, mixed text | 19,876 | 7,888 | 18,808 | 20,859 |
+| Ryzen JavaScriptCore, mixed text | 17,160 | 7,055 | 16,030 | 17,444 |
+| Ryzen Wago, mixed text | 11,491 | 6,065 | 11,739 | 12,622 |
+| Ryzen V8, CITM | 26,859 | 33,530 | 43,513 | 42,596 |
+| Ryzen JavaScriptCore, CITM | 18,558 | 52,912 | 56,025 | 53,649 |
+| Ryzen Wago, CITM | 12,162 | 40,676 | 51,700 | 48,189 |
+| M4 V8, mixed text | 19,531 | 11,932 | 17,465 | 22,413 |
+| M4 JavaScriptCore, mixed text | 13,460 | 9,421 | 14,459 | 14,190 |
+| M4 Wago, mixed text | 10,508 | 8,950 | 11,153 | 12,163 |
+| M4 V8, CITM | 25,452 | 60,221 | 64,163 | 60,820 |
+| M4 JavaScriptCore, CITM | 27,053 | 62,247 | 67,472 | 63,794 |
+| M4 Wago, CITM | 14,554 | 54,753 | 59,935 | 54,386 |
+
+Across all 16 cases, the 256-byte window reached 1.31–1.85× existing
+SWAR and 1.16–1.30× the handwritten prefix. The 1 KiB window matched or
+beat existing SWAR on mixed UTF-8 on all six host and engine combinations.
+On Ryzen JavaScriptCore, dense BMP UTF-8 fell from 6,799 MiB/s to 5,447
+with 256-byte windows and 5,646 with 1 KiB windows. Both remain opt-in.
 
 ## Reproduce
 
@@ -78,3 +112,7 @@ the pinned checkout. To verify the original measurements, pass
 `corpora/utf-length/swar-runs/results` in place of `"$base/results"` to
 the reporter. It checks fixture and module hashes and recomputes the
 sample medians.
+
+Run the window comparison by appending
+`plain simd control group8 hand window8 window8k` to both the capture and
+report commands. The [window samples](window-results) use that profile list.
