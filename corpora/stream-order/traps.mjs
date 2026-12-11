@@ -3,13 +3,15 @@ import { readFileSync } from "node:fs";
 
 const variants = [];
 const files = process.argv.slice(2);
+const largeGroups = files[0] === "--large-groups";
+if (largeGroups) files.shift();
 if (!files.length)
   files.push(
     "build/corpora/stream-order.wasm",
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
-const windowSize = 16384;
+const windowSize = largeGroups ? 262144 : 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -20,7 +22,7 @@ for (const path of files) {
       },
     },
   });
-  api.memory.grow(1);
+  api.memory.grow(Math.ceil(windowSize / 65536));
   variants.push(api);
 }
 for (const name of Object.keys(variants[0]).filter(
@@ -45,6 +47,20 @@ for (const name of Object.keys(variants[0]).filter(
       }),
     ),
   ];
+  if (largeGroups) {
+    cases.push(
+      ...[4095, 4096, 4097].map(count => [[1, 70003, 140005], count]),
+      [[103, 101, 100], 4097],
+      [[100, 101, 103], 4097],
+      [[103, 103, 103], 4097],
+      [[windowSize - 16 * 4097, 1, 70003], 4097],
+      ...[0, 1, 2].map(index => {
+        const args = [1, 70003, 140005];
+        args[index] = windowSize - 16 * 4097 + 1;
+        return [args, 4097];
+      }),
+    );
+  }
   for (const [offsets, count] of cases) {
     const result = variants.map((api) => {
       const size = api.memory.buffer.byteLength;

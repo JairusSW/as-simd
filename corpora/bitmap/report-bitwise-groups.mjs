@@ -8,6 +8,7 @@ const suite = process.env.AS_SIMD_BITWISE_SUITE ?? "bitwise-groups";
 const schedules = new Map([
   ["bitwise-groups", ["mixed2", "mixed4", "mixed8", "gp4", "gp8"]],
   ["native-bitwise", ["loads2", "loads4", "loads4r", "loads8", "loads8r"]],
+  ["bitwise-preset", ["auto"]],
 ]);
 assert.ok(schedules.has(suite));
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");

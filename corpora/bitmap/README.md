@@ -87,6 +87,23 @@ to four vectors to avoid exhausting the compiler's GP registers.
 [JavaScriptCore samples](../results/x64-bitwise-groups-bun-mixed4-forward-1048576.jsonl),
 [Wago samples](../results/x64-bitwise-groups-wago-forward-1048576.jsonl).
 
+### Descending SIMD loads for two-input bitwise loops
+
+The native load-order sweep ran two-, four-, and eight-vector groups on
+both hosts. On Ryzen the best bitmap-difference schedules used eight
+vectors for JavaScriptCore and four for Wago, with descending offsets.
+The fastest RAID parity schedules stayed within 4% of the existing
+profile on those two engines at 1 MiB.
+
+Set `AS_SIMD_BITWISE_LOADS=1` to let the x64 JavaScriptCore and Wago profiles
+select the two-input bitwise schedules when their memory spans are known
+to be safe. The grouped loop starts at 64 KiB. The matcher handles AND,
+OR, XOR and AND-NOT over two loads with distinct cursor locals. Three-input
+parity and conditional selection use the regular compiler pipeline.
+[Ryzen native timings](../results/x64-native-bitwise-wago-forward-1048576.jsonl),
+[M4 native timings](../results/arm64-native-bitwise-wago-forward-1048576.jsonl),
+[M4 mixed timings](../results/arm64-bitwise-groups-wago-forward-1048576.jsonl).
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).
@@ -126,6 +143,11 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: mixed bitwise groups' -- \
 node corpora/bitmap/report-bitwise-groups.mjs x64 build/twitter.min.json \
   build/bitwise-groups/results 65536 1048576
 ```
+
+For the native sweep, pass `native-bitwise` as the second build argument
+and set `AS_SIMD_BITWISE_SUITE=native-bitwise` for the measurement and
+reporting commands. Use the same size settings at either architecture.
+Use `bitwise-preset` in both places to reproduce the automatic x64 rule.
 The report commands also accept explicit Wasm and timing directories as their
 second and third arguments. They verify the pinned input and Wasm digests,
 module order, and sample medians before calculating throughput.

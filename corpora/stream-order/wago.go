@@ -46,7 +46,8 @@ func main() {
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
 	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
-	bitwiseGroups := len(os.Args) == 6 && (os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise")
+	bitwiseGroups := len(os.Args) == 6 &&
+		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
@@ -101,6 +102,9 @@ func main() {
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
 		case "native-bitwise":
 			profiles = []string{"plain", "hand", "control", "loads2", "loads4", "loads4r", "loads8", "loads8r"}
+			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
+		case "bitwise-preset":
+			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
 		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
