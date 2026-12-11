@@ -94,6 +94,7 @@ export function groupVectorStores(
 
   const reads = new Map<number, number>();
   let loadCount = 0;
+  let operations = 0;
   function independent(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
     if (n.type !== b.v128) return false;
@@ -116,9 +117,11 @@ export function groupVectorStores(
       case b.LocalGetId:
         return true;
       case b.UnaryId:
+        operations++;
         return independent((n as b.UnaryInfo).value);
       case b.BinaryId:
       case b.SIMDShuffleId: {
+        operations++;
         const pair = n as b.BinaryInfo;
         return independent(pair.left) && independent(pair.right);
       }
@@ -129,6 +132,8 @@ export function groupVectorStores(
   const groupLoads = kind === "loads" || kind === "loads-desc";
   if (!independent(store.value) || !reads.size ||
       (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
+  // Larger expression trees need their intermediate vector registers.
+  if (factor === "auto" && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const get = (index: number) => m.local.get(index, b.i32);
   const getCount = () => get(count);
@@ -159,14 +164,14 @@ export function groupVectorStores(
   }
   const compute: number[] = [];
   const stores: number[] = [];
-  const streams: number[][] = [];
+  const iterationLoads: number[][] = [];
   for (let i = 0; i < width; ++i) {
     const operation = copyStore(body[0], strides, i);
     const value = (b.getExpressionInfo(operation) as b.StoreInfo).value;
     if (groupLoads) {
       const schedule = new HoistVectorLoads(m, func);
       raw._BinaryenStoreSetValue(operation, schedule.schedule(value));
-      streams.push(schedule.loads);
+      iterationLoads.push(schedule.loads);
     } else {
       const slot = raw._BinaryenFunctionAddVar(func, b.v128);
       compute.push(m.local.set(slot, value));
@@ -178,11 +183,11 @@ export function groupVectorStores(
     // Accessing the farthest lane first lets a backend reuse that bounds check
     // for the lower offsets. The complete-span guard already proved all accesses.
     if (kind === "loads-desc") {
-      streams.reverse();
+      iterationLoads.reverse();
       stores.reverse();
     }
     for (let input = 0; input < loadCount; ++input)
-      for (const iteration of streams) compute.push(iteration[input]);
+      for (const iteration of iterationLoads) compute.push(iteration[input]);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
   const counted = kind === "bitwise" || groupLoads;

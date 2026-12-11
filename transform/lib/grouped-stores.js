@@ -65,6 +65,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         return 0;
     const reads = new Map();
     let loadCount = 0;
+    let operations = 0;
     function independent(expr) {
         const n = b.getExpressionInfo(expr);
         if (n.type !== b.v128)
@@ -86,9 +87,11 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             case b.LocalGetId:
                 return true;
             case b.UnaryId:
+                operations++;
                 return independent(n.value);
             case b.BinaryId:
             case b.SIMDShuffleId: {
+                operations++;
                 const pair = n;
                 return independent(pair.left) && independent(pair.right);
             }
@@ -99,6 +102,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const groupLoads = kind === "loads" || kind === "loads-desc";
     if (!independent(store.value) || !reads.size ||
         (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
+        return 0;
+    if (factor === "auto" && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
     const get = (index) => m.local.get(index, b.i32);
@@ -117,14 +122,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     const compute = [];
     const stores = [];
-    const streams = [];
+    const iterationLoads = [];
     for (let i = 0; i < width; ++i) {
         const operation = copyStore(body[0], strides, i);
         const value = b.getExpressionInfo(operation).value;
         if (groupLoads) {
             const schedule = new HoistVectorLoads(m, func);
             raw._BinaryenStoreSetValue(operation, schedule.schedule(value));
-            streams.push(schedule.loads);
+            iterationLoads.push(schedule.loads);
         }
         else {
             const slot = raw._BinaryenFunctionAddVar(func, b.v128);
@@ -135,11 +140,11 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     if (groupLoads) {
         if (kind === "loads-desc") {
-            streams.reverse();
+            iterationLoads.reverse();
             stores.reverse();
         }
         for (let input = 0; input < loadCount; ++input)
-            for (const iteration of streams)
+            for (const iteration of iterationLoads)
                 compute.push(iteration[input]);
     }
     const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
