@@ -287,3 +287,17 @@ checks the span and aliasing guard. The original scheduler handles other
 sizes. Set `AS_SIMD_STREAM_PRESET=0` to isolate the previous build.
 Use `--pairs-preset` in place of `--pairs` in the measurement command to
 compare the default directly with handwritten SIMD on V8.
+
+At 16 KiB on M4 V8, the default reached these rates in MiB/s:
+
+| Kernel | Previous transform | ARM64 V8 default |
+| --- | ---: | ---: |
+| PCM mix | 51,022 | 71,413 |
+| PCM residual | 49,380 | 72,738 |
+| Luma blend | 50,137 | 72,459 |
+| Bitmap difference | 50,338 | 72,988 |
+
+At 16 KiB the default gained 44% across the four kernels and matched
+the four-vector handwritten loops in direct comparisons. Across all
+24 programs, it gained 6.1% over the previous transform at that size.
+[Default-build samples](pair-preset-results).
