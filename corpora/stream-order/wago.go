@@ -40,6 +40,7 @@ func main() {
 		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"}
 	scalar := []string{}
 	widthSweep := false
+	armStreams := len(os.Args) == 6 && os.Args[5] == "arm64-streams"
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
@@ -71,9 +72,9 @@ func main() {
 		case "bitmap-schedule":
 			profiles = []string{"plain", "control", "cursor", "group", "mixed", "words", "wide", "relative"}
 			kernels = []string{"raidParity"}
-		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows":
+		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
-			if suite == "native-windows" {
+			if suite == "native-windows" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}
 			}
 			if suite == "stream-sweep" {
@@ -94,7 +95,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -105,11 +106,15 @@ func main() {
 		if widthSweep && length < 65536 {
 			kernels = []string{"pcmMix", "lumaBlend"}
 		}
+		if armStreams && length < 65536 {
+			kernels = []string{"pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"}
+			scalar = nil
+		}
 	}
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	calls := 33554432 / length
-	if widthSweep {
+	if widthSweep || armStreams {
 		calls = min(calls, 32768)
 	}
 	if len(payload) == 0 {

@@ -13,7 +13,7 @@ const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
 for (const file of readdirSync(receipts)) {
-  const wago = /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
+  const wago = /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort|streams)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
   const js = /^(hub|arm64)-window-(native|overlap|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
   if (!wago && !js) continue;
   const rows = parse(file);
@@ -29,21 +29,26 @@ for (const file of readdirSync(receipts)) {
       "native-overlap": ["native", "current", "roll4", "3", "4", "overlap", "zero"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
+      streams: ["plain", "hand", "control", "auto"],
     };
-    const kernels = suite === "cohort" ? 24 : 3;
+    const streams = suite === "streams";
+    const cohort = suite === "cohort" || streams;
+    const kernels = cohort ? (streams && Number(size) < 65536 ? 5 : 24) : 3;
     assert.equal(rows.length, kernels * expected[suite].length);
     for (const a of rows) {
       assert.ok(expected[suite].includes(a.name));
       const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
       for (const [row, order] of [[a, "forward"], [opposite, "reverse"]]) {
-        const module = suite === "cohort" ? `cohort/${arm64 ? "wago-arm64" : "wago"}/${a.name}` : a.name;
+        const module = cohort ? `cohort/${arm64 ? "wago-arm64" : "wago"}${streams ? "-streams" : ""}/${a.name}` : a.name;
         assert.equal(row.sha256, digest(module));
         assert.equal(row.inputSha256, inputDigest);
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.arch, arm64 ? "arm64" : "amd64");
         assert.equal(row.order, order);
         assert.equal(row.size, Number(size));
-        assert.equal(row.calls, suite === "cohort" ? 33554432 / row.size : Math.min(16777216 / row.size, 32768));
+        assert.equal(row.calls, cohort
+          ? (streams ? Math.min(33554432 / row.size, 32768) : 33554432 / row.size)
+          : Math.min(16777216 / row.size, 32768));
         assert.equal(row.samplesNS.length, 9);
         assert.equal(row.medianNS, median(row.samplesNS));
       }
