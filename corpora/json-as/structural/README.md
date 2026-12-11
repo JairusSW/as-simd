@@ -117,6 +117,13 @@ and from 16,295 to 14,226 MiB/s. The native SIMD defaults stayed with the
 previous schedule. [Mask samples](results/arm64-experiments),
 [boxed fallback samples](results/arm64-polyfill).
 
+On Ryzen, separate opening and closing masks changed V8's Canada rate from
+16,697 to 23,578 MiB/s and CITM from 14,261 to 16,300 MiB/s against the
+existing opt-in `bits` schedule. JavaScriptCore went from 15,888 to 19,292
+MiB/s on CITM and from 20,801 to 19,169 MiB/s on Twitter. Wago went from
+18,117 to 19,853 MiB/s on Canada and from 9,682 to 8,832 MiB/s on Twitter.
+[Ryzen mask samples](results/x64-experiments).
+
 ```sh
 node corpora/json-as/structural/build.mjs "$arch" experiments
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
@@ -173,6 +180,11 @@ The paired AC-power CITM run compared the two SIMD-free builds directly.
 | Wago | 53 MiB/s | 2,189 MiB/s | 41.7× |
 
 [Raw paired samples](results/arm64-word-pair).
+
+On Ryzen, the allocation-free fallback scanned CITM at 2,151 MiB/s on V8,
+2,002 MiB/s on JavaScriptCore, and 1,765 MiB/s on Wago. The paired plain SIMD
+rates were 12,029, 12,398, and 9,114 MiB/s respectively.
+[Ryzen word-scan samples](results/x64-words).
 
 ```sh
 node corpora/json-as/structural/build.mjs "$arch" words
