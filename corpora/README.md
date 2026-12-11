@@ -596,12 +596,15 @@ The packed variant uses **sixteen independent four-bit elements inside each 64-b
 
 The plain inputs in `alu-mix/automatic.ts` and `alu-mix/automatic-packed.ts` use SIMD throughout. For an eligible x64 loop the transform splits the 128-bit expression into two 64-bit words on selected iterations. It recognizes lane-local arithmetic, shifts, Boolean operations, constants and intermediate locals. It limits the rewrite to a single source load and destination store in private memory. Both words are computed before storing, including when the source overlaps the destination.
 
-| Automatic vs same-source plain SIMD, Ryzen 64 KiB | V8 | JavaScriptCore |
+The rates are per-module medians in MiB/s of input. The speedups are the
+medians of the paired round ratios.
+
+| Ryzen 64 KiB, plain SIMD → automatic | V8 | JavaScriptCore |
 | --- | ---: | ---: |
-| One 64-bit hash finalizer | 1.33× | 1.43× |
-| Four hash finalizers | 1.84× | 2.07× |
-| Four xorshift64 advances | 1.19× | 1.37× |
-| Four packed GF(16) doublings | 1.38× | 1.09× |
+| One 64-bit hash finalizer | 8,589 → 11,324 (1.32×) | 6,225 → 8,871 (1.43×) |
+| Four hash finalizers | 1,527 → 2,804 (1.84×) | 1,149 → 2,377 (2.07×) |
+| Four xorshift64 advances | 8,960 → 10,659 (1.19×) | 4,328 → 5,931 (1.37×) |
+| Four packed GF(16) doublings | 4,377 → 6,021 (1.38×) | 6,887 → 7,465 (1.09×) |
 
 The automatic four-round field loop reached 1.02× the handwritten half-GP schedule on V8. For four hash finalizers on JavaScriptCore, it selected GP arithmetic throughout the main unrolled loop and measured 0.99× the pure-GP handwritten version. Single field doublings and byte population counts retained SIMD. The ordinary unroller can also affect the comparison to plain SIMD. Set `AS_SIMD_MIXED_LANES=0` to isolate the GP scheduling change. [V8 plain](results/hub-auto-plain-node-auto.jsonl), [JavaScriptCore plain](results/hub-auto-plain-bun-auto.jsonl), [packed plain](results/hub-auto-plain-node-auto-packed.jsonl), [handwritten packed](results/hub-auto-mix-node-packed-2.jsonl), [handwritten GP](results/hub-auto-mix-bun-gp-4.jsonl), [V8 schedule alone](results/hub-auto-mix-node-auto-packed-0.jsonl).
 
