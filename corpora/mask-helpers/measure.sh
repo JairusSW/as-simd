@@ -30,6 +30,12 @@ case "${MASK_HELPERS_SWEEP:-helpers}" in
     candidate=pcm-mix1
     suite=pcm-mask-mix
     ;;
+  scratch)
+    fixtures=pcm16
+    controls="scratch-control hand plain"
+    candidate=scratch
+    suite=word-mask-scratch
+    ;;
   *) exit 2 ;;
 esac
 mkdir -p "$out"

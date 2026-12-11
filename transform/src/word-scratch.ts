@@ -33,31 +33,187 @@ const pureIntegers = new Set([
   b.WrapInt64,
 ]);
 
-/**
- * Put overwritten scratch values and their readers in locals. The last
- * definition before a call, trap, or control-flow edge remains visible in the
- * global. This also handles scratch words with live reads in other functions.
- */
-export function localizeWordScratch(m: b.Module): number {
-  if (
-    m.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything) ||
-    (m.hasMemory() && m.getMemoryInfo().shared)
-  )
-    return 0;
+function privateWords(m: b.Module, accept: (name: string) => boolean): Set<string> {
   const exports = new Set<string>();
   for (let i = 0; i < m.getNumExports(); i++)
     exports.add(b.getExportInfo(m.getExportByIndex(i)).value);
   const words = new Set<string>();
   for (let i = 0; i < m.getNumGlobals(); i++) {
     const word = b.getGlobalInfo(m.getGlobalByIndex(i));
-    if (
-      word.type === b.i64 &&
-      word.mutable &&
-      word.init &&
-      !exports.has(word.name)
-    )
+    if (word.type === b.i64 && word.mutable && word.init && !exports.has(word.name) && accept(word.name))
       words.add(word.name);
   }
+  return words;
+}
+
+const sharedState = (m: b.Module) =>
+  !!(m.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything)) ||
+  (m.hasMemory() && m.getMemoryInfo().shared);
+
+/** Scratch state fits in a local when every global read follows a write in
+ * the same straight-line region of its own function. A caller or another
+ * export then cannot read the value across a call, return, or trap. */
+export function privatizeWordScratch(m: b.Module): number {
+  if (sharedState(m)) return 0;
+  const words = privateWords(m, name => /\/__as_simd_(?:v128|i8x16|i16x8|i32x4|i64x2)_hi$/.test(name));
+  if (!words.size) return 0;
+  const written = new Set<string>();
+  function inspect(expr: number): void {
+    if (!expr || !words.size) return;
+    if (b.getExpressionId(expr) === b.UnreachableId) {
+      written.clear();
+      return;
+    }
+    const n = b.getExpressionInfo(expr);
+    switch (n.id) {
+      case b.ConstId:
+      case b.LocalGetId:
+      case b.NopId:
+      case b.MemorySizeId:
+        return;
+      case b.GlobalGetId: {
+        const { name } = n as b.GlobalGetInfo;
+        if (!written.has(name)) words.delete(name);
+        return;
+      }
+      case b.GlobalSetId: {
+        const { name, value } = n as b.GlobalSetInfo;
+        inspect(value);
+        if (words.has(name)) written.add(name);
+        return;
+      }
+      case b.UnaryId:
+      case b.DropId:
+      case b.LocalSetId:
+        inspect((n as b.UnaryInfo | b.DropInfo | b.LocalSetInfo).value);
+        return;
+      case b.BinaryId: {
+        const { left, right } = n as b.BinaryInfo;
+        inspect(left);
+        inspect(right);
+        return;
+      }
+      case b.SelectId: {
+        const { ifTrue, ifFalse, condition } = n as b.SelectInfo;
+        inspect(ifTrue);
+        inspect(ifFalse);
+        inspect(condition);
+        return;
+      }
+      case b.LoadId:
+        inspect((n as b.LoadInfo).ptr);
+        return;
+      case b.StoreId: {
+        const { ptr, value } = n as b.StoreInfo;
+        inspect(ptr);
+        inspect(value);
+        return;
+      }
+      case b.BlockId: {
+        const { name, children } = n as b.BlockInfo;
+        if (name) written.clear();
+        children.forEach(inspect);
+        if (name) written.clear();
+        return;
+      }
+      case b.IfId: {
+        const { condition, ifTrue, ifFalse } = n as b.IfInfo;
+        inspect(condition);
+        written.clear();
+        inspect(ifTrue);
+        written.clear();
+        inspect(ifFalse);
+        break;
+      }
+      case b.LoopId:
+        written.clear();
+        inspect((n as b.LoopInfo).body);
+        break;
+      case b.CallId:
+      case b.CallIndirectId: {
+        const call = n as b.CallInfo | b.CallIndirectInfo;
+        call.operands.forEach(inspect);
+        if (call.id === b.CallIndirectId) inspect((call as b.CallIndirectInfo).target);
+        break;
+      }
+      case b.ReturnId:
+        inspect((n as b.ReturnInfo).value);
+        break;
+      case b.BreakId:
+      case b.SwitchId: {
+        const branch = n as b.BreakInfo | b.SwitchInfo;
+        inspect(branch.value);
+        inspect(branch.condition);
+        break;
+      }
+      case b.MemoryCopyId: {
+        const { dest, source, size } = n as b.MemoryCopyInfo;
+        inspect(dest);
+        inspect(source);
+        inspect(size);
+        return;
+      }
+      case b.MemoryFillId: {
+        const { dest, value, size } = n as b.MemoryFillInfo;
+        inspect(dest);
+        inspect(value);
+        inspect(size);
+        return;
+      }
+      case b.MemoryGrowId:
+        inspect((n as b.MemoryGrowInfo).delta);
+        return;
+      default:
+        // An opaque expression could read a candidate or branch around a write.
+        words.clear();
+        return;
+    }
+    written.clear();
+  }
+  try {
+    for (let i = 0; i < m.getNumFunctions() && words.size; i++) {
+      written.clear();
+      inspect(b.getFunctionInfo(m.getFunctionByIndex(i)).body);
+    }
+  } catch {
+    return 0;
+  }
+  if (!words.size) return 0;
+
+  let rewrites = 0;
+  class Replace extends ExpressionRewriter {
+    private readonly slots = new Map<string, number>();
+    runFunction(fn: number): void {
+      this.slots.clear();
+      super.runFunction(fn);
+    }
+    protected rewrite(expr: number): number {
+      const id = b.getExpressionId(expr);
+      if (id !== b.GlobalGetId && id !== b.GlobalSetId) return expr;
+      const n = b.getExpressionInfo(expr) as b.GlobalGetInfo | b.GlobalSetInfo;
+      if (!words.has(n.name)) return expr;
+      let slot = this.slots.get(n.name);
+      if (slot === undefined) {
+        slot = raw._BinaryenFunctionAddVar(this.currentFunction, b.i64);
+        this.slots.set(n.name, slot);
+      }
+      rewrites++;
+      return id === b.GlobalGetId ? m.local.get(slot, b.i64) :
+        m.local.set(slot, (n as b.GlobalSetInfo).value);
+    }
+  }
+  new Replace(m).run();
+  return rewrites;
+}
+
+/**
+ * Put overwritten scratch values and their readers in locals. The last
+ * definition before a call, trap, or control-flow edge remains visible in the
+ * global. This also handles scratch words with live reads in other functions.
+ */
+export function localizeWordScratch(m: b.Module): number {
+  if (sharedState(m)) return 0;
+  const words = privateWords(m, () => true);
   if (!words.size) return 0;
 
   let rewrites = 0;

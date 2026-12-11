@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import binaryen from "assemblyscript/binaryen";
-import { localizeWordScratch } from "../lib/word-scratch.js";
+import { localizeWordScratch, privatizeWordScratch } from "../lib/word-scratch.js";
 
 const wasm = binaryen.parseText(`(module
   (import "env" "observe" (func $observe (result i64)))
@@ -59,3 +59,42 @@ for (const candidate of [original, wasm.emitBinary()]) {
 console.log(
   "Scratch localization preserved calls, traps, branch exits and exported globals.",
 );
+
+const opts = binaryen.parseText(`(module
+  (import "env" "replace" (func $replace))
+  (memory 1)
+  (global $lib/__as_simd_v128_hi (mut i64) (i64.const 0))
+  (global $lib/__as_simd_i16x8_hi (mut i64) (i64.const 0))
+  (global $lib/__as_simd_i8x16_hi (mut i64) (i64.const 15))
+  (func (export "localPair") (param i64) (result i64)
+    (global.set $lib/__as_simd_v128_hi (local.get 0))
+    (global.set $lib/__as_simd_v128_hi
+      (i64.or (global.get $lib/__as_simd_v128_hi) (i64.const 256)))
+    (global.get $lib/__as_simd_v128_hi))
+  (func (export "write") (param i64)
+    (global.set $lib/__as_simd_i16x8_hi (local.get 0)))
+  (func (export "afterCall") (result i64)
+    (global.set $lib/__as_simd_i16x8_hi (i64.const 7))
+    (call $replace)
+    (global.get $lib/__as_simd_i16x8_hi))
+  (func (export "afterBranch") (param i32) (result i64)
+    (if (local.get 0) (then (global.set $lib/__as_simd_i8x16_hi (i64.const 39))))
+    (global.get $lib/__as_simd_i8x16_hi)))`);
+const before = opts.emitBinary();
+assert.equal(privatizeWordScratch(opts), 4);
+assert.equal(opts.validate(), 1);
+for (const candidate of [before, opts.emitBinary()]) {
+  let api;
+  const { instance } = await WebAssembly.instantiate(candidate, {
+    env: { replace: () => {
+      assert.equal(api.localPair(10n), 266n);
+      api.write(80n);
+    } },
+  });
+  api = instance.exports;
+  assert.equal(api.afterCall(), 80n);
+  assert.equal(api.afterBranch(0), 15n);
+  assert.equal(api.afterBranch(1), 39n);
+  assert.equal(api.afterBranch(0), 39n);
+}
+console.log("Scratch privatization moved local pairs and preserved reads across calls and branches.");

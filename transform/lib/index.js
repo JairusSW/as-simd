@@ -20,7 +20,7 @@ import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
 import { StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
-import { localizeWordScratch } from "./word-scratch.js";
+import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
 import { lowerUtfValidatorWords, mergeUtfValidatorChunks, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
@@ -323,7 +323,7 @@ export default class AsSimdTransform extends Transform {
         const scratchMode = process.env["AS_SIMD_WORD_SCRATCH"] ??
             (this.fallbackSources && wordProfileEnabled("AS_SIMD_WORD_SCRATCH") ? "1" : undefined);
         if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
-            (scratchMode === "1" || scratchMode === "expose")) {
+            (scratchMode === "1" || scratchMode === "expose" || scratchMode === "private")) {
             const level = binaryen.getOptimizeLevel();
             const shrink = binaryen.getShrinkLevel();
             try {
@@ -341,6 +341,13 @@ export default class AsSimdTransform extends Transform {
                     module.runPasses(["simplify-locals", "vacuum"]);
                 if (debug)
                     console.error(`[as-simd] localized ${scratch} word scratch accesses`);
+            }
+            else if (scratchMode === "private") {
+                scratch = privatizeWordScratch(module);
+                if (scratch)
+                    module.runPasses(["simplify-locals", "remove-unused-module-elements", "vacuum"]);
+                if (debug)
+                    console.error(`[as-simd] privatized ${scratch} word scratch accesses`);
             }
         }
         return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +

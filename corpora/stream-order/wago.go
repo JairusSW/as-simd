@@ -96,6 +96,10 @@ func main() {
 			profiles = []string{"pcm-simd", "pcm-mix1", "pcm-mix2", "pcm-gp"}
 			kernels = []string{"quietBlocks"}
 			scalar = kernels
+		case "word-mask-scratch":
+			profiles = []string{"plain", "scratch-control", "scratch", "hand"}
+			kernels = []string{"quietBlocks"}
+			scalar = kernels
 		case "utf16-length-group":
 			profiles = []string{"plain", "control", "hand1", "hand2", "hand3", "hand4"}
 			kernels = []string{"utf8_length_from_utf16"}

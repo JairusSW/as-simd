@@ -28,22 +28,186 @@ const pureIntegers = new Set([
     b.ExtendUInt32,
     b.WrapInt64,
 ]);
-export function localizeWordScratch(m) {
-    if (m.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything) ||
-        (m.hasMemory() && m.getMemoryInfo().shared))
-        return 0;
+function privateWords(m, accept) {
     const exports = new Set();
     for (let i = 0; i < m.getNumExports(); i++)
         exports.add(b.getExportInfo(m.getExportByIndex(i)).value);
     const words = new Set();
     for (let i = 0; i < m.getNumGlobals(); i++) {
         const word = b.getGlobalInfo(m.getGlobalByIndex(i));
-        if (word.type === b.i64 &&
-            word.mutable &&
-            word.init &&
-            !exports.has(word.name))
+        if (word.type === b.i64 && word.mutable && word.init && !exports.has(word.name) && accept(word.name))
             words.add(word.name);
     }
+    return words;
+}
+const sharedState = (m) => !!(m.getFeatures() & (b.Features.MultiMemory | b.Features.SharedEverything)) ||
+    (m.hasMemory() && m.getMemoryInfo().shared);
+export function privatizeWordScratch(m) {
+    if (sharedState(m))
+        return 0;
+    const words = privateWords(m, name => /\/__as_simd_(?:v128|i8x16|i16x8|i32x4|i64x2)_hi$/.test(name));
+    if (!words.size)
+        return 0;
+    const written = new Set();
+    function inspect(expr) {
+        if (!expr || !words.size)
+            return;
+        if (b.getExpressionId(expr) === b.UnreachableId) {
+            written.clear();
+            return;
+        }
+        const n = b.getExpressionInfo(expr);
+        switch (n.id) {
+            case b.ConstId:
+            case b.LocalGetId:
+            case b.NopId:
+            case b.MemorySizeId:
+                return;
+            case b.GlobalGetId: {
+                const { name } = n;
+                if (!written.has(name))
+                    words.delete(name);
+                return;
+            }
+            case b.GlobalSetId: {
+                const { name, value } = n;
+                inspect(value);
+                if (words.has(name))
+                    written.add(name);
+                return;
+            }
+            case b.UnaryId:
+            case b.DropId:
+            case b.LocalSetId:
+                inspect(n.value);
+                return;
+            case b.BinaryId: {
+                const { left, right } = n;
+                inspect(left);
+                inspect(right);
+                return;
+            }
+            case b.SelectId: {
+                const { ifTrue, ifFalse, condition } = n;
+                inspect(ifTrue);
+                inspect(ifFalse);
+                inspect(condition);
+                return;
+            }
+            case b.LoadId:
+                inspect(n.ptr);
+                return;
+            case b.StoreId: {
+                const { ptr, value } = n;
+                inspect(ptr);
+                inspect(value);
+                return;
+            }
+            case b.BlockId: {
+                const { name, children } = n;
+                if (name)
+                    written.clear();
+                children.forEach(inspect);
+                if (name)
+                    written.clear();
+                return;
+            }
+            case b.IfId: {
+                const { condition, ifTrue, ifFalse } = n;
+                inspect(condition);
+                written.clear();
+                inspect(ifTrue);
+                written.clear();
+                inspect(ifFalse);
+                break;
+            }
+            case b.LoopId:
+                written.clear();
+                inspect(n.body);
+                break;
+            case b.CallId:
+            case b.CallIndirectId: {
+                const call = n;
+                call.operands.forEach(inspect);
+                if (call.id === b.CallIndirectId)
+                    inspect(call.target);
+                break;
+            }
+            case b.ReturnId:
+                inspect(n.value);
+                break;
+            case b.BreakId:
+            case b.SwitchId: {
+                const branch = n;
+                inspect(branch.value);
+                inspect(branch.condition);
+                break;
+            }
+            case b.MemoryCopyId: {
+                const { dest, source, size } = n;
+                inspect(dest);
+                inspect(source);
+                inspect(size);
+                return;
+            }
+            case b.MemoryFillId: {
+                const { dest, value, size } = n;
+                inspect(dest);
+                inspect(value);
+                inspect(size);
+                return;
+            }
+            case b.MemoryGrowId:
+                inspect(n.delta);
+                return;
+            default:
+                words.clear();
+                return;
+        }
+        written.clear();
+    }
+    try {
+        for (let i = 0; i < m.getNumFunctions() && words.size; i++) {
+            written.clear();
+            inspect(b.getFunctionInfo(m.getFunctionByIndex(i)).body);
+        }
+    }
+    catch {
+        return 0;
+    }
+    if (!words.size)
+        return 0;
+    let rewrites = 0;
+    class Replace extends ExpressionRewriter {
+        slots = new Map();
+        runFunction(fn) {
+            this.slots.clear();
+            super.runFunction(fn);
+        }
+        rewrite(expr) {
+            const id = b.getExpressionId(expr);
+            if (id !== b.GlobalGetId && id !== b.GlobalSetId)
+                return expr;
+            const n = b.getExpressionInfo(expr);
+            if (!words.has(n.name))
+                return expr;
+            let slot = this.slots.get(n.name);
+            if (slot === undefined) {
+                slot = raw._BinaryenFunctionAddVar(this.currentFunction, b.i64);
+                this.slots.set(n.name, slot);
+            }
+            rewrites++;
+            return id === b.GlobalGetId ? m.local.get(slot, b.i64) :
+                m.local.set(slot, n.value);
+        }
+    }
+    new Replace(m).run();
+    return rewrites;
+}
+export function localizeWordScratch(m) {
+    if (sharedState(m))
+        return 0;
+    const words = privateWords(m, () => true);
     if (!words.size)
         return 0;
     let rewrites = 0;

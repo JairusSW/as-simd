@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 const dir = process.argv[2];
 const names = ["plain", "control", "auto", "hand", "range", "simd-control", "simd-range",
-  "pcm-simd", "pcm-mix1", "pcm-mix2", "pcm-gp"];
+  "pcm-simd", "pcm-mix1", "pcm-mix2", "pcm-gp", "scratch-control", "scratch"];
 const modules = await Promise.all(names.map(async name => {
   const bytes = readFileSync(dir + "/" + name + ".wasm");
   const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
@@ -15,6 +15,7 @@ const modules = await Promise.all(names.map(async name => {
 assert.notDeepEqual(modules[1].bytes, modules[2].bytes);
 assert.notDeepEqual(modules[2].bytes, modules[4].bytes);
 assert.notDeepEqual(modules[5].bytes, modules[6].bytes);
+assert.notDeepEqual(modules.at(-2).bytes, modules.at(-1).bytes);
 const input = new Uint8Array(65568);
 const samples = new DataView(input.buffer);
 let state = 52;

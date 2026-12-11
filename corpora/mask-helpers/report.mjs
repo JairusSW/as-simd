@@ -13,6 +13,7 @@ const modes = {
   ranges: ["range", "plain", "auto", "hand"],
   "simd-ranges": ["simd-range", "plain", "simd-control", "hand"],
   "pcm-mix": ["pcm-mix1", "pcm-simd", "pcm-mix2", "pcm-gp"],
+  scratch: ["scratch", "scratch-control", "hand", "plain"],
 };
 assert.ok(Object.hasOwn(modes, sweep));
 const [candidate, ...controls] = modes[sweep];

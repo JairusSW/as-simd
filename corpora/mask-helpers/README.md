@@ -32,11 +32,11 @@ AC power and 64 KiB buffers, alternating module order.
 ## Bounded PCM16 levels
 
 The quiet PCM kernel accepts eight signed samples in the interval
-−512 through 511. For SIMD-free builds, `AS_SIMD_WORD_RANGES=1` combines the
+−512 through 511. For SIMD-free builds at `-O3`, the transform combines the
 two comparisons into a guarded word addition and an outside-range mask.
 The transform matches intervals whose size is a power of two. It preserves
 the saved lane comparison and combined predicate that explicit SWAR callers
-can read.
+can read. Set `AS_SIMD_WORD_RANGES=0` to use the separate comparisons.
 
 `AS_SIMD_VECTOR_RANGES=1` combines two signed SIMD bounds using one wrapping
 bias and one comparison, including cases where the first comparison saves
@@ -61,6 +61,21 @@ MiB/s respectively. The compiler profiles keep the existing instruction
 mix for this kernel. [SIMD range samples](results/arm64-simd-ranges),
 [packed range samples](results/arm64-ranges), [mix samples](results/arm64-pcm-mix).
 
+`AS_SIMD_WORD_SCRATCH=private` inlines the packed-word helpers and localizes
+fallback scratch slots whose reads all have a preceding write in the same
+straight-line region. The paired control uses the same inlining and cleanup
+without privatizing the slots.
+
+| M4 Max PCM16, MiB/s | Paired control | Private scratch | Handwritten SWAR |
+| --- | ---: | ---: | ---: |
+| V8 | 15,513 | 19,074 | 22,607 |
+| JavaScriptCore | 17,148 | 27,140 | 23,265 |
+| Wago | 11,162 | 15,401 | 14,097 |
+
+The V8 and JavaScriptCore handwritten rates come from separate paired runs.
+The alternate compiler mode preserves scratch reads across calls and
+branches when analysis finds those reads. [Scratch samples](results/arm64-scratch).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the Twitter fixture from json-as revision
@@ -80,5 +95,5 @@ node corpora/mask-helpers/report.mjs "$arch" build/twitter.min.json build/mask-h
 
 Run `node corpora/mask-helpers/range-scratch.mjs` to check range semantics and
 the saved scratch words. Set `MASK_HELPERS_SWEEP` to `ranges`, `simd-ranges`,
-or `pcm-mix` for the corresponding PCM sweep. Use a separate receipt
+`pcm-mix`, or `scratch` for the corresponding PCM sweep. Use a separate receipt
 directory for each sweep and pass the same setting to the reporter.
