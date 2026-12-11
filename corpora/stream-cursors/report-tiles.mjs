@@ -10,6 +10,7 @@ const inputHash = hash(input);
 const suiteProfiles = {
   "buffer-addressing-auto": ["plain", "control", "end", "auto4", "auto8"],
   "buffer-addressing": ["plain", "control", "cursor", "index", "end", "aligned"],
+  "buffer-addressing-preset": ["plain", "hand", "control", "auto"],
   "stream-tiles": ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"],
   "stream-pairs": ["plain", "hand", "control", "pairs4", "pairs8", "pairs8r", "pairs4m"],
   "stream-pipeline": ["plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"],
@@ -40,7 +41,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(buffer-addressing(?:-auto)?|stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -54,7 +55,9 @@ for (const file of readdirSync(receipts)) {
   const guardedDots = suite === "guarded-byte-dots";
   const strictDots = suite === "strict-byte-dots" || guardedDots;
   const adler = suite.startsWith("adler-");
+  const bufferPreset = suite === "buffer-addressing-preset";
   const dir = byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
+    bufferPreset ? join("build/buffer-addressing", "preset") :
     suite.startsWith("word-capture") ? join("build/word-captures", arch) :
     suite === "word-lane-algebra" || suite === "adler-groups"
       ? join("build", suite, arch) : join("build",
@@ -62,7 +65,8 @@ for (const file of readdirSync(receipts)) {
           suite === "stream-tile-preset" ? "stream-tiles" : compact ? "stream-pipeline" :
           suite === "batch-single-refine" ? "batch-single" : suite, arch, engine);
   const moduleHash = profile => hash(join(dir, (adler ? "app-" : byteDots ? "dot-" : "") + profile + ".wasm"));
-  const kernels = adler ? 1 : guardedDots ? 2 : constantDots || suite.startsWith("buffer-addressing") ? 5 : byteDots ? 4 : 24;
+  const bufferKernels = suite.startsWith("buffer-addressing") && !bufferPreset;
+  const kernels = adler ? 1 : guardedDots ? 2 : constantDots || bufferKernels ? 5 : byteDots ? 4 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-out=build/stream-tiles/arm64/wago
+out=build/buffer-addressing/preset
 asc=node_modules/.bin/asc
 mkdir -p "$out"
 unset AS_SIMD_GROUPED_STORES AS_SIMD_END_INDEX
