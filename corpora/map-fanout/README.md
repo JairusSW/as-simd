@@ -29,8 +29,11 @@ Against the prior optimizer at 1 MiB, Wago gained 56% for exposure, 58%
 for PCM residual, and 22% for conjugation. The automatic schedule
 reached 0.95–1.08× the grouped handwritten code in the same run.
 [Prior optimizer and grouped handwritten controls](forward-results/arm64-control).
-The ARM64 V8 exposure and PCM pipelines gained 40–41% over their prior
-optimizer at 1 MiB. [Three input sizes and grouped handwriting](forward-results/arm64-tuned).
+In the selected ARM64 V8 build at 1 MiB, exposure reached **28,681 MiB/s**
+from **21,028** and PCM residual reached **24,213 MiB/s** from **17,985**.
+Conjugation kept its existing schedule and stayed within 1% of the control
+at both sizes. [Selected V8 comparison](forward-results/arm64-selected-v8).
+[Three input sizes and grouped handwriting](forward-results/arm64-tuned).
 
 ```sh
 arch=arm64

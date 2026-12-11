@@ -1,0 +1,12 @@
+{"arch":"arm64","engine":"v8","bytes":1048576,"name":"exposureAndHighlights","profile":"default","base":"hand4","baseline":27948.338409743305,"rate":28683.023466146664}
+{"arch":"arm64","engine":"v8","bytes":1048576,"name":"mixAndResidual","profile":"default","base":"hand4","baseline":26666.717014031354,"rate":25507.976509691314}
+{"arch":"arm64","engine":"v8","bytes":1048576,"name":"gainAndConjugate","profile":"default","base":"hand4","baseline":26107.750878054554,"rate":24307.413392699757}
+{"arch":"arm64","engine":"v8","bytes":65536,"name":"exposureAndHighlights","profile":"default","base":"hand4","baseline":24519.393573185014,"rate":28743.051855710735}
+{"arch":"arm64","engine":"v8","bytes":65536,"name":"mixAndResidual","profile":"default","base":"hand4","baseline":23044.178972712074,"rate":23471.025641822675}
+{"arch":"arm64","engine":"v8","bytes":65536,"name":"gainAndConjugate","profile":"default","base":"hand4","baseline":25211.229620625938,"rate":28392.47534910057}
+{"arch":"arm64","engine":"v8","bytes":1048576,"name":"exposureAndHighlights","profile":"default","base":"plain","baseline":21027.566058259763,"rate":28680.829638538842}
+{"arch":"arm64","engine":"v8","bytes":1048576,"name":"mixAndResidual","profile":"default","base":"plain","baseline":17985.24202144777,"rate":24212.555097930606}
+{"arch":"arm64","engine":"v8","bytes":1048576,"name":"gainAndConjugate","profile":"default","base":"plain","baseline":24215.27928903499,"rate":24237.012489249882}
+{"arch":"arm64","engine":"v8","bytes":65536,"name":"exposureAndHighlights","profile":"default","base":"plain","baseline":24044.200655372457,"rate":28071.250009053296}
+{"arch":"arm64","engine":"v8","bytes":65536,"name":"mixAndResidual","profile":"default","base":"plain","baseline":17287.500401809895,"rate":25419.658926339314}
+{"arch":"arm64","engine":"v8","bytes":65536,"name":"gainAndConjugate","profile":"default","base":"plain","baseline":27771.423178102115,"rate":27499.397262890277}
