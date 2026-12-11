@@ -26,6 +26,7 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
+import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
 import {
@@ -374,6 +375,7 @@ export function lowerWordExpressions(
   prefix: string,
   injected: readonly string[],
   inlineHelpers: false | "masks" | "all",
+  byteCounts: string,
   statement?: (text: string) => Statement,
 ): string[] {
   const reserved = new Set([
@@ -432,8 +434,10 @@ export function lowerWordExpressions(
     const offset = i64_to_f64(expr.value);
     return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
   };
-  const helpers = new Map<string, string>();
-  const definitions: string[] = [];
+  const definitions = byteCounts === "1" || byteCounts === "direct" || byteCounts === "pack"
+    ? lowerWordByteCounts(source, prefix, injected, byteCounts)
+    : [];
+  const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
   const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
   const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
   const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"

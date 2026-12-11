@@ -1,0 +1,322 @@
+import {
+  BinaryExpression, BlockStatement, CallExpression, CommonFlags, DeclarationStatement,
+  DecoratorKind, Expression, ExpressionStatement, FunctionDeclaration, IdentifierExpression,
+  ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression,
+  PropertyAccessExpression, ReturnStatement, Source, Token, UnaryPrefixExpression, VariableDeclaration, VariableStatement,
+} from "assemblyscript/dist/assemblyscript.js";
+import { genericLaneType, simpleType, walk } from "./source-tree.js";
+
+const boolean = new Map<number, (a: number, b: number) => number>([
+  [Token.Ampersand, (a, b) => a & b], [Token.Bar, (a, b) => a | b], [Token.Caret, (a, b) => a ^ b],
+]);
+const compares = new Map<string, (a: number, b: number) => boolean>([
+  ["eq", (a, b) => a === b], ["ne", (a, b) => a !== b],
+  ["lt_u", (a, b) => a < b], ["le_u", (a, b) => a <= b],
+  ["gt_u", (a, b) => a > b], ["ge_u", (a, b) => a >= b],
+  ["lt_s", (a, b) => (a ^ 128) < (b ^ 128)], ["le_s", (a, b) => (a ^ 128) <= (b ^ 128)],
+  ["gt_s", (a, b) => (a ^ 128) > (b ^ 128)], ["ge_s", (a, b) => (a ^ 128) >= (b ^ 128)],
+]);
+
+function laneName(call: CallExpression, injected: readonly string[]): string | undefined {
+  const member = call.expression;
+  if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
+      !injected.includes(member.expression.text)) return;
+  if (member.expression.text === "i8x16" && !call.typeArguments?.length) return member.property.text;
+  if (member.expression.text !== "v128") return;
+  const type = genericLaneType(call);
+  if (type !== "i8" && type !== "u8") return;
+  const base = member.property.text;
+  return /^(lt|le|gt|ge)$/.test(base) ? base + (type === "i8" ? "_s" : "_u") : base;
+}
+
+function literal(expr: Expression): number | undefined {
+  if (expr instanceof ParenthesizedExpression) return literal(expr.expression);
+  if (expr instanceof IntegerLiteralExpression) return i64_to_f64(expr.value);
+  if (expr instanceof UnaryPrefixExpression && expr.operator === Token.Minus &&
+      expr.operand instanceof IntegerLiteralExpression) return -i64_to_f64(expr.operand.value);
+  return undefined;
+}
+
+type Mask = { yes: boolean[]; upper: number };
+type Operand = number | IdentifierExpression;
+type Wrapper = { params: { name: string; vector: boolean }[]; body: Expression };
+type Bounds = { lo: number; hi: number; care: number };
+const allBytes = Array.from({ length: 256 }, (_, i) => i);
+
+/** Lower pure popcounts of standard byte masks into one test per packed word. */
+export function lowerWordByteCounts(
+  source: Source, prefix: string, injected: readonly string[], mode: string,
+): string[] {
+  if (!source.text.includes("popcnt") || !injected.some(name => name === "i8x16" || name === "v128")) return [];
+  const direct = mode !== "1";
+  const wrappers = new Map<string, Wrapper>();
+  const global = new Set<string>();
+  for (const stmt of source.statements) {
+    if (stmt instanceof ImportStatement) {
+      if (stmt.namespaceName) global.add(stmt.namespaceName.text);
+      for (const decl of stmt.declarations ?? []) global.add(decl.name.text);
+    }
+    walk(stmt, node => {
+      if (node instanceof DeclarationStatement || node instanceof ParameterNode) global.add(node.name.text);
+    });
+    if (!(stmt instanceof FunctionDeclaration) || stmt.typeParameters?.length ||
+        stmt.decorators?.some(d => d.decoratorKind !== DecoratorKind.Inline) ||
+        !simpleType(stmt.signature.returnType, "i32") || !(stmt.body instanceof BlockStatement) ||
+        stmt.body.statements.length !== 1) continue;
+    const [ret] = stmt.body.statements;
+    if (!(ret instanceof ReturnStatement) || !ret.value) continue;
+    const params = stmt.signature.parameters;
+    if (params.some(p => p.initializer ||
+      !["v128", "i8"].some(type => simpleType(p.type, type)))) continue;
+    wrappers.set(stmt.name.text, {
+      params: params.map(p => ({ name: p.name.text, vector: simpleType(p.type, "v128") })),
+      body: ret.value,
+    });
+  }
+  if (global.has("popcnt")) return [];
+  const definitions: string[] = [];
+  const helpers = new Map<string, string>();
+
+  for (const fn of source.statements) {
+    if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
+        fn.typeParameters?.length) continue;
+    const vectors = new Set<string>();
+    const constants = new Set<string>();
+    const declarations = new Map<string, number>();
+    const references = new Map<string, number>();
+    const parents = new WeakMap<Node, Node>();
+    const removed = new Map<BlockStatement, Set<VariableStatement>>();
+    let nested = false;
+    walk(fn, (node, parent) => {
+      if (parent) parents.set(node, parent);
+      if (node instanceof FunctionDeclaration && node !== fn) nested = true;
+      if (node instanceof IdentifierExpression)
+        references.set(node.text, (references.get(node.text) ?? 0) + 1);
+      if (!(node instanceof DeclarationStatement || node instanceof ParameterNode)) return;
+      const name = node.name.text;
+      declarations.set(name, (declarations.get(name) ?? 0) + 1);
+      if (node instanceof ParameterNode && simpleType(node.type, "v128")) vectors.add(name);
+      if (node instanceof VariableDeclaration) {
+        const load = node.initializer;
+        if (simpleType(node.type ?? undefined, "v128") ||
+            (!node.type && load instanceof CallExpression &&
+              load.expression instanceof PropertyAccessExpression &&
+              load.expression.expression instanceof IdentifierExpression &&
+              injected.includes("v128") && load.expression.expression.text === "v128" &&
+              load.expression.property.text === "load" && !load.typeArguments?.length)) vectors.add(name);
+        if (node.flags & CommonFlags.Const) constants.add(name);
+      }
+    });
+    if (nested) continue;
+    walk(fn.body, node => {
+      if (!(node instanceof CallExpression) || !(node.expression instanceof IdentifierExpression) ||
+          node.expression.text !== "popcnt" || node.args.length !== 1 ||
+          (node.typeArguments?.length && genericLaneType(node) !== "i32")) return;
+
+      let input: IdentifierExpression | undefined;
+      let budget = 100;
+      const vectorUses = new Set<IdentifierExpression>();
+      const aliases = new Map<string, VariableStatement>();
+      const assignment = parents.get(node);
+      const statement = assignment instanceof BinaryExpression && assignment.right === node &&
+        (assignment.operator === Token.Plus_Equals || assignment.operator === Token.Equals) &&
+        assignment.left instanceof IdentifierExpression ? parents.get(assignment) : assignment;
+      const scope = statement instanceof ExpressionStatement || statement instanceof ReturnStatement ?
+        parents.get(statement) : undefined;
+      const preceding = new Map<string, VariableStatement>();
+      const precedingStatements = new Set<VariableStatement>();
+      if (scope instanceof BlockStatement && statement) {
+        for (let i = scope.statements.indexOf(statement as ExpressionStatement | ReturnStatement) - 1; i >= 0; i--) {
+          const before = scope.statements[i];
+          if (!(before instanceof VariableStatement) || before.declarations.length !== 1) break;
+          const [decl] = before.declarations;
+          if (!(decl.flags & CommonFlags.Const) || !decl.initializer || vectors.has(decl.name.text) ||
+              (decl.type && !simpleType(decl.type, "i32")) ||
+              references.get(decl.name.text) !== 2 || declarations.get(decl.name.text) !== 1) break;
+          preceding.set(decl.name.text, before);
+          precedingStatements.add(before);
+        }
+      }
+      const operand = (expr: Expression, bindings?: ReadonlyMap<string, Operand>): Operand | undefined => {
+        if (expr instanceof ParenthesizedExpression) return operand(expr.expression, bindings);
+        if (!(expr instanceof IdentifierExpression)) return literal(expr);
+        if (bindings) return bindings.get(expr.text);
+        if (vectors.has(expr.text) && declarations.get(expr.text) === 1) {
+          vectorUses.add(expr);
+          return expr;
+        }
+        return undefined;
+      };
+      const broadcast = (expr: Expression, bindings?: ReadonlyMap<string, Operand>): number | undefined => {
+        if (!(expr instanceof CallExpression) || laneName(expr, injected) !== "splat" || expr.args.length !== 1) return;
+        const value = operand(expr.args[0], bindings);
+        const unsigned = genericLaneType(expr) === "u8";
+        if (typeof value !== "number" || !Number.isInteger(value) || (unsigned ? value < 0 || value > 255 : value < -128 || value > 127)) return;
+        return value & 255;
+      };
+      const parse = (expr: Expression, bindings?: ReadonlyMap<string, Operand>): Mask | undefined => {
+        if (--budget < 0) return;
+        if (expr instanceof ParenthesizedExpression) return parse(expr.expression, bindings);
+        if (expr instanceof UnaryPrefixExpression && expr.operator === Token.Tilde) {
+          const a = parse(expr.operand, bindings);
+          if (a) return { yes: a.yes.map(on => !on), upper: a.upper ^ 65535 };
+          return;
+        }
+        if (expr instanceof BinaryExpression) {
+          const combine = boolean.get(expr.operator);
+          if (!combine) return;
+          const a = parse(expr.left, bindings);
+          const b = parse(expr.right, bindings);
+          if (a && b) return { yes: a.yes.map((on, i) => !!combine(+on, +b.yes[i])), upper: combine(a.upper, b.upper) };
+          return;
+        }
+        if (!(expr instanceof CallExpression)) {
+          if (!bindings && expr instanceof IdentifierExpression) {
+            const alias = preceding.get(expr.text);
+            if (alias && !aliases.has(expr.text)) {
+              aliases.set(expr.text, alias);
+              return parse(alias.declarations[0].initializer!);
+            }
+          }
+          const value = literal(expr);
+          if (value === undefined || value < -2147483648 || value > 2147483647 ||
+              (value & 65535) !== 0 && (value & 65535) !== 65535) return;
+          return { yes: allBytes.map(() => !!(value & 65535)), upper: value >>> 16 };
+        }
+        if (laneName(expr, injected) === "bitmask" && expr.args.length === 1) {
+          const cmp = expr.args[0];
+          if (!(cmp instanceof CallExpression) || cmp.args.length !== 2) return;
+          const test = compares.get(laneName(cmp, injected) ?? "");
+          if (!test) return;
+          const left = operand(cmp.args[0], bindings);
+          const right = operand(cmp.args[1], bindings);
+          const vector = left instanceof IdentifierExpression ? left : right;
+          const constant = broadcast(cmp.args[left === vector ? 1 : 0], bindings);
+          if (!(vector instanceof IdentifierExpression) || constant === undefined ||
+              input && input.text !== vector.text) return;
+          input = vector;
+          return {
+            yes: allBytes.map(x => left === vector ? test(x, constant) : test(constant, x)), upper: 0,
+          };
+        }
+        if (!(expr.expression instanceof IdentifierExpression) || expr.typeArguments?.length ||
+            declarations.has(expr.expression.text) || bindings?.has(expr.expression.text)) return;
+        const helper = wrappers.get(expr.expression.text);
+        if (!helper || expr.args.length !== helper.params.length) return;
+        const resolved = new Map<string, Operand>();
+        for (const [i, arg] of expr.args.entries()) {
+          const value = operand(arg, bindings);
+          const param = helper.params[i];
+          if (value === undefined || (param.vector ? !(value instanceof IdentifierExpression) :
+              typeof value !== "number" || value < -128 || value > 127)) return;
+          resolved.set(param.name, value);
+        }
+        return parse(helper.body, resolved);
+      };
+      const mask = parse(node.args[0]);
+      if (!mask || !input ||
+          (aliases.size && (!constants.has(input.text) || aliases.size !== precedingStatements.size))) return;
+      const body = countBody(mask, mode === "pack");
+      if (!body) return;
+      let ptr: IdentifierExpression | undefined;
+      let loadStmt: VariableStatement | undefined;
+      if (direct && !global.has("load") && !global.has("ASC_FEATURE_THREADS") &&
+          scope instanceof BlockStatement && constants.has(input.text) &&
+          references.get(input.text) === vectorUses.size + 1) {
+        const before = scope.statements[scope.statements.indexOf(statement as ExpressionStatement | ReturnStatement) - aliases.size - 1];
+        if (before instanceof VariableStatement && before.declarations.length === 1) {
+          const [decl] = before.declarations;
+          const call = decl.initializer;
+          if (decl.name.text === input.text && call instanceof CallExpression &&
+              call.args.length === 1 && call.args[0] instanceof IdentifierExpression &&
+              call.expression instanceof PropertyAccessExpression &&
+              call.expression.expression instanceof IdentifierExpression &&
+              injected.includes("v128") && call.expression.expression.text === "v128" &&
+              call.expression.property.text === "load" && !call.typeArguments?.length) {
+            ptr = call.args[0];
+            loadStmt = before;
+          }
+        }
+      }
+      const read = ptr ? `
+        const lo = ASC_FEATURE_THREADS ? ${prefix}.lane.load(p) : load<u64>(p);
+        const hi = ASC_FEATURE_THREADS ? ${prefix}.lane.take_hi() : load<u64>(p, 8);
+      ` : "const lo = v.lo; const hi = v.hi;";
+      const helperBody = read + body;
+      let name = helpers.get(helperBody);
+      if (!name) {
+        name = prefix + helpers.size;
+        helpers.set(helperBody, name);
+        definitions.push(`@inline function ${name}(${ptr ? "p: usize" : "v: " + prefix + ".Vector"}): i32 { ${helperBody} }`);
+      }
+      node.expression = Node.createIdentifierExpression(name, node.range);
+      node.args = [ptr ?? input];
+      node.typeArguments = null;
+      if (scope instanceof BlockStatement && (aliases.size || loadStmt)) {
+        let set = removed.get(scope);
+        if (!set) removed.set(scope, set = new Set());
+        for (const alias of aliases.values()) set.add(alias);
+        if (loadStmt) set.add(loadStmt);
+      }
+    });
+    for (const [block, set] of removed)
+      block.statements = block.statements.filter(stmt => !set.has(stmt as VariableStatement));
+  }
+  return definitions;
+}
+
+function countBody(mask: Mask, pack: boolean): string | undefined {
+  const direct = ranges(mask.yes);
+  const inverse = ranges(mask.yes.map(on => !on));
+  const invert = inverse.length < direct.length;
+  const terms = invert ? inverse : direct;
+  if (!terms.length || terms.length > 6) return;
+  const emit = (word: string) => terms.map(term => testWord(term, word)).join(" | ");
+  const upper = mask.upper.toString(2).replace(/0/g, "").length;
+  const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
+  // Only bit seven of each byte is set. Shift the high word's hits into
+  // the adjacent bit positions so one popcount can count all sixteen.
+  const count = pack ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
+    `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
+  return `const counts = i32(${count});
+    return ${signedCount};`;
+}
+
+function ranges(set: boolean[]): Bounds[] {
+  const parts: Bounds[] = [];
+  for (let i = 0; i < 256; i++) {
+    if (!set[i]) continue;
+    const lo = i;
+    while (i !== 127 && set[i + 1]) i++;
+    parts.push({ lo, hi: i, care: 255 });
+  }
+  for (let i = 0; i < parts.length; i++) {
+    const first = parts[i];
+    for (let j = i + 1; j < parts.length; j++) {
+      const second = parts[j];
+      const bit = second.lo - first.lo;
+      if (first.care !== second.care || (bit & (bit - 1)) || !(first.care & bit) ||
+          (first.lo & bit) || (first.lo ^ first.hi) >= bit ||
+          second.hi - first.hi !== bit) continue;
+      first.care ^= bit;
+      parts.splice(j--, 1);
+    }
+  }
+  return parts;
+}
+
+function testWord({ lo, hi, care }: Bounds, name: string): string {
+  const splat = (byte: number) => "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);
+  const signs = splat(128);
+  const width = hi - lo + 1;
+  if ((width & (width - 1)) === 0 && !(lo & (width - 1))) {
+    const fixed = care & ~(width - 1);
+    if (fixed === 128) return `((${name} ^ ${splat((lo & 128) ^ 128)}) & ${signs})`;
+    const rest = `((${name} & ${splat(fixed)}) ^ ${splat(lo & fixed)})`;
+    return `(~(((${rest} & ${splat(127)}) + ${splat(127)}) | ${rest}) & ${signs})`;
+  }
+  const low = `(${name} & ${splat(care & 127)})`;
+  const sign = care & 128 ? (lo >= 128 ? name : `~${name}`) : signs;
+  return `(((${low} | ${signs}) - ${splat(lo & 127)}) &
+    (${splat((hi & 127) | 128)} - ${low}) & ${sign} & ${signs})`;
+}

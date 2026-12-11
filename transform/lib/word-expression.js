@@ -1,6 +1,7 @@
 import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
+import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
@@ -296,7 +297,7 @@ function windowStore(window, prefix, result, store, reuseLoads) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, statement) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, statement) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -347,8 +348,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, st
         const offset = i64_to_f64(expr.value);
         return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
     };
-    const helpers = new Map();
-    const definitions = [];
+    const definitions = byteCounts === "1" || byteCounts === "direct" || byteCounts === "pack"
+        ? lowerWordByteCounts(source, prefix, injected, byteCounts)
+        : [];
+    const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
     const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
     const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"

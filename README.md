@@ -590,6 +590,8 @@ The transform also coalesces independent scalar word permutations into SIMD shuf
 
 With scalar SWAR input, the transform can collapse the software bit-count sequence to Wasm `popcnt`. With ordinary SIMD input, x64 can issue two scalar population counts and store the results directly. Across three word-counting workloads on Ryzen the SIMD rewrite reached 1.66–1.73× plain SIMD on V8 and 1.98–2.14× on JavaScriptCore. ARM64 keeps the vector reduction. [Sources and measurements](corpora/README.md#population-counts-in-bitmap-words).
 
+In SIMD-free speed builds, the optimizer combines constant byte comparisons and counts the matches directly in packed integer words. Across the 24-program cohort at 1 MiB, this reached 1.69–2.03× the previous tuned SWAR build across Ryzen and M4. [Scanner benchmarks and reproduction](corpora/swar-byte-counts).
+
 The transform recognizes integer lane minima and maxima expressed with Boolean masks. On a Ryzen 7 7800X3D, a three-pixel median filter compiled to the same Wasm as handwritten SIMD min/max and reached 2.68× the original SIMD throughput on V8 and 2.17× on JavaScriptCore for a 64 KiB grayscale row. [Filter and measurements](corpora/README.md#selecting-lane-extrema-with-boolean-masks).
 
 For loops with repeated vector literals, the transform can materialize up to six constants before the loop and reuse them across iterations. This helped small byte classifiers as well as arithmetic kernels. Across 24 independently compiled programs the current default profile measured 1.83× plain SIMD on Ryzen/V8 and 1.85× on Ryzen/JavaScriptCore at 64 KiB. `AS_SIMD_LOOP_CONSTANTS=0` restores the earlier scheduling profile. [Measurements and reproduction commands](corpora/README.md#current-standalone-comparison).

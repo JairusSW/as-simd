@@ -220,10 +220,12 @@ export function injectPortableVectors(
       let alias = "__as_simd_words";
       while (source.text.includes(alias)) alias += "_";
       const mode = process.env["AS_SIMD_INLINE_WORDS"];
-      const speedProfile = simdTarget() === "x64" && (parser.options?.optimizeLevelHint ?? 0) >= 3 &&
+      const speedBuild = (parser.options?.optimizeLevelHint ?? 0) >= 3 &&
         parser.options?.shrinkLevelHint === 0;
+      const speedProfile = simdTarget() === "x64" && speedBuild;
       const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
-      const helpers = lowerWordExpressions(source, alias, needed, inline, (text) => parseStatement(parser, text, source));
+      const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
+      const helpers = lowerWordExpressions(source, alias, needed, inline, counts, (text) => parseStatement(parser, text, source));
       if (helpers.length) {
         if (process.env["AS_SIMD_REUSE_LOADS"] !== "0")
           reuseLoopLoads(source, alias, helpers.length, (text) =>
