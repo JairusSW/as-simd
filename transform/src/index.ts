@@ -1,6 +1,7 @@
 import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { scheduleUtf16Length } from "./utf-length.js";
+import { schedulePackedJsonStrings } from "./packed-json-strings.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -71,6 +72,12 @@ export default class AsSimdTransform extends Transform {
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
         !options.sharedMemory && !options.globalAliases?.size;
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
+    const jsonStrings = process.env["AS_SIMD_PACKED_JSON_STRINGS"];
+    if (canSpecialize && (jsonStrings === "gp" || jsonStrings === "simd" || jsonStrings === "both") &&
+        schedulePackedJsonStrings(parser, jsonStrings) &&
+        process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error("[as-simd] packed bounds-checked JSON string copies");
+    }
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
     let utfLengthPreset = "0";
     if (speedProfile) {

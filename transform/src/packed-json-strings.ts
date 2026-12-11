@@ -1,0 +1,154 @@
+import { createHash } from "node:crypto";
+import {
+  ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer,
+  VariableStatement,
+} from "assemblyscript/dist/assemblyscript.js";
+
+type PackedStringMode = "gp" | "simd" | "both";
+
+// The proof depends on the original short writer's forward-access semantics
+// and on the exact lane constants used by the medium classifier. Other
+// declarations in the package may change independently.
+const recognized = new Set([
+  "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SURROGATE_MASK", "SURROGATE_BASE",
+  "BYTE_QUOTE", "BYTE_BACKSLASH", "BYTE_SPACE",
+  "serializeMediumStringReservedAt_SIMD", "hasStringSpecial", "serializeShortStringReservedAt_SIMD",
+]);
+const signature = "963edc25b02cd3f9fcd40c344767c19b7d7d152a2ac38a524345fffd54f0240e";
+
+const implementation = `
+@inline
+function __packedStringPage(src: usize, size: u32, dst: usize): bool {
+  const end = src + size;
+  const finish = dst + size + 3;
+  const payload = dst + 2;
+  // A page is wholly readable or trapping. Keep the original access order
+  // when either span crosses a page or a forward write could change a read.
+  return end > src && ((src ^ (end - 1)) | (dst ^ finish)) < 65536 &&
+    (payload <= src || payload >= end);
+}
+
+@inline
+function __packedStringZero(word: u64): bool {
+  return ((word - 0x0001000100010001) & ~word & 0x8000800080008000) != 0;
+}
+
+@inline
+function __packedStringGp(word: u64): bool {
+  // This is an ASCII fast path. Every other value uses the original writer.
+  if (word & 0xFF80FF80FF80FF80) return false;
+  if (__packedStringZero(word & 0xFFE0FFE0FFE0FFE0)) return false;
+  return !__packedStringZero(word ^ 0x0022002200220022) &&
+    !__packedStringZero(word ^ 0x005C005C005C005C);
+}
+
+@inline
+function __packedStringShort(a: u64, b: u64): bool {
+  if (PACKED_STRING_MODE == 1) return __packedStringGp(a) && __packedStringGp(b);
+  return !hasStringSpecial(i64x2.replace_lane(i64x2.splat(a), 1, b));
+}
+
+@inline
+function __packedStringMedium(a: v128, b: v128): bool {
+  const bytes = i8x16.narrow_i16x8_s(a, b);
+  const ascii = v128.or(i8x16.eq(bytes, BYTE_QUOTE), v128.or(
+    i8x16.eq(bytes, BYTE_BACKSLASH), i8x16.lt_u(bytes, BYTE_SPACE),
+  ));
+  const first = i16x8.eq(v128.and(a, SURROGATE_MASK), SURROGATE_BASE);
+  const last = i16x8.eq(v128.and(b, SURROGATE_MASK), SURROGATE_BASE);
+  return !v128.any_true(v128.or(ascii, v128.or(first, last)));
+}
+
+function __shortProbe(): void {
+  if (srcSize >= 4 && srcSize < 16 && !(srcSize & 1) &&
+      __packedStringPage(srcStart, srcSize, dstStart)) {
+    const end = srcStart + srcSize;
+    const dst = dstStart + 2;
+    if (srcSize >= 8) {
+      const a = load<u64>(srcStart);
+      const b = load<u64>(end - 8);
+      if (__packedStringShort(a, b)) {
+        store<u64>(dst, a);
+        store<u64>(dst + srcSize - 8, b);
+        store<u16>(dstStart, 34);
+        store<u16>(dst + srcSize, 34);
+        return dst + srcSize + 2;
+      }
+    } else {
+      const a = load<u32>(srcStart);
+      const b = load<u32>(end - 4);
+      const pair = <u64>a | (<u64>b << 32);
+      const clean = PACKED_STRING_MODE == 1 ? __packedStringGp(pair) :
+        !hasStringSpecial(i64x2.splat(pair));
+      if (clean) {
+        store<u32>(dst, a);
+        store<u32>(dst + srcSize - 4, b);
+        store<u16>(dstStart, 34);
+        store<u16>(dst + srcSize, 34);
+        return dst + srcSize + 2;
+      }
+    }
+  }
+}
+
+function __mediumProbe(): void {
+  if (PACKED_STRING_MODE == 3 && srcSize >= 16 && srcSize < 32 && !(srcSize & 1) &&
+      __packedStringPage(srcStart, srcSize, dstStart)) {
+    const a = load<v128>(srcStart);
+    const b = load<v128>(srcStart + srcSize - 16);
+    if (__packedStringMedium(a, b)) {
+      const dst = dstStart + 2;
+      store<v128>(dst, a);
+      store<v128>(dst + srcSize - 16, b);
+      store<u16>(dstStart, 34);
+      store<u16>(dst + srcSize, 34);
+      return dst + srcSize + 2;
+    }
+  }
+}
+`;
+
+export function schedulePackedJsonStrings(parser: Parser, mode: PackedStringMode): boolean {
+  for (const owner of parser.sources) {
+    if (!owner.normalizedPath.endsWith("/assembly/serialize/simd/string.ts")) continue;
+    const relevant: [string, string][] = [];
+    const entries = new Map<string, FunctionDeclaration>();
+    for (const node of owner.statements) {
+      const name = node instanceof FunctionDeclaration ? node.name.text :
+        node instanceof VariableStatement ? node.declarations[0]?.name.text : undefined;
+      if (!name || !recognized.has(name)) continue;
+      relevant.push([name, ASTBuilder.build(node)]);
+      if (node instanceof FunctionDeclaration) entries.set(name, node);
+    }
+    if (createHash("sha256").update(JSON.stringify(relevant)).digest("hex") !== signature) continue;
+
+    const short = entries.get("serializeShortStringReservedAt_SIMD")?.body;
+    const medium = entries.get("serializeMediumStringReservedAt_SIMD")?.body;
+    if (!(short instanceof BlockStatement) || !(medium instanceof BlockStatement)) return false;
+    const modeValue = mode === "gp" ? "1" : mode === "simd" ? "2" : "3";
+    const source = new Source(SourceKind.User, owner.normalizedPath,
+      implementation.replaceAll("PACKED_STRING_MODE", modeValue));
+    const tokenizer = new Tokenizer(source);
+    const previous = parser.currentSource;
+    parser.currentSource = owner;
+    try {
+      const functions: FunctionDeclaration[] = [];
+      for (let i = 0; i < 7; i++) {
+        const declaration = parser.parseTopLevelStatement(tokenizer);
+        if (!(declaration instanceof FunctionDeclaration)) return false;
+        functions.push(declaration);
+      }
+      const shortDispatch = functions[5].body;
+      const mediumDispatch = functions[6].body;
+      if (!(shortDispatch instanceof BlockStatement) || !(mediumDispatch instanceof BlockStatement))
+        return false;
+      short.statements.unshift(...shortDispatch.statements);
+      medium.statements.unshift(...mediumDispatch.statements);
+      owner.statements.push(...functions.slice(0, 5));
+      return true;
+    } finally {
+      parser.currentSource = previous;
+    }
+  }
+  return false;
+}
