@@ -115,12 +115,14 @@ loops.
   comma test and reuses the line-ending count.
 
 The ARM64 profiles and Ryzen V8 select packed population counts. Ryzen
-JavaScriptCore and Wago select byte accumulators. Set
+JavaScriptCore and Wago select byte accumulators. When a subset can be
+reused, JavaScriptCore on both architectures and V8 use packed population
+counts with the shared byte class. Set
 `AS_SIMD_WORD_SCAN_FUSION=0` to measure the existing separate packed
 scans.
 
-At 64 KiB, these rates compare the separate SWAR lowering with the
-selected fused SWAR schedule, in MiB/s.
+At 64 KiB, these rates compare the separate SWAR lowering with the first
+fused SWAR schedule, in MiB/s.
 
 | Host | Runtime | JSON | CSV |
 | --- | --- | ---: | ---: |
@@ -134,8 +136,26 @@ selected fused SWAR schedule, in MiB/s.
 At 64 KiB against the handwritten SWAR loop, automatic JSON reached
 0.98–1.31× across the six host and runtime combinations. Automatic CSV
 reached 0.90–1.08×. The handwritten CSV schedule shares the line-ending
-count across statistics. The automatic SIMD-free schedule shares loads
-and packs counts independently for each statistic.
+count across statistics. At that stage the automatic SIMD-free schedule
+shared loads and packed counts independently for each statistic.
+
+### Shared byte classes
+
+The subset rule brings automatic CSV within 6% of the handwritten SWAR
+loop on both hosts in V8 and JavaScriptCore. Rates are MiB/s at 64 KiB.
+Each shared-class run has its own paired handwritten comparison.
+
+| Host | Runtime | Previous schedule | Shared byte classes | Relative to handwritten |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 5,968 | 6,338 | 0.97× |
+| M4 Max | JavaScriptCore | 6,980 | 7,112 | 1.00× |
+| Ryzen | V8 | 3,564 | 3,743 | 0.98× |
+| Ryzen | JavaScriptCore | 3,795 | 3,915 | 0.95× |
+
+Wago keeps the previous schedule at 4,677 MiB/s on M4 and 3,222 MiB/s
+on Ryzen. The variants with shared classes reached 4,478–4,554 MiB/s on
+M4 and 3,174–3,196 MiB/s on Ryzen.
+[Paired measurements](word-results/shared).
 
 The SIMD-free build checks that each transformed function's fused loop
 has exactly two 64-bit loads and matches the same scalar oracle as the
