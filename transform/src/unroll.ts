@@ -554,8 +554,10 @@ export class VectorLoopUnroller {
       body.pop();
     }
     let batchedCounts = 0;
-    const armCountWidth = engine === "wago" ? 8 : engine === "v8" || engine === "jsc" ? 4 : 0;
-    const countMode = process.env["AS_SIMD_BATCH_SINGLE"] ?? (target === "arm64" ? armCountWidth : 0);
+    const jsEngine = engine === "v8" || engine === "jsc";
+    const countPreset = target === "arm64" ? (engine === "wago" ? 8 : jsEngine ? 4 : 0)
+      : target === "x64" && jsEngine ? "simple" : 0;
+    const countMode = process.env["AS_SIMD_BATCH_SINGLE"] ?? countPreset;
     const countSchedule = countMode === "simple" || countMode === "compare" ? countMode : "any";
     const countWidth = countSchedule === "any" ? Number(countMode) : 4;
     if (header && !tail && batchCounts && [2, 4, 8].includes(countWidth) &&

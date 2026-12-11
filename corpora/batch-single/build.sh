@@ -5,15 +5,18 @@ arch=$1
 root=build/batch-single/$arch
 asc=node_modules/.bin/asc
 mkdir -p "$root"
+build_mode() {
+  mode=$1
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BATCH_SINGLE="$mode" \
+    "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime \
+    --transform ./transform -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
+  test "$(rg -c 'loop \$[^ ]+-lane-count$' "$dir/$mode.wat")" -gt 0
+}
 if [ "${2:-}" = refine ]; then
   for engine in v8 jsc wago; do
     dir="$root/$engine"
-    for mode in simple compare; do
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BATCH_SINGLE="$mode" \
-        "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime \
-        --transform ./transform -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
-      test "$(rg -c 'loop \$[^ ]+-lane-count$' "$dir/$mode.wat")" -gt 0
-    done
+    build_mode simple
+    build_mode compare
     node corpora/check.mjs "$dir/plain.wasm" "$dir/simple.wasm" "$dir/compare.wasm"
     node corpora/batch-single/check.mjs "$dir/plain.wasm" "$dir/simple.wasm" "$dir/compare.wasm"
   done
@@ -39,16 +42,19 @@ for engine in v8 jsc wago; do
   node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/hand-batch.wasm" "$dir/control.wasm" "$dir"/lanes*.wasm
   node corpora/batch-single/check.mjs "$dir/plain.wasm" "$dir/hand-batch.wasm" "$dir/control.wasm" "$dir"/lanes*.wasm
   node corpora/batch-single/check-code.mjs "$dir/control.wat" "$dir"/lanes*.wat
+  expected=control
+  if [ "$arch" = arm64 ]; then
+    expected=lanes4
+    if [ "$engine" = wago ]; then expected=lanes8; fi
+  elif [ "$engine" != wago ]; then
+    build_mode simple
+    expected=simple
+  fi
   (
     unset AS_SIMD_BATCH_SINGLE
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" corpora/applications/index.ts --config none \
       --enable simd -O3 --exportRuntime --transform ./transform -o "$dir/default.bin"
   )
-  expected=control
-  if [ "$arch" = arm64 ]; then
-    expected=lanes4
-    if [ "$engine" = wago ]; then expected=lanes8; fi
-  fi
   cmp "$dir/$expected.wasm" "$dir/default.bin"
 done
 for width in 0 4; do
