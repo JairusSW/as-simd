@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+arch=$1
+payload=$2
+out=$3
+engine=$4
+wago=$5
+shift 5
+if [ "$#" -eq 0 ]; then set -- 65536 1048576; fi
+root="build/current-cohort/$arch"
+case "$engine" in
+  v8) runtime=node ;;
+  jsc) runtime=bun ;;
+  wago) ;;
+  *) exit 2 ;;
+esac
+mkdir -p "$out"
+sizes="$*"
+for size in $sizes; do
+  for order in forward reverse; do
+    if [ "$engine" = wago ]; then
+      receipt="$out/wago-$order-$size.jsonl"
+      AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root" "$payload" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 current-cohort > "$receipt"
+      continue
+    fi
+    for profile in plain hand; do
+      set -- "$root/$profile.wasm" "$root/$engine.wasm"
+      if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+      receipt="$out/$engine-$profile-$order-$size.jsonl"
+      "$runtime" corpora/applications/run.mjs "$@" "$payload" "$size" 33554432 > "$receipt"
+    done
+  done
+done

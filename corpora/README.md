@@ -83,6 +83,9 @@ In the earlier folded-range run, the 24 independently compiled programs measured
 
 ### Current 24-program comparison
 
+The [revision-pinned cohort sweep](cohort) rebuilds the current source with
+engine-specific defaults and compares it with plain and handwritten SIMD.
+
 The counted-mask experiment compiles all 24 programs into each module.
 It selects new schedules for the eleven byte scanners and verifies
 that the other thirteen function bodies are identical.
