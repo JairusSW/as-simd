@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 const [dir, stem] = process.argv.slice(2);
 assert.ok(dir && stem, "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER");
 function read(order) {
-  const rows = readFileSync(stem + "-" + order + ".jsonl", "utf8")
-    .trim().split("\n").map(JSON.parse);
+  const file = stem + "-" + order + ".jsonl";
+  const bytes = existsSync(file) ? readFileSync(file) : gunzipSync(readFileSync(file + ".gz"));
+  const rows = bytes.toString().trim().split("\n").map(JSON.parse);
   const byProfile = new Map();
   for (const row of rows) {
     const { name, size, calls, sha256, samplesNS, samples, median, medianNS } = row;

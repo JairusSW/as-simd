@@ -316,6 +316,25 @@ Repeat with `reverse` and with Bun. Pass `privacy` as the last argument to
 the Wago runner. The build checks reference digests before measuring the
 64 KiB and 1 MiB hashes.
 
+### M4 Max throughput
+
+The table shows MiB/s for complete 1 MiB hashes. The same Wasm was used in all
+three engines, including the x64 packed-word schedule. Each rate combines
+median timings from both module orders.
+
+| Engine | Plain SIMD | Packed baseline | Full inline control | Private scratch | Mask inline control | Private scratch with mask inlining |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,739 | 728 | 583 | 707 | 583 | 629 |
+| JavaScriptCore | 987 | 280 | 290 | 260 | 290 | 288 |
+| Wago | 1,497 | 305 | 204 | 385 | 215 | 211 |
+
+With full inlining, private scratch improved the paired V8 and Wago rates
+by 21% and 89%. Against the existing packed baseline, it gained 26% on
+Wago and lost 3% on V8. JavaScriptCore favored the full-inlining control
+over privatization. Plain SIMD led the fallback variants on all three
+engines. The M4 ran on AC power with background VM activity.
+[Raw samples](privacy-results/arm64).
+
 ## Scalar chunk batches
 
 The pinned v0.2.0 SIMD compressor also has an automatic GP schedule for
