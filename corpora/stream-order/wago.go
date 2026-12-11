@@ -62,6 +62,10 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "affine-counts":
+			profiles = []string{"plain", "control", "hand", "auto2", "auto4", "auto8", "wide4"}
+			kernels = []string{"bmpByteLength", "jsonEscapeCount", "jsonSpaceCount", "nonAsciiUtf16"}
+			scalar = kernels
 		case "buffer-addressing":
 			profiles = []string{"plain", "control", "cursor", "index", "end", "aligned"}
 			kernels = []string{"pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"}
@@ -227,7 +231,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || erasure) {
+			(suite == "affine-counts" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
