@@ -396,19 +396,26 @@ export class VectorMapFusion extends ExpressionRewriter {
     packCounts = this.statisticsSchedule === "pack";
     extraReductions = this.packCounts || this.statisticsSchedule === "1";
     forwardSchedule;
-    forwardAliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"] === "1";
+    forwardAliases;
     forwardJoin = process.env["AS_SIMD_MAP_FORWARD_JOIN"] === "1";
     constructor(module, speedBuild = false) {
         super(module);
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const forward = process.env["AS_SIMD_MAP_FORWARD"];
+        const aliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"];
+        const tunedForward = forward === undefined && speedBuild && target === "arm64" &&
+            (engine === "v8" || engine === "wago");
         if (forward === "1" || forward === "grouped") {
             this.forwardSchedule = { mode: forward === "grouped" ? "forward-group" : "forward", limit: 4, reuseInput: false };
         }
-        else if (forward === undefined && speedBuild && target === "arm64" && (engine === "v8" || engine === "wago")) {
+        else if (tunedForward) {
             this.forwardSchedule = { mode: "forward-group", limit: 2, reuseInput: engine === "v8" };
         }
+        if (aliases === "1")
+            this.forwardAliases = "always";
+        else if (aliases === undefined && tunedForward)
+            this.forwardAliases = "shared-input";
         let schedule;
         const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
         if (speedBuild && (target === "x64" || target === "arm64") && knownEngine)
@@ -469,11 +476,14 @@ export class VectorMapFusion extends ExpressionRewriter {
             if (stages.length === 1 && !reductions.length) {
                 if (this.forwardSchedule) {
                     const { mode, limit, reuseInput } = this.forwardSchedule;
+                    const next = reuseInput || this.forwardAliases === "shared-input" ? mapLoop(children[i + 2], children[i + 3]) : undefined;
+                    const sharedInput = next?.sources.some(src => src !== first.dst && first.sources.includes(src)) ?? false;
+                    const exactAliases = this.forwardAliases === "always" || (this.forwardAliases === "shared-input" && sharedInput);
                     const outputs = outputMaps(children, i, first, limit, {
-                        exactAliases: this.forwardAliases, join: this.forwardJoin,
+                        exactAliases, join: this.forwardJoin,
                     });
-                    if (outputs.length > 1 && (!reuseInput || outputs[1].sources.some(src => first.sources.includes(src)))) {
-                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), mode));
+                    if (outputs.length > 1 && (!reuseInput || sharedInput)) {
+                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), mode, exactAliases));
                         this.rewrites++;
                         i += outputs.length * 2 - 1;
                         continue;
@@ -501,7 +511,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
     }
-    fuseOutputs(stages, original, schedule) {
+    fuseOutputs(stages, original, schedule, exactAliases = false) {
         const m = this.module;
         const { blocks, label } = stages[0];
         const { indices, offsets } = loopLocals(stages);
@@ -511,7 +521,6 @@ export class VectorMapFusion extends ExpressionRewriter {
         const forward = schedule === "forward" || groupForward;
         const outputs = stages.map(stage => stage.dst);
         const inputs = [...new Set(stages.flatMap(stage => stage.sources))];
-        const exactAliases = forward && this.forwardAliases;
         const lastReads = new Map();
         if (exactAliases) {
             const written = new Set();

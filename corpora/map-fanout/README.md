@@ -63,6 +63,18 @@ before the overwrite. The check applies to both distinct arguments that
 alias at runtime and a pointer used for both roles in the source. Partial
 overlap and overlap between output spans still use the original loops.
 
+ARM64 Wago and V8 speed profiles use the alias guard when the second
+pass also reads an original input from the first. In the direct M4
+control at 1 MiB, the Wago exposure and PCM residual pipelines ran
+**1.53×** and **1.62×** the previous optimizer in place. The same
+comparison in V8 reached **1.48×** and **1.31×**. With separate buffers,
+those two Wago pipelines stayed within 2% of the control across all
+three sizes. Conjugation lost 13% with separate 1 MiB buffers in
+Wago, so the ARM64 Wago profile uses the disjoint check for that shape.
+Set `AS_SIMD_MAP_FORWARD_ALIASES=0` to use the disjoint check for all
+forwarded outputs. [Direct in-place control](forward-results/arm64-guard-final-input),
+[separate-buffer control](forward-results/arm64-guard-separate).
+
 With the final output reusing the first input, Wago reached **23,914 MiB/s**
 for exposure, **21,992 MiB/s** for PCM residual, and **26,756 MiB/s** for
 conjugation at 1 MiB. That was **1.64–1.82× plain SIMD** across the three.
