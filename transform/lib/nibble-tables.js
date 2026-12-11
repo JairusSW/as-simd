@@ -1,6 +1,7 @@
 import { simdTarget } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
+import { ExpressionRewriter } from "./visitor.js";
 const one = 1n << 512n;
 const nibbleMask = 0xffffn;
 const bits = (f) => Array.from({ length: 128 }, (_, i) => f(i));
@@ -48,6 +49,11 @@ function load(expr, scalar) {
         b.getExpressionType(n.ptr) === b.i32 &&
         b.getExpressionId(n.ptr) === b.LocalGetId);
 }
+function storeValue(m, expr, value) {
+    const copy = m.copyExpression(expr);
+    b._BinaryenStoreSetValue(copy, value);
+    return copy;
+}
 export function nibbleTableStore(m, func, expr) {
     if (b.getExpressionId(expr) !== b.StoreId)
         return 0;
@@ -55,12 +61,136 @@ export function nibbleTableStore(m, func, expr) {
     const scalar = store.bytes === 8 && b.getExpressionType(store.value) === b.i64;
     if (!scalar && store.bytes !== 16)
         return 0;
-    const value = synthesize(m, func, store.value, scalar, false);
-    if (!value)
-        return 0;
-    const copy = m.copyExpression(expr);
-    b._BinaryenStoreSetValue(copy, value);
-    return copy;
+    const value = synthesize(m, func, store.value, scalar, "table");
+    return value ? storeValue(m, expr, value) : 0;
+}
+export class PackedByteMaps extends ExpressionRewriter {
+    rewrites = 0;
+    rewrite(expr) {
+        return expr;
+    }
+    visit(expr) {
+        if (!expr)
+            return expr;
+        const id = b.getExpressionId(expr);
+        if (id === b.StoreId || id === b.LocalSetId) {
+            const node = b.getExpressionInfo(expr);
+            const store = id === b.StoreId ? node : undefined;
+            if ((!store || (!store.isAtomic && store.bytes === 8)) && b.getExpressionType(node.value) === b.i64) {
+                const value = synthesize(this.module, this.currentFunction, node.value, true, "word");
+                if (value) {
+                    this.rewrites++;
+                    if (store)
+                        return storeValue(this.module, expr, value);
+                    const { isTee, index } = node;
+                    return isTee ? this.module.local.tee(index, value, b.i64) : this.module.local.set(index, value);
+                }
+            }
+        }
+        return super.visit(expr);
+    }
+}
+const repeatByte = 0x0101010101010101n;
+function packedBytePlan([low, high]) {
+    const bias = low[0] ^ high[0];
+    const columns = Array.from({ length: 8 }, (_, i) => {
+        const half = i < 4 ? low : high;
+        return half[1 << (i & 3)] ^ half[0];
+    });
+    for (const [half, table] of [low, high].entries()) {
+        for (let x = 0; x < 16; x++) {
+            let expected = table[0];
+            for (let i = 0; i < 4; i++) {
+                if (x & (1 << i))
+                    expected ^= columns[half * 4 + i];
+            }
+            if (table[x] !== expected)
+                return;
+        }
+    }
+    let best;
+    const broadcastable = columns.reduce((mask, column, i) => (column & (column - 1)) ? mask | (1 << i) : mask, 0);
+    for (let broadcasts = broadcastable;; broadcasts = (broadcasts - 1) & broadcastable) {
+        const diagonals = new Array(15).fill(0);
+        let operations = 0;
+        let terms = Number(bias !== 0);
+        for (let i = 0; i < 8; i++) {
+            if (broadcasts & (1 << i)) {
+                terms++;
+                operations += i === 0 ? 2 : 3;
+                continue;
+            }
+            for (let j = 0; j < 8; j++) {
+                if (columns[i] & (1 << j))
+                    diagonals[j - i + 7] |= 1 << j;
+            }
+        }
+        const masks = new Set();
+        for (const [i, mask] of diagonals.entries()) {
+            if (!mask)
+                continue;
+            terms++;
+            operations += Number(i !== 7);
+            if (mask !== 255)
+                masks.add(sourceMask(i - 7, mask));
+        }
+        const cost = operations + masks.size + Math.max(0, terms - 1);
+        if (!best || cost <= best.cost)
+            best = { cost, broadcasts, diagonals };
+        if (broadcasts === 0)
+            break;
+    }
+    return { ...best, columns, bias };
+}
+function sourceMask(shift, resultMask) {
+    return shift < 0 ? resultMask << -shift : resultMask >>> shift;
+}
+function packedByteExpression(m, func, get, plan) {
+    const splat = (byte) => m.i64.const(BigInt.asIntN(64, repeatByte * BigInt(byte)));
+    const maskedUses = new Map();
+    for (const [i, mask] of plan.diagonals.entries()) {
+        if (!mask || mask === 255)
+            continue;
+        const source = sourceMask(i - 7, mask);
+        maskedUses.set(source, (maskedUses.get(source) ?? 0) + 1);
+    }
+    const raw = b;
+    const setup = [];
+    const maskedSlots = new Map();
+    for (const [mask, uses] of maskedUses) {
+        if (uses < 2)
+            continue;
+        const local = raw._BinaryenFunctionAddVar(func, b.i64);
+        setup.push(m.local.set(local, m.i64.and(get(), splat(mask))));
+        maskedSlots.set(mask, local);
+    }
+    const terms = [];
+    for (const [i, column] of plan.columns.entries()) {
+        if (!(plan.broadcasts & (1 << i)))
+            continue;
+        const bit = i ? m.i64.shr_u(get(), m.i64.const(i)) : get();
+        terms.push(m.i64.mul(m.i64.and(bit, splat(1)), m.i64.const(column)));
+    }
+    for (const [i, mask] of plan.diagonals.entries()) {
+        if (!mask)
+            continue;
+        const shift = i - 7;
+        const source = sourceMask(shift, mask);
+        const slot = maskedSlots.get(source);
+        const input = slot !== undefined ? m.local.get(slot, b.i64) :
+            source === 255 ? get() : m.i64.and(get(), splat(source));
+        terms.push(shift < 0 ? m.i64.shr_u(input, m.i64.const(-shift)) :
+            shift > 0 ? m.i64.shl(input, m.i64.const(shift)) : input);
+    }
+    if (plan.bias !== 0 || !terms.length)
+        terms.push(splat(plan.bias));
+    while (terms.length > 1) {
+        const count = terms.length;
+        for (let i = 0; i < count; i += 2)
+            terms[i >>> 1] = i + 1 === count ? terms[i] : m.i64.xor(terms[i], terms[i + 1]);
+        terms.length = Math.ceil(count / 2);
+    }
+    return setup.length ? m.block(null, [...setup, terms[0]], b.i64) : terms[0];
 }
 function simpleAddress(expr) {
     const n = b.getExpressionInfo(expr);
@@ -88,9 +218,10 @@ function inputValue(expr) {
 export function nibbleTableBlock(m, func, expr) {
     if (b.getExpressionType(expr) !== b.v128)
         return 0;
-    return synthesize(m, func, expr, false, true);
+    return synthesize(m, func, expr, false, "block");
 }
-function synthesize(m, func, root, scalar, block) {
+function synthesize(m, func, root, scalar, mode) {
+    const block = mode === "block";
     const xor = scalar ? b.XorInt64 : b.XorVec128;
     const and = scalar ? b.AndInt64 : b.AndVec128;
     const or = scalar ? b.OrInt64 : b.OrVec128;
@@ -99,10 +230,16 @@ function synthesize(m, func, root, scalar, block) {
     const locals = new Map();
     let inputLocal = -1;
     let remaining = 256;
+    let operations = 0;
     function evaluate(expr) {
         if (--remaining < 0)
             return;
         const n = b.getExpressionInfo(expr);
+        if (mode === "word" && !anchor && !locals.size && n.id === b.LocalGetId && n.type === b.i64) {
+            anchor = expr;
+            inputLocal = n.index;
+            return identity;
+        }
         if (block &&
             !anchor &&
             !locals.size &&
@@ -203,6 +340,7 @@ function synthesize(m, func, root, scalar, block) {
                         return;
                     const count = Number(amount & 63n);
                     shifts++;
+                    operations++;
                     return bits((i) => {
                         const j = i + (s.op === b.ShlInt64 ? -count : count);
                         return i >> 6 === j >> 6 ? v[j] : 0n;
@@ -216,6 +354,7 @@ function synthesize(m, func, root, scalar, block) {
                 const y = evaluate(s.right);
                 if (!y)
                     return;
+                operations++;
                 if (s.op === b.AddVecI8x16) {
                     if (!x.every((bit, i) => bit === y[i]))
                         return;
@@ -263,6 +402,21 @@ function synthesize(m, func, root, scalar, block) {
         saved.push({ index, t });
     }
     const raw = b;
+    if (mode === "word") {
+        const plan = packedBytePlan(output);
+        if (!plan || plan.cost >= operations)
+            return 0;
+        const assignments = saved.map(({ index, t }) => ({ index, plan: packedBytePlan(t) }));
+        if (assignments.some(({ plan }) => !plan))
+            return 0;
+        const input = raw._BinaryenFunctionAddVar(func, b.i64);
+        const get = () => m.local.get(input, b.i64);
+        return m.block(null, [
+            m.local.set(input, m.copyExpression(anchor)),
+            ...assignments.map(({ index, plan }) => m.local.set(index, packedByteExpression(m, func, get, plan))),
+            packedByteExpression(m, func, get, plan),
+        ], b.i64);
+    }
     const input = raw._BinaryenFunctionAddVar(func, b.v128);
     const get = () => m.local.get(input, b.v128);
     const mask = () => m.v128.const(Array(16).fill(15));

@@ -15,6 +15,7 @@ import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
+import { PackedByteMaps } from "./nibble-tables.js";
 import { localizeWordScratch } from "./word-scratch.js";
 import { lowerUtfValidatorWords, mergeUtfValidatorChunks, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
@@ -176,6 +177,13 @@ export default class AsSimdTransform extends Transform {
         }
         else
             rewriteScalarByteLoops(module);
+        if (speedBuild && process.env["AS_SIMD_WORD_AFFINE"] === "1") {
+            const maps = new PackedByteMaps(module);
+            maps.run();
+            mapsFused += maps.rewrites;
+            if (debug && maps.rewrites)
+                console.error(`[as-simd] combined ${maps.rewrites} packed byte maps`);
+        }
         const stats = optimizeSwarExpressions(module);
         module.runPasses(CLEANUP_PASSES);
         let wordScans = 0;
