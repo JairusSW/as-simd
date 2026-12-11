@@ -6,6 +6,9 @@ const recognized = new Set([
     "serializeMediumStringReservedAt_SIMD", "hasStringSpecial", "serializeShortStringReservedAt_SIMD",
 ]);
 const signature = "963edc25b02cd3f9fcd40c344767c19b7d7d152a2ac38a524345fffd54f0240e";
+const helpers = new Set([
+    "__packedStringPage", "__packedStringZero", "__packedStringGp", "__packedStringShort", "__packedStringMedium",
+]);
 const implementation = `
 @inline
 function __packedStringPage(src: usize, size: u32, dst: usize): bool {
@@ -100,6 +103,9 @@ function __mediumProbe(): void {
 export function schedulePackedJsonStrings(parser, mode) {
     for (const owner of parser.sources) {
         if (!owner.normalizedPath.endsWith("/assembly/serialize/simd/string.ts"))
+            continue;
+        if (owner.statements.some(node => (node instanceof FunctionDeclaration && helpers.has(node.name.text)) ||
+            (node instanceof VariableStatement && node.declarations.some(declaration => helpers.has(declaration.name.text)))))
             continue;
         const relevant = [];
         const entries = new Map();
