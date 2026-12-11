@@ -29,7 +29,7 @@ import {
 import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
-import { groupAsciiRuns } from "./ascii-runs.js";
+import { asciiRunMode, groupAsciiRuns } from "./ascii-runs.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
@@ -46,7 +46,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
   private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
-  private readonly asciiRuns = ["1", "2", "4", "offset2", "offset4"].includes(process.env["AS_SIMD_ASCII_RUNS"] ?? "");
+  readonly asciiFunctions = new Set<string>();
+  private readonly asciiRuns = ["1", "2", "4", "offset2", "offset4"].includes(asciiRunMode());
   private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
   private readonly packedLoads = new Set<number>();
   private readonly inlineExits = new Set<number>();
@@ -114,7 +115,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
-  private readonly narrowShifts = process.env["AS_SIMD_BYTE_LANE_SHIFTS"] === "1";
+  private readonly narrowShifts =
+    (process.env["AS_SIMD_BYTE_LANE_SHIFTS"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
   private readonly thresholds =
     simdTarget() === "x64" &&
     process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
@@ -305,8 +307,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.wordRecurrences) rewritten = lowerWordRecurrences(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;
         if (this.scan) rewritten = groupFirstMatch(this.module, expr);
-        if (rewritten === expr && this.asciiRuns)
+        if (rewritten === expr && this.asciiRuns) {
           rewritten = groupAsciiRuns(this.module, this.currentFunction, expr);
+          if (rewritten !== expr) this.asciiFunctions.add(b.getFunctionInfo(this.currentFunction).name);
+        }
         if (rewritten === expr && this.unroll)
           rewritten = this.loops.rewrite(expr, this.currentFunction);
         if (this.lateLoops)

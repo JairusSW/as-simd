@@ -16,6 +16,8 @@ import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { localizeWordScratch } from "./word-scratch.js";
+import { tunedAsciiRuns } from "./ascii-runs.js";
+import { GuardedTransitions } from "./guarded-transitions.js";
 import { SignTests } from "./threshold-reduction.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import {
@@ -206,13 +208,30 @@ export default class AsSimdTransform extends Transform {
       module.optimize();
       (module as binaryen.Module & { updateMaps(): void }).updateMaps();
     }
+    let transitions = 0;
     let signRewrites = 0;
-    const signMode = process.env["AS_SIMD_FAST_SIGN_TESTS"];
-    if (signMode && ["1", "boolean", "predicate", "lazy"].includes(signMode) &&
-        (module.getFeatures() & binaryen.Features.SIMD128)) {
-      const signs = new SignTests(module, signMode);
-      signs.run();
-      signRewrites = signs.rewrites;
+    if (module.getFeatures() & binaryen.Features.SIMD128) {
+      const textFunctions = tunedAsciiRuns()
+        ? [...vectors.asciiFunctions].map(name => module.getFunction(name)).filter(Boolean)
+        : [];
+      const tuneText = textFunctions.length > 0;
+      const carryMode = process.env["AS_SIMD_GUARDED_TRANSITIONS"];
+      if (carryMode === "1" || (tuneText && carryMode === undefined)) {
+        const guarded = new GuardedTransitions(module);
+        if (carryMode === "1") guarded.run();
+        else for (const fn of textFunctions) guarded.runFunction(fn);
+        transitions = guarded.rewrites;
+      }
+      const signMode = process.env["AS_SIMD_FAST_SIGN_TESTS"];
+      if (signMode && ["1", "boolean", "predicate", "lazy"].includes(signMode)) {
+        const signs = new SignTests(module, signMode);
+        signs.run();
+        signRewrites = signs.rewrites;
+      } else if (tuneText && signMode === undefined) {
+        const signs = new SignTests(module, "boolean");
+        for (const fn of textFunctions) signs.runFunction(fn);
+        signRewrites = signs.rewrites;
+      }
     }
     let constants = 0;
     if (
@@ -255,6 +274,6 @@ export default class AsSimdTransform extends Transform {
       }
     }
     return mapsFused + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
-      wideKernels + scratch + signRewrites + decimalFolds > 0;
+      wideKernels + scratch + signRewrites + transitions + decimalFolds > 0;
   }
 }

@@ -57,8 +57,18 @@ const raw = b as unknown as {
   _BinaryenIfSetIfTrue(expr: number, branch: number): void;
 };
 
+export function tunedAsciiRuns(): boolean {
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return process.env["AS_SIMD_ASCII_RUNS"] === undefined &&
+    simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
+}
+
+export function asciiRunMode(): string {
+  return process.env["AS_SIMD_ASCII_RUNS"] ?? (tunedAsciiRuns() ? "1" : "");
+}
+
 function asciiSchedule() {
-  const explicit = process.env["AS_SIMD_ASCII_RUNS"];
+  const explicit = asciiRunMode();
   if (explicit !== "1") return explicit;
   const engine = process.env["AS_SIMD_ENGINE"];
   if (engine === "wago" && simdTarget() === "x64") return "offset4";
@@ -108,7 +118,7 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   const group = schedule?.endsWith("4") ? 4 : 2;
   const bytes = 64 * group;
   const retry = process.env["AS_SIMD_ASCII_RETRY"] ??
-    (process.env["AS_SIMD_ASCII_RUNS"] === "1" ? "adaptive" : "512");
+    (asciiRunMode() === "1" ? "adaptive" : "512");
   const adaptive = retry === "adaptive";
   const cool = Number(retry ?? 512);
   const cooldown = [0, 256, 512, 1024, 4096].includes(cool) ? cool : 512;

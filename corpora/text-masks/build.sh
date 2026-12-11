@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export AS_SIMD_BYTE_LANE_SHIFTS=0
 cd "$(dirname "$0")/../.."
 arch=${1:?pass x64 or arm64}
 case "$arch" in x64|arm64) ;; *) exit 2;; esac

@@ -56,8 +56,16 @@ function asciiLoads(condition, position) {
     return base === undefined || start === undefined ? undefined : { base, start, slots };
 }
 const raw = b;
+export function tunedAsciiRuns() {
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return process.env["AS_SIMD_ASCII_RUNS"] === undefined &&
+        simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
+}
+export function asciiRunMode() {
+    return process.env["AS_SIMD_ASCII_RUNS"] ?? (tunedAsciiRuns() ? "1" : "");
+}
 function asciiSchedule() {
-    const explicit = process.env["AS_SIMD_ASCII_RUNS"];
+    const explicit = asciiRunMode();
     if (explicit !== "1")
         return explicit;
     const engine = process.env["AS_SIMD_ENGINE"];
@@ -118,7 +126,7 @@ export function groupAsciiRuns(m, func, expr) {
     const group = schedule?.endsWith("4") ? 4 : 2;
     const bytes = 64 * group;
     const retry = process.env["AS_SIMD_ASCII_RETRY"] ??
-        (process.env["AS_SIMD_ASCII_RUNS"] === "1" ? "adaptive" : "512");
+        (asciiRunMode() === "1" ? "adaptive" : "512");
     const adaptive = retry === "adaptive";
     const cool = Number(retry ?? 512);
     const cooldown = [0, 256, 512, 1024, 4096].includes(cool) ? cool : 512;

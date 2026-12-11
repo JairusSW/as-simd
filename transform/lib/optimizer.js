@@ -25,7 +25,7 @@ import { firstLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared
 import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
-import { groupAsciiRuns } from "./ascii-runs.js";
+import { asciiRunMode, groupAsciiRuns } from "./ascii-runs.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
@@ -39,7 +39,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
     gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
-    asciiRuns = ["1", "2", "4", "offset2", "offset4"].includes(process.env["AS_SIMD_ASCII_RUNS"] ?? "");
+    asciiFunctions = new Set();
+    asciiRuns = ["1", "2", "4", "offset2", "offset4"].includes(asciiRunMode());
     lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
     packedLoads = new Set();
     inlineExits = new Set();
@@ -104,7 +105,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
-    narrowShifts = process.env["AS_SIMD_BYTE_LANE_SHIFTS"] === "1";
+    narrowShifts = (process.env["AS_SIMD_BYTE_LANE_SHIFTS"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
     composePermutations = process.env["AS_SIMD_PERMUTATIONS"] !== "0";
@@ -310,8 +311,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                     break;
                 if (this.scan)
                     rewritten = groupFirstMatch(this.module, expr);
-                if (rewritten === expr && this.asciiRuns)
+                if (rewritten === expr && this.asciiRuns) {
                     rewritten = groupAsciiRuns(this.module, this.currentFunction, expr);
+                    if (rewritten !== expr)
+                        this.asciiFunctions.add(b.getFunctionInfo(this.currentFunction).name);
+                }
                 if (rewritten === expr && this.unroll)
                     rewritten = this.loops.rewrite(expr, this.currentFunction);
                 if (this.lateLoops)
