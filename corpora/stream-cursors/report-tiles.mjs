@@ -10,6 +10,8 @@ const inputHash = hash(input);
 const suiteProfiles = {
   "stream-tiles": ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"],
   "stream-pairs": ["plain", "hand", "control", "pairs4", "pairs8", "pairs8r", "pairs4m"],
+  "stream-pipeline": ["plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"],
+  "stream-pipeline-compact": ["plain", "hand", "control", "pipeline4", "pipeline4c"],
   "stream-tile-preset": ["plain", "hand", "control", "auto"],
   "word-captures": ["plain", "hand", "control", "captures", "lanes", "wide", "full"],
   "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
@@ -29,7 +31,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(stream-pairs|stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -37,9 +39,11 @@ for (const file of readdirSync(receipts)) {
   const size = Number(bytes);
   const calls = 33554432 / size;
   const engine = wago || (js === "node" ? "v8" : "jsc");
+  const compact = suite === "stream-pipeline-compact";
   const dir = suite.startsWith("word-capture") ? join("build/word-captures", arch) :
     suite === "word-lane-algebra" || suite === "adler-groups"
-      ? join("build", suite, arch) : join("build", suite === "stream-pairs" ? suite : "stream-tiles", arch, engine);
+      ? join("build", suite, arch) : join("build",
+        suite === "stream-tile-preset" ? "stream-tiles" : compact ? "stream-pipeline" : suite, arch, engine);
   const moduleHash = profile => hash(join(dir, (suite === "adler-groups" ? "app-" : "") + profile + ".wasm"));
   const kernels = suite === "adler-groups" ? 1 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
@@ -69,7 +73,7 @@ for (const file of readdirSync(receipts)) {
     const pairPreset = suite === "stream-pairs" && arch === "arm64" && engine === "v8";
     assert.ok((profiles.includes(profile) && profile !== "control") ||
       (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)));
-    const comparison = profile === "auto-hand" ? ["hand", "auto"] :
+    const comparison = compact ? ["pipeline4", profile] : profile === "auto-hand" ? ["hand", "auto"] :
       ["control", profile === "control-repeat" ? "control" : profile];
     const hashes = comparison.map(moduleHash);
     for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(row => row.name)).size, rows.length);

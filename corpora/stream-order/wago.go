@@ -150,7 +150,7 @@ func main() {
 		case "bitwise-preset":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
-		case "cohort", "stream-sweep", "stream-pairs", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts":
+		case "cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "native-windows" || suite == "stream-tile-preset" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}
@@ -163,6 +163,12 @@ func main() {
 			}
 			if suite == "stream-tiles" {
 				profiles = []string{"plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"}
+			}
+			if suite == "stream-pipeline-compact" {
+				profiles = []string{"plain", "hand", "control", "pipeline4", "pipeline4c"}
+			}
+			if suite == "stream-pipeline" {
+				profiles = []string{"plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"}
 			}
 			if suite == "stream-pairs" {
 				profiles = []string{"plain", "hand", "control", "pairs4", "pairs8", "pairs8r", "pairs4m"}
@@ -191,7 +197,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || textStatistics || mapOutputs || erasure) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || textStatistics || mapOutputs || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)

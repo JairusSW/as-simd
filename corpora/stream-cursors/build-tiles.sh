@@ -8,6 +8,7 @@ dir="build/stream-tiles/$arch"
 case "$suite" in
   preset) variants="control auto" ;;
   pairs) variants="control pairs4 pairs8 pairs8r pairs4m auto"; dir="build/stream-pairs/$arch" ;;
+  pipeline) variants="control tiles4 tiles8r pipeline4 pipeline8r pipeline4c"; dir="build/stream-pipeline/$arch" ;;
 esac
 asc=node_modules/.bin/asc
 mkdir -p "$dir"
@@ -16,6 +17,17 @@ for variant in plain hand; do
   if [ "$variant" = hand ]; then source=corpora/handwritten/index.ts; fi
   "$asc" "$source" --config none --enable simd --exportRuntime -O3 -o "$dir/$variant.wasm"
 done
+if [ "$suite" = pipeline ]; then
+  for variant in plain pipeline4 pipeline8r pipeline4c; do
+    set --
+    if [ "$variant" != plain ]; then set -- --transform ./transform; fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_GROUPED_STORES="$variant" "$asc" corpora/compact-backedge/live.ts \
+      --config none --enable simd -O3 "$@" -o "$dir/live-$variant.wasm"
+    if [ "$variant" != plain ]; then
+      node corpora/compact-backedge/live.mjs --large-groups "$dir/live-plain.wasm" "$dir/live-$variant.wasm"
+    fi
+  done
+fi
 for engine in v8 jsc wago; do
   dest="$dir/$engine"
   mkdir -p "$dest"
@@ -25,6 +37,9 @@ for engine in v8 jsc wago; do
       unset AS_SIMD_GROUPED_STORES
       if [ "$variant" = auto ]; then
         unset AS_SIMD_STREAM_PRESET
+      elif [ "$suite" = pipeline ]; then
+        unset AS_SIMD_STREAM_PRESET
+        if [ "$variant" != control ]; then export AS_SIMD_GROUPED_STORES=$variant; fi
       elif [ "$suite" = pairs ]; then
         unset AS_SIMD_STREAM_PRESET
         if [ "$arch-$engine" = arm64-v8 ]; then export AS_SIMD_STREAM_PRESET=0; fi
@@ -39,7 +54,7 @@ for engine in v8 jsc wago; do
     )
     case "$variant" in
       pairs*m) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 2 ;;
-      tiles*|pairs*) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 5 ;;
+      tiles*|pairs*|pipeline*) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 5 ;;
       auto)
         if [ "$suite" = pairs ]; then
           if [ "$arch-$engine" = arm64-v8 ]; then

@@ -14,6 +14,16 @@ if [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
   profiles="plain hand auto"
+elif [ "${1:-}" = --pipeline ]; then
+  shift
+  suite=stream-pipeline
+  root=build/stream-pipeline
+  profiles="plain hand tiles4 tiles8r pipeline4 pipeline8r"
+elif [ "${1:-}" = --pipeline-compact ]; then
+  shift
+  suite=stream-pipeline-compact
+  root=build/stream-pipeline
+  profiles=pipeline4c
 elif [ "${1:-}" = --pairs ] || [ "${1:-}" = --pairs-preset ]; then
   mode=$1
   shift
@@ -42,6 +52,7 @@ for size in "$@"; do
           first=$dir/hand.wasm
           second=$dir/auto.wasm
         fi
+        if [ "$suite" = stream-pipeline-compact ]; then first=$dir/pipeline4.wasm; fi
         if [ "$order" = reverse ]; then
           tmp=$first
           first=$second

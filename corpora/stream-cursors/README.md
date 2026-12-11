@@ -307,3 +307,68 @@ kernels reached 0.95× and 0.96× the previous transform. Independent
 repeat runs reached 1.05× and 1.02×. The same Wasm compiled as both sides
 of the comparison reached 1.00× and 0.95× in those repeat batches.
 [Fallback and identical-build comparisons](pair-fallback-results).
+
+## Software pipelining across the backedge
+
+`AS_SIMD_GROUPED_STORES=pipeline4` primes the first pair of SIMD input
+vectors before entering the loop. After that pair feeds its stores, the
+scheduler refills its slots with the next group's first pair while the
+current group still has stores pending. The last group drains without
+loading past the checked input spans. `pipeline8r` groups eight vectors
+and reads the higher offset first inside each pair. `pipeline4c` keeps
+the final-group check inside the loop and duplicates only the last two
+stores and cursor advances. The existing guard preserves the original
+ordered loop for forward overlap and potentially trapping spans.
+
+The table uses geometric means of paired throughput ratios across PCM mix,
+PCM residual, luma blend, bitmap difference, and RAID parity at 64 KiB.
+The JavaScript profiles use a common default control in separate pairs
+with both module orders. The Wago variants share the same process.
+
+| Host and engine | Four-vector pipeline vs four-vector tile | Eight-vector pipeline vs eight-vector tile |
+| --- | ---: | ---: |
+| M4 Max V8 | 1.05× | 1.00× |
+| M4 Max JavaScriptCore | 1.05× | 1.03× |
+| M4 Max Wago | 0.92× | 1.03× |
+| Ryzen V8 | 0.99× | 1.00× |
+| Ryzen JavaScriptCore | 0.99× | 0.99× |
+| Ryzen Wago | 0.91× | 0.95× |
+
+On M4 V8, compact draining reduced the full four-vector pipeline module
+from 11,461 to 11,132 bytes. Across both hosts, all sizes, and all engines,
+its five-kernel geometric mean stayed within about 2% of the original
+pipeline in direct comparisons. In the Ryzen 64 KiB repeat, the eight-vector
+pipeline reached 1.24× plain SIMD on V8, 1.53× on JavaScriptCore, and 1.46×
+on Wago. The existing defaults were faster on all three. The variants
+remain opt-in. M4 was on AC with virtualization and browser activity. Hub
+recorded concurrent Rust compilation in the initial sweep. The table uses
+the Ryzen repeat, whose host samples showed lighter background work.
+[Full sweep](pipeline-results/sweep), [compact drain](pipeline-results/compact),
+[Ryzen 64 KiB repeat](pipeline-results/repeat).
+
+The Ryzen repeat used the same five kernels and reported these geometric
+mean rates in MiB/s of input.
+
+| Engine | Plain SIMD | Handwritten SIMD | Current default | Eight-vector pipeline |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 33,518 | 40,036 | 42,012 | 41,713 |
+| JavaScriptCore | 26,735 | 39,265 | 41,680 | 40,841 |
+| Wago | 17,749 | 26,517 | 27,317 | 25,950 |
+
+The build checks all 24 programs against plain and handwritten SIMD. It
+also verifies exact memory boundaries, writes made before traps, and the
+input and output cursors that remain live after a grouped loop.
+
+```sh
+npm run build:transform
+arch=arm64
+sh corpora/stream-cursors/build-tiles.sh "$arch" pipeline
+python3 ~/benchmark-lock.py --wait --owner as-simd-stream-pipeline -- \
+  sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json \
+  build/stream-pipeline/results "$WAGO_STREAM_RUNNER" --pipeline 16384 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/stream-pipeline/results
+```
+
+Use `x64` on Hub, or `--pipeline-compact` to compare the two drain layouts.
+Use the pinned [Wago runner instructions](#reproduce) before collecting either
+batch.
