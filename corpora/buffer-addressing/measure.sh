@@ -5,6 +5,12 @@ dir=$2
 input=$3
 out=$4
 wago=$5
+mode=${6:-hand}
+case "$mode" in
+  hand) suite=buffer-addressing; profiles="plain cursor index end aligned";;
+  auto) suite=buffer-addressing-auto; profiles="plain end auto4 auto8";;
+  *) exit 2;;
+esac
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 mkdir -p "$out"
 for engine in wago v8 jsc; do
@@ -15,16 +21,16 @@ done
 for size in 65536 1048576; do
   for order in forward reverse; do
     AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$dir/$arch/wago" "$input" "$order" \
-      "$revision" buffer-addressing > "$out/$arch-buffer-addressing-wago-$order-$size.jsonl"
+      "$revision" "$suite" > "$out/$arch-$suite-wago-$order-$size.jsonl"
     for runtime in node bun; do
       case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
-      for profile in plain cursor index end aligned; do
+      for profile in $profiles; do
         control="$dir/$arch/$engine/control.wasm"
-        candidate="$dir/$profile.wasm"
+        candidate="$dir/$arch/$engine/$profile.wasm"
         if [ "$order" = forward ]; then set -- "$control" "$candidate"
         else set -- "$candidate" "$control"; fi
         "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" \
-          > "$out/$arch-buffer-addressing-$profile-$runtime-$order-$size.jsonl"
+          > "$out/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
       done
     done
   done

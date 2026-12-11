@@ -55,3 +55,9 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$dir/result
 Use `arch=x64` for AMD64. The report verifies the two module orders,
 the fixture and module hashes, and all nine timing samples. Rates are
 MiB/s of source input, counting one vector per loop iteration.
+
+Pass `auto` after the Wago runner path to compare the transform's
+four- and eight-vector end-relative schedules against the handwritten
+version. In an ordinary build, set `AS_SIMD_GROUPED_STORES=end4`
+or `AS_SIMD_GROUPED_STORES=end8` to select either experimental schedule.
+Both preserve the original cursors and count at the start of the tail.

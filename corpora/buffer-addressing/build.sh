@@ -19,6 +19,18 @@ for engine in v8 jsc wago; do
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
     compile corpora/buffer-addressing/index.ts --transform ./transform \
     -o "$out/$arch/$engine/control.wasm"
+  for width in 4 8; do
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_GROUPED_STORES="end$width" \
+      compile corpora/buffer-addressing/index.ts --transform ./transform \
+      -o "$out/$arch/$engine/auto$width.wasm" -t "$out/$arch/$engine/auto$width.wat"
+    test "$(grep -c 'loop \$[^ ]*-as-simd-grouped-stores$' "$out/$arch/$engine/auto$width.wat")" -eq 5
+  done
 done
 node corpora/stream-order/traps.mjs --large-groups "$out/plain.wasm" "$out/cursor.wasm" \
-  "$out/index.wasm" "$out/end.wasm" "$out/aligned.wasm"
+  "$out/index.wasm" "$out/end.wasm" "$out/aligned.wasm" "$out/$arch"/*/auto*.wasm
+compile corpora/bitmap/check-grouped.ts -o "$out/live-plain.wasm"
+AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=wago AS_SIMD_GROUPED_STORES=end4 \
+  compile corpora/bitmap/check-grouped.ts --transform ./transform \
+  -o "$out/$arch/live-auto.wasm" -t "$out/$arch/live-auto.wat"
+test "$(grep -c 'loop \$[^ ]*-as-simd-grouped-stores$' "$out/$arch/live-auto.wat")" -eq 1
+node corpora/stream-order/traps.mjs --large-groups "$out/live-plain.wasm" "$out/$arch/live-auto.wasm"
