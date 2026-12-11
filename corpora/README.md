@@ -606,6 +606,16 @@ medians of the paired round ratios.
 | Four xorshift64 advances | 8,960 → 10,659 (1.19×) | 4,328 → 5,931 (1.37×) |
 | Four packed GF(16) doublings | 4,377 → 6,021 (1.38×) | 6,887 → 7,465 (1.09×) |
 
+The handwritten half-GP schedule also beat both endpoints in separate
+paired runs. On V8, four GF(16) doublings reached 5,889 MiB/s against
+4,365 for pure SIMD and 5,906 against 4,252 for pure SWAR. On
+JavaScriptCore, four xorshift64 advances reached 5,915 MiB/s against
+4,365 for pure SIMD and 5,921 against 4,856 for pure GP.
+[V8 SIMD pair](results/hub-packed-confirm-0-2.jsonl),
+[V8 SWAR pair](results/hub-packed-confirm-4-2.jsonl),
+[JavaScriptCore SIMD pair](results/hub-alu-confirm-bun-0-2.jsonl),
+[JavaScriptCore GP pair](results/hub-alu-confirm-bun-4-2.jsonl).
+
 The automatic four-round field loop reached 1.02× the handwritten half-GP schedule on V8. For four hash finalizers on JavaScriptCore, it selected GP arithmetic throughout the main unrolled loop and measured 0.99× the pure-GP handwritten version. Single field doublings and byte population counts retained SIMD. The ordinary unroller can also affect the comparison to plain SIMD. Set `AS_SIMD_MIXED_LANES=0` to isolate the GP scheduling change. [V8 plain](results/hub-auto-plain-node-auto.jsonl), [JavaScriptCore plain](results/hub-auto-plain-bun-auto.jsonl), [packed plain](results/hub-auto-plain-node-auto-packed.jsonl), [handwritten packed](results/hub-auto-mix-node-packed-2.jsonl), [handwritten GP](results/hub-auto-mix-bun-gp-4.jsonl), [V8 schedule alone](results/hub-auto-mix-node-auto-packed-0.jsonl).
 
 Build the transform and run `sh corpora/alu-mix/build.sh`. In the paired applications runner use `auto-plain.wasm` or `auto-packed-plain.wasm` first and the corresponding `-1.wasm` (V8) or `-jsc.wasm` second. All modules are under `build/corpora/alu-mix/`. The build also checks unaligned and overlapping buffers, loop tails and memory contents after either operand traps.
