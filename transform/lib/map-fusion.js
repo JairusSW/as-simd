@@ -94,7 +94,7 @@ function countPredicate(value, accumulator) {
         return mask;
     return undefined;
 }
-function reductionLoop(seed, init, expr, dst, allowCount) {
+function reductionLoop(seed, init, expr, allowCount) {
     const loop = countedLoop(init, expr);
     const initial = node(seed, b.LocalSetId);
     if (!loop || !initial || initial.isTee)
@@ -123,9 +123,10 @@ function reductionLoop(seed, init, expr, dst, allowCount) {
     if (!inputs || inputs.loads.length !== 1 || !inputs.reads.has(update.index))
         return;
     const read = binary(inputs.loads[0].ptr, b.AddInt32);
-    if (!read || local(read.left) !== dst || !scale(read.right, loop.index))
+    const source = read && local(read.left);
+    if (source === undefined || !read || !scale(read.right, loop.index))
         return;
-    return { ...loop, offset: undefined, accumulator: update.index, value: update.value, seed, reads: inputs.reads, mask };
+    return { ...loop, source, offset: undefined, accumulator: update.index, value: update.value, seed, reads: inputs.reads, mask };
 }
 function scanLoop(init, expr) {
     const loop = countedLoop(init, expr);
@@ -386,6 +387,22 @@ function packedMaskCount(m, op, values) {
     const high = m.i8x16.bitmask(m.i8x16.narrow_i16x8_s(third, fourth));
     return m.i32.popcnt(m.i32.or(low, m.i32.shl(high, m.i32.const(16))));
 }
+function packedReductionSlots(reductions, slot) {
+    const packed = new Map();
+    for (const tail of reductions) {
+        if (tail.mask?.op === b.BitmaskVecI16x8 || tail.mask?.op === b.BitmaskVecI32x4)
+            packed.set(tail, Array.from({ length: 4 }, () => slot(b.v128)));
+    }
+    return packed;
+}
+function reduceVector(m, replace, tail, value, predicate) {
+    return predicate === undefined
+        ? m.local.set(tail.accumulator, replace.replace(tail.value, [value]))
+        : m.local.set(predicate, replace.replace(tail.mask.value, [value]));
+}
+function flushPackedReductions(m, packed) {
+    return [...packed].map(([tail, masks]) => m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), packedMaskCount(m, tail.mask.op, masks.map(mask => m.local.get(mask, b.v128))))));
+}
 export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
     scanRewrites = 0;
@@ -399,6 +416,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     extraReductions = this.packCounts || this.statisticsSchedule === "1";
     forwardSchedule;
     forwardAliases;
+    forwardReduction = process.env["AS_SIMD_MAP_FORWARD_REDUCE"];
     constructor(module, speedBuild = false) {
         super(module);
         const engine = process.env["AS_SIMD_ENGINE"];
@@ -467,21 +485,9 @@ export class VectorMapFusion extends ExpressionRewriter {
                     break;
                 stages.push(stage);
             }
-            let end = i + stages.length * 2;
-            const reductions = [];
-            if (this.reductionSchedule === "1" || this.reductionSchedule === "4") {
-                const limit = this.extraReductions ? 4 : 1;
-                while (reductions.length < limit && end + 2 < children.length) {
-                    const tail = reductionLoop(children[end], children[end + 1], children[end + 2], first.dst, this.extraReductions);
-                    if (!tail || tail.blocks !== first.blocks ||
-                        stages.some(stage => stage.reads.has(tail.accumulator)) ||
-                        reductions.some(other => other.reads.has(tail.accumulator) || tail.reads.has(other.accumulator)) ||
-                        !invariantBases(stages, [...reductions, tail]))
-                        break;
-                    reductions.push(tail);
-                    end += 3;
-                }
-            }
+            const mappedEnd = i + stages.length * 2;
+            const reductions = this.followingReductions(children, mappedEnd, stages);
+            const end = mappedEnd + 3 * reductions.length;
             if (stages.length === 1 && !reductions.length) {
                 if (this.forwardSchedule) {
                     const { mode, limit, joinLimit, reuseInput } = this.forwardSchedule;
@@ -490,9 +496,13 @@ export class VectorMapFusion extends ExpressionRewriter {
                     const exactAliases = this.forwardAliases === "always" || (this.forwardAliases === "shared-input" && sharedInput);
                     const outputs = outputMaps(children, i, first, limit, { exactAliases, joinLimit });
                     if (outputs.length > 1 && (!reuseInput || sharedInput)) {
-                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), mode, exactAliases));
+                        const outputEnd = i + outputs.length * 2;
+                        const tail = this.forwardReduction === "1" || this.forwardReduction === "pack"
+                            ? this.followingReductions(children, outputEnd, outputs) : [];
+                        const forwardEnd = outputEnd + 3 * tail.length;
+                        merged.push(this.fuseOutputs(outputs, children.slice(i, forwardEnd), mode, exactAliases, tail));
                         this.rewrites++;
-                        i += outputs.length * 2 - 1;
+                        i = forwardEnd - 1;
                         continue;
                     }
                 }
@@ -518,16 +528,33 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
     }
-    fuseOutputs(stages, original, schedule, exactAliases = false) {
+    followingReductions(children, start, stages) {
+        const reductions = [];
+        if (this.reductionSchedule !== "1" && this.reductionSchedule !== "4")
+            return reductions;
+        const limit = this.extraReductions ? 4 : 1;
+        const outputs = new Set(stages.map(stage => stage.dst));
+        for (let i = start; reductions.length < limit && i + 2 < children.length; i += 3) {
+            const tail = reductionLoop(children[i], children[i + 1], children[i + 2], this.extraReductions);
+            if (!tail || !outputs.has(tail.source) || tail.blocks !== stages[0].blocks ||
+                stages.some(stage => stage.reads.has(tail.accumulator)) ||
+                reductions.some(other => other.reads.has(tail.accumulator) || tail.reads.has(other.accumulator)) ||
+                !invariantBases(stages, [...reductions, tail]))
+                break;
+            reductions.push(tail);
+        }
+        return reductions;
+    }
+    fuseOutputs(stages, original, schedule, exactAliases = false, reductions = []) {
         const m = this.module;
         const { blocks, label } = stages[0];
-        const { indices, offsets } = loopLocals(stages);
+        const { indices, offsets } = loopLocals([...stages, ...reductions]);
         const api = b;
         const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
         const groupForward = schedule === "forward-group";
         const forward = schedule === "forward" || groupForward;
         const outputs = stages.map(stage => stage.dst);
-        const inputs = [...new Set(stages.flatMap(stage => stage.sources))];
+        const inputs = [...new Set([...stages.flatMap(stage => stage.sources), ...reductions.map(tail => tail.source)])];
         const lastReads = new Map();
         if (exactAliases) {
             const written = new Set();
@@ -563,6 +590,7 @@ export class VectorMapFusion extends ExpressionRewriter {
                 checks.push(disjoint(outputs[i], other));
         }
         const replace = new SubstituteLoad(m);
+        const packed = packedReductionSlots(groupForward && this.forwardReduction === "pack" ? reductions : [], slot);
         const arithmetic = schedule === "words" || schedule === "words2" || schedule === "word-pack";
         const rawWords = schedule === "mixed" || schedule === "words" || schedule === "words2";
         const packWords = schedule === "word-pack";
@@ -596,6 +624,7 @@ export class VectorMapFusion extends ExpressionRewriter {
                 }
                 return [0, 1].map(lane => m.i64.store(offset + lane * 8, 1, cursor(stage.dst), word(lane)));
             }),
+            ...reductions.map(tail => reduceVector(m, replace, tail, vector(tail.source))),
         ];
         const emitGroup = (width) => {
             const computes = [];
@@ -613,8 +642,12 @@ export class VectorMapFusion extends ExpressionRewriter {
                     stores[i].push(m.v128.store(offset, 1, cursor(stage.dst), m.local.get(saved, b.v128)));
                     forwarded.set(stage.dst, saved);
                 }
+                for (const tail of reductions) {
+                    const value = m.local.get(forwarded.get(tail.source), b.v128);
+                    computes.push(reduceVector(m, replace, tail, value, packed.get(tail)?.[offset / 16]));
+                }
             }
-            return [...computes, ...stores.flat()];
+            return [...computes, ...flushPackedReductions(m, packed), ...stores.flat()];
         };
         const run = (width, suffix) => {
             const loop = label + "-as-simd-outputs-" + suffix;
@@ -629,6 +662,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             ])));
         };
         const fast = m.block(null, [
+            ...reductions.map(tail => m.copyExpression(tail.seed)),
             ...[...cursors].map(([ptr, local]) => m.local.set(local, get(ptr))),
             m.local.set(remaining, get(blocks)),
             ...(schedule === "1" ? [] : [run(schedule === "words2" ? 2 : 4, "group")]), run(1, "tail"),
@@ -752,13 +786,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const substitute = new SubstituteLoad(m);
         const label = first.label + (reductions.length ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
         const mapped = reductions.length ? slot(b.v128) : 0;
-        const packed = new Map();
-        if (this.packCounts && this.reductionSchedule === "4") {
-            for (const reduction of reductions) {
-                if (reduction.mask?.op === b.BitmaskVecI16x8 || reduction.mask?.op === b.BitmaskVecI32x4)
-                    packed.set(reduction, Array.from({ length: 4 }, () => slot(b.v128)));
-            }
-        }
+        const packed = packedReductionSlots(this.packCounts && this.reductionSchedule === "4" ? reductions : [], slot);
         const emit = (offset, lane) => {
             const load = (source) => m.v128.load(offset, 1, get(inputs.get(source)));
             let value = substitute.replace(first.value, first.sources.map(load));
@@ -772,9 +800,7 @@ export class VectorMapFusion extends ExpressionRewriter {
                 m.v128.store(offset, 1, get(output), getMapped()),
                 ...reductions.map(reduction => {
                     const predicate = lane === undefined ? undefined : packed.get(reduction)?.[lane];
-                    return predicate === undefined ?
-                        m.local.set(reduction.accumulator, substitute.replace(reduction.value, [getMapped()])) :
-                        m.local.set(predicate, substitute.replace(reduction.mask.value, [getMapped()]));
+                    return reduceVector(m, substitute, reduction, getMapped(), predicate);
                 }),
             ];
         };
@@ -783,7 +809,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const fourRemaining = () => m.i32.ge_u(get(remaining), c(4));
         const grouped = reductions.length && this.reductionSchedule === "4" ? [m.if(fourRemaining(), m.loop(group, m.block(null, [
                 ...[0, 16, 32, 48].flatMap((offset, lane) => emit(offset, lane)),
-                ...[...packed].map(([reduction, words]) => m.local.set(reduction.accumulator, m.i32.add(get(reduction.accumulator), packedMaskCount(m, reduction.mask.op, words.map(word => m.local.get(word, b.v128)))))),
+                ...flushPackedReductions(m, packed),
                 ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
                 m.br(group, fourRemaining()),
             ])))] : [];

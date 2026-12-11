@@ -30,7 +30,8 @@ function run({ instance }, name, args) {
   }
 }
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
-  "previewFingerprint", "mixFingerprint", "stereoLevelMix", "frameHighlightChanges"];
+  "previewFingerprint", "mixFingerprint", "stereoLevelMix", "frameHighlightChanges",
+  "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;

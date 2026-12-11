@@ -153,6 +153,52 @@ Use the current Wago stream runner and the host's handoff interval.
 The experiment uses `AS_SIMD_MAP_FORWARD_JOIN=1` with
 `AS_SIMD_MAP_FORWARD=grouped` or `AS_SIMD_MAP_FORWARD=1`.
 
+### Forwarding output into statistics
+
+The statistics experiment keeps the same output stores and feeds peak
+and threshold reductions from the vectors already in registers.
+The fixtures mix and meter PCM or blend and meter 16-bit luminance.
+A reduction that depends on another reduction's completed value stays
+after the fused loop. Overlapping and trapping calls use the original
+execution order.
+
+`AS_SIMD_MAP_FORWARD_REDUCE=1` counts each 16-bit lane mask with a scalar
+popcount. The `pack` setting narrows four masks and uses one popcount per
+four vectors. The build checks the exact number of loads, stores, and
+popcounts in each variant. The control forwards the output vectors
+between the two maps and runs both reductions separately.
+
+On M4 at 1 MiB, the scalar-popcount fused schedule reached 2.24× and
+2.36× plain SIMD on V8 for the PCM and luminance workloads. It reached
+2.15× and 2.29× on JavaScriptCore. Packing the counts improved both
+workloads further. The direct packed comparisons measured these rates
+in MiB/s.
+
+| Engine | PCM scalar counts | PCM packed counts | Luminance scalar counts | Luminance packed counts |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 18,729 | 22,716 | 20,668 | 23,878 |
+| JavaScriptCore | 16,282 | 20,759 | 17,952 | 23,166 |
+| Wago | 11,061 | 13,632 | 11,437 | 14,281 |
+
+On Wago, the packed schedule was **2.17–2.29× plain SIMD** and
+**1.35–1.36× handwritten SIMD** at 1 MiB. The M4 ran on AC with
+background activity recorded in the JavaScript receipts.
+[Raw samples and per-engine comparisons](forward-results/arm64-statistics).
+
+```sh
+arch=arm64
+export AS_SIMD_FANOUT_MODULES=build/map-forward-statistics
+out="$AS_SIMD_FANOUT_MODULES/results-$arch"
+sh corpora/map-fanout/build-statistics.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: forwarded output statistics $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --statistics 4096 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --statistics
+```
+
+Use the current Wago stream runner and the host's handoff interval.
+
 ## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.

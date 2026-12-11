@@ -11,8 +11,10 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly extraReductions;
     private readonly forwardSchedule?;
     private readonly forwardAliases?;
+    private readonly forwardReduction;
     constructor(module: b.Module, speedBuild?: boolean);
     protected rewrite(expr: number): number;
+    private followingReductions;
     private fuseOutputs;
     private fuseScans;
     private batchScans;

@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--fingerprint|--fingerprint-default) shift ;; esac
+case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -18,6 +18,9 @@ elif [ "$mode" = --join ]; then
   candidate=default
   suite=map-outputs-join
   outputs=3
+elif [ "$mode" = --statistics ]; then
+  candidate=default
+  suite=map-outputs-statistics
 elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=build/map-fanout/fingerprint/$arch-$engine
@@ -60,6 +63,9 @@ for size in "$@"; do
     elif [ "$mode" = --join ]; then
       pairs="plain:default control:default hand4:default interleaved:default"
       round=33554432
+    elif [ "$mode" = --statistics ]; then
+      pairs="plain:default control:default hand4:default packed:default"
+      round=33554432
     elif [ "$mode" = --direct ] || [ "$mode" = --preset ]; then
       pairs="hand4:$candidate"
       if [ "$size" -le 4096 ] || [ "$mode" = --preset ]; then pairs="plain:$candidate $pairs"; fi
@@ -73,7 +79,7 @@ for size in "$@"; do
       first=$dir/${pair%:*}.wasm
       second=$dir/${pair#*:}.wasm
       label=${pair#*:}
-      if [ "$mode" = --direct ] || [ "$mode" = --preset ] || [ "$mode" = --join ]; then label=${pair%:*}; fi
+      case "$mode" in --direct|--preset|--join|--statistics) label=${pair%:*} ;; esac
       if [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
         label=${pair%:*}-to-${pair#*:}
       fi

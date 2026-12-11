@@ -5,15 +5,17 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice(2);
-assert.ok(mode === undefined || mode === "--direct" || mode === "--preset" || mode === "--join" || mode === "--fingerprint");
+assert.ok(mode === undefined || ["--direct", "--preset", "--join", "--statistics", "--fingerprint"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
 const fingerprint = mode === "--fingerprint";
 const joined = mode === "--join";
+const statistics = mode === "--statistics";
+const extended = joined || statistics;
 const profiles = fingerprint
   ? ["plain", "hand4", "hand-words", "grouped", "words2", "words", "word-pack"]
-  : joined
-  ? ["plain", "control", "hand4", "interleaved", "default"]
+  : extended
+  ? ["plain", "control", "hand4", joined ? "interleaved" : "packed", "default"]
   : mode === "--preset"
   ? ["plain", "hand4", "default"]
   : ["plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"];
@@ -21,6 +23,8 @@ const kernels = fingerprint
   ? ["previewFingerprint", "mixFingerprint"]
   : joined
   ? ["stereoLevelMix", "frameHighlightChanges"]
+  : statistics
+  ? ["pcmMixStatistics", "lumaBlendStatistics"]
   : ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate"];
 const read = file => {
   const bytes = readFileSync(join(results, file));
@@ -37,7 +41,7 @@ for (const file of readdirSync(results)) {
   if (!match) continue;
   const [, arch, engine, comparison, size] = match;
   const bytes = Number(size);
-  const calls = (mode && !joined && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432) / bytes;
+  const calls = (mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432) / bytes;
   const inputMiB = calls * bytes / 1048576;
   const modules = fingerprint ? "build/map-fanout/fingerprint" : process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
   const moduleHash = profile => hash(join(modules, arch + "-" + engine, profile + ".wasm"));
@@ -79,9 +83,9 @@ for (const file of readdirSync(results)) {
     assert.ok(profiles.includes(base) && (profiles.includes(profile) || profile === "default"));
   } else if (direct) {
     assert.ok(base === comparison || comparison === "hand4" ||
-      (joined && (comparison === "control" || comparison === "interleaved")));
+      (extended && comparison !== "default" && profiles.includes(comparison)));
     base = comparison;
-    profile = mode === "--preset" || joined ? "default" : "grouped";
+    profile = mode === "--preset" || extended ? "default" : "grouped";
   } else {
     assert.ok(profiles.slice(1).includes(comparison));
   }

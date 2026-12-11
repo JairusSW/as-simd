@@ -59,7 +59,8 @@ func main() {
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
-	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" || os.Args[5] == "map-fingerprint")
+	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
+		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-outputs-statistics")
 	mapJoin := len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	if outputAlias != "" && (!mapOutputs || outputAlias != "final-input") {
@@ -152,6 +153,9 @@ func main() {
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
 			kernels = []string{"stereoLevelMix", "frameHighlightChanges"}
+		case "map-outputs-statistics":
+			profiles = []string{"plain", "control", "hand4", "packed", "default"}
+			kernels = []string{"pcmMixStatistics", "lumaBlendStatistics"}
 		case "map-outputs", "map-outputs-preset":
 			profiles = []string{"plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"}
 			if suite == "map-outputs-preset" {
