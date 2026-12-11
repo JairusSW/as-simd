@@ -47,7 +47,7 @@ handwritten horizontal-maximum loop in both size classes. M4 ran on battery.
 The explicit Wago ARM64 profile now selects four-vector reuse at 1 KiB.
 At that size the three standalone filters gained 12–13% over the prior
 profile, while the 256-byte runs stayed within 1%. At 64 KiB the same
-schedules reached 2.42–2.46× the prior profile. The 4 KiB cutoff used by
+schedules reached 2.41–2.47× the prior profile. The 4 KiB cutoff used by
 x64 Wago gave similar large-buffer rates but skipped the 1 KiB gain.
 [1 KiB sweep](../results/arm64-window-size-wago-forward-1024.jsonl),
 [64 KiB sweep](../results/arm64-window-size-wago-forward-65536.jsonl).
