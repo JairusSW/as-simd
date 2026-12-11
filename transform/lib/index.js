@@ -2,6 +2,7 @@ import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBat
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
+import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
 import { simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
@@ -135,8 +136,15 @@ export default class AsSimdTransform extends Transform {
             copiesFused = copies.rewrites;
         }
         const vectors = new VectorOptimizer(module);
+        let mapsFused = 0;
         let widenedShuffles = 0;
         if (module.getFeatures() & binaryen.Features.SIMD128) {
+            if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
+                !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
+                const maps = new VectorMapFusion(module);
+                maps.run();
+                mapsFused = maps.rewrites;
+            }
             if (process.env["AS_SIMD_SHUFFLE_WIDEN"] !== "0") {
                 const widener = new ShuffleWidener(module);
                 widener.run();
@@ -214,7 +222,7 @@ export default class AsSimdTransform extends Transform {
                     console.error(`[as-simd] localized ${scratch} word scratch accesses`);
             }
         }
-        return copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
+        return mapsFused + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
             wideKernels + scratch + signRewrites + decimalFolds > 0;
     }
 }
