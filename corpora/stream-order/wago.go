@@ -44,7 +44,7 @@ func main() {
 	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
-	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4")
+	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
@@ -52,9 +52,9 @@ func main() {
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}
-		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4":
+		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4", "map-clamp", "map-clamp-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
-			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" {
+			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" || suite == "map-clamp-hand4" {
 				profiles = []string{"hand4", "auto"}
 			}
 			kernels = []string{"pcmLimit", "lumaThreshold", "floatGainBias"}
@@ -62,6 +62,9 @@ func main() {
 				kernels = []string{"pcmMixChain", "lumaMaskChain", "floatBlendChain"}
 				if suite == "map-chain" {
 					profiles = []string{"plain", "hand", "control", "prior", "auto"}
+				}
+				if suite == "map-clamp" {
+					profiles = []string{"plain", "control", "auto"}
 				}
 			}
 		case "broadcast-multiply", "broadcast-multiply-before-residual":

@@ -55,6 +55,19 @@ the handwritten four-vector schedule. The prior optimizer is pinned to
 [M4 JavaScriptCore](../results/arm64-map-chain-bun-plain-forward-1048576.jsonl),
 [M4 Wago](../results/arm64-map-chain-wago-forward-1048576.jsonl).
 
+## Nonnegative float clamps on x64
+
+After fusion, the float blend adds a bias and then clamps each lane to
+`[+0, 1]`. The x64 profile uses pseudo-minimum and pseudo-maximum with
+the input as the first operand for this shape. For a general clamp to
+`[+0, positive constant]`, adding positive zero after the clamp restores
+strict signed-zero and quiet-NaN behavior. When the input comes from
+adding a finite nonzero bias, the addition has already quieted NaNs and
+cannot produce negative zero. The rewrite preserves numeric results and
+the permitted NaN classes. NaN payload selection can differ.
+[Wasm SIMD semantics](https://github.com/WebAssembly/simd/blob/main/proposals/simd/SIMD.md),
+[Wasm numeric semantics](https://webassembly.github.io/spec/core/exec/numerics.html).
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The
@@ -121,3 +134,9 @@ For the chain suite, pass `chain` as the second argument to `build.sh`
 and set `AS_SIMD_MAP_SUITE=chain` in both measurement commands. Use
 `build/map-chain/results` as the results directory. The chain capture
 also measures 4 MiB in both batches.
+
+For the x64 float clamp comparison, use `clamp` as the second build
+argument, `AS_SIMD_MAP_SUITE=clamp` in both measurement commands, and
+`build/map-clamp/results` as the results directory. Add 4 MiB to both
+batches. The fusion control uses `AS_SIMD_FLOAT_CLAMP=0`. The handwritten
+module is an independent four-vector loop compiled without the transform.

@@ -7,9 +7,10 @@ wago=$4
 shift 4
 mkdir -p "$output"
 suite=${AS_SIMD_MAP_SUITE:-fusion}
-case "$suite" in fusion|chain);; *) exit 2;; esac
+case "$suite" in fusion|chain|clamp);; *) exit 2;; esac
 modes="plain hand control"
 if [ "$suite" = chain ]; then modes="$modes prior"; fi
+if [ "$suite" = clamp ]; then modes="plain control"; fi
 wagoProfile="map-$suite"
 wagoLabel=wago
 if [ "${AS_SIMD_MAP_HAND4:-0}" = 1 ]; then

@@ -7,6 +7,7 @@ engine=${profile#*-}
 case "$suite" in
   fusion) source=index; modes="plain hand control auto";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
+  clamp) source=chains; modes="plain hand4 control auto";;
   *) exit 2;;
 esac
 dir="build/map-$suite/$profile"
@@ -19,20 +20,31 @@ if [ "$suite" = chain ]; then
 fi
 for mode in $modes; do
   hand=0
+  file="$source"
   unset AS_SIMD_MAP_FUSION
+  unset AS_SIMD_FLOAT_CLAMP
+  if [ "$suite" != clamp ] || [ "$mode" = control ]; then export AS_SIMD_FLOAT_CLAMP=0; fi
   set -- --transform ./transform
   case "$mode" in
     plain) set --;;
     hand) set --; hand=1;;
-    hand4) set --; hand=4;;
+    hand4)
+      set --
+      if [ "$suite" = clamp ]; then file=clamp-hand; else hand=4; fi;;
     prior) set -- --transform "./$prior/transform";;
-    control) export AS_SIMD_MAP_FUSION=0;;
+    control) if [ "$suite" != clamp ]; then export AS_SIMD_MAP_FUSION=0; fi;;
   esac
   AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
-    "$asc" "corpora/map-fusion/$source.ts" --config none --enable simd -O3 --use HANDWRITTEN="$hand" \
+    "$asc" "corpora/map-fusion/$file.ts" --config none --enable simd -O3 --use HANDWRITTEN="$hand" \
       --exportRuntime "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
 done
 test "$(rg -c 'loop \$[^ ]+-as-simd-fused-map$' "$dir/auto.wat")" -eq 3
+if [ "$suite" = clamp ]; then
+  rg -q 'f32x4\.pmin' "$dir/auto.wat"
+  node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand4.wasm" "$dir/auto.wasm"
+  node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand4.wasm" "$dir/auto.wasm"
+  exit 0
+fi
 if [ "$suite" = chain ]; then
   node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/hand4.wasm" "$dir/control.wasm" "$dir/prior.wasm" "$dir/auto.wasm"
   node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/hand4.wasm" "$dir/control.wasm" "$dir/prior.wasm" "$dir/auto.wasm"
