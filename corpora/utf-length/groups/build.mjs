@@ -49,11 +49,11 @@ for (const engine of ["v8", "jsc", "wago"]) {
   const base = out + "/" + arch + "/" + engine;
   mkdirSync(base, { recursive: true });
   build(path, base + "/control", {
-    ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
+    ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF16_LENGTH: "0",
   }, ["--transform", "./transform"]);
 }
 
-if (stage === "auto") {
+if (stage === "auto" || stage === "preset") {
   mkdirSync(out + "/node_modules", { recursive: true });
   const utfAs = out + "/node_modules/utf-as";
   if (!existsSync(utfAs)) symlinkSync(dir, utfAs);
@@ -93,5 +93,11 @@ if (stage === "auto") {
     assert.deepEqual(auto[0], control[0], "only the UTF-16 input entry point should change");
     assert.notEqual(auto[1].body, control[1].body, "the package entry point should be optimized");
     assert.deepEqual(auto, functionBodies(base + "/hand-transformed.wasm"));
+    if (stage === "preset") {
+      build("installed.ts", base + "/default", profile, transform, true, out);
+      const expected = arch === "arm64" || engine === "v8" ? "auto" : "installed-control";
+      assert.ok(readFileSync(base + "/default.wasm").equals(readFileSync(base + "/" + expected + ".wasm")),
+        arch + " " + engine + " must select the qualified module");
+    }
   }
 }
