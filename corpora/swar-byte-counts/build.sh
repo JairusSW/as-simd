@@ -16,7 +16,7 @@ for variant in control prior value auto; do
     value) if [ "${2:-}" = packed ]; then counts=direct; else counts=1; fi;;
     auto) if [ "${2:-}" = packed ]; then counts=pack; else counts=direct; fi;;
   esac
-  AS_SIMD_TARGET="$arch" AS_SIMD_INLINE_WORDS=masks AS_SIMD_WORD_BYTE_COUNTS="$counts" AS_SIMD_SPARSE_COUNTS="$sparse" \
+  AS_SIMD_TARGET="$arch" AS_SIMD_INLINE_WORDS=masks AS_SIMD_WORD_BYTE_COUNTS="$counts" AS_SIMD_SPARSE_COUNTS="$sparse" AS_SIMD_WORD_LOCALS=0 \
     "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform \
     -o "$out/$variant.wasm" -t "$out/$variant.wat"
 done
@@ -40,7 +40,7 @@ awk -v counts="$expected" '
 if [ "${2:-}" != packed ]; then
   (
     unset AS_SIMD_WORD_BYTE_COUNTS AS_SIMD_SPARSE_COUNTS AS_SIMD_INLINE_WORDS
-    AS_SIMD_TARGET="$arch" "$asc" corpora/applications/index.ts --config none --exportRuntime \
+    AS_SIMD_TARGET="$arch" AS_SIMD_WORD_LOCALS=0 "$asc" corpora/applications/index.ts --config none --exportRuntime \
       -O3 --disable simd --transform ./transform -o "$out/default.wasm"
   )
   cmp "$out/default.wasm" "$out/auto.wasm"

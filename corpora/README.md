@@ -35,6 +35,8 @@ The bitmap corpus measures grouped SIMD, GP, and interleaved SIMD/GP schedules f
 
 The SWAR byte-count corpus measures direct packed classifiers for eleven scanners in the full 24-program cohort. [V8, JavaScriptCore and Wago results](swar-byte-counts).
 
+The captured-load corpus measures keeping immutable vector loads in integer words and compares three byte-reversal schedules. [SIMD-free throughput and reproduction](byte-permutations).
+
 The broadcast multiply corpus compares native SIMD, two-word SWAR and packed halfword gain, bias and color residuals on the same three engines. [Throughput and reproduction](broadcast-multiply).
 
 The wrapping-narrow corpus compares widened SIMD arithmetic against automatic narrowing fusion and handwritten SIMD at the original lane width. [Throughput and reproduction](wrapping-narrow).
