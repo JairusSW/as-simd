@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 out=${AS_SIMD_FANOUT_MODULES:-build/map-forward-statistics}
+profile=${AS_SIMD_FORWARD_STATS_PROFILE:-experimental}
 asc=node_modules/.bin/asc
 mkdir -p "$out"
 for reduce in 0 1; do
@@ -33,13 +34,27 @@ for target in "$@"; do
       packed) reduce=pack ;;
       default) reduce=1 ;;
     esac
-    AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD=grouped \
-      AS_SIMD_MAP_FORWARD_REDUCE="$reduce" AS_SIMD_MAP_FORWARD_ALIASES=0 \
+    (
+      export AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD=grouped
+      export AS_SIMD_MAP_FORWARD_REDUCE="$reduce" AS_SIMD_MAP_FORWARD_ALIASES=0
+      if [ "$profile" = selected ]; then
+        case "$variant" in
+          control|default) unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_ALIASES ;;
+        esac
+        if [ "$variant" = default ]; then unset AS_SIMD_MAP_FORWARD_REDUCE; fi
+      fi
       "$asc" corpora/map-fanout/statistics.ts --config none --enable simd -O3 --exportRuntime \
-      --use "HAND=$hand" "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
+        --use "HAND=$hand" "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
+    )
   done
   for variant in control packed default; do
-    case "$variant" in control) expected=0 ;; packed) expected=1 ;; default) expected=4 ;; esac
+    case "$variant" in
+      control)
+        if [ "$profile" = selected ]; then continue; fi
+        expected=0 ;;
+      packed) expected=1 ;;
+      default) if [ "$profile" = selected ]; then expected=1; else expected=4; fi ;;
+    esac
     if ! awk -v expected="$expected" '
       /loop .*as-simd-outputs-group$/ { active = 1; loads = 0; stores = 0; counts = 0 }
       active && /v128.load/ { loads++ }

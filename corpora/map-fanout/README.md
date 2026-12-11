@@ -185,6 +185,24 @@ On Wago, the packed schedule was **2.17–2.29× plain SIMD** and
 background activity recorded in the JavaScript receipts.
 [Raw samples and per-engine comparisons](forward-results/arm64-statistics).
 
+ARM64 V8, JavaScriptCore, and Wago speed profiles select packing for
+two dependent maps followed by a vector summary and an independent
+16-bit lane count over the final output. Set
+`AS_SIMD_MAP_FORWARD_REDUCE=0` to disable the rule.
+
+The selected defaults measured the following at 1 MiB. These rates
+come from the direct plain-SIMD comparison.
+
+| Engine | PCM plain SIMD | PCM as-simd | Luminance plain SIMD | Luminance as-simd |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 8,504 | 22,882 (2.69×) | 8,622 | 23,392 (2.71×) |
+| JavaScriptCore | 7,808 | 20,904 (2.68×) | 7,889 | 22,927 (2.91×) |
+| Wago | 6,151 | 13,741 (2.23×) | 6,168 | 14,150 (2.29×) |
+
+The paired handwritten comparisons put the defaults **24–39% ahead**
+across the six engine and workload combinations.
+[Default-profile samples](forward-results/arm64-statistics-selected).
+
 ```sh
 arch=arm64
 export AS_SIMD_FANOUT_MODULES=build/map-forward-statistics
@@ -198,6 +216,10 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --statistics
 ```
 
 Use the current Wago stream runner and the host's handoff interval.
+To reproduce the ARM64 default-profile comparison, set
+`AS_SIMD_FORWARD_STATS_PROFILE=selected` and use a separate output
+directory. The control in that comparison disables only the
+trailing-statistics rule.
 
 ## Independent output passes
 
