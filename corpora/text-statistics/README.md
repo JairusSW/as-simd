@@ -126,6 +126,12 @@ selected fused SWAR schedule, in MiB/s.
 | Ryzen | JavaScriptCore | 2,152 → 2,285 | 2,662 → 3,766 |
 | Ryzen | Wago | 1,722 → 1,964 | 2,198 → 3,270 |
 
+At 64 KiB against the handwritten SWAR loop, automatic JSON reached
+0.98–1.31× across the six host and runtime combinations. Automatic CSV
+reached 0.90–1.08×. The handwritten CSV schedule shares the line-ending
+count across statistics. The automatic SIMD-free schedule shares loads
+and packs counts independently for each statistic.
+
 The SIMD-free build checks that each transformed function's fused loop
 has exactly two 64-bit loads and matches the same scalar oracle as the
 native fixtures. The handwritten word loop counts comma and line-ending
