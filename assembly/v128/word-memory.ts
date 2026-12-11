@@ -136,15 +136,18 @@ export { v128_swar as lane } from "./fallback";
   return publishLanePair<T>(laneExtremum<T, Max>(aLo, bLo), laneExtremum<T, Max>(aHi, bHi));
 }
 
+@inline function unsignedGreaterFlags(x: u64, bound: u64, top: u64): u64 {
+  // Add the distance from the bound to the low-bit ceiling. The guard bit
+  // carries exactly where the low bits exceed the bound's low bits.
+  const sum = (x & ~top) + (~bound & ~top);
+  return ((bound & top) == 0 ? (x | sum) : (x & sum)) & top;
+}
+
 @inline function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
   const top = laneTop<T>();
   if (isSigned<T>()) { x ^= top; bound ^= top; }
   if (isBoolean<Reverse>()) { x = ~x; bound = ~bound; }
-  // Add the distance from the bound to the low-bit ceiling. The guard bit
-  // carries exactly where the low bits exceed the bound's low bits.
-  const sum = (x & ~top) + (~bound & ~top);
-  const flags = ((bound & top) == 0 ? (x | sum) : (x & sum)) & top;
-  const result = expandLaneFlags<T>(flags);
+  const result = expandLaneFlags<T>(unsignedGreaterFlags(x, bound, top));
   return isBoolean<Invert>() ? ~result : result;
 }
 
@@ -157,23 +160,41 @@ export { v128_swar as lane } from "./fallback";
   );
 }
 
-@inline export function rangeAll<T, LastLower>(
-  lo: u64, hi: u64, bias: u64, outsideMask: u64, lastLimit: u64,
-): bool {
-  const top = laneTop<T>();
-  const lowerBits = ~top;
+@inline function biasRangeWord(word: u64, bias: u64, top: u64): u64 {
   // Bias each lane into an unsigned range starting at zero. Keeping each
   // operand's top bit out of the sum prevents carry into the next lane.
-  const loOutside = (((lo & lowerBits) + (bias & lowerBits)) ^ ((lo ^ bias) & top)) & outsideMask;
-  const hiOutside = (((hi & lowerBits) + (bias & lowerBits)) ^ ((hi ^ bias) & top)) & outsideMask;
+  return ((word & ~top) + (bias & ~top)) ^ ((word ^ bias) & top);
+}
+
+@inline function publishRangeHigh<T, LastLower>(hi: u64, inRange: u64, lastLimit: u64): void {
   // Preserve both observable fallback scratch words. The lane namespace
   // retains the last comparison and v128 retains the combined predicate.
   const last = greaterThanUniformWord<T, LastLower, bool>(hi, lastLimit);
   if (sizeof<T>() == 1) remember_i8x16_high(last);
   else if (sizeof<T>() == 2) remember_i16x8_high(last);
   else remember_i32x4_high(last);
-  const inRange = ~(((hiOutside & lowerBits) + lowerBits) | hiOutside) & top;
   remember(expandLaneFlags<T>(inRange));
+}
+
+@inline export function rangeAll<T, LastLower>(
+  lo: u64, hi: u64, bias: u64, outsideMask: u64, lastLimit: u64,
+): bool {
+  const top = laneTop<T>();
+  const lowerBits = ~top;
+  const loOutside = biasRangeWord(lo, bias, top) & outsideMask;
+  const hiOutside = biasRangeWord(hi, bias, top) & outsideMask;
+  const inRange = ~(((hiOutside & lowerBits) + lowerBits) | hiOutside) & top;
+  publishRangeHigh<T, LastLower>(hi, inRange, lastLimit);
+  return (loOutside | hiOutside) == 0;
+}
+
+@inline export function boundedRangeAll<T, LastLower>(
+  lo: u64, hi: u64, bias: u64, maxBiased: u64, lastLimit: u64,
+): bool {
+  const top = laneTop<T>();
+  const loOutside = unsignedGreaterFlags(biasRangeWord(lo, bias, top), maxBiased, top);
+  const hiOutside = unsignedGreaterFlags(biasRangeWord(hi, bias, top), maxBiased, top);
+  publishRangeHigh<T, LastLower>(hi, top ^ hiOutside, lastLimit);
   return (loOutside | hiOutside) == 0;
 }
 

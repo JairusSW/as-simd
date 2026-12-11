@@ -21,8 +21,9 @@ assert.ok(Object.hasOwn(modes, sweep));
 const [candidate, ...controls] = modes[sweep];
 const profiles = sweep === "helpers" ? ["plain", "control", "auto", "hand"] : [candidate, ...controls];
 const unsigned = sweep.startsWith("unsigned-");
+const rangeModules = process.env.AS_SIMD_RANGE_MODULES ?? "build/unsigned-ranges";
 const hashes = Object.fromEntries(["wago", "v8", "jsc"].map(engine => {
-  const directory = unsigned ? join("build/unsigned-ranges", arch, engine) : join(root, arch);
+  const directory = unsigned ? join(rangeModules, arch, engine) : join(root, arch);
   return [engine, Object.fromEntries(profiles.map(p => [p, digest(join(directory, p + ".wasm"))]))];
 }));
 const orders = ["forward", "reverse"];

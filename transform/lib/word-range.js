@@ -7,7 +7,7 @@ function signedLiteral(expr) {
         return -i64_to_f64(expr.operand.value);
     return undefined;
 }
-export function wordRange(input, reduction, operation, laneCall, helper, allowUnsigned) {
+export function wordRange(input, reduction, operation, laneCall, helper, allowUnsigned, allowGeneral) {
     const width = /^all_true<i(8|16|32)>$/.exec(reduction)?.[1];
     if (!width || (helper && helper.params.length !== 1) ||
         !(input instanceof CallExpression) || operation(input) !== "and" || input.args.length !== 2)
@@ -28,13 +28,16 @@ export function wordRange(input, reduction, operation, laneCall, helper, allowUn
     function bound(expr) {
         if (!(expr instanceof CallExpression) || expr.args.length !== 2)
             return;
-        const method = laneCall(expr)?.[0];
-        if (!method)
+        const method = /^(lt|le|gt|ge)<([iu])(8|16|32)>$/.exec(laneCall(expr)?.[0] ?? "");
+        if (!method || method[3] !== width || (method[2] === "u" && !allowUnsigned))
             return;
-        const signed = method === `ge<i${width}>` || method === `le<i${width}>`;
-        if (!signed && (!allowUnsigned || (method !== `ge<u${width}>` && method !== `le<u${width}>`)))
+        const [, relation, type] = method;
+        const signed = type === "i";
+        const reversed = expr.args[1] instanceof IdentifierExpression;
+        const inclusive = relation === "ge" || relation === "le";
+        if (!allowGeneral && (!inclusive || reversed))
             return;
-        const [value, limit] = expr.args;
+        const [value, limit] = reversed ? [expr.args[1], expr.args[0]] : expr.args;
         if (!(value instanceof IdentifierExpression) || (helper && value.text !== helper.params[0]) ||
             !(limit instanceof CallExpression) || limit.args.length !== 1 ||
             laneCall(limit)?.[0] !== `splat<i${width}>`)
@@ -44,7 +47,12 @@ export function wordRange(input, reduction, operation, laneCall, helper, allowUn
         if (literal === undefined || !Number.isInteger(literal) || literal < -sign || literal >= sign)
             return;
         const n = !signed && literal < 0 ? literal + 2 * sign : literal;
-        return { n, value, signed, lower: method.startsWith("ge") };
+        const lower = relation.startsWith("g") !== reversed;
+        const normalized = inclusive ? n : n + (lower ? 1 : -1);
+        const min = signed ? -sign : 0;
+        if (normalized < min || normalized >= min + 2 * sign)
+            return;
+        return { n: normalized, value, signed, lower };
     }
     const first = bound(operands[0]);
     const last = bound(operands[1]);
@@ -54,7 +62,8 @@ export function wordRange(input, reduction, operation, laneCall, helper, allowUn
     const lower = first.lower ? first.n : last.n;
     const upper = first.lower ? last.n : first.n;
     const length = upper - lower + 1;
-    if (!Number.isInteger(Math.log2(length)))
+    const mask = Number.isInteger(Math.log2(length));
+    if (length <= 0 || (!mask && !allowGeneral))
         return;
     function repeated(n) {
         const lane = BigInt.asUintN(Number(width), BigInt(n));
@@ -65,7 +74,8 @@ export function wordRange(input, reduction, operation, laneCall, helper, allowUn
         type: (last.signed ? "i" : "u") + width,
         lastLower: last.lower ? "bool" : "i32",
         bias: repeated(-lower),
-        outside: repeated(~(length - 1)),
+        fn: mask ? "rangeAll" : "boundedRangeAll",
+        outside: repeated(mask ? ~(length - 1) : length - 1),
         lastLimit: repeated(last.n),
     };
 }

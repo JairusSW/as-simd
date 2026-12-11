@@ -169,6 +169,31 @@ for sweep in unsigned-simd unsigned-words; do
 done
 ```
 
+## Arbitrary intervals on the SIMD-free fallback
+
+Set `AS_SIMD_GENERAL_WORD_RANGES=1` to fuse uniform lane intervals with
+arbitrary lengths, strict comparisons, and literal-first operands. The fused
+code biases each lane to zero and uses a guard-bit addition to check the upper
+limit. It preserves the comparison and conjunction scratch words.
+
+At 64 KiB on M4 Max, the fused fallback gained 1.84–1.95× on V8, 1.52–1.76×
+on JavaScriptCore, and 1.90–2.00× on Wago against the matched unfused
+fallback. Native SIMD reached higher throughput for all three kernels on
+all three engines. [Raw samples and MiB/s by kernel](results/arm64-general-words).
+
+```sh
+for engine in v8 jsc wago; do
+  node corpora/mask-helpers/build-unsigned.mjs "$arch" "$engine" general
+done
+export AS_SIMD_RANGE_MODULES=build/general-ranges
+export MASK_HELPERS_SWEEP=unsigned-words
+input="$AS_SIMD_RANGE_MODULES/windows.bin"
+out="$AS_SIMD_RANGE_MODULES/results-$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: arbitrary packed intervals' -- \
+  sh corpora/mask-helpers/measure.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
+node corpora/mask-helpers/report.mjs "$arch" "$input" "$out"
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the Twitter fixture from json-as revision

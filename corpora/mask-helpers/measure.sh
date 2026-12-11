@@ -5,6 +5,7 @@ twitter=$2
 out=$3
 wago=$4
 root=build/mask-helpers
+range_modules=${AS_SIMD_RANGE_MODULES:-build/unsigned-ranges}
 modules="$root/$arch"
 fixtures="twitter pcm16"
 controls="plain control hand"
@@ -55,7 +56,7 @@ for order in forward reverse; do
     if [ "$fixture" = pcm16 ]; then payload="$root/pcm16.bin"; else payload=$twitter; fi
     for runtime in node bun; do
       case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
-      case "$suite" in unsigned-*) modules="build/unsigned-ranges/$arch/$engine";; esac
+      case "$suite" in unsigned-*) modules="$range_modules/$arch/$engine";; esac
       for profile in $controls; do
         baseline="$modules/$profile.wasm"
         trial="$modules/$candidate.wasm"
@@ -65,7 +66,7 @@ for order in forward reverse; do
         "$runtime" corpora/applications/run.mjs "$@" "$payload" 65536 4194304 > "$receipt"
       done
     done
-    case "$suite" in unsigned-*) modules="build/unsigned-ranges/$arch/wago";; esac
+    case "$suite" in unsigned-*) modules="$range_modules/$arch/wago";; esac
     receipt="$out/wago-$fixture-$order.jsonl"
     "$wago" "$modules" "$payload" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$receipt"
   done

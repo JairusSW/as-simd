@@ -1,0 +1,15 @@
+{"arch":"arm64","engine":"wago","payload":"windows","kernel":"lumaWindowBlocks","rates":{"word-range":12791.828314590752,"plain":18113.26590072329,"word-control":6596.410732236245}}
+{"arch":"arm64","engine":"v8","payload":"windows","kernel":"lumaWindowBlocks","rates":{"plain":32829.18247708591,"word-range":15787.389365770441}}
+{"arch":"arm64","engine":"v8","payload":"windows","kernel":"lumaWindowBlocks","rates":{"word-control":8202.682670038925,"word-range":15952.191231673907}}
+{"arch":"arm64","engine":"jsc","payload":"windows","kernel":"lumaWindowBlocks","rates":{"plain":36878.64158100544,"word-range":17672.352056209213}}
+{"arch":"arm64","engine":"jsc","payload":"windows","kernel":"lumaWindowBlocks","rates":{"word-control":10174.903604871302,"word-range":17914.145035238555}}
+{"arch":"arm64","engine":"wago","payload":"windows","kernel":"sampleWindowBlocks","rates":{"word-range":12760.151564761934,"plain":22761.827399184494,"word-control":6709.536520019714}}
+{"arch":"arm64","engine":"v8","payload":"windows","kernel":"sampleWindowBlocks","rates":{"plain":26446.38150385497,"word-range":14671.061277650811}}
+{"arch":"arm64","engine":"v8","payload":"windows","kernel":"sampleWindowBlocks","rates":{"word-control":7651.934636717434,"word-range":14844.914554726925}}
+{"arch":"arm64","engine":"jsc","payload":"windows","kernel":"sampleWindowBlocks","rates":{"plain":29584.816599367452,"word-range":17255.45363785984}}
+{"arch":"arm64","engine":"jsc","payload":"windows","kernel":"sampleWindowBlocks","rates":{"word-control":11132.512484305016,"word-range":16932.741074496025}}
+{"arch":"arm64","engine":"wago","payload":"windows","kernel":"wordWindowBlocks","rates":{"word-range":12705.773833035151,"plain":22789.892401099623,"word-control":6367.047725753785}}
+{"arch":"arm64","engine":"v8","payload":"windows","kernel":"wordWindowBlocks","rates":{"plain":24368.559588725053,"word-range":14751.364242715326}}
+{"arch":"arm64","engine":"v8","payload":"windows","kernel":"wordWindowBlocks","rates":{"word-control":8083.8791933800085,"word-range":14913.954777953366}}
+{"arch":"arm64","engine":"jsc","payload":"windows","kernel":"wordWindowBlocks","rates":{"plain":29233.1056511852,"word-range":17533.849873267918}}
+{"arch":"arm64","engine":"jsc","payload":"windows","kernel":"wordWindowBlocks","rates":{"word-control":10255.87235088824,"word-range":17476.665406859618}}

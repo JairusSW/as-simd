@@ -572,6 +572,7 @@ export function lowerWordExpressions(
   const maskHelpers = maskHelperMode === "1"
     ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
   const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
+  const generalRanges = process.env["AS_SIMD_GENERAL_WORD_RANGES"] === "1";
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
@@ -1185,7 +1186,7 @@ export function lowerWordExpressions(
       const reductionType = reduce?.startsWith("bitmask") ? "i32" : "bool";
       const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : node.args[0];
       const range = wordRanges && reduce && rangeInput
-        ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges) : undefined;
+        ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges, generalRanges) : undefined;
       let result: string | undefined;
       if (range) {
         if (helperReduce && maskHelper?.returnType !== "bool") return;
@@ -1239,7 +1240,7 @@ export function lowerWordExpressions(
             : value
               ? `return ${resultExpression};`
               : range
-                ? `return ${prefix}.rangeAll<${range.type}, ${range.lastLower}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit});`
+                ? `return ${prefix}.${range.fn}<${range.type}, ${range.lastLower}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit});`
                 : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
       ].join("\n");
       const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :

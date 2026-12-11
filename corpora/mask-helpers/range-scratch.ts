@@ -94,3 +94,47 @@ export function checkUnsignedWords(p: usize, out: usize): bool {
 export function nativeUnsignedBytes(p: usize): bool { return unsignedBytes(v128.load(p)); }
 export function nativeUnsignedSamples(p: usize): bool { return unsignedSamples(v128.load(p)); }
 export function nativeUnsignedWords(p: usize): bool { return unsignedWords(v128.load(p)); }
+
+function irregularBytes(x: v128): bool {
+  const low = i8x16.lt_s(i8x16.splat(-111), x);
+  const high = i8x16.gt_s(i8x16.splat(90), x);
+  return i8x16.all_true(v128.and(low, high));
+}
+
+function irregularSamples(x: v128): bool {
+  const high = i16x8.le_u(x, i16x8.splat(-30536));
+  const low = i16x8.gt_u(x, i16x8.splat(30000));
+  return i16x8.all_true(v128.and(low, high));
+}
+
+function irregularWords(x: v128): bool {
+  return i32x4.all_true(v128.and(
+    i32x4.gt_u(x, i32x4.splat(0x7ffff010)),
+    i32x4.lt_u(x, i32x4.splat(-0x7fff8ffc)),
+  ));
+}
+
+export function checkIrregularBytes(p: usize, out: usize): bool {
+  const result = irregularBytes(v128.load(p));
+  store<u64>(out, i8x16_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function checkUnsignedIrregularSamples(p: usize, out: usize): bool {
+  const result = irregularSamples(v128.load(p));
+  store<u64>(out, i16x8_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function checkUnsignedIrregularWords(p: usize, out: usize): bool {
+  const result = irregularWords(v128.load(p));
+  store<u64>(out, i32x4_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function nativeIrregularBytes(p: usize): bool { return irregularBytes(v128.load(p)); }
+export function nativeIrregularSamples(p: usize): bool { return irregularSamples(v128.load(p)); }
+export function nativeIrregularWords(p: usize): bool { return irregularWords(v128.load(p)); }

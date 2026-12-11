@@ -7,13 +7,15 @@ mkdirSync(dir, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AS_SIMD_")));
 const variants = [];
 for (const simd of [false, true]) {
-  for (const mode of ["0", "1", "unsigned"]) {
+  for (const mode of ["0", "1", "unsigned", "general"]) {
     const file = dir + "/" + (simd ? "simd" : "words") + "-" + mode + ".wasm";
     execFileSync("node_modules/.bin/asc", [
       "corpora/mask-helpers/range-scratch.ts", "--config", "none", "-O3", "--exportRuntime",
       simd ? "--enable" : "--disable", "simd", "--transform", "./transform", "-o", file,
     ], { env: { ...env, AS_SIMD_WORD_RANGES: mode === "0" ? "0" : "1",
-      AS_SIMD_VECTOR_RANGES: mode === "0" ? "0" : "1", AS_SIMD_UNSIGNED_RANGES: mode === "unsigned" ? "1" : "0" } });
+      AS_SIMD_VECTOR_RANGES: mode === "0" ? "0" : "1",
+      AS_SIMD_UNSIGNED_RANGES: mode === "unsigned" || mode === "general" ? "1" : "0",
+      AS_SIMD_GENERAL_WORD_RANGES: mode === "general" ? "1" : "0" } });
     const bytes = readFileSync(file);
     const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
       env: { abort() { throw Error("abort"); } },
@@ -22,10 +24,8 @@ for (const simd of [false, true]) {
     variants.push({ api, bytes, address, simd });
   }
 }
-assert.notDeepEqual(variants[0].bytes, variants[1].bytes);
-assert.notDeepEqual(variants[1].bytes, variants[2].bytes);
-assert.notDeepEqual(variants[3].bytes, variants[4].bytes);
-assert.notDeepEqual(variants[4].bytes, variants[5].bytes);
+for (const mode of [1, 2, 3, 5, 6]) assert.notDeepEqual(variants[mode - 1].bytes, variants[mode].bytes);
+assert.deepEqual(variants[6].bytes, variants[7].bytes);
 for (const [check, native, width, min, max, lastLower, start, end] of [
   ["checkBytes", "nativeBytes", 1, -100, -69, false, -128, 127],
   ["checkSamples", "nativeSamples", 2, -512, 511, true, -32768, 32767],
@@ -33,6 +33,9 @@ for (const [check, native, width, min, max, lastLower, start, end] of [
   ["checkUnsignedBytes", "nativeUnsignedBytes", 1, 160, 191, false, 0, 255],
   ["checkUnsignedSamples", "nativeUnsignedSamples", 2, 32256, 33279, true, 0, 65535],
   ["checkUnsignedWords", "nativeUnsignedWords", 4, 0x7ffff800, 0x800007ff, false, 0x7ffff7f8, 0x80000807],
+  ["checkIrregularBytes", "nativeIrregularBytes", 1, -110, 89, false, -128, 127],
+  ["checkUnsignedIrregularSamples", "nativeIrregularSamples", 2, 30001, 35000, true, 0, 65535],
+  ["checkUnsignedIrregularWords", "nativeIrregularWords", 4, 0x7ffff011, 0x80007003, false, 0x7ffff00a, 0x80007009],
 ]) {
   const lanes = 16 / width;
   const input = Buffer.alloc(16);
