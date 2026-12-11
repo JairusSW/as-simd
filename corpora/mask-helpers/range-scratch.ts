@@ -181,3 +181,20 @@ export function maskUnsignedBytes(p: usize, out: usize): i32 {
   store<u64>(out, v128_swar.take_hi(), 8);
   return result;
 }
+
+export function countIrregularBytes(p: usize, out: usize): i32 {
+  const result = popcnt(irregularByteMask(v128.load(p)));
+  store<u64>(out, i8x16_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}
+
+export function countIrregularWords(p: usize, out: usize): u32 {
+  const x = v128.load(p);
+  const result = popcnt<u32>(i32x4.bitmask(v128.and(
+    i32x4.gt_u(x, i32x4.splat(0x7ffff010)), i32x4.lt_u(x, i32x4.splat(-0x7fff8ffc)),
+  )));
+  store<u64>(out, i32x4_swar.take_hi());
+  store<u64>(out, v128_swar.take_hi(), 8);
+  return result;
+}

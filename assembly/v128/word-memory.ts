@@ -195,13 +195,14 @@ export { v128_swar as lane } from "./fallback";
   return top ^ unsignedGreaterFlags(value, limit, top);
 }
 
-@inline export function rangeMask<T, LastLower, PowerOfTwo>(
+@inline export function rangeMask<T, LastLower, PowerOfTwo, Count = void>(
   lo: u64, hi: u64, bias: u64, limit: u64, lastLimit: u64,
 ): i32 {
   const top = laneTop<T>();
   const loFlags = rangeFlags<PowerOfTwo>(biasRangeWord(lo, bias, top), limit, top);
   const hiFlags = rangeFlags<PowerOfTwo>(biasRangeWord(hi, bias, top), limit, top);
   publishRangeHigh<T, LastLower>(hi, hiFlags, lastLimit);
+  if (isBoolean<Count>()) return i32(popcnt<u64>(loFlags | (hiFlags >> 1)));
   return v128_swar.bitmask<T>(loFlags, hiFlags);
 }
 

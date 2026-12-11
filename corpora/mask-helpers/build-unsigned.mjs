@@ -6,10 +6,12 @@ import b from "assemblyscript/binaryen";
 const [arch, engine, suite = "unsigned"] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 assert.ok(["v8", "jsc", "wago"].includes(engine));
-assert.ok(["unsigned", "general", "general-mask"].includes(suite));
+assert.ok(["unsigned", "general", "general-mask", "general-count"].includes(suite));
 const general = suite !== "unsigned";
-const masks = suite === "general-mask";
-const root = masks ? "build/general-range-masks" : general ? "build/general-ranges" : "build/unsigned-ranges";
+const count = suite === "general-count";
+const masks = suite === "general-mask" || count;
+const root = count ? "build/general-range-counts" :
+  masks ? "build/general-range-masks" : general ? "build/general-ranges" : "build/unsigned-ranges";
 const source = masks ? "irregular-range-masks.ts" : general ? "irregular-ranges.ts" : "unsigned-ranges.ts";
 const out = `${root}/${arch}/${engine}`;
 mkdirSync(out, { recursive: true });
@@ -21,10 +23,11 @@ for (const profile of profiles) {
   const file = out + "/" + profile + ".wasm";
   const simd = !profile.startsWith("word-");
   const transform = profile !== "plain" && profile !== "hand";
-  const settings = profile.endsWith("-default") ? {} : {
+  const settings = profile.endsWith("-default") ? (suite === "general-mask" ? { AS_SIMD_RANGE_POPCOUNT: "0" } : {}) : {
     AS_SIMD_VECTOR_RANGES: "1", AS_SIMD_WORD_RANGES: "1",
     AS_SIMD_UNSIGNED_RANGES: general || profile.endsWith("-range") ? "1" : "0",
-    AS_SIMD_GENERAL_WORD_RANGES: general && profile === "word-range" ? "1" : "0",
+    AS_SIMD_GENERAL_WORD_RANGES: general && (count || profile === "word-range") ? "1" : "0",
+    AS_SIMD_RANGE_POPCOUNT: count && profile === "word-range" ? "1" : "0",
   };
   execFileSync("node_modules/.bin/asc", [
     "corpora/mask-helpers/" + source, "--config", "none", "-O3", "--exportRuntime",
@@ -50,7 +53,8 @@ if (general) {
   const control = bodies("word-control");
   const fused = bodies("word-range");
   for (const [i, name] of functions.entries()) assert.notEqual(fused[i], control[i], name);
-  assert.deepEqual(bodies("word-default"), masks ? control : fused);
+  if (!count) assert.deepEqual(bodies("word-default"), masks ? control : fused);
+  else if (arch === "arm64") assert.deepEqual(bodies("word-default"), fused);
 } else {
   assert.deepEqual(readFileSync(`${out}/word-default.wasm`), readFileSync(`${out}/word-range.wasm`));
   const control = bodies("simd-control");

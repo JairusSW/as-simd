@@ -212,6 +212,21 @@ node corpora/mask-helpers/report.mjs "$arch" "$input" "$out"
 Pass `general-mask` instead of `general` to the build script and use
 `AS_SIMD_RANGE_MODULES=build/general-range-masks` for the mask sweep.
 
+When a count immediately consumes an interval bitmask, the ARM64
+SIMD-free speed profiles count packed flags directly. A one-bit shift
+separates the flags from the two words so one popcount can cover the
+whole vector. Both fallback scratch words are still published.
+
+At 64 KiB on M4 Max, this gained 1.42–1.91× on V8, 1.15–1.78× on
+JavaScriptCore, and 1.22–1.81× on Wago over the optimized bitmask followed
+by a scalar popcount. Wago's halfword range count reached 11,373 MiB/s
+from 6,283. [Raw samples and rates](results/arm64-general-range-counts).
+
+Use the `general-count` build mode and
+`AS_SIMD_RANGE_MODULES=build/general-range-counts` to reproduce the
+comparison. Set `AS_SIMD_RANGE_POPCOUNT=0` to disable the rewrite or
+`1` to request it on another target.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the Twitter fixture from json-as revision

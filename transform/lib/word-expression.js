@@ -438,6 +438,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     ]);
     const functions = [];
     let shadowed = false;
+    const target = simdTarget();
+    const generalRangeOption = process.env["AS_SIMD_GENERAL_WORD_RANGES"];
+    const countOption = process.env["AS_SIMD_RANGE_POPCOUNT"];
+    let rangePopcount = countOption === "1" || (countOption === undefined &&
+        speedBuild && target === "arm64" && generalRangeOption !== "0");
     const offsetSetting = process.env["AS_SIMD_WORD_IMMEDIATE_OFFSETS"];
     let immediateOffsets = offsetSetting === undefined
         ? simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
@@ -450,6 +455,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         walk(statement, (node) => {
             if (node instanceof FunctionDeclaration && node.body)
                 functions.push(node);
+            if (rangePopcount && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && node.name.text === "popcnt") ||
+                (node instanceof ImportStatement && (node.namespaceName?.text === "popcnt" ||
+                    node.declarations?.some(decl => decl.name.text === "popcnt")))))
+                rangePopcount = false;
             if ((node instanceof DeclarationStatement ||
                 node instanceof ParameterNode) &&
                 reserved.has(node.name.text))
@@ -484,11 +493,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const maskHelpers = maskHelperMode === "1"
         ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
     const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
-    const generalRangeOption = process.env["AS_SIMD_GENERAL_WORD_RANGES"];
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
-    const target = simdTarget();
     const tunedWords = speedBuild && (target === "arm64" || target === "x64");
     const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
         (tunedWords ? "1" : "0")) === "1";
@@ -697,10 +704,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
             const wide = windows && store && (windowMode === "wide-tree" || windowMode === "wide-load") &&
                 widerWordWindow(node.args[1], injected);
-            const maskHelper = !pairInput ? findHelper(node, maskHelpers) : undefined;
+            const countType = rangePopcount && node.expression instanceof IdentifierExpression &&
+                node.expression.text === "popcnt" && node.args.length === 1 && node.args[0] instanceof CallExpression
+                ? (node.typeArguments?.length
+                    ? ["i32", "u32"].find(type => node.typeArguments?.length === 1 && simpleType(node.typeArguments[0], type))
+                    : "i32")
+                : undefined;
+            const reductionCall = countType ? node.args[0] : node;
+            const maskHelper = !pairInput ? findHelper(reductionCall, maskHelpers) : undefined;
             const maskResult = maskHelper?.result;
             const helperReduce = maskResult instanceof CallExpression ? reduction(maskResult, injected) : undefined;
-            const reduce = reduction(node, injected) ?? helperReduce;
+            const reduce = reduction(reductionCall, injected) ?? helperReduce;
+            if (countType && !reduce?.startsWith("bitmask"))
+                return;
             const value = !store && !reduce && (pairInput || standaloneValues &&
                 (operations.has(operation(node) ?? "") ||
                     laneCall(node) || wordShift(node, injected) || unaryPermutation(node) ||
@@ -1078,16 +1094,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     return;
             }
             const reductionType = reduce?.startsWith("bitmask") ? "i32" : "bool";
-            const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : node.args[0];
-            const generalRanges = generalRangeOption === "1" ||
+            const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : reductionCall.args[0];
+            const generalRanges = !!countType || generalRangeOption === "1" ||
                 (generalRangeOption === undefined && tunedWords && reductionType === "bool");
             const range = wordRanges && reduce && rangeInput
                 ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges, generalRanges) : undefined;
+            if (countType && !range)
+                return;
             let result;
             if (range) {
                 if (helperReduce && (maskHelper?.returnType === "bool") !== (reductionType === "bool"))
                     return;
-                result = match(helperReduce ? node.args[0] : range.value);
+                result = match(helperReduce ? reductionCall.args[0] : range.value);
             }
             else if (helperReduce && maskHelper && maskResult instanceof CallExpression) {
                 if (reductionType === "bool" ? maskHelper.returnType !== "bool" : maskHelper.returnType === "bool")
@@ -1130,6 +1148,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 argTypes.push(prefix + ".Vector | null");
             }
             const window = !wide && windows && store && wordWindow(node.args[1], injected);
+            const rangeCall = range &&
+                `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
             const body = [
                 ...(wide ? [widerWindowStore(wide, prefix, result, storeInstruction, windowMode === "wide-load")] :
                     window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1")] : []),
@@ -1141,11 +1161,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         : value
                             ? `return ${resultExpression};`
                             : range
-                                ? `return ${prefix}.${range.fn}<${range.types}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit});`
+                                ? `return ${countType === "u32" ? `u32(${rangeCall})` : rangeCall};`
                                 : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
-                (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
+                countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
             const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
             let helper = helpers.get(key);
             if (!helper) {
