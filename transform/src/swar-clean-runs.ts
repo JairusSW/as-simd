@@ -4,6 +4,7 @@ import { integerConstantValue } from "./swar.js";
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(fn: number, type: number): number;
+  _BinaryenIfSetCondition(expr: number, condition: number): void;
   _BinaryenIfSetIfTrue(expr: number, branch: number): void;
   _BinaryenIfSetIfFalse(expr: number, branch: number): void;
 };
@@ -52,15 +53,103 @@ function maskedLoad(condition: number, cleanBranch: boolean, position: number, s
   const word = node<b.LocalSetInfo>(and.left, b.LocalSetId);
   const source = word?.isTee && offsetLoad(word.value, position, scale);
   if (!mask || !source || !word || savedMask?.index === word.index) return;
-  return { ...source, word: word.index, mask };
+  return { ...source, word: word.index, mask, maskSlot: savedMask?.isTee ? savedMask.index : undefined };
 }
 
-export type CleanWordSetting = "4" | "8" | "16" | "entry8";
+export type CleanWordSetting = "4" | "8" | "16" | "entry8" | "window8" | "window8k";
 
 export function cleanWordSetting(): CleanWordSetting | undefined {
   const setting = process.env["AS_SIMD_SWAR_CLEAN_RUNS"];
-  if (setting === "4" || setting === "8" || setting === "16" || setting === "entry8") return setting;
+  if (setting === "4" || setting === "8" || setting === "16" || setting === "entry8" ||
+      setting === "window8" || setting === "window8k") return setting;
   return undefined;
+}
+
+function hasStableLimit(expr: number, limit: number): boolean {
+  if (!expr) return true;
+  const check = (child: number) => hasStableLimit(child, limit);
+  switch (b.getExpressionId(expr)) {
+    case b.BlockId: return node<b.BlockInfo>(expr, b.BlockId)!.children.every(check);
+    case b.IfId: {
+      const branch = node<b.IfInfo>(expr, b.IfId)!;
+      return check(branch.condition) && check(branch.ifTrue) && check(branch.ifFalse);
+    }
+    case b.BreakId: {
+      const branch = node<b.BreakInfo>(expr, b.BreakId)!;
+      return check(branch.condition) && check(branch.value);
+    }
+    case b.LocalSetId: {
+      const set = node<b.LocalSetInfo>(expr, b.LocalSetId)!;
+      return set.index !== limit && check(set.value);
+    }
+    case b.BinaryId: {
+      const bin = node<b.BinaryInfo>(expr, b.BinaryId)!;
+      return check(bin.left) && check(bin.right);
+    }
+    case b.UnaryId: return check(node<b.UnaryInfo>(expr, b.UnaryId)!.value);
+    case b.LoadId: return check(node<b.LoadInfo>(expr, b.LoadId)!.ptr);
+    case b.ConstId:
+    case b.LocalGetId: return true;
+    default: return false;
+  }
+}
+
+function groupWordWindows(
+  m: b.Module, fn: number, expr: number, loop: b.LoopInfo, guard: b.IfInfo,
+  source: NonNullable<ReturnType<typeof maskedLoad>>, position: number, limit: number,
+  unit: number, total: number | undefined, retryBytes: number,
+): number {
+  if (!hasStableLimit(guard.ifTrue, limit)) return expr;
+  const window = raw._BinaryenFunctionAddVar(fn, b.i32);
+  const cursor = raw._BinaryenFunctionAddVar(fn, b.i32);
+  const last = raw._BinaryenFunctionAddVar(fn, b.i64);
+  const c = (value: number) => m.i32.const(value);
+  const get = (index: number) => m.local.get(index, b.i32);
+  const remaining = () => m.i32.sub(get(limit), get(position));
+  const next = (amount: number) => m.i32.add(get(position), c(amount));
+  const units = 8 * unit;
+  const retryUnits = retryBytes / (unit === 4 ? 2 : 1);
+  const outer = loop.name + "-as-simd-word-window";
+  const group = loop.name + "-as-simd-clean-words";
+  const enough = () => m.i32.ge_s(remaining(), c(units));
+  const canGroup = m.i32.and(m.i32.ge_s(get(position), c(0)),
+    m.i32.and(m.i32.le_s(get(position), get(limit)), enough()));
+  const validMemory = m.i64.le_u(
+    m.i64.add(m.i64.extend_u(get(cursor)),
+      m.i64.shl(m.i64.extend_u(remaining()), m.i64.const(unit === 4 ? 1 : 0))),
+    m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)),
+  );
+  const loadPair = (offset: number) => m.i64.or(
+    m.i64.load(offset, 1, get(cursor)),
+    offset === 48 ? m.local.tee(last, m.i64.load(56, 1, get(cursor)), b.i64) :
+      m.i64.load(offset + 8, 1, get(cursor)),
+  );
+  const words = m.i64.or(m.i64.or(loadPair(0), loadPair(16)), m.i64.or(loadPair(32), loadPair(48)));
+  const skipClean = m.loop(group, m.if(enough(), m.if(m.i64.eqz(m.i64.and(words, m.i64.const(source.mask))),
+    m.block(null, [
+      m.local.set(source.word, m.local.get(last, b.i64)),
+      ...(source.maskSlot === undefined ? [] : [m.local.set(source.maskSlot, m.i64.const(0))]),
+      m.local.set(cursor, m.i32.add(get(cursor), c(64))),
+      m.local.set(position, next(units)),
+      ...(total === undefined ? [] : [m.local.set(total, m.i32.add(get(total), c(units)))]),
+      m.br(group),
+    ]))));
+  // A failed probe lets the original loop handle a full window at its normal
+  // cost. Only exhausting the shortened bound resumes probing. The original
+  // early exits, including the surrogate path, leave the window loop.
+  raw._BinaryenIfSetCondition(loop.body, m.i32.le_s(next(unit), get(window)));
+  raw._BinaryenIfSetIfFalse(loop.body, m.br(outer, m.i32.ne(get(window), get(limit))));
+  return m.loop(outer, m.block(null, [
+    m.local.set(window, get(limit)),
+    m.if(canGroup, m.block(null, [
+      m.local.set(cursor, m.copyExpression(source.load.ptr)),
+      m.if(validMemory, m.block(null, [
+        skipClean,
+        m.if(m.i32.gt_s(remaining(), c(retryUnits)), m.local.set(window, next(retryUnits))),
+      ])),
+    ])),
+    expr,
+  ]));
 }
 
 /** Combine adjacent reads on the clean path of a bounded private-memory word loop. */
@@ -100,6 +189,10 @@ export function groupCleanWords(m: b.Module, fn: number, expr: number, setting: 
       local(dispatch.ifFalse) !== set.index || work.children.length !== 3 ||
       increment(work.children[1], unit) !== position || !backedge(work.children[2], loop.name)) return expr;
 
+  if (setting === "window8" || setting === "window8k") {
+    return groupWordWindows(m, fn, expr, loop, guard, source, position, limit, unit, total,
+      setting === "window8" ? 256 : 1024);
+  }
   const group = setting === "entry8" ? 8 : Number(setting);
   const units = group * unit;
   const retry = raw._BinaryenFunctionAddVar(fn, b.i32);
