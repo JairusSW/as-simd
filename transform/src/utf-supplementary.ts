@@ -239,11 +239,14 @@ function __asSimdUtfThreeDispatch(): void {
 `;
 }
 
-export type UtfFixedWidth = "reuse" | "reload" | "two" | "two-mixed" | "two-window" | "two-window-mixed";
+export type UtfFixedWidth = "reuse" | "reload" | "two" | "two-mixed" | "two-window" | "two-window-mixed" | "two-window-probe";
 
-function fixedTwoDispatch(wholeWindow: boolean, mixed: boolean): string {
+function fixedTwoDispatch(wholeWindow: boolean, mixed: boolean, probe: boolean): string {
+  const head = probe
+    ? "((i64x2.extract_lane(b0, 0) ^ 0x80c080c080c080c0) & 0xc0e0c0e0c0e0c0e0) == 0"
+    : "(i8x16.extract_lane_u(b0, 0) & 0xe0) == 0xc0";
   const prefix = wholeWindow ? `
-  if ((i8x16.extract_lane_u(b0, 0) & 0xe0) == 0xc0) {
+  if (${head}) {
     const shape = v128.splat<u16>(0x80c0);
     const tags = v128.or(v128.or(v128.xor(b0, shape), v128.xor(b1, shape)),
       v128.or(v128.xor(b2, shape), v128.xor(b3, shape)));
@@ -351,7 +354,7 @@ export function scheduleSupplementaryUtf(
   const supplementaryCount = supplementary ? helperCount + Number(entry) + Number(reentry) : 0;
   const fixedHelpers = fixedWidth ? (two ? 3 : 1) : 0;
   const fixedSource = !fixedWidth ? "" : two
-    ? fixedTwoDispatch(wholeWindow, fixedWidth.endsWith("-mixed"))
+    ? fixedTwoDispatch(wholeWindow, fixedWidth.endsWith("-mixed"), fixedWidth.endsWith("-probe"))
     : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
   const source = new Source(SourceKind.User, owner.normalizedPath,
     (supplementary ? helpers(placement === "fused", packing) : "") + (entry ? dispatch : "") + (reentry ? resume : "") +
