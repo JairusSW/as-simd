@@ -37,6 +37,8 @@ The SWAR byte-count corpus measures direct packed classifiers for eleven scanner
 
 The captured-load corpus measures keeping immutable vector loads in integer words and compares three byte-reversal schedules. [SIMD-free throughput and reproduction](byte-permutations).
 
+The packed lane arithmetic corpus compares signed magnitude, saturation, extrema, and constant thresholds using whole integer words. [Correctness checks and reproduction](word-lane-algebra).
+
 The broadcast multiply corpus compares native SIMD, two-word SWAR and packed halfword gain, bias and color residuals on the same three engines. [Throughput and reproduction](broadcast-multiply).
 
 The wrapping-narrow corpus compares widened SIMD arithmetic against automatic narrowing fusion and handwritten SIMD at the original lane width. [Throughput and reproduction](wrapping-narrow).

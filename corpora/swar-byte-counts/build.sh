@@ -5,6 +5,7 @@ arch=$1
 out="build/swar-byte-counts/$arch"
 if [ "${2:-}" = packed ]; then out="build/swar-byte-counts-packed/$arch"; fi
 asc=node_modules/.bin/asc
+export AS_SIMD_WORD_LANE_ALGEBRA=0
 mkdir -p "$out"
 "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --enable simd -o "$out/plain.wasm"
 "$asc" corpora/handwritten/index.ts --config none --exportRuntime -O3 --enable simd -o "$out/hand.wasm"

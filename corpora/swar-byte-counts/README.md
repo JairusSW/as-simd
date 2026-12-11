@@ -12,10 +12,10 @@ vectors, visible side effects or a narrowed intermediate mask.
 The optimization is enabled for SIMD-free `-O3` builds at shrink level
 zero. Set `AS_SIMD_WORD_BYTE_COUNTS=0` for the old lowering, `1` to keep
 the materialized vector, or `pack` to combine the two word masks before
-one population count. The archived build uses `AS_SIMD_WORD_LOCALS=0`
-to isolate this pass from the later
-[captured-load optimization](../byte-permutations) in the 24-program
-comparison.
+one population count. The archived build disables the later
+[captured-load](../byte-permutations) and
+[packed lane arithmetic](../word-lane-algebra) optimizations for the
+24-program comparison.
 
 ## Complete 24-program comparison
 

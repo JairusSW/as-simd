@@ -7,6 +7,13 @@ import { gunzipSync } from "node:zlib";
 const [input, receipts] = process.argv.slice(2);
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
+const suiteProfiles = {
+  "stream-tiles": ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"],
+  "stream-tile-preset": ["plain", "hand", "control", "auto"],
+  "word-captures": ["plain", "hand", "control", "captures", "lanes", "wide", "full"],
+  "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
+  "word-lane-algebra": ["plain", "hand", "control", "core", "compare", "all"],
+};
 const read = name => {
   const bytes = readFileSync(join(receipts, name));
   const decoded = name.endsWith(".gz") ? gunzipSync(bytes) : bytes;
@@ -20,18 +27,16 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(stream-tiles|stream-tile-preset|word-captures|word-capture-stages)-(?:([a-z0-9]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra)-(?:([a-z0-9]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
-  const profiles = suite === "stream-tile-preset" ? ["plain", "hand", "control", "auto"] :
-    suite === "word-captures" ? ["plain", "hand", "control", "captures", "lanes", "wide", "full"] :
-      suite === "word-capture-stages" ? ["plain", "hand", "control", "captures", "stages"] :
-        ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"];
+  const profiles = suiteProfiles[suite];
   const size = Number(bytes);
   const calls = 33554432 / size;
   const engine = wago || (js === "node" ? "v8" : "jsc");
-  const dir = suite.startsWith("word-capture") ? join("build/word-captures", arch) : join("build/stream-tiles", arch, engine);
+  const dir = suite.startsWith("word-capture") ? join("build/word-captures", arch) :
+    suite === "word-lane-algebra" ? join("build", suite, arch) : join("build/stream-tiles", arch, engine);
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
   assert.equal(forward.length, wago ? profiles.length * 24 : 24);
   assert.equal(forward.length, reverse.length);

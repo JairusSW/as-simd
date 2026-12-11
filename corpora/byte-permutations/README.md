@@ -64,6 +64,8 @@ node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
 Use `arch=arm64` on Apple Silicon. Pass
 `corpora/byte-permutations/capture-results` in place of the capture
 directory to verify the archived Wasm hashes, fixture and medians.
+The build disables the later packed lane arithmetic pass for these
+comparisons.
 Set `AS_SIMD_WORD_LOCALS=0` to disable capture lowering. The broad
 `AS_SIMD_WORD_LOCALS=1` profile still works with the word-value options.
 Set `AS_SIMD_WORD_REVERSE=0` to isolate the x64 capture, or use

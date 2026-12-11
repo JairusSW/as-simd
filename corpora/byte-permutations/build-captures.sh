@@ -4,6 +4,8 @@ cd "$(dirname "$0")/../.."
 arch=$1
 out="build/word-captures/$arch"
 asc=node_modules/.bin/asc
+# Keep later arithmetic changes out of the archived capture comparison.
+export AS_SIMD_WORD_LANE_ALGEBRA=0
 mkdir -p "$out"
 for profile in plain hand; do
   source=corpora/applications/index.ts

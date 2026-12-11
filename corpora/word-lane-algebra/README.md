@@ -1,0 +1,63 @@
+# Packed lane arithmetic
+
+The transform lowers magnitude, unsigned saturated arithmetic, min/max,
+and comparisons against a constant splat into integer word operations for
+SIMD-free `-O3` builds at shrink level zero.
+
+- Magnitude complements negative lanes and adds one to those lanes. The
+  complemented input leaves enough room for the add, including at the
+  minimum signed value.
+- Saturated subtraction uses a guard bit to keep the borrow local to each
+  lane. It clears the wrapped result where the subtrahend was larger.
+- Min/max selects by the same borrow. A comparison against a constant
+  splat needs only an addition of the distance to the lane's low-bit
+  ceiling and a test of the carry.
+
+The fixtures exercise ordinary lane and generic SIMD calls. An independent
+scalar oracle covers all 65,536 byte pairs, all halfword inputs with varied
+partners, 32-bit extremes, unaligned and overlapping spans, and traps.
+
+## Throughput
+
+MiB/s at 1 MiB per call. Each arrow compares the previous SIMD-free
+transform with the new default. Rates combine medians from fresh
+processes with opposite module orders.
+
+| Host and engine | PCM magnitude | Image threshold | Luma brightening | Horizontal maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Ryzen V8 | 7,653 → 12,069 | 6,892 → 9,877 | 5,603 → 6,659 | 2,151 → 2,491 |
+| Ryzen JavaScriptCore | 9,023 → 12,276 | 8,191 → 12,053 | 6,607 → 8,162 | 2,175 → 2,659 |
+| Ryzen Wago | 6,319 → 7,765 | 5,223 → 7,671 | 5,088 → 5,601 | 1,840 → 1,976 |
+| M4 V8 | 14,022 → 17,134 | 10,969 → 13,398 | 10,776 → 11,966 | 4,363 → 4,710 |
+| M4 JavaScriptCore | 15,300 → 21,001 | 15,222 → 20,148 | 11,039 → 13,762 | 4,470 → 5,200 |
+| M4 Wago | 11,593 → 13,637 | 8,262 → 12,064 | 7,957 → 8,548 | 3,430 → 3,697 |
+
+The geometric mean across all 24 programs gained 2.5–4.9% at 1 MiB.
+Plain SIMD remains faster for the four kernels. The raw measurements
+include plain SIMD, the handwritten implementations, and the two
+individually enabled profiles. [Raw samples](results).
+
+## Reproduce
+
+Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)
+and the [Wago stream runner](../stream-order#reproduce) from revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Set
+`WAGO_STREAM_RUNNER` to the executable.
+
+```sh
+npm run build:transform
+arch=x64
+input=build/twitter.min.json
+out=build/word-lane-algebra/receipts
+sh corpora/word-lane-algebra/build.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed lane arithmetic' -- \
+  sh corpora/word-lane-algebra/measure.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
+```
+
+Use `arch=arm64` on Apple Silicon. Set `AS_SIMD_WORD_LANE_ALGEBRA=0`
+to isolate the change. The `core` setting enables magnitude and unsigned
+saturation. The `compare` setting enables min/max and constant
+comparisons. The report checks binary and input hashes and recomputes
+rates from both module orders. Pass `corpora/word-lane-algebra/results`
+as the receipt directory to verify the archived capture.
