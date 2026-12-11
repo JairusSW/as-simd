@@ -9,15 +9,17 @@ function snapshot(expr) {
         return Node.createIdentifierExpression(expr.text, expr.range);
     return expr;
 }
-export function wordHelpers(source) {
+export function wordHelpers(source, resultTypes) {
     const helpers = new Map();
     for (const candidate of source.statements) {
         if (!(candidate instanceof FunctionDeclaration) ||
             candidate.flags & (2 | 4) ||
             candidate.typeParameters?.length ||
             candidate.decorators?.some(d => d.decoratorKind !== DecoratorKind.Inline) ||
-            !(candidate.body instanceof BlockStatement) ||
-            !simpleType(candidate.signature.returnType, "v128"))
+            !(candidate.body instanceof BlockStatement))
+            continue;
+        const returnType = resultTypes.find(type => simpleType(candidate.signature.returnType, type));
+        if (!returnType)
             continue;
         const params = candidate.signature.parameters;
         if (!params.length || params.length > 4 ||
@@ -54,6 +56,7 @@ export function wordHelpers(source) {
                 params: params.map(p => p.name.text),
                 writes,
                 result: snapshot(ret.value),
+                returnType,
             });
         }
     }

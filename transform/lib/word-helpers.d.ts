@@ -6,5 +6,6 @@ export type WordHelper = {
         value: Expression;
     }[];
     result: Expression;
+    returnType: string;
 };
-export declare function wordHelpers(source: Source): Map<string, WordHelper>;
+export declare function wordHelpers(source: Source, resultTypes: readonly string[]): Map<string, WordHelper>;

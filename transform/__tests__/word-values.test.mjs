@@ -152,6 +152,12 @@ function assemble(a: v128, b: v128): v128 {
   return v128.xor(a, reverse);
 }
 function different(a: v128, b: v128): v128 { return i32x4.add(a, b); }
+function maskFirst(a: v128, b: v128): u32 {
+  return i8x16.bitmask(i8x16.eq(a, i8x16.splat(0)));
+}
+function maskSecond(a: v128, b: v128): u32 {
+  return i8x16.bitmask(i8x16.eq(b, i8x16.splat(0)));
+}
 let helperEffects = 0;
 function effectful(a: v128, b: v128): v128 {
   helperEffects++;
@@ -170,6 +176,13 @@ export function applyShadowed(src: usize, dst: usize): i32 {
   v128.store(dst, assemble(a, b));
   v128.store(dst, effectful(a, b), 16);
   return helperEffects;
+}
+export function applyMask(src: usize, second: usize): u32 {
+  return maskFirst(v128.load(src), v128.load(second));
+}
+export function applyShadowedMask(src: usize, second: usize): u32 {
+  const maskFirst = maskSecond;
+  return maskFirst(v128.load(src), v128.load(second));
 }
 `);
 
@@ -190,6 +203,7 @@ async function compile(profile) {
       AS_SIMD_WORD_LOCALS: locals ? "1" : "0",
       AS_SIMD_WORD_LOCAL_SCOPES: profile === "scopes" ? "1" : "0",
       AS_SIMD_WORD_HELPERS: profile === "helpers" ? "1" : "0",
+      AS_SIMD_WORD_MASK_HELPERS: profile === "helpers" ? "1" : "0",
       AS_SIMD_WORD_ADD32: arithmetic ? profile === "fused-add" ? "fused" : profile : "",
       AS_SIMD_WORD_ROTATE32: profile === "rotate" ? "scalar" : "",
     },
@@ -225,6 +239,11 @@ function runHelpers(api) {
   assert.deepEqual(bytes.slice(start + 32, start + 48), packed);
   api.applyPacked(start, start + 16, start + 1);
   assert.deepEqual(bytes.slice(start + 1, start + 17), packed);
+  bytes.fill(0, start, start + 16);
+  bytes.fill(255, start + 16, start + 32);
+  assert.equal(api.applyMask(start, start + 16), 65535);
+  assert.equal(api.applyShadowedMask(start, start + 16), 0);
+  assert.throws(() => api.applyMask(start, bytes.length - 8), WebAssembly.RuntimeError);
   return [shadowed, packed];
 }
 assert.deepEqual(runHelpers(helpers.api), runHelpers(native.api));

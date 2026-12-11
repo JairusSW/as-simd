@@ -478,7 +478,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
     const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"
-        ? wordHelpers(source) : undefined;
+        ? wordHelpers(source, ["v128"]) : undefined;
+    const maskHelpers = process.env["AS_SIMD_WORD_MASK_HELPERS"] === "1"
+        ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
@@ -628,12 +630,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const unaryPermutation = (call, bindings) => call.expression instanceof IdentifierExpression &&
             unshadowed(call.expression, bindings) && !call.typeArguments?.length && call.args.length === 1
             ? unaryPermutations.get(call.expression.text) : undefined;
-        const vectorHelper = (call, bindings) => {
+        const findHelper = (call, entries, bindings) => {
             const target = call.expression;
-            if (!vectorHelpers || !(target instanceof IdentifierExpression) || call.typeArguments?.length ||
+            if (!entries || !(target instanceof IdentifierExpression) || call.typeArguments?.length ||
                 !unshadowed(target, bindings))
                 return;
-            const helper = vectorHelpers.get(target.text);
+            const helper = entries.get(target.text);
             return helper?.params.length === call.args.length ? helper : undefined;
         };
         const privateValues = new Set(vectors);
@@ -688,7 +690,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
             const wide = windows && store && (windowMode === "wide-tree" || windowMode === "wide-load") &&
                 widerWordWindow(node.args[1], injected);
-            const reduce = reduction(node, injected);
+            const maskHelper = !pairInput ? findHelper(node, maskHelpers) : undefined;
+            const maskResult = maskHelper?.result;
+            const helperReduce = maskResult instanceof CallExpression ? reduction(maskResult, injected) : undefined;
+            const reduce = reduction(node, injected) ?? helperReduce;
             const value = !store && !reduce && (pairInput || standaloneValues &&
                 (operations.has(operation(node) ?? "") ||
                     laneCall(node) || wordShift(node, injected) || unaryPermutation(node) ||
@@ -741,6 +746,22 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             let vectorOps = 0;
             let priorResult;
             let usedPrior = false;
+            function bindHelper(helper, call, bindings) {
+                const words = new Map(helper.writes.map(({ name }) => [name, ""]));
+                for (const [i, name] of helper.params.entries()) {
+                    const word = match(call.args[i], bindings);
+                    if (!word)
+                        return;
+                    words.set(name, word);
+                }
+                for (const { name, value } of helper.writes) {
+                    const word = match(value, words);
+                    if (!word)
+                        return;
+                    words.set(name, word);
+                }
+                return words;
+            }
             const match = (expr, bindings) => {
                 if ((bindings ? --helperBudget : --budget) < 0)
                     return;
@@ -769,22 +790,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     return;
                 const permutation = unaryPermutation(expr, bindings);
                 if (!permutation && (packed || store || reduce)) {
-                    const helper = vectorHelper(expr, bindings);
+                    const helper = findHelper(expr, vectorHelpers, bindings);
                     if (helper) {
-                        const words = new Map(helper.writes.map(({ name }) => [name, ""]));
-                        for (const [i, name] of helper.params.entries()) {
-                            const word = match(expr.args[i], bindings);
-                            if (!word)
-                                return;
-                            words.set(name, word);
-                        }
-                        for (const { name, value } of helper.writes) {
-                            const word = match(value, words);
-                            if (!word)
-                                return;
-                            words.set(name, word);
-                        }
-                        return match(helper.result, words);
+                        const words = bindHelper(helper, expr, bindings);
+                        return words && match(helper.result, words);
                     }
                 }
                 if (!bindings &&
@@ -1061,7 +1070,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (!priorResult)
                     return;
             }
-            const result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]));
+            const reductionType = reduce?.startsWith("bitmask") ? "i32" : "bool";
+            let result;
+            if (helperReduce && maskHelper && maskResult instanceof CallExpression) {
+                if (reductionType === "bool" ? maskHelper.returnType !== "bool" : maskHelper.returnType === "bool")
+                    return;
+                const words = bindHelper(maskHelper, node);
+                if (words)
+                    result = match(maskResult.args[0], words);
+            }
+            else {
+                result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]));
+            }
             if (!result || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
                 (previous && !usedPrior))
                 return;
@@ -1105,7 +1125,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             ? `return ${resultExpression};`
                             : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
-            const key = argTypes.join(",") + body;
+            const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
+                (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
+            const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
             let helper = helpers.get(key);
             if (!helper) {
                 helper = prefix + helpers.size;
@@ -1114,13 +1136,6 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const inline = inlineHelpers === "masks" && reduce?.startsWith("bitmask")
                     ? "@inline "
                     : "";
-                const resultType = store
-                    ? "void"
-                    : pairInput ? "u64"
-                        : value ? prefix + ".Vector"
-                            : reduce.startsWith("bitmask")
-                                ? "i32"
-                                : "bool";
                 definitions.push(`${inline}function ${helper}(${params.join(", ")}): ${resultType} { ${body} }`);
             }
             node.expression = IdentifierExpression.createIdentifierExpression(helper, node.range);

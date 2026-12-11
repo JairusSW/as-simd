@@ -22,6 +22,7 @@ export type WordHelper = {
   params: string[];
   writes: { name: string; value: Expression }[];
   result: Expression;
+  returnType: string;
 };
 
 function snapshot(expr: Expression): Expression {
@@ -36,15 +37,16 @@ function snapshot(expr: Expression): Expression {
 }
 
 /** Record straight-line vector helpers before lowering mutates their bodies. */
-export function wordHelpers(source: Source): Map<string, WordHelper> {
+export function wordHelpers(source: Source, resultTypes: readonly string[]): Map<string, WordHelper> {
   const helpers = new Map<string, WordHelper>();
   for (const candidate of source.statements) {
     if (!(candidate instanceof FunctionDeclaration) ||
         candidate.flags & (CommonFlags.Export | CommonFlags.Declare) ||
         candidate.typeParameters?.length ||
         candidate.decorators?.some(d => d.decoratorKind !== DecoratorKind.Inline) ||
-        !(candidate.body instanceof BlockStatement) ||
-        !simpleType(candidate.signature.returnType, "v128")) continue;
+        !(candidate.body instanceof BlockStatement)) continue;
+    const returnType = resultTypes.find(type => simpleType(candidate.signature.returnType, type));
+    if (!returnType) continue;
     const params = candidate.signature.parameters;
     if (!params.length || params.length > 4 ||
         params.some(p => p.parameterKind !== ParameterKind.Default ||
@@ -77,6 +79,7 @@ export function wordHelpers(source: Source): Map<string, WordHelper> {
         params: params.map(p => p.name.text),
         writes,
         result: snapshot(ret.value),
+        returnType,
       });
     }
   }
