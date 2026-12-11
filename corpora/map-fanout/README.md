@@ -41,3 +41,29 @@ Use `jsc` for Bun and `wago` for the Wago runner. Use `arm64` on Apple
 Silicon. The harness checks both outputs and captures nine timed rounds
 in each module order at 1 KiB, 64 KiB, and 1 MiB. Throughput uses the
 byte length of one input span.
+
+`node corpora/map-fanout/report.mjs build/twitter.min.json` verifies the
+archived samples against the rebuilt modules and prints the paired rates.
+Pass the capture directory as the last argument for a fresh run.
+
+### M4 Max results
+
+Throughput in MiB/s for complex gain and conjugation. Each JavaScript
+comparison has a separate plain SIMD baseline. The rightmost column
+measures the automatic mixed mode with two GP loads and stores.
+
+| Runtime | Input | Plain SIMD → grouped SIMD | Plain SIMD → mixed |
+| --- | ---: | ---: | ---: |
+| V8 | 64 KiB | 23,775 → 25,534 | 24,117 → 10,134 |
+| JavaScriptCore | 64 KiB | 30,106 → 11,680 | 29,868 → 10,357 |
+| Wago | 64 KiB | 13,844 → 10,360 | 13,844 → 16,663 |
+| V8 | 1 MiB | 24,912 → 28,041 | 24,282 → 9,435 |
+| JavaScriptCore | 1 MiB | 25,079 → 10,608 | 24,676 → 9,285 |
+| Wago | 1 MiB | 13,870 → 10,157 | 13,870 → 17,554 |
+
+Wago's 64 KiB mixed rate came within 1% of the handwritten mixed loop
+(16,758 MiB/s). Its one-vector SIMD schedule reached 17,505 MiB/s at
+1 MiB. The grouped SIMD schedule gained 1.46–1.57× on all three 1 KiB
+JavaScriptCore workloads, then regressed on all three at 64 KiB. The
+optimizer leaves every schedule opt-in. These samples capture aggregate
+throughput across calls. [M4 samples](results).

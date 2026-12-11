@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+const [input, results = "corpora/map-fanout/results"] = process.argv.slice(2);
+const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const inputHash = hash(input);
+const profiles = ["plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"];
+const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate"];
+const read = file => {
+  const bytes = readFileSync(join(results, file));
+  return (file.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString().trim().split("\n").map(JSON.parse);
+};
+const median = samples => {
+  assert.equal(samples.length, 9);
+  assert.ok(samples.every(n => Number.isFinite(n) && n > 0));
+  return samples.toSorted((a, b) => a - b)[4];
+};
+let pairs = 0;
+for (const file of readdirSync(results)) {
+  const match = /^(arm64|x64)-(v8|jsc|wago)(?:-([a-z0-9-]+))?-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  if (!match) continue;
+  const [, arch, engine, comparison, size] = match;
+  const bytes = Number(size);
+  const calls = 33554432 / bytes;
+  const inputMiB = calls * bytes / 1048576;
+  const moduleHash = profile => hash(join("build/map-fanout", arch + "-" + engine, profile + ".wasm"));
+  const orders = [file, file.replace("-forward-", "-reverse-")].map(read);
+  pairs++;
+  if (engine === "wago") {
+    const orderNames = ["forward", "reverse"];
+    assert.equal(comparison, undefined);
+    assert.ok(orders.every(rows => rows.length === kernels.length * profiles.length));
+    for (const name of kernels) {
+      const rates = {};
+      for (const profile of profiles) {
+        const times = orders.map((rows, i) => {
+          const [row, ...duplicates] = rows.filter(r => r.kernel === name && r.name === profile);
+          assert.equal(duplicates.length, 0);
+          assert.equal(row.sha256, moduleHash(profile));
+          assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+          assert.equal(row.inputSha256, inputHash);
+          assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
+          assert.equal(row.order, orderNames[i]);
+          assert.equal(row.size, bytes);
+          assert.equal(row.calls, calls);
+          assert.equal(row.medianNS, median(row.samplesNS));
+          return row.medianNS;
+        });
+        rates[profile] = inputMiB * 1e9 / Math.sqrt(times[0] * times[1]);
+      }
+      for (const profile of profiles.slice(1))
+        console.log(JSON.stringify({ arch, engine, bytes, name, profile, plain: rates.plain, rate: rates[profile] }));
+    }
+    continue;
+  }
+  assert.ok(profiles.slice(1).includes(comparison));
+  const pair = ["plain", comparison].map(moduleHash);
+  assert.ok(orders.every(rows => rows.length === kernels.length));
+  for (const name of kernels) {
+    const rows = orders.map(rows => {
+      const [row, ...duplicates] = rows.filter(r => r.name === name);
+      assert.equal(duplicates.length, 0);
+      return row;
+    });
+    for (const [row, expected] of [[rows[0], pair], [rows[1], pair.toReversed()]]) {
+      assert.equal(row.arch, arch);
+      assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
+      assert.equal(row.length, bytes);
+      assert.equal(row.callsPerRound, calls);
+      assert.equal(row.inputSha256, inputHash);
+      assert.deepEqual(row.moduleSha256, expected);
+      assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
+    }
+    const [plain, rate] = [0, 1].map(i =>
+      inputMiB * 1000 / Math.sqrt(median(rows[0].samples.map(sample => sample[i])) *
+        median(rows[1].samples.map(sample => sample[1 - i]))));
+    console.log(JSON.stringify({ arch, engine, bytes, name, profile: comparison, plain, rate }));
+  }
+}
+assert.ok(pairs, "No benchmark pairs found");
