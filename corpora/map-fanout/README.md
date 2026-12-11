@@ -210,8 +210,9 @@ background activity recorded in the JavaScript receipts.
 ARM64 and x64 speed profiles for V8, JavaScriptCore, and Wago forward
 two dependent maps into a vector summary and an independent 16-bit
 lane count over the final output. ARM64 selects packing and x64
-selects direct scalar counts. Set `AS_SIMD_MAP_FORWARD_REDUCE=0` to
-disable the rule.
+selects direct scalar counts. An architecture target alone, including
+`AS_SIMD_TARGET=native`, selects this schedule with no engine override.
+Set `AS_SIMD_MAP_FORWARD_REDUCE=0` to disable the rule.
 
 The selected defaults measured the following at 1 MiB. These rates
 come from the direct plain-SIMD comparison.

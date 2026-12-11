@@ -438,14 +438,15 @@ export class VectorMapFusion extends ExpressionRewriter {
     const aliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"];
     const join = process.env["AS_SIMD_MAP_FORWARD_JOIN"];
     const reduction = process.env["AS_SIMD_MAP_FORWARD_REDUCE"];
-    const nativeForward = forward === undefined && speedBuild && (target === "arm64" || target === "x64") && knownEngine;
+    const nativeBuild = forward === undefined && speedBuild && (target === "arm64" || target === "x64");
+    const nativeForward = nativeBuild && knownEngine;
     const armForward = nativeForward && target === "arm64";
     const armOrdinary = armForward && engine !== "jsc";
     const x64Ordinary = nativeForward && target === "x64" && engine === "v8";
     const tunedJoin = nativeForward && (target === "x64" || engine === "wago") && (join === undefined || join === "1");
-    this.tunedForwardReduction = nativeForward && reduction === undefined;
+    this.tunedForwardReduction = nativeBuild && (knownEngine || engine === undefined) && reduction === undefined;
     this.forwardReduction = reduction === "1" || reduction === "pack" ? reduction :
-      this.tunedForwardReduction ? armForward ? "pack" : "1" : undefined;
+      this.tunedForwardReduction ? (target === "arm64" ? "pack" : "1") : undefined;
     if (forward === "1" || forward === "grouped") {
       this.forwardSchedule = {
         mode: forward === "grouped" ? "forward-group" : "forward",
