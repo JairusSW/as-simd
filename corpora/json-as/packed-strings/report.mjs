@@ -19,6 +19,8 @@ function rows(name) {
   return data.toString("utf8").trim().split("\n").map(JSON.parse);
 }
 const profiles = ["plain", "control", "gp", "simd", "both"];
+const measure = process.env.JSON_MEASURE ?? "both";
+const wagoModels = (process.env.JSON_WAGO_MODELS ?? "canada citm_catalog twitter").split(/\s+/);
 const moduleHash = (engine, model, profile) => hash(readFileSync(join(root, arch, engine,
   model + "-" + profile + ".wasm")));
 
@@ -30,7 +32,7 @@ for (const model of ["canada", "citm_catalog", "twitter", "raw"]) {
   const inputSha256 = hash(payload);
   const modelCalls = Math.max(2, Math.min(32, Math.ceil(4194304 / Buffer.byteLength(payload.toString("utf8"), "utf16le"))));
   const directions = ["forward", "reverse"];
-  if (model !== "raw") {
+  if (measure !== "js" && wagoModels.includes(model)) {
     const inputs = directions.map(order => rows("wago-" + model + "-" + order));
     const rates = Object.fromEntries(profiles.map(profile => {
       const samples = inputs.map((input, i) => {
@@ -54,6 +56,7 @@ for (const model of ["canada", "citm_catalog", "twitter", "raw"]) {
     for (const [profile, rate] of Object.entries(rates))
       emit("wago", model, "serialize", profile, rates.control, rate);
   }
+  if (measure === "wago") continue;
   for (const engine of ["v8", "jsc"]) {
     for (const profile of profiles.filter(profile => profile !== "control")) {
       const series = directions.map(order => rows([engine, model, profile, order].join("-")));

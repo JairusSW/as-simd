@@ -42,3 +42,7 @@ node corpora/json-as/packed-strings/report.mjs "$arch" "$out/results"
 Use `arch=x64` on Hub. The report verifies input hashes, Wasm hashes,
 and both module orders. Complete models report MiB/s of UTF-8 JSON
 input. The short-string measurement reports MiB/s of UTF-16 input.
+
+Set `JSON_MEASURE=js` or `JSON_MEASURE=wago` on both the capture and
+report commands to run each independently. Set `JSON_WAGO_MODELS` to a
+space-separated list to restrict Wago to the supported models.
