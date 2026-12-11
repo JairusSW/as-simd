@@ -183,3 +183,11 @@ On Ryzen JavaScriptCore, the mixed builds also beat plain SIMD, at
 **9,006 → 14,514 MiB/s** for image and **8,605 → 14,642 MiB/s** for PCM.
 They beat handwritten GP/SIMD by 16% and 31% in the direct comparisons.
 [Ryzen samples](fingerprint-results).
+
+With `AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=jsc` at `-O3`, the compiler
+selects the four-vector mixed schedule for a two-output group when one
+operation contains a lowerable `i64x2.mul` and its sibling stays in SIMD.
+The existing entry guard applies from 1 KiB onward. Explicit schedule
+flags override the selection. Use `--fingerprint-default` with the
+measurement script and `--fingerprint` with the verifier to check the
+unmodified default build.

@@ -17,6 +17,12 @@ for target in "$@"; do
       "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
       -o "$dir/$profile.wasm" --textFile "$dir/$profile.wat"
   done
+  (
+    unset AS_SIMD_MAP_OUTPUTS
+    AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" \
+      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
+      -o "$dir/default.wasm" --textFile "$dir/default.wat"
+  )
   for profile in plain hand4 hand-words; do ln -sf "../$profile.wasm" "$dir/$profile.wasm"; done
   for profile in words2 words word-pack; do
     if ! grep -q 'as-simd-outputs-group' "$dir/$profile.wat" ||
@@ -34,5 +40,16 @@ for target in "$@"; do
       END { exit multiplies["preview"] < 2 || multiplies["mix"] < 2 }
     ' "$dir/$profile.wat"
   done
+  case "$target" in
+    x64-jsc) awk '
+      /^ \(func / { kernel = /\/(previewFingerprint|mixFingerprint) / }
+      kernel && $1 == "i64.mul" { multiplies++ }
+      END { exit multiplies < 4 }
+    ' "$dir/default.wat" ;;
+    *) awk '
+      /^ \(func / { kernel = /\/(previewFingerprint|mixFingerprint) / }
+      kernel && $1 == "i64.mul" { exit 1 }
+    ' "$dir/default.wat" ;;
+  esac
   node corpora/map-fanout/check.mjs "$dir/plain.wasm" "$dir"/*.wasm
 done

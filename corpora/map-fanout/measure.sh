@@ -6,16 +6,20 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--fingerprint) shift ;; esac
+case "$mode" in --direct|--preset|--fingerprint|--fingerprint-default) shift ;; esac
 candidate=grouped
 suite=map-outputs
 dir=build/map-fanout/$arch-$engine
 if [ "$mode" = --preset ]; then
   candidate=default
   suite=map-outputs-preset
-elif [ "$mode" = --fingerprint ]; then
+elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=build/map-fanout/fingerprint/$arch-$engine
+fi
+if [ "$mode" = --fingerprint-default ] && [ "$arch-$engine" != x64-jsc ]; then
+  echo "The default packed fingerprint profile targets x64-jsc" >&2
+  exit 2
 fi
 mkdir -p "$out"
 case "$engine" in
@@ -27,6 +31,8 @@ esac
 if [ "$#" -eq 0 ]; then
   if [ "$mode" = --direct ]; then
     set -- 64 256 512 1024 4096 65536 1048576
+  elif [ "$mode" = --fingerprint-default ]; then
+    set -- 512 1024 65536 1048576
   else
     set -- 1024 65536 1048576
   fi
@@ -39,7 +45,11 @@ for size in "$@"; do
         > "$out/$arch-wago-$order-$size.jsonl"
       continue
     fi
-    if [ "$mode" = --fingerprint ]; then
+    if [ "$mode" = --fingerprint-default ]; then
+      pairs="plain:default"
+      if [ "$size" -ge 1024 ]; then pairs="$pairs grouped:default hand-words:default"; fi
+      round=33554432
+    elif [ "$mode" = --fingerprint ]; then
       pairs="plain:grouped plain:words hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
       round=33554432
     elif [ "$mode" = --direct ] || [ "$mode" = --preset ]; then
@@ -56,7 +66,9 @@ for size in "$@"; do
       second=$dir/${pair#*:}.wasm
       label=${pair#*:}
       if [ "$mode" = --direct ] || [ "$mode" = --preset ]; then label=${pair%:*}; fi
-      if [ "$mode" = --fingerprint ]; then label=${pair%:*}-to-${pair#*:}; fi
+      if [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
+        label=${pair%:*}-to-${pair#*:}
+      fi
       if [ "$order" = reverse ]; then swap=$first; first=$second; second=$swap; fi
       "$program" corpora/applications/run.mjs "$first" "$second" "$input" "$size" "$round" 2 \
         > "$out/$arch-$engine-$label-$order-$size.jsonl"

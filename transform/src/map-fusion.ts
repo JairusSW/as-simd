@@ -305,6 +305,11 @@ function sharedWordMap(expr: number, arithmetic: boolean): boolean {
     sharedWordMap(op.left, arithmetic) && sharedWordMap(op.right, arithmetic);
 }
 
+function containsWordMultiply(expr: number): boolean {
+  const op = node<b.BinaryInfo>(expr, b.BinaryId);
+  return !!op && (op.op === b.MulVecI64x2 || containsWordMultiply(op.left) || containsWordMultiply(op.right));
+}
+
 function mapWord(m: b.Module, expr: number, lane: number, load: () => number): number {
   const n = b.getExpressionInfo(expr);
   if (n.id === b.LoadId) return load();
@@ -363,7 +368,12 @@ export class VectorMapFusion extends ExpressionRewriter {
   rewrites = 0;
   scanRewrites = 0;
   private readonly scanSchedule: string | undefined;
-  private readonly outputSchedule: { choice: string | undefined; minBlocks: number; limit: number };
+  private readonly outputSchedule: {
+    choice: string | undefined;
+    minBlocks: number;
+    limit: number;
+    preferWordMultiply: boolean;
+  };
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
   private readonly statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
@@ -383,8 +393,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const outputSetting = process.env["AS_SIMD_MAP_OUTPUTS"];
     const tuneOutputs = outputSetting === undefined && speedBuild && target === "x64" && knownEngine;
     this.outputSchedule = tuneOutputs
-      ? { choice: "4", minBlocks: 64, limit: 2 }
-      : { choice: outputSetting, minBlocks: 4, limit: 4 };
+      ? { choice: "4", minBlocks: 64, limit: 2, preferWordMultiply: engine === "jsc" }
+      : { choice: outputSetting, minBlocks: 4, limit: 4, preferWordMultiply: false };
   }
 
   protected rewrite(expr: number): number {
@@ -435,7 +445,10 @@ export class VectorMapFusion extends ExpressionRewriter {
         if (choice !== undefined && outputSchedules.has(choice)) {
           const outputs = independentMaps(children, i, first, limit);
           if (outputs.length > 1) {
-            merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), choice));
+            const words = this.outputSchedule.preferWordMultiply &&
+              outputs.some(stage => !sharedWordMap(stage.value, true)) &&
+              outputs.some(stage => sharedWordMap(stage.value, true) && containsWordMultiply(stage.value));
+            merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), words ? "words" : choice));
             this.rewrites++;
             i += outputs.length * 2 - 1;
             continue;

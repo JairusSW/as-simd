@@ -319,6 +319,10 @@ function sharedWordMap(expr, arithmetic) {
     return (wordOperations.has(op.op) || (arithmetic && wordArithmetic.has(op.op))) &&
         sharedWordMap(op.left, arithmetic) && sharedWordMap(op.right, arithmetic);
 }
+function containsWordMultiply(expr) {
+    const op = node(expr, b.BinaryId);
+    return !!op && (op.op === b.MulVecI64x2 || containsWordMultiply(op.left) || containsWordMultiply(op.right));
+}
 function mapWord(m, expr, lane, load) {
     const n = b.getExpressionInfo(expr);
     if (n.id === b.LoadId)
@@ -393,8 +397,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const outputSetting = process.env["AS_SIMD_MAP_OUTPUTS"];
         const tuneOutputs = outputSetting === undefined && speedBuild && target === "x64" && knownEngine;
         this.outputSchedule = tuneOutputs
-            ? { choice: "4", minBlocks: 64, limit: 2 }
-            : { choice: outputSetting, minBlocks: 4, limit: 4 };
+            ? { choice: "4", minBlocks: 64, limit: 2, preferWordMultiply: engine === "jsc" }
+            : { choice: outputSetting, minBlocks: 4, limit: 4, preferWordMultiply: false };
     }
     rewrite(expr) {
         const block = node(expr, b.BlockId);
@@ -447,7 +451,10 @@ export class VectorMapFusion extends ExpressionRewriter {
                 if (choice !== undefined && outputSchedules.has(choice)) {
                     const outputs = independentMaps(children, i, first, limit);
                     if (outputs.length > 1) {
-                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), choice));
+                        const words = this.outputSchedule.preferWordMultiply &&
+                            outputs.some(stage => !sharedWordMap(stage.value, true)) &&
+                            outputs.some(stage => sharedWordMap(stage.value, true) && containsWordMultiply(stage.value));
+                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), words ? "words" : choice));
                         this.rewrites++;
                         i += outputs.length * 2 - 1;
                         continue;
