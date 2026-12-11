@@ -55,6 +55,25 @@ the report the same mode after the capture directory.
 
 ### Ryzen 7 7800X3D results
 
+The x64 default builds measured the following at 64 KiB across the three
+fixtures. Throughput is the geometric mean in MiB/s. The handwritten
+comparison pairs the generated loop directly with the four-vector
+handwritten loop.
+
+| Runtime | Plain SIMD | Automatic SIMD | Speedup | vs handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 15,251 | 29,597 | 1.94× | 1.50× |
+| JavaScriptCore | 16,334 | 30,107 | 1.84× | 1.05× |
+| Wago | 10,384 | 19,168 | 1.85× | 1.23× |
+
+At the 1 KiB cutoff, the default reached 1.78× plain SIMD on V8,
+1.68× on JavaScriptCore and 1.12× on Wago. At 256 bytes the original
+loop path was within 3% of plain SIMD across the three geometric means.
+Forcing the grouped experiment at 64 bytes reached 0.88× plain SIMD on
+JavaScriptCore. Across the full 24-program cohort, the three x64
+profiles compiled to the same Wasm with the new rule on and off.
+[Default-build samples](preset-results), [grouped-loop size sweep](hand-direct).
+
 Rates are MiB/s of input at 64 KiB. The JavaScript runtimes ran the
 handwritten four-vector loop and grouped automatic loop in separate
 comparisons with plain SIMD.
