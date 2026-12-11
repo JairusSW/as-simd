@@ -9,6 +9,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly statisticsSchedule;
     private readonly packCounts;
     private readonly extraReductions;
+    private readonly forwardSchedule;
     constructor(module: b.Module, speedBuild?: boolean);
     protected rewrite(expr: number): number;
     private fuseOutputs;

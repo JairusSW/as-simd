@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+out=${AS_SIMD_FANOUT_MODULES:-build/map-forward}
+asc=node_modules/.bin/asc
+src=corpora/map-fanout/forward.ts
+for target in "$@"; do
+  dir="$out/$target"
+  mkdir -p "$dir"
+  for variant in plain hand4 control default; do
+    hand=0
+    forward=0
+    set -- --transform ./transform
+    case "$variant" in
+      plain) set -- ;;
+      hand4) hand=${AS_SIMD_FORWARD_HAND:-1}; set -- ;;
+      default) forward=${AS_SIMD_FORWARD_LAYOUT:-1} ;;
+    esac
+    AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD="$forward" \
+      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" "$@" \
+      -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
+  done
+  if ! awk '
+    /^ \(func / { audio = $2 ~ /\/mixAndResidual$/ }
+    /loop .*as-simd-outputs-group$/ { active = 1; loads = 0; stores = 0 }
+    active && /v128.load/ { loads++ }
+    active && /v128.store/ { stores++ }
+    /br_if .*as-simd-outputs-group$/ {
+      if (loads != (audio ? 8 : 4) || stores != 8) bad = 1
+      active = 0
+      groups++
+    }
+    END { exit bad || groups != 3 }
+  ' "$dir/default.wat"; then
+    echo "Expected three forwarded loops with both stores and no intermediate reloads for $target" >&2
+    exit 1
+  fi
+  if rg -q 'as-simd-outputs-group' "$dir/control.wat"; then
+    echo "The control must keep the two output passes" >&2
+    exit 1
+  fi
+  node corpora/map-fanout/check.mjs "$dir/plain.wasm" "$dir/hand4.wasm" "$dir/control.wasm" "$dir/default.wasm"
+done

@@ -9,7 +9,7 @@ mode=${1:-}
 case "$mode" in --direct|--preset|--fingerprint|--fingerprint-default) shift ;; esac
 candidate=grouped
 suite=map-outputs
-dir=build/map-fanout/$arch-$engine
+dir=${AS_SIMD_FANOUT_MODULES:-build/map-fanout}/$arch-$engine
 if [ "$mode" = --preset ]; then
   candidate=default
   suite=map-outputs-preset

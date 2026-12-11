@@ -1,5 +1,43 @@
 # Independent SIMD outputs
 
+## Dependent output passes
+
+An output can feed the next pass while remaining visible in memory. The
+forwarding pass recognizes adjacent pointwise loops with the same trip
+count and distinct output addresses. It checks complete, disjoint spans
+before fusion, keeps both stores, and lets the second calculation reuse the
+first vector and any shared inputs. Overlapping or trapping spans use the
+original loops.
+
+Set `AS_SIMD_MAP_FORWARD=1` to interleave the stores. With
+`AS_SIMD_MAP_FORWARD=grouped`, the loop computes four vectors before
+retiring one output stream at a time. The build verifies that the grouped
+loop writes both outputs without reloading the intermediate.
+
+On M4 Wago at 1 MiB, grouped stores raised the exposure, PCM residual,
+and conjugation pipelines from **13,350 → 22,637**, **13,402 → 21,796**,
+and **14,740 → 24,437 MiB/s** versus plain SIMD. The interleaved schedule
+ran below plain SIMD on all three. [Grouped samples](forward-results/arm64-grouped),
+[interleaved samples](forward-results/arm64-interleaved).
+
+```sh
+arch=arm64
+export AS_SIMD_FANOUT_MODULES=build/map-forward-grouped
+export AS_SIMD_FORWARD_LAYOUT=grouped
+out="$AS_SIMD_FANOUT_MODULES/results-$arch"
+sh corpora/map-fanout/build-forward.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: forwarded outputs $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --preset 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --preset
+```
+
+Set `WAGO_STREAM_RUNNER` to the pinned stream runner for the Wago pass.
+Use `AS_SIMD_FORWARD_LAYOUT=1` and a separate build directory for the
+interleaved comparison. Set `AS_SIMD_FORWARD_HAND=2` to build the
+handwritten four-vector version with grouped stores.
+
 These fixtures perform two operations over the same input in separate loops.
 They generate an exposure adjustment and highlight mask, a PCM mix and
 residual, or complex gain and conjugation. Each input program uses only
