@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const [arch] = process.argv.slice(2);
+assert.ok(["arm64", "x64"].includes(arch));
+const sibling = resolve(process.env.JSON_AS_DIR ?? "../json-as");
+const out = resolve("build/json-packed-strings");
+const upstream = out + "/upstream";
+const models = out + "/models";
+const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
+mkdirSync(upstream, { recursive: true });
+const modelsToBuild = ["canada", "citm_catalog", "twitter"];
+const tree = execFileSync("git", ["-C", sibling, "ls-tree", "--name-only", revision + ":assembly"],
+  { encoding: "utf8" }).trim().split("\n");
+const assembly = tree.filter(name => !name.startsWith("__")).map(name => "assembly/" + name);
+const payloads = modelsToBuild.flatMap(name => [
+  "assembly/__benches__/classic/" + name + ".bench.ts",
+  "assembly/__benches__/payloads/" + name + ".min.json",
+]);
+const data = execFileSync("git", [
+  "-C", sibling, "archive", revision, ...assembly, ...payloads, "bench/simdjson", "lib", "transform", "package.json",
+], { maxBuffer: 32 * 1024 * 1024 });
+execFileSync("tar", ["-x", "-C", upstream], { input: data });
+if (!existsSync(upstream + "/node_modules")) symlinkSync(sibling + "/node_modules", upstream + "/node_modules");
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
+const profile = { ...env, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0" };
+execFileSync(process.execPath, ["corpora/json-as/build-models.mjs", ...modelsToBuild], {
+  env: { ...profile, JSON_AS_DIR: upstream, AS_SIMD_MODEL_OUT: models, AS_SIMD_MODEL_PREPARE_ONLY: "1" },
+  stdio: "inherit",
+});
+const fixture = models + "/raw.ts";
+writeFileSync(fixture, `
+import { serializeShortStringReservedAt_SIMD } from "../upstream/assembly/serialize/simd/string";
+export { serializeShortStringReservedAt_SIMD as emit };
+import { JSON } from "../upstream/assembly/index";
+export function stringify(text: string): string { return JSON.stringify<string>(text); }
+export function emitMany(src: usize, sizes: usize, dst: usize, count: u32): usize {
+  while (count--) {
+    const size = load<u16>(sizes);
+    dst = serializeShortStringReservedAt_SIMD(src, size, dst);
+    src += size;
+    sizes += 2;
+  }
+  return dst;
+}
+`);
+function compile(args, env) {
+  return new Promise((succeeded, failed) => {
+    const child = spawn(resolve("node_modules/.bin/asc"), args, { stdio: "inherit", env });
+    child.once("error", failed);
+    child.once("exit", (code, signal) => {
+      if (code === 0) succeeded();
+      else failed(new Error("ASC exited with " + (signal || code) + " for " + args.at(-1)));
+    });
+  });
+}
+for (const mode of ["plain", "control", "gp", "simd", "both"]) {
+  const handMode = { gp: 1, simd: 2, both: 3 }[mode];
+  for (const name of ["raw", ...modelsToBuild]) {
+    await Promise.all(["v8", "jsc", "wago"].map(async engine => {
+    const dir = out + "/" + arch + "/" + engine;
+    mkdirSync(dir, { recursive: true });
+    const args = [models + "/" + name + ".ts", "--config", "none", "--enable", "simd", "-O3",
+      "--exportRuntime", "--transform", upstream + "/transform",
+      ...(handMode ? ["--transform", resolve("corpora/json-as/packed-strings/patch.mjs")] : []),
+      ...(mode === "plain" ? [] : ["--transform", "./transform"]),
+      ...(handMode ? ["--use", "PACKED_STRING_MODE=" + handMode] : []),
+      "-o", dir + "/" + name + "-" + mode + ".wasm"];
+    await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch });
+    }));
+  }
+}

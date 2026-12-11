@@ -1,0 +1,29 @@
+  if (srcSize >= 4 && srcSize < 16 && !(srcSize & 1) &&
+      __packedStringPage(srcStart, srcSize, dstStart)) {
+    const end = srcStart + srcSize;
+    const dst = dstStart + 2;
+    if (srcSize >= 8) {
+      const a = load<u64>(srcStart);
+      const b = load<u64>(end - 8);
+      if (__packedStringShort(a, b)) {
+        store<u64>(dst, a);
+        store<u64>(dst + srcSize - 8, b);
+        store<u16>(dstStart, 34);
+        store<u16>(dst + srcSize, 34);
+        return dst + srcSize + 2;
+      }
+    } else {
+      const a = load<u32>(srcStart);
+      const b = load<u32>(end - 4);
+      const pair = <u64>a | (<u64>b << 32);
+      const clean = PACKED_STRING_MODE == 1 ? __packedStringGp(pair) :
+        !hasStringSpecial(i64x2.splat(pair));
+      if (clean) {
+        store<u32>(dst, a);
+        store<u32>(dst + srcSize - 4, b);
+        store<u16>(dstStart, 34);
+        store<u16>(dst + srcSize, 34);
+        return dst + srcSize + 2;
+      }
+    }
+  }

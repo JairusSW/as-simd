@@ -1,0 +1,13 @@
+  if (PACKED_STRING_MODE == 3 && srcSize >= 16 && srcSize < 32 && !(srcSize & 1) &&
+      __packedStringPage(srcStart, srcSize, dstStart)) {
+    const a = load<v128>(srcStart);
+    const b = load<v128>(srcStart + srcSize - 16);
+    if (__packedStringMedium(a, b)) {
+      const dst = dstStart + 2;
+      store<v128>(dst, a);
+      store<v128>(dst + srcSize - 16, b);
+      store<u16>(dstStart, 34);
+      store<u16>(dst + srcSize, 34);
+      return dst + srcSize + 2;
+    }
+  }
