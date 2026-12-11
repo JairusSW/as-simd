@@ -100,6 +100,9 @@ select the two-input bitwise schedules when their memory spans are known
 to be safe. The grouped loop starts at 64 KiB. The matcher handles AND,
 OR, XOR and AND-NOT over two loads with distinct cursor locals. Three-input
 parity and conditional selection use the regular compiler pipeline.
+The build also checks the complete 24-program cohort for both targeted
+profiles. Comparing exported function bodies in each cohort shows that
+only bitmap difference changes.
 [Ryzen native timings](../results/x64-native-bitwise-wago-forward-1048576.jsonl),
 [M4 native timings](../results/arm64-native-bitwise-wago-forward-1048576.jsonl),
 [M4 mixed timings](../results/arm64-bitwise-groups-wago-forward-1048576.jsonl).
@@ -148,6 +151,7 @@ For the native sweep, pass `native-bitwise` as the second build argument
 and set `AS_SIMD_BITWISE_SUITE=native-bitwise` for the measurement and
 reporting commands. Use the same size settings at either architecture.
 Use `bitwise-preset` in both places to reproduce the automatic x64 rule.
+Its capture uses 32 KiB, 64 KiB and 1 MiB to test around the cutoff.
 The report commands also accept explicit Wasm and timing directories as their
 second and third arguments. They verify the pinned input and Wasm digests,
 module order, and sample medians before calculating throughput.
