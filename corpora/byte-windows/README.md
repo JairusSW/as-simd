@@ -2,6 +2,52 @@
 
 Each loop combines three neighboring input bytes for horizontal unsigned maximum, minimum or XOR parity. The plain SIMD and automatic variants compile the same AssemblyScript source. The handwritten version uses three overlapping 64-bit loads to reconstruct the three logical 16-byte vectors. A bounds check guards the fast path, with the ordinary sequence preserving individual load traps.
 
+## Wider min and max windows
+
+The wider programs compute a five-pixel minimum, a seven-pixel
+maximum, and a signed seven-sample maximum, using ordinary AssemblyScript
+SIMD intrinsics. Integer minimum and maximum can combine overlapping
+subwindows because a repeated lane has the same effect as a single lane.
+A seven-lane window can combine two four-lane subwindows three lanes
+apart. Four-lane subwindows combine two pairs two lanes apart.
+
+`tree2` and `tree4` retain the vectors needed at each level between
+groups and load one new vector per output. `tree-load4` seeds the first
+level with two overlapping vector loads and then reuses the resulting
+pairs. The handwritten implementation also seeds with two loads and
+keeps its values across iterations, one output vector at a time.
+
+The transform recognizes contiguous windows of three through nine lanes
+and checks the full memory spans before reading ahead. The ordinary loop
+handles the last few vectors, potentially trapping inputs and unsafe
+overlap. The build checks exact spans, intermediate writes before a
+trap, and live cursors. Wago also compares each output against a scalar
+oracle.
+
+```sh
+npm run build:transform
+arch=arm64
+sh corpora/byte-windows/build-wide.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: separable SIMD windows' -- \
+  sh corpora/byte-windows/measure-wide.sh "$arch" build/twitter.min.json \
+  build/wide-windows/results "$WAGO_WINDOW_RUNNER"
+node corpora/byte-windows/report-native.mjs build/wide-windows build/twitter.min.json \
+  build/wide-windows/results wide
+```
+
+Build the [Wago window runner](wago.go) at the same revision as the
+other native window runs. Set `arch=x64` for AMD64.
+
+The default transform applies the wider rule at 1 KiB and above.
+ARM64 Wago uses `tree2`. ARM64 V8 and JavaScriptCore and x64 engines use
+`tree-load4` for the wider windows. The portable and x64 JavaScriptCore
+profiles start at seven taps. The ARM64, x64 V8, and x64 Wago profiles
+start at five. Use `AS_SIMD_NATIVE_WINDOWS=0` to isolate the prior
+transform, or set the variable to a schedule name to force it.
+Pass `--preset 256 1024 65536 1048576` after the runner path and use
+`wide-default` with the verifier for the actual defaults. The preset
+capture also builds and times the transform without target or engine hints.
+
 ## Native SIMD load reuse
 
 For four outputs, the native transform reuses the last vector from the previous

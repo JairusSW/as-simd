@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -25,6 +26,34 @@ type variant struct {
 func must(err error) {
 	if err != nil {
 		panic(err)
+	}
+}
+
+func wideReference(kernel string, input, output []byte) {
+	if kernel == "signedMaximum7" {
+		for i := 0; i < len(output); i += 2 {
+			best := int16(-32768)
+			for j := 0; j <= 12; j += 2 {
+				best = max(best, int16(binary.LittleEndian.Uint16(input[i+j:])))
+			}
+			binary.LittleEndian.PutUint16(output[i:], uint16(best))
+		}
+		return
+	}
+	for i := range output {
+		if kernel == "minimum5" {
+			best := input[i]
+			for j := 1; j < 5; j++ {
+				best = min(best, input[i+j])
+			}
+			output[i] = best
+		} else {
+			best := input[i]
+			for j := 1; j < 7; j++ {
+				best = max(best, input[i+j])
+			}
+			output[i] = best
+		}
 	}
 }
 
@@ -89,17 +118,26 @@ func main() {
 		slices.Reverse(variants)
 	}
 	out := json.NewEncoder(os.Stdout)
-	for _, kernel := range []string{"maximum", "minimum", "parity"} {
+	wide := os.Getenv("AS_SIMD_WINDOW_SUITE") == "wide"
+	kernels := []string{"maximum", "minimum", "parity"}
+	if wide {
+		kernels = []string{"minimum5", "maximum7", "signedMaximum7"}
+	}
+	for _, kernel := range kernels {
 		expected := make([]byte, length)
-		for i := range expected {
-			a, b, c := input[i], input[i+1], input[i+2]
-			switch kernel {
-			case "maximum":
-				expected[i] = max(a, b, c)
-			case "minimum":
-				expected[i] = min(a, b, c)
-			case "parity":
-				expected[i] = a ^ b ^ c
+		if wide {
+			wideReference(kernel, input, expected)
+		} else {
+			for i := range expected {
+				a, b, c := input[i], input[i+1], input[i+2]
+				switch kernel {
+				case "maximum":
+					expected[i] = max(a, b, c)
+				case "minimum":
+					expected[i] = min(a, b, c)
+				case "parity":
+					expected[i] = a ^ b ^ c
+				}
 			}
 		}
 		for _, v := range variants {

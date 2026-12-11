@@ -4,7 +4,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [dir, input, receipts = "corpora/results"] = process.argv.slice(2);
+const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
+assert.ok(mode === undefined || mode === "wide" || mode === "wide-default");
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const digest = path => hash(join(dir, path + ".wasm"));
@@ -20,9 +21,9 @@ const rate = (length, calls, first, reverse, clock) =>
 for (const file of readdirSync(receipts)) {
   const pairs = /^(x64|arm64)-(v8|jsc|wago)(?:-(.+?))?-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   const pairHost = pairs && (pairs[1] === "x64" ? "hub" : "arm64");
-  const wago = pairs?.[2] === "wago" ? [file, pairHost, "pairs", pairs[4]] :
+  const wago = pairs?.[2] === "wago" ? [file, pairHost, mode ?? "pairs", pairs[4]] :
     /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort|streams|unary|swizzle|memory|chacha)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
-  const js = pairs && !wago ? [file, pairHost, "pairs", pairs[3], pairs[2] === "v8" ? "node" : "bun", pairs[4]] :
+  const js = pairs && !wago ? [file, pairHost, mode ?? "pairs", pairs[3], pairs[2] === "v8" ? "node" : "bun", pairs[4]] :
     /^(hub|arm64)-window-(native|overlap|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
   if (!wago && !js) continue;
   const rows = parse(file);
@@ -37,6 +38,8 @@ for (const file of readdirSync(receipts)) {
       "native-auto": ["native", "current", "2", "roll2", "roll4", "roll8", "reload4", "reload8"],
       "native-overlap": ["native", "current", "roll4", "3", "4", "overlap", "zero"],
       pairs: ["current", "plain", "roll4", "pairs4", "pairs8", "pairs-overlap", "hand5", "hand6", "hand7"],
+      wide: ["plain", "hand", "current", "tree2", "tree4", "tree-load4"],
+      "wide-default": ["plain", "hand", "current", "default", "portable"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],
@@ -54,7 +57,7 @@ for (const file of readdirSync(receipts)) {
       assert.ok(expected[suite].includes(a.name));
       const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
       for (const [row, order] of [[a, "forward"], [opposite, "reverse"]]) {
-        const module = suite === "pairs" ? `${target}/${a.name}` :
+        const module = suite === "pairs" || suite.startsWith("wide") ? `${target}/${a.name}` :
           cohort ? `cohort/${arm64 ? "wago-arm64" : "wago"}${streams ? `-${suite}` : ""}/${a.name}` : a.name;
         assert.equal(row.sha256, digest(module));
         assert.equal(row.inputSha256, inputDigest);
@@ -82,6 +85,7 @@ for (const file of readdirSync(receipts)) {
   const pairCohort = suite === "pairs" && /^(current|plain)-cohort$/.exec(profile);
   const modules = pairCohort ? ["cohort/" + pairCohort[1], "cohort/auto"] :
     adaptive ? [target + "/" + adaptive[1], target + "/adaptive"] :
+    suite.startsWith("wide") ? profile.split("-to-").map(name => target + "/" + name) :
     suite === "pairs" ? [target + "/current", target + "/" + profile] :
     suite === "native" || suite === "overlap" ? ["current", profile] : suite === "size"
     ? [target + "-control", target + "-" + profile]
@@ -96,7 +100,7 @@ for (const file of readdirSync(receipts)) {
       assert.equal(row.arch, arch);
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, Number(size));
-      const bytes = suite === "pairs" ? 16777216 : suite === "cohort" ? 33554432 :
+      const bytes = suite === "pairs" || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, bytes / row.length);
       assert.equal(row.samples.length, 9);

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const files = process.argv.slice(2);
+const wide = files[0] === "--wide";
+if (wide) files.shift();
+const lookaheadLimit = wide ? 32 : 8;
 assert.ok(files.length > 1);
 const apis = [];
 for (const file of files) {
@@ -19,7 +22,7 @@ for (const count of [0, 1, 7, 8, 9, 14, 15, 16, 17, 30, 31, 37, 257]) {
   cases.push([17, 1027, count], [17, 21, count], [21, 17, count], [17, 17, count]);
   cases.push([17, 18, count], [17, 19, count]);
   if (bytes > 0) {
-    for (let lookahead = 0; lookahead <= 8; lookahead++)
+    for (let lookahead = 0; lookahead <= lookaheadLimit; lookahead++)
       cases.push([0, size - bytes - lookahead, count]);
     cases.push([size - bytes, 1, count], [size - bytes + 1, 1, count]);
   }
