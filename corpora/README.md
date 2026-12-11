@@ -73,6 +73,26 @@ In the earlier folded-range run, the 24 independently compiled programs measured
 
 The latest native-window capture compares all 24 programs after enabling load reuse for horizontal filtering. [Throughput, cutoff sweep and reproduction](byte-windows#native-simd-load-reuse).
 
+These 64 KiB rates are geometric means across the 24 programs, in MiB/s of
+input. The Ryzen rows use the full-cohort stream scheduling capture. The
+M4 rows use the earlier independently compiled programs with architecture
+hints and a JavaScriptCore hint for Bun.
+
+| Host | Runtime | Plain SIMD | Handwritten SIMD | as-simd |
+|---|---|---:|---:|---:|
+| Ryzen 7 7800X3D | V8 | 20,682 | 26,151 | 41,497 |
+| Ryzen 7 7800X3D | JavaScriptCore | 19,918 | 36,871 | 41,142 |
+| Ryzen 7 7800X3D | Wago | 14,596 | 25,121 | 28,492 |
+| M4 Max | V8 | 20,245 | — | 34,484 |
+| M4 Max | JavaScriptCore | 19,582 | — | 37,567 |
+
+Each module's rate combines its medians from opposite execution orders.
+On Ryzen, the JavaScript runtimes each used a shared transform control
+in separate plain and handwritten comparison processes.
+[Ryzen measurements](stream-cursors#automatically-selected-x64-profiles),
+[M4 V8 samples](results/arm64-current-arm64-node-native-forward.jsonl),
+[M4 JavaScriptCore samples](results/arm64-current-arm64-jsc-bun-native-forward.jsonl).
+
 The Ryzen 7 7800X3D gave the following geometric means across all 24 programs. The last two columns count programs meeting each throughput threshold against plain SIMD. System snapshots recorded concurrent Helldivers 2 activity. Small differences near parity can be sensitive to this background load.
 
 | Profile | Engine | vs plain SIMD | vs handwritten | ≥1.30× | ≥1.50× |

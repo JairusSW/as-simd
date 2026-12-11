@@ -64,20 +64,33 @@ for (const profile of ["current-portable"+suffix, (host === "hub" ? "current-x64
             })
             .sort((a, b) => a - b);
           assert.equal(r.median, ratios[4]);
-          return r.median;
+          const roundMiB = (r.length * r.callsPerRound) / (1024 * 1024);
+          const rates = pair.map((_, i) => {
+            const times = r.samples.map((sample) => sample[i]).sort((a, b) => a - b);
+            return (1000 * roundMiB) / times[4];
+          });
+          return { median: r.median, rates };
         });
       };
       const a = read("forward"),
         b = read("reverse");
-      const ratios = names.map((name, i) => ({
-        name,
-        speedup: Math.sqrt(a[i] / b[i]),
-      }));
+      const ratios = names.map((name, i) => {
+        const forward = a[i];
+        const reverse = b[i];
+        return {
+          name,
+          speedup: Math.sqrt(forward.median / reverse.median),
+          baselineMiBps: Math.sqrt(forward.rates[0] * reverse.rates[1]),
+          candidateMiBps: Math.sqrt(forward.rates[1] * reverse.rates[0]),
+        };
+      });
       console.log(
         JSON.stringify({
           profile,
           engine,
           base,
+          baselineMiBps: geomean(ratios.map((r) => r.baselineMiBps)),
+          candidateMiBps: geomean(ratios.map((r) => r.candidateMiBps)),
           mean: geomean(ratios.map((r) => r.speedup)),
           atParity: ratios.filter((r) => r.speedup >= 1).length,
           at130: ratios.filter((r) => r.speedup >= 1.3).length,
