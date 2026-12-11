@@ -104,12 +104,14 @@ branches when analysis finds those reads. [Scratch samples](results/arm64-scratc
 
 ## Unsigned lane windows
 
-`AS_SIMD_UNSIGNED_RANGES=1` extends the range rules to unsigned byte,
-halfword and word comparisons. The SIMD path biases the interval into a
+At `-O3`, all x64 profiles and the ARM64 Wago profile fuse eligible unsigned
+halfword and word comparisons in SIMD. The x64 and ARM64 SIMD-free profiles also
+fuse packed byte ranges. `AS_SIMD_UNSIGNED_RANGES=1` enables native byte
+fusion as well, and `0` disables unsigned fusion. The SIMD path biases the interval into a
 single signed comparison. The SWAR path handles inclusive ranges with a
 power-of-two length and preserves the saved high word of both the last
-comparison and the combined mask. Enable the corresponding range pass
-with `AS_SIMD_VECTOR_RANGES=1` or `AS_SIMD_WORD_RANGES=1`.
+comparison and the combined mask. `AS_SIMD_VECTOR_RANGES=0` and
+`AS_SIMD_WORD_RANGES=0` disable the corresponding range passes.
 
 The corpus counts complete blocks in luminance, sample and 32-bit word
 windows. The input includes fully accepted blocks and single-lane misses.

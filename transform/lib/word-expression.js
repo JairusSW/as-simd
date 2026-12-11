@@ -484,11 +484,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const maskHelpers = maskHelperMode === "1"
         ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
     const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
-    const unsignedRanges = process.env["AS_SIMD_UNSIGNED_RANGES"] === "1";
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
     const target = simdTarget();
+    const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
+        (speedBuild && (target === "arm64" || target === "x64") ? "1" : "0")) === "1";
     const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
         (target === "x64" && localsMode === undefined && splitCaptures && !splitLocals ? "wide" : undefined);
     const reverse = reverseMode === "wide" || reverseMode === "lanes" || reverseMode === "stages"

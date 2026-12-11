@@ -3,7 +3,7 @@ import { ExpressionRewriter } from "./visitor.js";
 export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
     private readonly vectorRanges;
-    private readonly unsignedRanges;
+    private readonly unsignedRangeWidth;
     constructor(module: b.Module, speedBuild?: boolean);
     private readonly extractMasks;
     private readonly packedTags;

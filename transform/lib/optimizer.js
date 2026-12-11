@@ -35,11 +35,16 @@ import { fuseVectorRange } from "./vector-range.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
     vectorRanges;
-    unsignedRanges = process.env["AS_SIMD_UNSIGNED_RANGES"] === "1";
+    unsignedRangeWidth;
     constructor(module, speedBuild = false) {
         super(module);
-        this.vectorRanges = (process.env["AS_SIMD_VECTOR_RANGES"] ??
-            (simdTarget() === "x64" && speedBuild ? "1" : "0")) === "1";
+        const target = simdTarget();
+        const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
+        const unsigned = process.env["AS_SIMD_UNSIGNED_RANGES"];
+        const tunedUnsigned = target === "x64" || (target === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago");
+        this.vectorRanges = (ranges ?? (target === "x64" && speedBuild ? "1" : "0")) === "1";
+        this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
+            unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
     }
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
@@ -256,8 +261,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
-                if (this.vectorRanges)
-                    rewritten = fuseVectorRange(this.module, expr, this.unsignedRanges);
+                if (this.vectorRanges || this.unsignedRangeWidth)
+                    rewritten = fuseVectorRange(this.module, expr, this.vectorRanges, this.unsignedRangeWidth);
                 if (rewritten !== expr)
                     break;
                 if (this.byteDots)

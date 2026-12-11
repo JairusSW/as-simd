@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
 
 const [arch, engine] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
@@ -9,21 +10,40 @@ const out = `build/unsigned-ranges/${arch}/${engine}`;
 mkdirSync(out, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AS_SIMD_")));
 const modules = [];
-for (const profile of ["plain", "hand", "simd-control", "simd-range", "word-control", "word-range"]) {
+for (const profile of ["plain", "hand", "simd-control", "simd-range", "simd-default", "word-control", "word-range", "word-default"]) {
   const file = out + "/" + profile + ".wasm";
   const simd = !profile.startsWith("word-");
   const transform = profile !== "plain" && profile !== "hand";
+  const settings = profile.endsWith("-default") ? {} : {
+    AS_SIMD_VECTOR_RANGES: "1", AS_SIMD_WORD_RANGES: "1",
+    AS_SIMD_UNSIGNED_RANGES: profile.endsWith("-range") ? "1" : "0",
+  };
   execFileSync("node_modules/.bin/asc", [
     "corpora/mask-helpers/unsigned-ranges.ts", "--config", "none", "-O3", "--exportRuntime",
     "--use", `HAND_RANGE=${Number(profile === "hand")}`, simd ? "--enable" : "--disable", "simd",
     ...(transform ? ["--transform", "./transform"] : []), "-o", file,
-  ], { env: { ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
-    AS_SIMD_VECTOR_RANGES: "1", AS_SIMD_WORD_RANGES: "1",
-    AS_SIMD_UNSIGNED_RANGES: profile.endsWith("-range") ? "1" : "0",
-  } });
+  ], { env: { ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, ...settings } });
   modules.push(file);
 }
 execFileSync(process.execPath, ["corpora/check.mjs", ...modules], { stdio: "inherit" });
+assert.deepEqual(readFileSync(`${out}/word-default.wasm`), readFileSync(`${out}/word-range.wasm`));
+const functions = ["lumaWindowBlocks", "sampleWindowBlocks", "wordWindowBlocks"];
+function bodies(profile) {
+  const wasm = b.readBinary(readFileSync(`${out}/${profile}.wasm`));
+  try {
+    return functions.map(name => {
+      const target = b.getExportInfo(wasm.getExport(name)).value;
+      return b.emitText(b.getFunctionInfo(wasm.getFunction(target)).body);
+    });
+  } finally {
+    wasm.dispose();
+  }
+}
+const control = bodies("simd-control");
+const fused = bodies("simd-range");
+const selected = bodies("simd-default");
+const wide = arch === "x64" || engine === "wago";
+assert.deepEqual(selected, [control[0], ...(wide ? fused : control).slice(1)]);
 
 // Each lane width gets both fully accepted blocks and blocks with one miss.
 const input = Buffer.alloc(65536);

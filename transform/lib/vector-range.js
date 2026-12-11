@@ -8,11 +8,12 @@ const widths = [
     { bits: 32, signed: [b.LtSVecI32x4, b.LeSVecI32x4, b.GtSVecI32x4, b.GeSVecI32x4],
         unsigned: [b.LtUVecI32x4, b.LeUVecI32x4, b.GtUVecI32x4, b.GeUVecI32x4] },
 ];
-function bound(m, expr, allowUnsigned) {
+function bound(m, expr, allowSigned, unsignedMinWidth) {
     if (b.getExpressionId(expr) !== b.BinaryId)
         return;
     const { left, right, op } = b.getExpressionInfo(expr);
-    const width = widths.find(w => w.signed.includes(op) || (allowUnsigned && w.unsigned.includes(op)));
+    const width = widths.find(w => (allowSigned && w.signed.includes(op)) ||
+        (unsignedMinWidth > 0 && w.bits >= unsignedMinWidth && w.unsigned.includes(op)));
     if (!width)
         return;
     const unsigned = width.unsigned.includes(op);
@@ -43,12 +44,12 @@ function bound(m, expr, allowUnsigned) {
         value: inclusive ? value : value + (lower ? 1 : -1),
     };
 }
-export function fuseVectorRange(m, expr, allowUnsigned) {
+export function fuseVectorRange(m, expr, allowSigned, unsignedMinWidth) {
     const { op, left, right } = b.getExpressionInfo(expr);
     if (op !== b.AndVec128)
         return expr;
-    const a = bound(m, left, allowUnsigned);
-    const c = bound(m, right, allowUnsigned);
+    const a = bound(m, left, allowSigned, unsignedMinWidth);
+    const c = bound(m, right, allowSigned, unsignedMinWidth);
     if (!a || !c || a.bits !== c.bits || a.unsigned !== c.unsigned ||
         a.index !== c.index || a.lower === c.lower || !c.readsLocal)
         return expr;
