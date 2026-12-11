@@ -16,6 +16,7 @@ const profiles = engine === "jsc" ? {
   groups8: { AS_SIMD_STREAM_FACTOR: "8" },
   "inline-constants": { AS_SIMD_LOOP_CONSTANTS: "0" },
   "group-count": { AS_SIMD_COUNT_GROUPS: "1" },
+  "end-cursor": { AS_SIMD_STORE_SENTINEL: "unary" },
 } : {
   plain: {},
   hand: {},

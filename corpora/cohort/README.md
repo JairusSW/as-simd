@@ -95,7 +95,10 @@ The width sweep measures compact loops and two-, four-, and eight-vector
 groups across all 24 kernels. The direct handwritten pair checks whether
 the gap in the image threshold and brightness loops reproduces on the same
 host. Each width comparison changes only the single-input unroll setting.
-Two additional pairs isolate constant hoisting and a group-count backedge.
+The remaining pairs isolate constant hoisting and compare two loop
+backedges. A group count decrements once per unrolled group. The destination
+cursor variant (`AS_SIMD_STORE_SENTINEL=unary`) instead compares the pointer
+already updated by the store loop against its final value.
 
 ```sh
 node corpora/cohort/build-v8-streams.mjs jsc

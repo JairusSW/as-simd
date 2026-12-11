@@ -10,7 +10,7 @@ const inputSha256 = digest(input);
 const profiles = {
   adaptive: ["plain", "control", "adaptive"],
   hand: ["hand", "adaptive"],
-  jsc: ["hand", "default", "compact", "pairs2", "groups8", "inline-constants", "group-count"],
+  jsc: ["hand", "default", "compact", "pairs2", "groups8", "inline-constants", "group-count", "end-cursor"],
   widths: ["plain", "hand", "control", "compact", "pairs2", "no-short-pairs"],
 }[suite];
 const hashes = Object.fromEntries(profiles.map(profile => [profile, digest(`${modules}/${profile}.wasm`)]));
@@ -26,7 +26,7 @@ for (const tier of suite === "hand" || suite === "jsc" ? ["default"] : ["default
     adaptive: [["plain", "adaptive"], ["control", "adaptive"]],
     hand: [["hand", "adaptive"]],
     jsc: [["hand", "default"], ["default", "compact"], ["default", "pairs2"],
-      ["default", "groups8"], ["default", "inline-constants"], ["default", "group-count"]],
+      ["default", "groups8"], ["default", "inline-constants"], ["default", "group-count"], ["default", "end-cursor"]],
     widths: [["plain", "control"], ["control", "compact"], ["control", "no-short-pairs"]],
   }[suite];
   if (suite === "widths" && tier === "default") pairs.push(["hand", "control"], ["control", "pairs2"]);

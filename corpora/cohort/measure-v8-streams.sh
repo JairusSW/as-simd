@@ -20,7 +20,7 @@ case "$suite" in
 esac
 for tier in $tiers; do
   if [ "$suite" = jsc ]; then
-    comparisons="hand:default default:compact default:pairs2 default:groups8 default:inline-constants default:group-count"
+    comparisons="hand:default default:compact default:pairs2 default:groups8 default:inline-constants default:group-count default:end-cursor"
   elif [ "$suite" = hand ]; then
     [ "$tier" = default ] || continue
     comparisons="hand:adaptive"

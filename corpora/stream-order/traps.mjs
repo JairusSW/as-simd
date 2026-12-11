@@ -60,11 +60,12 @@ for (const name of Object.keys(variants[0]).filter(
       [[100, 101, 103], 4097],
       [[103, 103, 103], 4097],
       [[windowSize - 16 * 4097, 1, 70003], 4097],
-      ...[0, 1, 2].map(index => {
-        const args = [1, 70003, 140005];
-        args[index] = windowSize - 16 * 4097 + 1;
-        return [args, 4097];
-      }),
+      ...[0, 1, 2].flatMap(index =>
+        [4097, 0x0fffffff, 0x10000000, 0x10000001].map(count => {
+          const args = [1, 70003, 140005];
+          args[index] = count === 4097 ? windowSize - 16 * count + 1 : windowSize - 65;
+          return [args, count];
+        })),
     );
   }
   for (const [offsets, count] of cases) {

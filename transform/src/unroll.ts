@@ -788,8 +788,9 @@ export class VectorLoopUnroller {
       );
     const cleanup: number[] = restorePointers;
     const store = body.length === 1 ? node<b.StoreInfo>(body[0], b.StoreId) : undefined;
-    const endCursor = !range && budget.loads >= 2 && store?.bytes === 16 &&
-      process.env["AS_SIMD_STORE_SENTINEL"] === "1"
+    const sentinel = process.env["AS_SIMD_STORE_SENTINEL"];
+    const useEndCursor = sentinel === "unary" ? unaryStream : sentinel === "1" && budget.loads >= 2;
+    const endCursor = !range && store?.bytes === 16 && useEndCursor
       ? node<b.LocalGetInfo>(store.ptr, b.LocalGetId) : undefined;
     if (endCursor && strides.get(endCursor.index) === 16) {
       // Reserve the post-decrement temporary for the end cursor. Fewer than

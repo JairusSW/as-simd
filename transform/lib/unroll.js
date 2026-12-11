@@ -653,8 +653,9 @@ export class VectorLoopUnroller {
             copies.push(m.local.set(index, m.i32.add(m.local.get(index, b.i32), m.i32.const(stride * factor))));
         const cleanup = restorePointers;
         const store = body.length === 1 ? node(body[0], b.StoreId) : undefined;
-        const endCursor = !range && budget.loads >= 2 && store?.bytes === 16 &&
-            process.env["AS_SIMD_STORE_SENTINEL"] === "1"
+        const sentinel = process.env["AS_SIMD_STORE_SENTINEL"];
+        const useEndCursor = sentinel === "unary" ? unaryStream : sentinel === "1" && budget.loads >= 2;
+        const endCursor = !range && store?.bytes === 16 && useEndCursor
             ? node(store.ptr, b.LocalGetId) : undefined;
         if (endCursor && strides.get(endCursor.index) === 16) {
             const cursor = () => m.local.get(endCursor.index, b.i32);
