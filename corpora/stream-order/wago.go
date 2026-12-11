@@ -52,12 +52,15 @@ func main() {
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
-	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset")
+	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" || os.Args[5] == "map-fingerprint")
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
 		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "map-fingerprint":
+			profiles = []string{"plain", "hand4", "hand-words", "grouped", "words2", "words", "word-pack"}
+			kernels = []string{"previewFingerprint", "mixFingerprint"}
 		case "map-outputs", "map-outputs-preset":
 			profiles = []string{"plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"}
 			if suite == "map-outputs-preset" {

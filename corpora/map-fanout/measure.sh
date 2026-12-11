@@ -6,14 +6,17 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset) shift ;; esac
+case "$mode" in --direct|--preset|--fingerprint) shift ;; esac
 candidate=grouped
 suite=map-outputs
+dir=build/map-fanout/$arch-$engine
 if [ "$mode" = --preset ]; then
   candidate=default
   suite=map-outputs-preset
+elif [ "$mode" = --fingerprint ]; then
+  suite=map-fingerprint
+  dir=build/map-fanout/fingerprint/$arch-$engine
 fi
-dir=build/map-fanout/$arch-$engine
 mkdir -p "$out"
 case "$engine" in
   v8) program=node ;;
@@ -36,7 +39,10 @@ for size in "$@"; do
         > "$out/$arch-wago-$order-$size.jsonl"
       continue
     fi
-    if [ "$mode" = --direct ] || [ "$mode" = --preset ]; then
+    if [ "$mode" = --fingerprint ]; then
+      pairs="plain:grouped hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
+      round=33554432
+    elif [ "$mode" = --direct ] || [ "$mode" = --preset ]; then
       pairs="hand4:$candidate"
       if [ "$size" -le 4096 ] || [ "$mode" = --preset ]; then pairs="plain:$candidate $pairs"; fi
       round=33554432
@@ -50,6 +56,7 @@ for size in "$@"; do
       second=$dir/${pair#*:}.wasm
       label=${pair#*:}
       if [ "$mode" = --direct ] || [ "$mode" = --preset ]; then label=${pair%:*}; fi
+      if [ "$mode" = --fingerprint ]; then label=${pair%:*}-to-${pair#*:}; fi
       if [ "$order" = reverse ]; then swap=$first; first=$second; second=$swap; fi
       "$program" corpora/applications/run.mjs "$first" "$second" "$input" "$size" "$round" 2 \
         > "$out/$arch-$engine-$label-$order-$size.jsonl"

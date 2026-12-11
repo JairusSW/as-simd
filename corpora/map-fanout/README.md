@@ -117,3 +117,27 @@ Wago's 64 KiB mixed rate came within 1% of the handwritten mixed loop
 JavaScriptCore workloads, then regressed on all three at 64 KiB. The
 ARM64 profile leaves every schedule opt-in. These samples capture aggregate
 throughput across calls. [M4 samples](results).
+
+### Packed integer output with a SIMD sibling
+
+Two additional programs produce an image preview or PCM mix and a
+per-word fingerprint. Saturating image or PCM arithmetic stays in SIMD.
+The fingerprint is wrapping integer arithmetic on 64-bit words.
+The input program expresses both outputs with AssemblyScript SIMD
+intrinsics. A separate handwritten loop gives the comparison in each
+register class.
+
+The experimental `words2` and `words` schedules use two or four vectors
+per loop group. They implement the fingerprint with GP loads,
+arithmetic, and stores. `word-pack` extracts the two words from the
+shared SIMD load and packs the computed words into a vector before
+storing. It uses the same number of memory accesses as grouped SIMD.
+
+```sh
+npm run build:transform
+arch=x64
+sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: fingerprint maps' -- \
+  sh corpora/map-fanout/measure.sh "$arch" v8 build/twitter.min.json build/map-fanout/fingerprint-results --fingerprint
+node corpora/map-fanout/report.mjs build/twitter.min.json build/map-fanout/fingerprint-results --fingerprint
+```

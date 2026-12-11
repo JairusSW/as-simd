@@ -1,0 +1,84 @@
+const PRIME: u64 = 0x9e3779b185ebca87;
+const SEED: u64 = 0x27d4eb2f165667c5;
+
+@inline function imageHash(x: v128): v128 {
+  return i64x2.add(i64x2.mul(v128.xor(x, i64x2.splat(SEED)), i64x2.splat(i64(PRIME))), i64x2.splat(SEED));
+}
+
+@inline function audioHash(x: v128, y: v128): v128 {
+  return i64x2.mul(i64x2.sub(x, y), i64x2.splat(i64(PRIME)));
+}
+
+@inline function disjoint(a: usize, b: usize, span: u64): bool {
+  return u64(a) + span <= u64(b) || u64(b) + span <= u64(a);
+}
+
+@inline function safe(dst: usize, hashes: usize, a: usize, b: usize, blocks: u32): bool {
+  const span = u64(blocks) << 4;
+  const limit = u64(memory.size()) << 16;
+  return u64(dst) + span <= limit && u64(hashes) + span <= limit &&
+    u64(a) + span <= limit && u64(b) + span <= limit &&
+    disjoint(dst, hashes, span) && disjoint(dst, a, span) && disjoint(hashes, a, span) &&
+    disjoint(dst, b, span) && disjoint(hashes, b, span);
+}
+
+@inline function step(dst: usize, hashes: usize, a: usize, b: usize, off: usize, audio: bool): void {
+  const x = v128.load(a + off);
+  const y = audio ? v128.load(b + off) : x;
+  v128.store(dst + off, audio ? i16x8.add_sat_s(x, y) : i8x16.add_sat_u(x, i8x16.splat(24)));
+  if (HAND == 1) {
+    v128.store(hashes + off, audio ? audioHash(x, y) : imageHash(x));
+  } else {
+    const lo = load<u64>(a + off);
+    const hi = load<u64>(a + off, 8);
+    store<u64>(hashes + off, audio ? (lo - load<u64>(b + off)) * PRIME : (lo ^ SEED) * PRIME + SEED);
+    store<u64>(hashes + off, audio ? (hi - load<u64>(b + off, 8)) * PRIME : (hi ^ SEED) * PRIME + SEED, 8);
+  }
+}
+
+@inline function fused(dst: usize, hashes: usize, a: usize, b: usize, blocks: u32, audio: bool): void {
+  let i: u32 = 0;
+  for (; blocks - i >= 4; i += 4) {
+    const off = usize(i) << 4;
+    step(dst, hashes, a, b, off, audio);
+    step(dst, hashes, a, b, off + 16, audio);
+    step(dst, hashes, a, b, off + 32, audio);
+    step(dst, hashes, a, b, off + 48, audio);
+  }
+  for (; i < blocks; i++) step(dst, hashes, a, b, usize(i) << 4, audio);
+}
+
+export function previewFingerprint(dst: usize, hashes: usize, a: usize, b: usize, blocks: u32): void {
+  if (HAND != 0 && blocks >= 4 && safe(dst, hashes, a, a, blocks)) {
+    fused(dst, hashes, a, a, blocks, false);
+    return;
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const off = usize(i) << 4;
+    v128.store(dst + off, i8x16.add_sat_u(v128.load(a + off), i8x16.splat(24)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const off = usize(i) << 4;
+    v128.store(hashes + off, i64x2.add(
+      i64x2.mul(v128.xor(v128.load(a + off), i64x2.splat(SEED)), i64x2.splat(i64(PRIME))),
+      i64x2.splat(SEED),
+    ));
+  }
+}
+
+export function mixFingerprint(dst: usize, hashes: usize, a: usize, b: usize, blocks: u32): void {
+  if (HAND != 0 && blocks >= 4 && safe(dst, hashes, a, b, blocks)) {
+    fused(dst, hashes, a, b, blocks, true);
+    return;
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const off = usize(i) << 4;
+    v128.store(dst + off, i16x8.add_sat_s(v128.load(a + off), v128.load(b + off)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const off = usize(i) << 4;
+    v128.store(hashes + off, i64x2.mul(
+      i64x2.sub(v128.load(a + off), v128.load(b + off)), i64x2.splat(i64(PRIME)),
+    ));
+  }
+}

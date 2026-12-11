@@ -24,8 +24,11 @@ function vectorInputs(value: number) {
         loads.push(input);
         return true;
       }
-      case b.UnaryId:
-        return pure((n as b.UnaryInfo).value);
+      case b.UnaryId: {
+        const unary = n as b.UnaryInfo;
+        return (unary.op === b.SplatVecI64x2 && b.getExpressionId(unary.value) === b.GlobalGetId) ||
+          pure(unary.value);
+      }
       case b.SIMDShiftId: {
         const shift = n as b.SIMDShiftInfo;
         return b.getExpressionId(shift.shift) === b.ConstId && pure(shift.vec);
@@ -284,19 +287,28 @@ function independentMaps(children: readonly number[], start: number, first: MapL
 }
 
 const wordOperations = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
+const wordArithmetic = new Set([b.AddVecI64x2, b.SubVecI64x2, b.MulVecI64x2]);
 
-function sharedWordMap(expr: number): boolean {
+function sharedWordMap(expr: number, arithmetic: boolean): boolean {
   const n = b.getExpressionInfo(expr);
   if (n.id === b.LoadId) return true;
   if (n.id === b.ConstId) return n.type === b.v128;
+  if (arithmetic && n.id === b.UnaryId) {
+    const splat = n as b.UnaryInfo;
+    if (splat.op !== b.SplatVecI64x2) return false;
+    const scalar = b.getExpressionId(splat.value);
+    return scalar === b.ConstId || scalar === b.GlobalGetId;
+  }
   if (n.id !== b.BinaryId) return false;
   const op = n as b.BinaryInfo;
-  return wordOperations.has(op.op) && sharedWordMap(op.left) && sharedWordMap(op.right);
+  return (wordOperations.has(op.op) || (arithmetic && wordArithmetic.has(op.op))) &&
+    sharedWordMap(op.left, arithmetic) && sharedWordMap(op.right, arithmetic);
 }
 
 function mapWord(m: b.Module, expr: number, lane: number, load: () => number): number {
   const n = b.getExpressionInfo(expr);
   if (n.id === b.LoadId) return load();
+  if (n.id === b.UnaryId) return m.copyExpression((n as b.UnaryInfo).value);
   if (n.id === b.ConstId) {
     const bytes = (n as b.ConstInfo).value as number[];
     let bits = 0n;
@@ -310,9 +322,15 @@ function mapWord(m: b.Module, expr: number, lane: number, load: () => number): n
     case b.AndVec128: return m.i64.and(left, right);
     case b.OrVec128: return m.i64.or(left, right);
     case b.XorVec128: return m.i64.xor(left, right);
-    default: return m.i64.and(left, m.i64.xor(right, m.i64.const(-1)));
+    case b.AndNotVec128: return m.i64.and(left, m.i64.xor(right, m.i64.const(-1)));
+    case b.AddVecI64x2: return m.i64.add(left, right);
+    case b.SubVecI64x2: return m.i64.sub(left, right);
+    case b.MulVecI64x2: return m.i64.mul(left, right);
+    default: throw new Error("Unsupported packed map operation");
   }
 }
+
+const outputSchedules = new Set(["1", "4", "mixed", "extract", "words", "words2", "word-pack"]);
 
 class SubstituteLoad extends ExpressionRewriter {
   replace(value: number, privateLoads: readonly number[]): number {
@@ -414,7 +432,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       }
       if (stages.length === 1 && !reductions.length) {
         const { choice, limit } = this.outputSchedule;
-        if (choice === "1" || choice === "4" || choice === "mixed" || choice === "extract") {
+        if (choice !== undefined && outputSchedules.has(choice)) {
           const outputs = independentMaps(children, i, first, limit);
           if (outputs.length > 1) {
             merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), choice));
@@ -458,9 +476,12 @@ export class VectorMapFusion extends ExpressionRewriter {
       for (const other of outputs.slice(0, i)) checks.push(disjoint(outputs[i], other));
     }
     const replace = new SubstituteLoad(m);
-    const eligible = stages.map(stage => sharedWordMap(stage.value));
-    const useWords = (schedule === "mixed" || schedule === "extract") && eligible.includes(false);
-    const vectorSources = useWords && schedule === "mixed"
+    const arithmetic = schedule === "words" || schedule === "words2" || schedule === "word-pack";
+    const rawWords = schedule === "mixed" || schedule === "words" || schedule === "words2";
+    const packWords = schedule === "word-pack";
+    const eligible = stages.map(stage => sharedWordMap(stage.value, arithmetic));
+    const useWords = (arithmetic || rawWords || schedule === "extract") && eligible.includes(false);
+    const vectorSources = useWords && rawWords
       ? new Set(stages.flatMap((stage, i) => eligible[i] ? [] : stage.sources))
       : new Set(sources);
     const emit = (offset: number) => [
@@ -468,15 +489,21 @@ export class VectorMapFusion extends ExpressionRewriter {
       ...stages.flatMap((stage, i) => {
         if (!useWords || !eligible[i])
           return [m.v128.store(offset, 1, cursor(stage.dst), replace.replace(stage.value, stage.sources.map(vector)))];
-        return [0, 1].map(lane => {
+        const word = (lane: number) => {
           let next = 0;
           const load = () => {
             const src = stage.sources[next++];
-            return schedule === "extract" ? m.i64x2.extract_lane(vector(src), lane) :
-              m.i64.load(offset + lane * 8, 1, cursor(src));
+            return rawWords ? m.i64.load(offset + lane * 8, 1, cursor(src)) :
+              m.i64x2.extract_lane(vector(src), lane);
           };
-          return m.i64.store(offset + lane * 8, 1, cursor(stage.dst), mapWord(m, stage.value, lane, load));
-        });
+          return mapWord(m, stage.value, lane, load);
+        };
+        if (packWords) {
+          const value = m.i64x2.replace_lane(m.i64x2.splat(word(0)), 1, word(1));
+          return [m.v128.store(offset, 1, cursor(stage.dst), value)];
+        }
+        return [0, 1].map(lane =>
+          m.i64.store(offset + lane * 8, 1, cursor(stage.dst), word(lane)));
       }),
     ];
     const run = (width: number, suffix: string) => {
@@ -492,7 +519,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const fast = m.block(null, [
       ...[...cursors].map(([ptr, local]) => m.local.set(local, get(ptr))),
       m.local.set(remaining, get(blocks)),
-      ...(schedule === "1" ? [] : [run(4, "group")]), run(1, "tail"),
+      ...(schedule === "1" ? [] : [run(schedule === "words2" ? 2 : 4, "group")]), run(1, "tail"),
       ...[...indices].map(index => m.local.set(index, get(blocks))),
       ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
     ]);
