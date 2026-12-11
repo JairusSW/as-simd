@@ -26,10 +26,14 @@ elif [ "${1:-}" = --ternary ] || [ "${1:-}" = --ternary-preset ]; then
   root=build/stream-ternary
   profiles="plain hand loads4r pairs4m gp4 fold4r fold8r fold16r"
   if [ "$mode" = --ternary-preset ]; then
-    [ "$arch" = arm64 ] || exit 2
     profiles="auto auto-hand"
-    engines=node
-    runWago=false
+    if [ "$arch" = arm64 ]; then
+      engines=node
+      runWago=false
+    else
+      suite=stream-ternary-preset
+      engines=bun
+    fi
   fi
 elif [ "${1:-}" = --pipeline-compact ]; then
   shift

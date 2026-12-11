@@ -272,10 +272,11 @@ At 64 KiB, Wago's sixteen-block schedule gained 6–7% across the three
 kernels. The mixed four-block and all-GP schedules were slower across all
 three engines at both sizes. [Raw schedule sweep](ternary-results/arm64).
 
-On Ryzen at 1 MiB, the eight-block schedule raised RAID parity from
+The x64 JavaScriptCore and Wago profiles select eight-block folding. On
+Ryzen at 1 MiB it raised RAID parity from
 22,957 to 25,111 MiB/s on Wago and from about 36,000 to 38,001 on
-JavaScriptCore. V8 favored four blocks for this kernel. The sections
-below document the selected profiles and direct handwritten comparisons.
+JavaScriptCore. V8 favored four blocks for this kernel. Pass
+`--ternary-preset` on x64 to compare the presets directly with handwritten SIMD.
 [Ryzen schedule sweep](ternary-results/x64).
 
 The ARM64 V8 profile selects four-block folding for eligible three-input
