@@ -44,6 +44,7 @@ class SwarRewriter extends ExpressionRewriter {
   rewrites = 0;
   private readonly wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
   private readonly flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
+  private readonly booleanZeroMasks = process.env["AS_SIMD_SWAR_BOOLEAN_ZERO"] === "1";
 
   protected rewrite(expr: ExpressionRef): ExpressionRef {
     const nodeInfo = info(expr);
@@ -58,7 +59,8 @@ class SwarRewriter extends ExpressionRewriter {
             ? 64
             : null;
       return width
-        ? this.fuseZeroLaneReduction(node.value, width) || expr
+        ? (this.booleanZeroMasks && this.fuseBooleanZeroMasks(node.value, width, eqOp(width))) ||
+          this.fuseZeroLaneReduction(node.value, width) || expr
         : expr;
     }
     if (nodeInfo.id !== binaryen.BinaryId) return expr;
@@ -294,6 +296,36 @@ class SwarRewriter extends ExpressionRewriter {
       : null;
   }
 
+  /** Each input to a Boolean OR reduction may use a cheaper zero detector.
+   * The borrow can mark extra lanes, so it cannot replace a published mask. */
+  private fuseBooleanZeroMasks(
+    expr: ExpressionRef,
+    width: Width,
+    compare: BinaryOp,
+  ): ExpressionRef | null {
+    const replace = (value: ExpressionRef, depth: number): ExpressionRef => {
+      if (depth === 0 || info(value).id !== binaryen.BinaryId) return value;
+      const op = binary(value);
+      if (op.op === orOp(width)) {
+        const left = replace(op.left, depth - 1);
+        const right = replace(op.right, depth - 1);
+        return left === op.left && right === op.right ? value :
+          makeBinary(this.module, op.op, left, right);
+      }
+      const mask = valueAndConstant(value, width);
+      const inverted = valueAndConstantOp(value, width, xorOp(width));
+      const detector = mask && isComplement(mask.value, width)
+        ? laneNonzeroBits(complementValue(mask.value), width, mask.constant)
+        : inverted ? laneNonzeroDetector(inverted.value, width) : null;
+      if (!detector || (inverted && detector.highMask !== inverted.constant)) return value;
+      return makeHasZero(this.module, detector.source, detector.highMask, detector.shift, width) ?? value;
+    };
+    const reduced = replace(expr, 8);
+    return reduced === expr ? null : this.changed(makeBinary(
+      this.module, compare, reduced, integerConstant(this.module, width, 0n),
+    ));
+  }
+
   /** Eliminate the has-zero-lane reduction around a full-lane comparison mask. */
   private fuseZeroLaneReduction(
     expr: ExpressionRef,
@@ -372,6 +404,10 @@ class SwarRewriter extends ExpressionRewriter {
     if (op !== eqOp(width) && op !== neOp(width)) return null;
     const pair = valueAndConstantOp(expr, width, op);
     if (!pair) return null;
+    if (this.booleanZeroMasks && pair.constant === 0n) {
+      const reduced = this.fuseBooleanZeroMasks(pair.value, width, op);
+      if (reduced) return reduced;
+    }
 
     // The exact carry-isolated detector is sometimes consumed directly,
     // without first being expanded to full-lane masks. Reduce predicates on
@@ -905,19 +941,22 @@ function laneNonzeroDetector(
   width: Width,
 ): LaneNonzeroDetector | null {
   const outer = valueAndConstant(expr, width);
-  if (
-    !outer ||
-    info(outer.value).id !== binaryen.BinaryId ||
-    binary(outer.value).op !== orOp(width)
-  )
-    return null;
+  return outer ? laneNonzeroBits(outer.value, width, outer.constant) : null;
+}
+
+function laneNonzeroBits(
+  bits: ExpressionRef,
+  width: Width,
+  highMask: bigint,
+): LaneNonzeroDetector | null {
+  if (info(bits).id !== binaryen.BinaryId || binary(bits).op !== orOp(width)) return null;
   const all = (1n << BigInt(width)) - 1n;
-  const lowMask = all ^ outer.constant;
-  const shift = trailingZeroes(outer.constant, width);
+  const lowMask = all ^ highMask;
+  const shift = trailingZeroes(highMask, width);
   const laneMask = (1n << BigInt(shift + 1)) - 1n;
-  if (shift === 0 || !isLaneBroadcast(outer.constant, shift, laneMask, width))
+  if (shift === 0 || !isLaneBroadcast(highMask, shift, laneMask, width))
     return null;
-  const { left, right } = binary(outer.value);
+  const { left, right } = binary(bits);
   for (const [sumExpr, source] of [
     [left, right],
     [right, left],
@@ -929,20 +968,20 @@ function laneNonzeroDetector(
     );
     if (!sum || sum.constant !== lowMask) continue;
     const masked = valueAndConstant(sum.value, width);
-    if (
-      masked &&
-      masked.constant === lowMask &&
-      sameValueReference(masked.value, source)
-    ) {
-      // Preserve a local.tee when it is the computation that defines the
-      // matching local.get; returning only the get would orphan that value.
-      return {
-        source:
-          info(masked.value).id === binaryen.LocalSetId ? masked.value : source,
-        highMask: outer.constant,
-        shift,
-      };
-    }
+    if (!masked || masked.constant !== lowMask ||
+        !sameValueReference(masked.value, source)) continue;
+    const readInSum = info(masked.value).id;
+    const otherRead = info(source).id;
+    // A tee can stand in for the common value only when its read follows it.
+    if ((readInSum === binaryen.LocalSetId &&
+        (otherRead !== binaryen.LocalGetId || sumExpr !== left)) ||
+        (otherRead === binaryen.LocalSetId &&
+        (readInSum !== binaryen.LocalGetId || sumExpr !== right))) continue;
+    return {
+      source: readInSum === binaryen.LocalSetId ? masked.value : source,
+      highMask,
+      shift,
+    };
   }
   return null;
 }
