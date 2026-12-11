@@ -7,7 +7,7 @@ engine=$4
 wago=$5
 shift 5
 if [ "$#" -eq 0 ]; then set -- 65536 1048576; fi
-root="build/current-cohort/$arch"
+root="${AS_SIMD_COHORT_DIR:-build/current-cohort/$arch}"
 case "$engine" in
   v8) runtime=node ;;
   jsc) runtime=bun ;;

@@ -72,6 +72,8 @@ done
 ```
 
 Use the host's handoff interval between engine runs where required.
+Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
+without replacing the modules used for the archived run.
 
 ## M4 Max V8 buffer loops
 

@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const [arch] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
-const out = "build/current-cohort/" + arch;
+const out = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const asc = "node_modules/.bin/asc";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));

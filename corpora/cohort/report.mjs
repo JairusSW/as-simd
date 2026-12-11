@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [arch, payload, receipts, engine, ...requestedSize] = process.argv.slice(2);
 assert.ok(["v8", "jsc", "wago"].includes(engine));
-const root = "build/current-cohort/" + arch;
+const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 assert.equal(manifest.arch, arch);
 const profiles = ["plain", "hand", engine];
