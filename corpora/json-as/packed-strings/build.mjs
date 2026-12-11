@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const [arch] = process.argv.slice(2);
@@ -56,19 +56,22 @@ function compile(args, env) {
     });
   });
 }
+const engines = ["v8", "jsc", "wago"];
+for (const engine of engines) mkdirSync(out + "/" + arch + "/" + engine, { recursive: true });
 for (const mode of ["plain", "control", "gp", "simd", "both"]) {
   const handMode = { gp: 1, simd: 2, both: 3 }[mode];
   for (const name of ["raw", ...modelsToBuild]) {
-    await Promise.all(["v8", "jsc", "wago"].map(async engine => {
-    const dir = out + "/" + arch + "/" + engine;
-    mkdirSync(dir, { recursive: true });
-    const args = [models + "/" + name + ".ts", "--config", "none", "--enable", "simd", "-O3",
-      "--exportRuntime", "--transform", upstream + "/transform",
-      ...(handMode ? ["--transform", resolve("corpora/json-as/packed-strings/patch.mjs")] : []),
-      ...(mode === "plain" ? [] : ["--transform", "./transform"]),
-      ...(handMode ? ["--use", "PACKED_STRING_MODE=" + handMode] : []),
-      "-o", dir + "/" + name + "-" + mode + ".wasm"];
-    await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch });
+    const output = engine => out + "/" + arch + "/" + engine + "/" + name + "-" + mode + ".wasm";
+    await Promise.all((mode === "plain" ? ["v8"] : engines).map(async engine => {
+      const args = [models + "/" + name + ".ts", "--config", "none", "--enable", "simd", "-O3",
+        "--exportRuntime", "--transform", upstream + "/transform",
+        ...(handMode ? ["--transform", resolve("corpora/json-as/packed-strings/patch.mjs")] : []),
+        ...(mode === "plain" ? [] : ["--transform", "./transform"]),
+        ...(handMode ? ["--use", "PACKED_STRING_MODE=" + handMode] : []),
+        "-o", output(engine)];
+      await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch });
     }));
+    if (mode === "plain")
+      for (const engine of ["jsc", "wago"]) copyFileSync(output("v8"), output(engine));
   }
 }
