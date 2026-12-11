@@ -19,7 +19,11 @@ const variants = [];
 for (const file of files) {
   const {
     instance: { exports: api },
-  } = await WebAssembly.instantiate(readFileSync(file));
+  } = await WebAssembly.instantiate(readFileSync(file), {
+    env: {
+      abort() { throw new Error("AssemblyScript abort"); },
+    },
+  });
   api.memory.grow(byteSymbols ? 5 : 1);
   variants.push(api);
   const buf = new Uint8Array(api.memory.buffer);
