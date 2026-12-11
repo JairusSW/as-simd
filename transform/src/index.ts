@@ -75,7 +75,8 @@ export default class AsSimdTransform extends Transform {
     const supplementary = packing ? "fused" : utfPrefix === "1" ? "entry" :
       utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused" ? utfPrefix : "off";
     const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"];
-    const fixedWidth = fixed === "reload" || fixed === "reuse" ? fixed : undefined;
+    const fixedWidth = fixed === "reload" || fixed === "reuse" || fixed === "two" ||
+      fixed === "two-mixed" || fixed === "two-window" || fixed === "two-window-mixed" ? fixed : undefined;
     if (canSpecialize && (supplementary !== "off" || fixedWidth)) {
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const path = "~lib/utf-as/assembly/utf/";
 const recognized = new Map([
     ["utf8", "17da1511bb203190bd69b20daf901638dc0ff6ac7f9b97b20a1ffb720212ec59"],
@@ -214,6 +214,68 @@ function __asSimdUtfThreeDispatch(): void {
 }
 `;
 }
+function fixedTwoDispatch(wholeWindow, mixed) {
+    const prefix = wholeWindow ? `
+  if ((i8x16.extract_lane_u(b0, 0) & 0xe0) == 0xc0) {
+    const shape = v128.splat<u16>(0x80c0);
+    const tags = v128.or(v128.or(v128.xor(b0, shape), v128.xor(b1, shape)),
+      v128.or(v128.xor(b2, shape), v128.xor(b3, shape)));
+    // This pattern implies the original continuation mask and excludes F5+.
+    const entry = UTF8_BIG_INDEX_PTR + 2 * 0xaaa;
+    const shuffle = SHUF_UTF8_PTR + 16 * 63;
+    const outEnd = <u64>out + 64;
+    if (!v128.any_true(v128.and(tags, v128.splat<u16>(0xc0e0))) &&
+        outEnd <= (<u64>memory.size() << 16) &&
+        (<u64>basePtr + 64 <= out || outEnd <= basePtr) &&
+        (outEnd <= entry || <u64>out >= <u64>entry + 2) &&
+        (outEnd <= shuffle || <u64>out >= <u64>shuffle + 16) &&
+        load<u16>(entry) == 0x0c3f &&
+        load<u64>(shuffle) == 0x0607040502030001 && load<u64>(shuffle, 8) == 0x000000000a0b0809) {
+  ` : `
+  {
+    if (continuationMask == 0xaaaaaaaaaaaaaaaa && <u64>out + 48 <= (<u64>memory.size() << 16) &&
+        (<u64>basePtr + 64 <= out || <u64>out + 48 <= basePtr)) {
+  `;
+    const third = mixed ? `
+      store<u64>(out, __asSimdUtfTwoWords(i64x2.extract_lane(b2, 0)), 32);
+      store<u64>(out, __asSimdUtfTwoWords(i64x2.extract_lane(b2, 1)), 40);
+  ` : "v128.store(out, __asSimdUtfTwo(b2), 32);";
+    const finish = wholeWindow ? `
+      const tail = i8x16.shuffle(b3, b3, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 0, 0, 0, 0);
+      v128.store(out, __asSimdUtfTwoSwapped(tail), 48);
+      pos += 60;
+      out += 60;
+      continue;
+  ` : `
+      pos += 48;
+      out += 48;
+      endOfCpMask >>= 48;
+  `;
+    return `
+@inline function __asSimdUtfTwoSwapped(bytes: v128): v128 {
+  return v128.or(v128.and(bytes, i16x8.splat(0x7f)),
+    v128.and(i16x8.shr_u(bytes, 2), i16x8.splat(0x7c0)));
+}
+
+@inline function __asSimdUtfTwo(bytes: v128): v128 {
+  return __asSimdUtfTwoSwapped(i8x16.shuffle(bytes, bytes, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14));
+}
+
+@inline function __asSimdUtfTwoWords(bytes: u64): u64 {
+  return ((bytes << 6) & 0x07c007c007c007c0) | ((bytes >> 8) & 0x003f003f003f003f);
+}
+
+function __asSimdUtfTwoDispatch(): void {
+  ${prefix}
+      v128.store(out, __asSimdUtfTwo(b0));
+      v128.store(out, __asSimdUtfTwo(b1), 16);
+      ${third}
+      ${finish}
+    }
+  }
+}
+`;
+}
 export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing) {
     if (placement === "off" && !fixedWidth)
         return false;
@@ -237,19 +299,30 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         stmt.declarations.some(declaration => declaration.name.text === "continuationMask"));
     if (mask < 0)
         return false;
+    const two = fixedWidth?.startsWith("two");
+    const wholeWindow = fixedWidth?.startsWith("two-window") ?? false;
+    const fixedAt = two ? (wholeWindow ? 6 : loopStatements.length - 1) : mask + 1;
+    if (two && (wholeWindow
+        ? !(loopStatements[fixedAt - 1] instanceof IfStatement)
+        : !(loopStatements[fixedAt] instanceof WhileStatement)))
+        return false;
     const entry = placement === "entry" || placement === "adaptive";
     const reentry = placement !== "entry" && placement !== "off";
     const supplementary = entry || reentry;
     const helperCount = wordGroupStart(packing) < 4 ? 6 : 4;
     const supplementaryCount = supplementary ? helperCount + Number(entry) + Number(reentry) : 0;
+    const fixedHelpers = fixedWidth ? (two ? 3 : 1) : 0;
+    const fixedSource = !fixedWidth ? "" : two
+        ? fixedTwoDispatch(wholeWindow, fixedWidth.endsWith("-mixed"))
+        : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
     const source = new Source(0, owner.normalizedPath, (supplementary ? helpers(placement === "fused", packing) : "") + (entry ? dispatch : "") + (reentry ? resume : "") +
-        (fixedWidth ? fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload") : ""));
+        fixedSource);
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
     const declarations = [];
     parser.currentSource = owner;
     try {
-        for (let i = 0; i < supplementaryCount + (fixedWidth ? 2 : 0); i++) {
+        for (let i = 0; i < supplementaryCount + fixedHelpers + Number(!!fixedWidth); i++) {
             const declaration = parser.parseTopLevelStatement(tokenizer);
             if (!(declaration instanceof FunctionDeclaration))
                 return false;
@@ -261,7 +334,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     }
     const entryBody = entry ? declarations[helperCount]?.body : undefined;
     const resumeBody = reentry ? declarations[helperCount + Number(entry)]?.body : undefined;
-    const fixedBody = fixedWidth ? declarations[supplementaryCount + 1]?.body : undefined;
+    const fixedBody = fixedWidth ? declarations[supplementaryCount + fixedHelpers]?.body : undefined;
     if ((entry && !(entryBody instanceof BlockStatement)) ||
         (reentry && !(resumeBody instanceof BlockStatement)) ||
         (fixedWidth && !(fixedBody instanceof BlockStatement)))
@@ -271,8 +344,9 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     if (resumeBody instanceof BlockStatement)
         loopStatements.splice(mask + 1, 0, ...resumeBody.statements);
     if (fixedBody instanceof BlockStatement) {
-        loopStatements.splice(mask + 1, 0, ...fixedBody.statements);
-        owner.statements.push(declarations[supplementaryCount]);
+        const inserted = two && !wholeWindow && resumeBody instanceof BlockStatement ? resumeBody.statements.length : 0;
+        loopStatements.splice(fixedAt + inserted, 0, ...fixedBody.statements);
+        owner.statements.push(...declarations.slice(supplementaryCount, supplementaryCount + fixedHelpers));
     }
     if (supplementary)
         owner.statements.push(...declarations.slice(0, helperCount));
