@@ -42,6 +42,9 @@ for target in "$@"; do
           control|default) unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_ALIASES ;;
         esac
         if [ "$variant" = default ]; then unset AS_SIMD_MAP_FORWARD_REDUCE; fi
+      elif [ "$profile" = portable ]; then
+        unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_MAP_FORWARD_JOIN AS_SIMD_MAP_FORWARD_ALIASES
+        if [ "$variant" = control ]; then unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_REDUCE; fi
       fi
       "$asc" corpora/map-fanout/statistics.ts --config none --enable simd -O3 --exportRuntime \
         --use "HAND=$hand" "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
@@ -50,7 +53,7 @@ for target in "$@"; do
   for variant in control packed default; do
     case "$variant" in
       control)
-        if [ "$profile" = selected ]; then continue; fi
+        if [ "$profile" != experimental ]; then continue; fi
         expected=0 ;;
       packed) expected=1 ;;
       default)

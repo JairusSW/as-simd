@@ -257,6 +257,14 @@ To reproduce the default-profile builds, set
 directory. The control in that comparison disables only the
 trailing-statistics rule.
 
+Set `AS_SIMD_FORWARD_STATS_PROFILE=portable` to build the same Wasm
+for each runtime with the architecture and engine unset. At 1 MiB on
+the M4, portable scalar counts reached **1.78–2.44× plain SIMD**.
+The portable packed schedule reached **23,166–25,814 MiB/s** in V8,
+**21,310–22,991 MiB/s** in JavaScriptCore, and **14,048–14,257 MiB/s**
+in Wago across the two fixtures.
+[Portable M4 samples](forward-results/arm64-statistics-portable).
+
 ## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.
