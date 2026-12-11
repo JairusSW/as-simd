@@ -129,7 +129,9 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   const cooldown = [0, 256, 512, 1024, 4096].includes(cool) ? cool : 512;
   const addVar = (type: number) => raw._BinaryenFunctionAddVar(func, type);
   const postpone = cooldown ? addVar(b.i32) : undefined;
-  const offset = schedule?.startsWith("offset") ? addVar(b.i32) : undefined;
+  const adjacent = schedule.startsWith("adjacent");
+  const nextClean = adjacent ? addVar(b.i32) : undefined;
+  const offset = adjacent || schedule.startsWith("offset") ? addVar(b.i32) : undefined;
   const delay = adaptive ? addVar(b.i32) : undefined;
   const entry = adaptive && offset === undefined ? addVar(b.i32) : undefined;
   const c = (n: number) => m.i32.const(n);
@@ -195,10 +197,19 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   // Apply the carry/error transition once. Skipped iterations have zero carry.
   let bulk = m.if(valid, more);
   if (postpone !== undefined) bulk = m.if(m.i32.ge_u(pos(), get(postpone)), bulk);
+  if (nextClean !== undefined) {
+    // A dirty iteration leaves this position behind. Require another
+    // ordinary clean block before attempting a wide probe.
+    bulk = m.block(null, [
+      m.if(m.i32.eq(pos(), get(nextClean)), bulk),
+      m.local.set(nextClean, m.i32.add(pos(), c(64))),
+    ]);
+  }
   raw._BinaryenIfSetIfTrue(carry.value,
     m.block(null, [clean.children[0], bulk, clean.children[1]], b.v128));
   const setup = [];
   if (postpone !== undefined) setup.push(m.local.set(postpone, c(0)));
   if (delay !== undefined) setup.push(m.local.set(delay, c(cooldown / 2)));
+  if (nextClean !== undefined) setup.push(m.local.set(nextClean, c(-1)));
   return m.block(null, [...setup, expr]);
 }

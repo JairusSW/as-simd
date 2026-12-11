@@ -40,7 +40,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
     gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
     asciiFunctions = new Set();
-    asciiRuns = ["1", "2", "4", "offset2", "offset4"].includes(asciiRunMode());
+    asciiRuns = ["1", "2", "4", "offset2", "offset4", "adjacent2", "adjacent4"].includes(asciiRunMode());
     lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
     packedLoads = new Set();
     inlineExits = new Set();

@@ -52,7 +52,15 @@ if (order === "check") {
       }
       check(512 + (state >>> 23));
     }
-    for (const bytes of [64, 96, 128, 256, 320]) {
+    for (const at of [64, 127, 128, 129, 255, 256, 383, 384, 385, 639, 640, 1023, 1024]) {
+      for (const middle of [[0xf0, 0x9f, 0x8e, 0xb5], [0xed, 0xa0, 0x80], [0xc2, 0x81]]) {
+        memory.fill(65, ptr, ptr + 4096);
+        memory.set(middle, ptr + at);
+        memory.set(middle, ptr + at + 2048);
+        check(4096);
+      }
+    }
+    for (const bytes of [64, 96, 128, 256, 320, 383, 384, 385, 640, 641, 1024]) {
       assert.throws(() => api.validateUtf8(memory.length - bytes + 1, bytes), WebAssembly.RuntimeError, profile);
     }
   }

@@ -57,3 +57,23 @@ clean and dirty chunks, plus boundary, malformed-input, and trapping cases
 against Node's UTF-8 oracle. It compares the x64 defaults byte for byte with
 the timed schedules. Pass [the archived results](results) directory to the
 reporter to check input hashes, Wasm hashes, and both sample orders.
+
+### Probing after consecutive ASCII blocks
+
+`AS_SIMD_ASCII_RUNS=adjacent2` and `adjacent4` test 128- and 256-byte
+groups after two consecutive clean 64-byte blocks. A dirty block breaks
+the streak. Successful groups advance the original validator state and
+preserve the address of the next block. The matching loop still checks
+the accessible memory span before a wider probe. The experiment compares
+the fixed retry delay with the existing adaptive retry policy.
+
+```sh
+npm run build:transform
+arch=x64
+payloads=../json-as/assembly/__benches__/payloads
+sh corpora/utf-as/native-dirty/build-ascii.sh "$arch" "$payloads"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: consecutive clean UTF-8 blocks' -- \
+  sh corpora/utf-as/native-dirty/measure-ascii.sh "$arch" "$payloads" "${UTF_WAGO_RUNNER:-}"
+node corpora/utf-as/packed-words/report.mjs build/utf-native-ascii "$payloads" \
+  build/utf-native-ascii/results ascii
+```
