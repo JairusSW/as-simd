@@ -48,6 +48,19 @@ Pass `--preset 256 1024 65536 1048576` after the runner path and use
 `wide-default` with the verifier for the actual defaults. The preset
 capture also builds and times the transform without target or engine hints.
 
+At 64 KiB, the actual default produced these seven-lane unsigned
+maximum rates on M4 Max, in MiB/s of input:
+
+| Runtime | Plain SIMD | as-simd default | vs handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 22,665 | 45,762 | 1.23× |
+| JavaScriptCore | 23,629 | 46,164 | 1.57× |
+| Wago | 6,055 | 23,378 | 1.33× |
+
+The no-hint build reached 43,919 MiB/s on V8, 47,548 MiB/s on
+JavaScriptCore, and 20,165 MiB/s on Wago for the same kernel.
+[Schedule comparisons](wide-results), [default and portable measurements](wide-default-results).
+
 ## Native SIMD load reuse
 
 For four outputs, the native transform reuses the last vector from the previous
