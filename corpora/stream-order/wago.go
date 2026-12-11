@@ -92,6 +92,15 @@ func main() {
 			profiles = []string{"plain", "simd-control", "simd-range", "hand"}
 			kernels = []string{"quietBlocks"}
 			scalar = kernels
+		case "unsigned-ranges", "unsigned-simd", "unsigned-words":
+			profiles = []string{"plain", "hand", "simd-control", "simd-range", "word-control", "word-range"}
+			if suite == "unsigned-simd" {
+				profiles = []string{"plain", "hand", "simd-control", "simd-range"}
+			} else if suite == "unsigned-words" {
+				profiles = []string{"plain", "word-control", "word-range"}
+			}
+			kernels = []string{"lumaWindowBlocks", "sampleWindowBlocks", "wordWindowBlocks"}
+			scalar = kernels
 		case "pcm-mask-mix":
 			profiles = []string{"pcm-simd", "pcm-mix1", "pcm-mix2", "pcm-gp"}
 			kernels = []string{"quietBlocks"}

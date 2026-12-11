@@ -7,12 +7,13 @@ mkdirSync(dir, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AS_SIMD_")));
 const variants = [];
 for (const simd of [false, true]) {
-  for (const mode of ["0", "1"]) {
+  for (const mode of ["0", "1", "unsigned"]) {
     const file = dir + "/" + (simd ? "simd" : "words") + "-" + mode + ".wasm";
     execFileSync("node_modules/.bin/asc", [
       "corpora/mask-helpers/range-scratch.ts", "--config", "none", "-O3", "--exportRuntime",
       simd ? "--enable" : "--disable", "simd", "--transform", "./transform", "-o", file,
-    ], { env: { ...env, AS_SIMD_WORD_RANGES: mode, AS_SIMD_VECTOR_RANGES: mode } });
+    ], { env: { ...env, AS_SIMD_WORD_RANGES: mode === "0" ? "0" : "1",
+      AS_SIMD_VECTOR_RANGES: mode === "0" ? "0" : "1", AS_SIMD_UNSIGNED_RANGES: mode === "unsigned" ? "1" : "0" } });
     const bytes = readFileSync(file);
     const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
       env: { abort() { throw Error("abort"); } },
@@ -22,11 +23,16 @@ for (const simd of [false, true]) {
   }
 }
 assert.notDeepEqual(variants[0].bytes, variants[1].bytes);
-assert.notDeepEqual(variants[2].bytes, variants[3].bytes);
+assert.notDeepEqual(variants[1].bytes, variants[2].bytes);
+assert.notDeepEqual(variants[3].bytes, variants[4].bytes);
+assert.notDeepEqual(variants[4].bytes, variants[5].bytes);
 for (const [check, native, width, min, max, lastLower, start, end] of [
   ["checkBytes", "nativeBytes", 1, -100, -69, false, -128, 127],
   ["checkSamples", "nativeSamples", 2, -512, 511, true, -32768, 32767],
   ["checkWords", "nativeWords", 4, 4096, 8191, false, 4088, 8199],
+  ["checkUnsignedBytes", "nativeUnsignedBytes", 1, 160, 191, false, 0, 255],
+  ["checkUnsignedSamples", "nativeUnsignedSamples", 2, 32256, 33279, true, 0, 65535],
+  ["checkUnsignedWords", "nativeUnsignedWords", 4, 0x7ffff800, 0x800007ff, false, 0x7ffff7f8, 0x80000807],
 ]) {
   const lanes = 16 / width;
   const input = Buffer.alloc(16);
@@ -37,7 +43,8 @@ for (const [check, native, width, min, max, lastLower, start, end] of [
     let expected = true;
     for (let lane = 0; lane < lanes; lane++) {
       const sample = lane === varyingLane ? value : min;
-      input.writeIntLE(sample, lane * width, width);
+      if (check.startsWith("checkUnsigned")) input.writeUIntLE(sample, lane * width, width);
+      else input.writeIntLE(sample, lane * width, width);
       const valid = sample >= min && sample <= max;
       expected &&= valid;
       if (lane < lanes / 2) continue;
@@ -47,7 +54,7 @@ for (const [check, native, width, min, max, lastLower, start, end] of [
     }
     for (const { api, address, simd } of variants) {
       new Uint8Array(api.memory.buffer, address, 16).set(input);
-      if (width === 2) assert.equal(api.directSamples(address), Number(expected), "directSamples");
+      if (check === "checkSamples") assert.equal(api.directSamples(address), Number(expected), "directSamples");
       if (simd) {
         assert.equal(api[native](address), Number(expected), native);
         continue;
@@ -59,4 +66,4 @@ for (const [check, native, width, min, max, lastLower, start, end] of [
     }
   }
 }
-console.log("Signed range fusion preserved exact masks and both fallback scratch words.");
+console.log("Signed and unsigned range fusion preserved exact masks and both fallback scratch words.");

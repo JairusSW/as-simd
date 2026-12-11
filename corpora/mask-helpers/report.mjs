@@ -14,11 +14,17 @@ const modes = {
   "simd-ranges": ["simd-range", "plain", "simd-control", "hand"],
   "pcm-mix": ["pcm-mix1", "pcm-simd", "pcm-mix2", "pcm-gp"],
   scratch: ["scratch", "scratch-control", "hand", "plain"],
+  "unsigned-simd": ["simd-range", "plain", "simd-control", "hand"],
+  "unsigned-words": ["word-range", "plain", "word-control"],
 };
 assert.ok(Object.hasOwn(modes, sweep));
 const [candidate, ...controls] = modes[sweep];
 const profiles = sweep === "helpers" ? ["plain", "control", "auto", "hand"] : [candidate, ...controls];
-const hashes = Object.fromEntries(profiles.map(p => [p, digest(join(root, arch, p + ".wasm"))]));
+const unsigned = sweep.startsWith("unsigned-");
+const hashes = Object.fromEntries(["wago", "v8", "jsc"].map(engine => {
+  const directory = unsigned ? join("build/unsigned-ranges", arch, engine) : join(root, arch);
+  return [engine, Object.fromEntries(profiles.map(p => [p, digest(join(directory, p + ".wasm"))]))];
+}));
 const orders = ["forward", "reverse"];
 const size = 65536;
 const median = samples => {
@@ -33,9 +39,10 @@ function read(stem) {
 }
 const rate = (calls, unit, a, b) => calls * size * unit / (1048576 * Math.sqrt(a * b));
 const pcm = ["pcm16", ["quietBlocks"]];
-const cases = sweep === "helpers" ? [["twitter", ["structuralMasks", "nonAsciiBlocks"]], pcm] : [pcm];
+const cases = unsigned ? [["windows", ["lumaWindowBlocks", "sampleWindowBlocks", "wordWindowBlocks"]]] :
+  sweep === "helpers" ? [["twitter", ["structuralMasks", "nonAsciiBlocks"]], pcm] : [pcm];
 for (const [payload, kernels] of cases) {
-  const input = digest(payload === "twitter" ? twitter : root + "/pcm16.bin");
+  const input = digest(payload === "pcm16" ? root + "/pcm16.bin" : twitter);
   const wago = orders.map(order => read("wago-" + payload + "-" + order));
   for (const kernel of kernels) {
     const wagoRates = Object.fromEntries(profiles.map(profile => {
@@ -46,7 +53,7 @@ for (const [payload, kernels] of cases) {
         assert.equal(r.order, orders[index]);
         assert.equal(r.arch, arch === "x64" ? "amd64" : "arm64");
         assert.equal(r.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
-        assert.equal(r.sha256, hashes[profile]);
+        assert.equal(r.sha256, hashes.wago[profile]);
         assert.equal(r.inputSha256, input);
         assert.equal(r.size, size);
         assert.equal(r.calls, 512);
@@ -62,7 +69,7 @@ for (const [payload, kernels] of cases) {
           const list = read([engine, payload, profile, order].join("-")).filter(r => r.name === kernel);
           assert.equal(list.length, 1);
           const [r] = list;
-          const modules = [hashes[profile], hashes[candidate]];
+          const modules = [hashes[engine][profile], hashes[engine][candidate]];
           assert.equal(r.engine, engine === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(r.arch, arch);
           assert.deepEqual(r.moduleSha256, index ? modules.toReversed() : modules);

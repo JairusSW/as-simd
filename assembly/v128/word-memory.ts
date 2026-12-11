@@ -157,7 +157,7 @@ export { v128_swar as lane } from "./fallback";
   );
 }
 
-@inline export function signedRangeAll<T, LastLower>(
+@inline export function rangeAll<T, LastLower>(
   lo: u64, hi: u64, bias: u64, outsideMask: u64, lastLimit: u64,
 ): bool {
   const top = laneTop<T>();

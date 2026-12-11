@@ -102,6 +102,33 @@ The V8 and JavaScriptCore handwritten rates come from separate paired runs.
 The alternate compiler mode preserves scratch reads across calls and
 branches when analysis finds those reads. [Scratch samples](results/arm64-scratch).
 
+## Unsigned lane windows
+
+`AS_SIMD_UNSIGNED_RANGES=1` extends the range rules to unsigned byte,
+halfword and word comparisons. The SIMD path biases the interval into a
+single signed comparison. The SWAR path handles inclusive ranges with a
+power-of-two length and preserves the saved high word of both the last
+comparison and the combined mask. Enable the corresponding range pass
+with `AS_SIMD_VECTOR_RANGES=1` or `AS_SIMD_WORD_RANGES=1`.
+
+The corpus counts complete blocks in luminance, sample and 32-bit word
+windows. The input includes fully accepted blocks and single-lane misses.
+It compares plain SIMD, a handwritten biased comparison, transformed SIMD
+with and without unsigned fusion, and the two SIMD-free lowering variants.
+
+```sh
+for engine in v8 jsc wago; do
+  node corpora/mask-helpers/build-unsigned.mjs "$arch" "$engine"
+done
+input=build/unsigned-ranges/windows.bin
+for sweep in unsigned-simd unsigned-words; do
+  out="build/unsigned-ranges/$arch-$sweep"
+  MASK_HELPERS_SWEEP="$sweep" python3 ~/benchmark-lock.py --wait --owner "as-simd: $sweep" -- \
+    sh corpora/mask-helpers/measure.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
+  MASK_HELPERS_SWEEP="$sweep" node corpora/mask-helpers/report.mjs "$arch" "$input" "$out"
+done
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the Twitter fixture from json-as revision

@@ -35,13 +35,14 @@ import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
-import { fuseVectorSignedRange } from "./vector-range.js";
+import { fuseVectorRange } from "./vector-range.js";
 
 /** Schedule vector rules in one tree walk. Match whole byte predicates first,
  * then simplify their consumers and schedule the enclosing loop last. */
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
   private readonly vectorRanges: boolean;
+  private readonly unsignedRanges = process.env["AS_SIMD_UNSIGNED_RANGES"] === "1";
 
   constructor(module: b.Module, speedBuild = false) {
     super(module);
@@ -282,7 +283,7 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
-        if (this.vectorRanges) rewritten = fuseVectorSignedRange(this.module, expr);
+        if (this.vectorRanges) rewritten = fuseVectorRange(this.module, expr, this.unsignedRanges);
         if (rewritten !== expr) break;
         if (this.byteDots) rewritten = fuseNarrowByteDots(this.module, expr);
         if (rewritten !== expr) break;

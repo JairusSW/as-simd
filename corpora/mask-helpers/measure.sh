@@ -36,14 +36,26 @@ case "${MASK_HELPERS_SWEEP:-helpers}" in
     candidate=scratch
     suite=word-mask-scratch
     ;;
+  unsigned-simd|unsigned-words)
+    fixtures=windows
+    suite=$MASK_HELPERS_SWEEP
+    if [ "$suite" = unsigned-simd ]; then
+      controls="plain simd-control hand"
+      candidate=simd-range
+    else
+      controls="plain word-control"
+      candidate=word-range
+    fi
+    ;;
   *) exit 2 ;;
 esac
 mkdir -p "$out"
 for order in forward reverse; do
   for fixture in $fixtures; do
-    if [ "$fixture" = twitter ]; then payload=$twitter; else payload="$root/pcm16.bin"; fi
+    if [ "$fixture" = pcm16 ]; then payload="$root/pcm16.bin"; else payload=$twitter; fi
     for runtime in node bun; do
       case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
+      case "$suite" in unsigned-*) modules="build/unsigned-ranges/$arch/$engine";; esac
       for profile in $controls; do
         baseline="$modules/$profile.wasm"
         trial="$modules/$candidate.wasm"
@@ -53,6 +65,7 @@ for order in forward reverse; do
         "$runtime" corpora/applications/run.mjs "$@" "$payload" 65536 4194304 > "$receipt"
       done
     done
+    case "$suite" in unsigned-*) modules="build/unsigned-ranges/$arch/wago";; esac
     receipt="$out/wago-$fixture-$order.jsonl"
     "$wago" "$modules" "$payload" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$receipt"
   done

@@ -15,13 +15,14 @@ function signedLiteral(expr: Expression): number | undefined {
   return undefined;
 }
 
-// Match two inclusive signed bounds on the same vector parameter.
-export function signedWordRange(
+// Match two inclusive bounds on the same vector parameter.
+export function wordRange(
   input: Expression,
   reduction: string,
   operation: (call: CallExpression) => string | undefined,
   laneCall: (call: CallExpression) => readonly [string, number, string?] | undefined,
-  helper?: WordHelper,
+  helper: WordHelper | undefined,
+  allowUnsigned: boolean,
 ) {
   const width = /^all_true<i(8|16|32)>$/.exec(reduction)?.[1];
   if (!width || (helper && helper.params.length !== 1) ||
@@ -41,19 +42,23 @@ export function signedWordRange(
   function bound(expr: Expression) {
     if (!(expr instanceof CallExpression) || expr.args.length !== 2) return;
     const method = laneCall(expr)?.[0];
-    if (method !== `ge<i${width}>` && method !== `le<i${width}>`) return;
+    if (!method) return;
+    const signed = method === `ge<i${width}>` || method === `le<i${width}>`;
+    if (!signed && (!allowUnsigned || (method !== `ge<u${width}>` && method !== `le<u${width}>`))) return;
     const [value, limit] = expr.args;
     if (!(value instanceof IdentifierExpression) || (helper && value.text !== helper.params[0]) ||
         !(limit instanceof CallExpression) || limit.args.length !== 1 ||
         laneCall(limit)?.[0] !== `splat<i${width}>`) return;
-    const n = signedLiteral(limit.args[0]);
+    const literal = signedLiteral(limit.args[0]);
     const sign = 2 ** (Number(width) - 1);
-    if (n === undefined || !Number.isInteger(n) || n < -sign || n >= sign) return;
-    return { n, value, lower: method.startsWith("ge") };
+    if (literal === undefined || !Number.isInteger(literal) || literal < -sign || literal >= sign) return;
+    const n = !signed && literal < 0 ? literal + 2 * sign : literal;
+    return { n, value, signed, lower: method.startsWith("ge") };
   }
   const first = bound(operands[0]);
   const last = bound(operands[1]);
-  if (!first || !last || first.lower === last.lower || first.value.text !== last.value.text) return;
+  if (!first || !last || first.signed !== last.signed ||
+      first.lower === last.lower || first.value.text !== last.value.text) return;
   const lower = first.lower ? first.n : last.n;
   const upper = first.lower ? last.n : first.n;
   const length = upper - lower + 1;
@@ -65,7 +70,7 @@ export function signedWordRange(
   }
   return {
     value: first.value,
-    type: "i" + width,
+    type: (last.signed ? "i" : "u") + width,
     lastLower: last.lower ? "bool" : "i32",
     bias: repeated(-lower),
     outside: repeated(~(length - 1)),
