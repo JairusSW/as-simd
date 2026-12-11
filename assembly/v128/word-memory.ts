@@ -77,6 +77,13 @@ export { v128_swar as lane } from "./fallback";
   return 0x8000000080000000;
 }
 
+@inline export function unbiasByteDot<T>(biased: u64, bias: u64): u64 {
+  const top = laneTop<T>();
+  // Each bias fits below the sign bit. The guard prevents a borrow into
+  // its neighbor, then XOR removes the bit added to each smaller lane.
+  return ((biased | top) - bias) ^ (~biased & top);
+}
+
 @inline export function publishLanePair<T>(lo: u64, hi: u64): u64 {
   if (sizeof<T>() == 1) remember_i8x16_high(hi);
   else if (sizeof<T>() == 2) remember_i16x8_high(hi);

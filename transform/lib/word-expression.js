@@ -4,6 +4,7 @@ import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
+import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers } from "./word-helpers.js";
@@ -505,6 +506,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const residualFusion = broadcastMode === "residual";
     const affineFusion = residualFusion || broadcastMode === "affine";
     const broadcastMultiply = affineFusion || broadcastMode === "1";
+    const byteDots = wordProfileEnabled("AS_SIMD_WORD_BYTE_DOT");
     const halfwordScalars = broadcastMultiply || broadcastMode === "0";
     const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
     const unaryPermutations = new Map();
@@ -893,6 +895,49 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    if (byteDots && method === "narrow<i32>") {
+                        const dot = narrowedByteDot(expr.args, call => laneCall(call)?.[0], injected.includes("i16x8"));
+                        if (dot) {
+                            const input = match(dot.source, bindings);
+                            if (!input)
+                                return;
+                            const name = "w" + steps.length;
+                            const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix, dot.unsigned);
+                            const hi = packedByteDotHalf(dot.plan[1], input + "hi", name + "hi", "u16", prefix, dot.unsigned);
+                            steps.push(`${lo.steps} ${hi.steps} const ${name}lo = ${lo.value}; const ${name}hi = ${hi.value}; ` +
+                                `${prefix}.remember_i32x4_high(u64(u32(i32(i16(${name}hi >> 32)))) | ` +
+                                `(u64(u32(i32(i16(${name}hi >> 48)))) << 32)); ` +
+                                `${prefix}.publishLanePair<u16>(${name}lo, ${name}hi);`);
+                            return name;
+                        }
+                    }
+                    if (byteDots && (method === "relaxed_dot<i8>" || method === "relaxed_dot_add<i8>")) {
+                        const accumulating = method === "relaxed_dot_add<i8>";
+                        const coeff = expr.args[1];
+                        if (coeff instanceof CallExpression) {
+                            const plan = constantByteDot(coeff, accumulating ? 4 : 2, laneCall(coeff)?.[0] === "splat<i8>", injected.includes("i8x16") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings);
+                            if (plan) {
+                                const input = match(expr.args[0], bindings);
+                                const weights = input && match(coeff, bindings);
+                                const acc = weights && accumulating ? match(expr.args[2], bindings) : undefined;
+                                if (!input || !weights || (accumulating && !acc))
+                                    return;
+                                const name = "w" + steps.length;
+                                const type = accumulating ? "u32" : "u16";
+                                const write = (half, index) => {
+                                    const dot = packedByteDotHalf(plan[index], input + half, name + half, type, prefix);
+                                    if (!acc)
+                                        return `${dot.steps} const ${name}${half} = ${dot.value};`;
+                                    const dotResult = name + half + "dot";
+                                    return `${dot.steps} const ${dotResult} = ${dot.value}; ` +
+                                        `const ${name}${half} = ${packedAdd32([dotResult, acc + half], true)};`;
+                                };
+                                steps.push(`${write("lo", 0)} ${write("hi", 1)} ` +
+                                    `${prefix}.publishLanePair<${type}>(${name}lo, ${name}hi);`);
+                                return name;
+                            }
+                        }
+                    }
                     const operands = [];
                     let terms = expr.args;
                     if (!bindings && packed && method === "add<i32>" &&
