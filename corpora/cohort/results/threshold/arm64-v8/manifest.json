@@ -1,0 +1,16 @@
+{
+  "arch": "arm64",
+  "engine": "v8",
+  "commit": "f0e9a21ea0947b7cf121c4d65323754c21f0b8cc",
+  "compiler": "Version 0.28.20",
+  "sha256": {
+    "plain": "f2832f7e68aa6a01a46be46f367bbed5bc1b1a17479336efe5d1f57c7591d544",
+    "hand": "d0124e47f0b32d4f6f3037074e5f78262cffeae41d768158c8cf8b7e24d462ac",
+    "default": "3bf2330c735abdbfe19e2a11c20a1742ff69006eb703941706f20e138252cad4",
+    "inline-constants": "e1840f82372538c0bd87d7484ba57d30a84daf0b037c98f3e48fedf71c4d7f4f",
+    "end-cursor": "3d277a8d3483e379ec9c92e7c1de50da5adf8700da3dc1571635eb596fae819c",
+    "split-control": "b94b95cfc208f8ec9eca0b0859599f246882e30cbb68c43083d8208c012d4d87",
+    "mixed": "ba71899357612003893ed0405b713689522ced757a3309c90315736482ca790a",
+    "swar": "f51ffdc4fb0b554c675f6038b54e128c73988123eafc992824d9e38d9ff468a2"
+  }
+}

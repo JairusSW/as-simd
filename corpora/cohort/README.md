@@ -140,6 +140,15 @@ comparisons. The all-SWAR group and four-vector SIMD group use the same
 16-byte stepping and SIMD tail. Bounds checks preserve the full-width store
 on spans where a split store could expose partial writes.
 
+On the M4 Max, the standalone JavaScriptCore build reached 105,511 MiB/s
+against 104,366 for handwritten SIMD at 64 KiB. The corresponding full
+cohort comparison was 72,767 against 95,253 MiB/s. At 1 MiB the standalone
+rates were 55,733 and 55,194 MiB/s. The mixed handwritten schedule reached
+0.39× the all-SIMD schedule on JavaScriptCore and 0.50× on V8 at 64 KiB.
+The experiment leaves the default schedule in place.
+[JavaScriptCore samples](results/threshold/arm64-jsc),
+[V8 samples](results/threshold/arm64-v8).
+
 ```sh
 arch=arm64
 for engine in jsc v8; do

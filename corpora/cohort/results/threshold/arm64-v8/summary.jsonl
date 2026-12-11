@@ -1,0 +1,12 @@
+{"arch":"arm64","engine":"v8","size":65536,"baseline":"plain","candidate":"default","before":54171.91374785965,"after":73275.13436267071,"ratio":1.35264068210191}
+{"arch":"arm64","engine":"v8","size":65536,"baseline":"hand","candidate":"default","before":69383.00841711325,"after":72121.40114763367,"ratio":1.0394677716200758}
+{"arch":"arm64","engine":"v8","size":65536,"baseline":"default","candidate":"inline-constants","before":66514.43804043502,"after":69082.69824521049,"ratio":1.038612071009518}
+{"arch":"arm64","engine":"v8","size":65536,"baseline":"default","candidate":"end-cursor","before":73775.01577059863,"after":72696.94104714143,"ratio":0.9853869943341056}
+{"arch":"arm64","engine":"v8","size":65536,"baseline":"split-control","candidate":"mixed","before":69739.4502194314,"after":34800.944034355314,"ratio":0.49901374221987743}
+{"arch":"arm64","engine":"v8","size":65536,"baseline":"split-control","candidate":"swar","before":65074.4552869082,"after":20953.550902880288,"ratio":0.32199348900421393}
+{"arch":"arm64","engine":"v8","size":1048576,"baseline":"plain","candidate":"default","before":54831.342404943345,"after":53182.344978447465,"ratio":0.9699260066566013}
+{"arch":"arm64","engine":"v8","size":1048576,"baseline":"hand","candidate":"default","before":49399.21702830652,"after":56888.52597215341,"ratio":1.1516078471356215}
+{"arch":"arm64","engine":"v8","size":1048576,"baseline":"default","candidate":"inline-constants","before":56945.53591048378,"after":56890.72375513417,"ratio":0.9990374635259246}
+{"arch":"arm64","engine":"v8","size":1048576,"baseline":"default","candidate":"end-cursor","before":53183.64749850361,"after":54669.238563029554,"ratio":1.0279332301261914}
+{"arch":"arm64","engine":"v8","size":1048576,"baseline":"split-control","candidate":"mixed","before":47733.2118758287,"after":36048.432741044104,"ratio":0.7552065181538397}
+{"arch":"arm64","engine":"v8","size":1048576,"baseline":"split-control","candidate":"swar","before":48426.00094799673,"after":21536.366507851548,"ratio":0.44472733833584205}
