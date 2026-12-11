@@ -151,6 +151,17 @@ both fallback builds. Check the word lowering against plain SIMD with the
 unpinned memory-edge tests, including overlong supplied spans. The checker
 also compares all 65,536 UTF-16 values at each of the four classifier lanes.
 
+The M4 Max AC-power run measured plain SIMD → allocation-free SWAR in MiB/s
+of UTF-16 input.
+
+| Complete document | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Canada | 10,412 → 4,743 | 13,935 → 3,933 | 10,809 → 2,357 |
+| CITM catalog | 6,980 → 4,354 | 10,302 → 3,651 | 7,869 → 2,226 |
+| Twitter | 14,443 → 4,410 | 15,845 → 3,710 | 12,897 → 2,286 |
+
+[Raw samples](results/arm64-words).
+
 ```sh
 node corpora/json-as/structural/build.mjs "$arch" words
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
