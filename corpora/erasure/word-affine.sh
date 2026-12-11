@@ -66,6 +66,8 @@ case "$1" in
           "$asc" "$fixture" --config none --enable simd -O3 --exportRuntime --transform ./transform \
             -o "$dir/mixed/$engine-$flag.wasm"
       done
+      AS_SIMD_TARGET=x64 AS_SIMD_ENGINE="$engine" "$asc" "$fixture" --config none --enable simd \
+        -O3 --exportRuntime --transform ./transform -o "$dir/mixed/$engine-default.wasm"
       node corpora/alu-mix/check-stores.mjs "$dir/mixed/plain.wasm" "$dir/mixed/$engine-0.wasm" "$dir/mixed/$engine-1.wasm"
     done
     ln -sf wago-0.wasm "$dir/mixed/swar-0.wasm"
@@ -88,6 +90,28 @@ case "$1" in
           "${deployment%:*}" corpora/applications/run.mjs "$@" "$payload" 65536 33554432 \
             > "$output/$engine-$baseline-$order.jsonl"
         done
+      done
+    done
+    ;;
+  measure-mixed-default)
+    output=$2
+    payload=$3
+    wago=$4
+    dir=$dir/mixed
+    mkdir -p "$output" "$dir/wago-default"
+    ln -sf ../plain.wasm "$dir/wago-default/plain.wasm"
+    ln -sf ../hand.wasm "$dir/wago-default/hand.wasm"
+    ln -sf ../wago-default.wasm "$dir/wago-default/swar-0.wasm"
+    ln -sf ../wago-1.wasm "$dir/wago-default/swar-1.wasm"
+    for order in forward reverse; do
+      "$wago" "$dir/wago-default" "$payload" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
+        word-helpers-packed > "$output/wago-$order.jsonl"
+      for deployment in node:v8 bun:jsc; do
+        engine=${deployment#*:}
+        set -- "$dir/$engine-default.wasm" "$dir/$engine-1.wasm"
+        if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+        "${deployment%:*}" corpora/applications/run.mjs "$@" "$payload" 65536 33554432 \
+          > "$output/$engine-$engine-default-$order.jsonl"
       done
     done
     ;;

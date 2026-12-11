@@ -7,7 +7,8 @@ const [arch, payload, receipts, suite] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = hash(payload);
-const mixed = suite === "mixed";
+const defaultComparison = suite === "mixed-default";
+const mixed = suite === "mixed" || defaultComparison;
 const dir = mixed ? "build/word-affine/mixed" : "build/word-affine";
 const profiles = mixed ? ["plain", "swar-0", "swar-1", "hand"] : ["plain", "control", "hand", "auto"];
 const kernels = mixed ? ["fieldDouble", "fourFieldDoubles", "countByteBits"] : ["recoverTwo"];
@@ -34,7 +35,8 @@ for (const size of mixed ? [65536] : [65536, 1048576]) {
       assert.equal(row.size, size);
       assert.equal(row.calls, calls);
       assert.equal(row.inputSha256, inputSha256);
-      assert.equal(row.sha256, moduleHash(row.name));
+      const module = defaultComparison && row.name === "swar-0" ? "wago-default" : row.name;
+      assert.equal(row.sha256, moduleHash(module));
       assert.equal(row.medianNS, median(row.samplesNS));
     }
     return Object.fromEntries(rows.map(row => [row.kernel + ":" + row.name, row.medianNS]));
@@ -48,7 +50,8 @@ for (const size of mixed ? [65536] : [65536, 1048576]) {
   }
 
   for (const [command, engine, target] of [["node", "V8", "v8"], ["bun", "JavaScriptCore", "jsc"]]) {
-    const jsProfiles = mixed ? [`${target}-0`, "plain", "hand"] : profiles.slice(0, -1);
+    const jsProfiles = defaultComparison ? [`${target}-default`] :
+      mixed ? [`${target}-0`, "plain", "hand"] : profiles.slice(0, -1);
     const candidate = mixed ? `${target}-1` : "auto";
     const engineFile = mixed ? target : command;
     for (const profile of jsProfiles) {
