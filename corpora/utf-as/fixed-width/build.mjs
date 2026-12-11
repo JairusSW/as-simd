@@ -109,11 +109,13 @@ const variants = new Map([
   ["ascii-long", source.replace(before, ascii(true) + before)],
   ["ascii-head", source.replace(before, ascii(false) + before)],
 ]);
-function compile(entry, profile, transform, fixed = "0", supplementary = "0") {
+function compile(entry, profile, transform, fixed = "0", supplementary = "0", continuation = "0") {
   const args = [entry, "--config", "none", "--enable", "simd", "--exportRuntime", "-O3",
     ...(transform ? ["--transform", "as-simd"] : []), "-o", profileDir + "/" + profile + ".wasm"];
   execFileSync(root + "/node_modules/.bin/asc", args, { cwd: dir, stdio: "inherit", env: {
-    ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_SUPPLEMENTARY: supplementary, AS_SIMD_UTF_FIXED_WIDTH: fixed,
+    ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_SUPPLEMENTARY: supplementary,
+    AS_SIMD_UTF_FIXED_WIDTH: fixed,
+    ...(continuation === "default" ? {} : { AS_SIMD_UTF_CONTINUATION: continuation }),
   } });
 }
 if (!selected.length || selected.includes("plain")) compile("installed.ts", "plain", false);
@@ -140,6 +142,30 @@ if (selected.includes("two-test")) {
     'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
   for (const profile of ["0", ...twoProfiles]) compile("two-observe.ts", "observe-" + profile, true, profile, twoSupplementary);
   execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir], { stdio: "inherit" });
+}
+const maskProfiles = ["mask-control", "mask-words", "mask-mixed", "mask-loads",
+  "mask-mixed-loads", "mask-gate", "mask-load-gate", "mask-adaptive"];
+for (const profile of maskProfiles) {
+  if (!selected.includes(profile)) continue;
+  const mode = profile === "mask-control" ? "0" : profile.slice(5);
+  compile("installed.ts", profile, true, "0", twoSupplementary, mode);
+}
+if (selected.includes("mask-default")) {
+  compile("installed.ts", "mask-default", true, "0", twoSupplementary, "default");
+  const expected = arch === "arm64" && engine === "jsc" ? "mask-adaptive" : "mask-control";
+  assert.deepEqual(readFileSync(profileDir + "/mask-default.wasm"), readFileSync(profileDir + "/" + expected + ".wasm"));
+}
+if (selected.includes("mask-test")) {
+  writeFileSync(dir + "/mask-observe.ts", prefix +
+    'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
+  for (const profile of maskProfiles) {
+    const mode = profile === "mask-control" ? "0" : profile.slice(5);
+    compile("mask-observe.ts", "observe-" + profile, true, "0", twoSupplementary, mode);
+  }
+  compile("mask-observe.ts", "observe-mask-combined", true, "two-window", twoSupplementary, "load-gate");
+  execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir,
+    ...maskProfiles, "mask-combined"],
+    { stdio: "inherit" });
 }
 if (!selected.length) {
   assert.notDeepEqual(readFileSync(profileDir + "/control.wasm"), readFileSync(profileDir + "/auto.wasm"));

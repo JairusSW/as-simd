@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = process.argv[2];
-const profiles = ["0", "two", "two-mixed", "two-window", "two-window-mixed", "two-window-probe"];
+const [dir, ...selection] = process.argv.slice(2);
+const profiles = selection.length
+  ? selection : ["0", "two", "two-mixed", "two-window", "two-window-mixed", "two-window-probe"];
 const variants = [];
 const binary = name => readFileSync(join(dir, "observe-" + name + ".wasm"));
 for (const name of profiles) {
-  if (name !== "0") assert.notDeepEqual(binary(name), binary("0"), name);
+  if (name !== profiles[0]) assert.notDeepEqual(binary(name), binary(profiles[0]), name);
   const { instance: { exports: api } } = await WebAssembly.instantiate(binary(name), {
     env: { abort() { throw Error("abort"); } },
   });
@@ -79,4 +80,15 @@ for (const [src, dst] of [[7001, 4003], [63, 4097], [4097, 63], [4097, 128], [40
 }
 for (const mutation of ["entry", "row"]) compare(data, 7001, 4003, mutation);
 compare(data, 7001, "row");
-console.log("Two-byte schedules matched Node and preserved permissive results, scratch writes, mutable tables and traps.");
+if (selection.length) {
+  const mixed = Buffer.from("Яaݓb€世界!𐐷".repeat(8));
+  for (const offset of [0, 1, 7, 8, 15, 16, 23, 24, 31, 32, 39, 40, 47, 48, 55, 56, 62, 63]) {
+    const point = mixed[offset];
+    for (let value = 0; value < 256; value++) {
+      mixed[offset] = value;
+      compare(mixed, 7001, 4003);
+    }
+    mixed[offset] = point;
+  }
+}
+console.log("Decoder schedules matched Node and preserved permissive results, scratch writes, mutable tables and traps.");

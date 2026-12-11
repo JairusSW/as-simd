@@ -135,6 +135,66 @@ node corpora/utf-as/fixed-width/count-windows.mjs \
   build/utf-fixed-width/arm64-v8/two-window.wasm "$json" "$wiki"
 ```
 
+## Continuation masks in mixed-width documents
+
+The normal decoder builds a 64-bit continuation mask for every dirty
+window. The GP schedule identifies the `10` tag in each byte by keeping
+bit 7 where bit 6 is clear. A 64-bit multiply packs the eight flags into
+one byte. This gives the same mask for all input bytes, including malformed
+sequences. The original vector reads, invalid-byte test and conversion
+dispatch stay in order.
+
+The experiment compares extracting GP words from SIMD registers, reloading
+them from the checked input, and using SIMD for half the mask. Another
+variant combines the ASCII and invalid-byte tests through a shared SIMD
+maximum. The adaptive schedule uses the original SIMD gathering when the
+first eight bytes are all non-ASCII and uses packed GP words otherwise.
+The ARM64 JavaScriptCore speed profile selects it automatically.
+
+The following are MiB/s of UTF-8 input for whole-file decoding on the M4
+Max. Each arrow compares with the previous transform in both module orders.
+The V8 column uses the GP reload experiment. The JavaScriptCore and Wago
+columns show the adaptive experiment.
+
+| Document | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Twitter JSON | 10,723 → 11,703 | 10,454 → 11,106 | 8,001 → 7,917 |
+| Chinese HTML | 6,428 → 6,724 | 6,458 → 7,222 | 4,729 → 4,892 |
+| English HTML | 19,200 → 19,855 | 19,521 → 20,377 | 16,371 → 16,373 |
+| Japanese HTML | 5,780 → 6,214 | 5,470 → 6,209 | 4,438 → 4,582 |
+| Russian HTML | 3,714 → 4,470 | 3,930 → 4,383 | 3,147 → 3,205 |
+
+JavaScriptCore's dense two- and three-byte fixtures measured within 2% of
+the previous transform in both adaptive runs. Unconditional GP reloads
+were faster on some mixed documents and lost 6–8% on the dense two-byte
+fixture. The M4 ran on battery with background virtualization and desktop
+activity. [Mask layouts](mask-results/arm64), [shared gates](mask-follow/arm64),
+[adaptive sweep](mask-adaptive/arm64), [repeat](mask-repeat/arm64).
+
+Use `AS_SIMD_UTF_CONTINUATION=0` to compare with the prior transform.
+The build checks per-byte mutations across all four input vectors, along
+with lookup-table mutation, overlap, bounds traps, and composition with
+the other UTF decoder rules. The default build check compares emitted Wasm
+byte for byte with the benchmarked profile.
+
+```sh
+npm run build:transform
+arch=arm64
+json=../json-as/assembly/__benches__/payloads
+wiki=../utf-as/assembly/__benches__/fixtures/simdutf
+out=build/utf-fixed-width/mask-repeat/$arch
+for engine in v8 jsc wago; do
+  node corpora/utf-as/fixed-width/build.mjs "$arch" "$engine" \
+    plain mask-control mask-loads mask-adaptive mask-default
+done
+node corpora/utf-as/fixed-width/build.mjs "$arch" v8 mask-test
+UTF_FIXED_BASELINE=mask-control python3 ~/benchmark-lock.py --wait --owner as-simd-utf-masks -- \
+  sh corpora/utf-as/fixed-width/measure-two.sh "$arch" "$json" "$wiki" \
+  "$out" "$WAGO_RUNNER" plain mask-loads mask-adaptive
+UTF_FIXED_BASELINE=mask-control node corpora/utf-as/fixed-width/report.mjs \
+  "$arch" wiki "$wiki" "$out" '' plain mask-loads mask-adaptive
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and utf-as revision
