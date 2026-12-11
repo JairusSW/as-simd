@@ -66,8 +66,10 @@ for (const file of readdirSync(receipts)) {
         rate: throughput(size, calls, 1e9, a.medianNS, b.medianNS) }));
     }
   } else {
-    assert.ok(profiles.includes(profile) && profile !== "control");
-    const hashes = ["control", profile].map(moduleHash);
+    const pairPreset = suite === "stream-pairs" && arch === "arm64" && engine === "v8";
+    assert.ok((profiles.includes(profile) && profile !== "control") ||
+      (pairPreset && (profile === "auto" || profile === "auto-hand")));
+    const hashes = (profile === "auto-hand" ? ["hand", "auto"] : ["control", profile]).map(moduleHash);
     for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(row => row.name)).size, rows.length);
     for (const a of forward) {
       const b = reverse.find(row => row.name === a.name);

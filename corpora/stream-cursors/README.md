@@ -280,3 +280,10 @@ Mixing GP words into the bitwise loops was slower than their existing
 SIMD schedules at 64 KiB on both hosts.
 [Six runtime profiles](pair-results), [V8 size sweep](pair-cutoff/normal),
 [TurboFan-only size sweep](pair-cutoff/turbofan).
+
+The ARM64 V8 profile selects four-vector groups for PCM mix, PCM residual,
+luma blend, and bitmap difference at inputs from 4 through 32 KiB. It first
+checks the span and aliasing guard. The original scheduler handles other
+sizes. Set `AS_SIMD_STREAM_PRESET=0` to isolate the previous build.
+Use `--pairs-preset` in place of `--pairs` in the measurement command to
+compare the default directly with handwritten SIMD on V8.

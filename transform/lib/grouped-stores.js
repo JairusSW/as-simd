@@ -19,7 +19,7 @@ class HoistVectorLoads extends ExpressionRewriter {
         return this.module.local.get(local, b.v128);
     }
 }
-export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyStore, selection) {
+export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyStore, selection, maxBlocks) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -31,10 +31,13 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         store.offset !== 0 ||
         b.getExpressionType(store.value) !== b.v128)
         return 0;
-    if (kind === "i16-pair" || selection === "i16-pair") {
+    if (kind === "i16-pair" || selection === "i16-pair" || selection === "paired-binary") {
         const value = b.getExpressionInfo(store.value);
+        const supported = [b.SubVecI16x8, b.AddSatSVecI16x8];
+        if (selection === "paired-binary")
+            supported.push(b.AvgrUVecI8x16, b.AndNotVec128);
         if (value.id !== b.BinaryId ||
-            ![b.SubVecI16x8, b.AddSatSVecI16x8].includes(value.op) ||
+            !supported.includes(value.op) ||
             b.getExpressionId(value.left) !== b.LoadId ||
             b.getExpressionId(value.right) !== b.LoadId)
             return 0;
@@ -206,7 +209,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     ]));
     const minBlocks = kind === "bitwise-loads-desc" ? 4096 :
         selection === "i16-pair" ? 1024 : counted ? 256 : width * 4;
-    return m.if(m.i32.ge_u(getCount(), m.i32.const(minBlocks)), m.block(null, [
+    const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
+    const inRange = maxBlocks === undefined ? minimum :
+        m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
+    return m.if(inRange, m.block(null, [
         m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
         m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
         m.if(valid, counted ? m.block(null, [

@@ -398,18 +398,22 @@ export class VectorLoopUnroller {
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
       if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
     }
-    if (header && grouped && !tail && body.length && target === "x64" &&
+    const shortPairs = target === "arm64" && engine === "v8";
+    const x64Preset = target === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+    if (header && grouped && !tail && body.length && (shortPairs || x64Preset) &&
         groupOption === undefined && process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
         process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
         process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
-        process.env["AS_SIMD_GROUP_CURSOR"] !== "1" &&
-        (engine === "v8" || engine === "jsc" || engine === "wago")) {
+        process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
       // The Ryzen profiles favor a two-pair lookahead for V8 PCM and Wago
       // bitwise streams. JavaScriptCore benefits from hoisting the whole PCM group.
+      // ARM64 V8 favors immediate pairs for cache-sized streams.
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-stream-preset", 8, engine === "jsc" ? "loads-desc" : "tiles-desc",
+        loop.name + "-as-simd-stream-preset", shortPairs ? 4 : 8,
+        shortPairs ? "pairs" : engine === "jsc" ? "loads-desc" : "tiles-desc",
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
-        engine === "wago" ? "bitwise-pair" : "i16-pair");
+        shortPairs ? "paired-binary" : engine === "wago" ? "bitwise-pair" : "i16-pair",
+        shortPairs ? 2048 : undefined);
       if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
     }
     const group = groupOption ??

@@ -8,27 +8,40 @@ shift 4
 suite=stream-tiles
 root=build/stream-tiles
 profiles="plain hand loads8r tiles4 tiles8 tiles8r"
+engines="node bun"
+runWago=true
 if [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
   profiles="plain hand auto"
-elif [ "${1:-}" = --pairs ]; then
+elif [ "${1:-}" = --pairs ] || [ "${1:-}" = --pairs-preset ]; then
+  mode=$1
   shift
   suite=stream-pairs
   root=build/stream-pairs
   profiles="plain hand pairs4 pairs8 pairs8r pairs4m"
+  if [ "$mode" = --pairs-preset ]; then
+    [ "$arch" = arm64 ] || exit 2
+    profiles="plain hand auto auto-hand"
+    engines=node
+    runWago=false
+  fi
 fi
 if [ "$#" -eq 0 ]; then set -- 65536 1048576; fi
 mkdir -p "$out"
 for size in "$@"; do
   for order in forward reverse; do
-    for engine in node bun; do
+    for engine in $engines; do
       hint=v8
       if [ "$engine" = bun ]; then hint=jsc; fi
       dir="$root/$arch/$hint"
       for profile in $profiles; do
         first=$dir/control.wasm
         second=$dir/$profile.wasm
+        if [ "$profile" = auto-hand ]; then
+          first=$dir/hand.wasm
+          second=$dir/auto.wasm
+        fi
         if [ "$order" = reverse ]; then
           tmp=$first
           first=$second
@@ -38,8 +51,10 @@ for size in "$@"; do
           > "$out/$arch-$suite-$profile-$engine-$order-$size.jsonl"
       done
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
-      227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" \
-      > "$out/$arch-$suite-wago-$order-$size.jsonl"
+    if "$runWago"; then
+      AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
+        227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" \
+        > "$out/$arch-$suite-wago-$order-$size.jsonl"
+    fi
   done
 done
