@@ -108,6 +108,11 @@ loops.
 - `AS_SIMD_WORD_SCAN_FUSION=batch` accumulates the flags in packed byte
   lanes and reduces after 64 iterations. The sum fits without cross-byte
   carries even for an all-matching block.
+- `pack-shared` and `batch-shared` also reuse the count of a strict subset
+  of the byte class. The transform evaluates all 256 byte values only
+  after proving that the scalar operations cannot carry or borrow across
+  bytes. For CSV separators, this replaces the three-byte class with a
+  comma test and reuses the line-ending count.
 
 The ARM64 profiles and Ryzen V8 select packed population counts. Ryzen
 JavaScriptCore and Wago select byte accumulators. Set
@@ -148,4 +153,6 @@ node corpora/text-statistics/report.mjs build/text-words "$input" "$results" wor
 ```
 
 Use `word-hand` in place of `words` for the handwritten comparison.
+Use `word-shared` to compare the shared-class variants against the same
+handwritten loop and the earlier automatic schedules.
 [Packed-word measurements](word-results).

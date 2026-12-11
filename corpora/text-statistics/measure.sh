@@ -24,6 +24,11 @@ elif [ "${5:-}" = word-hand ]; then
   base=hand-words
   candidates="fused batch fused-packed"
   suite=word-text-hand
+elif [ "${5:-}" = word-shared ]; then
+  modules=build/text-words
+  base=hand-words
+  candidates="batch fused-packed batch-shared pack-shared"
+  suite=word-text-shared
 fi
 mkdir -p "$out"
 if [ "${5:-}" = shared ]; then

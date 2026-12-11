@@ -6,6 +6,8 @@ out=build/text-words
 src=corpora/text-statistics/words.ts
 asc=node_modules/.bin/asc
 mkdir -p "$out"
+node corpora/text-statistics/check-predicates.mjs
+node corpora/text-statistics/check-shared-words.mjs
 "$asc" "$src" --config none --enable simd -O3 --exportRuntime -o "$out/plain.wasm"
 "$asc" corpora/text-statistics/hand-words.ts --config none --disable simd -O3 --exportRuntime \
   -o "$out/hand-words.wasm"
@@ -16,7 +18,8 @@ for target in "$@"; do
   mkdir -p "$dir"
   ln -sf ../plain.wasm "$dir/plain.wasm"
   ln -sf ../hand-words.wasm "$dir/hand-words.wasm"
-  for config in direct:direct:0 fused:direct:1 batch:direct:batch packed:pack:0 fused-packed:pack:1; do
+  for config in direct:direct:0 fused:direct:1 batch:direct:batch packed:pack:0 fused-packed:pack:1 \
+      batch-shared:direct:batch-shared pack-shared:direct:pack-shared; do
     profile=${config%%:*}
     format=${config#*:}
     fusion=${config##*:}

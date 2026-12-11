@@ -7,5 +7,7 @@ export declare class WordScanFusion extends ExpressionRewriter {
     constructor(module: b.Module, schedule: string);
     protected rewrite(expr: number): number;
     private emit;
+    private pack;
+    private residual;
     private batched;
 }

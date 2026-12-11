@@ -3,6 +3,7 @@ import { binary, constant, countedLoop, local } from "./byte-loop.js";
 import { integerConstantValue } from "./swar.js";
 import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { packedBytePredicate } from "./packed-byte-predicates.js";
 const arithmetic = new Set([
     b.AddInt32, b.SubInt32, b.AndInt32, b.OrInt32, b.XorInt32,
     b.AddInt64, b.SubInt64, b.MulInt64, b.AndInt64, b.OrInt64, b.XorInt64,
@@ -128,6 +129,20 @@ function packedMasks(delta) {
     }
     return masks;
 }
+function sharedCount(masks) {
+    const classes = masks.map(mask => mask && packedBytePredicate(mask));
+    for (const [whole, parent] of classes.entries()) {
+        if (!parent)
+            continue;
+        for (const [part, child] of classes.entries()) {
+            if (!child || child.size < 2 || child.size >= parent.size || parent.size - child.size > 2)
+                continue;
+            if ([...child].every(byte => parent.has(byte)))
+                return { whole, part, residual: [...parent].filter(byte => !child.has(byte)) };
+        }
+    }
+    return undefined;
+}
 function adjacentScans(children, start) {
     const scans = [];
     for (let i = start; i + 1 < children.length && scans.length < 4; i += 2) {
@@ -213,15 +228,36 @@ export class WordScanFusion extends ExpressionRewriter {
         const indices = new Set(scans.map(part => part.index));
         indices.delete(index);
         const masks = scans.map(part => packedMasks(part.delta));
-        const grouped = this.schedule === "batch" && masks.every(mask => mask !== undefined)
-            ? this.batched(scans, masks, shared, loads, next, slot) : [];
-        const updates = scans.map((part, i) => {
+        const common = this.schedule.endsWith("-shared") ? sharedCount(masks) : undefined;
+        const masksFor = (i) => {
+            if (!common || i !== common.whole)
+                return masks[i]?.map(mask => shared.replace(mask));
+            return words.map(word => this.residual(m.local.get(word, b.i64), common.residual));
+        };
+        const grouped = this.schedule.startsWith("batch") && masks.every(mask => mask !== undefined)
+            ? this.batched(scans, masksFor, loads, next, slot, common) : [];
+        const earlier = common ? slot(b.i32) : undefined;
+        const order = scans.map((_, i) => i);
+        if (common) {
+            order.splice(common.part, 1);
+            order.unshift(common.part);
+        }
+        const updates = order.map(i => {
+            const part = scans[i];
             const mask = masks[i];
-            const count = this.schedule === "pack" && mask
-                ? m.i32.wrap(m.i64.popcnt(m.i64.or(shared.replace(mask[0]), m.i64.shr_u(shared.replace(mask[1]), m.i64.const(1)))))
+            let count = (this.schedule.startsWith("pack") || common) && mask
+                ? this.pack(masksFor(i))
                 : shared.replace(part.delta);
+            if (common && earlier !== undefined) {
+                if (i === common.part)
+                    count = m.local.tee(earlier, count, b.i32);
+                else if (i === common.whole)
+                    count = m.i32.add(count, read(earlier));
+            }
             return m.local.set(part.accumulator, m.i32.add(read(part.accumulator), count));
         });
+        const restore = common
+            ? [m.if(read(blocks), m.block(null, scans.map(part => m.drop(shared.replace(part.delta)))))] : [];
         return m.block(null, [
             m.local.set(index, m.i32.const(0)),
             ...grouped,
@@ -231,10 +267,24 @@ export class WordScanFusion extends ExpressionRewriter {
                 next(),
                 m.br(loop),
             ]))),
-            ...[...indices].map(other => m.local.set(other, read(index))),
+            ...restore, ...[...indices].map(other => m.local.set(other, read(index))),
         ]);
     }
-    batched(scans, masks, shared, loads, next, slot) {
+    pack([low, high]) {
+        const m = this.module;
+        return m.i32.wrap(m.i64.popcnt(m.i64.or(low, m.i64.shr_u(high, m.i64.const(1)))));
+    }
+    residual(word, bytes) {
+        const m = this.module;
+        const signs = () => m.i64.const(BigInt.asIntN(64, 0x8080808080808080n));
+        const low = () => m.i64.const(0x7f7f7f7f7f7f7f7fn);
+        return bytes.map(byte => {
+            const diff = () => m.i64.xor(m.copyExpression(word), m.i64.const(0x0101010101010101n * BigInt(byte)));
+            const nonzero = m.i64.or(m.i64.add(m.i64.and(diff(), low()), low()), diff());
+            return m.i64.and(m.i64.xor(nonzero, m.i64.const(-1)), signs());
+        }).reduce((left, right) => m.i64.or(left, right));
+    }
+    batched(scans, masksFor, loads, next, slot, common) {
         const m = this.module;
         const { index, blocks, label } = scans[0];
         const read = (i) => m.local.get(i, b.i32);
@@ -244,14 +294,17 @@ export class WordScanFusion extends ExpressionRewriter {
         const words = scans.map(() => slot(b.i64));
         const outer = label + "-as-simd-word-scan-batch";
         const inner = outer + "-loop";
-        const updates = masks.map(([low, high], i) => {
-            const bit = (value) => m.i64.shr_u(shared.replace(value), m.i64.const(7));
+        const updates = scans.map((_, i) => {
+            const [low, high] = masksFor(i);
+            const bit = (value) => m.i64.shr_u(value, m.i64.const(7));
             return m.local.set(words[i], m.i64.add(count(words[i]), m.i64.add(bit(low), bit(high))));
         });
         const flush = scans.map(({ accumulator }, i) => {
             const alternating = () => m.i64.const(0x00ff00ff00ff00ffn);
-            const even = m.i64.and(count(words[i]), alternating());
-            const odd = m.i64.and(m.i64.shr_u(count(words[i]), m.i64.const(8)), alternating());
+            const value = () => common?.whole === i
+                ? m.i64.add(count(words[i]), count(words[common.part])) : count(words[i]);
+            const even = m.i64.and(value(), alternating());
+            const odd = m.i64.and(m.i64.shr_u(value(), m.i64.const(8)), alternating());
             const total = m.i64.shr_u(m.i64.mul(m.i64.add(even, odd), m.i64.const(0x0001000100010001n)), m.i64.const(48));
             return m.local.set(accumulator, m.i32.add(read(accumulator), m.i32.wrap(total)));
         });

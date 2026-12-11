@@ -53,11 +53,11 @@ func main() {
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
-		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand")
+		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
-		case "text-statistics", "text-statistics-hand", "word-text-statistics", "word-text-hand":
+		case "text-statistics", "text-statistics-hand", "word-text-statistics", "word-text-hand", "word-text-shared":
 			profiles = []string{"plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"}
 			kernels = []string{"summarizeJson", "summarizeCsv"}
 			if suite == "text-statistics-hand" {
@@ -68,6 +68,9 @@ func main() {
 			}
 			if suite == "word-text-hand" {
 				profiles = []string{"hand-words", "fused", "batch", "fused-packed"}
+			}
+			if suite == "word-text-shared" {
+				profiles = []string{"hand-words", "batch", "fused-packed", "batch-shared", "pack-shared"}
 			}
 		case "adler-groups":
 			profiles = []string{"plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"}
