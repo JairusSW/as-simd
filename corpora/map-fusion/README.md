@@ -102,11 +102,11 @@ the reload. It preserves the order of floating-point additions and
 restores the final loop cursors. Alias-sensitive inputs and spans that
 could trap use the original passes.
 
-The ARM64 profile uses a four-vector group and a tail loop. The grouped
+The portable, x64 and ARM64 profiles use a four-vector group and a tail loop. The grouped
 schedule preserves the accumulator's dependencies, including all the
 original rounding steps. Set `AS_SIMD_MAP_REDUCTION=0` to isolate the rule,
 `1` to generate the regular fused loop, or `4` to generate the explicit
-four-vector schedule. The build checks that the ARM64 default matches
+four-vector schedule. The build checks that the x64 and ARM64 defaults match
 the measured four-vector binary and that the handwritten binary is
 distinct from plain SIMD.
 
@@ -127,6 +127,22 @@ about 16% slower than the handwritten JavaScriptCore loop, which can
 enter its fused loop at that size. [M4 V8](../results/arm64-map-reduction4-node-plain-forward-1048576.jsonl),
 [M4 JavaScriptCore](../results/arm64-map-reduction4-bun-plain-forward-1048576.jsonl),
 [M4 Wago](../results/arm64-map-reduction4-wago-forward-1048576.jsonl).
+
+At 1 MiB on Ryzen, the same comparison gave these rates.
+
+| Runtime | PCM mix and peak | Luma blend and sum | Float blend and sum |
+| --- | ---: | ---: | ---: |
+| V8 | 18,524 → 34,316 | 14,320 → 23,890 | 7,271 → 19,743 |
+| JavaScriptCore | 15,342 → 33,786 | 11,552 → 17,737 | 8,821 → 19,944 |
+| Wago | 11,936 → 22,412 | 8,850 → 13,390 | 6,803 → 16,549 |
+
+At 1 MiB, automatic throughput was within 3% of handwritten or faster
+across the nine Ryzen comparisons. Wago luma blending reached 1.42× plain
+SIMD at 64 KiB and 1.51× at 1 MiB. At 64 bytes, JavaScriptCore was
+6–11% slower than plain SIMD and stayed within about 3% of the prior
+transform. [Ryzen V8](../results/x64-map-reduction4-node-plain-forward-1048576.jsonl),
+[Ryzen JavaScriptCore](../results/x64-map-reduction4-bun-plain-forward-1048576.jsonl),
+[Ryzen Wago](../results/x64-map-reduction4-wago-forward-1048576.jsonl).
 
 ## Throughput
 

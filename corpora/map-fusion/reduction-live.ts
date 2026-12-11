@@ -1,6 +1,6 @@
 export function observeReduction(dst: usize, a: usize, b: usize, blocks: u32): u32 {
-  let i: u32 = 0;
   let last: usize = 7;
+  let i: u32 = 0;
   for (; i < blocks; ++i) {
     last = usize(i) << 4;
     v128.store(dst + last, i32x4.add(v128.load(a + last), v128.load(b + last)));

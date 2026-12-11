@@ -49,15 +49,13 @@ if [ "$source" = reductions ]; then
   test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction$' "$dir/auto.wat")" -eq 3
   if [ "$suite" = reduction4 ]; then
     test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/auto.wat")" -eq 3
-    if [ "$target" = arm64 ]; then
-      (
-        unset AS_SIMD_MAP_REDUCTION
-        AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/reductions.ts \
-          --config none --enable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
-          -o "$dir/default.wasm"
-      )
-      cmp "$dir/default.wasm" "$dir/auto.wasm"
-    fi
+    (
+      unset AS_SIMD_MAP_REDUCTION
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/reductions.ts \
+        --config none --enable simd -O3 --use HANDWRITTEN=0 --exportRuntime --transform ./transform \
+        -o "$dir/default.wasm"
+    )
+    cmp "$dir/default.wasm" "$dir/auto.wasm"
   fi
   if cmp -s "$dir/plain.wasm" "$dir/hand.wasm"; then
     echo "The handwritten reduction build must contain the four-vector loop." >&2
