@@ -52,14 +52,17 @@ func main() {
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
-	mapOutputs := len(os.Args) == 6 && os.Args[5] == "map-outputs"
+	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset")
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
 		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
-		case "map-outputs":
+		case "map-outputs", "map-outputs-preset":
 			profiles = []string{"plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"}
+			if suite == "map-outputs-preset" {
+				profiles = []string{"plain", "hand4", "default"}
+			}
 			kernels = []string{"exposureAndHighlights", "mixAndResidual", "gainAndConjugate"}
 		case "text-statistics", "text-statistics-hand", "word-text-statistics", "word-text-hand", "word-text-shared":
 			profiles = []string{"plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"}

@@ -21,8 +21,10 @@ both successful and trapping calls.
 | Mixed | Grouped with word loads, Boolean operations and stores for the conjugate |
 | Extract | Mixed with the words extracted from the shared SIMD loads |
 
-The transform is opt-in through `AS_SIMD_MAP_OUTPUTS`. Values `1`, `4`,
-`mixed`, and `extract` select the four automatic schedules.
+The x64 speed profiles for V8, JavaScriptCore, and Wago select grouped
+SIMD for two outputs at 1 KiB and above. Set `AS_SIMD_MAP_OUTPUTS=0` to
+disable this rule. Values `1`, `4`, `mixed`, and `extract` force the
+experimental schedules, which admit up to four outputs.
 
 Use the [pinned input and compiler](../README.md#build-the-24-standalone-programs).
 Build the [Wago stream runner](../stream-order#reproduce) at revision
@@ -45,6 +47,11 @@ byte length of one input span.
 `node corpora/map-fanout/report.mjs build/twitter.min.json` verifies the
 archived samples against the rebuilt modules and prints the paired rates.
 Pass the capture directory as the last argument for a fresh run.
+
+Pass `--direct` after the output directory to compare the grouped SIMD
+experiment directly with handwritten four-vector SIMD over the size
+sweep. Use `--preset` for the automatically selected schedule. Give
+the report the same mode after the capture directory.
 
 ### Ryzen 7 7800X3D results
 
@@ -89,5 +96,5 @@ Wago's 64 KiB mixed rate came within 1% of the handwritten mixed loop
 (16,758 MiB/s). Its one-vector SIMD schedule reached 17,505 MiB/s at
 1 MiB. The grouped SIMD schedule gained 1.46–1.57× on all three 1 KiB
 JavaScriptCore workloads, then regressed on all three at 64 KiB. The
-optimizer leaves every schedule opt-in. These samples capture aggregate
+ARM64 profile leaves every schedule opt-in. These samples capture aggregate
 throughput across calls. [M4 samples](results).

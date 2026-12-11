@@ -4,10 +4,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [input, results = "corpora/map-fanout/results"] = process.argv.slice(2);
+const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice(2);
+assert.ok(mode === undefined || mode === "--direct" || mode === "--preset");
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
-const profiles = ["plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"];
+const profiles = mode === "--preset"
+  ? ["plain", "hand4", "default"]
+  : ["plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"];
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate"];
 const read = file => {
   const bytes = readFileSync(join(results, file));
@@ -24,7 +27,7 @@ for (const file of readdirSync(results)) {
   if (!match) continue;
   const [, arch, engine, comparison, size] = match;
   const bytes = Number(size);
-  const calls = 33554432 / bytes;
+  const calls = (mode && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432) / bytes;
   const inputMiB = calls * bytes / 1048576;
   const moduleHash = profile => hash(join("build/map-fanout", arch + "-" + engine, profile + ".wasm"));
   const orders = [file, file.replace("-forward-", "-reverse-")].map(read);
@@ -56,8 +59,11 @@ for (const file of readdirSync(results)) {
     }
     continue;
   }
-  assert.ok(profiles.slice(1).includes(comparison));
-  const pair = ["plain", comparison].map(moduleHash);
+  const direct = !!mode;
+  assert.ok((direct ? ["plain", "hand4"] : profiles.slice(1)).includes(comparison));
+  const base = direct ? comparison : "plain";
+  const profile = mode === "--preset" ? "default" : direct ? "grouped" : comparison;
+  const pair = [base, profile].map(moduleHash);
   assert.ok(orders.every(rows => rows.length === kernels.length));
   for (const name of kernels) {
     const rows = orders.map(rows => {
@@ -74,10 +80,12 @@ for (const file of readdirSync(results)) {
       assert.deepEqual(row.moduleSha256, expected);
       assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
     }
-    const [plain, rate] = [0, 1].map(i =>
+    const [baseline, rate] = [0, 1].map(i =>
       inputMiB * 1000 / Math.sqrt(median(rows[0].samples.map(sample => sample[i])) *
         median(rows[1].samples.map(sample => sample[1 - i]))));
-    console.log(JSON.stringify({ arch, engine, bytes, name, profile: comparison, plain, rate }));
+    console.log(JSON.stringify(direct
+      ? { arch, engine, bytes, name, profile, base, baseline, rate }
+      : { arch, engine, bytes, name, profile, plain: baseline, rate }));
   }
 }
 assert.ok(pairs, "No benchmark pairs found");

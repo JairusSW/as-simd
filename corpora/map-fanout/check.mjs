@@ -22,19 +22,20 @@ function run({ instance }, name, args) {
   const bytes = new Uint8Array(instance.exports.memory.buffer, base);
   bytes.set(seed);
   try {
-    instance.exports[name](...args);
-    return [false, bytes];
+    const value = instance.exports[name](...args);
+    return [false, bytes, value];
   } catch (error) {
     assert.ok(error instanceof WebAssembly.RuntimeError);
     return [true, bytes];
   }
 }
-for (const name of ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate"]) {
+const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree"];
+for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
   const left = base + 40011;
   const right = base + 60019;
-  for (const count of [0, 1, 3, 4, 5, 7, 8, 9, 31, 128, 1027]) {
+  for (const count of [0, 1, 3, 4, 5, 7, 8, 9, 31, 63, 64, 65, 128, 1027]) {
     const last = limit - count * 16;
     const layouts = [
       [left, right, a, b], [left, right, a, a],
@@ -45,14 +46,21 @@ for (const name of ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate
       [left, right, a, last + 1], [last + 1, right, a, b],
       [left, right, 0xfffffff8, b],
     ];
-    for (const layout of layouts) {
+    const edgeLayouts = [
+      [left, right, b, a], [left, left, b, a], [left, right, right + 1, a],
+      [left, right, a + 1, a], [left, a + 1, b, a],
+      [left, right, last, a], [left, right, last + 1, a],
+      [left, right, b, last + 1], [left, last + 1, b, a],
+    ];
+    for (const layout of name === "liveThree" ? edgeLayouts : layouts) {
       const args = [...layout, count];
       const expected = run(plain, name, args);
       for (const candidate of candidates) {
-        const [trap, bytes] = run(candidate, name, args);
+        const [trap, bytes, value] = run(candidate, name, args);
         const label = `${candidate.path}: ${name}(${args})`;
         assert.equal(trap, expected[0], label);
         assert.equal(Buffer.compare(bytes, expected[1]), 0, label);
+        assert.equal(value, expected[2], label);
       }
     }
   }

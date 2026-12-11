@@ -5,6 +5,14 @@ engine=$2
 input=$3
 out=$4
 shift 4
+mode=${1:-}
+case "$mode" in --direct|--preset) shift ;; esac
+candidate=grouped
+suite=map-outputs
+if [ "$mode" = --preset ]; then
+  candidate=default
+  suite=map-outputs-preset
+fi
 dir=build/map-fanout/$arch-$engine
 mkdir -p "$out"
 case "$engine" in
@@ -13,21 +21,38 @@ case "$engine" in
   wago) program=${WAGO_STREAM_RUNNER:?Set WAGO_STREAM_RUNNER to the stream benchmark executable} ;;
   *) exit 2 ;;
 esac
-if [ "$#" -eq 0 ]; then set -- 1024 65536 1048576; fi
+if [ "$#" -eq 0 ]; then
+  if [ "$mode" = --direct ]; then
+    set -- 64 256 512 1024 4096 65536 1048576
+  else
+    set -- 1024 65536 1048576
+  fi
+fi
 for size in "$@"; do
   for order in forward reverse; do
     if [ "$engine" = wago ]; then
       AS_SIMD_STREAM_SWEEP_BYTES="$size" "$program" "$dir" "$input" "$order" \
-        227dfd64ddb3760ae8547eb69a27da38c6cd8676 map-outputs \
+        227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" \
         > "$out/$arch-wago-$order-$size.jsonl"
       continue
     fi
-    for profile in control hand hand4 hand-mixed interleaved grouped mixed extract; do
-      first=$dir/plain.wasm
-      second=$dir/$profile.wasm
-      if [ "$order" = reverse ]; then first=$second; second=$dir/plain.wasm; fi
-      "$program" corpora/applications/run.mjs "$first" "$second" "$input" "$size" 33554432 2 \
-        > "$out/$arch-$engine-$profile-$order-$size.jsonl"
+    if [ "$mode" = --direct ] || [ "$mode" = --preset ]; then
+      pairs="hand4:$candidate"
+      if [ "$size" -le 4096 ] || [ "$mode" = --preset ]; then pairs="plain:$candidate $pairs"; fi
+      round=33554432
+      if [ "$size" -lt 1024 ]; then round=4194304; fi
+    else
+      pairs="plain:control plain:hand plain:hand4 plain:hand-mixed plain:interleaved plain:grouped plain:mixed plain:extract"
+      round=33554432
+    fi
+    for pair in $pairs; do
+      first=$dir/${pair%:*}.wasm
+      second=$dir/${pair#*:}.wasm
+      label=${pair#*:}
+      if [ "$mode" = --direct ] || [ "$mode" = --preset ]; then label=${pair%:*}; fi
+      if [ "$order" = reverse ]; then swap=$first; first=$second; second=$swap; fi
+      "$program" corpora/applications/run.mjs "$first" "$second" "$input" "$size" "$round" 2 \
+        > "$out/$arch-$engine-$label-$order-$size.jsonl"
     done
   done
 done

@@ -276,13 +276,13 @@ function invariantBases(stages, reductions = []) {
         ![...offsets].some(n => invariants.has(n)) &&
         !reductions.some(({ accumulator }) => invariants.has(accumulator) || indices.has(accumulator) || offsets.has(accumulator));
 }
-function independentMaps(children, start, first) {
+function independentMaps(children, start, first, limit) {
     const stages = [first];
     if (first.sources.includes(first.dst))
         return stages;
     const outputs = new Set([first.dst]);
     const sources = new Set(first.sources);
-    for (let i = start + 2; i + 1 < children.length && stages.length < 4; i += 2) {
+    for (let i = start + 2; i + 1 < children.length && stages.length < limit; i += 2) {
         const next = mapLoop(children[i], children[i + 1]);
         if (!next || next.blocks !== first.blocks || outputs.has(next.dst) || sources.has(next.dst) ||
             next.sources.some(src => outputs.has(src) || src === next.dst) ||
@@ -355,22 +355,27 @@ export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
     scanRewrites = 0;
     scanSchedule;
-    parallelOutputs = process.env["AS_SIMD_MAP_OUTPUTS"];
+    outputSchedule;
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
     statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
         (simdTarget() === "arm64" ? "pack" : "1");
     packCounts = this.statisticsSchedule === "pack";
     extraReductions = this.packCounts || this.statisticsSchedule === "1";
-    constructor(module, tuneScans = false) {
+    constructor(module, speedBuild = false) {
         super(module);
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         let schedule;
-        if (tuneScans && (target === "x64" || target === "arm64") &&
-            (engine === "v8" || engine === "jsc" || engine === "wago"))
+        const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+        if (speedBuild && (target === "x64" || target === "arm64") && knownEngine)
             schedule = engine === "jsc" ? "batch-shared" : "batch";
         this.scanSchedule = process.env["AS_SIMD_SCAN_FUSION"] ?? schedule;
+        const outputSetting = process.env["AS_SIMD_MAP_OUTPUTS"];
+        const tuneOutputs = outputSetting === undefined && speedBuild && target === "x64" && knownEngine;
+        this.outputSchedule = tuneOutputs
+            ? { choice: "4", minBlocks: 64, limit: 2 }
+            : { choice: outputSetting, minBlocks: 4, limit: 4 };
     }
     rewrite(expr) {
         const block = node(expr, b.BlockId);
@@ -419,9 +424,9 @@ export class VectorMapFusion extends ExpressionRewriter {
                 }
             }
             if (stages.length === 1 && !reductions.length) {
-                const choice = this.parallelOutputs;
+                const { choice, limit } = this.outputSchedule;
                 if (choice === "1" || choice === "4" || choice === "mixed" || choice === "extract") {
-                    const outputs = independentMaps(children, i, first);
+                    const outputs = independentMaps(children, i, first, limit);
                     if (outputs.length > 1) {
                         merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), choice));
                         this.rewrites++;
@@ -502,7 +507,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             ...[...indices].map(index => m.local.set(index, get(blocks))),
             ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
         ]);
-        const guard = m.if(m.i32.ge_u(get(blocks), c(4)), m.block(null, [
+        const guard = m.if(m.i32.ge_u(get(blocks), c(this.outputSchedule.minBlocks)), m.block(null, [
             m.local.set(span, m.i64.shl(extend(blocks), m.i64.const(4))),
             m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
             checks.reduce((a, d) => m.i32.and(a, d)),
