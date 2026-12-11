@@ -50,7 +50,8 @@ func main() {
 		os.Args[5] == "map-statistics" || os.Args[5] == "map-statistics-packed")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	bitwiseGroups := len(os.Args) == 6 &&
-		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
+		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
+			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
@@ -256,6 +257,12 @@ func main() {
 		case "bitwise-preset":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
+		case "bitwise-sparse":
+			profiles = []string{"plain", "control", "sparse4", "sparse8"}
+			kernels = []string{"raidParity", "clearMask", "setMask"}
+		case "bitwise-adaptive":
+			profiles = []string{"plain", "control", "adaptive"}
+			kernels = []string{"raidParity", "clearMask", "setMask"}
 		case "cohort", "current-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {

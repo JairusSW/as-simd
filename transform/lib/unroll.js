@@ -271,7 +271,7 @@ export class VectorLoopUnroller {
     constructor(module) {
         this.module = module;
     }
-    rewrite(expr, func, tail = false, grouped = true, reuseWindows = true, endIndex = true) {
+    rewrite(expr, func, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true) {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)
             return expr;
@@ -327,6 +327,14 @@ export class VectorLoopUnroller {
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+        if (header && grouped && !tail && sparse && body.length && groupOption === undefined &&
+            process.env["AS_SIMD_SPARSE_UPDATES"] === "1") {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-sparse-adaptive", engine === "wago" ? 8 : 4, "adaptive-sparse", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+            if (fast)
+                return this.module.block(null, [
+                    fast, this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, false),
+                ]);
+        }
         if (header && grouped && endIndex && !tail && body.length && target === "arm64" && engine === "wago" &&
             groupOption === undefined && process.env["AS_SIMD_END_INDEX"] !== "0" &&
             process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
@@ -340,7 +348,7 @@ export class VectorLoopUnroller {
             if (folded || fast)
                 return this.module.block(null, [
                     ...[folded, fast].filter(Boolean),
-                    this.rewrite(expr, func, tail, grouped, reuseWindows, false),
+                    this.rewrite(expr, func, tail, grouped, reuseWindows, false, sparse),
                 ]);
         }
         if (header && grouped && !tail && body.length && target === "x64" &&
@@ -374,19 +382,21 @@ export class VectorLoopUnroller {
         const pipelineGroup = /^pipeline([48])([rc]?)$/.exec(group ?? "");
         const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
         const endGroup = /^end([48])$/.exec(group ?? "");
+        const sparseGroup = /^sparse([48])$/.exec(group ?? "");
         const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
         const foldGroup = /^fold(4|8|16)r(end)?$/.exec(group ?? "");
         const kind = foldGroup ? (foldGroup[2] ? "fold-end-index" : "fold-bitwise") :
             wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
-                endGroup ? "end-index" :
-                    pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
-                        pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
-                            tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
-                                group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
-                                    loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
+                sparseGroup ? "sparse-update" :
+                    endGroup ? "end-index" :
+                        pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
+                            pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
+                                tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
+                                    group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
+                                        loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
         if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
             const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
-                Number((foldGroup ?? tileGroup ?? loadGroup ?? pairGroup ?? pipelineGroup ?? endGroup)?.[1] ?? (group === "8" ? 8 : 4));
+                Number((foldGroup ?? tileGroup ?? loadGroup ?? pairGroup ?? pipelineGroup ?? endGroup ?? sparseGroup)?.[1] ?? (group === "8" ? 8 : 4));
             const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", scheduleWidth, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)

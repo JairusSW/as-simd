@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 const [arch, input, receipts, ...sizes] = process.argv.slice(2);
 const suite = process.env.AS_SIMD_BITWISE_SUITE ?? "bitwise-groups";
@@ -9,13 +10,16 @@ const schedules = new Map([
   ["bitwise-groups", ["mixed2", "mixed4", "mixed8", "gp4", "gp8"]],
   ["native-bitwise", ["loads2", "loads4", "loads4r", "loads8", "loads8r"]],
   ["bitwise-preset", ["auto"]],
+  ["bitwise-sparse", ["sparse4", "sparse8"]],
+  ["bitwise-adaptive", ["adaptive"]],
 ]);
 assert.ok(schedules.has(suite));
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const moduleHash = (engine, variant) => hash(`build/${suite}/${arch}/${engine}/${variant}.wasm`);
 const inputHash = hash(input);
-const variants = ["plain", "hand", ...schedules.get(suite)];
-const kernels = ["bitmapDifference", "raidParity", "bitmapSelect"];
+const sparse = suite === "bitwise-sparse" || suite === "bitwise-adaptive";
+const variants = sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
+const kernels = sparse ? ["raidParity", "clearMask", "setMask"] : ["bitmapDifference", "raidParity", "bitmapSelect"];
 const orders = ["forward", "reverse"];
 const median = samples => {
   assert.equal(samples.length, 9);
@@ -24,8 +28,11 @@ const median = samples => {
 const rate = (size, calls, times, units) => size * calls * units / (1048576 * Math.sqrt(times[0] * times[1]));
 
 for (const size of sizes.map(Number)) {
-  const rows = (engine, order) => readFileSync(join(receipts,
-    `${arch}-${suite}-${engine}-${order}-${size}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
+  const rows = (engine, order) => {
+    const path = join(receipts, `${arch}-${suite}-${engine}-${order}-${size}.jsonl`);
+    const contents = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
+    return contents.toString("utf8").trim().split("\n").map(JSON.parse);
+  };
   for (const [engine, runtime, name] of [["v8", "node", "V8"], ["jsc", "bun", "JavaScriptCore"]]) {
     const calls = 16777216 / size;
     for (const variant of variants) {

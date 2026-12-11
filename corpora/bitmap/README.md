@@ -119,6 +119,63 @@ enabled and disabled.
 [M4 native timings](../results/arm64-native-bitwise-wago-forward-1048576.jsonl),
 [M4 mixed timings](../results/arm64-bitwise-groups-wago-forward-1048576.jsonl).
 
+### Sparse in-place updates
+
+The sparse schedules load and combine the update operands for four or
+eight vectors, then test the group for a nonzero delta. A zero group
+leaves the destination in memory and skips its loads and stores. The
+guards check the complete spans before the loop can skip any accesses.
+The ordinary loop handles unsafe overlap, incomplete groups, and any
+access that could trap.
+
+The fixtures cover RAID parity, bitmap mask clearing, and bitmap mask
+setting. The input generator places active deltas in deterministic
+64-byte chunks. Use 0, 1, 25, or 100 for the percentage of active chunks.
+`AS_SIMD_GROUPED_STORES=sparse4` and `sparse8` select the experimental
+schedules.
+
+At 1 MiB and 1% active chunks on the M4, the fastest sparse groups
+measured as follows. Each entry gives input MiB/s and speedup against
+the existing optimizer.
+
+| Runtime | RAID parity | Clear mask | Set mask |
+| --- | ---: | ---: | ---: |
+| V8 | 46,437 (2.03×) | 82,069 (2.17×) | 79,650 (2.14×) |
+| JavaScriptCore | 47,508 (1.86×) | 88,997 (1.99×) | 79,587 (1.94×) |
+| Wago | 35,542 (1.37×) | 46,359 (1.27×) | 44,811 (1.24×) |
+
+At 100% density, the eight-vector schedule measured 0.79–0.85× the
+existing Wago profile at 1 MiB.
+[M4 measurements by density](results/arm64-sparse).
+
+```sh
+npm run build:transform
+arch=arm64
+size=1048576
+density=1
+export AS_SIMD_BITWISE_SUITE=bitwise-sparse
+sh corpora/bitmap/build-sparse.sh "$arch"
+input="build/bitwise-sparse/input-$size-$density.bin"
+out="build/bitwise-sparse/results-$arch/$size-$density"
+node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$input" "$size" "$density"
+python3 ~/benchmark-lock.py --wait --owner "as-simd: sparse bitmap updates" -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" "$size"
+node corpora/bitmap/report-bitwise-groups.mjs "$arch" "$input" "$out" "$size"
+```
+
+Build the current Wago stream runner for the suite. The build checks the
+group and compares aliasing and trapping calls against plain SIMD.
+Set `AS_SIMD_BITWISE_SUITE=bitwise-adaptive` to reproduce the sampling
+variant. With `AS_SIMD_SPARSE_UPDATES=1`, it uses sparse groups when at
+least three of four sampled vectors have no delta and retains the usual
+schedule for other inputs.
+
+At 1 MiB and 1% active chunks, sampling reached 1.67–2.08× the
+existing optimizer on V8, 1.86–1.93× on JavaScriptCore, and
+1.22–1.33× on Wago across the three workloads. The dense 1 MiB
+comparisons stayed within 4.3% of the existing optimizer across those
+runtimes. [M4 sampling measurements](results/arm64-adaptive).
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

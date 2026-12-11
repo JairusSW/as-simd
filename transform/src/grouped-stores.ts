@@ -58,7 +58,8 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "fold-bitwise" | "fold-end-index",
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "fold-bitwise" | "fold-end-index" |
+    "sparse-update" | "adaptive-sparse",
   copyAt: (
     expression: number,
     offsets: Map<number, number>,
@@ -127,6 +128,10 @@ export function groupVectorStores(
   }
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
+  const adaptiveSparse = kind === "adaptive-sparse";
+  const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
+  const update = skipUnchanged ? sparseUpdate(store.value, dst) : undefined;
+  if (skipUnchanged && !update) return 0;
 
   const reads = new Map<number, number>();
   let loadCount = 0;
@@ -214,6 +219,7 @@ export function groupVectorStores(
   const iterationLoads: number[][] = [];
   const bodySchedule: number[] = [];
   const partials: number[] = [];
+  const deltas: number[] = [];
   const nestedLeft = foldBitwise &&
     b.getExpressionId((b.getExpressionInfo(store.value) as b.BinaryInfo).left) === b.BinaryId;
   const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
@@ -221,6 +227,17 @@ export function groupVectorStores(
     let operation = copyAt(body[0], strides, i);
     if (addresses) operation = addresses.rewriteStore(operation);
     const copy = b.getExpressionInfo(operation) as b.StoreInfo;
+    if (update) {
+      const { op, left, right } = b.getExpressionInfo(copy.value) as b.BinaryInfo;
+      const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+      compute.push(m.local.set(slot, update === "left" ? right : left));
+      deltas.push(slot);
+      const delta = m.local.get(slot, b.v128);
+      raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op,
+        update === "left" ? left : delta, update === "left" ? delta : right));
+      stores.push(operation);
+      continue;
+    }
     if (wordGroup && (kind === "gp" || i % 2 === 0)) {
       for (const offset of [0, 8]) {
         const word = raw._BinaryenFunctionAddVar(func, b.i64);
@@ -259,7 +276,12 @@ export function groupVectorStores(
   }
   const prefix: number[] = [];
   let lastPair: number[] = [];
-  if (foldBitwise) {
+  if (update) {
+    // A zero delta makes the original value and the store unnecessary.
+    // The complete-span checks still account for those memory accesses.
+    const nonzero = deltas.map(delta => m.local.get(delta, b.v128)).reduce((a, b) => m.v128.or(a, b));
+    bodySchedule.push(...compute, m.if(m.v128.any_true(nonzero), m.block(null, stores)));
+  } else if (foldBitwise) {
     // Combine the first two streams pair by pair. Only the partial results
     // remain live while loading the third stream. Retire pairs in address
     // order so a forward-safe alias with the late input stays safe.
@@ -297,7 +319,7 @@ export function groupVectorStores(
     bodySchedule.push(...compute, ...stores);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed;
+  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged;
   const groups = () => get(savedCount);
   const backedge = endIndexed
     ? [m.br(label, m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(width * 16)), b.i32))]
@@ -355,6 +377,20 @@ export function groupVectorStores(
   const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
   const inRange = maxBlocks === undefined ? minimum :
     m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
+  if (adaptiveSparse) {
+    const position = raw._BinaryenFunctionAddVar(func, b.i32);
+    const indexed = new EndIndexedAddresses(m, strides, position);
+    const quarter = () => m.i32.shr_u(getCount(), m.i32.const(2));
+    const probes = [m.i32.const(0), ...[16, 32, 48].map(scale => m.i32.mul(quarter(), m.i32.const(scale)))];
+    const active = probes.map(offset => {
+      const sample = b.getExpressionInfo(indexed.rewriteStore(m.copyExpression(body[0]))) as b.StoreInfo;
+      const value = b.getExpressionInfo(sample.value) as b.BinaryInfo;
+      const delta = update === "left" ? value.right : value.left;
+      return m.block(null, [m.local.set(position, offset), m.v128.any_true(delta)], b.i32);
+    }).reduce((a, b) => m.i32.add(a, b));
+    // Sampling only chooses a schedule. Every group still tests its delta.
+    valid = m.if(valid, m.i32.le_u(active, m.i32.const(1)), m.i32.const(0));
+  }
   return m.if(
     inRange,
     m.block(null, [
@@ -370,6 +406,18 @@ export function groupVectorStores(
       ]) : loop),
     ]),
   );
+}
+
+function sparseUpdate(expr: number, dst: number): "left" | "right" | undefined {
+  const value = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (value.id !== b.BinaryId || ![b.OrVec128, b.XorVec128, b.AndNotVec128].includes(value.op)) return;
+  const usesDestination = (expr: number) => {
+    const load = b.getExpressionInfo(expr) as b.LoadInfo;
+    return load.id === b.LoadId && !load.offset && localIndex(load.ptr) === dst;
+  };
+  if (usesDestination(value.left)) return "left";
+  if (value.op !== b.AndNotVec128 && usesDestination(value.right)) return "right";
+  return undefined;
 }
 
 function bitwiseLoads(expr: number): number {

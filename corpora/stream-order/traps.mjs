@@ -5,6 +5,8 @@ const variants = [];
 const files = process.argv.slice(2);
 const largeGroups = files[0] === "--large-groups";
 if (largeGroups) files.shift();
+const sparseInputs = files[0] === "--sparse-inputs";
+if (sparseInputs) files.shift();
 if (!files.length)
   files.push(
     "build/corpora/stream-order.wasm",
@@ -68,12 +70,29 @@ for (const name of Object.keys(variants[0]).filter(
         })),
     );
   }
-  for (const [offsets, count] of cases) {
+  if (sparseInputs) {
+    const length = 16 * 257;
+    cases.push([[7000, 120, 25000], 257, true]);
+    for (const index of [0, 1, 2]) {
+      const offsets = [7000, 120, 25000];
+      offsets[index] = windowSize - length + 1;
+      cases.push([offsets, 257, true]);
+    }
+  }
+  for (const [offsets, count, sparse] of cases) {
     const result = variants.map((api) => {
       const size = api.memory.buffer.byteLength;
       const start = size - windowSize;
       const region = new Uint8Array(api.memory.buffer, start, windowSize);
       for (let i = 0; i < region.length; i++) region[i] = (i * 11 + 19) & 255;
+      if (sparse) {
+        for (const offset of offsets.slice(1)) {
+          // Keep the first group active, then force the skip check to
+          // contend with an otherwise neutral out-of-bounds access.
+          region.fill(0, offset, Math.min(offset + 16 * count, windowSize));
+        }
+        region[offsets[1]] = 0x81;
+      }
       const addresses = offsets.map((offset) => start + offset);
       let trapped = false;
       let returned;
