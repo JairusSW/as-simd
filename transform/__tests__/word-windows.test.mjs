@@ -9,14 +9,19 @@ writeFileSync(
   source,
   `
 import { v128_swar } from "../../assembly/v128/fallback";
-import { i8x16_swar, i16x8_swar, remember_i8x16_high, remember_i16x8_high } from "../../assembly/v128/lanes";
+import {
+  i8x16_swar, i16x8_swar, i32x4_swar,
+  remember_i8x16_high, remember_i16x8_high, remember_i32x4_high,
+} from "../../assembly/v128/lanes";
 export function high(): u64 { return v128_swar.take_hi(); }
 export function laneHigh(): u64 { return i8x16_swar.take_hi(); }
 export function halfwordHigh(): u64 { return i16x8_swar.take_hi(); }
+export function wordHigh(): u64 { return i32x4_swar.take_hi(); }
 export function prime(): void {
   v128_swar(0, 0x1234);
   remember_i8x16_high(0x5678);
   remember_i16x8_high(0x9abc);
+  remember_i32x4_high(0xdef0);
 }
 export function window(dst: usize, src: usize): void {
   v128.store(dst, i8x16.max_u(i8x16.max_u(v128.load(src, 4), v128.load(src, 5)), v128.load(src, 6)));
@@ -39,6 +44,14 @@ export function wideHalfword(dst: usize, src: usize): void {
     i16x8.max_s(i16x8.max_s(i16x8.max_s(v128.load(src), v128.load(src, 2)), v128.load(src, 4)),
       i16x8.max_s(v128.load(src, 6), v128.load(src, 8))),
     i16x8.max_s(v128.load(src, 10), v128.load(src, 12)),
+  ));
+}
+export function wideWord(dst: usize, src: usize): void {
+  v128.store(dst, i32x4.min_u(
+    i32x4.min_u(i32x4.min_u(v128.load(src, 4), v128.load(src, 8)),
+      i32x4.min_u(v128.load(src, 12), v128.load(src, 16))),
+    i32x4.min_u(i32x4.min_u(v128.load(src, 20), v128.load(src, 24)),
+      i32x4.min_u(i32x4.min_u(v128.load(src, 28), v128.load(src, 32)), v128.load(src, 36))),
   ));
 }
 `,
@@ -162,8 +175,8 @@ for (const variant of [baseline, direct, window, await compile("1", true)])
 const wider = [baseline, await compile("wide-tree"), await compile("wide-load"), await compile("wide-tree", true)];
 for (const variant of wider) variant.api.memory.grow(1);
 const initial = Uint8Array.from({ length: 128 }, (_, i) => (i * 229 + 94) & 255);
-for (const kernel of ["wideByte", "wideHalfword"]) {
-  for (const src of [0, 5, ...Array.from({ length: 16 }, (_, i) => 99 + i)]) {
+for (const [kernel, lastReadable] of [["wideByte", 108], ["wideHalfword", 100], ["wideWord", 76]]) {
+  for (const src of [0, 5, ...Array.from({ length: 16 }, (_, i) => lastReadable + i - 5)]) {
     for (const dst of [0, 3, 64, 119]) {
       const outputs = wider.map(({ api }) => {
         const start = api.memory.buffer.byteLength - initial.length;
@@ -177,7 +190,7 @@ for (const kernel of ["wideByte", "wideHalfword"]) {
           assert.ok(error instanceof WebAssembly.RuntimeError);
           trapped = true;
         }
-        return [trapped, bytes.slice(), api.high(), api.laneHigh(), api.halfwordHigh()];
+        return [trapped, bytes.slice(), api.high(), api.laneHigh(), api.halfwordHigh(), api.wordHigh()];
       });
       for (const actual of outputs.slice(1))
         assert.deepEqual(actual, outputs[0], `${kernel} ${src} ${dst}`);
