@@ -9,6 +9,7 @@ const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex
 const inputHash = hash(input);
 const suiteProfiles = {
   "affine-counts": ["plain", "control", "hand", "auto2", "auto4", "auto8", "wide4"],
+  "affine-counts-preset": ["plain", "control", "handwide", "selected"],
   "buffer-addressing-auto": ["plain", "control", "end", "auto4", "auto8"],
   "buffer-addressing": ["plain", "control", "cursor", "index", "end", "aligned"],
   "buffer-addressing-preset": ["plain", "hand", "control", "auto"],
@@ -42,7 +43,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts|buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -68,7 +69,7 @@ for (const file of readdirSync(receipts)) {
   const moduleHash = profile => hash(join(dir, (adler ? "app-" : byteDots ? "dot-" : "") + profile + ".wasm"));
   const bufferKernels = suite.startsWith("buffer-addressing") && !bufferPreset;
   const kernels = adler ? 1 : guardedDots ? 2 : constantDots || bufferKernels ? 5 :
-    byteDots || suite === "affine-counts" ? 4 : 24;
+    byteDots || suite.startsWith("affine-counts") ? 4 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);
@@ -96,7 +97,8 @@ for (const file of readdirSync(receipts)) {
     const pairPreset = suite === "stream-pairs" && arch === "arm64" && engine === "v8";
     assert.ok((profiles.includes(profile) && profile !== "control") ||
       (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)));
-    const comparison = strictDots ? ["relaxed", profile] : compact ? ["pipeline4", profile] :
+    const comparison = suite === "affine-counts-preset" ? ["handwide", profile] :
+      strictDots ? ["relaxed", profile] : compact ? ["pipeline4", profile] :
       profile === "auto-hand" ? ["hand", "auto"] :
       ["control", profile === "control-repeat" ? "control" : profile];
     const hashes = comparison.map(moduleHash);

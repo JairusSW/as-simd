@@ -13,12 +13,13 @@ const bmp = text.replace(/[\u{10000}-\u{10ffff}]/gu, "\ufffd");
 writeFileSync(process.argv[3], Buffer.from(bmp, "utf16le"));
 JS
 "$asc" corpora/affine-counts/index.ts --config none --enable simd -O3 --exportRuntime -o "$dir/plain.wasm"
-"$asc" corpora/affine-counts/hand.ts --config none --enable simd -O3 --exportRuntime -o "$dir/hand.wasm"
+"$asc" corpora/affine-counts/hand.ts --use WIDE=0 --config none --enable simd -O3 --exportRuntime -o "$dir/hand.wasm"
+"$asc" corpora/affine-counts/hand.ts --use WIDE=1 --config none --enable simd -O3 --exportRuntime -o "$dir/handwide.wasm"
 "$asc" corpora/affine-counts/live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
 for engine in v8 jsc wago; do
   output="$dir/$arch/$engine"
   mkdir -p "$output"
-  cp "$dir/plain.wasm" "$dir/hand.wasm" "$output/"
+  cp "$dir/plain.wasm" "$dir/hand.wasm" "$dir/handwide.wasm" "$output/"
   for mode in control auto2 auto4 auto8 wide4; do
     lanes=8
     case "$mode" in
@@ -34,7 +35,7 @@ for engine in v8 jsc wago; do
       test "$(grep -c 'loop \$[^ ]*-affine-count$' "$output/$mode.wat")" -eq 4
     fi
   done
-  node corpora/affine-counts/check.mjs apps "$output"/plain.wasm "$output"/hand.wasm \
+  node corpora/affine-counts/check.mjs apps "$output"/plain.wasm "$output"/hand*.wasm \
     "$output"/control.wasm "$output"/auto*.wasm "$output"/wide4.wasm
 done
 for lanes in 8 16; do
