@@ -2,6 +2,7 @@ import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBat
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { scheduleUtf16Length } from "./utf-length.js";
 import { schedulePackedJsonStrings } from "./packed-json-strings.js";
+import { scheduleJsonStructural } from "./json-structural.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -64,6 +65,12 @@ export default class AsSimdTransform extends Transform {
             !options.hasFeature(32) && !options.hasFeature(32768) &&
             !options.sharedMemory && !options.globalAliases?.size;
         const canSpecialize = privateMemory && options.hasFeature(16);
+        const jsonStructural = process.env["AS_SIMD_JSON_STRUCTURAL"];
+        if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits") &&
+            scheduleJsonStructural(parser, jsonStructural) &&
+            process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+            console.error("[as-simd] carried SIMD JSON escape masks across windows");
+        }
         const jsonStrings = process.env["AS_SIMD_PACKED_JSON_STRINGS"];
         if (canSpecialize && (jsonStrings === "gp" || jsonStrings === "simd" || jsonStrings === "both") &&
             schedulePackedJsonStrings(parser, jsonStrings) &&
