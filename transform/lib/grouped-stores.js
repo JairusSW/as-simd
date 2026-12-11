@@ -62,7 +62,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             return 0;
     }
     const pairMixed = kind === "pairs-mixed";
-    const foldBitwise = kind === "fold-bitwise";
+    const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index";
     const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
     if (wordGroup) {
         const inputs = bitwiseLoads(store.value);
@@ -138,7 +138,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
         kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
     const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
-    const endIndexed = kind === "end-index";
+    const endIndexed = kind === "end-index" || kind === "fold-end-index";
     if (!independent(store.value) || !reads.size ||
         ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;

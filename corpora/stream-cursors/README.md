@@ -295,6 +295,48 @@ previous transform and stayed within 1.1% of handwritten SIMD or better.
 Pass `--ternary-preset` to reproduce the direct handwritten comparison.
 [Preset samples](ternary-results/arm64-preset).
 
+### Folded loops with a shared displacement
+
+`AS_SIMD_GROUPED_STORES=fold4rend` or `fold8rend` keeps the partial-result
+schedule and uses one negative byte displacement for all input and output
+addresses. Before entering the loop, the span check proves that the grouped
+loads and stores fit in memory and that reordering preserves forward
+overlap. The original loop handles other spans and the last few vectors.
+
+The addressing sweep pairs the same folding width with and without the
+shared displacement. It also includes a direct handwritten comparison.
+
+On ARM64 Wago, the shared displacement raised the three four-vector
+folded kernels by 16–17% at 16 KiB and 7–11% at 64 KiB. At 1 MiB,
+all three stayed within 1%. The eight-vector loop gained roughly 5% at
+64 KiB. [Four-vector results](ternary-results/addressing-arm64-4),
+[eight-vector results](ternary-results/addressing-arm64-8).
+
+ARM64 Wago now selects four-vector folding with the shared displacement
+for inputs from 4 to 64 KiB. In the direct default comparison, the three
+kernels gained 10–11% at 4 KiB, 23–25% at 16 KiB, and 11–12% at 64 KiB.
+The 16 KiB RAID parity kernel reached 21,848 MiB/s from 17,538. The 1 MiB
+comparison stayed within 1.2%. [Default comparison](ternary-results/addressing-arm64-selected).
+Set `AS_SIMD_FOLD_END_INDEX=0` to disable the short-buffer schedule.
+
+```sh
+arch=arm64
+width=4
+export AS_SIMD_TERNARY_MODULES="build/stream-ternary-addressing/$width"
+out="$AS_SIMD_TERNARY_MODULES/results-$arch"
+node corpora/stream-cursors/build-ternary.mjs "$arch" addressing "$width"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: folded loop addressing' -- \
+  sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json "$out" \
+    "$WAGO_STREAM_RUNNER" --ternary-addressing 16384 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+Use the `addressing-current` build mode and a separate output directory to
+compare with the runtime's default transform. Use `addressing-selected`
+on ARM64 to compare the default with the short-buffer selection disabled.
+
+### Reproduce the original sweep
+
 ```sh
 node corpora/stream-cursors/build-ternary.mjs "$arch"
 out="build/stream-ternary/results-$arch"

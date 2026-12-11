@@ -19,13 +19,17 @@ elif [ "${1:-}" = --pipeline ]; then
   suite=stream-pipeline
   root=build/stream-pipeline
   profiles="plain hand tiles4 tiles8r pipeline4 pipeline8r"
-elif [ "${1:-}" = --ternary ] || [ "${1:-}" = --ternary-preset ]; then
+elif [ "${1:-}" = --ternary ] || [ "${1:-}" = --ternary-preset ] || [ "${1:-}" = --ternary-addressing ]; then
   mode=$1
   shift
   suite=stream-ternary
-  root=build/stream-ternary
+  root=${AS_SIMD_TERNARY_MODULES:-build/stream-ternary}
   profiles="plain hand loads4r pairs4m gp4 fold4r fold8r fold16r"
-  if [ "$mode" = --ternary-preset ]; then
+  if [ "$mode" = --ternary-addressing ]; then
+    root=${AS_SIMD_TERNARY_MODULES:-build/stream-ternary-addressing}
+    suite=stream-ternary-preset
+    profiles="auto auto-hand"
+  elif [ "$mode" = --ternary-preset ]; then
     profiles="auto auto-hand"
     if [ "$arch" = arm64 ]; then
       engines=node

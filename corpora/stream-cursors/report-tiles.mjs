@@ -61,7 +61,9 @@ for (const file of readdirSync(receipts)) {
   const strictDots = suite === "strict-byte-dots" || guardedDots;
   const adler = suite.startsWith("adler-");
   const bufferPreset = suite === "buffer-addressing-preset";
-  const dir = byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
+  const ternaryRoot = suite.startsWith("stream-ternary") ? process.env.AS_SIMD_TERNARY_MODULES : undefined;
+  const dir = ternaryRoot ? join(ternaryRoot, arch, engine) :
+    byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
     bufferPreset ? join("build/buffer-addressing", "preset") :
     suite.startsWith("word-capture") ? join("build/word-captures", arch) :
     suite === "word-lane-algebra" || suite === "adler-groups"

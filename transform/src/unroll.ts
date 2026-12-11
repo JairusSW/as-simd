@@ -404,12 +404,20 @@ export class VectorLoopUnroller {
         process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
         process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
         process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
+      const copyAt = (store: number, offsets: Map<number, number>, index: number) =>
+        new InductionOffsets(this.module, offsets, index).copy(store);
+      const folded = process.env["AS_SIMD_FOLD_END_INDEX"] !== "0"
+        ? groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+          loop.name + "-as-simd-fold-end-index", 4, "fold-end-index",
+          copyAt, undefined, 4096) : 0;
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
         loop.name + "-as-simd-end-index", 4, "end-index",
-        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
-        undefined, undefined, 4096);
-      // Keep the normal grouped schedule for short buffers and unsafe spans.
-      if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, reuseWindows, false)]);
+        copyAt, undefined, undefined, 4096);
+      // Preserve the larger-buffer schedule and the original tail for unsafe spans.
+      if (folded || fast) return this.module.block(null, [
+        ...[folded, fast].filter(Boolean),
+        this.rewrite(expr, func, tail, grouped, reuseWindows, false),
+      ]);
     }
     if (header && grouped && !tail && body.length && target === "x64" &&
         process.env["AS_SIMD_BITWISE_LOADS"] === "1" && (engine === "wago" || engine === "jsc")) {
@@ -452,8 +460,9 @@ export class VectorLoopUnroller {
     const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
     const endGroup = /^end([48])$/.exec(group ?? "");
     const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
-    const foldGroup = /^fold(4|8|16)r$/.exec(group ?? "");
-    const kind = foldGroup ? "fold-bitwise" : wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
+    const foldGroup = /^fold(4|8|16)r(end)?$/.exec(group ?? "");
+    const kind = foldGroup ? (foldGroup[2] ? "fold-end-index" : "fold-bitwise") :
+      wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
       endGroup ? "end-index" :
       pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
       pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :

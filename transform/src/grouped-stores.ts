@@ -58,7 +58,7 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "fold-bitwise",
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "fold-bitwise" | "fold-end-index",
   copyAt: (
     expression: number,
     offsets: Map<number, number>,
@@ -96,7 +96,7 @@ export function groupVectorStores(
       return 0;
   }
   const pairMixed = kind === "pairs-mixed";
-  const foldBitwise = kind === "fold-bitwise";
+  const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index";
   const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
   if (wordGroup) {
     const inputs = bitwiseLoads(store.value);
@@ -172,7 +172,7 @@ export function groupVectorStores(
   const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
     kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
   const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
-  const endIndexed = kind === "end-index";
+  const endIndexed = kind === "end-index" || kind === "fold-end-index";
   if (!independent(store.value) || !reads.size ||
       ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   // Larger expression trees need their intermediate vector registers.
