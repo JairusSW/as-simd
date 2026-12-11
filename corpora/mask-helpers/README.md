@@ -171,10 +171,12 @@ done
 
 ## Arbitrary intervals on the SIMD-free fallback
 
-Set `AS_SIMD_GENERAL_WORD_RANGES=1` to fuse uniform lane intervals with
-arbitrary lengths, strict comparisons, and literal-first operands. The fused
-code biases each lane to zero and uses a guard-bit addition to check the upper
-limit. It preserves the comparison and conjunction scratch words.
+The ARM64 and x64 speed profiles fuse `all_true(and(lower, upper))` in
+SIMD-free builds, including arbitrary lengths, strict comparisons, and
+literal-first operands. The fused code biases each lane to zero and uses a
+guard-bit addition to check the upper limit. It preserves the comparison and
+conjunction scratch words. Set `AS_SIMD_GENERAL_WORD_RANGES=0` to use the
+previous limited range matcher.
 
 At 64 KiB on M4 Max, the fused fallback gained 1.84–1.95× on V8, 1.52–1.76×
 on JavaScriptCore, and 1.90–2.00× on Wago against the matched unfused
@@ -186,7 +188,8 @@ On Ryzen at the same size, the corresponding gains were 2.05–2.16× on V8,
 kernels went from 4,345–4,514 MiB/s to 8,069–8,091 MiB/s. [Ryzen
 samples and per-kernel rates](results/x64-general-words).
 
-The same option fuses `bitmask(and(lower, upper))` into packed lane flags.
+Set `AS_SIMD_GENERAL_WORD_RANGES=1` to also fuse
+`bitmask(and(lower, upper))` into packed lane flags.
 This lets counting and filtering code consume a scalar mask while preserving
 the two scratch words. At 64 KiB on M4 Max, three lane-count kernels gained
 1.11–1.28× on V8, 1.13–1.31× on JavaScriptCore, and 1.24–1.56× on Wago

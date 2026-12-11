@@ -15,7 +15,7 @@ const out = `${root}/${arch}/${engine}`;
 mkdirSync(out, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AS_SIMD_")));
 const modules = [];
-const profiles = general ? ["plain", "word-control", "word-range"] :
+const profiles = general ? ["plain", "word-control", "word-range", "word-default"] :
   ["plain", "hand", "simd-control", "simd-range", "simd-default", "word-control", "word-range", "word-default"];
 for (const profile of profiles) {
   const file = out + "/" + profile + ".wasm";
@@ -50,6 +50,7 @@ if (general) {
   const control = bodies("word-control");
   const fused = bodies("word-range");
   for (const [i, name] of functions.entries()) assert.notEqual(fused[i], control[i], name);
+  assert.deepEqual(bodies("word-default"), masks ? control : fused);
 } else {
   assert.deepEqual(readFileSync(`${out}/word-default.wasm`), readFileSync(`${out}/word-range.wasm`));
   const control = bodies("simd-control");

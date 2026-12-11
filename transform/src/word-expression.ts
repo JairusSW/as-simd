@@ -572,13 +572,14 @@ export function lowerWordExpressions(
   const maskHelpers = maskHelperMode === "1"
     ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
   const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
-  const generalRanges = process.env["AS_SIMD_GENERAL_WORD_RANGES"] === "1";
+  const generalRangeOption = process.env["AS_SIMD_GENERAL_WORD_RANGES"];
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
   const target = simdTarget();
+  const tunedWords = speedBuild && (target === "arm64" || target === "x64");
   const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
-    (speedBuild && (target === "arm64" || target === "x64") ? "1" : "0")) === "1";
+    (tunedWords ? "1" : "0")) === "1";
   const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
     (target === "x64" && localsMode === undefined && splitCaptures && !splitLocals ? "wide" : undefined);
   const reverse: { prefix: string; mode: ReverseMode } | undefined =
@@ -1185,6 +1186,8 @@ export function lowerWordExpressions(
       }
       const reductionType = reduce?.startsWith("bitmask") ? "i32" : "bool";
       const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : node.args[0];
+      const generalRanges = generalRangeOption === "1" ||
+        (generalRangeOption === undefined && tunedWords && reductionType === "bool");
       const range = wordRanges && reduce && rangeInput
         ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges, generalRanges) : undefined;
       let result: string | undefined;
