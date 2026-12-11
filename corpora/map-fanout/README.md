@@ -46,6 +46,30 @@ byte length of one input span.
 archived samples against the rebuilt modules and prints the paired rates.
 Pass the capture directory as the last argument for a fresh run.
 
+### Ryzen 7 7800X3D results
+
+Rates are MiB/s of input at 64 KiB. The JavaScript runtimes ran the
+handwritten four-vector loop and grouped automatic loop in separate
+comparisons with plain SIMD.
+
+| Runtime | Operation | Plain SIMD → grouped SIMD | Handwritten four-vector SIMD |
+| --- | --- | ---: | ---: |
+| V8 | Exposure and highlights | 14,129 → 30,203 | 16,417 |
+| V8 | PCM mix and residual | 16,765 → 28,136 | 21,496 |
+| V8 | Complex gain and conjugation | 16,358 → 33,378 | 20,016 |
+| JavaScriptCore | Exposure and highlights | 16,025 → 30,091 | 27,558 |
+| JavaScriptCore | PCM mix and residual | 15,032 → 27,642 | 26,450 |
+| JavaScriptCore | Complex gain and conjugation | 17,150 → 32,776 | 31,451 |
+| Wago | Exposure and highlights | 10,728 → 19,103 | 15,041 |
+| Wago | PCM mix and residual | 9,261 → 18,064 | 15,427 |
+| Wago | Complex gain and conjugation | 11,415 → 22,242 | 17,700 |
+
+The grouped SIMD schedule gained 1.68–2.14× across these nine
+comparisons. Mixed complex gain and conjugation reached **21,047 MiB/s
+on V8, 23,384 MiB/s on JavaScriptCore, and 16,011 MiB/s on Wago**.
+It beat plain SIMD in each paired run. Grouped SIMD was faster on all
+three engines. [Ryzen samples](results).
+
 ### M4 Max results
 
 Throughput in MiB/s for complex gain and conjugation. Each JavaScript
