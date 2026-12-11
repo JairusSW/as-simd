@@ -131,6 +131,19 @@ The optimized Wago sample and word windows also beat the handwritten
 comparisons at 21,981 and 21,954 MiB/s. The JavaScript gains against the
 matched controls were 1–3%. [Raw samples](results/arm64-unsigned-simd).
 
+### M4 Max SIMD-free results
+
+The same 64 KiB input through the SIMD polyfill, measured in MiB/s.
+Each cell gives the matched fallback control followed by unsigned fusion.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Luminance window | 480 → 553 | 607 → 644 | 406 → 460 |
+| Sample window | 499 → 556 | 630 → 648 | 407 → 461 |
+| Word window | 498 → 556 | 620 → 647 | 407 → 454 |
+
+[Raw samples](results/arm64-unsigned-words).
+
 ```sh
 for engine in v8 jsc wago; do
   node corpora/mask-helpers/build-unsigned.mjs "$arch" "$engine"

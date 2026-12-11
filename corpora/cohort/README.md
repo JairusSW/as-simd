@@ -26,6 +26,7 @@ VM activity. The raw receipts include a process snapshot for each run.
 | JavaScriptCore | 64 KiB | 18,678 | 34,057 | 61,205 | 20 of 24 |
 | JavaScriptCore | 1 MiB | 17,900 | 27,308 | 46,722 | 11 of 24 |
 | Wago | 64 KiB | 12,363 | 24,021 | 32,901 | 13 of 24 |
+| Wago | 1 MiB | 13,431 | 27,329 | 38,920 | 23 of 24 |
 
 [V8 rates for all 24 programs](results/arm64/v8-summary.jsonl),
 [JavaScriptCore rates for all 24 programs](results/arm64/jsc-summary.jsonl),
