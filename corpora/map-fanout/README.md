@@ -137,6 +137,13 @@ receipts. [Raw samples and per-engine comparisons](forward-results/arm64-join).
 The ARM64 Wago speed profile selects grouped forwarding for a three-pass
 join. Set `AS_SIMD_MAP_FORWARD_JOIN=0` to disable this selection.
 
+On Ryzen at 1 MiB, grouped forwarding reached **1.74–1.90× plain SIMD**
+on V8 and **1.78–1.87×** on JavaScriptCore. It beat the two-pass control
+by 27–32% across those runtimes. Wago's interleaved schedule reached
+**11,704 MiB/s** for stereo mixing and **10,674 MiB/s** for frame
+highlight changes, or **1.75×** and **1.69×** plain SIMD.
+[Ryzen three-pass samples](forward-results/x64-join).
+
 ```sh
 arch=arm64
 export AS_SIMD_FANOUT_MODULES=build/map-join
@@ -202,6 +209,19 @@ come from the direct plain-SIMD comparison.
 The paired handwritten comparisons put the defaults **24–39% ahead**
 across the six engine and workload combinations.
 [Default-profile samples](forward-results/arm64-statistics-selected).
+
+On Ryzen at 1 MiB, the scalar-count schedule reached **2.20–2.85× plain
+SIMD**. The packed variant could help individual cases, but did not win
+consistently across workloads. The following rates use the scalar-count
+schedule and compare it with plain SIMD in MiB/s.
+
+| Engine | PCM plain SIMD | PCM fused | Luminance plain SIMD | Luminance fused |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 7,330 | 16,133 | 7,616 | 18,268 |
+| JavaScriptCore | 7,668 | 18,814 | 8,582 | 20,586 |
+| Wago | 4,174 | 11,011 | 4,302 | 12,251 |
+
+[Ryzen statistics samples](forward-results/x64-statistics).
 
 ```sh
 arch=arm64
