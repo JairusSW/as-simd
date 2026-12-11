@@ -320,11 +320,16 @@ export class VectorLoopUnroller {
                 return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, false)]);
         }
         const engine = process.env["AS_SIMD_ENGINE"];
+        const target = simdTarget();
         const group = process.env["AS_SIMD_GROUPED_STORES"] ??
-            (simdTarget() === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
-        const kind = group === "i16-pair" || group === "bitwise" ? group : "all";
+            (target === "arm64" && engine === "wago" ? "loadsAuto" :
+                target === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
+        const loadGroup = /^loads([248])(r?)$/.exec(group ?? "");
+        const kind = group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
+            loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
         if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", group === "8" ? 8 : 4, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+            const width = group === "loadsAuto" ? "auto" : loadGroup ? Number(loadGroup[1]) : group === "8" ? 8 : 4;
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", width, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
                 return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
         }
@@ -535,7 +540,6 @@ export class VectorLoopUnroller {
             : 0;
         if (lookup)
             template = [lookup];
-        const target = simdTarget();
         const portableMix = (!target || target === "arm64") && process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
         const mixed = template.length === 1 &&
             factor >= 4 &&

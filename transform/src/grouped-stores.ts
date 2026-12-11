@@ -1,4 +1,29 @@
 import b from "assemblyscript/binaryen";
+import { ExpressionRewriter } from "./visitor.js";
+
+const raw = b as unknown as {
+  _BinaryenFunctionAddVar(func: number, type: number): number;
+  _BinaryenStoreSetValue(expr: number, value: number): void;
+};
+
+class HoistVectorLoads extends ExpressionRewriter {
+  readonly loads: number[] = [];
+
+  constructor(module: b.Module, private readonly func: number) {
+    super(module);
+  }
+
+  schedule(expr: number): number {
+    return this.visit(expr);
+  }
+
+  protected rewrite(expr: number): number {
+    if (b.getExpressionId(expr) !== b.LoadId) return expr;
+    const local = raw._BinaryenFunctionAddVar(this.func, b.v128);
+    this.loads.push(this.module.local.set(local, expr));
+    return this.module.local.get(local, b.v128);
+  }
+}
 
 /** Calculate several independent vectors before placing any of their stores. */
 export function groupVectorStores(
@@ -8,8 +33,8 @@ export function groupVectorStores(
   count: number,
   savedCount: number,
   label: string,
-  factor: number,
-  kind: "all" | "i16-pair" | "bitwise",
+  factor: number | "auto",
+  kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc",
   copyStore: (
     store: number,
     offsets: Map<number, number>,
@@ -26,6 +51,7 @@ export function groupVectorStores(
   if (
     store.id !== b.StoreId ||
     store.bytes !== 16 ||
+    store.isAtomic ||
     store.offset !== 0 ||
     b.getExpressionType(store.value) !== b.v128
   )
@@ -67,6 +93,7 @@ export function groupVectorStores(
   if (dst === undefined || !strides.has(dst)) return 0;
 
   const reads = new Map<number, number>();
+  let loadCount = 0;
   function independent(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
     if (n.type !== b.v128) return false;
@@ -82,6 +109,7 @@ export function groupVectorStores(
         )
           return false;
         reads.set(ptr, Math.max(reads.get(ptr) ?? 0, load.offset >>> 0));
+        loadCount++;
         return true;
       }
       case b.ConstId:
@@ -98,11 +126,10 @@ export function groupVectorStores(
         return false;
     }
   }
-  if (!independent(store.value) || !reads.size) return 0;
-  const raw = b as unknown as {
-    _BinaryenFunctionAddVar(func: number, type: number): number;
-    _BinaryenStoreSetValue(expr: number, value: number): void;
-  };
+  const groupLoads = kind === "loads" || kind === "loads-desc";
+  if (!independent(store.value) || !reads.size ||
+      (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
+  const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const get = (index: number) => m.local.get(index, b.i32);
   const getCount = () => get(count);
   const bytes = raw._BinaryenFunctionAddVar(func, b.i64);
@@ -132,22 +159,39 @@ export function groupVectorStores(
   }
   const compute: number[] = [];
   const stores: number[] = [];
-  for (let i = 0; i < factor; ++i) {
+  const streams: number[][] = [];
+  for (let i = 0; i < width; ++i) {
     const operation = copyStore(body[0], strides, i);
     const value = (b.getExpressionInfo(operation) as b.StoreInfo).value;
-    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
-    compute.push(m.local.set(slot, value));
-    raw._BinaryenStoreSetValue(operation, m.local.get(slot, b.v128));
+    if (groupLoads) {
+      const schedule = new HoistVectorLoads(m, func);
+      raw._BinaryenStoreSetValue(operation, schedule.schedule(value));
+      streams.push(schedule.loads);
+    } else {
+      const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+      compute.push(m.local.set(slot, value));
+      raw._BinaryenStoreSetValue(operation, m.local.get(slot, b.v128));
+    }
     stores.push(operation);
   }
-  const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(factor));
-  const counted = kind === "bitwise";
+  if (groupLoads) {
+    // Accessing the farthest lane first lets a backend reuse that bounds check
+    // for the lower offsets. The complete-span guard already proved all accesses.
+    if (kind === "loads-desc") {
+      streams.reverse();
+      stores.reverse();
+    }
+    for (let input = 0; input < loadCount; ++input)
+      for (const iteration of streams) compute.push(iteration[input]);
+  }
+  const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
+  const counted = kind === "bitwise" || groupLoads;
   const groups = () => get(savedCount);
   const backedge = counted
     ? [m.br(label, m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32))]
-    : [m.local.set(count, m.i32.sub(getCount(), m.i32.const(factor))), m.br(label, canGroup())];
+    : [m.local.set(count, m.i32.sub(getCount(), m.i32.const(width))), m.br(label, canGroup())];
   const advance = [...strides.keys()].map((i) =>
-    m.local.set(i, m.i32.add(get(i), m.i32.const(factor * 16))),
+    m.local.set(i, m.i32.add(get(i), m.i32.const(width * 16))),
   );
   const loop = m.loop(
     label,
@@ -159,7 +203,7 @@ export function groupVectorStores(
     ]),
   );
   return m.if(
-    m.i32.ge_u(getCount(), m.i32.const(counted ? 256 : factor * 4)),
+    m.i32.ge_u(getCount(), m.i32.const(counted ? 256 : width * 4)),
     m.block(null, [
       m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
       m.local.set(
@@ -167,8 +211,8 @@ export function groupVectorStores(
         m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)),
       ),
       m.if(valid, counted ? m.block(null, [
-        m.local.set(savedCount, m.i32.shr_u(getCount(), m.i32.const(Math.log2(factor)))),
-        m.local.set(count, m.i32.and(getCount(), m.i32.const(factor - 1))),
+        m.local.set(savedCount, m.i32.shr_u(getCount(), m.i32.const(Math.log2(width)))),
+        m.local.set(count, m.i32.and(getCount(), m.i32.const(width - 1))),
         loop,
       ]) : loop),
     ]),
