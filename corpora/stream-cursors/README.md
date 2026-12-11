@@ -61,6 +61,38 @@ node corpora/byte-windows/report-native.mjs build/window-native build/twitter.mi
 
 Use the stream runner and the pinned Wago revision below.
 
+### Single-input vector loops
+
+The ARM64 Wago profile also selects eight-vector groups for single-load
+stores that apply a unary or binary vector operation. Set
+`AS_SIMD_STREAM_FACTOR=4` to restore four-vector groups. The width sweep
+compared normal loop counts, group counts, and cursor termination at four,
+eight, and sixteen vectors. Eight vectors gave comparable throughput to
+sixteen with a smaller loop body. The byte-shuffle kernel kept four vectors.
+
+On M4 Max at 1 MiB, six kernels reached 1.61–1.65× plain SIMD. Rates are
+MiB/s of input from medians combined across both module orders.
+
+| Kernel | Plain SIMD | Handwritten SIMD | Four-vector control | Automatic |
+| --- | ---: | ---: | ---: | ---: |
+| PCM magnitude | 25,447 | 35,467 | 35,484 | 41,712 |
+| Luma brightness | 25,789 | 35,797 | 35,517 | 41,965 |
+| Image threshold | 25,517 | 35,734 | 35,764 | 41,591 |
+| Float gain | 25,570 | 35,496 | 35,731 | 41,662 |
+| Float bias | 25,757 | 35,587 | 35,835 | 41,430 |
+| Complex conjugation | 25,357 | 35,365 | 35,391 | 41,849 |
+
+At 64 KiB, the new schedule gained 8–11% over the prior transform. At
+64–1,024 bytes it stayed within 2%. Across the full cohort, the combined
+ARM64 Wago profile reached 2.34× plain SIMD at 64 KiB and 2.54× at 1 MiB.
+Thirteen and eighteen programs reached 1.5× at the two sizes.
+[64 KiB](../results/arm64-window-unary-wago-forward-65536.jsonl),
+[1 MiB](../results/arm64-window-unary-wago-forward-1048576.jsonl),
+[Short inputs](../results/arm64-window-unary-wago-forward-256.jsonl).
+
+Pass `unary` to `arm64-wago-build.sh` and `--unary` before the payload
+argument to `arm64-wago-measure.sh` to reproduce this comparison.
+
 ## Reproduce
 
 Use the [pinned compiler and payload](../README.md#build-the-24-standalone-programs). The build checks outputs against plain SIMD, including aliases, unaligned pointers, loop tails, partial writes on traps and live loop variables.

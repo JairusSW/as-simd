@@ -107,7 +107,7 @@ The x64 profile ranged from 1.33× to 3.28× plain SIMD. JSON escape counting in
 
 The current x64 Wago profile uses a larger loop group for PCM mixing and luma blending at 4 KiB and above. The earlier build below retains the original four-vector schedule for reproduction. [Current Wago results and size sweep](stream-cursors).
 
-The ARM64 Wago profile reuses neighboring vectors in three-tap byte filters and groups multi-input vector stores in sets of eight. The 24-program geometric mean reached 2.28× plain SIMD at 64 KiB and 2.44× at 1 MiB, with 12 programs reaching 1.5× at each size. [Byte filter timings](byte-windows#arm64-wago-profile), [complete ARM64 Wago cohort](stream-cursors#arm64-wago).
+The ARM64 Wago profile reuses neighboring vectors in three-tap byte filters and groups eligible vector stores in sets of eight. The 24-program geometric mean reached 2.34× plain SIMD at 64 KiB and 2.54× at 1 MiB, with 13 and 18 programs reaching 1.5× at the respective sizes. [Byte filter timings](byte-windows#arm64-wago-profile), [complete ARM64 Wago cohort](stream-cursors#single-input-vector-loops).
 
 Run `npm run build:transform && sh corpora/applications/wago-build.sh`. Build the stream runner using the [Wago setup](stream-order#reproduce), pass `build/corpora/wago-applications` as the module directory and add `cohort` as the final argument. The recorded revision is `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Run both orders under the host lock and save the outputs as `hub-wago-applications-forward.jsonl` and `hub-wago-applications-reverse.jsonl`. Run `node corpora/applications/wago-report.mjs build/twitter.min.json` against the archived receipts to verify the rebuilt module digests and calculate all rates.
 
