@@ -10,7 +10,7 @@ const variants = await Promise.all(paths.map(async path => {
   return { api, start, view: new DataView(api.memory.buffer, start, 65536) };
 }));
 
-const kernels = live === "live" ? ["live", "byteTotal", "dependent"] :
+const kernels = live === "live" ? ["live", "byteTotal", "strict", "dependent"] :
   ["bmpByteLength", "jsonEscapeCount", "jsonSpaceCount", "nonAsciiUtf16"];
 const patterns = [
   () => 0, () => 32, () => 0xffff, i => [9, 10, 13, 34, 92, 127, 128, 2047, 2048, 0x8000][i % 10],

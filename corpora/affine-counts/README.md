@@ -34,6 +34,24 @@ The sweep forced the candidate on all four programs. The M4 ran on battery
 with concurrent virtualization activity.
 [M4 sweep samples](results/arm64), [Ryzen sweep samples](results/x64).
 
+## Selected profiles
+
+ARM64 V8, JavaScriptCore, and Wago select the four halfword accumulators
+for these scans. AMD64 V8 selects the schedule for counted halfword
+loops, and AMD64 Wago selects it for counted loops with one unweighted
+halfword predicate. AMD64 JavaScriptCore keeps its previous schedule.
+
+On the M4 Max at 64 KiB, the default and matched handwritten halfword
+loop reached **52,559 vs 35,705 MiB/s on V8**, **52,338 vs 52,163 MiB/s on
+JavaScriptCore**, and **32,532 vs 27,099 MiB/s on Wago**. These are means
+across the same four programs. [M4 paired samples](preset-results/arm64).
+
+The build verified the affected function bodies against the measured
+schedules. The original 24-program module and the actual utf-as length
+module at `ed2a0b277ac90850c644b6d5f99c4f6c139a0345` remained byte-identical
+as the new rule was enabled. The BMP benchmark isolates the sizing
+calculation from surrogate validation in the complete library.
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter fixture](../README.md#build-the-24-standalone-programs).
@@ -55,3 +73,10 @@ Use `arch=x64` on AMD64. The reporter verifies both execution orders, module
 and input hashes, and sample medians. Build checks compare outputs against
 plain SIMD and a scalar oracle for unaligned inputs, all-match lanes, batch
 boundaries, live locals, wrapping totals, and memory traps.
+
+Use `sh corpora/affine-counts/build-preset.sh "$arch"` to check the defaults
+against the measured code and to build the handwritten head-to-head.
+Under the shared host lock, run `measure-preset.sh` with the same arguments
+as `measure.sh`, choosing a new output directory. Set `AS_SIMD_BATCH_AFFINE=0`
+to disable the rule, or pass `2`, `4`, or `8` with
+`AS_SIMD_BATCH_AFFINE_LANES=8|16` to choose an experimental layout.

@@ -19,6 +19,16 @@ export function byteTotal(p: usize, blocks: u32, seed: u32): u32 {
   return total;
 }
 
+export function strict(p: usize, blocks: u32, seed: u32): u32 {
+  let total = seed;
+  const end = p + (<usize>blocks << 4);
+  while (p < end) {
+    total += 5 + popcnt(i16x8.bitmask(v128.load(p)));
+    p += 16;
+  }
+  return total ^ <u32>p;
+}
+
 export function dependent(p: usize, blocks: u32, seed: u32): u32 {
   let total = seed;
   while (blocks--) {

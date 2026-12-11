@@ -29,6 +29,8 @@ The byte-window corpus compares native SIMD, two-word SWAR, optimized unsigned b
 
 The buffer-addressing corpus compares independent cursors, a shared index, end-relative addressing, and cache-line alignment on five audio, image and bitmap operations. [Throughput and reproduction](buffer-addressing).
 
+The affine-counts corpus benchmarks UTF-16 text sizing, non-ASCII counting, and two JSON character scans on V8, JavaScriptCore, and Wago. It compares ordinary mask popcounts with handwritten and automatic SIMD batches. [Throughput and reproduction](affine-counts).
+
 The Boolean packed-lane corpus compares exact and borrow-based zero-lane tests in two SIMD-free scanners. [Throughput and reproduction](packed-zero).
 
 The SIMD-free UTF-8 corpus compares as-simd’s direct SIMD translation with automatic packed-word lowering, utf-as’s handwritten SWAR validator, and plain SIMD. [Throughput and reproduction](utf-as/packed-words).

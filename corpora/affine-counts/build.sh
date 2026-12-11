@@ -43,6 +43,6 @@ for lanes in 8 16; do
     AS_SIMD_BATCH_AFFINE_LANES="$lanes" "$asc" corpora/affine-counts/live.ts \
     --config none --enable simd -O3 --transform ./transform \
     -o "$dir/$arch/live-$lanes.wasm" -t "$dir/$arch/live-$lanes.wat"
-  test "$(grep -c 'loop \$[^ ]*-affine-count$' "$dir/$arch/live-$lanes.wat")" -eq 2
+  test "$(grep -c 'loop \$[^ ]*-affine-count$' "$dir/$arch/live-$lanes.wat")" -eq 3
 done
 node corpora/affine-counts/check.mjs live "$dir/live-plain.wasm" "$dir/$arch"/live-*.wasm
