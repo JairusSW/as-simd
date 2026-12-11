@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { composeSwizzles } from "../lib/bounded-swizzle.js";
+import { selectOneInputSwizzle } from "../lib/byte-rotate.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128 | b.Features.MutableGlobals);
@@ -67,6 +68,25 @@ assert.equal(
   composeSwizzles(m, m.i8x16.swizzle(dynamic, m.v128.const(reverse))),
   0,
 );
+const unusedTrap = m.i8x16.shuffle(m.call("input", [], b.v128), m.v128.load(0, 1, m.i32.const(65536)), reverse);
+assert.equal(selectOneInputSwizzle(m, unusedTrap), unusedTrap);
+const dedicatedRotate = m.i8x16.shuffle(m.call("input", [], b.v128), m.v128.const(identity),
+  identity.map(i => (i & ~3) | ((i + 2) & 3)));
+assert.equal(selectOneInputSwizzle(m, dedicatedRotate), dedicatedRotate);
+for (const rightOnly of [false, true]) {
+  const input = m.call("input", [], b.v128);
+  const inert = m.v128.const(identity);
+  const original = rightOnly ? m.i8x16.shuffle(inert, input, reverse.map(i => i + 16)) :
+    m.i8x16.shuffle(input, inert, reverse);
+  const selected = selectOneInputSwizzle(m, original);
+  assert.notEqual(selected, original);
+  const name = rightOnly ? "rightOnly" : "leftOnly";
+  m.addFunction(name, b.none, b.i32, [], m.block(null, [
+    m.v128.store(0, 1, m.i32.const(16), selected),
+    m.global.get("calls", b.i32),
+  ], b.i32));
+  m.addFunctionExport(name, name);
+}
 assert.ok(m.validate());
 const {
   instance: { exports: api },
@@ -80,6 +100,10 @@ for (const [n, masks] of maps.entries()) {
   assert.equal(api["case" + n](), n + 1);
   assert.deepEqual(Array.from(bytes.subarray(16, 32)), expected);
 }
+assert.equal(api.leftOnly(), maps.length + 1);
+assert.deepEqual(Array.from(bytes.subarray(16, 32)), reverse.map(i => i + 3));
+assert.equal(api.rightOnly(), maps.length + 2);
+assert.deepEqual(Array.from(bytes.subarray(16, 32)), reverse.map(i => i + 3));
 console.log(
   "Composed strict swizzles matched every index and evaluated the input once.",
 );

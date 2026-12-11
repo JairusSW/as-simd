@@ -130,6 +130,35 @@ export function selectReverseSwizzle(m: b.Module, expr: number): number {
   return m.i8x16.swizzle(shuffle.left, m.v128.const(shuffle.mask));
 }
 
+export function preferOneInputSwizzle(): boolean {
+  const setting = process.env["AS_SIMD_ONE_INPUT_SWIZZLE"];
+  return setting === undefined ? simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" : setting === "1";
+}
+
+export function hasDedicatedShuffle(indices: readonly number[]): boolean {
+  const start = indices[0];
+  // Keep contiguous EXT and the backend's dedicated i32 rotate sequences.
+  return indices.every((i, lane) => i === ((lane + start) & 15)) ||
+    ((start === 1 || start === 2) && indices.every((i, lane) => i === ((lane & ~3) | ((lane + start) & 3))));
+}
+
+/** Select one table lookup for a shuffle that only needs one input. */
+export function selectOneInputSwizzle(m: b.Module, expr: number): number {
+  const { mask, left, right } = b.getExpressionInfo(expr) as b.SIMDShuffleInfo;
+  const a = b.getExpressionInfo(left);
+  const c = b.getExpressionInfo(right);
+  const inert = (n: b.ExpressionInfo) => n.id === b.ConstId || n.id === b.LocalGetId;
+  const duplicate = c.id === b.LocalGetId && (a.id === b.LocalGetId || a.id === b.LocalSetId && (a as b.LocalSetInfo).isTee) &&
+    (a as b.LocalGetInfo | b.LocalSetInfo).index === (c as b.LocalGetInfo).index;
+  let input: number;
+  if (duplicate || (inert(c) && mask.every(i => i < 16))) input = left;
+  else if (inert(a) && mask.every(i => i >= 16)) input = right;
+  else return expr;
+  const indices = mask.map(i => i & 15);
+  if (hasDedicatedShuffle(indices)) return expr;
+  return m.i8x16.swizzle(input, m.v128.const(indices));
+}
+
 /** A one-byte rotation within 32-bit lanes can use the vector shift ports. */
 export function selectRotate8Shifts(m: b.Module, expr: number, func: number): number {
   const { mask, left, right } = b.getExpressionInfo(expr) as b.SIMDShuffleInfo;

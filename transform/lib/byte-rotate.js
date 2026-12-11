@@ -106,6 +106,34 @@ export function selectReverseSwizzle(m, expr) {
         return expr;
     return m.i8x16.swizzle(shuffle.left, m.v128.const(shuffle.mask));
 }
+export function preferOneInputSwizzle() {
+    const setting = process.env["AS_SIMD_ONE_INPUT_SWIZZLE"];
+    return setting === undefined ? simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" : setting === "1";
+}
+export function hasDedicatedShuffle(indices) {
+    const start = indices[0];
+    return indices.every((i, lane) => i === ((lane + start) & 15)) ||
+        ((start === 1 || start === 2) && indices.every((i, lane) => i === ((lane & ~3) | ((lane + start) & 3))));
+}
+export function selectOneInputSwizzle(m, expr) {
+    const { mask, left, right } = b.getExpressionInfo(expr);
+    const a = b.getExpressionInfo(left);
+    const c = b.getExpressionInfo(right);
+    const inert = (n) => n.id === b.ConstId || n.id === b.LocalGetId;
+    const duplicate = c.id === b.LocalGetId && (a.id === b.LocalGetId || a.id === b.LocalSetId && a.isTee) &&
+        a.index === c.index;
+    let input;
+    if (duplicate || (inert(c) && mask.every(i => i < 16)))
+        input = left;
+    else if (inert(a) && mask.every(i => i >= 16))
+        input = right;
+    else
+        return expr;
+    const indices = mask.map(i => i & 15);
+    if (hasDedicatedShuffle(indices))
+        return expr;
+    return m.i8x16.swizzle(input, m.v128.const(indices));
+}
 export function selectRotate8Shifts(m, expr, func) {
     const { mask, left, right } = b.getExpressionInfo(expr);
     const bytes = mask[0];
