@@ -155,3 +155,16 @@ saturating addition (`sqadd`) and GP 64-bit multiplication (`mul x`).
 Grouped SIMD expands the word multiplication into multiple vector
 operations. The original SIMD loop remains present as the guarded
 fallback in the mixed binary.
+
+The normal-tier M4 runs gave these 64 KiB rates in MiB/s, comparing
+plain SIMD with the four-vector mixed schedule.
+
+| Runtime | Image preview and fingerprint | PCM mix and fingerprint |
+| --- | ---: | ---: |
+| V8 | 12,667 → 9,809 | 16,029 → 17,641 |
+| JavaScriptCore | 17,905 → 10,269 | 15,372 → 17,117 |
+| Wago | 11,530 → 13,231 | 10,763 → 11,599 |
+
+For PCM at 64 KiB, automatic GP/SIMD matched handwritten GP/SIMD
+within 1% on the JavaScript engines. The handwritten Wago loop reached
+14,022 MiB/s in the same batch. [Normal-tier samples](fingerprint-results).
