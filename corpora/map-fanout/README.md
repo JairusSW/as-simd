@@ -77,6 +77,24 @@ Set `AS_SIMD_OUTPUT_ALIAS=final-input` for measurement and reporting.
 Use a stream runner built from the current `corpora/stream-order/wago.go`.
 Both runners restore the original input before each timing round.
 
+### Ryzen grouped forwarding
+
+At 1 MiB, the explicitly selected grouped schedule reached the following
+rates in MiB/s on the Ryzen 7 7800X3D, with the final output reusing the
+first input.
+
+| Engine | Exposure | PCM residual | Conjugation |
+| --- | ---: | ---: | ---: |
+| V8 | 25,887 (2.11× plain SIMD) | 25,762 (1.60×) | 27,509 (1.94×) |
+| JavaScriptCore | 27,989 (1.91×) | 31,369 (1.99×) | 27,281 (1.71×) |
+| Wago | 16,907 (1.81×) | 17,665 (2.01×) | 19,556 (1.90×) |
+
+With separate buffers, the grouped 1 MiB schedules reached 1.47–2.07×
+plain SIMD in V8, 1.76–1.93× in JavaScriptCore, and 1.78–2.02× in Wago.
+The x64 runs use `AS_SIMD_FORWARD_LAYOUT=grouped` and
+`AS_SIMD_FORWARD_HAND=2`.
+[Separate-buffer samples](forward-results/x64-tuned), [in-place samples](forward-results/x64-final-input).
+
 ## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.

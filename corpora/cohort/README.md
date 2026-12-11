@@ -116,6 +116,23 @@ geometric mean rates in MiB/s across all 24 kernels at 1 MiB.
 
 [Build manifest, raw samples, and per-kernel results at both sizes](results/deployment/x64).
 
+### Ryzen after complementary byte counts and interval scheduling
+
+The default profiles at `8dca9893` ran the same 24 kernels on the Ryzen
+7 7800X3D. Rates are geometric mean MiB/s at 1 MiB.
+
+| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels ≥1.5× plain | Kernels at or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 20,520 | 25,192 | 40,463 | 1.97× | 12/24 | 22/24 |
+| JavaScriptCore | 20,211 | 36,009 | 41,448 | 2.05× | 12/24 | 19/24 |
+| Wago | 15,528 | 26,779 | 30,500 | 1.96× | 22/24 | 23/24 |
+
+At 64 KiB the respective speedups over plain SIMD were 2.05×, 2.08×,
+and 1.89×. V8 hexadecimal digit classification reached 4.84× plain SIMD
+at 1 MiB, JavaScriptCore reached 4.45× on the same kernel, and Wago reached
+3.46× on URI unreserved character classification.
+[Build manifest, raw samples, and per-kernel rates](results/deployment/x64-complement).
+
 ### JavaScriptCore single-input loop widths
 
 The width sweep measures compact loops and two-, four-, and eight-vector

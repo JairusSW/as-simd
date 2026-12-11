@@ -319,6 +319,11 @@ The 16 KiB RAID parity kernel reached 21,848 MiB/s from 17,538. The 1 MiB
 comparison stayed within 1.2%. [Default comparison](ternary-results/addressing-arm64-selected).
 Set `AS_SIMD_FOLD_END_INDEX=0` to disable the short-buffer schedule.
 
+On Ryzen, the eight-vector shared-displacement candidate stayed within 3.3%
+of the current schedule in V8 and JavaScriptCore. In Wago it ran 2.6–5.3%
+slower across all three sizes, so x64 keeps its existing addressing schedule.
+[Ryzen eight-vector results](ternary-results/addressing-x64-8).
+
 ```sh
 arch=arm64
 width=4
