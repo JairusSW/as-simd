@@ -1136,6 +1136,8 @@ Build the modules and run the correctness checks with `sh corpora/applications/w
 
 `AS_SIMD_WORD_SATURATING_ADDS=1` computes unsigned byte and halfword saturation from the carry out of each lane's top bit. In the same Hub rerun, unsigned luma brightening reached 1.17× on V8 and 1.29× on JavaScriptCore. Each kernel gain held in both module orders. The whole cohort stayed within 1.1% of the control in the geometric mean. To reproduce the longer rerun, pass an output directory and `16777216` as the final two arguments to the measurement script. [Hub V8](results/hub-word-recheck-saturation-node-forward.jsonl), [Hub JavaScriptCore](results/hub-word-recheck-saturation-bun-forward.jsonl).
 
+The x64 packed arithmetic profile also lowers signed byte and halfword saturation. Signed byte subtraction reached 1.57× on V8, 1.67× on JavaScriptCore, and 1.46× on Wago against the previous fallback. [PCM inputs, absolute throughput, and reproduction](saturating-mix/packed).
+
 ### Population counts in bitmap words
 
 The scalar SWAR transform recognizes the 32- and 64-bit software population count that combines 2-, 4-, and 8-bit groups and multiplies by repeated ones to sum the bytes. It emits Wasm `popcnt` and preserves intermediate assignments when later code observes them. For native SIMD source, the x64 transform recognizes the sum of per-byte bit counts within each 64-bit lane. It keeps both words in GP registers for the final stores. The benchmark computes a count per 64-bit bitmap word for indexing, intersection, or Hamming distance. [SWAR source](word-popcount/index.ts), [SIMD source](word-popcount/simd.ts), [handwritten GP](word-popcount/hand-lanes.ts).
