@@ -61,6 +61,7 @@ if (stage === "auto" || stage === "preset") {
   const entry = out + "/installed.ts";
   writeFileSync(entry,
     'export { utf16_length_from_utf8, utf8_length_from_utf16 } from "utf-as/assembly/utf/length";\n');
+  writeFileSync(out + "/api.ts", readFileSync("corpora/utf-length/groups/api.ts"));
   const changed = out + "/different-length.ts";
   writeFileSync(changed, source.replace("if (len <= 0)", "if (len <= 1)"));
   const transform = ["--transform", resolve("transform")];
@@ -77,6 +78,7 @@ if (stage === "auto" || stage === "preset") {
   build(changed, out + "/different-disabled", { ...clean, AS_SIMD_UTF16_LENGTH: "0" }, transform);
   build(changed, out + "/different-enabled", { ...clean, AS_SIMD_UTF16_LENGTH: "ascii" }, transform);
   assert.deepEqual(readFileSync(out + "/different-disabled.wasm"), readFileSync(out + "/different-enabled.wasm"));
+  const apiBuilds = [];
   for (const engine of ["v8", "jsc", "wago"]) {
     const base = out + "/" + arch + "/" + engine;
     const profile = { ...clean, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
@@ -98,6 +100,10 @@ if (stage === "auto" || stage === "preset") {
       const expected = arch === "arm64" || engine === "v8" ? "auto" : "installed-control";
       assert.ok(readFileSync(base + "/default.wasm").equals(readFileSync(base + "/" + expected + ".wasm")),
         arch + " " + engine + " must select the qualified module");
+      build("api.ts", base + "/api", profile, transform, true, out);
+      apiBuilds.push(base + "/api.wasm");
     }
   }
+  if (apiBuilds.length)
+    execFileSync(process.execPath, ["corpora/utf-length/groups/check-api.mjs", ...apiBuilds], { stdio: "inherit" });
 }

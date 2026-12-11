@@ -83,6 +83,8 @@ The reporter checks the input and Wasm hashes and matches the nine
 samples in both module orders. Throughput counts UTF-16 input bytes.
 
 Run the build with `preset` in place of `auto` to check that the
-defaults emit the qualified Wasm. Set `AS_SIMD_UTF16_LENGTH=0` to isolate
+defaults emit the qualified Wasm and verify the public
+`UTF8.byteLengthUnsafe` API on strings with valid pairs, lone surrogates,
+and an optional null terminator. Set `AS_SIMD_UTF16_LENGTH=0` to isolate
 the prior profile, `ascii` to force the leading-ASCII schedule, or
 `resume` to force the AMD64 experiment.
