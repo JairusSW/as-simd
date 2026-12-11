@@ -87,6 +87,54 @@ AS_SIMD_WINDOW_SUITE=wide "$WAGO_WINDOW_RUNNER" "$dir" build/twitter.min.json ch
   227dfd64ddb3760ae8547eb69a27da38c6cd8676 plain swar swar-words
 ```
 
+## Packed-word schedules for wider windows
+
+With SIMD disabled, `AS_SIMD_WORD_WINDOWS=wide-tree` evaluates each
+five- to nine-tap integer min or max with partial extrema shared across
+the two packed words in the result. The `wide-load` schedule computes
+two-tap extrema directly from overlapping loads before reusing them in
+larger windows. Both schedules require contiguous lane offsets from a
+single local cursor. They preserve the original load order at the
+memory boundary and use the ordinary lowering with shared memory.
+
+The corpus includes plain SIMD, the direct polyfill, the packed-word
+control, both automatic schedules, and [handwritten SWAR](wide-swar-hand.ts).
+It validates the scalar binaries with SIMD disabled and checks traps,
+overlap, and output bytes against the plain SIMD build. The transform
+suite also compares the SIMD-free scratch values after successful and
+trapping stores. The Wago benchmark checks every result against an
+independent scalar implementation before collecting samples.
+
+Seven-lane unsigned maximum at 64 KiB, in MiB/s of input:
+
+| M4 Max engine | Plain SIMD | Direct fallback | Packed control | Handwritten SWAR | Automatic overlapping loads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 22,653 | 1,583 | 1,902 | 2,227 | 2,450 |
+| JavaScriptCore | 23,867 | 1,812 | 2,195 | 2,480 | 2,723 |
+| Wago | 6,164 | 1,379 | 1,784 | 2,248 | 2,324 |
+
+The JavaScript columns use separate paired processes with opposite module
+orders. In direct pairs against the packed control, overlapping loads gained
+26% on V8, 23% on JavaScriptCore, and 30% on Wago for this filter. The
+five-tap minimum slowed by 11–18% across the three engines. Both schedules
+remain opt-in. The M4 was on AC with Docker and a virtual machine active.
+
+Build with the compiler versions in the [corpus guide](../README.md).
+Run the measurements under the shared timing lock on each host. Use
+`x64` in place of `arm64` on Hub. Supply the corresponding
+[Wago runner](wago.go) built against revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
+```sh
+npm run build:transform
+sh corpora/byte-windows/build-wide-swar.sh arm64-v8 arm64-jsc arm64-wago x64-v8 x64-jsc x64-wago
+python3 ~/benchmark-lock.py --wait --owner as-simd-wide-swar -- \
+  sh corpora/byte-windows/measure-wide-swar.sh arm64 build/twitter.min.json \
+  build/wide-swar/results "$WAGO_WINDOW_RUNNER"
+node corpora/byte-windows/report-native.mjs build/wide-swar build/twitter.min.json \
+  build/wide-swar/results wide-swar
+```
+
 ## Native SIMD load reuse
 
 For four outputs, the native transform reuses the last vector from the previous

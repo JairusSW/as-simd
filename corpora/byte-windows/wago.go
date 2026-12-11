@@ -71,7 +71,16 @@ func main() {
 		}
 		length = value
 	}
-	calls := min(16777216/length, 32768)
+	roundBytes := 16777216
+	if requested := os.Getenv("AS_SIMD_WINDOW_ROUND_BYTES"); requested != "" {
+		value, err := strconv.Atoi(requested)
+		must(err)
+		if value < length || value > 1073741824 {
+			panic("round byte count must cover the input and fit in 1 GiB")
+		}
+		roundBytes = value
+	}
+	calls := min(roundBytes/length, 32768)
 	profiles := []string{"native", "control", "extrema", "direct", "window", "hand"}
 	if len(os.Args) > 5 {
 		profiles = os.Args[5:]

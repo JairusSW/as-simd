@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
-assert.ok(mode === undefined || mode === "wide" || mode === "wide-default");
+assert.ok(mode === undefined || mode === "wide" || mode === "wide-default" || mode === "wide-swar");
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const digest = path => hash(join(dir, path + ".wasm"));
@@ -40,6 +40,7 @@ for (const file of readdirSync(receipts)) {
       pairs: ["current", "plain", "roll4", "pairs4", "pairs8", "pairs-overlap", "hand5", "hand6", "hand7"],
       wide: ["plain", "hand", "current", "tree2", "tree4", "tree-load4"],
       "wide-default": ["plain", "hand", "current", "default", "portable"],
+      "wide-swar": ["native", "fallback", "packed", "hand", "tree", "seeded"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],
@@ -67,7 +68,7 @@ for (const file of readdirSync(receipts)) {
         assert.equal(row.size, Number(size));
         assert.equal(row.calls, cohort
           ? (streams ? Math.min(33554432 / row.size, 32768) : 33554432 / row.size)
-          : Math.min(16777216 / row.size, 32768));
+          : Math.min((suite === "wide-swar" ? 4194304 : 16777216) / row.size, 32768));
         assert.equal(row.samplesNS.length, 9);
         assert.equal(row.medianNS, median(row.samplesNS));
       }
@@ -100,7 +101,8 @@ for (const file of readdirSync(receipts)) {
       assert.equal(row.arch, arch);
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, Number(size));
-      const bytes = suite === "pairs" || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
+      const bytes = suite === "wide-swar" ? 4194304 :
+        suite === "pairs" || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, bytes / row.length);
       assert.equal(row.samples.length, 9);
