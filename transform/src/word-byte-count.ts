@@ -137,11 +137,32 @@ export function lowerWordByteCounts(
           precedingStatements.add(before);
         }
       }
+      // A block-local load may reuse a name in a different loop. Keep the
+      // shortcut limited to a directly preceding const in this block.
+      let scopedName: string | undefined;
+      let scopedReferences = 0;
+      if (direct && scope instanceof BlockStatement && statement) {
+        const before = scope.statements[
+          scope.statements.indexOf(statement as ExpressionStatement | ReturnStatement) - preceding.size - 1
+        ];
+        const declaration = before instanceof VariableStatement && before.declarations.length === 1
+          ? before.declarations[0] : undefined;
+        if (declaration && declaration.flags & CommonFlags.Const &&
+            (declarations.get(declaration.name.text) ?? 0) > 1 && vectors.has(declaration.name.text)) {
+          const name = declaration.name.text;
+          let localDeclarations = 0;
+          walk(scope, child => {
+            if (child instanceof DeclarationStatement && child.name.text === name) localDeclarations++;
+            if (child instanceof IdentifierExpression && child.text === name) scopedReferences++;
+          });
+          if (localDeclarations === 1) scopedName = name;
+        }
+      }
       const operand = (expr: Expression, bindings?: ReadonlyMap<string, Operand>): Operand | undefined => {
         if (expr instanceof ParenthesizedExpression) return operand(expr.expression, bindings);
         if (!(expr instanceof IdentifierExpression)) return literal(expr);
         if (bindings) return bindings.get(expr.text);
-        if (vectors.has(expr.text) && declarations.get(expr.text) === 1) {
+        if (vectors.has(expr.text) && (declarations.get(expr.text) === 1 || expr.text === scopedName)) {
           vectorUses.add(expr);
           return expr;
         }
@@ -220,9 +241,11 @@ export function lowerWordByteCounts(
       if (!body) return;
       let ptr: IdentifierExpression | undefined;
       let loadStmt: VariableStatement | undefined;
+      const scoped = input.text === scopedName;
+      const uses = scoped ? scopedReferences : references.get(input.text);
       if (direct && !global.has("load") && !global.has("ASC_FEATURE_THREADS") &&
           scope instanceof BlockStatement && constants.has(input.text) &&
-          references.get(input.text) === vectorUses.size + 1) {
+          uses === vectorUses.size + 1) {
         const before = scope.statements[scope.statements.indexOf(statement as ExpressionStatement | ReturnStatement) - aliases.size - 1];
         if (before instanceof VariableStatement && before.declarations.length === 1) {
           const [decl] = before.declarations;
@@ -238,6 +261,7 @@ export function lowerWordByteCounts(
           }
         }
       }
+      if (scoped && !loadStmt) return;
       const read = ptr ? `
         const lo = ASC_FEATURE_THREADS ? ${prefix}.lane.load(p) : load<u64>(p);
         const hi = ASC_FEATURE_THREADS ? ${prefix}.lane.take_hi() : load<u64>(p, 8);

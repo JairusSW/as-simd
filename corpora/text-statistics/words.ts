@@ -21,19 +21,19 @@ export function summarizeJson(dst: usize, src: usize, blocks: u32): void {
   let spaces: u32 = 0;
   let continuation: u32 = 0;
   for (let i: u32 = 0; i < blocks; ++i) {
-    const ptr1 = src + (usize(i) << 4);
-    const bytes1 = v128.load(ptr1);
-    escaped += popcnt(less(bytes1, 32) | equal(bytes1, 34) | equal(bytes1, 92));
+    const ptr = src + (usize(i) << 4);
+    const bytes = v128.load(ptr);
+    escaped += popcnt(less(bytes, 32) | equal(bytes, 34) | equal(bytes, 92));
   }
   for (let i: u32 = 0; i < blocks; ++i) {
-    const ptr2 = src + (usize(i) << 4);
-    const bytes2 = v128.load(ptr2);
-    spaces += popcnt(equal(bytes2, 9) | equal(bytes2, 10) | equal(bytes2, 13) | equal(bytes2, 32));
+    const ptr = src + (usize(i) << 4);
+    const bytes = v128.load(ptr);
+    spaces += popcnt(equal(bytes, 9) | equal(bytes, 10) | equal(bytes, 13) | equal(bytes, 32));
   }
   for (let i: u32 = 0; i < blocks; ++i) {
-    const ptr0 = src + (usize(i) << 4);
-    const bytes0 = v128.load(ptr0);
-    continuation += popcnt(greaterOrEqual(bytes0, -128) & less(bytes0, -64));
+    const ptr = src + (usize(i) << 4);
+    const bytes = v128.load(ptr);
+    continuation += popcnt(greaterOrEqual(bytes, -128) & less(bytes, -64));
   }
   write(dst, escaped, spaces, (blocks << 4) - continuation);
 }
@@ -43,19 +43,19 @@ export function summarizeCsv(dst: usize, src: usize, blocks: u32): void {
   let separators: u32 = 0;
   let breaks: u32 = 0;
   for (let i: u32 = 0; i < blocks; ++i) {
-    const ptr1 = src + (usize(i) << 4);
-    const bytes1 = v128.load(ptr1);
-    quotes += popcnt(equal(bytes1, 34));
+    const ptr = src + (usize(i) << 4);
+    const bytes = v128.load(ptr);
+    quotes += popcnt(equal(bytes, 34));
   }
   for (let i: u32 = 0; i < blocks; ++i) {
-    const ptr2 = src + (usize(i) << 4);
-    const bytes2 = v128.load(ptr2);
-    separators += popcnt(equal(bytes2, 10) | equal(bytes2, 13) | equal(bytes2, 44));
+    const ptr = src + (usize(i) << 4);
+    const bytes = v128.load(ptr);
+    separators += popcnt(equal(bytes, 10) | equal(bytes, 13) | equal(bytes, 44));
   }
   for (let i: u32 = 0; i < blocks; ++i) {
-    const ptr0 = src + (usize(i) << 4);
-    const bytes0 = v128.load(ptr0);
-    breaks += popcnt(equal(bytes0, 10) | equal(bytes0, 13));
+    const ptr = src + (usize(i) << 4);
+    const bytes = v128.load(ptr);
+    breaks += popcnt(equal(bytes, 10) | equal(bytes, 13));
   }
   write(dst, quotes, separators, breaks);
 }
