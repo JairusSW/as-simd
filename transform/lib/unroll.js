@@ -449,7 +449,8 @@ export class VectorLoopUnroller {
         const unaryValue = unaryStore && b.getExpressionId(unaryStore.value);
         const wagoArm64Unary = simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" &&
             (unaryValue === b.UnaryId || unaryValue === b.BinaryId);
-        const requestedStreamFactor = unaryStream ? process.env["AS_SIMD_STREAM_FACTOR"] :
+        const adaptiveStreamPreset = target === "arm64" && engine === "v8" ? "adaptive" : undefined;
+        const requestedStreamFactor = unaryStream ? (process.env["AS_SIMD_STREAM_FACTOR"] ?? adaptiveStreamPreset) :
             simdTarget() === "x64" && budget.stores === 1 && budget.loads >= 2
                 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined;
         const adaptiveUnary = unaryStream && requestedStreamFactor === "adaptive" && !tail && !range &&

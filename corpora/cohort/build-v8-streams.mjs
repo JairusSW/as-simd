@@ -8,11 +8,12 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !ke
 const profiles = {
   plain: {},
   hand: {},
-  control: {},
+  control: { AS_SIMD_STREAM_FACTOR: "4" },
   compact: { AS_SIMD_STREAM_FACTOR: "1" },
   pairs2: { AS_SIMD_STREAM_FACTOR: "2" },
-  "no-short-pairs": { AS_SIMD_STREAM_PRESET: "0" },
+  "no-short-pairs": { AS_SIMD_STREAM_FACTOR: "4", AS_SIMD_STREAM_PRESET: "0" },
   adaptive: { AS_SIMD_STREAM_FACTOR: "adaptive" },
+  default: {},
 };
 const modules = [];
 for (const [profile, settings] of Object.entries(profiles)) {
@@ -29,3 +30,4 @@ execFileSync(process.execPath, ["corpora/check.mjs", ...modules], { stdio: "inhe
 execFileSync(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups",
   ...modules.filter(file => !file.endsWith("/hand.wasm"))], { stdio: "inherit" });
 assert.notDeepEqual(readFileSync(`${out}/control.wasm`), readFileSync(`${out}/compact.wasm`));
+assert.deepEqual(readFileSync(`${out}/default.wasm`), readFileSync(`${out}/adaptive.wasm`));

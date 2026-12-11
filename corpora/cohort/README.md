@@ -103,10 +103,16 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: M4 V8 stream widths and tie
 node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out"
 ```
 
-Set `AS_SIMD_STREAM_FACTOR=1` for compact single-input loops or `2` for
-two-vector groups. The `adaptive` setting uses the ordinary unroll width
-through 256 KiB and the compact loop above that cutoff. It applies to
-counted SIMD streams of 16-byte vectors. To reproduce the size sweep, pass
+The ARM64 V8 profile uses the ordinary unroll width through 256 KiB and
+the compact loop above that cutoff. The sizing rule applies to counted,
+contiguous streams of 16-byte vectors. At 1 MiB it improved the seven
+single-input kernels by 9.2% and the full cohort by 3.3% over the previous
+V8 transform. With TurboFan forced, the corresponding gains were 10.6% and
+3.0%. At 128 KiB and 256 KiB, the full-cohort rates stayed within 0.6% in
+both tiers. [Size sweep](results/v8-streams-adaptive/summary.jsonl).
+
+Set `AS_SIMD_STREAM_FACTOR=4` for the previous unroll policy, `1` for compact
+single-input loops, or `2` for two-vector groups. To reproduce the size sweep, pass
 `adaptive` as the third argument to the measurement and reporting scripts
 and use a separate output directory. Compact loops still apply eligible
 bulk-memory rewrites.
