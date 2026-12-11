@@ -146,10 +146,11 @@ transform. [Ryzen V8](../results/x64-map-reduction4-node-plain-forward-1048576.j
 
 ## Computing two output statistics in one pass
 
-The statistics suite writes a mixed PCM stream while computing its peak and
-counting clipped samples, blends luma while computing its sum and counting
-bright pixels, and blends floats while computing their sum and counting
-lanes above a threshold. The original programs each use three passes.
+The statistics suite writes a mixed PCM stream while computing its peak
+and counting samples with magnitude at least 32,767. Its luma pipeline
+computes the sum and counts bright pixels, and its float pipeline computes
+the sum and counts lanes above a threshold. The original programs each
+use three passes.
 
 The optimizer can append independent reductions to the same fused loop.
 The sum or peak remains in a vector accumulator and the count uses a SIMD
@@ -167,7 +168,7 @@ to try the packed schedule on another target.
 
 At 1 MiB, the arrows show plain SIMD → automatic in MiB/s of input.
 
-| Host and engine | PCM peak and clipping | Luma sum and bright pixels | Float sum and threshold count |
+| Host and engine | PCM peak and near-clip count | Luma sum and bright pixels | Float sum and threshold count |
 | --- | ---: | ---: | ---: |
 | Ryzen V8 | 10,065 → 23,138 | 9,023 → 20,319 | 7,093 → 18,878 |
 | Ryzen JavaScriptCore | 9,582 → 25,446 | 7,870 → 16,334 | 8,271 → 18,809 |
@@ -190,6 +191,10 @@ the original separate passes. The M4 JavaScriptCore variants were
 [M4 V8](../results/arm64-map-statistics-packed-node-plain-forward-1048576.jsonl),
 [M4 JavaScriptCore](../results/arm64-map-statistics-packed-bun-plain-forward-1048576.jsonl),
 [M4 Wago](../results/arm64-map-statistics-packed-wago-forward-1048576.jsonl).
+
+Ryzen V8 emitted vector arithmetic and scalar `popcntl` for all three
+functions. The static instruction counts cover each whole function
+including fallback paths. [Native V8 instruction counts](../results/x64-map-statistics-v8-native.json).
 
 ## Throughput
 
@@ -278,3 +283,6 @@ against the generated loop that counts each vector separately. Pass either
 name as the second build argument and as `AS_SIMD_MAP_SUITE` for one
 measurement batch. The corresponding results directories are
 `build/map-statistics/results` and `build/map-statistics-packed/results`.
+
+Capture the Ryzen V8 instruction counts under the host lock with
+`node corpora/alu-mix/native-instructions.mjs build/map-statistics/x64-v8/auto.wasm`.
