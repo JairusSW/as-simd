@@ -668,6 +668,8 @@ On ARM64, `AS_SIMD_ENGINE=wago` selects four-vector end-relative addressing for 
 
 The ARM64 V8, JavaScriptCore, and Wago profiles batch eligible halfword mask counts into four SIMD accumulators. On AMD64, V8 selects the same schedule for counted halfword loops and Wago selects it for single halfword counts. Set `AS_SIMD_BATCH_AFFINE=0` to isolate the effect. [Text count benchmarks](corpora/affine-counts).
 
+At `-O3` on x64, the transform folds two signed SIMD bounds on one vector into a wrapping bias and one comparison. Set `AS_SIMD_VECTOR_RANGES=0` to compare against the separate bounds. [PCM16 measurements and reproduction](corpora/mask-helpers#bounded-pcm16-levels).
+
 With `-O3`, the ARM64 V8, JavaScriptCore, and Wago profiles and the AMD64 V8 profile recognize the verified utf-as length implementation and keep sizing UTF-16 in SIMD across valid surrogate pairs at vector boundaries. Set `AS_SIMD_UTF16_LENGTH=0` to restore the previous profile. [Complete-document sizing benchmarks](corpora/utf-length/groups).
 
 The ARM64 V8 and JavaScriptCore profiles use packed escape parity and bracket counts in the recognized json-as structural scanner at `-O3`. At the same optimization level with Wasm SIMD disabled, the transform lowers that SIMD scanner to allocation-free packed integer words. Set `AS_SIMD_JSON_STRUCTURAL=0` to restore the previous lowering. [Complete-document scan benchmarks](corpora/json-as/structural).

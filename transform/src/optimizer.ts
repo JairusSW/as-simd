@@ -41,6 +41,13 @@ import { fuseVectorSignedRange } from "./vector-range.js";
  * then simplify their consumers and schedule the enclosing loop last. */
 export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
+  private readonly vectorRanges: boolean;
+
+  constructor(module: b.Module, speedBuild = false) {
+    super(module);
+    this.vectorRanges = (process.env["AS_SIMD_VECTOR_RANGES"] ??
+      (simdTarget() === "x64" && speedBuild ? "1" : "0")) === "1";
+  }
   private readonly extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
   private readonly packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
   private readonly floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
@@ -116,7 +123,6 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly armSelect = simdTarget() === "arm64" && process.env["AS_SIMD_ARM_BITSELECT"] !== "0";
   private readonly maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
   private readonly laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
-  private readonly vectorRanges = process.env["AS_SIMD_VECTOR_RANGES"] === "1";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
   private readonly narrowShifts =

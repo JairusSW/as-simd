@@ -1,6 +1,9 @@
+import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
+    private readonly vectorRanges;
+    constructor(module: b.Module, speedBuild?: boolean);
     private readonly extractMasks;
     private readonly packedTags;
     private readonly floatClamps;
@@ -39,7 +42,6 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly armSelect;
     private readonly maskedExtrema;
     private readonly laneClamp;
-    private readonly vectorRanges;
     private readonly wrappingNarrow;
     private readonly sharedByteThreshold;
     private readonly narrowShifts;

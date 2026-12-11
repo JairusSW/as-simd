@@ -77,7 +77,7 @@ export default class AsSimdTransform extends Transform {
     const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
     const jsonStructural = jsonStructuralSetting ??
       (armJs && speedProfile ? "bits" : undefined);
-    if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits") &&
+    if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits" || jsonStructural === "classify") &&
         scheduleJsonStructural(parser, jsonStructural) &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] carried SIMD JSON escape masks across windows");
@@ -225,7 +225,7 @@ export default class AsSimdTransform extends Transform {
       copies.run();
       copiesFused = copies.rewrites;
     }
-    const vectors = new VectorOptimizer(module);
+    const vectors = new VectorOptimizer(module, speedBuild);
     let mapsFused = 0;
     let widenedShuffles = 0;
     if (module.getFeatures() & binaryen.Features.SIMD128) {

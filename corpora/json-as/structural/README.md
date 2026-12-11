@@ -124,8 +124,13 @@ MiB/s on CITM and from 20,801 to 19,169 MiB/s on Twitter. Wago went from
 18,117 to 19,853 MiB/s on Canada and from 9,682 to 8,832 MiB/s on Twitter.
 [Ryzen mask samples](results/x64-experiments).
 
+Set `AS_SIMD_JSON_STRUCTURAL=classify` to select the separate bracket masks
+automatically. The `classify` build stage checks the automatic module against
+the handwritten variant.
+
 ```sh
 node corpora/json-as/structural/build.mjs "$arch" experiments
+node corpora/json-as/structural/build.mjs "$arch" classify
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
   "$out/$arch/v8/plain.wasm" "$out/$arch/v8/bits.wasm" "$out/$arch/v8/subtract.wasm" \
   "$out/$arch/v8/classify.wasm" "$out/$arch/v8/compact.wasm"
@@ -184,7 +189,9 @@ The paired AC-power CITM run compared the two SIMD-free builds directly.
 On Ryzen, the allocation-free fallback scanned CITM at 2,151 MiB/s on V8,
 2,002 MiB/s on JavaScriptCore, and 1,765 MiB/s on Wago. The paired plain SIMD
 rates were 12,029, 12,398, and 9,114 MiB/s respectively.
-[Ryzen word-scan samples](results/x64-words).
+In a separate run, the boxed fallback reached 51, 54, and 41 MiB/s.
+[Ryzen word-scan samples](results/x64-words),
+[Ryzen boxed fallback samples](results/x64-polyfill).
 
 ```sh
 node corpora/json-as/structural/build.mjs "$arch" words

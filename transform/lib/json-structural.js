@@ -45,8 +45,22 @@ const simdEvents = `    let events =
       <u64>packedStructuralOrQuoteMask(a) | (<u64>packedStructuralOrQuoteMask(b) << 16) |
       (<u64>packedStructuralOrQuoteMask(c) << 32) | (<u64>packedStructuralOrQuoteMask(d) << 48);
 `;
+const classifiedEvents = `    const fold = i8x16.splat(<i8>0xdf);
+    const af = v128.and(a, fold), bf = v128.and(b, fold);
+    const cf = v128.and(c, fold), df = v128.and(d, fold);
+    const left = i8x16.splat(91), right = i8x16.splat(93);
+    const opening = outside & __structuralBits(
+      i8x16.eq(af, left), i8x16.eq(bf, left), i8x16.eq(cf, left), i8x16.eq(df, left),
+    );
+    const closing = outside & __structuralBits(
+      i8x16.eq(af, right), i8x16.eq(bf, right), i8x16.eq(cf, right), i8x16.eq(df, right),
+    );
+    let events = opening | closing;
+    if (events) {
+`;
 function scannerLoop(mode) {
     const words = mode === "words";
+    const classify = mode === "classify";
     const slashVectors = `      const slash = i8x16.splat(92);
       const sa = i8x16.eq(a, slash), sb = i8x16.eq(b, slash);
       const sc = i8x16.eq(c, slash), sd = i8x16.eq(d, slash);
@@ -55,6 +69,24 @@ function scannerLoop(mode) {
     const closingCandidates = words ? "closingCandidates" : `__structuralBits(
         i8x16.shl(a, 5), i8x16.shl(b, 5), i8x16.shl(c, 5), i8x16.shl(d, 5),
       )`;
+    const initialEvents = classify ? "    let outside: u64 = ~<u64>0;\n" :
+        words ? jsonStructuralWordEvents : simdEvents;
+    const remainingEvents = classify ? `      outside = ~inside;
+    }
+${classifiedEvents}` : `      events &= ~inside & ~quotes;
+    }
+    if (${mode === "escapes" ? 1 : 2} == 2 && events) {
+      const closing = events & ${closingCandidates};
+`;
+    const sparseEvents = ` else {
+      while (events) {
+        const eventPtr = ptr + usize(ctz(events) << 1);
+        events &= events - 1;
+        const folded = load<u16>(eventPtr) & 0xffdf;
+        if (folded == BRACKET_LEFT) depth++;
+        else if (folded == BRACKET_RIGHT && --depth == 0) return eventPtr + 2;
+      }
+    }`;
     return `
 function __structuralDispatch(): void {
   while (ptr <= srcEnd128) {
@@ -62,7 +94,7 @@ ${words ? jsonStructuralWordQuotes : simdQuotes}    if (!quotes && inString) {
       ptr += 128;
       continue;
     }
-${words ? jsonStructuralWordEvents : simdEvents}    if (quotes) {
+${initialEvents}    if (quotes) {
 ${words ? "      const slashes = __jsonWordField(a, b, c, d, 16);\n" : slashVectors}      let carried = false;
       if (inString) {
         let before = ptr - 2;
@@ -78,7 +110,7 @@ ${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}      
       const inside = __structuralInside(quotes & ~escapedQuotes, inString);
       if ((escapedQuotes & ~inside) != 0) {
         // A stray backslash outside a string must not suppress an opening quote.
-        while (events) {
+${classify ? simdEvents.replace(/^    /gm, "        ") : ""}        while (events) {
           const eventPtr = ptr + usize(ctz(events) << 1);
           events &= events - 1;
           const code = load<u16>(eventPtr);
@@ -103,14 +135,10 @@ ${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}      
         continue;
       }
       inString = <i64>inside < 0;
-      events &= ~inside & ~quotes;
-    }
-    if (${mode === "escapes" ? 1 : 2} == 2 && events) {
-      const closing = events & ${closingCandidates};
-      const count = <i32>popcnt(closing);
+${remainingEvents}      const count = <i32>popcnt(closing);
       if (depth > count) {
         // No prefix can close the root when there are fewer closes than depth.
-        depth += <i32>popcnt(events) - 2 * count;
+        depth += ${classify ? "<i32>popcnt(opening) - count" : "<i32>popcnt(events) - 2 * count"};
       } else {
         while (events) {
           const bit = events & -events;
@@ -119,15 +147,7 @@ ${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}      
           else if (--depth == 0) return ptr + usize(ctz(bit) << 1) + 2;
         }
       }
-    } else {
-      while (events) {
-        const eventPtr = ptr + usize(ctz(events) << 1);
-        events &= events - 1;
-        const folded = load<u16>(eventPtr) & 0xffdf;
-        if (folded == BRACKET_LEFT) depth++;
-        else if (folded == BRACKET_RIGHT && --depth == 0) return eventPtr + 2;
-      }
-    }
+    }${classify ? "" : sparseEvents}
     ptr += 128;
   }
 }

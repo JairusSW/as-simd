@@ -49,6 +49,7 @@ execFileSync(resolve("node_modules/.bin/asc"), [
   oracleSource, "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "default-words"] :
+  stage === "classify" ? ["classify", "auto-classify"] :
   stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
 if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
 try {
@@ -103,15 +104,17 @@ if (stage === "words") {
   assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
     arch + " must select the word scanner by default when SIMD is unavailable");
 }
-if (stage === "auto") {
+if (stage === "classify" || stage === "auto") {
   for (const engine of ["v8", "jsc", "wago"]) {
     const dir = out + "/" + arch + "/" + engine;
-    for (const mode of ["escapes", "bits"]) {
+    for (const mode of stage === "classify" ? ["classify"] : ["escapes", "bits"]) {
       assert.ok(readFileSync(dir + "/auto-" + mode + ".wasm").equals(readFileSync(dir + "/" + mode + ".wasm")),
         arch + "/" + engine + " automatic " + mode + " should match handwritten Wasm");
     }
-    const selected = arch === "arm64" && engine !== "wago" ? "bits" : "control";
-    assert.ok(readFileSync(dir + "/default.wasm").equals(readFileSync(dir + "/" + selected + ".wasm")),
-      arch + "/" + engine + " must emit the qualified default");
+    if (stage === "auto") {
+      const selected = arch === "arm64" && engine !== "wago" ? "bits" : "control";
+      assert.ok(readFileSync(dir + "/default.wasm").equals(readFileSync(dir + "/" + selected + ".wasm")),
+        arch + "/" + engine + " must emit the qualified default");
+    }
   }
 }

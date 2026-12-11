@@ -53,7 +53,8 @@ can read. Set `AS_SIMD_WORD_RANGES=0` to use the separate comparisons.
 
 `AS_SIMD_VECTOR_RANGES=1` combines two signed SIMD bounds using one wrapping
 bias and one comparison, including cases where the first comparison saves
-a loaded vector in a local. The experimental PCM schedules use the same
+a loaded vector in a local. The x64 profile selects it at `-O3`. Set
+`AS_SIMD_VECTOR_RANGES=0` to use the separate comparisons. The experimental PCM schedules use the same
 range in four consecutive blocks. They vary the number of blocks handled
 by integer words from zero to four. The fixture checks short tails, unaligned
 input, and traps. The scratch checker compares signed byte, halfword, and
@@ -73,6 +74,18 @@ of every four blocks through GP words reached 38,020, 45,284, and 23,750
 MiB/s respectively. The compiler profiles keep the existing instruction
 mix for this kernel. [SIMD range samples](results/arm64-simd-ranges),
 [packed range samples](results/arm64-ranges), [mix samples](results/arm64-pcm-mix).
+
+| Ryzen PCM16, MiB/s | Plain SIMD | Transform with separate comparisons | SIMD range fusion |
+| --- | ---: | ---: | ---: |
+| V8 | 15,758 | 20,445 | 26,641 |
+| JavaScriptCore | 20,126 | 21,631 | 25,275 |
+| Wago | 13,743 | 13,694 | 17,485 |
+
+The JavaScript columns come from two paired comparisons with the fused build.
+The packed range rule also improved the fallback from 4,334 to 8,703 MiB/s
+on V8, from 4,960 to 9,965 on JavaScriptCore, and from 3,934 to 7,386 on Wago.
+[Ryzen SIMD range samples](results/x64-simd-ranges),
+[Ryzen packed range samples](results/x64-ranges).
 
 `AS_SIMD_WORD_SCRATCH=private` inlines the packed-word helpers and localizes
 fallback scratch slots whose reads all have a preceding write in the same
