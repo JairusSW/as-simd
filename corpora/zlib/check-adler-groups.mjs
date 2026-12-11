@@ -3,13 +3,15 @@ import binaryen from "assemblyscript/binaryen";
 import { groupAdlerCopy } from "../../transform/lib/adler-groups.js";
 
 const b = binaryen;
-for (const arch of ["x64", "arm64"]) {
+const byteDots = process.argv.includes("--byte-dots") ? ["weights", "both"] : ["0"];
+for (const [arch, byteDot] of ["x64", "arm64"].flatMap(arch => byteDots.map(mode => [arch, mode]))) {
   process.env.AS_SIMD_TARGET = arch;
+  process.env.AS_SIMD_ADLER_BYTE_DOT = byteDot;
   for (const mode of ["vec2", "vec4", "mix2", "mix4", "gp2"]) {
     process.env.AS_SIMD_ADLER_SCHEDULE = mode;
     const m = b.parseText(`(module (memory (export "memory") 3)
       (func $raw (export "raw") (param i32 i32 i32 i32 i32) (result i64) (i64.const 0)))`);
-    m.setFeatures(m.getFeatures() | b.Features.SIMD128);
+    m.setFeatures(m.getFeatures() | b.Features.SIMD128 | (byteDot === "0" ? 0 : b.Features.RelaxedSIMD));
     const fn = m.getFunction("raw");
     const slot = type => b._BinaryenFunctionAddVar(fn, type);
     const get = index => m.local.get(index, b.i32);
@@ -42,7 +44,7 @@ for (const arch of ["x64", "arm64"]) {
           c = (c + a) >>> 0;
         }
         const packed = BigInt.asIntN(64, (BigInt(c) << 32n) | BigInt(a));
-        assert.equal(api.raw(src, src + length, seedA, seedB, dst - src), packed, `${arch} ${mode} ${length}`);
+        assert.equal(api.raw(src, src + length, seedA, seedB, dst - src), packed, `${arch} ${mode} ${byteDot} ${length}`);
         assert.deepEqual(bytes.subarray(dst, dst + length), bytes.subarray(src, src + length));
       }
     }

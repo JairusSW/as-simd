@@ -17,6 +17,8 @@ const suiteProfiles = {
   "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
   "word-lane-algebra": ["plain", "hand", "control", "core", "compare", "all"],
   "adler-groups": ["plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"],
+  "byte-dots": ["plain", "hand", "control", "auto"],
+  "adler-byte-dots": ["plain", "hand", "control", "weights", "both"],
 };
 const read = name => {
   const bytes = readFileSync(join(receipts, name));
@@ -31,7 +33,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:adler-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -40,12 +42,15 @@ for (const file of readdirSync(receipts)) {
   const calls = 33554432 / size;
   const engine = wago || (js === "node" ? "v8" : "jsc");
   const compact = suite === "stream-pipeline-compact";
-  const dir = suite.startsWith("word-capture") ? join("build/word-captures", arch) :
+  const byteDots = suite.endsWith("byte-dots");
+  const adler = suite.startsWith("adler-");
+  const dir = byteDots ? join("build/byte-dots", arch, engine) :
+    suite.startsWith("word-capture") ? join("build/word-captures", arch) :
     suite === "word-lane-algebra" || suite === "adler-groups"
       ? join("build", suite, arch) : join("build",
         suite === "stream-tile-preset" ? "stream-tiles" : compact ? "stream-pipeline" : suite, arch, engine);
-  const moduleHash = profile => hash(join(dir, (suite === "adler-groups" ? "app-" : "") + profile + ".wasm"));
-  const kernels = suite === "adler-groups" ? 1 : 24;
+  const moduleHash = profile => hash(join(dir, (adler ? "app-" : byteDots ? "dot-" : "") + profile + ".wasm"));
+  const kernels = adler ? 1 : byteDots ? 4 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);
@@ -82,6 +87,7 @@ for (const file of readdirSync(receipts)) {
       for (const [row, orderHashes] of [[a, hashes], [b, [...hashes].reverse()]]) {
         assert.equal(row.arch, arch);
         assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
+        if (byteDots && engine === "jsc") assert.equal(row.jscWasmRelaxedSIMD, "1");
         assert.equal(row.inputSha256, inputHash);
         assert.deepEqual(row.moduleSha256, orderHashes);
         assert.equal(row.length, size);

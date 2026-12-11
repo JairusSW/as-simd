@@ -73,3 +73,7 @@ generation with wrapping seeds and all-255 inputs.
 Set `AS_SIMD_ADLER_SCHEDULE=0` to isolate the new schedules. To verify
 the original timings, pass `corpora/zlib/schedule-results` as the
 receipt directory.
+
+With Relaxed SIMD enabled, the transform can use byte dot products for
+the Adler-32 weights and, on selected engines, for the ordinary byte sum.
+[Complete encoder rates and reproduction](../dot).

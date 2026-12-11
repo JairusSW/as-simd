@@ -51,7 +51,8 @@ func main() {
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
-	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
+	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
+	byteDots := len(os.Args) == 6 && os.Args[5] == "byte-dots"
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" || os.Args[5] == "map-fingerprint")
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
@@ -89,6 +90,12 @@ func main() {
 		case "adler-groups":
 			profiles = []string{"plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"}
 			kernels = []string{"encodeStored"}
+		case "adler-byte-dots":
+			profiles = []string{"plain", "hand", "control", "weights", "both"}
+			kernels = []string{"encodeStored"}
+		case "byte-dots":
+			profiles = []string{"plain", "hand", "control", "auto"}
+			kernels = []string{"quantizedPairs", "pixelFilter", "quantizedQuads", "colorClipped"}
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}
@@ -197,7 +204,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || textStatistics || mapOutputs || erasure) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -246,6 +253,9 @@ func main() {
 	if adlerGroups {
 		outSize *= 2
 		modulePrefix = "app-"
+	}
+	if byteDots {
+		modulePrefix = "dot-"
 	}
 	if mapOutputs || erasure {
 		outSize *= 2

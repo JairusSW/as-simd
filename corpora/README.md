@@ -222,6 +222,10 @@ On the same Ryzen host, the 24-kernel geometric mean was 1.19× at 1 MiB and 1.1
 
 The separate `pixels` and `dot` programs exercise widening loads and arithmetic on packed samples. On Hub, the scheduled 8-to-10-bit luma conversion measured [1.16× plain SIMD](results/hub-pixels.jsonl). For the signed 8-bit feature and weight kernel, the optimizer proved that each 16-bit intermediate fits and emitted a widening dot product. It measured [1.35× the multiply/add implementation](results/hub-dot-expand.jsonl) and [1.07× the handwritten dot implementation](results/hub-dot-hand.jsonl). All use the applications runner and the 64 KiB setting. These experiments are separate from the original 24-program aggregate.
 
+With Relaxed SIMD enabled, a separate byte-dot rule fuses paired
+halfword dots and accelerates the Adler-32 checksum in the full zlib
+encoder. [Source, throughput, and architecture presets](dot).
+
 With masked-range synthesis enabled, the 64 KiB AMD64 cohort measured 1.21× plain SIMD. The UTF-8 codepoint counter improved from 1.03× to 1.29× plain SIMD. The compiler tests each possible byte before discarding an irrelevant input bit and uses a signed comparison for contiguous or wrapping ranges. [Paired measurements](results/hub-byte-range.jsonl).
 
 A repeat of the AMD64 range experiment measured 1.20× for the cohort and 1.29× for the UTF-8 counter. [Samples with exact module hashes](results/hub-byte-range-final.jsonl). On ARM64 the scheduled pixel conversion measured 1.10×. The experimental fused dot kernel measured 0.94× plain SIMD and 1.00× the handwritten dot implementation. Dot fusion is therefore enabled only for the x64 target. The ARM64 build now produces a module identical to plain SIMD for this dot kernel. [Pixels](results/arm64-pixels.jsonl), [dot against plain](results/arm64-dot-expand.jsonl), [dot against handwritten](results/arm64-dot-hand.jsonl).

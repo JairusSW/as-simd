@@ -30,6 +30,7 @@ export function hostSnapshot() {
           engine: "JavaScriptCore",
           bun: Bun.version,
           bunRevision: Bun.revision,
+          jscWasmRelaxedSIMD: process.env.JSC_useWasmRelaxedSIMD,
         }
       : { engine: "V8", node: process.version, v8: process.versions.v8 }),
     runtimeFlags: process.execArgv,
