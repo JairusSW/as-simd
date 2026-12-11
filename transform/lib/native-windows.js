@@ -9,11 +9,11 @@ export function nativeWindowSchedule() {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const profile = (target === "x64" && (engine === "v8" || engine === "wago")) ||
-        (target === "arm64" && (!engine || engine === "v8" || engine === "jsc"));
+        (target === "arm64" && (!engine || engine === "v8" || engine === "jsc" || engine === "wago"));
     const layout = setting ?? (profile ? "roll4" : "");
     if (!["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero"].includes(layout))
         return;
-    const cutoff = setting === undefined ? (engine === "wago" ? 256 : 64) : 8;
+    const cutoff = setting === undefined ? (target === "x64" && engine === "wago" ? 256 : 64) : 8;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"] ?? cutoff);
     return { layout, minimum: [8, 16, 32, 64, 256].includes(requested) ? requested : cutoff };
 }
