@@ -1,5 +1,3 @@
-declare const GP_BLOCKS: i32;
-
 @inline function thresholdWord(x: u64): u64 {
   const low = x & 0x7f7f7f7f7f7f7f7f;
   // 95 + 32 stops at 127. A larger low part carries into the guard bit.
