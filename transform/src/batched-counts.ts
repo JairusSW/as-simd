@@ -13,30 +13,89 @@ const byteComparisons = new Set([
   b.GeUVecI8x16,
 ]);
 
-// Each update must be an independent sum of canonical comparison masks.
+// Each update must be an independent sum of comparison masks.
 // Moving a sum to the chunk exit would otherwise change a later predicate.
-function independent(expr: number, counters: Set<number>): boolean {
+function independent(expr: number, counters: Set<number>, extended = false): boolean {
   const n = b.getExpressionInfo(expr);
+  const operand = (child: number) => independent(child, counters, extended);
   switch (n.id) {
     case b.LocalGetId:
       return !counters.has((n as b.LocalGetInfo).index);
     case b.LocalSetId: {
       const set = n as b.LocalSetInfo;
-      return !counters.has(set.index) && independent(set.value, counters);
+      return !counters.has(set.index) && operand(set.value);
     }
     case b.ConstId:
     case b.GlobalGetId:
       return true;
     case b.UnaryId:
-      return independent((n as b.UnaryInfo).value, counters);
+      return operand((n as b.UnaryInfo).value);
     case b.LoadId:
-      return independent((n as b.LoadInfo).ptr, counters);
+      return operand((n as b.LoadInfo).ptr);
     case b.BinaryId: {
       const op = n as b.BinaryInfo;
-      return independent(op.left, counters) && independent(op.right, counters);
+      return operand(op.left) && operand(op.right);
+    }
+    case b.BlockId:
+      return extended && (n as b.BlockInfo).children.every(operand);
+    case b.DropId:
+      return extended && operand((n as b.DropInfo).value);
+    case b.SIMDShuffleId: {
+      const pair = n as b.SIMDShuffleInfo;
+      return extended && operand(pair.left) && operand(pair.right);
+    }
+    case b.SIMDShiftId: {
+      const shift = n as b.SIMDShiftInfo;
+      return extended && operand(shift.vec) && operand(shift.shift);
     }
     default:
       return false;
+  }
+}
+
+function canonicalMask(expr: number): boolean {
+  const n = b.getExpressionInfo(expr);
+  if (n.id === b.BlockId) return canonicalMask((n as b.BlockInfo).children.at(-1)!);
+  if (n.id === b.UnaryId && (n as b.UnaryInfo).op === b.NotVec128)
+    return canonicalMask((n as b.UnaryInfo).value);
+  if (n.id !== b.BinaryId) return false;
+  const op = n as b.BinaryInfo;
+  return byteComparisons.has(op.op) ||
+    ([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(op.op) &&
+     canonicalMask(op.left) && canonicalMask(op.right));
+}
+
+/** Materialize the low sixteen scalar mask bits as whole-byte predicates. */
+function vectorMask(m: b.Module, expr: number): { bits: number; high: number } | undefined {
+  const n = b.getExpressionInfo(expr);
+  if (n.id === b.BlockId) {
+    const { children } = n as b.BlockInfo;
+    const mask = vectorMask(m, children.at(-1)!);
+    if (mask) return { bits: m.block(null, [...children.slice(0, -1), mask.bits], b.v128), high: mask.high };
+    return;
+  }
+  if (n.id === b.UnaryId) {
+    const mask = n as b.UnaryInfo;
+    if (mask.op !== b.BitmaskVecI8x16) return;
+    const bits = canonicalMask(mask.value) ? mask.value : m.i8x16.shr_s(mask.value, m.i32.const(7));
+    return { bits, high: 0 };
+  }
+  if (n.id === b.ConstId) {
+    const value = (n as b.ConstInfo).value;
+    if (typeof value !== "number" || n.type !== b.i32) return;
+    const bytes = Array.from({ length: 16 }, (_, lane) => value & (1 << lane) ? 255 : 0);
+    return { bits: m.v128.const(bytes), high: value >>> 16 };
+  }
+  if (n.id !== b.BinaryId) return;
+  const op = n as b.BinaryInfo;
+  if (![b.AndInt32, b.OrInt32, b.XorInt32].includes(op.op)) return;
+  const a = vectorMask(m, op.left);
+  const c = vectorMask(m, op.right);
+  if (!a || !c) return;
+  switch (op.op) {
+    case b.AndInt32: return { bits: m.v128.and(a.bits, c.bits), high: a.high & c.high };
+    case b.OrInt32: return { bits: m.v128.or(a.bits, c.bits), high: a.high | c.high };
+    default: return { bits: m.v128.xor(a.bits, c.bits), high: a.high ^ c.high };
   }
 }
 
@@ -48,16 +107,23 @@ export function batchMaskCounts(
   label: string,
   enough: () => number,
   copyAt: (expr: number, block: number) => number,
+  counted?: { counter: number; width: number },
 ): number {
-  if (body.length !== 2) return 0;
+  if (counted ? !body.length || body.length > 2 : body.length !== 2) return 0;
+  const setup = counted ? body.slice(0, -1) : [];
+  if (!setup.every(expr => b.getExpressionId(expr) === b.LocalSetId)) return 0;
   const updates = [];
-  for (const expr of body) {
+  for (const expr of counted ? body.slice(-1) : body) {
     const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
     if (set.id !== b.LocalSetId || set.isTee) return 0;
     const add = b.getExpressionInfo(set.value) as b.BinaryInfo;
     if (add.id !== b.BinaryId || add.op !== b.AddInt32) return 0;
-    const read = b.getExpressionInfo(add.left) as b.LocalGetInfo;
-    const count = b.getExpressionInfo(add.right) as b.UnaryInfo;
+    let read = b.getExpressionInfo(add.left) as b.LocalGetInfo;
+    let count = b.getExpressionInfo(add.right) as b.UnaryInfo;
+    if (counted && read.id !== b.LocalGetId) {
+      read = b.getExpressionInfo(add.right) as b.LocalGetInfo;
+      count = b.getExpressionInfo(add.left) as b.UnaryInfo;
+    }
     if (
       read.id !== b.LocalGetId ||
       read.index !== set.index ||
@@ -65,16 +131,23 @@ export function batchMaskCounts(
       count.op !== b.PopcntInt32
     )
       return 0;
-    const mask = b.getExpressionInfo(count.value) as b.UnaryInfo;
-    if (mask.id !== b.UnaryId || mask.op !== b.BitmaskVecI8x16) return 0;
-    const pred = b.getExpressionInfo(mask.value) as b.BinaryInfo;
-    if (pred.id !== b.BinaryId || !byteComparisons.has(pred.op)) return 0;
-    updates.push({ index: set.index, predicate: mask.value });
+    if (counted) {
+      const mask = vectorMask(m, count.value);
+      if (!mask || mask.high) return 0;
+      updates.push({ index: set.index, predicate: mask.bits });
+    } else {
+      const mask = b.getExpressionInfo(count.value) as b.UnaryInfo;
+      if (mask.id !== b.UnaryId || mask.op !== b.BitmaskVecI8x16) return 0;
+      const pred = b.getExpressionInfo(mask.value) as b.BinaryInfo;
+      if (pred.id !== b.BinaryId || !byteComparisons.has(pred.op)) return 0;
+      updates.push({ index: set.index, predicate: mask.value });
+    }
   }
   const counters = new Set(updates.map((update) => update.index));
   if (
-    counters.size !== 2 ||
-    !updates.every((u) => independent(u.predicate, counters))
+    counters.size !== (counted ? 1 : 2) ||
+    !setup.every(expr => independent(expr, counters, true)) ||
+    !updates.every(u => independent(u.predicate, counters, !!counted))
   )
     return 0;
 
@@ -86,7 +159,7 @@ export function batchMaskCounts(
   const vec = (i: number) => m.local.get(i, b.v128);
   const end = local(b.i32);
   const requested = Number(process.env["AS_SIMD_BATCH_WIDTH"]);
-  const width = [2, 8].includes(requested) ? requested : 4;
+  const width = counted?.width ?? ([2, 8].includes(requested) ? requested : 4);
   const sums = updates.map(() =>
     Array.from({ length: width }, () => local(b.v128)),
   );
@@ -95,6 +168,7 @@ export function batchMaskCounts(
     .map((i) => m.local.set(i, m.i8x16.splat(m.i32.const(0))));
   const steps = [];
   for (let k = 0; k < width; ++k) {
+    for (const expr of setup) steps.push(copyAt(expr, k));
     for (const [i, update] of updates.entries()) {
       const acc = sums[i][k];
       steps.push(
@@ -145,6 +219,7 @@ export function batchMaskCounts(
           ]),
         ),
         ...flush,
+        ...(counted ? [m.local.set(counted.counter, m.i32.sub(word(counted.counter), m.i32.const(128)))] : []),
         m.br(label, enough()),
       ]),
     ),

@@ -553,6 +553,18 @@ export class VectorLoopUnroller {
       strides.set(set.index, step);
       body.pop();
     }
+    let batchedCounts = 0;
+    const countWidth = Number(process.env["AS_SIMD_BATCH_SINGLE"]);
+    if (header && !tail && batchCounts && [2, 4, 8].includes(countWidth) &&
+        strides.size === 1 && budget.loads === 1 && !budget.stores) {
+      const [cursor, step] = strides.entries().next().value!;
+      if (step === 16) {
+        batchedCounts = batchMaskCounts(m, func, body, cursor, label + "-lane-count",
+          () => m.i32.ge_u(getCount(), m.i32.const(128)),
+          (value, i) => new InductionOffsets(m, strides, i).copy(value),
+          { counter: counterIndex, width: countWidth });
+      }
+    }
     const groupedCursor = !range && simdTarget() === "x64" && budget.loads >= 2 &&
       budget.stores === 1 && factor === 4 && process.env["AS_SIMD_GROUP_CURSOR"] === "1";
     if (compact || groupedCursor) {
@@ -566,7 +578,6 @@ export class VectorLoopUnroller {
       }
       if (compact) return expr;
     }
-    let batchedCounts = 0;
     const initializers: number[] = [];
     let backedge: (() => number) | undefined;
     if (range) {
