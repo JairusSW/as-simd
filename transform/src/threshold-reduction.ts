@@ -150,13 +150,17 @@ const predicateCombiners = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndN
 // this property at the finest width shared by their two operands.
 function predicateWidth(expr: number, depth = 6): number {
   if (!depth) return 0;
-  const node = b.getExpressionInfo(expr);
-  if (node.id === b.LocalSetId && (node as b.LocalSetInfo).isTee)
-    return predicateWidth((node as b.LocalSetInfo).value, depth - 1);
-  if (node.id === b.UnaryId && (node as b.UnaryInfo).op === b.NotVec128)
-    return predicateWidth((node as b.UnaryInfo).value, depth - 1);
-  if (node.id !== b.BinaryId) return 0;
-  const binary = node as b.BinaryInfo;
+  const id = b.getExpressionId(expr);
+  if (id === b.LocalSetId) {
+    const tee = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    return tee.isTee ? predicateWidth(tee.value, depth - 1) : 0;
+  }
+  if (id === b.UnaryId) {
+    const unary = b.getExpressionInfo(expr) as b.UnaryInfo;
+    return unary.op === b.NotVec128 ? predicateWidth(unary.value, depth - 1) : 0;
+  }
+  if (id !== b.BinaryId) return 0;
+  const binary = b.getExpressionInfo(expr) as b.BinaryInfo;
   return predicateCombiners.has(binary.op)
     ? Math.min(predicateWidth(binary.left, depth - 1), predicateWidth(binary.right, depth - 1))
     : comparisonWidths.get(binary.op) ?? 0;

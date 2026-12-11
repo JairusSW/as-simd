@@ -130,14 +130,18 @@ const predicateCombiners = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndN
 function predicateWidth(expr, depth = 6) {
     if (!depth)
         return 0;
-    const node = b.getExpressionInfo(expr);
-    if (node.id === b.LocalSetId && node.isTee)
-        return predicateWidth(node.value, depth - 1);
-    if (node.id === b.UnaryId && node.op === b.NotVec128)
-        return predicateWidth(node.value, depth - 1);
-    if (node.id !== b.BinaryId)
+    const id = b.getExpressionId(expr);
+    if (id === b.LocalSetId) {
+        const tee = b.getExpressionInfo(expr);
+        return tee.isTee ? predicateWidth(tee.value, depth - 1) : 0;
+    }
+    if (id === b.UnaryId) {
+        const unary = b.getExpressionInfo(expr);
+        return unary.op === b.NotVec128 ? predicateWidth(unary.value, depth - 1) : 0;
+    }
+    if (id !== b.BinaryId)
         return 0;
-    const binary = node;
+    const binary = b.getExpressionInfo(expr);
     return predicateCombiners.has(binary.op)
         ? Math.min(predicateWidth(binary.left, depth - 1), predicateWidth(binary.right, depth - 1))
         : comparisonWidths.get(binary.op) ?? 0;
