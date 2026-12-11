@@ -108,3 +108,7 @@ After building the main x64 variants, run
 `sh corpora/batch-single/build.sh x64 refine` for the predicate
 experiments. Pass `--refine` after the runner path in the measurement
 command and give the reporter that capture directory.
+
+To summarize the selected profiles, supply the main report and the
+predicate follow-up report to `summary.mjs` in that order. The main
+report can include receipts for both architectures.

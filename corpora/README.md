@@ -73,29 +73,30 @@ The widening corpus compares a GP-dispatched SIMD prefix for supplementary chara
 
 In the earlier folded-range run, the 24 independently compiled programs measured **1.78× plain SIMD on Ryzen/V8** and **1.75× on Ryzen/JavaScriptCore** at 64 KiB. With the x64 profile they reached 1.86× and 1.94× respectively. These figures are geometric means. In the installed utf-as encoder, grouped packing reached 2.76× plain SIMD on V8 and 1.82–1.94× on JavaScriptCore for ASCII input. [Full encoder results and build instructions](#grouped-packing-in-the-installed-utf-as-encoder).
 
-### Current standalone comparison
+### Current 24-program comparison
 
-The latest native-window capture compares all 24 programs after enabling load reuse for horizontal filtering. [Throughput, cutoff sweep and reproduction](byte-windows#native-simd-load-reuse).
+The counted-mask experiment compiles all 24 programs into each module.
+It selects new schedules for the eleven byte scanners and verifies
+that the other thirteen function bodies are identical.
+[Builds and measurements](batch-single).
 
 These 64 KiB rates are geometric means across the 24 programs, in MiB/s of
-input. The Ryzen rows use the full-cohort stream scheduling capture. The
-M4 rows use the earlier independently compiled programs with architecture
-hints and a JavaScriptCore hint for Bun.
+input. The last column counts programs reaching 1.5× plain SIMD.
 
-| Host | Runtime | Plain SIMD | Handwritten SIMD | as-simd |
-|---|---|---:|---:|---:|
-| Ryzen 7 7800X3D | V8 | 20,682 | 26,151 | 41,497 |
-| Ryzen 7 7800X3D | JavaScriptCore | 19,918 | 36,871 | 41,142 |
-| Ryzen 7 7800X3D | Wago | 14,596 | 25,121 | 28,492 |
-| M4 Max | V8 | 20,245 | — | 34,484 |
-| M4 Max | JavaScriptCore | 19,582 | — | 37,567 |
+| Host | Runtime | Plain SIMD | Handwritten SIMD | as-simd | Programs ≥1.5× |
+|---|---|---:|---:|---:|---:|
+| Ryzen 7 7800X3D | V8 | 20,754 | 26,255 | 44,067 | 16 |
+| Ryzen 7 7800X3D | JavaScriptCore | 19,911 | 36,838 | 42,853 | 15 |
+| Ryzen 7 7800X3D | Wago | 14,704 | 25,222 | 28,583 | 23 |
+| M4 Max | V8 | 19,586 | 26,678 | 51,553 | 11 |
+| M4 Max | JavaScriptCore | 18,101 | 33,790 | 60,666 | 20 |
+| M4 Max | Wago | 12,547 | 24,362 | 32,585 | 13 |
 
 Each module's rate combines its medians from opposite execution orders.
-On Ryzen, the JavaScript runtimes each used a shared transform control
-in separate plain and handwritten comparison processes.
-[Ryzen measurements](stream-cursors#automatically-selected-x64-profiles),
-[M4 V8 samples](results/arm64-current-arm64-node-native-forward.jsonl),
-[M4 JavaScriptCore samples](results/arm64-current-arm64-jsc-bun-native-forward.jsonl).
+The JavaScript comparisons use separate paired processes with a shared
+control. Short-buffer and 1 MiB results are also available. The earlier
+native-window capture isolates load reuse for horizontal filtering.
+[Scanner results](batch-single), [Native window results](byte-windows#native-simd-load-reuse).
 
 The Ryzen 7 7800X3D gave the following geometric means across all 24 programs. The last two columns count programs meeting each throughput threshold against plain SIMD. System snapshots recorded concurrent Helldivers 2 activity. Small differences near parity can be sensitive to this background load.
 
