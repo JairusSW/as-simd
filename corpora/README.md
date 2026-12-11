@@ -43,6 +43,8 @@ The threshold experiments use the installed utf-as decoder on complete documents
 
 The UTF-8 validator experiment groups consecutive ASCII blocks in the upstream utf-as validation driver. [Complete-document rates and reproduction](utf-as/validator).
 
+The utf-as length experiment groups clean words in the SIMD-free UTF-8 and UTF-16 length scans. [V8, JavaScriptCore and Wago rates](utf-length/swar-runs).
+
 The utf-as decoder experiments compare scalar lane dispatch, SIMD bitmasks and tagged-field packing on ordinary documents and supplementary-heavy text. [Ryzen throughput and reproduction](utf-as/surrogate-mask).
 
 The fixed-width decoder experiment batches long three-byte UTF-8 runs. The opt-in transform reached 1.70× the previous decoder on Ryzen V8 and 1.98× on Wago for dense CJK input. Complete multilingual HTML is measured separately. [Results and reproduction](utf-as/fixed-width).
