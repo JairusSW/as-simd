@@ -62,7 +62,7 @@ function compile(entry, output, arch, engine, widen = "0", supplementary = "0", 
     ...(arch ? ["--transform", "as-simd"] : []), "-o", output,
   ], { cwd: dir, stdio: "inherit", env: {
     ...env, AS_SIMD_TARGET: arch || "", AS_SIMD_ENGINE: engine || "", AS_SIMD_SHUFFLE_WIDEN: widen,
-    AS_SIMD_OPTIMIZE: optimize,
+    AS_SIMD_OPTIMIZE: optimize, AS_SIMD_UTF_CONTINUATION: "0",
     ...(supplementary === "default" ? {} : { AS_SIMD_UTF_SUPPLEMENTARY: supplementary }),
   } });
 }

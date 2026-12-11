@@ -665,3 +665,5 @@ On x64, `AS_SIMD_ENGINE=v8` and `AS_SIMD_ENGINE=jsc` also schedule four outputs 
 On x64 V8 and Wago, the transform batches all leaves of recognized whole 2 KiB and 4 KiB blake-as hashes and builds the root directly. Set `AS_SIMD_BLAKE_BATCH=0` to disable whole-chunk batching. On x64 JavaScriptCore, the transform vectorizes the recognized blake-as single-block compression and two-chunk tail. Set `AS_SIMD_BLAKE_COLUMNS=0` to disable this rule. [BLAKE3 hash rates and reproduction](corpora/blake3/columns).
 
 On ARM64, the V8 and JavaScriptCore profiles use mixed SIMD and GP registers for long runs of supplementary characters in the recognized utf-as decoder. Set `AS_SIMD_UTF_SUPPLEMENTARY=0` to disable it or `fused` to compare the earlier SIMD-only schedule. [UTF-8 decoder throughput and source requirements](corpora/utf-as/widen-loads#packing-with-simd-and-gp-registers).
+
+The ARM64 JavaScriptCore speed profile also chooses between SIMD and GP continuation masks in mixed-width windows. Set `AS_SIMD_UTF_CONTINUATION=0` to isolate the previous profile. [Whole-document measurements](corpora/utf-as/fixed-width#continuation-masks-in-mixed-width-documents).

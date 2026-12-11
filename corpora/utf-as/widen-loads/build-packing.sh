@@ -13,6 +13,7 @@ cat corpora/utf-as/widen-loads/four-prefix.ts corpora/utf-as/widen-loads/code-po
 
 cd "$dir"
 asc="$root/node_modules/.bin/asc"
+export AS_SIMD_UTF_CONTINUATION=0
 "$asc" installed.ts --config none --enable simd --exportRuntime -O3 -o plain.wasm
 for engine in v8 jsc wago; do
   out="$arch-$engine"

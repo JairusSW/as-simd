@@ -70,7 +70,8 @@ export default class AsSimdTransform extends Transform {
         const fixedWidth = fixed === "reload" || fixed === "reuse" || fixed === "two" ||
             fixed === "two-mixed" || fixed === "two-window" || fixed === "two-window-mixed" ||
             fixed === "two-window-probe" ? fixed : undefined;
-        const continuation = process.env["AS_SIMD_UTF_CONTINUATION"];
+        const fastArmJsc = armJs && engine === "jsc" && options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
+        const continuation = process.env["AS_SIMD_UTF_CONTINUATION"] ?? (fastArmJsc ? "adaptive" : "0");
         const continuationSchedule = continuation === "words" || continuation === "mixed" || continuation === "loads" ||
             continuation === "mixed-loads" || continuation === "gate" || continuation === "load-gate" || continuation === "adaptive"
             ? continuation : undefined;
