@@ -69,6 +69,24 @@ At 256 bytes, where the guard bypasses the wider loop, the M4
 JavaScriptCore seven-lane maximum reached 0.90× plain SIMD in this run.
 [Schedule comparisons](wide-results), [default and portable measurements](wide-default-results).
 
+The three programs also build from the same source with SIMD disabled.
+Both the regular fallback and packed-word build passed the independent
+Wago oracle. The original 24-program corpus emitted identical Wasm
+across all six architecture and engine profiles after this change.
+
+```sh
+asc=node_modules/.bin/asc
+dir=build/wide-windows
+"$asc" corpora/byte-windows/wide.ts --config none --disable simd -O3 --exportRuntime \
+  --use HAND=0 --transform ./transform -o "$dir/swar.wasm"
+AS_SIMD_TARGET=arm64 AS_SIMD_WORD_ARITHMETIC=1 "$asc" corpora/byte-windows/wide.ts \
+  --config none --disable simd -O3 --exportRuntime --use HAND=0 --transform ./transform -o "$dir/swar-words.wasm"
+wasm-tools validate --features all,-simd,-relaxed-simd "$dir/swar.wasm"
+wasm-tools validate --features all,-simd,-relaxed-simd "$dir/swar-words.wasm"
+AS_SIMD_WINDOW_SUITE=wide "$WAGO_WINDOW_RUNNER" "$dir" build/twitter.min.json check \
+  227dfd64ddb3760ae8547eb69a27da38c6cd8676 plain swar swar-words
+```
+
 ## Native SIMD load reuse
 
 For four outputs, the native transform reuses the last vector from the previous
