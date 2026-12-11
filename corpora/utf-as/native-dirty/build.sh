@@ -9,8 +9,7 @@ src="$out/source"
 mkdir -p "$src"
 git -C "${UTF_AS_DIR:-../utf-as}" archive ed2a0b277ac90850c644b6d5f99c4f6c139a0345 assembly |
   tar -x -C "$src"
-cp corpora/utf-as/validator/entry.ts "$src/entry.ts"
-cp corpora/utf-as/validator/public-entry.ts "$src/public-entry.ts"
+cp corpora/utf-as/validator/public-entry.ts "$src/entry.ts"
 cp corpora/utf-as/native-dirty/masks-entry.ts "$src/masks-entry.ts"
 asc=node_modules/.bin/asc
 "$asc" "$src/entry.ts" --config none --enable simd --exportRuntime -O3 -o "$out/$arch-plain.wasm"
@@ -42,9 +41,7 @@ for engine in $engines; do
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
       "$asc" "$src/entry.ts" --config none --enable simd --exportRuntime -O3 --transform ./transform -o "$out/$arch-$engine-default.wasm"
     cmp "$out/$arch-$engine-merged.wasm" "$out/$arch-$engine-default.wasm"
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-      "$asc" "$src/public-entry.ts" --config none --enable simd --exportRuntime -O3 --transform ./transform -o "$out/$arch-$engine-public.wasm"
-    set -- "$@" "$arch-$engine-public"
+    set -- "$@" "$arch-$engine-default"
   fi
   AS_SIMD_UTF8_MANAGED_INPUT=1 node corpora/utf-as/validator/run.mjs "$out" "$payloads" check "$@"
 done

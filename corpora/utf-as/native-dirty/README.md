@@ -16,8 +16,8 @@ Set `AS_SIMD_UTF8_DIRTY_BLOCKS=0` to isolate chunk dispatch or
 
 Rates are plain AssemblyScript SIMD → selected as-simd profile in MiB/s.
 They combine medians from nine samples in each of two opposite module orders,
-with approximately 16 MiB processed per round. The fixture calls utf-as's
-SIMD validator directly on pinned inputs.
+with approximately 16 MiB processed per round. The fixture calls the public
+`UTF8.validateUnsafe` dispatcher on pinned inputs.
 
 | Host and runtime | Dense Unicode | Mixed text | Canada | CITM Catalog | Twitter | Geometric mean across six fixtures |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
