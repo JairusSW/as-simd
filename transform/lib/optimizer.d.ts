@@ -3,6 +3,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
     private readonly extractMasks;
     private readonly packedTags;
+    private readonly floatClamps;
     private readonly popcountInputs;
     private readonly lanePopcounts;
     private readonly gpPacking;

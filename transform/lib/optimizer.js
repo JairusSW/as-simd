@@ -11,6 +11,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
+import { lowerFloatClamp } from "./float-clamp.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -32,6 +33,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
+    floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     popcountInputs = new Map();
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
@@ -265,6 +267,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     break;
                 if (this.packedTags)
                     rewritten = fusePackedTags(this.module, expr);
+                if (rewritten !== expr)
+                    break;
+                if (this.floatClamps)
+                    rewritten = lowerFloatClamp(this.module, expr);
                 if (rewritten !== expr)
                     break;
                 rewritten = fusePackedArithmetic(this.module, expr);
