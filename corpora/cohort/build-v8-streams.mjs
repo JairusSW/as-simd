@@ -1,11 +1,22 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
-const out = "build/v8-streams";
+const [engine = "v8"] = process.argv.slice(2);
+assert.ok(engine === "v8" || engine === "jsc");
+const out = `build/${engine}-streams`;
 mkdirSync(out, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
-const profiles = {
+const profiles = engine === "jsc" ? {
+  hand: {},
+  default: {},
+  compact: { AS_SIMD_STREAM_FACTOR: "1" },
+  pairs2: { AS_SIMD_STREAM_FACTOR: "2" },
+  groups8: { AS_SIMD_STREAM_FACTOR: "8" },
+  "inline-constants": { AS_SIMD_LOOP_CONSTANTS: "0" },
+  "group-count": { AS_SIMD_COUNT_GROUPS: "1" },
+} : {
   plain: {},
   hand: {},
   control: { AS_SIMD_STREAM_FACTOR: "4" },
@@ -26,13 +37,26 @@ for (const [profile, settings] of Object.entries(profiles)) {
   const transformed = profile !== "plain" && profile !== "hand";
   execFileSync("node_modules/.bin/asc", [source, "--config", "none", "--enable", "simd", "-O3", "--exportRuntime",
     ...(transformed ? ["--transform", "./transform"] : []), "-o", file], {
-    env: { ...env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", ...settings },
+    env: { ...env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, ...settings },
   });
   if (!arithmetic) modules.push(file);
 }
 execFileSync(process.execPath, ["corpora/check.mjs", ...modules], { stdio: "inherit" });
 execFileSync(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups",
   ...modules.filter(file => !file.endsWith("/hand.wasm"))], { stdio: "inherit" });
-assert.notDeepEqual(readFileSync(`${out}/control.wasm`), readFileSync(`${out}/compact.wasm`));
-assert.deepEqual(readFileSync(`${out}/default.wasm`), readFileSync(`${out}/adaptive.wasm`));
-assert.deepEqual(readFileSync(`${out}/arithmetic-default.wasm`), readFileSync(`${out}/arithmetic-control.wasm`));
+if (engine === "jsc") {
+  const digest = profile => createHash("sha256").update(readFileSync(`${out}/${profile}.wasm`)).digest("hex");
+  const sha256 = Object.fromEntries(Object.keys(profiles).map(profile => [profile, digest(profile)]));
+  assert.equal(new Set(Object.values(sha256)).size, Object.keys(profiles).length);
+  const manifest = {
+    arch: "arm64",
+    commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    asc: execFileSync("node_modules/.bin/asc", ["--version"], { encoding: "utf8" }).trim(),
+    sha256,
+  };
+  writeFileSync(`${out}/manifest.json`, JSON.stringify(manifest, null, 2) + "\n");
+} else {
+  assert.notDeepEqual(readFileSync(`${out}/control.wasm`), readFileSync(`${out}/compact.wasm`));
+  assert.deepEqual(readFileSync(`${out}/default.wasm`), readFileSync(`${out}/adaptive.wasm`));
+  assert.deepEqual(readFileSync(`${out}/arithmetic-default.wasm`), readFileSync(`${out}/arithmetic-control.wasm`));
+}

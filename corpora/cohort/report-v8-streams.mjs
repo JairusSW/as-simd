@@ -3,13 +3,14 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
-const [input, results, suite = "widths", modules = "build/v8-streams"] = process.argv.slice(2);
-assert.ok(["widths", "adaptive", "hand"].includes(suite));
+const [input, results, suite = "widths", modules = suite === "jsc" ? "build/jsc-streams" : "build/v8-streams"] = process.argv.slice(2);
+assert.ok(["widths", "adaptive", "hand", "jsc"].includes(suite));
 const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = digest(input);
 const profiles = {
   adaptive: ["plain", "control", "adaptive"],
   hand: ["hand", "adaptive"],
+  jsc: ["hand", "default", "compact", "pairs2", "groups8", "inline-constants", "group-count"],
   widths: ["plain", "hand", "control", "compact", "pairs2", "no-short-pairs"],
 }[suite];
 const hashes = Object.fromEntries(profiles.map(profile => [profile, digest(`${modules}/${profile}.wasm`)]));
@@ -20,10 +21,12 @@ const median = samples => {
   return samples.toSorted((a, b) => a - b)[4];
 };
 const geo = values => Math.exp(values.reduce((total, x) => total + Math.log(x), 0) / values.length);
-for (const tier of suite === "hand" ? ["default"] : ["default", "turbofan"]) {
+for (const tier of suite === "hand" || suite === "jsc" ? ["default"] : ["default", "turbofan"]) {
   const pairs = {
     adaptive: [["plain", "adaptive"], ["control", "adaptive"]],
     hand: [["hand", "adaptive"]],
+    jsc: [["hand", "default"], ["default", "compact"], ["default", "pairs2"],
+      ["default", "groups8"], ["default", "inline-constants"], ["default", "group-count"]],
     widths: [["plain", "control"], ["control", "compact"], ["control", "no-short-pairs"]],
   }[suite];
   if (suite === "widths" && tier === "default") pairs.push(["hand", "control"], ["control", "pairs2"]);
@@ -40,7 +43,7 @@ for (const tier of suite === "hand" ? ["default"] : ["default", "turbofan"]) {
         const byProgram = new Map();
         for (const row of entries) {
           assert.equal(row.arch, "arm64");
-          assert.equal(row.engine, "V8");
+          assert.equal(row.engine, suite === "jsc" ? "JavaScriptCore" : "V8");
           assert.equal(row.runtimeFlags.includes("--no-liftoff"), tier === "turbofan");
           assert.equal(row.inputSha256, inputSha256);
           assert.deepEqual(row.moduleSha256, moduleSha256);

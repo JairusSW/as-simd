@@ -89,6 +89,22 @@ The paired runs used AC power with background VM activity.
 
 [Build manifest, raw samples, and per-kernel results at both sizes](results/deployment/arm64).
 
+### JavaScriptCore single-input loop widths
+
+The width sweep measures compact loops and two-, four-, and eight-vector
+groups across all 24 kernels. The direct handwritten pair checks whether
+the gap in the image threshold and brightness loops reproduces on the same
+host. Each width comparison changes only the single-input unroll setting.
+Two additional pairs isolate constant hoisting and a group-count backedge.
+
+```sh
+node corpora/cohort/build-v8-streams.mjs jsc
+out=build/jsc-streams/results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: M4 JavaScriptCore loop widths' -- \
+  sh corpora/cohort/measure-v8-streams.sh build/twitter.min.json "$out" jsc
+node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" jsc
+```
+
 ## M4 Max V8 buffer loops
 
 The streaming sweep compares compact, two-vector and default single-input

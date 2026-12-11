@@ -3,15 +3,25 @@ set -eu
 input=$1
 out=$2
 suite=${3:-widths}
-modules=${4:-build/v8-streams}
+runtime=node
+tiers="default turbofan"
+module_default=build/v8-streams
+if [ "$suite" = jsc ]; then
+  runtime=bun
+  tiers=default
+  module_default=build/jsc-streams
+fi
+modules=${4:-$module_default}
 mkdir -p "$out"
 case "$suite" in
-  widths|hand) sizes="65536 1048576" ;;
+  widths|hand|jsc) sizes="65536 1048576" ;;
   adaptive) sizes="65536 131072 262144 524288 1048576" ;;
   *) exit 2 ;;
 esac
-for tier in default turbofan; do
-  if [ "$suite" = hand ]; then
+for tier in $tiers; do
+  if [ "$suite" = jsc ]; then
+    comparisons="hand:default default:compact default:pairs2 default:groups8 default:inline-constants default:group-count"
+  elif [ "$suite" = hand ]; then
     [ "$tier" = default ] || continue
     comparisons="hand:adaptive"
   elif [ "$suite" = adaptive ]; then
@@ -29,7 +39,7 @@ for tier in default turbofan; do
         if [ "$order" = forward ]; then set -- "$before" "$after"; else set -- "$after" "$before"; fi
         if [ "$tier" = turbofan ]; then set -- --no-liftoff corpora/applications/run.mjs "$@";
         else set -- corpora/applications/run.mjs "$@"; fi
-        node "$@" "$input" "$size" 33554432 > "$out/$tier-$size-$order-${pair%:*}-${pair#*:}.jsonl"
+        "$runtime" "$@" "$input" "$size" 33554432 > "$out/$tier-$size-$order-${pair%:*}-${pair#*:}.jsonl"
       done
     done
   done
