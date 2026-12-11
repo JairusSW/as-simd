@@ -325,10 +325,13 @@ export class VectorLoopUnroller {
             (target === "arm64" && engine === "wago" ? "loadsAuto" :
                 target === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
         const loadGroup = /^loads([248])(r?)$/.exec(group ?? "");
-        const kind = group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
-            loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
+        const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
+        const kind = wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
+            group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
+                loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
         if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
-            const width = group === "loadsAuto" ? "auto" : loadGroup ? Number(loadGroup[1]) : group === "8" ? 8 : 4;
+            const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
+                loadGroup ? Number(loadGroup[1]) : group === "8" ? 8 : 4;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", width, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
                 return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);

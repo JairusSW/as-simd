@@ -34,7 +34,7 @@ export function groupVectorStores(
   savedCount: number,
   label: string,
   factor: number | "auto",
-  kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc",
+  kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "mixed" | "gp",
   copyStore: (
     store: number,
     offsets: Map<number, number>,
@@ -66,7 +66,11 @@ export function groupVectorStores(
     )
       return 0;
   }
-  if (kind === "bitwise" && bitwiseLoads(store.value) !== 3) return 0;
+  const wordGroup = kind === "mixed" || kind === "gp";
+  if (wordGroup) {
+    const inputs = bitwiseLoads(store.value);
+    if (inputs < 2 || inputs > 3) return 0;
+  } else if (kind === "bitwise" && bitwiseLoads(store.value) !== 3) return 0;
   const strides = new Map<number, number>();
   for (const expr of body.slice(1)) {
     const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
@@ -167,7 +171,17 @@ export function groupVectorStores(
   const iterationLoads: number[][] = [];
   for (let i = 0; i < width; ++i) {
     const operation = copyStore(body[0], strides, i);
-    const value = (b.getExpressionInfo(operation) as b.StoreInfo).value;
+    const copy = b.getExpressionInfo(operation) as b.StoreInfo;
+    if (wordGroup && (kind === "gp" || i % 2 === 0)) {
+      for (const offset of [0, 8]) {
+        const word = raw._BinaryenFunctionAddVar(func, b.i64);
+        compute.push(m.local.set(word, bitwiseWord(m, copy.value, offset)));
+        stores.push(m.i64.store(copy.offset + offset, Math.min(copy.align, 8),
+          m.copyExpression(copy.ptr), m.local.get(word, b.i64)));
+      }
+      continue;
+    }
+    const value = copy.value;
     if (groupLoads) {
       const schedule = new HoistVectorLoads(m, func);
       raw._BinaryenStoreSetValue(operation, schedule.schedule(value));
@@ -190,7 +204,7 @@ export function groupVectorStores(
       for (const iteration of iterationLoads) compute.push(iteration[input]);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-  const counted = kind === "bitwise" || groupLoads;
+  const counted = kind === "bitwise" || groupLoads || wordGroup;
   const groups = () => get(savedCount);
   const backedge = counted
     ? [m.br(label, m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32))]
@@ -225,13 +239,31 @@ export function groupVectorStores(
 }
 
 function bitwiseLoads(expr: number): number {
-  const n = b.getExpressionInfo(expr) as b.BinaryInfo;
-  if (n.id === b.LoadId) return 1;
-  if (n.id !== b.BinaryId || ![b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(n.op))
+  const info = b.getExpressionInfo(expr);
+  if (info.id === b.LoadId) return ((info as b.LoadInfo).offset >>> 0) <= 0xfffffff7 ? 1 : 0;
+  const n = info as b.BinaryInfo;
+  if (info.id !== b.BinaryId || ![b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(n.op))
     return 0;
   const left = bitwiseLoads(n.left);
   const right = bitwiseLoads(n.right);
   return left && right ? left + right : 0;
+}
+
+function bitwiseWord(m: b.Module, expr: number, offset: number): number {
+  const n = b.getExpressionInfo(expr);
+  if (n.id === b.LoadId) {
+    const load = n as b.LoadInfo;
+    return m.i64.load(load.offset + offset, Math.min(load.align, 8), m.copyExpression(load.ptr));
+  }
+  const op = n as b.BinaryInfo;
+  const left = bitwiseWord(m, op.left, offset);
+  const right = bitwiseWord(m, op.right, offset);
+  switch (op.op) {
+    case b.AndVec128: return m.i64.and(left, right);
+    case b.OrVec128: return m.i64.or(left, right);
+    case b.XorVec128: return m.i64.xor(left, right);
+    default: return m.i64.and(left, m.i64.xor(right, m.i64.const(-1)));
+  }
 }
 
 function localIndex(expr: number): number | undefined {
