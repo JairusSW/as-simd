@@ -94,6 +94,10 @@ The build verifies that only the URI and Base64 scanners change in the
 
 The 64 KiB pairs gained 12–14%. [V8 and JavaScriptCore](misses-results/arm64),
 [Wago](misses-results/arm64-wago).
+The x64 V8 and JavaScriptCore profiles also select this schedule. At
+1 MiB, Ryzen V8 reached 20,919 MiB/s for URI scanning and 21,009 for
+Base64, gains of 12.3% and 11.8%. JavaScriptCore reached 18,552 and
+18,749 MiB/s, gains of 9.7% and 10.0%. [Ryzen samples](misses-results/x64).
 Set `AS_SIMD_BATCH_COUNT_MISSES=0` to restore the former schedule or
 `1` to measure the equality-based schedule on other profiles.
 

@@ -306,8 +306,9 @@ export function batchMaskCounts(
   // complement and correct once per batch instead of inverting every vector.
   const missOption = process.env["AS_SIMD_BATCH_COUNT_MISSES"];
   const engine = process.env["AS_SIMD_ENGINE"];
-  const preferMisses = simdTarget() === "arm64" &&
-    (engine === "v8" || engine === "jsc" || engine === "wago");
+  const target = simdTarget();
+  const js = engine === "v8" || engine === "jsc";
+  const preferMisses = target === "arm64" ? js || engine === "wago" : target === "x64" && js;
   const countMisses = !!single && !single.affineStep &&
     (missOption === "1" || (missOption === undefined && preferMisses));
   const equal = countMisses ? equalInsteadOfNotEqual(m, updates[0].predicate) : 0;

@@ -188,13 +188,14 @@ On Ryzen at the same size, the corresponding gains were 2.05–2.16× on V8,
 kernels went from 4,345–4,514 MiB/s to 8,069–8,091 MiB/s. [Ryzen
 samples and per-kernel rates](results/x64-general-words).
 
-Set `AS_SIMD_GENERAL_WORD_RANGES=1` to also fuse
-`bitmask(and(lower, upper))` into packed lane flags.
-This lets counting and filtering code consume a scalar mask while preserving
+Both speed profiles also fuse `bitmask(and(lower, upper))` into packed lane
+flags. Counting and filtering code can consume a scalar mask while preserving
 the two scratch words. At 64 KiB on M4 Max, three lane-count kernels gained
 1.11–1.28× on V8, 1.13–1.31× on JavaScriptCore, and 1.24–1.56× on Wago
 against the matched fallback. Wago's byte range count went from
 6,130 to 9,551 MiB/s. [Raw samples and per-kernel rates](results/arm64-general-range-masks).
+Ryzen gained 1.15–1.48× on V8, 1.17–1.37× on JavaScriptCore, and
+1.20–1.42× on Wago. [Ryzen samples](results/x64-general-range-masks).
 
 ```sh
 for engine in v8 jsc wago; do
@@ -212,7 +213,7 @@ node corpora/mask-helpers/report.mjs "$arch" "$input" "$out"
 Pass `general-mask` instead of `general` to the build script and use
 `AS_SIMD_RANGE_MODULES=build/general-range-masks` for the mask sweep.
 
-When a count immediately consumes an interval bitmask, the ARM64
+When a count immediately consumes an interval bitmask, the ARM64 and x64
 SIMD-free speed profiles count packed flags directly. A one-bit shift
 separates the flags from the two words so one popcount can cover the
 whole vector. Both fallback scratch words are still published.
@@ -221,6 +222,9 @@ At 64 KiB on M4 Max, this gained 1.42–1.91× on V8, 1.15–1.78× on
 JavaScriptCore, and 1.22–1.81× on Wago over the optimized bitmask followed
 by a scalar popcount. Wago's halfword range count reached 11,373 MiB/s
 from 6,283. [Raw samples and rates](results/arm64-general-range-counts).
+Ryzen gained 1.46–2.26× on V8, 1.43–2.45× on JavaScriptCore, and
+1.34–1.90× on Wago. The JavaScriptCore halfword count reached
+10,292 MiB/s from 4,200. [Ryzen samples and rates](results/x64-general-range-counts).
 
 Use the `general-count` build mode and
 `AS_SIMD_RANGE_MODULES=build/general-range-counts` to reproduce the

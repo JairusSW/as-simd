@@ -29,9 +29,7 @@ if [ "${2:-}" = misses ]; then
         "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime \
         --transform ./transform -o "$dir/default.wasm"
     )
-    chosen=control
-    if [ "$arch" = arm64 ]; then chosen=misses; fi
-    cmp "$dir/default.wasm" "$dir/$chosen.wasm"
+    cmp "$dir/default.wasm" "$dir/misses.wasm"
     if [ "$engine" = wago ]; then
       cp "$dir/control.wasm" "$dir/plain.wasm"
       cp "$dir/misses.wasm" "$dir/wago.wasm"

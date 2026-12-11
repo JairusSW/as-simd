@@ -521,10 +521,12 @@ export function lowerWordExpressions(
   const functions: FunctionDeclaration[] = [];
   let shadowed = false;
   const target = simdTarget();
+  const tunedWords = speedBuild && (target === "arm64" || target === "x64");
   const generalRangeOption = process.env["AS_SIMD_GENERAL_WORD_RANGES"];
+  const generalWordRanges = generalRangeOption === undefined ? tunedWords : generalRangeOption === "1";
   const countOption = process.env["AS_SIMD_RANGE_POPCOUNT"];
   let rangePopcount = countOption === "1" || (countOption === undefined &&
-    speedBuild && target === "arm64" && generalRangeOption !== "0");
+    tunedWords && generalRangeOption !== "0");
   const offsetSetting = process.env["AS_SIMD_WORD_IMMEDIATE_OFFSETS"];
   let immediateOffsets = offsetSetting === undefined
     ? simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
@@ -585,7 +587,6 @@ export function lowerWordExpressions(
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
-  const tunedWords = speedBuild && (target === "arm64" || target === "x64");
   const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
     (tunedWords ? "1" : "0")) === "1";
   const reverseMode = process.env["AS_SIMD_WORD_REVERSE"] ??
@@ -1202,10 +1203,9 @@ export function lowerWordExpressions(
       }
       const reductionType = reduce?.startsWith("bitmask") ? "i32" : "bool";
       const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : reductionCall.args[0];
-      const generalRanges = !!countType || generalRangeOption === "1" ||
-        (generalRangeOption === undefined && tunedWords && reductionType === "bool");
       const range = wordRanges && reduce && rangeInput
-        ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges, generalRanges) : undefined;
+        ? wordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined, unsignedRanges,
+          generalWordRanges || !!countType) : undefined;
       if (countType && !range) return;
       let result: string | undefined;
       if (range) {

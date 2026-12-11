@@ -53,8 +53,7 @@ if (general) {
   const control = bodies("word-control");
   const fused = bodies("word-range");
   for (const [i, name] of functions.entries()) assert.notEqual(fused[i], control[i], name);
-  if (!count) assert.deepEqual(bodies("word-default"), masks ? control : fused);
-  else if (arch === "arm64") assert.deepEqual(bodies("word-default"), fused);
+  assert.deepEqual(bodies("word-default"), fused);
 } else {
   assert.deepEqual(readFileSync(`${out}/word-default.wasm`), readFileSync(`${out}/word-range.wasm`));
   const control = bodies("simd-control");
