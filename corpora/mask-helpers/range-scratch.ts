@@ -108,7 +108,7 @@ function irregularSamples(x: v128): bool {
 }
 
 function irregularWords(x: v128): bool {
-  return i32x4.all_true(v128.and(
+  return v128.all_true<u32>(v128.and(
     i32x4.gt_u(x, i32x4.splat(0x7ffff010)),
     i32x4.lt_u(x, i32x4.splat(-0x7fff8ffc)),
   ));
@@ -154,7 +154,7 @@ export function maskIrregularBytes(p: usize, out: usize): i32 {
 
 export function maskIrregularSamples(p: usize, out: usize): i32 {
   const x = v128.load(p);
-  const result = v128.bitmask<i16>(v128.and(
+  const result = v128.bitmask<u16>(v128.and(
     i16x8.le_u(x, i16x8.splat(-30536)), i16x8.gt_u(x, i16x8.splat(30000)),
   ));
   store<u64>(out, i16x8_swar.take_hi());
@@ -191,7 +191,7 @@ export function countIrregularBytes(p: usize, out: usize): i32 {
 
 export function countIrregularWords(p: usize, out: usize): u32 {
   const x = v128.load(p);
-  const result = popcnt<u32>(i32x4.bitmask(v128.and(
+  const result = popcnt<u32>(v128.bitmask<u32>(v128.and(
     i32x4.gt_u(x, i32x4.splat(0x7ffff010)), i32x4.lt_u(x, i32x4.splat(-0x7fff8ffc)),
   )));
   store<u64>(out, i32x4_swar.take_hi());

@@ -9,7 +9,7 @@ function signedLiteral(expr) {
 }
 export function wordRange(input, reduction, operation, laneCall, helper, allowUnsigned, allowGeneral) {
     const bitmask = reduction.startsWith("bitmask");
-    const width = /^(?:all_true|bitmask)<i(8|16|32)>$/.exec(reduction)?.[1];
+    const width = /^(?:all_true|bitmask)<[iu](8|16|32)>$/.exec(reduction)?.[1];
     if (bitmask && !allowGeneral)
         return;
     if (!width || (helper && helper.params.length !== 1) ||

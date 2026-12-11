@@ -54,6 +54,8 @@ function bodies(bytes, names) {
 const control = bodies(variants[2].bytes, bitmaskExports);
 const fused = bodies(variants[3].bytes, bitmaskExports);
 for (const [i, name] of bitmaskExports.entries()) assert.notEqual(fused[i], control[i], name);
+assert.notDeepEqual(bodies(variants[2].bytes, ["nativeIrregularWords"]),
+  bodies(variants[3].bytes, ["nativeIrregularWords"]));
 const countControl = bodies(variants[3].bytes, countExports);
 const countFused = bodies(variants[4].bytes, countExports);
 for (const [i, name] of countExports.entries()) {

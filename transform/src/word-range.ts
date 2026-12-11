@@ -26,7 +26,7 @@ export function wordRange(
   allowGeneral: boolean,
 ) {
   const bitmask = reduction.startsWith("bitmask");
-  const width = /^(?:all_true|bitmask)<i(8|16|32)>$/.exec(reduction)?.[1];
+  const width = /^(?:all_true|bitmask)<[iu](8|16|32)>$/.exec(reduction)?.[1];
   if (bitmask && !allowGeneral) return;
   if (!width || (helper && helper.params.length !== 1) ||
       !(input instanceof CallExpression) || operation(input) !== "and" || input.args.length !== 2) return;
