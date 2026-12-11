@@ -164,6 +164,16 @@ of UTF-16 input.
 
 [Raw samples](results/arm64-words).
 
+The paired AC-power CITM run compared the two SIMD-free builds directly.
+
+| Runtime | Boxed polyfill | Packed words | Throughput ratio |
+| --- | ---: | ---: | ---: |
+| V8 | 63 MiB/s | 4,320 MiB/s | 68.9× |
+| JavaScriptCore | 75 MiB/s | 3,658 MiB/s | 48.5× |
+| Wago | 53 MiB/s | 2,189 MiB/s | 41.7× |
+
+[Raw paired samples](results/arm64-word-pair).
+
 ```sh
 node corpora/json-as/structural/build.mjs "$arch" words
 node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
