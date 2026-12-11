@@ -1,11 +1,13 @@
 import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+import { simdTarget } from "./target.js";
 const raw = binaryen;
 class SwarRewriter extends ExpressionRewriter {
     rewrites = 0;
     wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
     flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
-    booleanZeroMasks = process.env["AS_SIMD_SWAR_BOOLEAN_ZERO"] === "1";
+    booleanZeroMasks = (process.env["AS_SIMD_SWAR_BOOLEAN_ZERO"] ??
+        (simdTarget() === "arm64" || simdTarget() === "x64" ? "1" : "0")) === "1";
     rewrite(expr) {
         const nodeInfo = info(expr);
         if (nodeInfo.id === binaryen.UnaryId) {
@@ -206,22 +208,33 @@ class SwarRewriter extends ExpressionRewriter {
             : null;
     }
     fuseBooleanZeroMasks(expr, width, compare) {
-        const replace = (value, depth) => {
+        const replace = (value, depth, maskAbove) => {
             if (depth === 0 || info(value).id !== binaryen.BinaryId)
                 return value;
             const op = binary(value);
             if (op.op === orOp(width)) {
-                const left = replace(op.left, depth - 1);
-                const right = replace(op.right, depth - 1);
+                const left = replace(op.left, depth - 1, maskAbove);
+                const right = replace(op.right, depth - 1, maskAbove);
                 return left === op.left && right === op.right ? value :
                     makeBinary(this.module, op.op, left, right);
             }
             const mask = valueAndConstant(value, width);
+            if (mask && info(mask.value).id === binaryen.BinaryId &&
+                binary(mask.value).op === orOp(width)) {
+                const retained = maskAbove === undefined ? mask.constant : maskAbove & mask.constant;
+                const reduced = replace(mask.value, depth - 1, retained);
+                return reduced === mask.value ? value : makeBinary(this.module, andOp(width), reduced, integerConstant(this.module, width, mask.constant));
+            }
+            if (maskAbove !== undefined && isComplement(value, width)) {
+                const detector = laneNonzeroBits(complementValue(value), width, maskAbove);
+                return detector ? makeHasZero(this.module, detector.source, detector.highMask, detector.shift, width) ?? value : value;
+            }
             const inverted = valueAndConstantOp(value, width, xorOp(width));
             const detector = mask && isComplement(mask.value, width)
                 ? laneNonzeroBits(complementValue(mask.value), width, mask.constant)
                 : inverted ? laneNonzeroDetector(inverted.value, width) : null;
-            if (!detector || (inverted && detector.highMask !== inverted.constant))
+            if (!detector || (inverted && detector.highMask !== inverted.constant) ||
+                (maskAbove !== undefined && (detector.highMask & maskAbove) !== detector.highMask))
                 return value;
             return makeHasZero(this.module, detector.source, detector.highMask, detector.shift, width) ?? value;
         };

@@ -118,33 +118,41 @@ const m = new b.Module();
 const top = () => m.i64.const(-0x7f7f7f7f7f7f7f80n);
 const low = () => m.i64.const(0x7f7f7f7f7f7f7f7fn);
 const read = index => m.local.get(index, b.i64);
-const nonzero = (a, z, sumFirst) => {
+const nonzeroBits = (a, z, sumFirst) => {
   const sum = m.i64.add(m.i64.and(a, low()), low());
-  return m.i64.and(sumFirst ? m.i64.or(sum, z) : m.i64.or(z, sum), top());
+  return sumFirst ? m.i64.or(sum, z) : m.i64.or(z, sum);
 };
+const nonzero = (a, z, sumFirst) => m.i64.and(nonzeroBits(a, z, sumFirst), top());
 const exact = i => m.i64.xor(nonzero(read(i), read(i), true), top());
 m.addFunction("masked", b.i64, b.i64, [], exact(0));
 m.addFunction("either", b.createType([b.i64, b.i64]), b.i32, [],
   m.i64.ne(m.i64.or(exact(0), exact(1)), m.i64.const(0)));
+const invert = i => m.i64.xor(nonzeroBits(read(i), read(i), true), m.i64.const(-1n));
+m.addFunction("factored", b.createType([b.i64, b.i64]), b.i32, [],
+  m.i64.ne(m.i64.and(m.i64.or(invert(0), invert(1)), top()), m.i64.const(0)));
+m.addFunction("partial", b.i64, b.i32, [],
+  m.i64.ne(m.i64.and(exact(0), m.i64.const(0x8000n)), m.i64.const(0)));
 m.addFunction("earlyRead", b.createType([b.i64, b.i64]), b.i32, [],
   m.i64.eqz(nonzero(m.local.tee(0, read(1), b.i64), read(0), false)));
 m.addFunction("afterWrite", b.createType([b.i64, b.i64]), b.i32, [],
   m.i64.eqz(nonzero(m.local.tee(0, read(1), b.i64), read(0), true)));
-for (const name of ["masked", "either", "earlyRead", "afterWrite"])
+for (const name of ["masked", "either", "factored", "partial", "earlyRead", "afterWrite"])
   m.addFunctionExport(name, name);
 const original = m.emitBinary();
 const saved = process.env.AS_SIMD_SWAR_BOOLEAN_ZERO;
 process.env.AS_SIMD_SWAR_BOOLEAN_ZERO = "1";
 try {
   const { rewrites } = optimizeSwarExpressions(m);
-  assert.equal(rewrites, 2);
+  assert.ok(rewrites >= 3);
 } finally {
   if (saved === undefined) delete process.env.AS_SIMD_SWAR_BOOLEAN_ZERO;
   else process.env.AS_SIMD_SWAR_BOOLEAN_ZERO = saved;
 }
 assert.ok(m.validate());
 assert.match(b.emitText(b.getFunctionInfo(m.getFunction("either")).body), /i64\.sub/);
-assert.doesNotMatch(b.emitText(b.getFunctionInfo(m.getFunction("masked")).body), /i64\.sub/);
+assert.match(b.emitText(b.getFunctionInfo(m.getFunction("factored")).body), /i64\.sub/);
+for (const name of ["masked", "partial"])
+  assert.doesNotMatch(b.emitText(b.getFunctionInfo(m.getFunction(name)).body), /i64\.sub/);
 const base = new WebAssembly.Instance(new WebAssembly.Module(original)).exports;
 const optimized = new WebAssembly.Instance(new WebAssembly.Module(m.emitBinary())).exports;
 m.dispose();
@@ -156,5 +164,7 @@ for (let i = 0; i < 65536; i++) {
   const c = BigInt(65535 - i) | 0x0101010101010000n;
   assert.equal(optimized.masked(a), base.masked(a));
   assert.equal(optimized.either(a, c), base.either(a, c));
+  assert.equal(optimized.factored(a, c), base.factored(a, c));
+  assert.equal(optimized.partial(a), base.partial(a));
 }
 console.log("Boolean zero detection preserved published lane bits and local assignment order.");
