@@ -2,9 +2,13 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
+suite=${2:-tiles}
 variants="control loads8r tiles4 tiles8 tiles8r auto"
-if [ "${2:-}" = preset ]; then variants="control auto"; fi
 dir="build/stream-tiles/$arch"
+case "$suite" in
+  preset) variants="control auto" ;;
+  pairs) variants="control pairs4 pairs8 pairs8r pairs4m"; dir="build/stream-pairs/$arch" ;;
+esac
 asc=node_modules/.bin/asc
 mkdir -p "$dir"
 for variant in plain hand; do
@@ -19,7 +23,10 @@ for engine in v8 jsc wago; do
   for variant in $variants; do
     (
       unset AS_SIMD_GROUPED_STORES
-      if [ "$variant" = auto ]; then
+      if [ "$suite" = pairs ]; then
+        unset AS_SIMD_STREAM_PRESET
+        if [ "$variant" != control ]; then export AS_SIMD_GROUPED_STORES=$variant; fi
+      elif [ "$variant" = auto ]; then
         unset AS_SIMD_STREAM_PRESET
       else
         export AS_SIMD_STREAM_PRESET=0
@@ -30,7 +37,8 @@ for engine in v8 jsc wago; do
         -o "$dest/$variant.wasm" -t "$dest/$variant.wat"
     )
     case "$variant" in
-      tiles*) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 5;;
+      pairs*m) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 2 ;;
+      tiles*|pairs*) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 5 ;;
       auto)
         if [ "$arch" = x64 ]; then
           expected=2
@@ -41,8 +49,8 @@ for engine in v8 jsc wago; do
         fi;;
     esac
   done
-  set -- "$dest/plain.wasm" "$dest/control.wasm" "$dest/auto.wasm"
-  if [ "$variants" != "control auto" ]; then set -- "$@" "$dest"/tiles*.wasm; fi
+  set -- "$dest/plain.wasm"
+  for variant in $variants; do set -- "$@" "$dest/$variant.wasm"; done
   node corpora/check.mjs "$@" "$dest/hand.wasm"
   node corpora/stream-order/traps.mjs --large-groups "$@"
 done

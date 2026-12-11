@@ -417,14 +417,16 @@ export class VectorLoopUnroller {
         target === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
     const loadGroup = /^loads([248])(r?)$/.exec(group ?? "");
     const tileGroup = /^tiles([48])(r?)$/.exec(group ?? "");
+    const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
     const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
     const kind = wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
+      pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
       tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
       group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
       loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
     if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
       const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
-        tileGroup || loadGroup ? Number((tileGroup ?? loadGroup)![1]) : group === "8" ? 8 : 4;
+        tileGroup || loadGroup || pairGroup ? Number((tileGroup ?? loadGroup ?? pairGroup)![1]) : group === "8" ? 8 : 4;
       // Eight pending two-word results can exhaust Wago's ARM64 GP registers.
       const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,

@@ -35,7 +35,7 @@ export function groupVectorStores(
   label: string,
   factor: number | "auto",
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
-    "tiles" | "tiles-desc" | "mixed" | "gp",
+    "tiles" | "tiles-desc" | "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp",
   copyStore: (
     store: number,
     offsets: Map<number, number>,
@@ -68,7 +68,8 @@ export function groupVectorStores(
     )
       return 0;
   }
-  const wordGroup = kind === "mixed" || kind === "gp";
+  const pairMixed = kind === "pairs-mixed";
+  const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
   if (wordGroup) {
     const inputs = bitwiseLoads(store.value);
     if (inputs < 2 || inputs > 3) return 0;
@@ -137,12 +138,14 @@ export function groupVectorStores(
     }
   }
   const tiled = kind === "tiles" || kind === "tiles-desc";
-  const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "tiles-desc";
-  const groupLoads = kind === "loads" || descending || tiled;
+  const paired = kind === "pairs" || kind === "pairs-desc";
+  const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
+    kind === "tiles-desc" || kind === "pairs-desc";
+  const groupLoads = kind === "loads" || descending || tiled || paired;
   if (!independent(store.value) || !reads.size ||
       (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   // Larger expression trees need their intermediate vector registers.
-  if ((factor === "auto" || tiled) && operations >= loadCount) return 0;
+  if ((factor === "auto" || tiled || paired) && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const get = (index: number) => m.local.get(index, b.i32);
   const getCount = () => get(count);
@@ -174,6 +177,7 @@ export function groupVectorStores(
   const compute: number[] = [];
   const stores: number[] = [];
   const iterationLoads: number[][] = [];
+  const bodySchedule: number[] = [];
   for (let i = 0; i < width; ++i) {
     const operation = copyStore(body[0], strides, i);
     const copy = b.getExpressionInfo(operation) as b.StoreInfo;
@@ -197,27 +201,28 @@ export function groupVectorStores(
       raw._BinaryenStoreSetValue(operation, m.local.get(slot, b.v128));
     }
     stores.push(operation);
+    if (pairMixed) bodySchedule.push(...compute.splice(0), ...stores.splice(0));
   }
-  if (groupLoads && descending && !tiled) {
+  if (groupLoads && descending && !tiled && !paired) {
     // Accessing the farthest lane first lets a backend reuse that bounds check
     // for the lower offsets. The complete-span guard already proved all accesses.
     iterationLoads.reverse();
     stores.reverse();
   }
-  const bodySchedule: number[] = [];
-  if (tiled) {
-    // Look ahead by one pair. Only two pairs' input vectors can be live at a
-    // time, and the stores of the previous pair run between input batches.
-    // Pairs move forward even when their offsets descend. Reversing pairs
-    // could overwrite an unread input when dst starts below an overlapping src.
+  if (tiled || paired) {
+    // Load pairs from each input. Tiling keeps one extra pair live across
+    // the stores. Pairs always advance in address order for safe forward aliasing.
     const pair = 2;
     const order = descending ? [1, 0] : [0, 1];
     for (let start = 0; start < width; start += pair) {
       for (let input = 0; input < loadCount; ++input)
         for (const index of order) bodySchedule.push(iterationLoads[start + index][input]);
-      if (start) for (const index of order) bodySchedule.push(stores[start - pair + index]);
+      if (paired || start) {
+        const first = paired ? start : start - pair;
+        for (const index of order) bodySchedule.push(stores[first + index]);
+      }
     }
-    for (const index of order) bodySchedule.push(stores[width - pair + index]);
+    if (tiled) for (const index of order) bodySchedule.push(stores[width - pair + index]);
   } else {
     if (groupLoads) {
       for (let input = 0; input < loadCount; ++input)

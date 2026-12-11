@@ -241,3 +241,22 @@ node corpora/stream-cursors/report.mjs build/twitter.min.json build/stream-curso
 ```
 
 Use the [Wago stream runner](../stream-order#reproduce) at revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Pass `stream-sweep` as the final argument with `build/corpora/stream-cursors`, or `wago-width-gated` with `build/corpora/wago-width`. Set `AS_SIMD_STREAM_SWEEP_BYTES` to the input length and capture `forward` and `reverse` under the host lock. The verifier checks the archived Wasm digests and recomputes the rates.
+
+## Immediate stores after each input pair
+
+`AS_SIMD_GROUPED_STORES=pairs4` and `pairs8` load two consecutive
+vectors from each input, compute both outputs, and store them before
+loading the next pair. `pairs8r` reverses offsets within each pair.
+`pairs4m` uses SIMD for one bitwise result and two GP words for the
+other. The entry guard checks the full spans and uses the original
+loop for accesses that could change traps or aliasing behavior.
+
+```sh
+npm run build:transform
+arch=arm64
+sh corpora/stream-cursors/build-tiles.sh "$arch" pairs
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: immediate SIMD store pairs' -- \
+  sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json \
+  build/stream-pairs/results "$WAGO_STREAM_RUNNER" --pairs 4096 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/stream-pairs/results
+```

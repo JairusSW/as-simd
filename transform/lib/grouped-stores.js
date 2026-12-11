@@ -39,7 +39,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             b.getExpressionId(value.right) !== b.LoadId)
             return 0;
     }
-    const wordGroup = kind === "mixed" || kind === "gp";
+    const pairMixed = kind === "pairs-mixed";
+    const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
     if (wordGroup) {
         const inputs = bitwiseLoads(store.value);
         if (inputs < 2 || inputs > 3)
@@ -108,12 +109,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         }
     }
     const tiled = kind === "tiles" || kind === "tiles-desc";
-    const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" || kind === "tiles-desc";
-    const groupLoads = kind === "loads" || descending || tiled;
+    const paired = kind === "pairs" || kind === "pairs-desc";
+    const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
+        kind === "tiles-desc" || kind === "pairs-desc";
+    const groupLoads = kind === "loads" || descending || tiled || paired;
     if (!independent(store.value) || !reads.size ||
         (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
-    if ((factor === "auto" || tiled) && operations >= loadCount)
+    if ((factor === "auto" || tiled || paired) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
     const get = (index) => m.local.get(index, b.i32);
@@ -133,6 +136,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const compute = [];
     const stores = [];
     const iterationLoads = [];
+    const bodySchedule = [];
     for (let i = 0; i < width; ++i) {
         const operation = copyStore(body[0], strides, i);
         const copy = b.getExpressionInfo(operation);
@@ -156,25 +160,29 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             raw._BinaryenStoreSetValue(operation, m.local.get(slot, b.v128));
         }
         stores.push(operation);
+        if (pairMixed)
+            bodySchedule.push(...compute.splice(0), ...stores.splice(0));
     }
-    if (groupLoads && descending && !tiled) {
+    if (groupLoads && descending && !tiled && !paired) {
         iterationLoads.reverse();
         stores.reverse();
     }
-    const bodySchedule = [];
-    if (tiled) {
+    if (tiled || paired) {
         const pair = 2;
         const order = descending ? [1, 0] : [0, 1];
         for (let start = 0; start < width; start += pair) {
             for (let input = 0; input < loadCount; ++input)
                 for (const index of order)
                     bodySchedule.push(iterationLoads[start + index][input]);
-            if (start)
+            if (paired || start) {
+                const first = paired ? start : start - pair;
                 for (const index of order)
-                    bodySchedule.push(stores[start - pair + index]);
+                    bodySchedule.push(stores[first + index]);
+            }
         }
-        for (const index of order)
-            bodySchedule.push(stores[width - pair + index]);
+        if (tiled)
+            for (const index of order)
+                bodySchedule.push(stores[width - pair + index]);
     }
     else {
         if (groupLoads) {
