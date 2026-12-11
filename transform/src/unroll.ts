@@ -390,6 +390,13 @@ export class VectorLoopUnroller {
     }
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
+    if (header && grouped && !tail && body.length && target === "x64" &&
+        process.env["AS_SIMD_BITWISE_LOADS"] === "1" && (engine === "wago" || engine === "jsc")) {
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-grouped-bitwise-loads", engine === "wago" ? 4 : 8, "bitwise-loads-desc",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+      if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
+    }
     const group = process.env["AS_SIMD_GROUPED_STORES"] ??
       (target === "arm64" && engine === "wago" ? "loadsAuto" :
         target === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);

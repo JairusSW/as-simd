@@ -34,7 +34,7 @@ export function groupVectorStores(
   savedCount: number,
   label: string,
   factor: number | "auto",
-  kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "mixed" | "gp",
+  kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" | "mixed" | "gp",
   copyStore: (
     store: number,
     offsets: Map<number, number>,
@@ -71,6 +71,7 @@ export function groupVectorStores(
     const inputs = bitwiseLoads(store.value);
     if (inputs < 2 || inputs > 3) return 0;
   } else if (kind === "bitwise" && bitwiseLoads(store.value) !== 3) return 0;
+  else if (kind === "bitwise-loads-desc" && bitwiseLoads(store.value) !== 2) return 0;
   const strides = new Map<number, number>();
   for (const expr of body.slice(1)) {
     const set = b.getExpressionInfo(expr) as b.LocalSetInfo;
@@ -133,7 +134,8 @@ export function groupVectorStores(
         return false;
     }
   }
-  const groupLoads = kind === "loads" || kind === "loads-desc";
+  const descending = kind === "loads-desc" || kind === "bitwise-loads-desc";
+  const groupLoads = kind === "loads" || descending;
   if (!independent(store.value) || !reads.size ||
       (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   // Larger expression trees need their intermediate vector registers.
@@ -196,7 +198,7 @@ export function groupVectorStores(
   if (groupLoads) {
     // Accessing the farthest lane first lets a backend reuse that bounds check
     // for the lower offsets. The complete-span guard already proved all accesses.
-    if (kind === "loads-desc") {
+    if (descending) {
       iterationLoads.reverse();
       stores.reverse();
     }
@@ -222,7 +224,7 @@ export function groupVectorStores(
     ]),
   );
   return m.if(
-    m.i32.ge_u(getCount(), m.i32.const(counted ? 256 : width * 4)),
+    m.i32.ge_u(getCount(), m.i32.const(kind === "bitwise-loads-desc" ? 4096 : counted ? 256 : width * 4)),
     m.block(null, [
       m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
       m.local.set(

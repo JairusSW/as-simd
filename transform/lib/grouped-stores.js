@@ -47,6 +47,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     else if (kind === "bitwise" && bitwiseLoads(store.value) !== 3)
         return 0;
+    else if (kind === "bitwise-loads-desc" && bitwiseLoads(store.value) !== 2)
+        return 0;
     const strides = new Map();
     for (const expr of body.slice(1)) {
         const set = b.getExpressionInfo(expr);
@@ -105,7 +107,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 return false;
         }
     }
-    const groupLoads = kind === "loads" || kind === "loads-desc";
+    const descending = kind === "loads-desc" || kind === "bitwise-loads-desc";
+    const groupLoads = kind === "loads" || descending;
     if (!independent(store.value) || !reads.size ||
         (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
@@ -154,7 +157,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         stores.push(operation);
     }
     if (groupLoads) {
-        if (kind === "loads-desc") {
+        if (descending) {
             iterationLoads.reverse();
             stores.reverse();
         }
@@ -175,7 +178,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         ...advance,
         ...backedge,
     ]));
-    return m.if(m.i32.ge_u(getCount(), m.i32.const(counted ? 256 : width * 4)), m.block(null, [
+    return m.if(m.i32.ge_u(getCount(), m.i32.const(kind === "bitwise-loads-desc" ? 4096 : counted ? 256 : width * 4)), m.block(null, [
         m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
         m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
         m.if(valid, counted ? m.block(null, [
