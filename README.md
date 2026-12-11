@@ -668,7 +668,7 @@ The ARM64 V8, JavaScriptCore, and Wago profiles batch eligible halfword mask cou
 
 With `-O3`, the ARM64 V8, JavaScriptCore, and Wago profiles and the AMD64 V8 profile recognize the verified utf-as length implementation and keep sizing UTF-16 in SIMD across valid surrogate pairs at vector boundaries. Set `AS_SIMD_UTF16_LENGTH=0` to restore the previous profile. [Complete-document sizing benchmarks](corpora/utf-length/groups).
 
-The ARM64 V8 and JavaScriptCore profiles use packed escape parity and bracket counts in the recognized json-as structural scanner at `-O3`. Set `AS_SIMD_JSON_STRUCTURAL=0` to restore the previous schedule. [Complete-document scan benchmarks](corpora/json-as/structural).
+The ARM64 V8 and JavaScriptCore profiles use packed escape parity and bracket counts in the recognized json-as structural scanner at `-O3`. At the same optimization level with Wasm SIMD disabled, the transform lowers that SIMD scanner to allocation-free packed integer words. Set `AS_SIMD_JSON_STRUCTURAL=0` to restore the previous lowering. [Complete-document scan benchmarks](corpora/json-as/structural).
 
 On x64 V8 and Wago, the transform batches all leaves of recognized whole 2 KiB and 4 KiB blake-as hashes and builds the root directly. Set `AS_SIMD_BLAKE_BATCH=0` to disable whole-chunk batching. On x64 JavaScriptCore, the transform vectorizes the recognized blake-as single-block compression and two-chunk tail. Set `AS_SIMD_BLAKE_COLUMNS=0` to disable this rule. [BLAKE3 hash rates and reproduction](corpora/blake3/columns).
 

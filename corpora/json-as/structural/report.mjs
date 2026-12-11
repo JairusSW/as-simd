@@ -9,6 +9,7 @@ const profiles = {
   experiments: ["bits", "subtract", "classify", "compact"],
   polyfill: ["plain", "polyfill"],
   words: ["plain", "words"],
+  "words-vs-polyfill": ["polyfill", "words"],
 };
 assert.ok(Object.hasOwn(profiles, sweep));
 const modes = profiles[sweep];

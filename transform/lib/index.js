@@ -66,7 +66,8 @@ export default class AsSimdTransform extends Transform {
             !options.sharedMemory && !options.globalAliases?.size;
         const canSpecialize = privateMemory && options.hasFeature(16);
         const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
-        const jsonStructural = process.env["AS_SIMD_JSON_STRUCTURAL"] ??
+        const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
+        const jsonStructural = jsonStructuralSetting ??
             (armJs && speedProfile ? "bits" : undefined);
         if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits") &&
             scheduleJsonStructural(parser, jsonStructural) &&
@@ -131,7 +132,8 @@ export default class AsSimdTransform extends Transform {
         }
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
             !this.program.options.hasFeature(16);
-        if (injectV128 && privateMemory && jsonStructural === "words" &&
+        const jsonWordStructural = jsonStructuralSetting ?? (speedProfile ? "words" : "0");
+        if (injectV128 && privateMemory && jsonWordStructural === "words" &&
             scheduleJsonStructural(parser, "words") &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] lowered JSON structural scanning to allocation-free words");

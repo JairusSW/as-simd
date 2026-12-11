@@ -139,8 +139,10 @@ when the supplied length extended past the original end of memory.
 
 ## Allocation-free SWAR lowering
 
-`AS_SIMD_JSON_STRUCTURAL=words` lowers the recognized scanner when targeting
-Wasm without SIMD. It reads four UTF-16 units per integer word and packs
+The transform selects the word schedule at `-O3` for the recognized scanner
+when compiling without Wasm SIMD. Use `AS_SIMD_JSON_STRUCTURAL=words` to
+enable it explicitly or `AS_SIMD_JSON_STRUCTURAL=0` to compare the boxed
+fallback. The word schedule reads four UTF-16 units per integer word and packs
 exact quote, backslash, opening, and closing masks. The scanner combines
 these masks across a 64-unit window, carries escape parity, and visits
 events in order when the root could close. The short quoted-value and
@@ -172,3 +174,6 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON packed word scans' -- 
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/word-rates" "$WAGO_STREAM_RUNNER"
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/word-rates"
 ```
+
+Use `JSON_STRUCTURAL_SWEEP=words-vs-polyfill` with a separate output directory
+to compare the two SIMD-free builds directly.

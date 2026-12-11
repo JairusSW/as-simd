@@ -8,7 +8,7 @@ const [fixture, ...files] = process.argv.slice(2);
 assert.equal(files.length, 2);
 const input = readFileSync(fixture);
 const expected = input.length;
-const managedInput = ["polyfill", "words"].includes(process.env.JSON_STRUCTURAL_SWEEP);
+const managedInput = ["polyfill", "words", "words-vs-polyfill"].includes(process.env.JSON_STRUCTURAL_SWEEP);
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = await Promise.all(files.map(async file => {
   const bytes = readFileSync(file);

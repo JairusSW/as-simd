@@ -77,6 +77,9 @@ func main() {
 		case "json-structural-words":
 			profiles = []string{"plain", "words"}
 			kernels = []string{"scan"}
+		case "json-structural-words-vs-polyfill":
+			profiles = []string{"polyfill", "words"}
+			kernels = []string{"scan"}
 		case "utf16-length-group":
 			profiles = []string{"plain", "control", "hand1", "hand2", "hand3", "hand4"}
 			kernels = []string{"utf8_length_from_utf16"}

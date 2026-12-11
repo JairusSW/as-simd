@@ -48,12 +48,12 @@ export function wordClasses(word: u64): u64 { return __jsonWordClasses(word); }
 execFileSync(resolve("node_modules/.bin/asc"), [
   oracleSource, "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
-const profiles = stage === "words" ? ["words"] :
+const profiles = stage === "words" ? ["words", "default-words"] :
   stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
 if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
 try {
   for (const mode of profiles) {
-    const forceScanner = mode === "polyfill" || mode === "words";
+    const forceScanner = mode === "polyfill" || mode === "words" || mode === "default-words";
     const noSimd = mode === "swar" || forceScanner;
     writeFileSync(dispatcherPath, forceScanner ?
       originalDispatcher.replace(simdDispatch, "if (true) return scanValueEnd_SIMD<T>(ptr, srcEnd);") :
@@ -81,7 +81,7 @@ try {
       ], { stdio: "inherit", env: {
         ...env, JSON_MODE: mode === "swar" ? "SWAR" : "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
-        ...(mode === "default" ? {} : {
+        ...(mode === "default" || mode === "default-words" ? {} : {
           AS_SIMD_JSON_STRUCTURAL: mode.startsWith("auto-") ? mode.slice(5) : mode === "words" ? "words" : "0",
         }),
       } });
@@ -97,6 +97,11 @@ try {
 } finally {
   writeFileSync(dispatcherPath, originalDispatcher);
   writeFileSync(path, original);
+}
+if (stage === "words") {
+  const dir = out + "/" + arch + "/v8";
+  assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
+    arch + " must select the word scanner by default when SIMD is unavailable");
 }
 if (stage === "auto") {
   for (const engine of ["v8", "jsc", "wago"]) {

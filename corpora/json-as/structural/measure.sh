@@ -24,6 +24,11 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials=$JSON_STRUCTURAL_SWEEP
     suite=json-structural-$JSON_STRUCTURAL_SWEEP
     ;;
+  words-vs-polyfill)
+    control_mode=polyfill
+    trials=words
+    suite=json-structural-words-vs-polyfill
+    ;;
   *) exit 2 ;;
 esac
 mkdir -p "$out"
