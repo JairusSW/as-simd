@@ -40,7 +40,7 @@ for size in "$@"; do
       continue
     fi
     if [ "$mode" = --fingerprint ]; then
-      pairs="plain:grouped hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
+      pairs="plain:grouped plain:words hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
       round=33554432
     elif [ "$mode" = --direct ] || [ "$mode" = --preset ]; then
       pairs="hand4:$candidate"

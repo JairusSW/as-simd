@@ -141,3 +141,17 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: fingerprint maps' -- \
   sh corpora/map-fanout/measure.sh "$arch" v8 build/twitter.min.json build/map-fanout/fingerprint-results --fingerprint
 node corpora/map-fanout/report.mjs build/twitter.min.json build/map-fanout/fingerprint-results --fingerprint
 ```
+
+On M4 V8 at 64 KiB, a TurboFan-only run using `node --no-liftoff` measured
+**14,921 → 16,266 MiB/s** from plain SIMD to the four-vector GP/SIMD
+schedule for PCM mix and fingerprint. Against grouped SIMD in a separate
+comparison, it measured **10,255 → 15,922 MiB/s**. The image fixture in
+the same batch went from **12,086 to 9,664 MiB/s** against plain SIMD.
+Pass `--no-liftoff` to Node before the runner path to reproduce the tier
+control. [Paired TurboFan-only samples](fingerprint-v8-tier).
+
+V8's optimized ARM64 code for the mixed PCM loop interleaves SIMD
+saturating addition (`sqadd`) and GP 64-bit multiplication (`mul x`).
+Grouped SIMD expands the word multiplication into multiple vector
+operations. The original SIMD loop remains present as the guarded
+fallback in the mixed binary.
