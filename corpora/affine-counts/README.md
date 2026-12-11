@@ -41,10 +41,22 @@ for these scans. AMD64 V8 selects the schedule for counted halfword
 loops, and AMD64 Wago selects it for counted loops with one unweighted
 halfword predicate. AMD64 JavaScriptCore keeps its previous schedule.
 
-On the M4 Max at 64 KiB, the default and matched handwritten halfword
-loop reached **52,559 vs 35,705 MiB/s on V8**, **52,338 vs 52,163 MiB/s on
-JavaScriptCore**, and **32,532 vs 27,099 MiB/s on Wago**. These are means
-across the same four programs. [M4 paired samples](preset-results/arm64).
+At 64 KiB the selected profiles and handwritten halfword loops measured
+the following geometric means across the same four programs, in MiB/s.
+
+| Host | Runtime | Handwritten halfword | Selected as-simd |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 35,705 | 52,559 |
+| M4 Max | JavaScriptCore | 52,163 | 52,338 |
+| M4 Max | Wago | 27,099 | 32,532 |
+| Ryzen 7 7800X3D | V8 | 18,779 | 53,126 |
+| Ryzen 7 7800X3D | JavaScriptCore | 43,146 | 48,135 |
+| Ryzen 7 7800X3D | Wago | 24,663 | 36,313 |
+
+On Ryzen Wago, the selected rule improved the non-ASCII counter from
+28,331 to 39,667 MiB/s in the same sweep. The other three programs
+used the previous profile.
+[M4 paired samples](preset-results/arm64), [Ryzen paired samples](preset-results/x64).
 
 The build verified the affected function bodies against the measured
 schedules. The original 24-program module and the actual utf-as length
