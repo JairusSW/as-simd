@@ -260,3 +260,23 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: immediate SIMD store pairs'
   build/stream-pairs/results "$WAGO_STREAM_RUNNER" --pairs 4096 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/stream-pairs/results
 ```
+
+On M4 V8, the four-vector immediate-pair experiment had the following
+geometric mean speedups over the current transform across PCM mix, PCM
+residual, luma blend, and bitmap difference. For the optimizing-tier
+comparison, invoke the JavaScript runner with `node --no-liftoff`.
+
+| Input | Normal V8 | TurboFan only |
+| --- | ---: | ---: |
+| 4 KiB | 1.31× | 1.32× |
+| 8 KiB | 1.40× | 1.44× |
+| 16 KiB | 1.49× | 1.43× |
+| 32 KiB | 1.39× | 1.41× |
+| 64 KiB | 0.62× | 0.63× |
+
+The full comparison includes the handwritten implementation and Wago.
+Immediate stores gave the strongest gains in the smaller M4 V8 inputs.
+Mixing GP words into the bitwise loops was slower than their existing
+SIMD schedules at 64 KiB on both hosts.
+[Six runtime profiles](pair-results), [V8 size sweep](pair-cutoff/normal),
+[TurboFan-only size sweep](pair-cutoff/turbofan).
