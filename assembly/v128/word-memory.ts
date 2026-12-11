@@ -77,7 +77,7 @@ export { v128_swar as lane } from "./fallback";
   return 0x8000000080000000;
 }
 
-@inline function publishLanePair<T>(lo: u64, hi: u64): u64 {
+@inline export function publishLanePair<T>(lo: u64, hi: u64): u64 {
   if (sizeof<T>() == 1) remember_i8x16_high(hi);
   else if (sizeof<T>() == 2) remember_i16x8_high(hi);
   else remember_i32x4_high(hi);
@@ -117,7 +117,7 @@ export { v128_swar as lane } from "./fallback";
   return publishLanePair<T>(saturatingSubtractWord<T>(aLo, bLo), saturatingSubtractWord<T>(aHi, bHi));
 }
 
-@inline function laneExtremum<T, Max>(a: u64, b: u64): u64 {
+@inline export function laneExtremum<T, Max>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const lowDifference = (a | top) - (b & ~top);
   const less = isSigned<T>() ? ((a ^ b) & a | (~(a ^ b) & ~lowDifference)) & top :

@@ -332,16 +332,7 @@ function pureAddress(expr: Expression, pointers: Map<string, Node>): boolean {
   );
 }
 
-/** Identify three consecutive evaluations of the same local input cursor.
- * Keep their original tree on the boundary path where a later load can trap. */
-function wordWindow(expr: Expression, injected: readonly string[]) {
-  if (!(expr instanceof CallExpression) || expr.args.length !== 2) return;
-  const method = laneOperation(expr, injected)?.[0] ?? operation(expr);
-  if (!method || !["max<u8>", "min<u8>", "and", "or", "xor"].includes(method)) return;
-  const [first, last] = expr.args;
-  if (!(first instanceof CallExpression) || first.args.length !== 2 ||
-      (laneOperation(first, injected)?.[0] ?? operation(first)) !== method) return;
-  const loads = [...first.args, last];
+function windowOffsets(loads: readonly Expression[]) {
   let name: string | undefined;
   const offsets: number[] = [];
   for (const load of loads) {
@@ -355,9 +346,102 @@ function wordWindow(expr: Expression, injected: readonly string[]) {
     name = ptr.text;
     offsets.push(offset);
   }
+  return offsets;
+}
+
+/** Identify three consecutive evaluations of the same local input cursor.
+ * Keep their original tree on the boundary path where a later load can trap. */
+function wordWindow(expr: Expression, injected: readonly string[]) {
+  if (!(expr instanceof CallExpression) || expr.args.length !== 2) return;
+  const method = laneOperation(expr, injected)?.[0] ?? operation(expr);
+  if (!method || !["max<u8>", "min<u8>", "and", "or", "xor"].includes(method)) return;
+  const [first, last] = expr.args;
+  if (!(first instanceof CallExpression) || first.args.length !== 2 ||
+      (laneOperation(first, injected)?.[0] ?? operation(first)) !== method) return;
+  const offsets = windowOffsets([...first.args, last]);
+  if (!offsets) return;
   const [start, middle, end] = offsets;
   if (start >= middle || middle >= end || end - start >= 8) return;
   return { method, start, middle, end };
+}
+
+function widerWordWindow(expr: Expression, injected: readonly string[]) {
+  if (!(expr instanceof CallExpression)) return;
+  const method = laneOperation(expr, injected)?.[0];
+  const match = method && /^(min|max)<([iu](8|16|32))>$/.exec(method);
+  if (!match) return;
+  const [, op, lane, bits] = match;
+  const loads: Expression[] = [];
+  function flatten(term: Expression, depth: number): boolean {
+    if (!(term instanceof CallExpression) || loads.length >= 9 || depth > 8) return false;
+    if (operation(term) === "load") {
+      loads.push(term);
+      return true;
+    }
+    return term.args.length === 2 && laneOperation(term, injected)?.[0] === method &&
+      term.args.every(input => flatten(input, depth + 1));
+  }
+  if (!flatten(expr, 0) || loads.length < 5) return;
+  const offsets = windowOffsets(loads)?.sort((a, b) => a - b);
+  if (!offsets) return;
+  const laneBytes = Number(bits) / 8;
+  const start = offsets[0];
+  if (offsets.some((offset, i) => offset !== start + i * laneBytes)) return;
+  return { lane, laneBytes, max: op === "max", start, taps: offsets.length };
+}
+
+function widerWindowStore(
+  window: NonNullable<ReturnType<typeof widerWordWindow>>,
+  prefix: string, result: string, store: string, seeded: boolean,
+): string {
+  const { lane, laneBytes, max, start, taps } = window;
+  const output = max ? "bool" : "i32";
+  const method = lane === "u8" ? `byteExtremum<${output}>` : `laneExtremum<${lane}, ${output}>`;
+  const combine = (a: string, b: string) => `${prefix}.${method}(${a}, ${b})`;
+  const end = 16 + (taps - 1) * laneBytes;
+  // Build each window from two overlapping windows of the preceding width.
+  const sizes = [taps];
+  while (sizes[0] > (seeded ? 2 : 1)) sizes.unshift(Math.ceil(sizes[0] / 2));
+  const names = sizes.map((size, level) =>
+    Array.from({ length: 2 + Math.ceil((taps - size) * laneBytes / 8) }, (_, i) => `part${level}_${i}`));
+  const load = (at: number) => {
+    // Shift a final in-bounds load down to expose the partial word at the end.
+    const offset = Math.min(at, end - 8);
+    const value = `load<u64>(p1, ${start + offset})`;
+    return at === offset ? value : `${value} >> ${(at - offset) * 8}`;
+  };
+  const body = names[0].map((name, i) => {
+    const at = 8 * i;
+    const value = seeded ? combine(load(at), load(at + laneBytes)) : load(at);
+    return `const ${name} = ${value};`;
+  });
+  for (let level = 1; level < sizes.length; level++) {
+    const previous = names[level - 1];
+    const shift = (sizes[level] - sizes[level - 1]) * laneBytes;
+    const offset = Math.floor(shift / 8);
+    const bits = shift % 8 * 8;
+    for (const [i, name] of names[level].entries()) {
+      const high = previous[i + offset];
+      const next = previous[i + offset + 1];
+      let shifted = high;
+      if (bits) shifted = next ? `(${high} >> ${bits}) | (${next} << ${64 - bits})` : `${high} >> ${bits}`;
+      body.push(`const ${name} = ${combine(previous[i], shifted)};`);
+    }
+  }
+  const [lo, hi] = names[names.length - 1];
+  return `
+    if (!ASC_FEATURE_THREADS) {
+      const limit = u64(memory.size()) << 16;
+      if (u64(p1) + ${start + end} <= limit) {
+        ${body.join("\n")}
+        const ${result}lo = ${lo};
+        const ${result}hi = ${hi};
+        ${prefix}.publishLanePair<${lane}>(${lo}, ${hi});
+        ${store}
+        return;
+      }
+    }
+  `;
 }
 
 function windowStore(
@@ -440,7 +524,8 @@ export function lowerWordExpressions(
       wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS")
     : offsetSetting === "1";
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
-  let windows = windowMode === "1" || windowMode === "direct";
+  let windows = windowMode === "1" || windowMode === "direct" ||
+    windowMode === "wide-tree" || windowMode === "wide-load";
   for (const statement of source.statements)
     walk(statement, (node) => {
       if (node instanceof FunctionDeclaration && node.body)
@@ -699,6 +784,8 @@ export function lowerWordExpressions(
         storeOffset !== undefined ||
         (packed && node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression);
       const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
+      const wide = windows && store && (windowMode === "wide-tree" || windowMode === "wide-load") &&
+        widerWordWindow(node.args[1], injected);
       const reduce = reduction(node, injected);
       const value = !store && !reduce && (pairInput || standaloneValues &&
         (operations.has(operation(node) ?? "") ||
@@ -861,11 +948,13 @@ export function lowerWordExpressions(
               : !(ptr instanceof IdentifierExpression && pointers.has(ptr.text))
           ))
             return;
-          const base = "p" + args.length;
+          const base = wide ? "p1" : "p" + args.length;
           low = `${prefix}.low(${base})`;
           high = `${prefix}.high(${base})`;
-          args.push(ptr);
-          argTypes.push("usize");
+          if (!wide || args.length === 1) {
+            args.push(ptr);
+            argTypes.push("usize");
+          }
           if (expr.args.length === 2) {
             const offset = expr.args[1];
             if (!(offset instanceof IntegerLiteralExpression)) return;
@@ -1064,9 +1153,10 @@ export function lowerWordExpressions(
         args.push(Node.createIdentifierExpression(slot, node.range));
         argTypes.push(prefix + ".Vector | null");
       }
-      const window = windows && store && wordWindow(node.args[1], injected);
+      const window = !wide && windows && store && wordWindow(node.args[1], injected);
       const body = [
-        ...(window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1")] : []),
+        ...(wide ? [widerWindowStore(wide, prefix, result, storeInstruction, windowMode === "wide-load")] :
+          window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1")] : []),
         ...steps,
         store
           ? storeInstruction
