@@ -168,3 +168,18 @@ plain SIMD with the four-vector mixed schedule.
 For PCM at 64 KiB, automatic GP/SIMD matched handwritten GP/SIMD
 within 1% on the JavaScript engines. The handwritten Wago loop reached
 14,022 MiB/s in the same batch. [Normal-tier samples](fingerprint-results).
+
+On Ryzen at 64 KiB, the four-vector mixed schedule beat grouped SIMD
+for both programs on JavaScriptCore. Grouped SIMD won on V8 and Wago.
+Each JavaScript comparison has a separately paired grouped baseline.
+
+| Runtime | Image preview and fingerprint | PCM mix and fingerprint |
+| --- | ---: | ---: |
+| V8 | 19,995 → 15,386 | 18,094 → 10,808 |
+| JavaScriptCore | 13,571 → 15,875 | 13,372 → 15,719 |
+| Wago | 14,549 → 11,078 | 13,080 → 9,696 |
+
+On Ryzen JavaScriptCore, the mixed builds also beat plain SIMD, at
+**9,006 → 14,514 MiB/s** for image and **8,605 → 14,642 MiB/s** for PCM.
+They beat handwritten GP/SIMD by 16% and 31% in the direct comparisons.
+[Ryzen samples](fingerprint-results).
