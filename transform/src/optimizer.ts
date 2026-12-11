@@ -12,7 +12,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
-import { fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
+import { byteDotsEnabled, fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -47,8 +47,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
   private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
-  private readonly byteDots = !!(this.module.getFeatures() & b.Features.RelaxedSIMD) &&
-    (process.env["AS_SIMD_BYTE_DOT"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
+  private readonly byteDots = byteDotsEnabled(this.module);
   readonly asciiFunctions = new Set<string>();
   private readonly asciiRuns = ["1", "2", "4", "offset2", "offset4", "adjacent2", "adjacent4"].includes(asciiRunMode());
   private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";

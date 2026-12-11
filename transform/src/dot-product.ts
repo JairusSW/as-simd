@@ -15,10 +15,22 @@ export function signedByteBias(m: b.Module, input: number): number {
   return m.v128.xor(input, m.v128.const(new Array<number>(16).fill(128)));
 }
 
+function byteDotTarget(): boolean {
+  const target = simdTarget();
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return target === "arm64" || (target === "x64" && (engine === "v8" || engine === "jsc"));
+}
+
+export function byteDotsEnabled(m: b.Module): boolean {
+  return !!(m.getFeatures() & b.Features.RelaxedSIMD) &&
+    (process.env["AS_SIMD_BYTE_DOT"] ?? (byteDotTarget() ? "1" : "0")) === "1";
+}
+
 export function adlerByteDotSchedule(m: b.Module): "weights" | "both" | undefined {
   if (!(m.getFeatures() & b.Features.RelaxedSIMD)) return;
-  const arm = simdTarget() === "arm64";
-  const preset = arm ? process.env["AS_SIMD_ENGINE"] === "jsc" ? "both" : "weights" : undefined;
+  const preset = byteDotTarget()
+    ? (process.env["AS_SIMD_ENGINE"] === "jsc" ? "both" : "weights")
+    : undefined;
   const mode = process.env["AS_SIMD_ADLER_BYTE_DOT"] ?? preset;
   return mode === "weights" || mode === "both" ? mode : undefined;
 }
