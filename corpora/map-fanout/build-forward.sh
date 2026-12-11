@@ -4,6 +4,15 @@ cd "$(dirname "$0")/../.."
 out=${AS_SIMD_FANOUT_MODULES:-build/map-forward}
 asc=node_modules/.bin/asc
 src=corpora/map-fanout/forward.ts
+mkdir -p "$out"
+for mode in 0 1 grouped; do
+  AS_SIMD_MAP_FORWARD="$mode" "$asc" corpora/map-fanout/forward-live.ts --config none --enable simd -O3 \
+    --transform ./transform -o "$out/live-$mode.wasm" --textFile "$out/live-$mode.wat"
+done
+for mode in 1 grouped; do
+  rg -q 'as-simd-outputs-group' "$out/live-$mode.wat"
+done
+node corpora/map-fanout/check.mjs "$out/live-0.wasm" "$out/live-1.wasm" "$out/live-grouped.wasm"
 for target in "$@"; do
   dir="$out/$target"
   mkdir -p "$dir"

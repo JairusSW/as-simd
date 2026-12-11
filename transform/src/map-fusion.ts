@@ -382,12 +382,18 @@ export class VectorMapFusion extends ExpressionRewriter {
     (simdTarget() === "arm64" ? "pack" : "1");
   private readonly packCounts = this.statisticsSchedule === "pack";
   private readonly extraReductions = this.packCounts || this.statisticsSchedule === "1";
-  private readonly forwardSchedule = process.env["AS_SIMD_MAP_FORWARD"];
+  private readonly forwardSchedule?: { mode: "forward" | "forward-group"; limit: number; reuseInput: boolean };
 
   constructor(module: b.Module, speedBuild = false) {
     super(module);
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
+    const forward = process.env["AS_SIMD_MAP_FORWARD"];
+    if (forward === "1" || forward === "grouped") {
+      this.forwardSchedule = { mode: forward === "grouped" ? "forward-group" : "forward", limit: 4, reuseInput: false };
+    } else if (forward === undefined && speedBuild && target === "arm64" && (engine === "v8" || engine === "wago")) {
+      this.forwardSchedule = { mode: "forward-group", limit: 2, reuseInput: engine === "v8" };
+    }
     let schedule: string | undefined;
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
     if (speedBuild && (target === "x64" || target === "arm64") && knownEngine)
@@ -444,11 +450,11 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
       }
       if (stages.length === 1 && !reductions.length) {
-        if (this.forwardSchedule === "1" || this.forwardSchedule === "grouped") {
-          const outputs = outputMaps(children, i, first, 4, true);
-          if (outputs.length > 1) {
-            const schedule = this.forwardSchedule === "grouped" ? "forward-group" : "forward";
-            merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), schedule));
+        if (this.forwardSchedule) {
+          const { mode, limit, reuseInput } = this.forwardSchedule;
+          const outputs = outputMaps(children, i, first, limit, true);
+          if (outputs.length > 1 && (!reuseInput || outputs[1].sources.some(src => first.sources.includes(src)))) {
+            merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), mode));
             this.rewrites++;
             i += outputs.length * 2 - 1;
             continue;

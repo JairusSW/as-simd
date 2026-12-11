@@ -1,4 +1,4 @@
-# Independent SIMD outputs
+# SIMD output fusion
 
 ## Dependent output passes
 
@@ -14,11 +14,23 @@ Set `AS_SIMD_MAP_FORWARD=1` to interleave the stores. With
 retiring one output stream at a time. The build verifies that the grouped
 loop writes both outputs without reloading the intermediate.
 
+ARM64 Wago now selects grouped forwarding for two dependent passes.
+The ARM64 V8 profile selects it when the second pass also reads an
+original input from the first pass. Set `AS_SIMD_MAP_FORWARD=0` to
+keep the separate passes.
+
 On M4 Wago at 1 MiB, grouped stores raised the exposure, PCM residual,
 and conjugation pipelines from **13,350 → 22,637**, **13,402 → 21,796**,
 and **14,740 → 24,437 MiB/s** versus plain SIMD. The interleaved schedule
 ran below plain SIMD on all three. [Grouped samples](forward-results/arm64-grouped),
 [interleaved samples](forward-results/arm64-interleaved).
+
+Against the prior optimizer at 1 MiB, Wago gained 56% for exposure, 58%
+for PCM residual, and 22% for conjugation. The automatic schedule
+reached 0.95–1.08× the grouped handwritten code in the same run.
+[Prior optimizer and grouped handwritten controls](forward-results/arm64-control).
+The ARM64 V8 exposure and PCM pipelines gained 40–41% over their prior
+optimizer at 1 MiB. [Three input sizes and grouped handwriting](forward-results/arm64-tuned).
 
 ```sh
 arch=arm64
@@ -36,7 +48,11 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --preset
 Set `WAGO_STREAM_RUNNER` to the pinned stream runner for the Wago pass.
 Use `AS_SIMD_FORWARD_LAYOUT=1` and a separate build directory for the
 interleaved comparison. Set `AS_SIMD_FORWARD_HAND=2` to build the
-handwritten four-vector version with grouped stores.
+handwritten four-vector version with grouped stores. To repeat the
+prior optimizer comparison, copy `control.wasm` to `plain.wasm` in a
+separate module directory before measuring.
+
+## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.
 They generate an exposure adjustment and highlight mask, a PCM mix and
