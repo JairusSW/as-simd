@@ -31,10 +31,11 @@ import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
-import { fuseVectorSignedRange } from "./vector-range.js";
+import { fuseVectorRange } from "./vector-range.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
     vectorRanges;
+    unsignedRanges = process.env["AS_SIMD_UNSIGNED_RANGES"] === "1";
     constructor(module, speedBuild = false) {
         super(module);
         this.vectorRanges = (process.env["AS_SIMD_VECTOR_RANGES"] ??
@@ -256,7 +257,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 break;
             case b.BinaryId:
                 if (this.vectorRanges)
-                    rewritten = fuseVectorSignedRange(this.module, expr);
+                    rewritten = fuseVectorRange(this.module, expr, this.unsignedRanges);
                 if (rewritten !== expr)
                     break;
                 if (this.byteDots)

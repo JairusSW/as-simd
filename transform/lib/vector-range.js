@@ -1,18 +1,22 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 const widths = [
-    { bits: 8, ops: [b.LtSVecI8x16, b.LeSVecI8x16, b.GtSVecI8x16, b.GeSVecI8x16] },
-    { bits: 16, ops: [b.LtSVecI16x8, b.LeSVecI16x8, b.GtSVecI16x8, b.GeSVecI16x8] },
-    { bits: 32, ops: [b.LtSVecI32x4, b.LeSVecI32x4, b.GtSVecI32x4, b.GeSVecI32x4] },
+    { bits: 8, signed: [b.LtSVecI8x16, b.LeSVecI8x16, b.GtSVecI8x16, b.GeSVecI8x16],
+        unsigned: [b.LtUVecI8x16, b.LeUVecI8x16, b.GtUVecI8x16, b.GeUVecI8x16] },
+    { bits: 16, signed: [b.LtSVecI16x8, b.LeSVecI16x8, b.GtSVecI16x8, b.GeSVecI16x8],
+        unsigned: [b.LtUVecI16x8, b.LeUVecI16x8, b.GtUVecI16x8, b.GeUVecI16x8] },
+    { bits: 32, signed: [b.LtSVecI32x4, b.LeSVecI32x4, b.GtSVecI32x4, b.GeSVecI32x4],
+        unsigned: [b.LtUVecI32x4, b.LeUVecI32x4, b.GtUVecI32x4, b.GeUVecI32x4] },
 ];
-function bound(m, expr) {
+function bound(m, expr, allowUnsigned) {
     if (b.getExpressionId(expr) !== b.BinaryId)
         return;
     const { left, right, op } = b.getExpressionInfo(expr);
-    const width = widths.find(w => w.ops.includes(op));
+    const width = widths.find(w => w.signed.includes(op) || (allowUnsigned && w.unsigned.includes(op)));
     if (!width)
         return;
-    let kind = width.ops.indexOf(op);
+    const unsigned = width.unsigned.includes(op);
+    let kind = (unsigned ? width.unsigned : width.signed).indexOf(op);
     const reversed = integerSplat(m, left, width.bits) !== undefined;
     const variable = reversed ? right : left;
     const literal = reversed ? left : right;
@@ -26,11 +30,12 @@ function bound(m, expr) {
     if (raw === undefined)
         return;
     const sign = 2 ** (width.bits - 1);
-    const value = raw < sign ? raw : raw - 2 * sign;
+    const value = unsigned || raw < sign ? raw : raw - 2 * sign;
     const lower = kind >= 2;
     const inclusive = (kind & 1) !== 0;
     return {
         bits: width.bits,
+        unsigned,
         index: local.index,
         variable,
         readsLocal: local.id === b.LocalGetId,
@@ -38,19 +43,21 @@ function bound(m, expr) {
         value: inclusive ? value : value + (lower ? 1 : -1),
     };
 }
-export function fuseVectorSignedRange(m, expr) {
+export function fuseVectorRange(m, expr, allowUnsigned) {
     const { op, left, right } = b.getExpressionInfo(expr);
     if (op !== b.AndVec128)
         return expr;
-    const a = bound(m, left);
-    const c = bound(m, right);
-    if (!a || !c || a.bits !== c.bits || a.index !== c.index || a.lower === c.lower || !c.readsLocal)
+    const a = bound(m, left, allowUnsigned);
+    const c = bound(m, right, allowUnsigned);
+    if (!a || !c || a.bits !== c.bits || a.unsigned !== c.unsigned ||
+        a.index !== c.index || a.lower === c.lower || !c.readsLocal)
         return expr;
     const lower = a.lower ? a.value : c.value;
     const upper = a.lower ? c.value : a.value;
     const sign = 2 ** (a.bits - 1);
     const length = upper - lower + 1;
-    if (lower < -sign || upper >= sign || length <= 0 || length >= 2 * sign)
+    const min = a.unsigned ? 0 : -sign;
+    if (lower < min || upper >= min + 2 * sign || length <= 0 || length >= 2 * sign)
         return expr;
     const lanes = a.bits === 8 ? m.i8x16 : a.bits === 16 ? m.i16x8 : m.i32x4;
     const constant = (value) => {
