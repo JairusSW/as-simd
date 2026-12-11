@@ -40,10 +40,18 @@ func main() {
 		"vectorGain", "vectorBias", "complexConjugate", "thresholdImage"}
 	scalar := []string{}
 	widthSweep := false
-	armStreams := len(os.Args) == 6 && os.Args[5] == "arm64-streams"
+	armUnary := len(os.Args) == 6 && os.Args[5] == "arm64-unary"
+	armStreams := armUnary || (len(os.Args) == 6 && os.Args[5] == "arm64-streams")
+	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "map-fusion", "map-fusion-hand4":
+			profiles = []string{"plain", "hand", "control", "auto"}
+			if suite == "map-fusion-hand4" {
+				profiles = []string{"hand4", "auto"}
+			}
+			kernels = []string{"pcmLimit", "lumaThreshold", "floatGainBias"}
 		case "broadcast-multiply", "broadcast-multiply-before-residual":
 			profiles = []string{"native", "0", "1", "affine"}
 			if suite == "broadcast-multiply" {
@@ -72,7 +80,7 @@ func main() {
 		case "bitmap-schedule":
 			profiles = []string{"plain", "control", "cursor", "group", "mixed", "words", "wide", "relative"}
 			kernels = []string{"raidParity"}
-		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams":
+		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "native-windows" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}
@@ -95,7 +103,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -108,13 +116,16 @@ func main() {
 		}
 		if armStreams && length < 65536 {
 			kernels = []string{"pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"}
+			if armUnary {
+				kernels = []string{"pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias", "complexConjugate"}
+			}
 			scalar = nil
 		}
 	}
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	calls := 33554432 / length
-	if widthSweep || armStreams {
+	if widthSweep || armStreams || mapFusion {
 		calls = min(calls, 32768)
 	}
 	if len(payload) == 0 {
@@ -161,6 +172,9 @@ func main() {
 	zeroes := make([]byte, length)
 	for _, kernel := range kernels {
 		arguments := func(v variant) []uint64 {
+			if mapFusion {
+				return []uint64{v.args[0], v.args[1], v.args[3]}
+			}
 			if slices.Contains(scalar, kernel) {
 				return []uint64{v.args[1], v.args[3]}
 			}
