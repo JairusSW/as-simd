@@ -46,6 +46,21 @@ by integer words from zero to four. The fixture checks short tails, unaligned
 input, and traps. The scratch checker compares signed byte, halfword, and
 word ranges against scalar decisions.
 
+On M4 Max, the two compiler rules improved PCM16 throughput on all three
+runtimes. Each cell gives the paired control → candidate in MiB/s.
+
+| Rewrite | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| SIMD range fusion | 41,733 → 42,934 | 42,623 → 43,139 | 25,790 → 27,886 |
+| Packed word range fusion | 7,921 → 15,738 | 8,422 → 16,898 | 6,066 → 11,304 |
+
+In the handwritten runs, the all-SIMD schedule led each runtime. It reached
+39,171 MiB/s on V8, 47,024 on JavaScriptCore, and 27,365 on Wago. Sending one
+of every four blocks through GP words reached 38,020, 45,284, and 23,750
+MiB/s respectively. The compiler profiles keep the existing instruction
+mix for this kernel. [SIMD range samples](results/arm64-simd-ranges),
+[packed range samples](results/arm64-ranges), [mix samples](results/arm64-pcm-mix).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the Twitter fixture from json-as revision
