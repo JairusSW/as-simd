@@ -154,7 +154,12 @@ V8's optimized ARM64 code for the mixed PCM loop interleaves SIMD
 saturating addition (`sqadd`) and GP 64-bit multiplication (`mul x`).
 Grouped SIMD expands the word multiplication into multiple vector
 operations. The original SIMD loop remains present as the guarded
-fallback in the mixed binary.
+fallback in the mixed binary. To reproduce the trace, use `wasm-tools
+dump` to look up the exported `mixFingerprint` function index and run
+Node with `--no-liftoff --print-wasm-code
+--print-wasm-code-function-index=<index>` before calling that export.
+[Grouped SIMD disassembly](fingerprint-v8-tier/arm64-v8-grouped-mix-turbofan.txt.gz),
+[mixed disassembly](fingerprint-v8-tier/arm64-v8-words-mix-turbofan.txt.gz).
 
 The normal-tier M4 runs gave these 64 KiB rates in MiB/s, comparing
 plain SIMD with the four-vector mixed schedule.
