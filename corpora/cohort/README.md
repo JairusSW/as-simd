@@ -25,10 +25,29 @@ VM activity. The raw receipts include a process snapshot for each run.
 | V8 | 1 MiB | 19,300 | 25,229 | 45,809 | 11 of 24 |
 | JavaScriptCore | 64 KiB | 18,678 | 34,057 | 61,205 | 20 of 24 |
 | JavaScriptCore | 1 MiB | 17,900 | 27,308 | 46,722 | 11 of 24 |
+| Wago | 64 KiB | 12,363 | 24,021 | 32,901 | 13 of 24 |
 
 [V8 rates for all 24 programs](results/arm64/v8-summary.jsonl),
 [JavaScriptCore rates for all 24 programs](results/arm64/jsc-summary.jsonl),
+[Wago rates for all 24 programs](results/arm64/wago-summary.jsonl),
 [raw samples and module manifest](results/arm64).
+
+## Ryzen 7 7800X3D results
+
+These are geometric means in MiB/s across the same 24 programs. The runs
+used Node 26.10.0 and Bun 1.3.14. The raw samples record background desktop
+activity and the module and input digests.
+
+| Engine | Input | Plain SIMD | Handwritten | as-simd | At least 1.5× plain |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 20,726 | 26,129 | 42,208 | 16 of 24 |
+| V8 | 1 MiB | 20,395 | 25,124 | 40,261 | 14 of 24 |
+| JavaScriptCore | 64 KiB | 19,852 | 36,799 | 41,099 | 17 of 24 |
+| JavaScriptCore | 1 MiB | 20,159 | 35,874 | 40,825 | 15 of 24 |
+
+[V8 rates](results/x64/v8-summary.jsonl),
+[JavaScriptCore rates](results/x64/jsc-summary.jsonl),
+[raw samples and module manifest](results/x64).
 
 ## Reproduce
 
@@ -49,3 +68,44 @@ done
 ```
 
 Use the host's handoff interval between engine runs where required.
+
+## M4 Max V8 buffer loops
+
+The streaming sweep compares compact, two-vector and default single-input
+loops while keeping the rest of the V8 transform enabled. It also isolates
+the short-buffer paired schedule for multi-input loops. A second set of
+comparisons forces TurboFan from startup with `--no-liftoff`. This checks
+whether the throughput differences persist when both modules use the same
+compiler tier. Results include the full cohort and the seven single-input
+buffer kernels.
+
+| V8 tier | Input | Compact / default, seven single-input loops | Compact / default, all 24 |
+| --- | ---: | ---: | ---: |
+| Default | 64 KiB | 0.776× | 0.926× |
+| TurboFan | 64 KiB | 0.780× | 0.931× |
+| Default | 1 MiB | 1.097× | 1.020× |
+| TurboFan | 1 MiB | 1.090× | 1.019× |
+
+In the default tier at 1 MiB, compact loops raised thresholding from
+48,059 to 53,373 MiB/s, luminance adjustment from 46,041 to 51,226 MiB/s,
+and byte swapping from 46,769 to 51,548 MiB/s. The effect persisted when
+both Wasm modules used TurboFan from startup. Short inputs benefited from
+unrolling. The runs used Node 26.4.0 on AC power with background VM activity.
+[Per-program rates](results/v8-streams/summary.jsonl),
+[raw samples](results/v8-streams).
+
+```sh
+node corpora/cohort/build-v8-streams.mjs
+out=build/v8-streams/results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: M4 V8 stream widths and tiers' -- \
+  sh corpora/cohort/measure-v8-streams.sh build/twitter.min.json "$out"
+node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out"
+```
+
+Set `AS_SIMD_STREAM_FACTOR=1` for compact single-input loops or `2` for
+two-vector groups. The `adaptive` setting uses the ordinary unroll width
+through 256 KiB and the compact loop above that cutoff. It applies to
+counted SIMD streams of 16-byte vectors. To reproduce the size sweep, pass
+`adaptive` as the third argument to the measurement and reporting scripts
+and use a separate output directory. Compact loops still apply eligible
+bulk-memory rewrites.

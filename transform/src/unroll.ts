@@ -540,10 +540,14 @@ export class VectorLoopUnroller {
     const requestedStreamFactor = unaryStream ? process.env["AS_SIMD_STREAM_FACTOR"] :
       simdTarget() === "x64" && budget.stores === 1 && budget.loads >= 2
         ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined;
-    const streamFactor = Number(requestedStreamFactor ?? (wagoWideStream ? 16 : wagoArm64Streams || wagoArm64Unary ? 8 : 4));
+    const adaptiveUnary = unaryStream && requestedStreamFactor === "adaptive" && !tail && !range &&
+      process.env["AS_SIMD_UNROLL_FACTOR"] === undefined;
+    const streamFactor = Number((adaptiveUnary ? undefined : requestedStreamFactor) ??
+      (wagoWideStream ? 16 : wagoArm64Streams || wagoArm64Unary ? 8 : 4));
     const requested = Number(
       tail ? 4 : (process.env["AS_SIMD_UNROLL_FACTOR"] ?? streamFactor),
     );
+    const compactUnary = unaryStream && requested === 1;
     const gateWideStream = !tail && wagoWideStream && wagoWidth !== "unguarded" &&
       process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
     const factor = [2, 4, 8, 16].includes(requested) ? requested : 4;
@@ -699,6 +703,7 @@ export class VectorLoopUnroller {
         ? bulkVectorMemory(m, body, strides, counterIndex, expr, range)
         : undefined;
     if (bulk?.replacesLoop) return bulk.expression;
+    if (compactUnary) return bulk ? m.block(null, [bulk.expression, expr]) : expr;
     let template = body;
     if (
       budget.indexed &&
@@ -818,13 +823,14 @@ export class VectorLoopUnroller {
         process.env["AS_SIMD_STREAM_TAIL"] === "1"))
         ? this.rewrite(expr, func, true)
         : expr;
+    const capUnary = adaptiveUnary && strides.size > 0 && [...strides.values()].every(step => step === 16);
+    const enter = gateWideStream ? m.i32.and(enough(), m.i32.ge_u(getCount(), m.i32.const(256))) :
+      capUnary ? m.i32.and(enough(), m.i32.le_u(getCount(), m.i32.const(16384))) : enough();
     return m.block(null, [
       ...(batchedCounts ? [batchedCounts] : []),
       ...(bulk ? [bulk.expression] : []),
       m.if(
-        gateWideStream
-          ? m.i32.and(enough(), m.i32.ge_u(getCount(), m.i32.const(256)))
-          : enough(),
+        enter,
         initializers.length
           ? m.block(null, [...initializers, unrolled, ...cleanup])
           : unrolled,
