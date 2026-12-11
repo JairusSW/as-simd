@@ -475,11 +475,15 @@ export class VectorLoopUnroller {
     const wagoWideStream = !!firstStore && firstStore.bytes === 16 && !!streamOp &&
       (streamOp.op === b.AddSatSVecI16x8 || streamOp.op === b.AvgrUVecI8x16) &&
       b.getExpressionId(streamOp.left) === b.LoadId && b.getExpressionId(streamOp.right) === b.LoadId;
-    const streamFactor = simdTarget() === "x64" && budget.stores === 1
-      ? Number((budget.loads === 1 ? process.env["AS_SIMD_STREAM_FACTOR"]
-        : budget.loads >= 2 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined)
-        ?? (wagoWideStream ? 16 : 4))
-      : wagoArm64Streams ? 8 : 4;
+    const unaryStream = budget.loads === 1 && budget.stores === 1;
+    const unaryStore = unaryStream && header && node<b.StoreInfo>(body[0], b.StoreId);
+    const unaryValue = unaryStore && b.getExpressionId(unaryStore.value);
+    const wagoArm64Unary = simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" &&
+      (unaryValue === b.UnaryId || unaryValue === b.BinaryId);
+    const requestedStreamFactor = unaryStream ? process.env["AS_SIMD_STREAM_FACTOR"] :
+      simdTarget() === "x64" && budget.stores === 1 && budget.loads >= 2
+        ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined;
+    const streamFactor = Number(requestedStreamFactor ?? (wagoWideStream ? 16 : wagoArm64Streams || wagoArm64Unary ? 8 : 4));
     const requested = Number(
       tail ? 4 : (process.env["AS_SIMD_UNROLL_FACTOR"] ?? streamFactor),
     );
