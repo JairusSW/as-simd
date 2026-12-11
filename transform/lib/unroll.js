@@ -358,15 +358,18 @@ export class VectorLoopUnroller {
             !budget.packed)
             return expr;
         const streamOption = process.env["AS_SIMD_PORTABLE_STREAMS"];
+        const cursorOption = process.env["AS_SIMD_COMPACT_CURSOR"];
+        const multiStream = !range && budget.stores === 1 && budget.loads >= 2 &&
+            budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId;
+        const wagoArm64Streams = multiStream && simdTarget() === "arm64" &&
+            process.env["AS_SIMD_ENGINE"] === "wago" && streamOption !== "0" && cursorOption !== "1";
         const groupedStreams = streamOption === "1" ||
             (streamOption !== "0" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
-                process.env["AS_SIMD_COMPACT_CURSOR"] !== "1");
+                cursorOption !== "1") || wagoArm64Streams;
         const compact = simdTarget() !== "x64" &&
             budget.stores &&
             budget.loads >= 2 &&
-            !(groupedStreams && !range &&
-                budget.stores === 1 && budget.loads <= 3 && b.getExpressionId(body[0]) === b.StoreId);
-        const cursorOption = process.env["AS_SIMD_COMPACT_CURSOR"];
+            !(groupedStreams && multiStream);
         const compactCursor = cursorOption === "1" || (cursorOption !== "0" &&
             simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "jsc");
         if (compact && !compactCursor) {
@@ -400,7 +403,7 @@ export class VectorLoopUnroller {
             ? Number((budget.loads === 1 ? process.env["AS_SIMD_STREAM_FACTOR"]
                 : budget.loads >= 2 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined)
                 ?? (wagoWideStream ? 16 : 4))
-            : 4;
+            : wagoArm64Streams ? 8 : 4;
         const requested = Number(tail ? 4 : (process.env["AS_SIMD_UNROLL_FACTOR"] ?? streamFactor));
         const gateWideStream = !tail && wagoWideStream && wagoWidth !== "unguarded" &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
