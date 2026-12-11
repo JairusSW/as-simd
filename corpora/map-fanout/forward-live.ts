@@ -10,7 +10,8 @@ export function liveThree(left: usize, middle: usize, right: usize, src: usize, 
   }
   for (k = 0; k < blocks; ++k) {
     const off = usize(k) << 4;
-    v128.store(right + off, v128.and(v128.load(left + off), v128.load(middle + off)));
+    v128.store((LIVE_FINAL_INPUT ? src : right) + off,
+      v128.and(v128.load(left + off), v128.load(middle + off)));
   }
   return i + 3 * j + 5 * k;
 }

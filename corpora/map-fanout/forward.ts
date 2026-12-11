@@ -13,8 +13,9 @@
   const limit = u64(memory.size()) << 16;
   return u64(dst) + span <= limit && u64(intermediate) + span <= limit &&
     u64(a) + span <= limit && u64(b) + span <= limit &&
-    disjoint(dst, intermediate, span) && disjoint(dst, a, span) &&
-    disjoint(intermediate, a, span) && disjoint(dst, b, span) && disjoint(intermediate, b, span);
+    disjoint(dst, intermediate, span) && (HAND_INPUT_ALIAS && dst == a || disjoint(dst, a, span)) &&
+    disjoint(intermediate, a, span) && (HAND_INPUT_ALIAS && dst == b || disjoint(dst, b, span)) &&
+    disjoint(intermediate, b, span);
 }
 
 @inline function adjustment(x: v128, b: usize, offset: usize, kind: i32): v128 {

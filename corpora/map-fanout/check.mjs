@@ -40,6 +40,7 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
     const last = limit - count * 16;
     const layouts = [
       [left, right, a, b], [left, right, a, a],
+      [a, right, a, b], [b, right, a, b], [left, a, a, b],
       [a + 1, right, a, b], [left, a - 1, a, b],
       [left, b + 1, a, b], [left, left, a, b], [left, left + 1, a, b],
       [left, last, a, b], [left, last + 1, a, b],

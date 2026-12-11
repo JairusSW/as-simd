@@ -279,17 +279,17 @@ function invariantBases(stages, reductions = []) {
         ![...offsets].some(n => invariants.has(n)) &&
         !reductions.some(({ accumulator }) => invariants.has(accumulator) || indices.has(accumulator) || offsets.has(accumulator));
 }
-function outputMaps(children, start, first, limit, forward = false) {
+function outputMaps(children, start, first, limit, forward = false, exactAliases = false) {
     const stages = [first];
-    if (first.sources.includes(first.dst))
+    if (!exactAliases && first.sources.includes(first.dst))
         return stages;
     const outputs = new Set([first.dst]);
     const sources = new Set(first.sources);
     for (let i = start + 2; i + 1 < children.length && stages.length < limit; i += 2) {
         const next = mapLoop(children[i], children[i + 1]);
         const depends = next?.sources.some(src => outputs.has(src));
-        if (!next || next.blocks !== first.blocks || outputs.has(next.dst) || sources.has(next.dst) ||
-            next.sources.includes(next.dst) ||
+        if (!next || next.blocks !== first.blocks || outputs.has(next.dst) ||
+            (!exactAliases && (sources.has(next.dst) || next.sources.includes(next.dst))) ||
             (forward ? !depends : depends || !next.sources.some(src => sources.has(src))) ||
             !invariantBases([...stages, next]))
             break;
@@ -388,6 +388,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     packCounts = this.statisticsSchedule === "pack";
     extraReductions = this.packCounts || this.statisticsSchedule === "1";
     forwardSchedule;
+    forwardAliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"] === "1";
     constructor(module, speedBuild = false) {
         super(module);
         const engine = process.env["AS_SIMD_ENGINE"];
@@ -459,7 +460,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             if (stages.length === 1 && !reductions.length) {
                 if (this.forwardSchedule) {
                     const { mode, limit, reuseInput } = this.forwardSchedule;
-                    const outputs = outputMaps(children, i, first, limit, true);
+                    const outputs = outputMaps(children, i, first, limit, true, this.forwardAliases);
                     if (outputs.length > 1 && (!reuseInput || outputs[1].sources.some(src => first.sources.includes(src)))) {
                         merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), mode));
                         this.rewrites++;
@@ -499,8 +500,19 @@ export class VectorMapFusion extends ExpressionRewriter {
         const forward = schedule === "forward" || groupForward;
         const outputs = stages.map(stage => stage.dst);
         const inputs = [...new Set(stages.flatMap(stage => stage.sources))];
-        const sources = forward ? inputs.filter(ptr => !outputs.includes(ptr)) : inputs;
-        const cursors = new Map([...sources, ...outputs].map(ptr => [ptr, slot(b.i32)]));
+        const exactAliases = forward && this.forwardAliases;
+        const lastReads = new Map();
+        if (exactAliases) {
+            const written = new Set();
+            for (const [i, stage] of stages.entries()) {
+                for (const src of stage.sources)
+                    if (!written.has(src))
+                        lastReads.set(src, i);
+                written.add(stage.dst);
+            }
+        }
+        const sources = exactAliases ? [...lastReads.keys()] : forward ? inputs.filter(ptr => !outputs.includes(ptr)) : inputs;
+        const cursors = new Map([...new Set([...sources, ...outputs])].map(ptr => [ptr, slot(b.i32)]));
         const vectors = new Map(inputs.map(src => [src, slot(b.v128)]));
         const remaining = slot(b.i32), span = slot(b.i64), capacity = slot(b.i64);
         const get = (n) => m.local.get(n, b.i32);
@@ -512,8 +524,14 @@ export class VectorMapFusion extends ExpressionRewriter {
         const disjoint = (a, d) => m.i32.or(m.i64.le_u(end(a), extend(d)), m.i64.le_u(end(d), extend(a)));
         const checks = [...cursors.keys()].map(ptr => m.i64.le_u(end(ptr), m.local.get(capacity, b.i64)));
         for (let i = 0; i < outputs.length; i++) {
-            for (const src of sources)
-                checks.push(disjoint(outputs[i], src));
+            for (const src of sources) {
+                const dst = outputs[i];
+                if (src === dst)
+                    continue;
+                const apart = disjoint(dst, src);
+                checks.push(exactAliases && lastReads.get(src) <= i ?
+                    m.i32.or(m.i32.eq(get(dst), get(src)), apart) : apart);
+            }
             for (const other of outputs.slice(0, i))
                 checks.push(disjoint(outputs[i], other));
         }

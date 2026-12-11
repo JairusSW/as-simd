@@ -18,6 +18,8 @@ const roundBytes = Number(process.argv[6] ?? 33554432);
 assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
 assert.ok(outputSpans === 1 || outputSpans === 2);
+const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
+assert.ok(outputAlias === undefined || (outputAlias === "final-input" && outputSpans === 2));
 const callsPerRound = Math.max(1, Math.floor(roundBytes / length));
 assert.ok(corpus.length, "the benchmark payload is empty");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -26,6 +28,7 @@ const provenance = {
   inputSha256: hash(corpus),
   moduleSha256: [],
 };
+if (outputAlias) provenance.outputAlias = outputAlias;
 const variants = [];
 for (const path of [baseline, candidate]) {
   const wasm = readFileSync(path);
@@ -46,10 +49,13 @@ for (const path of [baseline, candidate]) {
   const bytes = view();
   for (let i = 0; i < length * 2 + 16; i++)
     bytes[i] = corpus[i % corpus.length];
-  variants.push({ exports, base, view });
+  const originalInput = outputAlias ? bytes.slice(0, length) : undefined;
+  const resetInput = () => { if (originalInput) view().set(originalInput); };
+  variants.push({ exports, base, view, resetInput });
 }
 for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
+  if (outputAlias) assert.equal(fn.length, 5, name);
   const calls = variants.map(({ exports, base }) => {
     const blocks = length / 16;
     const dst = base + length * 3;
@@ -60,19 +66,23 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
       case 4: return () => exports[name](dst, base, secondSource, blocks);
       case 5:
         assert.equal(outputSpans, 2, name);
-        return () => exports[name](dst, dst + length, base, secondSource, blocks);
+        return () => exports[name](outputAlias ? base : dst, dst + length, base, secondSource, blocks);
       default: throw new Error(`unsupported benchmark arity for ${name}`);
     }
   });
-  const outputs = variants.map(({ view }, i) => {
+  const outputs = variants.map(({ view, resetInput }, i) => {
+    resetInput();
     view().fill(0, length * 3);
-    return [calls[i](), view().slice(length * 3, length * (3 + outputSpans))];
+    const value = calls[i]();
+    return [value, view().slice(length * 3, length * (3 + outputSpans)),
+      outputAlias ? view().slice(0, length) : undefined];
   });
   assert.deepEqual(outputs[0], outputs[1], name);
   const samples = [];
   for (let round = -2; round < 9; round++) {
     const elapsed = [];
     for (const i of round % 2 ? [1, 0] : [0, 1]) {
+      variants[i].resetInput();
       const start = performance.now();
       for (let k = 0; k < callsPerRound; k++) calls[i]();
       elapsed[i] = performance.now() - start;

@@ -55,6 +55,28 @@ handwritten four-vector version with grouped stores. To repeat the
 prior optimizer comparison, copy `control.wasm` to `plain.wasm` in a
 separate module directory before measuring.
 
+### In-place final output
+
+`AS_SIMD_MAP_FORWARD_ALIASES=1` allows an output to reuse an input at the
+exact same address when the unfused pipeline finishes reading the old value
+before the overwrite. The check applies to both distinct arguments that
+alias at runtime and a pointer used for both roles in the source. Partial
+overlap and overlap between output spans still use the original loops.
+
+With the final output reusing the first input, Wago reached **23,914 MiB/s**
+for exposure, **21,992 MiB/s** for PCM residual, and **26,756 MiB/s** for
+conjugation at 1 MiB. That was **1.64–1.82× plain SIMD** across the three.
+At 64 KiB, V8 exposure and conjugation reached **41,695** and **42,204
+MiB/s**, or **1.81×** and **1.78×** plain SIMD.
+[In-place samples and per-kernel rates](forward-results/arm64-final-input).
+
+To reproduce the in-place comparison, set `AS_SIMD_FANOUT_MODULES` to a
+separate directory, `AS_SIMD_FORWARD_LAYOUT=grouped`,
+`AS_SIMD_FORWARD_HAND=2`, and `AS_SIMD_FORWARD_ALIASES=1` before building.
+Set `AS_SIMD_OUTPUT_ALIAS=final-input` for measurement and reporting.
+Use a stream runner built from the current `corpora/stream-order/wago.go`.
+Both runners restore the original input before each timing round.
+
 ## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.

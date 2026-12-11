@@ -60,6 +60,10 @@ func main() {
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" || os.Args[5] == "map-fingerprint")
+	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
+	if outputAlias != "" && (!mapOutputs || outputAlias != "final-input") {
+		panic("the final-input layout requires two output spans")
+	}
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
 		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared")
 	if len(os.Args) == 6 {
@@ -407,6 +411,9 @@ func main() {
 				return []uint64{v.args[1], uint64(length / 2)}
 			}
 			if mapOutputs {
+				if outputAlias != "" {
+					return []uint64{v.args[1], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
+				}
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
 			}
 			if mapFusion || textStatistics {
@@ -417,6 +424,12 @@ func main() {
 			}
 			return v.args[:]
 		}
+		resetInput := func(v variant) {
+			if outputAlias != "" && !v.instance.Write(uint32(v.args[1]), input[:length]) {
+				panic("cannot restore the aliased input")
+			}
+		}
+		resetInput(native)
 		if !native.instance.Write(uint32(native.args[0]), zeroes) {
 			panic("cannot clear plain SIMD output")
 		}
@@ -431,7 +444,16 @@ func main() {
 			panic("cannot read plain SIMD output")
 		}
 		expected := slices.Clone(output)
+		var expectedInput []byte
+		if outputAlias != "" {
+			changed, ok := native.instance.Read(uint32(native.args[1]), uint32(length))
+			if !ok {
+				panic("cannot read the aliased plain SIMD output")
+			}
+			expectedInput = slices.Clone(changed)
+		}
 		for _, v := range variants {
+			resetInput(v)
 			if !v.instance.Write(uint32(v.args[0]), zeroes) {
 				panic("cannot clear output")
 			}
@@ -444,6 +466,12 @@ func main() {
 			if !ok || !bytes.Equal(got, expected) || !slices.Equal(result, expectedResult) {
 				panic(v.name + ": incorrect " + kernel)
 			}
+			if outputAlias != "" {
+				changed, ok := v.instance.Read(uint32(v.args[1]), uint32(length))
+				if !ok || !bytes.Equal(changed, expectedInput) {
+					panic(v.name + ": incorrect aliased output for " + kernel)
+				}
+			}
 		}
 		if order == "check" {
 			continue
@@ -454,6 +482,7 @@ func main() {
 				index := (i + round) % len(variants)
 				v := variants[index]
 				args := arguments(v)
+				resetInput(v)
 				start := time.Now()
 				for j := 0; j < calls; j++ {
 					_, err := v.instance.Invoke(kernel, args...)
@@ -467,12 +496,16 @@ func main() {
 		for i, v := range variants {
 			sorted := slices.Clone(samples[i])
 			slices.Sort(sorted)
-			must(out.Encode(map[string]any{
+			receipt := map[string]any{
 				"kernel": kernel, "name": v.name, "size": length, "calls": calls,
 				"samplesNS": samples[i], "medianNS": sorted[4], "sha256": v.hash,
 				"wagoRevision": revision, "order": order, "arch": runtime.GOARCH, "go": runtime.Version(),
 				"inputSha256": fmt.Sprintf("%x", sha256.Sum256(payload)),
-			}))
+			}
+			if outputAlias != "" {
+				receipt["outputAlias"] = outputAlias
+			}
+			must(out.Encode(receipt))
 		}
 	}
 	if order == "check" {

@@ -55,6 +55,7 @@ for (const file of readdirSync(results)) {
           assert.equal(row.order, orderNames[i]);
           assert.equal(row.size, bytes);
           assert.equal(row.calls, calls);
+          assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
           assert.equal(row.medianNS, median(row.samplesNS));
           return row.medianNS;
         });
@@ -91,6 +92,7 @@ for (const file of readdirSync(results)) {
       assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, bytes);
       assert.equal(row.callsPerRound, calls);
+      assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
       assert.equal(row.inputSha256, inputHash);
       assert.deepEqual(row.moduleSha256, expected);
       assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
