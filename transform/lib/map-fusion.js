@@ -4,8 +4,8 @@ import { ExpressionRewriter } from "./visitor.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
-function vectorLoad(value) {
-    let load;
+function vectorLoads(value) {
+    const loads = [];
     function pure(expr) {
         const n = b.getExpressionInfo(expr);
         if (n.id === b.ConstId)
@@ -17,13 +17,17 @@ function vectorLoad(value) {
                 return true;
             case b.LoadId: {
                 const input = n;
-                if (load || input.isAtomic || input.bytes !== 16 || input.offset)
+                if (loads.length >= 2 || input.isAtomic || input.bytes !== 16 || input.offset)
                     return false;
-                load = input;
+                loads.push(input);
                 return true;
             }
             case b.UnaryId:
                 return pure(n.value);
+            case b.SIMDShiftId: {
+                const shift = n;
+                return b.getExpressionId(shift.shift) === b.ConstId && pure(shift.vec);
+            }
             case b.BinaryId:
             case b.SIMDShuffleId: {
                 const pair = n;
@@ -33,7 +37,7 @@ function vectorLoad(value) {
                 return false;
         }
     }
-    return pure(value) ? load : undefined;
+    return pure(value) && loads.length ? loads : undefined;
 }
 function scale(expr, index) {
     const shift = binary(expr, b.ShlInt32);
@@ -74,23 +78,43 @@ function mapLoop(init, expr) {
     const offset = node(address.right, b.LocalSetId);
     if (dst === undefined || (offset ? !offset.isTee || !scale(offset.value, index) : !scale(address.right, index)))
         return;
-    const load = vectorLoad(store.value);
-    const read = load && binary(load.ptr, b.AddInt32);
-    if (!read)
+    const loads = vectorLoads(store.value);
+    if (!loads)
         return;
-    const src = local(read.left);
-    if (src === undefined || (offset ? local(read.right) !== offset.index : !scale(read.right, index)))
-        return;
-    return { label: loop.name, blocks, src, dst, index, offset: offset?.index, value: store.value };
+    const sources = [];
+    for (const load of loads) {
+        const read = binary(load.ptr, b.AddInt32);
+        if (!read)
+            return;
+        const src = local(read.left);
+        if (src === undefined || (offset ? local(read.right) !== offset.index : !scale(read.right, index)))
+            return;
+        sources.push(src);
+    }
+    return { label: loop.name, blocks, sources, dst, index, offset: offset?.index, value: store.value };
+}
+function loopLocals(stages) {
+    const indices = new Set(stages.map(stage => stage.index));
+    const offsets = new Set(stages.flatMap(stage => stage.offset === undefined ? [] : [stage.offset]));
+    return { indices, offsets };
+}
+function invariantBases(stages) {
+    const { indices, offsets } = loopLocals(stages);
+    const { blocks, dst } = stages[0];
+    const invariants = new Set([blocks, dst, ...stages.flatMap(stage => stage.sources)]);
+    return ![...indices].some(n => invariants.has(n) || offsets.has(n)) &&
+        ![...offsets].some(n => invariants.has(n));
 }
 class SubstituteLoad extends ExpressionRewriter {
-    replace(value, privateLoad) {
-        this.replacement = privateLoad;
+    replace(value, privateLoads) {
+        this.replacements = privateLoads;
+        this.index = 0;
         return this.visit(this.module.copyExpression(value));
     }
-    replacement = 0;
+    replacements = [];
+    index = 0;
     rewrite(expr) {
-        return b.getExpressionId(expr) === b.LoadId ? this.replacement : expr;
+        return b.getExpressionId(expr) === b.LoadId ? this.replacements[this.index++] : expr;
     }
 }
 export class VectorMapFusion extends ExpressionRewriter {
@@ -103,60 +127,81 @@ export class VectorMapFusion extends ExpressionRewriter {
         const merged = [];
         for (let i = 0; i < children.length; ++i) {
             const first = mapLoop(children[i], children[i + 1]);
-            const second = first && mapLoop(children[i + 2], children[i + 3]);
-            if (!first || !second || first.blocks !== second.blocks || first.dst !== second.dst || second.src !== first.dst) {
+            if (!first || !invariantBases([first])) {
                 merged.push(children[i]);
                 continue;
             }
-            const { src, dst, blocks } = first;
-            const indices = new Set([first.index, second.index]);
-            const offsets = [first.offset, second.offset].filter((n) => n !== undefined);
-            if ([...indices, ...offsets].some(n => n === src || n === dst || n === blocks) ||
-                offsets.some(n => indices.has(n))) {
+            const stages = [first];
+            for (let j = i + 2; j + 1 < children.length; j += 2) {
+                const stage = mapLoop(children[j], children[j + 1]);
+                if (!stage || stage.blocks !== first.blocks || stage.dst !== first.dst ||
+                    stage.sources.filter(src => src === first.dst).length !== 1 ||
+                    !invariantBases([...stages, stage]))
+                    break;
+                stages.push(stage);
+            }
+            if (stages.length === 1) {
                 merged.push(children[i]);
                 continue;
             }
-            merged.push(this.fuse(first, second, indices, new Set(offsets), children.slice(i, i + 4)));
+            const end = i + stages.length * 2;
+            merged.push(this.fuse(stages, children.slice(i, end)));
             this.rewrites++;
-            i += 3;
+            i = end - 1;
         }
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
     }
-    fuse(first, second, indices, offsets, original) {
+    fuse(stages, original) {
         const m = this.module;
-        const { src, dst, blocks } = first;
+        const [first, ...later] = stages;
+        const { dst, blocks } = first;
+        const { indices, offsets } = loopLocals(stages);
         const api = b;
         const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
-        const [input, output, remaining, saved] = Array.from({ length: 4 }, () => slot(b.i32));
+        const auxiliary = new Set(later.flatMap(stage => stage.sources.filter(src => src !== dst)));
+        const sources = new Set([...first.sources, ...auxiliary]);
+        const inputs = new Map([...sources].map(source => [source, slot(b.i32)]));
+        const [output, remaining, saved] = Array.from({ length: 3 }, () => slot(b.i32));
         const span = slot(b.i64), capacity = slot(b.i64);
         const c = (n) => m.i32.const(n);
         const get = (n) => m.local.get(n, b.i32);
         const extend = (n) => m.i64.extend_u(get(n));
         const end = (n) => m.i64.add(extend(n), m.local.get(span, b.i64));
         const fits = (n) => m.i64.le_u(end(n), m.local.get(capacity, b.i64));
-        const independent = m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(end(src), extend(dst)));
+        let safe = [...sources, dst].map(fits).reduce((prev, next) => m.i32.and(prev, next));
+        for (const src of new Set(first.sources)) {
+            const independent = m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(end(src), extend(dst)));
+            safe = m.i32.and(safe, independent);
+        }
+        for (const src of auxiliary) {
+            const independent = m.i32.or(m.i64.le_u(end(dst), extend(src)), m.i64.le_u(end(src), extend(dst)));
+            safe = m.i32.and(safe, independent);
+        }
         const substitute = new SubstituteLoad(m);
-        const left = substitute.replace(first.value, m.v128.load(0, 1, get(input)));
-        const value = substitute.replace(second.value, left);
+        const load = (source) => m.v128.load(0, 1, get(inputs.get(source)));
+        let value = substitute.replace(first.value, first.sources.map(load));
+        for (const stage of later)
+            value = substitute.replace(stage.value, stage.sources.map(src => src === dst ? value : load(src)));
         const label = first.label + "-as-simd-fused-map";
         const loop = m.loop(label, m.block(null, [
             m.local.set(remaining, m.i32.sub(m.local.tee(saved, get(remaining), b.i32), c(1))),
             m.if(get(saved), m.block(null, [
                 m.v128.store(0, 1, get(output), value),
-                m.local.set(input, m.i32.add(get(input), c(16))),
+                ...[...inputs.values()].map(input => m.local.set(input, m.i32.add(get(input), c(16)))),
                 m.local.set(output, m.i32.add(get(output), c(16))),
                 m.br(label),
             ])),
         ]));
         const fast = m.block(null, [
-            m.local.set(input, get(src)), m.local.set(output, get(dst)), m.local.set(remaining, get(blocks)), loop,
+            ...[...inputs].map(([source, input]) => m.local.set(input, get(source))),
+            m.local.set(output, get(dst)), m.local.set(remaining, get(blocks)), loop,
             ...[...indices].map(n => m.local.set(n, get(blocks))),
             ...[...offsets].map(n => m.local.set(n, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
         ]);
         const guard = m.if(m.i32.ge_u(get(blocks), c(8)), m.block(null, [
             m.local.set(span, m.i64.shl(extend(blocks), m.i64.const(4))),
             m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
-            m.i32.and(m.i32.and(fits(src), fits(dst)), independent),
+            safe,
         ], b.i32), c(0));
         return m.if(guard, fast, m.block(null, original));
     }
