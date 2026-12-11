@@ -12,14 +12,34 @@
 @inline function plain(dst: usize, src: usize, kind: i32): void {
   v128.store(dst, combine(kind, combine(kind, v128.load(src), v128.load(src, 1)), v128.load(src, 2)));
 }
+@inline function overlapStore(dst: usize, src: usize, offset: usize, kind: i32): void {
+  const value = v128.load(src + offset);
+  const shift = STRATEGY == 4 ? i8x16.splat(0) : value;
+  v128.store(dst + offset, combine(kind, combine(kind, value, first(value, shift)), second(value, shift)));
+}
 @inline function run(dst: usize, src: usize, blocks: u32, kind: i32): void {
   if (blocks >= 8 && !ASC_FEATURE_THREADS) {
     const len = u64(blocks) << 4;
     const end = (u64(memory.size()) << 16);
     const readEnd = u64(src) + len + 2;
-    if (readEnd <= end && u64(dst) + len <= end && (dst <= src || readEnd <= u64(dst))) {
+    const precedes = STRATEGY >= 3 ? u64(dst) + 2 <= u64(src) : dst <= src;
+    if (readEnd <= end && u64(dst) + len <= end && (precedes || readEnd <= u64(dst))) {
       let a = v128.load(src);
-      if (STRATEGY == 1) {
+      if (STRATEGY >= 3) {
+        while (blocks > 7) {
+          // Each 16-byte store contributes 14 final bytes. The next store
+          // overwrites the last two, including at the join with the tail.
+          overlapStore(dst, src, 0, kind);
+          overlapStore(dst, src, 14, kind);
+          overlapStore(dst, src, 28, kind);
+          overlapStore(dst, src, 42, kind);
+          overlapStore(dst, src, 56, kind);
+          overlapStore(dst, src, 70, kind);
+          overlapStore(dst, src, 84, kind);
+          overlapStore(dst, src, 98, kind);
+          dst += 112; src += 112; blocks -= 7;
+        }
+      } else if (STRATEGY == 1) {
         let pair = combine(kind, a, v128.load(src, 1));
         while (blocks > 1) {
           const b = v128.load(src, 16);

@@ -13,8 +13,8 @@ const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
 for (const file of readdirSync(receipts)) {
-  const wago = /^(hub)-window-(native(?:-auto)?|size|cohort)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
-  const js = /^(hub|arm64)-window-(native|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
+  const wago = /^(hub)-window-(native(?:-auto|-overlap)?|size|cohort)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
+  const js = /^(hub|arm64)-window-(native|overlap|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
   if (!wago && !js) continue;
   const rows = parse(file);
   const reverse = parse(file.replace("-forward", "-reverse"));
@@ -24,6 +24,7 @@ for (const file of readdirSync(receipts)) {
     const expected = {
       native: ["native", "current", "0", "1", "2"],
       "native-auto": ["native", "current", "2", "roll2", "roll4", "roll8", "reload4", "reload8"],
+      "native-overlap": ["native", "current", "roll4", "3", "4", "overlap", "zero"],
       size: ["native", "x64-wago-control", "x64-wago-min8", "x64-wago-min64", "x64-wago-min256"],
       cohort: ["plain", "hand", "control", "auto"],
     };
@@ -54,7 +55,7 @@ for (const file of readdirSync(receipts)) {
   const [, host, suite, profile, engine, size] = js;
   const arch = host === "hub" ? "x64" : "arm64";
   const target = arch + "-" + (engine === "node" ? "v8" : "jsc");
-  const modules = suite === "native" ? ["current", profile] : suite === "size"
+  const modules = suite === "native" || suite === "overlap" ? ["current", profile] : suite === "size"
     ? [target + "-control", target + "-" + profile]
     : ["cohort/" + (profile === "control" ? target + "-control" : profile), "cohort/" + target + "-auto"];
   const hashes = modules.map(digest);

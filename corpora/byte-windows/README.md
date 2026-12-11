@@ -75,6 +75,41 @@ run `measure-native-layouts.sh` and `measure-native-sizes.sh` with
 the [byte-windows Wago runner](wago.go). Both Wago runners were built at
 revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
 
+### Overlapping stores
+
+One vector load contains enough bytes for the first 14 outputs of a
+three-tap stencil. Two shuffles assemble its shifted inputs. The remaining
+two bytes of the vector store are provisional and the next store replaces
+them. Eight stores advance the original loop by seven vectors. The compiler
+requires private memory, checks the complete source and destination spans,
+and guards against stores overwriting future input. A final iteration of
+the original loop completes the last two bytes. Counts below the cutoff
+and in-place filters use the original schedule.
+
+`AS_SIMD_NATIVE_WINDOWS=overlap` uses two rotations of the loaded vector.
+`AS_SIMD_NATIVE_WINDOWS=zero` fills the last lanes with zeros instead.
+Handwritten strategies `3` and `4` implement the same layouts. The build
+compares results, live cursors and writes before a trap. The checks include
+outputs one or two bytes before the source, where the overlap guard matters.
+
+On M4 Max, the two-rotation schedule reached 47,916 MiB/s on V8 and
+49,667 MiB/s on JavaScriptCore for the 64 KiB horizontal maximum. The
+existing four-vector reuse schedule reached 55,677 and 57,836 MiB/s in
+separate paired runs. At 1 MiB the existing schedule also led on both
+engines. These rates count input bytes and combine both module orders.
+[M4 V8 samples](../results/arm64-window-overlap-overlap-node-forward-65536.jsonl),
+[M4 JavaScriptCore samples](../results/arm64-window-overlap-overlap-bun-forward-65536.jsonl).
+
+```sh
+sh corpora/byte-windows/build-native.sh
+dir=build/window-native
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: overlapping byte stencils' -- \
+  sh corpora/byte-windows/measure-native-overlap.sh "$dir" build/twitter.min.json hub "$dir/overlap-results" "$WAGO_RUNNER"
+node corpora/byte-windows/report-native.mjs "$dir" build/twitter.min.json "$dir/overlap-results"
+```
+
+Use `arm64` and omit the Wago runner to reproduce the M4 run.
+
 ## Throughput
 
 MiB/s of input for a 64 KiB prefix of the pinned Twitter fixture. Each number combines median rates from two fresh processes with opposite module orders. The JS variants use a separately paired SWAR control for each comparison. The SWAR build uses the packed arithmetic profile with the byte-extrema rule disabled. Hub saw concurrent Rust compilation during parts of the run. The M4 ran on battery with an active VM and desktop work.
