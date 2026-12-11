@@ -24,6 +24,19 @@ in MiB/s of UTF-16 input.
 | CITM catalog | 6,864 → 13,160 | 10,286 → 12,860 | 7,856 → 9,796 |
 | Twitter | 14,206 → 15,449 | 15,757 → 16,037 | 12,526 → 12,087 |
 
+For the JavaScript runtimes, each cell below gives plain SIMD / SIMD-free
+SWAR polyfill / automatic SIMD + SWAR, in MiB/s. Each profile was measured
+against the previous transform in two fresh processes with opposite module
+orders.
+
+| Input | V8 | JavaScriptCore |
+| --- | ---: | ---: |
+| Canada | 10,431 / 4,461 / 14,575 | 13,753 / 4,975 / 14,027 |
+| CITM catalog | 7,051 / 3,178 / 13,160 | 10,359 / 3,800 / 12,860 |
+| Twitter | 14,616 / 4,444 / 15,449 | 16,016 / 4,786 / 16,037 |
+| Escape-heavy array | 4,219 / 4,073 / 11,338 | 7,290 / 4,423 / 10,733 |
+| Bracket-heavy array | 4,224 / 2,852 / 9,631 | 6,580 / 3,052 / 6,880 |
+
 On the escape-heavy synthetic array, the candidate reached 2.73× on V8,
 1.51× on JavaScriptCore, and 1.51× on Wago. The bracket-heavy synthetic
 array reached 2.49×, 1.04×, and 1.10×, respectively.
