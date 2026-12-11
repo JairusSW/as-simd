@@ -30,7 +30,7 @@ function run({ instance }, name, args) {
   }
 }
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
-  "previewFingerprint", "mixFingerprint"];
+  "previewFingerprint", "mixFingerprint", "stereoLevelMix", "frameHighlightChanges"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
@@ -54,7 +54,18 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
       [left, right, last, a], [left, right, last + 1, a],
       [left, right, b, last + 1], [left, last + 1, b, a],
     ];
-    for (const layout of name === "liveThree" ? edgeLayouts : layouts) {
+    const dst = base + 80023;
+    const joinLayouts = [
+      [dst, left, right, a, b], [dst, left, right, a, a], [a, left, right, a, b],
+      [dst, b, right, a, b], [dst, left, a, a, b], [dst, left, left, a, b],
+      [right, left, right, a, b], [dst, left, left + 8, a, b],
+      [a + 8, left, right, a, b], [dst, left, right, last, b],
+      [dst, left, right, last + 1, b], [dst, left, right, a, last + 1],
+      [dst, left, last + 1, a, b], [last + 1, left, right, a, b],
+      [dst, left, right, a, 0xfffffff8],
+    ];
+    const shapes = plain.instance.exports[name].length === 6 ? joinLayouts : name === "liveThree" ? edgeLayouts : layouts;
+    for (const layout of shapes) {
       const args = [...layout, count];
       const expected = run(plain, name, args);
       for (const candidate of candidates) {

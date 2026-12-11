@@ -6,13 +6,18 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--fingerprint|--fingerprint-default) shift ;; esac
+case "$mode" in --direct|--preset|--join|--fingerprint|--fingerprint-default) shift ;; esac
 candidate=grouped
 suite=map-outputs
+outputs=2
 dir=${AS_SIMD_FANOUT_MODULES:-build/map-fanout}/$arch-$engine
 if [ "$mode" = --preset ]; then
   candidate=default
   suite=map-outputs-preset
+elif [ "$mode" = --join ]; then
+  candidate=default
+  suite=map-outputs-join
+  outputs=3
 elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=build/map-fanout/fingerprint/$arch-$engine
@@ -52,6 +57,9 @@ for size in "$@"; do
     elif [ "$mode" = --fingerprint ]; then
       pairs="plain:grouped plain:words hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
       round=33554432
+    elif [ "$mode" = --join ]; then
+      pairs="plain:default control:default hand4:default interleaved:default"
+      round=33554432
     elif [ "$mode" = --direct ] || [ "$mode" = --preset ]; then
       pairs="hand4:$candidate"
       if [ "$size" -le 4096 ] || [ "$mode" = --preset ]; then pairs="plain:$candidate $pairs"; fi
@@ -65,12 +73,12 @@ for size in "$@"; do
       first=$dir/${pair%:*}.wasm
       second=$dir/${pair#*:}.wasm
       label=${pair#*:}
-      if [ "$mode" = --direct ] || [ "$mode" = --preset ]; then label=${pair%:*}; fi
+      if [ "$mode" = --direct ] || [ "$mode" = --preset ] || [ "$mode" = --join ]; then label=${pair%:*}; fi
       if [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
         label=${pair%:*}-to-${pair#*:}
       fi
       if [ "$order" = reverse ]; then swap=$first; first=$second; second=$swap; fi
-      "$program" corpora/applications/run.mjs "$first" "$second" "$input" "$size" "$round" 2 \
+      "$program" corpora/applications/run.mjs "$first" "$second" "$input" "$size" "$round" "$outputs" \
         > "$out/$arch-$engine-$label-$order-$size.jsonl"
     done
   done

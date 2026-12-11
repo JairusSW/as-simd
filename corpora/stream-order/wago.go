@@ -60,6 +60,7 @@ func main() {
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" || os.Args[5] == "map-fingerprint")
+	mapJoin := len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	if outputAlias != "" && (!mapOutputs || outputAlias != "final-input") {
 		panic("the final-input layout requires two output spans")
@@ -148,6 +149,9 @@ func main() {
 		case "map-fingerprint":
 			profiles = []string{"plain", "hand4", "hand-words", "grouped", "words2", "words", "word-pack"}
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
+		case "map-outputs-join":
+			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
+			kernels = []string{"stereoLevelMix", "frameHighlightChanges"}
 		case "map-outputs", "map-outputs-preset":
 			profiles = []string{"plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"}
 			if suite == "map-outputs-preset" {
@@ -304,7 +308,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || erasure) {
+			(suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -369,6 +373,11 @@ func main() {
 	if mapOutputs || erasure {
 		outSize *= 2
 	}
+	allocation := 5 * length
+	if mapJoin {
+		outSize = 3 * length
+		allocation = 6 * length
+	}
 	for _, name := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], modulePrefix+name+".wasm"))
 		must(err)
@@ -383,7 +392,7 @@ func main() {
 		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		must(err)
 		defer instance.Close()
-		ptr, err := instance.Invoke("__new", uint64(5*length), 1)
+		ptr, err := instance.Invoke("__new", uint64(allocation), 1)
 		must(err)
 		pin, err := instance.Invoke("__pin", ptr[0])
 		must(err)
@@ -415,6 +424,9 @@ func main() {
 					return []uint64{v.args[1], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
 				}
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
+			}
+			if mapJoin {
+				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[0] + uint64(2*length), v.args[1], v.args[2], v.args[3]}
 			}
 			if mapFusion || textStatistics {
 				return []uint64{v.args[0], v.args[1], v.args[3]}

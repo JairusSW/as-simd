@@ -271,24 +271,31 @@ function invariantBases(stages: readonly MapLoop[], reductions: readonly Reducti
 
 function outputMaps(
   children: readonly number[], start: number, first: MapLoop, limit: number,
-  forward = false, exactAliases = false,
+  forward?: { exactAliases: boolean; join: boolean },
 ): MapLoop[] {
   const stages = [first];
+  const exactAliases = forward?.exactAliases;
   if (!exactAliases && first.sources.includes(first.dst)) return stages;
-  const outputs = new Set([first.dst]);
+  const outputs = new Map([[first.dst, 1]]);
   const sources = new Set(first.sources);
+  let matched = 1;
+  let chain = true;
   for (let i = start + 2; i + 1 < children.length && stages.length < limit; i += 2) {
     const next = mapLoop(children[i], children[i + 1]);
-    const depends = next?.sources.some(src => outputs.has(src));
     if (!next || next.blocks !== first.blocks || outputs.has(next.dst) ||
         (!exactAliases && (sources.has(next.dst) || next.sources.includes(next.dst))) ||
-        (forward ? !depends : depends || !next.sources.some(src => sources.has(src))) ||
         !invariantBases([...stages, next])) break;
+    const previous = next.sources.reduce((mask, src) => mask | (outputs.get(src) ?? 0), 0);
+    if (forward ? !previous && !forward.join : previous || !next.sources.some(src => sources.has(src))) break;
+    const ancestry = previous | (1 << stages.length);
     stages.push(next);
-    outputs.add(next.dst);
+    outputs.set(next.dst, ancestry);
     for (const src of next.sources) sources.add(src);
+    chain &&= previous !== 0;
+    // A separate producer only belongs in the group once a sink uses it.
+    if (!forward || chain || ancestry === (1 << stages.length) - 1) matched = stages.length;
   }
-  return stages;
+  return stages.slice(0, matched);
 }
 
 const wordOperations = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
@@ -387,6 +394,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly extraReductions = this.packCounts || this.statisticsSchedule === "1";
   private readonly forwardSchedule?: { mode: "forward" | "forward-group"; limit: number; reuseInput: boolean };
   private readonly forwardAliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"] === "1";
+  private readonly forwardJoin = process.env["AS_SIMD_MAP_FORWARD_JOIN"] === "1";
 
   constructor(module: b.Module, speedBuild = false) {
     super(module);
@@ -456,7 +464,9 @@ export class VectorMapFusion extends ExpressionRewriter {
       if (stages.length === 1 && !reductions.length) {
         if (this.forwardSchedule) {
           const { mode, limit, reuseInput } = this.forwardSchedule;
-          const outputs = outputMaps(children, i, first, limit, true, this.forwardAliases);
+          const outputs = outputMaps(children, i, first, limit, {
+            exactAliases: this.forwardAliases, join: this.forwardJoin,
+          });
           if (outputs.length > 1 && (!reuseInput || outputs[1].sources.some(src => first.sources.includes(src)))) {
             merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), mode));
             this.rewrites++;

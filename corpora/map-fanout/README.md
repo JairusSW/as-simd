@@ -95,6 +95,36 @@ The x64 runs use `AS_SIMD_FORWARD_LAYOUT=grouped` and
 `AS_SIMD_FORWARD_HAND=2`.
 [Separate-buffer samples](forward-results/x64-tuned), [in-place samples](forward-results/x64-final-input).
 
+### Two producers feeding a third output
+
+The join experiment groups adjacent loops when a later loop reads the output
+of both producers. The fused loop forwards both vectors and still writes the
+two producer buffers. Its full-span guard preserves the original execution
+for overlapping or trapping buffers.
+
+The fixture mixes two adjusted PCM tracks and detects changes between two
+frames' highlight masks. The control uses the existing grouped schedule
+for the second producer and the final pass. The experiment also builds the
+original three passes, a handwritten four-vector loop, and automatic
+grouped and interleaved schedules. Both three-pass fused loops load eight
+input vectors and write twelve output vectors per iteration.
+
+```sh
+arch=arm64
+export AS_SIMD_FANOUT_MODULES=build/map-join
+out="$AS_SIMD_FANOUT_MODULES/results-$arch"
+sh corpora/map-fanout/build-join.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: joined output passes $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --join 4096 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --join
+```
+
+Use the current Wago stream runner and the host's handoff interval.
+The experiment uses `AS_SIMD_MAP_FORWARD_JOIN=1` with
+`AS_SIMD_MAP_FORWARD=grouped` or `AS_SIMD_MAP_FORWARD=1`.
+
 ## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.

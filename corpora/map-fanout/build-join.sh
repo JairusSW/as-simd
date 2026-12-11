@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+out=${AS_SIMD_FANOUT_MODULES:-build/map-join}
+asc=node_modules/.bin/asc
+for target in "$@"; do
+  dir="$out/$target"
+  mkdir -p "$dir"
+  for variant in plain control hand4 interleaved default; do
+    hand=0
+    join=0
+    forward=grouped
+    set -- --transform ./transform
+    case "$variant" in
+      plain) set -- ;;
+      hand4) hand=1; set -- ;;
+      interleaved) join=1; forward=1 ;;
+      default) join=1 ;;
+    esac
+    AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD="$forward" \
+      AS_SIMD_MAP_FORWARD_JOIN="$join" AS_SIMD_MAP_FORWARD_ALIASES=0 \
+      "$asc" corpora/map-fanout/join.ts --config none --enable simd -O3 --exportRuntime \
+      --use "HAND=$hand" "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
+  done
+  for variant in control interleaved default; do
+    expected=12
+    if [ "$variant" = control ]; then expected=8; fi
+    if ! awk -v expected="$expected" '
+      /loop .*as-simd-outputs-group$/ { active = 1; loads = 0; stores = 0 }
+      active && /v128.load/ { loads++ }
+      active && /v128.store/ { stores++ }
+      /br_if .*as-simd-outputs-group$/ {
+        if (loads != 8 || stores != expected) bad = 1
+        active = 0
+        groups++
+      }
+      END { exit bad || groups != 2 }
+    ' "$dir/$variant.wat"; then
+      echo "Unexpected SIMD load or store count in $target $variant" >&2
+      exit 1
+    fi
+  done
+  node corpora/map-fanout/check.mjs "$dir/plain.wasm" "$dir/hand4.wasm" "$dir/control.wasm" \
+    "$dir/interleaved.wasm" "$dir/default.wasm"
+done

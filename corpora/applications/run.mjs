@@ -17,7 +17,7 @@ assert.ok(
 const roundBytes = Number(process.argv[6] ?? 33554432);
 assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
-assert.ok(outputSpans === 1 || outputSpans === 2);
+assert.ok(outputSpans === 1 || outputSpans === 2 || outputSpans === 3);
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
 assert.ok(outputAlias === undefined || (outputAlias === "final-input" && outputSpans === 2));
 const callsPerRound = Math.max(1, Math.floor(roundBytes / length));
@@ -67,6 +67,9 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
       case 5:
         assert.equal(outputSpans, 2, name);
         return () => exports[name](outputAlias ? base : dst, dst + length, base, secondSource, blocks);
+      case 6:
+        assert.equal(outputSpans, 3, name);
+        return () => exports[name](dst, dst + length, dst + length * 2, base, secondSource, blocks);
       default: throw new Error(`unsupported benchmark arity for ${name}`);
     }
   });
