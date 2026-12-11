@@ -29,6 +29,23 @@ AC power and 64 KiB buffers, alternating module order.
 
 [Raw samples](results/arm64).
 
+## Bounded PCM16 levels
+
+The quiet PCM kernel accepts eight signed samples in the interval
+−512 through 511. For SIMD-free builds, `AS_SIMD_WORD_RANGES=1` combines the
+two comparisons into a guarded word addition and an outside-range mask.
+The transform matches intervals whose size is a power of two. It preserves
+the saved lane comparison and combined predicate that explicit SWAR callers
+can read.
+
+`AS_SIMD_VECTOR_RANGES=1` combines two signed SIMD bounds using one wrapping
+bias and one comparison, including cases where the first comparison saves
+a loaded vector in a local. The experimental PCM schedules use the same
+range in four consecutive blocks. They vary the number of blocks handled
+by integer words from zero to four. The fixture checks short tails, unaligned
+input, and traps. The scratch checker compares signed byte, halfword, and
+word ranges against scalar decisions.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the Twitter fixture from json-as revision
@@ -45,3 +62,8 @@ node corpora/mask-helpers/check.mjs "build/mask-helpers/$arch"
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD mask helpers' -- sh corpora/mask-helpers/measure.sh "$arch" build/twitter.min.json build/mask-helpers/results "$WAGO_STREAM_RUNNER"
 node corpora/mask-helpers/report.mjs "$arch" build/twitter.min.json build/mask-helpers/results
 ```
+
+Run `node corpora/mask-helpers/range-scratch.mjs` to check range semantics and
+the saved scratch words. Set `MASK_HELPERS_SWEEP` to `ranges`, `simd-ranges`,
+or `pcm-mix` for the corresponding PCM sweep. Use a separate receipt
+directory for each sweep and pass the same setting to the reporter.

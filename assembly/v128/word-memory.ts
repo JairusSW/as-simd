@@ -157,6 +157,26 @@ export { v128_swar as lane } from "./fallback";
   );
 }
 
+@inline export function signedRangeAll<T, LastLower>(
+  lo: u64, hi: u64, bias: u64, outsideMask: u64, lastLimit: u64,
+): bool {
+  const top = laneTop<T>();
+  const lowerBits = ~top;
+  // Bias each lane into an unsigned range starting at zero. Keeping each
+  // operand's top bit out of the sum prevents carry into the next lane.
+  const loOutside = (((lo & lowerBits) + (bias & lowerBits)) ^ ((lo ^ bias) & top)) & outsideMask;
+  const hiOutside = (((hi & lowerBits) + (bias & lowerBits)) ^ ((hi ^ bias) & top)) & outsideMask;
+  // Preserve both observable fallback scratch words. The lane namespace
+  // retains the last comparison and v128 retains the combined predicate.
+  const last = greaterThanUniformWord<T, LastLower, bool>(hi, lastLimit);
+  if (sizeof<T>() == 1) remember_i8x16_high(last);
+  else if (sizeof<T>() == 2) remember_i16x8_high(last);
+  else remember_i32x4_high(last);
+  const inRange = ~(((hiOutside & lowerBits) + lowerBits) | hiOutside) & top;
+  remember(expandLaneFlags<T>(inRange));
+  return (loOutside | hiOutside) == 0;
+}
+
 @inline function saturatingAddWord<T>(a: u64, b: u64): u64 {
   const top: u64 = sizeof<T>() == 1 ? 0x8080808080808080 : 0x8000800080008000;
   const shift = sizeof<T>() * 8 - 1;

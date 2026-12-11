@@ -7,7 +7,16 @@ import { gunzipSync } from "node:zlib";
 const [arch, twitter, results] = process.argv.slice(2);
 const root = "build/mask-helpers";
 const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
-const profiles = ["plain", "control", "auto", "hand"];
+const sweep = process.env.MASK_HELPERS_SWEEP ?? "helpers";
+const modes = {
+  helpers: ["auto", "plain", "control", "hand"],
+  ranges: ["range", "plain", "auto", "hand"],
+  "simd-ranges": ["simd-range", "plain", "simd-control", "hand"],
+  "pcm-mix": ["pcm-mix1", "pcm-simd", "pcm-mix2", "pcm-gp"],
+};
+assert.ok(Object.hasOwn(modes, sweep));
+const [candidate, ...controls] = modes[sweep];
+const profiles = sweep === "helpers" ? ["plain", "control", "auto", "hand"] : [candidate, ...controls];
 const hashes = Object.fromEntries(profiles.map(p => [p, digest(join(root, arch, p + ".wasm"))]));
 const orders = ["forward", "reverse"];
 const size = 65536;
@@ -22,10 +31,9 @@ function read(stem) {
   return bytes.toString().trim().split("\n").map(JSON.parse);
 }
 const rate = (calls, unit, a, b) => calls * size * unit / (1048576 * Math.sqrt(a * b));
-for (const [payload, kernels] of [
-  ["twitter", ["structuralMasks", "nonAsciiBlocks"]],
-  ["pcm16", ["quietBlocks"]],
-]) {
+const pcm = ["pcm16", ["quietBlocks"]];
+const cases = sweep === "helpers" ? [["twitter", ["structuralMasks", "nonAsciiBlocks"]], pcm] : [pcm];
+for (const [payload, kernels] of cases) {
   const input = digest(payload === "twitter" ? twitter : root + "/pcm16.bin");
   const wago = orders.map(order => read("wago-" + payload + "-" + order));
   for (const kernel of kernels) {
@@ -48,12 +56,12 @@ for (const [payload, kernels] of [
     }));
     console.log(JSON.stringify({ arch, engine: "wago", payload, kernel, rates: wagoRates }));
     for (const engine of ["v8", "jsc"]) {
-      for (const profile of ["plain", "control", "hand"]) {
+      for (const profile of profiles.filter(profile => profile !== candidate)) {
         const samples = orders.map((order, index) => {
           const list = read([engine, payload, profile, order].join("-")).filter(r => r.name === kernel);
           assert.equal(list.length, 1);
           const [r] = list;
-          const modules = [hashes[profile], hashes.auto];
+          const modules = [hashes[profile], hashes[candidate]];
           assert.equal(r.engine, engine === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(r.arch, arch);
           assert.deepEqual(r.moduleSha256, index ? modules.toReversed() : modules);
@@ -62,7 +70,7 @@ for (const [payload, kernels] of [
           assert.equal(r.callsPerRound, 64);
           return [0, 1].map(i => median(r.samples.map(sample => sample[index ? 1 - i : i])));
         });
-        const rates = Object.fromEntries([profile, "auto"].map((p, i) =>
+        const rates = Object.fromEntries([profile, candidate].map((p, i) =>
           [p, rate(64, 1000, samples[0][i], samples[1][i])]));
         console.log(JSON.stringify({ arch, engine, payload, kernel, rates }));
       }

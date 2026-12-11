@@ -39,6 +39,7 @@ import {
 } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers, type WordHelper } from "./word-helpers.js";
+import { signedWordRange } from "./word-range.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 
@@ -570,6 +571,7 @@ export function lowerWordExpressions(
   const maskHelperMode = process.env["AS_SIMD_WORD_MASK_HELPERS"] ?? (speedBuild ? "1" : "0");
   const maskHelpers = maskHelperMode === "1"
     ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
+  const wordRanges = process.env["AS_SIMD_WORD_RANGES"] === "1";
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
@@ -1179,8 +1181,14 @@ export function lowerWordExpressions(
         if (!priorResult) return;
       }
       const reductionType = reduce?.startsWith("bitmask") ? "i32" : "bool";
+      const rangeInput = helperReduce && maskResult instanceof CallExpression ? maskResult.args[0] : node.args[0];
+      const range = wordRanges && reduce && rangeInput
+        ? signedWordRange(rangeInput, reduce, operation, laneCall, helperReduce ? maskHelper : undefined) : undefined;
       let result: string | undefined;
-      if (helperReduce && maskHelper && maskResult instanceof CallExpression) {
+      if (range) {
+        if (helperReduce && maskHelper?.returnType !== "bool") return;
+        result = match(helperReduce ? node.args[0] : range.value);
+      } else if (helperReduce && maskHelper && maskResult instanceof CallExpression) {
         if (reductionType === "bool" ? maskHelper.returnType !== "bool" : maskHelper.returnType === "bool") return;
         const words = bindHelper(maskHelper, node);
         if (words) result = match(maskResult.args[0], words);
@@ -1228,7 +1236,9 @@ export function lowerWordExpressions(
             ? `${prefix}.remember(${result}hi); return ${result}lo;`
             : value
               ? `return ${resultExpression};`
-              : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
+              : range
+                ? `return ${prefix}.signedRangeAll<${range.type}, ${range.lastLower}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit});`
+                : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
       ].join("\n");
       const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
         (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;

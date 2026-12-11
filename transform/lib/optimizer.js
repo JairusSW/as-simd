@@ -31,6 +31,7 @@ import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
+import { fuseVectorSignedRange } from "./vector-range.js";
 export class VectorOptimizer extends ExpressionRewriter {
     rewrites = 0;
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
@@ -105,6 +106,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     armSelect = simdTarget() === "arm64" && process.env["AS_SIMD_ARM_BITSELECT"] !== "0";
     maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
+    vectorRanges = process.env["AS_SIMD_VECTOR_RANGES"] === "1";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
     narrowShifts = (process.env["AS_SIMD_BYTE_LANE_SHIFTS"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
@@ -248,6 +250,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.vectorRanges)
+                    rewritten = fuseVectorSignedRange(this.module, expr);
+                if (rewritten !== expr)
+                    break;
                 if (this.byteDots)
                     rewritten = fuseNarrowByteDots(this.module, expr);
                 if (rewritten !== expr)

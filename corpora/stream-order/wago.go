@@ -84,6 +84,18 @@ func main() {
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"structuralMasks", "nonAsciiBlocks", "quietBlocks"}
 			scalar = kernels
+		case "word-mask-ranges":
+			profiles = []string{"plain", "auto", "range", "hand"}
+			kernels = []string{"quietBlocks"}
+			scalar = kernels
+		case "simd-mask-ranges":
+			profiles = []string{"plain", "simd-control", "simd-range", "hand"}
+			kernels = []string{"quietBlocks"}
+			scalar = kernels
+		case "pcm-mask-mix":
+			profiles = []string{"pcm-simd", "pcm-mix1", "pcm-mix2", "pcm-gp"}
+			kernels = []string{"quietBlocks"}
+			scalar = kernels
 		case "utf16-length-group":
 			profiles = []string{"plain", "control", "hand1", "hand2", "hand3", "hand4"}
 			kernels = []string{"utf8_length_from_utf16"}
