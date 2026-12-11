@@ -125,6 +125,22 @@ The V8 and JavaScriptCore samples record background VM and desktop activity.
 [M4 JavaScriptCore samples](../results/arm64-window-overlap-overlap-bun-forward-65536.jsonl),
 [M4 Wago samples](../results/arm64-window-native-overlap-wago-forward-65536.jsonl).
 
+On Ryzen at 64 KiB, the existing profile choices still lead for horizontal
+maximum. The two-rotation variant was faster than the equivalent
+handwritten version on all three engines. JavaScriptCore favored the
+zero-filled variant among the overlapping-store schedules, and still
+performed best with untransformed loads. Rates are MiB/s of input.
+
+| Runtime | Plain SIMD | Four-vector reuse | Overlap with rotations | Overlap with zeros |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 32,439 | 42,384 | 34,452 | 32,659 |
+| JavaScriptCore | 29,726 | 28,444 | 23,539 | 28,716 |
+| Wago | 16,418 | 26,012 | 22,643 | 22,350 |
+
+[Ryzen V8 samples](../results/hub-window-overlap-overlap-node-forward-65536.jsonl),
+[Ryzen JavaScriptCore samples](../results/hub-window-overlap-zero-bun-forward-65536.jsonl),
+[Ryzen Wago samples](../results/hub-window-native-overlap-wago-forward-65536.jsonl).
+
 ```sh
 sh corpora/byte-windows/build-native.sh
 dir=build/window-native
