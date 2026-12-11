@@ -46,14 +46,16 @@ quoted CSV projection.
 | M4 Max | V8 | 4,844 → 17,177 | 5,356 → 22,255 |
 | M4 Max | JavaScriptCore | 5,162 → 18,577 | 5,774 → 29,910 |
 | M4 Max | Wago | 7,831 → 16,514 | 10,090 → 21,410 |
-| Ryzen | V8 | 5,248 → 14,308 | |
-| Ryzen | JavaScriptCore | 8,504 → 12,753 | |
-| Ryzen | Wago | 4,766 → 13,357 | |
+| Ryzen | V8 | 5,248 → 14,308 | 6,920 → 23,386 |
+| Ryzen | JavaScriptCore | 8,504 → 12,753 | 8,733 → 23,591 |
+| Ryzen | Wago | 4,766 → 13,357 | 7,045 → 17,460 |
 
 On M4, the automatic 64 KiB JSON scan reached 1.84×, 1.32×, and 1.76×
 the handwritten batched loop on V8, JavaScriptCore, and Wago. On CSV,
 it reached 1.30×, 1.11×, and 1.19× respectively. The same JSON-only
-comparison on Ryzen reached 2.74×, 1.45× and 1.27×. The mixed GP/SIMD
+comparison on Ryzen reached 2.74×, 1.45× and 1.27×. For Ryzen CSV the
+automatic schedule reached 2.14×, 0.81× and 0.94× the handwritten batch
+on V8, JavaScriptCore and Wago. The mixed GP/SIMD
 scan improved M4 V8 JSON from 6,416 to 7,614 MiB/s over the fused
 per-vector counts. The batched SIMD loop reached 17,177 MiB/s.
 [Raw measurements](results).
