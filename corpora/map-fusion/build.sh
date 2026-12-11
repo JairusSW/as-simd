@@ -1,25 +1,49 @@
 #!/bin/sh
 set -eu
 profile=$1
+suite=${2:-fusion}
 target=${profile%-*}
 engine=${profile#*-}
-dir="build/map-fusion/$profile"
+case "$suite" in
+  fusion) source=index; modes="plain hand control auto";;
+  chain) source=chains; modes="plain hand hand4 control prior auto";;
+  *) exit 2;;
+esac
+dir="build/map-$suite/$profile"
 asc=node_modules/.bin/asc
 mkdir -p "$dir"
-for mode in plain hand control auto; do
+if [ "$suite" = chain ]; then
+  prior="$dir/prior-transform"
+  mkdir -p "$prior"
+  git archive 50545724465e08c1a59f806867f41a6cb0099418 transform/lib transform/package.json | tar -xf - -C "$prior"
+fi
+for mode in $modes; do
   hand=0
   unset AS_SIMD_MAP_FUSION
   set -- --transform ./transform
   case "$mode" in
     plain) set --;;
     hand) set --; hand=1;;
+    hand4) set --; hand=4;;
+    prior) set -- --transform "./$prior/transform";;
     control) export AS_SIMD_MAP_FUSION=0;;
   esac
   AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
-    "$asc" corpora/map-fusion/index.ts --config none --enable simd -O3 --use HANDWRITTEN="$hand" \
+    "$asc" "corpora/map-fusion/$source.ts" --config none --enable simd -O3 --use HANDWRITTEN="$hand" \
       --exportRuntime "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
 done
 test "$(rg -c 'loop \$[^ ]+-as-simd-fused-map$' "$dir/auto.wat")" -eq 3
+if [ "$suite" = chain ]; then
+  node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/hand4.wasm" "$dir/control.wasm" "$dir/prior.wasm" "$dir/auto.wasm"
+  node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/hand4.wasm" "$dir/control.wasm" "$dir/prior.wasm" "$dir/auto.wasm"
+  "$asc" corpora/map-fusion/chain-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
+  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/chain-live.ts \
+    --config none --enable simd -O3 --transform ./transform -o "$dir/live-auto.wasm" -t "$dir/live-auto.wat"
+  rg -q 'loop \$[^ ]+-as-simd-fused-map$' "$dir/live-auto.wat"
+  node corpora/check.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  node corpora/stream-order/traps.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  exit 0
+fi
 "$asc" corpora/map-fusion/hand4.ts --config none --enable simd -O3 --use HANDWRITTEN=0 \
   --exportRuntime -o "$dir/hand4.wasm"
 for mode in control auto; do

@@ -1,4 +1,4 @@
-# Fusing two pointwise SIMD passes
+# Fusing pointwise SIMD passes
 
 These AssemblyScript kernels apply a saturated adjustment followed by a
 limit, a luma adjustment followed by a threshold, and a floating-point
@@ -8,16 +8,52 @@ vector directly from the first calculation to the second. Floating-point
 multiply and add retain their original rounding steps.
 
 The pass recognizes adjacent counted loops with the same destination and
-trip count. It matches pointwise expressions containing one vector load
-per pass. It checks both complete spans in private Wasm32 memory and keeps
-the original loops when a span can trap or a forward overlap can change
-later inputs. Fewer than eight vectors use the original path. Set
+trip count. It matches pointwise expressions containing up to two vector
+loads per pass. It checks complete spans in private Wasm32 memory and
+keeps the original loops when an access could trap or fusion could change
+what an overlapping input reads. Fewer than eight vectors use the original path. Set
 `AS_SIMD_MAP_FUSION=0` to isolate the rule.
 
 The build compares full memory contents and return values for disjoint,
 in-place, and overlapping buffers, including exact boundaries and
 traps after partial writes. A second fixture checks the loop indices and
 offsets that remain live after the pair.
+
+## Three- and four-pass pipelines
+
+The chain suite fuses PCM mixing, attenuation and clipping, luma
+adjustment, blending and thresholding, and floating-point blending, bias
+and clipping. The luma pipeline reads its second image during blending.
+That image must be disjoint from the destination for fusion to take effect
+because the original blending pass runs after the first pass has written
+the complete destination. The live-variable fixture checks the final
+indices and offsets and compares partial writes when that second input
+crosses a memory boundary.
+
+At 1 MiB, each arrow shows plain SIMD → automatic fusion in MiB/s of input.
+Both module orders contribute to each result.
+
+| Host and engine | PCM mix | Luma mask | Float blend |
+| --- | ---: | ---: | ---: |
+| Ryzen V8 | 8,507 → 31,016 | 9,644 → 26,785 | 5,543 → 8,008 |
+| Ryzen JavaScriptCore | 8,617 → 25,434 | 11,376 → 28,685 | 6,678 → 8,156 |
+| Ryzen Wago | 5,839 → 22,425 | 7,757 → 19,555 | 4,646 → 9,124 |
+| M4 V8 | 10,957 → 34,954 | 15,236 → 36,883 | 10,876 → 27,455 |
+| M4 JavaScriptCore | 12,208 → 36,676 | 15,435 → 36,671 | 12,739 → 37,446 |
+| M4 Wago | 9,617 → 26,087 | 11,057 → 27,631 | 8,124 → 23,170 |
+
+At 1 MiB, the new optimizer reached 2.11–2.52× the prior optimizer for
+Ryzen PCM mix and 2.36–2.55× for Ryzen luma masking. Ryzen float blending
+reached 1.22× plain SIMD in JavaScriptCore and 1.44× in V8. In separately
+paired 1 MiB runs across both hosts, automatic fusion reached 0.98–1.60×
+the handwritten four-vector schedule. The prior optimizer is pinned to
+`50545724465e08c1a59f806867f41a6cb0099418`.
+[Ryzen V8](../results/x64-map-chain-node-plain-forward-1048576.jsonl),
+[Ryzen JavaScriptCore](../results/x64-map-chain-bun-plain-forward-1048576.jsonl),
+[Ryzen Wago](../results/x64-map-chain-wago-forward-1048576.jsonl),
+[M4 V8](../results/arm64-map-chain-node-plain-forward-1048576.jsonl),
+[M4 JavaScriptCore](../results/arm64-map-chain-bun-plain-forward-1048576.jsonl),
+[M4 Wago](../results/arm64-map-chain-wago-forward-1048576.jsonl).
 
 ## Throughput
 
@@ -80,3 +116,8 @@ node corpora/map-fusion/report.mjs build/twitter.min.json build/map-fusion/resul
 
 Set `arch=arm64` on Apple Silicon. The reporter verifies the input and
 module digests before calculating the rates from the raw samples.
+
+For the chain suite, pass `chain` as the second argument to `build.sh`
+and set `AS_SIMD_MAP_SUITE=chain` in both measurement commands. Use
+`build/map-chain/results` as the results directory. The chain capture
+also measures 4 MiB in both batches.

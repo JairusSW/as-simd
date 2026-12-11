@@ -11,21 +11,23 @@ const median = samples => {
   assert.equal(samples.length, 9);
   return [...samples].sort((a, b) => a - b)[4];
 };
-const kernels = ["pcmLimit", "lumaThreshold", "floatGainBias"];
 const rate = (size, calls, multiplier, a, b) => size * calls * multiplier / (1048576 * Math.sqrt(a * b));
 let matched = 0;
 for (const path of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-map-fusion-(?:(node|bun)-(plain|hand|hand4|control)|(wago4?))-forward-(\d+)\.jsonl$/.exec(path);
+  const match = /^(x64|arm64)-map-(fusion|chain)-(?:(node|bun)-(plain|hand|hand4|control|prior)|(wago4?))-forward-(\d+)\.jsonl$/.exec(path);
   if (!match) continue;
   matched++;
-  const [, arch, engine, control, wago, size] = match;
+  const [, arch, suite, engine, control, wago, size] = match;
+  const kernels = suite === "chain" ? ["pcmMixChain", "lumaMaskChain", "floatBlendChain"] :
+    ["pcmLimit", "lumaThreshold", "floatGainBias"];
   const length = Number(size);
   const opposite = path.replace("-forward-", "-reverse-");
   const forward = read(path), reverse = read(opposite);
   const variant = wago ? "wago" : engine === "node" ? "v8" : "jsc";
-  const digest = name => hash(`build/map-fusion/${arch}-${variant}/${name}.wasm`);
+  const digest = name => hash(`build/map-${suite}/${arch}-${variant}/${name}.wasm`);
   const calls = wago ? Math.min(33554432 / length, 32768) : 16777216 / length;
   const profiles = wago === "wago4" ? ["hand4", "auto"] : ["plain", "hand", "control", "auto"];
+  if (wago !== "wago4" && suite === "chain") profiles.push("prior");
   assert.equal(forward.length, reverse.length);
   assert.equal(forward.length, kernels.length * (wago ? profiles.length : 1));
   for (const kernel of kernels) {

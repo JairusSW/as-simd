@@ -44,6 +44,7 @@ func main() {
 	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
 	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
+	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
@@ -51,12 +52,18 @@ func main() {
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}
-		case "map-fusion", "map-fusion-hand4":
+		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
-			if suite == "map-fusion-hand4" {
+			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" {
 				profiles = []string{"hand4", "auto"}
 			}
 			kernels = []string{"pcmLimit", "lumaThreshold", "floatGainBias"}
+			if mapChain {
+				kernels = []string{"pcmMixChain", "lumaMaskChain", "floatBlendChain"}
+				if suite == "map-chain" {
+					profiles = []string{"plain", "hand", "control", "prior", "auto"}
+				}
+			}
 		case "broadcast-multiply", "broadcast-multiply-before-residual":
 			profiles = []string{"native", "0", "1", "affine"}
 			if suite == "broadcast-multiply" {
@@ -108,7 +115,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || chachaSwizzle) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || chachaSwizzle) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -135,7 +142,7 @@ func main() {
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	calls := 33554432 / length
-	if widthSweep || armStreams || mapFusion || chachaSwizzle {
+	if widthSweep || armStreams || mapFusion || mapChain || chachaSwizzle {
 		calls = min(calls, 32768)
 	}
 	if len(payload) == 0 {
