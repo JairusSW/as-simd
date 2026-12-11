@@ -14,7 +14,7 @@ export function nativeWindowSchedule() {
     (target === "x64" && (engine === "v8" || engine === "wago")) ||
     (target === "arm64" && (!engine || engine === "v8" || engine === "jsc"));
   const layout = setting ?? (profile ? "roll4" : "");
-  if (!["roll2", "roll4", "roll8", "reload4", "reload8"].includes(layout)) return;
+  if (!["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero"].includes(layout)) return;
   const cutoff = setting === undefined ? (engine === "wago" ? 256 : 64) : 8;
   const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"] ?? cutoff);
   return { layout, minimum: [8, 16, 32, 64, 256].includes(requested) ? requested : cutoff };
@@ -70,8 +70,9 @@ export function reuseNativeWindows(
   if (!cursors.has(src) || !cursors.has(dst)) return 0;
 
   const { layout, minimum } = schedule;
-  const width = layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;
-  const rolling = !layout.startsWith("reload");
+  const overlap = layout === "overlap" || layout === "zero";
+  const width = overlap ? 7 : layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;
+  const rolling = layout.startsWith("roll");
   const raw = b as unknown as {
     _BinaryenFunctionAddVar(func: number, type: number): number;
     _BinaryenBinary(module: number, op: number, left: number, right: number): number;
@@ -84,21 +85,37 @@ export function reuseNativeWindows(
   const end = (p: number, extra: number) => m.i64.add(
     m.i64.extend_u(at(p)), m.i64.add(m.local.get(span, b.i64), m.i64.const(extra)));
   const fits = (p: number, extra: number) => m.i64.le_u(end(p, extra), m.local.get(limit, b.i64));
+  // An overlapping store writes two provisional bytes. Leave them behind the
+  // next load or require the whole output to start after the input.
+  const preceding = overlap ? m.i64.le_u(
+    m.i64.add(m.i64.extend_u(at(dst)), m.i64.const(2)), m.i64.extend_u(at(src)),
+  ) : m.i32.le_u(at(dst), at(src));
   const safe = m.i32.and(m.i32.and(fits(src, 2), fits(dst, 0)), m.i32.or(
-    m.i32.le_u(at(dst), at(src)), m.i64.le_u(end(src, 2), m.i64.extend_u(at(dst))),
+    preceding, m.i64.le_u(end(src, 2), m.i64.extend_u(at(dst))),
   ));
-  const vectors = Array.from({ length: width + 1 }, () => slot(b.v128));
   const masks = [1, 2].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
+  const vectors = Array.from({ length: overlap ? 1 : width + 1 }, () => slot(b.v128));
   const vector = (i: number) => m.local.get(vectors[i], b.v128);
   const combine = (a: number, d: number) => raw._BinaryenBinary(m.ptr, outer.op, a, d);
   const load = (i: number) => m.local.set(vectors[i], m.v128.load(i * 16, 1, at(src)));
-  const output = (i: number) => {
-    const taps = masks.map(mask => m.i8x16.shuffle(vector(i), vector(i + 1), mask));
-    return m.v128.store(i * 16, 1, at(dst), combine(combine(vector(i), taps[0]), taps[1]));
+  const output = (offset: number, first: () => number, second: () => number) => {
+    const taps = masks.map(mask => m.i8x16.shuffle(first(), second(), mask));
+    return m.v128.store(offset, 1, at(dst), combine(combine(first(), taps[0]), taps[1]));
   };
   const label = loopName + "-as-simd-native-windows";
-  const steps = vectors.flatMap((_, i) => rolling && i === 0 ? [] : [load(i)]);
-  for (let i = 0; i < width; i++) steps.push(output(i));
+  const steps: number[] = [];
+  if (overlap) {
+    // Eight 14-byte steps advance the original loop by seven vectors.
+    const input = () => vector(0);
+    const fill = layout === "zero" ? () => m.v128.const(Array(16).fill(0)) : input;
+    for (let offset = 0; offset < width * 16; offset += 14) {
+      steps.push(m.local.set(vectors[0], m.v128.load(offset, 1, at(src))));
+      steps.push(output(offset, input, fill));
+    }
+  } else {
+    for (let i = rolling ? 1 : 0; i < vectors.length; i++) steps.push(load(i));
+    for (let i = 0; i < width; i++) steps.push(output(i * 16, () => vector(i), () => vector(i + 1)));
+  }
   if (rolling) steps.push(m.local.set(vectors[0], vector(width)));
   for (const cursor of cursors)
     steps.push(m.local.set(cursor, m.i32.add(at(cursor), c(width * 16))));
