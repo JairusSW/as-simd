@@ -154,6 +154,9 @@ export default class AsSimdTransform extends Transform {
   }
 
   private optimizeExpressions(module: binaryen.Module, useWideIntrinsics: boolean, debug: boolean): boolean {
+    const options = this.program?.options;
+    const speedBuild = options !== undefined &&
+      options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
     let wideKernels = 0;
     // Preserve domain-specific calls with dynamic loop bounds before the
     // generic inliner expands their portable fallback bodies.
@@ -182,8 +185,7 @@ export default class AsSimdTransform extends Transform {
     if (module.getFeatures() & binaryen.Features.SIMD128) {
       if (process.env["AS_SIMD_MAP_FUSION"] !== "0" && module.hasMemory() && !module.getMemoryInfo().shared &&
           !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
-        const options = this.program.options;
-        const maps = new VectorMapFusion(module, options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0);
+        const maps = new VectorMapFusion(module, speedBuild);
         maps.run();
         mapsFused = maps.rewrites + maps.scanRewrites;
         if (debug && maps.scanRewrites) console.error(`[as-simd] fused ${maps.scanRewrites} groups of text scans`);
@@ -199,8 +201,7 @@ export default class AsSimdTransform extends Transform {
     const stats = optimizeSwarExpressions(module);
     module.runPasses(CLEANUP_PASSES);
     let wordScans = 0;
-    const { optimizeLevelHint, shrinkLevelHint } = this.program.options;
-    const wordScanSchedule = wordScanSetting(optimizeLevelHint >= 3 && shrinkLevelHint === 0);
+    const wordScanSchedule = wordScanSetting(speedBuild);
     if ((wordScanSchedule === "1" || wordScanSchedule === "batch" || wordScanSchedule === "pack") &&
         !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 | binaryen.Features.MultiMemory)) &&
         module.hasMemory() && !module.getMemoryInfo().shared) {
