@@ -21,6 +21,7 @@ function canCopy(
   budget: {
     nodes: number;
     packed: boolean;
+    vectorOps: number;
     loads: number;
     indexed: boolean;
     windowed: boolean;
@@ -31,7 +32,13 @@ function canCopy(
 ): boolean {
   if (--budget.nodes < 0) return false;
   const n = b.getExpressionInfo(expr);
-  if (n.type === b.v128) budget.packed = true;
+  if (n.type === b.v128) {
+    budget.packed = true;
+    if (n.id === b.BinaryId || n.id === b.SIMDShuffleId || n.id === b.SIMDShiftId ||
+        n.id === b.SIMDReplaceId || n.id === b.SIMDTernaryId ||
+        (n.id === b.UnaryId && b.getExpressionId((n as b.UnaryInfo).value) !== b.ConstId))
+      budget.vectorOps++;
+  }
   const child = (x: number) => canCopy(x, count, saved, budget);
   switch (n.id) {
     case b.BlockId:
@@ -475,6 +482,7 @@ export class VectorLoopUnroller {
     const budget = {
       nodes: 128,
       packed: false,
+      vectorOps: 0,
       loads: 0,
       indexed: false,
       windowed,
@@ -537,7 +545,9 @@ export class VectorLoopUnroller {
     const unaryValue = unaryStore && b.getExpressionId(unaryStore.value);
     const wagoArm64Unary = simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" &&
       (unaryValue === b.UnaryId || unaryValue === b.BinaryId);
-    const adaptiveStreamPreset = target === "arm64" && engine === "v8" ? "adaptive" : undefined;
+    // The measured cutoff covers light buffer maps. Keep mixed schedules
+    // and unrolling for loops with longer vector arithmetic chains.
+    const adaptiveStreamPreset = target === "arm64" && engine === "v8" && budget.vectorOps <= 1 ? "adaptive" : undefined;
     const requestedStreamFactor = unaryStream ? (process.env["AS_SIMD_STREAM_FACTOR"] ?? adaptiveStreamPreset) :
       simdTarget() === "x64" && budget.stores === 1 && budget.loads >= 2
         ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined;

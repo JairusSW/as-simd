@@ -105,8 +105,9 @@ node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out"
 
 The ARM64 V8 profile uses the ordinary unroll width through 256 KiB and
 the compact loop above that cutoff. The sizing rule applies to counted,
-contiguous streams of 16-byte vectors. At 1 MiB it improved the seven
-single-input kernels by 9.2% and the full cohort by 3.3% over the previous
+contiguous streams with a single vector operation per 16-byte block. At
+1 MiB it improved the seven single-input kernels by 9.2% and the full cohort
+by 3.3% over the previous
 V8 transform. With TurboFan forced, the corresponding gains were 10.6% and
 3.0%. At 128 KiB and 256 KiB, the full-cohort rates stayed within 0.6% in
 both tiers. [Size sweep](results/v8-streams-adaptive/summary.jsonl).
