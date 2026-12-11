@@ -3,6 +3,7 @@ set -eu
 case "$1" in
   build)
     for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+    export AS_SIMD_WORD_BYTE_COUNTS=0
     AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_COUNTS=1 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o build/corpora/sparse-blocks.wasm
     node corpora/check.mjs build/corpora/index-native.wasm build/corpora/sparse-blocks.wasm
     ;;

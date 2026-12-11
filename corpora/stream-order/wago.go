@@ -50,6 +50,7 @@ func main() {
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
+	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
@@ -114,10 +115,13 @@ func main() {
 		case "bitwise-preset":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
-		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory":
+		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "native-windows" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}
+			}
+			if swarByteCounts {
+				profiles = []string{"plain", "hand", "control", "prior", "value", "auto"}
 			}
 			if suite == "stream-sweep" {
 				profiles = []string{"plain", "hand", "x64", "groups", "end4", "factor8", "end8", "factor16"}
@@ -137,7 +141,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -164,6 +168,9 @@ func main() {
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	calls := 33554432 / length
+	if swarByteCounts {
+		calls = 4194304 / length
+	}
 	if widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle {
 		calls = min(calls, 32768)
 	}

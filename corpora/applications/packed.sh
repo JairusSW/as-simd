@@ -4,6 +4,7 @@ case "$1" in
   build)
     out=build/corpora
     for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+    export AS_SIMD_WORD_BYTE_COUNTS=0
     for profile in masks inline ctors current control; do
       if [ "$profile" = inline ]; then export AS_SIMD_INLINE_WORDS=1; fi
       if [ "$profile" = ctors ]; then export AS_SIMD_INLINE_WORDS=0; fi
@@ -15,6 +16,7 @@ case "$1" in
     done
     (
       for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+      export AS_SIMD_WORD_BYTE_COUNTS=0
       AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_COUNTS=1 AS_SIMD_SPARSE_BLOCKS=0 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o "$out/sparse-direct.wasm"
     )
     node corpora/applications/sparse-counts.mjs "$out/cohort-packed-masks.wasm" "$out/cohort-sparse.wasm"

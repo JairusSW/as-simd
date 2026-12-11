@@ -1,0 +1,24 @@
+export function upperBits(p: usize): u32 {
+  const value = v128.load(p);
+  return popcnt(~i8x16.bitmask(i8x16.eq(value, i8x16.splat(34))));
+}
+
+export function genericRange(p: usize): u32 {
+  const value = v128.load(p);
+  const lower = v128.bitmask<i8>(v128.ge<u8>(value, v128.splat<u8>(129)));
+  const upper = v128.bitmask<i8>(v128.le<u8>(value, v128.splat<u8>(237)));
+  return popcnt(lower & upper);
+}
+
+export function changesInput(p: usize): u32 {
+  const value = v128.load(p);
+  const quotes = i8x16.bitmask(i8x16.eq(value, i8x16.splat(34)));
+  store<u8>(p, 9);
+  return popcnt(quotes | i8x16.bitmask(i8x16.eq(value, i8x16.splat(9))));
+}
+
+export function truncatesMask(p: usize): u32 {
+  const value = v128.load(p);
+  const low: i8 = i8(i8x16.bitmask(i8x16.eq(value, i8x16.splat(34))));
+  return popcnt<i32>(low);
+}

@@ -33,6 +33,8 @@ The rotate-chain corpus compares plain SIMD, handwritten GP, and automatic mixed
 
 The bitmap corpus measures grouped SIMD, GP, and interleaved SIMD/GP schedules for RAID parity on all three engines. [Throughput and reproduction](bitmap).
 
+The SWAR byte-count corpus measures direct packed classifiers for eleven scanners in the full 24-program cohort. [V8, JavaScriptCore and Wago results](swar-byte-counts).
+
 The broadcast multiply corpus compares native SIMD, two-word SWAR and packed halfword gain, bias and color residuals on the same three engines. [Throughput and reproduction](broadcast-multiply).
 
 The wrapping-narrow corpus compares widened SIMD arithmetic against automatic narrowing fusion and handwritten SIMD at the original lane width. [Throughput and reproduction](wrapping-narrow).
@@ -1431,7 +1433,7 @@ On the Ryzen 7 7800X3D, the transform option improved geometric mean throughput 
 npm run build:transform
 mkdir -p build/corpora
 sh corpora/applications/packed.sh build
-AS_SIMD_TARGET=x64 AS_SIMD_SPARSE_COUNTS=1 AS_SIMD_SPARSE_BLOCKS=0 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o build/corpora/sparse-direct.wasm
+AS_SIMD_TARGET=x64 AS_SIMD_WORD_BYTE_COUNTS=0 AS_SIMD_SPARSE_COUNTS=1 AS_SIMD_SPARSE_BLOCKS=0 node_modules/.bin/asc corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform -o build/corpora/sparse-direct.wasm
 node corpora/applications/sparse-counts.mjs build/corpora/cohort-packed-masks.wasm build/corpora/cohort-sparse.wasm
 node corpora/check.mjs build/corpora/cohort-packed-masks.wasm build/corpora/cohort-sparse.wasm build/corpora/sparse-direct.wasm
 ```

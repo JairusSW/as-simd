@@ -1,0 +1,67 @@
+# Counting byte classes in packed words
+
+The SIMD-free compiler recognizes a population count over Boolean
+combinations of byte masks. It evaluates the predicate over the 256
+possible bytes, combines compatible ranges, and emits a test for eight
+bytes at a time in each of two `u64` words. The result keeps one bit per
+byte until the population count. When a constant vector load is used only
+by the expression, the private-memory loop reads its two words directly.
+The generic lowering still handles expressions with independent input
+vectors, visible side effects or a narrowed intermediate mask.
+
+The optimization is enabled for SIMD-free `-O3` builds at shrink level
+zero. Set `AS_SIMD_WORD_BYTE_COUNTS=0` for the old lowering, `1` to keep
+the materialized vector, or `pack` to combine the two word masks before
+one population count.
+
+## Complete 24-program comparison
+
+These are geometric means at 1 MiB. The best previous SWAR build enables
+the existing local sparse-count pass. The 11 scanners account for the
+changes. All 24 programs are included in the full cohort column.
+
+| Host and engine | Scanners vs prior SWAR | Full cohort vs prior SWAR | Scanners vs plain SIMD | Full cohort vs plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| Ryzen V8 | 3.14× | 1.69× | 0.52× | 0.35× |
+| Ryzen JavaScriptCore | 3.92× | 1.87× | 0.51× | 0.39× |
+| Ryzen Wago | 3.96× | 1.93× | 0.43× | 0.35× |
+| M4 V8 | 3.70× | 1.83× | 1.38× | 0.55× |
+| M4 JavaScriptCore | 4.06× | 1.90× | 1.79× | 0.60× |
+| M4 Wago | 4.71× | 2.03× | 1.03× | 0.61× |
+
+The scanner rates range from 0.21× to 0.77× the handwritten SIMD
+geometric means at 1 MiB depending on the host and engine. The scalar
+compiler avoids intermediate vector materialization in the measured
+byte loops. On the combined Ryzen Wasm module, this reduced the binary
+from 24,316 to 11,634 bytes.
+[Ryzen V8](../results/x64-swar-byte-counts-node-prior-forward-1048576.jsonl),
+[Ryzen JavaScriptCore](../results/x64-swar-byte-counts-bun-prior-forward-1048576.jsonl),
+[Ryzen Wago](../results/x64-swar-byte-counts-wago-forward-1048576.jsonl),
+[M4 V8](../results/arm64-swar-byte-counts-node-prior-forward-1048576.jsonl),
+[M4 JavaScriptCore](../results/arm64-swar-byte-counts-bun-prior-forward-1048576.jsonl),
+[M4 Wago](../results/arm64-swar-byte-counts-wago-forward-1048576.jsonl).
+
+## Reproduce
+
+Use AssemblyScript 0.28.20 and the
+[pinned Twitter payload](../README.md#build-the-24-standalone-programs).
+Build the [Wago stream runner](../stream-order#reproduce) at commit
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`. The build checks every byte
+in every lane against a scalar oracle, boundary traps, complemented
+masks, a narrowed mask, the generic vector API, and retained load order.
+
+```sh
+npm run build:transform
+arch=x64
+out=build/swar-byte-counts/results
+sh corpora/swar-byte-counts/build.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed byte classifiers' -- \
+  sh corpora/swar-byte-counts/measure.sh "$arch" build/twitter.min.json "$out" \
+    "$WAGO_STREAM_RUNNER" 1024 65536 1048576
+node corpora/swar-byte-counts/report.mjs build/twitter.min.json "$out"
+```
+
+For Apple Silicon use `arch=arm64`. Pass `packed` as the second build
+argument and set `AS_SIMD_BYTE_COUNTS_SUITE=swar-byte-counts-packed`
+for the measurement. In that comparison, `value` is the direct-load
+control with two population counts.

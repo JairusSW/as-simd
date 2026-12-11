@@ -11,6 +11,7 @@ case "$target" in
 esac
 
 if [ "$mode" = build ]; then
+  export AS_SIMD_WORD_BYTE_COUNTS=0
   mkdir -p "$dir"
   asc=node_modules/.bin/asc
   source=corpora/applications/index.ts
