@@ -37,6 +37,23 @@ schedule starts at 4 KiB. Set `AS_SIMD_STREAM_PRESET=0` to compare with
 the previous profile. The experimental schedules are available through
 `AS_SIMD_GROUPED_STORES`.
 
+### Automatically selected x64 profiles
+
+MiB/s at 64 KiB on the Ryzen 7 7800X3D.
+
+| Engine | Kernel | Plain SIMD | Handwritten | Previous transform | Selected |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | PCM mix | 33,186 | 37,724 | 38,272 | 41,697 |
+| V8 | PCM residual | 32,999 | 38,150 | 37,425 | 41,044 |
+| JavaScriptCore | PCM mix | 29,371 | 40,027 | 37,734 | 43,321 |
+| JavaScriptCore | PCM residual | 25,431 | 38,654 | 38,958 | 44,025 |
+| Wago | Bitmap difference | 18,088 | 27,276 | 26,601 | 28,439 |
+
+Across all 24 programs at 64 KiB, the final x64 profiles reached 2.01×,
+2.07× and 1.95× plain SIMD on V8, JavaScriptCore and Wago, respectively.
+At the 16 KiB PCM cutoff the selected schedules gained 4–12% on the two
+PCM functions. JavaScriptCore's PCM residual still lost 4.2% at 4 KiB.
+
 Build the [Wago stream runner](../stream-order#reproduce) with revision
 `227dfd64ddb3760ae8547eb69a27da38c6cd8676` and set
 `WAGO_STREAM_RUNNER` to its executable path. Use the [pinned compiler and
