@@ -116,3 +116,31 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: adaptive UTF-8 word scans' 
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/results tuning
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/adaptive adaptive
 ```
+
+## Shared E0 and F0 continuation check
+
+`AS_SIMD_UTF8_PREFIX_PAIR=1` uses a single packed predicate for the E0 and
+F0 continuation restrictions in the `pairs`, `adaptive`, and
+`adaptive-short` schedules. The preceding byte's bit 4 distinguishes the
+two cases and determines which bits to inspect in the next byte.
+
+On M4 Max, the fused predicate improved the dense multilingual fixture in
+all three runtimes. The table uses MiB/s, with the same adaptive schedule
+in both SIMD-free fallback variants.
+
+| Runtime | Dense multilingual | Twitter JSON |
+| --- | ---: | ---: |
+| V8 | 2,927 → 3,069 | 10,924 → 11,344 |
+| JavaScriptCore | 3,145 → 3,325 | 11,249 → 11,729 |
+| Wago | 2,100 → 2,180 | 7,481 → 7,639 |
+
+Wago's mixed-text rate fell from 6,382 to 6,278 MiB/s. The raw samples also
+include plain SIMD and utf-as's own SIMD-free dispatcher.
+[M4 samples and all six fixtures](prefix-results/arm64).
+
+```sh
+sh corpora/utf-as/packed-words/tune.sh "$arch" prefix-build "$payloads"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 prefix pair fusion' -- \
+  sh corpora/utf-as/packed-words/tune.sh "$arch" prefix "$payloads" "${UTF_WAGO_RUNNER:-}"
+node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/prefix prefix
+```

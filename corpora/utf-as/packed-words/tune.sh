@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../../.."
 arch=${1:?pass arm64 or x64}
-action=${2:?pass build, measure or adaptive}
+action=${2:?pass build, measure, adaptive, prefix-build or prefix}
 payloads=${3:-../json-as/assembly/__benches__/payloads}
 runner=${4:-}
 out=build/utf-word-tuning
@@ -42,9 +42,35 @@ if [ "$action" = build ]; then
   node corpora/utf-as/packed-words/check.mjs "$@"
   node corpora/utf-as/validator/run.mjs "$out" "$payloads" check \
     "$arch-edge" "$arch-short" "$arch-resume" "$arch-carry" "$arch-pairs" "$arch-adaptive" "$arch-adaptive-short"
-elif [ "$action" = measure ] || [ "$action" = adaptive ]; then
+elif [ "$action" = prefix-build ]; then
+  mkdir -p "$out"
+  for profile in plain library; do
+    cp "$base/$arch-$profile.wasm" "$out/$arch-$profile.wasm"
+  done
+  for profile in prefix-control prefix-fused; do
+    flag=0
+    if [ "$profile" = prefix-fused ]; then flag=1; fi
+    for entry in direct scratch; do
+      suffix=
+      if [ "$entry" = scratch ]; then suffix=-check; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_SWAR_BOOLEAN_ZERO=0 AS_SIMD_UTF8_SWAR_VALIDATION=adaptive \
+        AS_SIMD_UTF8_PREFIX_PAIR="$flag" node_modules/.bin/asc "$base/source/$entry-entry.ts" \
+        --config none --disable simd --exportRuntime -O3 --transform ./transform \
+        -o "$out/$arch-$profile$suffix.wasm"
+    done
+  done
+  if cmp -s "$out/$arch-prefix-control.wasm" "$out/$arch-prefix-fused.wasm"; then
+    echo "Expected the fused prefix build to change the validator." >&2
+    exit 1
+  fi
+  node corpora/utf-as/packed-words/check.mjs "$base/$arch-direct-check.wasm" \
+    "$out/$arch-prefix-control-check.wasm" "$out/$arch-prefix-fused-check.wasm"
+  AS_SIMD_UTF8_MANAGED_INPUT=1 node corpora/utf-as/validator/run.mjs "$out" "$payloads" check \
+    "$arch-plain" "$arch-prefix-control" "$arch-prefix-fused"
+elif [ "$action" = measure ] || [ "$action" = adaptive ] || [ "$action" = prefix ]; then
   receipts="$out/results"
   if [ "$action" = adaptive ]; then receipts="$out/adaptive"; fi
+  if [ "$action" = prefix ]; then receipts="$out/prefix"; fi
   mkdir -p "$receipts"
   export AS_SIMD_UTF8_ROUND_BYTES=16777216 AS_SIMD_UTF8_MANAGED_INPUT=1
   for order in forward reverse; do
@@ -53,6 +79,9 @@ elif [ "$action" = measure ] || [ "$action" = adaptive ]; then
     if [ "$action" = adaptive ]; then
       set -- "$arch-plain" "$arch-library" "$arch-sparse" "$arch-wide" \
         "$arch-short" "$arch-pairs" "$arch-adaptive" "$arch-adaptive-short"
+    fi
+    if [ "$action" = prefix ]; then
+      set -- "$arch-plain" "$arch-library" "$arch-prefix-control" "$arch-prefix-fused"
     fi
     for engine in node bun; do
       "$engine" corpora/utf-as/validator/run.mjs "$out" "$payloads" "$order" "$@" \

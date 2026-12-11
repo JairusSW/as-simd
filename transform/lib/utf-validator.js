@@ -74,7 +74,7 @@ function shortScan(mode) {
 `;
 }
 const pairChecks = (mode) => mode === "pairs" || mode === "adaptive" || mode === "adaptive-short";
-const words = (mode) => `
+const words = (mode, foldPrefixPair) => `
 @inline function __asSimdUtfWordEq(a: u64, b: u64): u64 {
   ${pairChecks(mode) ? `const delta = a ^ b;
   // A borrow can mark the following lane as well. This result is consumed
@@ -112,12 +112,17 @@ const words = (mode) => `
   const illegalLong = ((current & 0x7f7f7f7f7f7f7f7f) + 0x0b0b0b0b0b0b0b0b) & current & top;
   // E0, ED, F0 and F4 constrain the next continuation's high nibble.
   ${pairChecks(mode) ? `const bit5: u64 = 0x2020202020202020;
-  const bits45: u64 = 0x3030303030303030;
+  ${foldPrefixPair ? "" : "const bits45: u64 = 0x3030303030303030;"}
   // Check both bytes before reducing. A mismatch in either byte keeps
   // the lane nonzero, so no lane mask is needed after the lookup.
-  const special = __asSimdUtfWordEq((p1 ^ 0xe0e0e0e0e0e0e0e0) | (current & bit5), 0)
+  ${foldPrefixPair ? `const bit4: u64 = 0x1010101010101010;
+  // E0 and F0 differ only in bit 4. F0 also tests that bit in the next byte.
+  const commonPrefix = p1 & ~bit4;
+  const continuationBits = bit5 | (p1 & bit4);
+  const special = __asSimdUtfWordEq((commonPrefix ^ 0xe0e0e0e0e0e0e0e0) | (current & continuationBits), 0)` :
+    "const special = __asSimdUtfWordEq((p1 ^ 0xe0e0e0e0e0e0e0e0) | (current & bit5), 0)"}
     | __asSimdUtfWordEq((p1 ^ 0xedededededededed) | (~current & bit5), 0)
-    | __asSimdUtfWordEq((p1 ^ 0xf0f0f0f0f0f0f0f0) | (current & bits45), 0)
+    ${foldPrefixPair ? "" : "| __asSimdUtfWordEq((p1 ^ 0xf0f0f0f0f0f0f0f0) | (current & bits45), 0)"}
     | __asSimdUtfWordEq((p1 ^ 0xf4f4f4f4f4f4f4f4) | (~(current | (current << 1)) & bit5), 0);` :
     `const bit5 = current << 2;
   const bits45 = bit5 | (current << 3);
@@ -234,12 +239,13 @@ export function mergeUtfValidatorChunks(parser) {
 }
 export function lowerUtfValidatorWords(parser, mode) {
     let rewrites = 0;
+    const foldPrefixPair = process.env["AS_SIMD_UTF8_PREFIX_PAIR"] === "1";
     for (const owner of matchedValidators(parser)) {
         const fn = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "validateSimd");
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
             !(fn.body.statements[4] instanceof WhileStatement))
             continue;
-        const declarations = parseValidatorFunctions(parser, owner, words(mode), 4);
+        const declarations = parseValidatorFunctions(parser, owner, words(mode, foldPrefixPair), 4);
         const entry = declarations[3]?.body;
         if (!(entry instanceof BlockStatement))
             continue;
