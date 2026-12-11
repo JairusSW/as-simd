@@ -93,6 +93,65 @@ Thirteen and eighteen programs reached 1.5× at the two sizes.
 Pass `unary` to `arm64-wago-build.sh` and `--unary` before the payload
 argument to `arm64-wago-measure.sh` to reproduce this comparison.
 
+### Single-table byte permutations
+
+ARM64 Wago lowers eligible one-input byte permutations with a strict
+swizzle. This selects one table lookup on the pinned backend. Contiguous
+windows and the backend's dedicated 32-bit rotates keep their existing
+shuffles. The compiler retains the shuffle when an unused input has a
+side effect or can trap. Set `AS_SIMD_ONE_INPUT_SWIZZLE=0` to isolate the
+rule. It also applies after recognized scalar endian loops are widened.
+
+| Packed byte swap on M4 Max, MiB/s | Plain SIMD | Handwritten SIMD | Prior transform | Automatic |
+| --- | ---: | ---: | ---: | ---: |
+| 64 KiB | 22,194 | 24,782 | 25,634 | 34,439 |
+| 1 MiB | 25,011 | 28,268 | 29,200 | 43,656 |
+
+At 1 MiB the rule also raised the shuffle-based ChaCha20 implementation
+from 402.8 to 433.0 MiB/s. The plain shuffle source reached 397.6 MiB/s
+and the complementary-shift source reached 376.2 MiB/s. The outputs
+matched OpenSSL. The BLAKE3 Wasm was byte-identical with the rule on and
+off. On Ryzen Wago, the experimental swizzle slowed byte swap by about
+10% at the same four-vector group width, so it remains ARM64-specific.
+[Byte swap](../results/arm64-window-swizzle-wago-forward-1048576.jsonl),
+[ChaCha20](../results/arm64-window-chacha-wago-forward-1048576.jsonl).
+
+Pass `swizzle` or `chacha` to `arm64-wago-build.sh` and the corresponding
+`--swizzle` or `--chacha` option to `arm64-wago-measure.sh`. The ChaCha20
+capture uses 64 KiB and 1 MiB.
+
+### Descending access order
+
+ARM64 Wago groups eligible two-input stores in eights and three-input
+stores in fours. Within a group it loads each input stream from the
+largest offset down, then writes the outputs in the same direction.
+Grouping starts at 4 KiB. It checks complete spans and write-to-read
+dependencies once, with the original schedule for potentially trapping
+or alias-sensitive accesses. Set `AS_SIMD_GROUPED_STORES=0` to isolate the
+rule. For explicit experiments, `loads2`, `loads4`, and `loads8` visit
+offsets in ascending order, and an `r` suffix reverses the order.
+
+| M4 Max, 1 MiB input, MiB/s | Plain SIMD | Handwritten SIMD | Prior transform | Automatic |
+| --- | ---: | ---: | ---: | ---: |
+| PCM mix | 23,296 | 29,226 | 30,333 | 35,307 |
+| PCM residual | 23,539 | 29,491 | 30,394 | 35,003 |
+| Luma blend | 23,127 | 29,480 | 30,012 | 35,002 |
+| Bitmap difference | 23,818 | 29,635 | 30,657 | 35,452 |
+| RAID parity | 18,108 | 21,923 | 22,536 | 24,188 |
+
+The five kernels gained 7–17% over the prior transform at 1 MiB. At 4 KiB
+they gained 3–8%, and at 64 bytes through 1 KiB they stayed within 2.5%.
+Across all 24 programs the geometric mean against plain SIMD reached
+2.40× at 64 KiB, 2.64× at 1 MiB, and 2.64× at 4 MiB. Thirteen, twenty-one,
+and nineteen programs, respectively, reached 1.5× at those sizes.
+[4 KiB](../results/arm64-window-memory-wago-forward-4096.jsonl),
+[64 KiB](../results/arm64-window-memory-wago-forward-65536.jsonl),
+[1 MiB](../results/arm64-window-memory-wago-forward-1048576.jsonl),
+[4 MiB](../results/arm64-window-memory-wago-forward-4194304.jsonl).
+
+Pass `memory` to `arm64-wago-build.sh` and `--memory` before the payload
+argument to `arm64-wago-measure.sh` to reproduce this comparison.
+
 ## Reproduce
 
 Use the [pinned compiler and payload](../README.md#build-the-24-standalone-programs). The build checks outputs against plain SIMD, including aliases, unaligned pointers, loop tails, partial writes on traps and live loop variables.

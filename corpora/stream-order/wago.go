@@ -41,11 +41,16 @@ func main() {
 	scalar := []string{}
 	widthSweep := false
 	armUnary := len(os.Args) == 6 && os.Args[5] == "arm64-unary"
-	armStreams := armUnary || (len(os.Args) == 6 && os.Args[5] == "arm64-streams")
+	armSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-swizzle"
+	armStreams := armUnary || armSwizzle || (len(os.Args) == 6 && (os.Args[5] == "arm64-streams" || os.Args[5] == "arm64-memory"))
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
+	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "arm64-chacha":
+			profiles = []string{"plain", "hand", "control", "auto"}
+			kernels = []string{"chachaBlocks"}
 		case "map-fusion", "map-fusion-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			if suite == "map-fusion-hand4" {
@@ -80,7 +85,7 @@ func main() {
 		case "bitmap-schedule":
 			profiles = []string{"plain", "control", "cursor", "group", "mixed", "words", "wide", "relative"}
 			kernels = []string{"raidParity"}
-		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary":
+		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "native-windows" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}
@@ -103,12 +108,15 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || chachaSwizzle) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
 			if length < 16 || length > 16*1024*1024 || length%16 != 0 {
 				panic("stream sweep size must be a multiple of 16 up to 16 MiB")
+			}
+			if chachaSwizzle && length%64 != 0 {
+				panic("ChaCha20 requires complete 64-byte blocks")
 			}
 		}
 		if widthSweep && length < 65536 {
@@ -116,7 +124,9 @@ func main() {
 		}
 		if armStreams && length < 65536 {
 			kernels = []string{"pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"}
-			if armUnary {
+			if armSwizzle {
+				kernels = []string{"packedByteSwap"}
+			} else if armUnary {
 				kernels = []string{"pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias", "complexConjugate"}
 			}
 			scalar = nil
@@ -125,7 +135,7 @@ func main() {
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
 	calls := 33554432 / length
-	if widthSweep || armStreams || mapFusion {
+	if widthSweep || armStreams || mapFusion || chachaSwizzle {
 		calls = min(calls, 32768)
 	}
 	if len(payload) == 0 {

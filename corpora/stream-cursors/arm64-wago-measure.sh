@@ -1,7 +1,12 @@
 #!/bin/sh
 set -eu
 suite=streams
-if [ "$1" = --unary ]; then suite=unary; shift; fi
+case "$1" in
+  --unary) suite=unary; shift;;
+  --swizzle) suite=swizzle; shift;;
+  --memory) suite=memory; shift;;
+  --chacha) suite=chacha; shift;;
+esac
 input=$1
 results=$2
 wago=$3

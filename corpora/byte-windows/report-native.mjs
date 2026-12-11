@@ -13,7 +13,7 @@ const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
 for (const file of readdirSync(receipts)) {
-  const wago = /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort|streams|unary)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
+  const wago = /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort|streams|unary|swizzle|memory|chacha)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
   const js = /^(hub|arm64)-window-(native|overlap|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
   if (!wago && !js) continue;
   const rows = parse(file);
@@ -31,10 +31,14 @@ for (const file of readdirSync(receipts)) {
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],
       unary: ["plain", "hand", "control", "auto"],
+      swizzle: ["plain", "hand", "control", "auto"],
+      memory: ["plain", "hand", "control", "auto"],
+      chacha: ["plain", "hand", "control", "auto"],
     };
-    const streams = suite === "streams" || suite === "unary";
+    const shortStreams = { streams: 5, unary: 6, swizzle: 1, memory: 5, chacha: 1 };
+    const streams = Object.hasOwn(shortStreams, suite);
     const cohort = suite === "cohort" || streams;
-    const kernels = !cohort ? 3 : streams && Number(size) < 65536 ? (suite === "unary" ? 6 : 5) : 24;
+    const kernels = suite === "chacha" ? 1 : !cohort ? 3 : streams && Number(size) < 65536 ? shortStreams[suite] : 24;
     assert.equal(rows.length, kernels * expected[suite].length);
     for (const a of rows) {
       assert.ok(expected[suite].includes(a.name));

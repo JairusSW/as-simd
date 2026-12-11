@@ -14,7 +14,9 @@ for target in x64-v8 x64-wago x64-jsc arm64-v8 arm64-jsc arm64-wago; do
   hint=${target#*-}
   (
     export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$hint" AS_SIMD_GROUPED_STORES=0
-    if [ "$target" = arm64-wago ]; then export AS_SIMD_PORTABLE_STREAMS=0 AS_SIMD_STREAM_FACTOR=4; fi
+    if [ "$target" = arm64-wago ]; then
+      export AS_SIMD_PORTABLE_STREAMS=0 AS_SIMD_STREAM_FACTOR=4 AS_SIMD_ONE_INPUT_SWIZZLE=0
+    fi
     unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS
     AS_SIMD_NATIVE_WINDOWS=0 "$asc" corpora/applications/index.ts --config none --enable simd -O3 \
       --exportRuntime --transform ./transform -o "$dir/$target-control.wasm"
