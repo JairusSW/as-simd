@@ -63,6 +63,19 @@ arithmetic before accumulating them. JSON escape counting uses this
 pattern and lost throughput on all three Ryzen engines in the first
 sweep. [Raw Ryzen measurements](results/x64).
 
+The x64 V8 and JavaScriptCore profiles select `simple`, which batches
+only masks that already have whole-byte lanes. At 64 KiB, their scanner
+means rose from 34,788 to 39,576 MiB/s and from 35,231 to 38,712 MiB/s,
+respectively. Across all 24 programs those changes gained 6.2% and 4.2%
+over the previous profiles. JSON escape throughput was within 1% of
+the prior control. The JavaScriptCore Base64 and URI scanners lost
+about 5% and 4% at 64 KiB. AMD64 Wago uses its per-vector schedule.
+
+The opt-in `compare` variant turns saturating sign predicates into
+ordinary comparisons before batching. On V8, it raised the JSON
+escape result from 55% of the prior control in the first sweep to
+96% in the follow-up. [Ryzen predicate follow-up](refine-results).
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter fixture](../README.md#build-the-24-standalone-programs)
@@ -71,6 +84,7 @@ and build the [Wago stream runner](../stream-order#reproduce) at
 Set `AS_SIMD_BATCH_SINGLE=0` to reproduce the prior transformed control
 or to rebuild historical corpus experiments with this rule disabled.
 Set it to `2`, `4`, or `8` to force the corresponding width.
+The `simple` and `compare` modes use four accumulators.
 
 ```sh
 npm run build:transform
@@ -89,3 +103,8 @@ The reporter checks input and Wasm hashes, all 24 program receipts
 per comparison, and the medians from both execution orders. Use
 `corpora/batch-single/results/$arch` as the report directory to verify
 the archived measurements.
+
+After building the main x64 variants, run
+`sh corpora/batch-single/build.sh x64 refine` for the predicate
+experiments. Pass `--refine` after the runner path in the measurement
+command and give the reporter that capture directory.
