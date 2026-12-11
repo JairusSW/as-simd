@@ -4,6 +4,63 @@ This experiment compares four-, eight- and sixteen-block loop groups across the 
 
 On Ryzen, the wider and pointer-based schedules changed V8 and JavaScriptCore throughput across the complete cohort by less than 1% at 64 KiB and 1 MiB. In Wago at 64 KiB, the broad sixteen-block experiment gained 0.8% across the cohort and 2.5% across the six weakest multi-input loops. PCM mix and luma blend had the largest gains. Group counts and the pointer stop test did not produce comparable gains across the three engines. [V8](../results/hub-stream-cursors-factor16-node-forward-65536.jsonl), [JavaScriptCore](../results/hub-stream-cursors-factor16-bun-forward-65536.jsonl), [Wago](../results/hub-stream-cursors-wago-forward.jsonl).
 
+## Load and store scheduling in pairs
+
+A tiled schedule loads the next pair of iterations before computing and
+storing the current pair. It retains at most four iterations' worth of input
+vectors. The guard checks every source and destination span and excludes
+overlap that could feed a later load from a previous write. Pairs advance in
+address order. The descending variant changes only the direction within each
+pair, so it can preserve overlap where the destination starts below an input.
+
+The experiment compiled all 24 kernels with each schedule. Five matched the
+tiled rule. Each rate is MiB/s of input from the medians of both module
+orders. The control uses the previous architecture and engine profile.
+
+| Host and engine | Kernel | Input | Control | Schedule | Scheduled |
+| --- | --- | ---: | ---: | --- | ---: |
+| Ryzen V8 | PCM mix | 64 KiB | 37,292 | tiles8r | 40,907 |
+| Ryzen V8 | PCM residual | 1 MiB | 34,693 | tiles8r | 36,620 |
+| Ryzen JavaScriptCore | PCM mix | 64 KiB | 38,397 | loads8r | 44,013 |
+| Ryzen JavaScriptCore | PCM residual | 1 MiB | 35,454 | loads8r | 39,608 |
+| Ryzen Wago | Bitmap difference | 64 KiB | 26,796 | tiles8r | 28,624 |
+| Ryzen Wago | Bitmap difference | 1 MiB | 29,271 | tiles8r | 31,040 |
+| M4 V8 | PCM mix | 64 KiB | 47,295 | tiles8r | 30,130 |
+| M4 JavaScriptCore | PCM mix | 64 KiB | 65,575 | tiles8r | 31,793 |
+| M4 Wago | PCM mix | 1 MiB | 35,516 | tiles8r | 33,721 |
+
+With an x64 engine hint, the transform selects the descending tiled schedule
+for V8 signed halfword mix and difference loops and for Wago two-input
+bitwise loops. JavaScriptCore loads the entire eight-vector group for the
+halfword loops. The PCM schedules start at 16 KiB, and the Wago bitwise
+schedule starts at 4 KiB. Set `AS_SIMD_STREAM_PRESET=0` to compare with
+the previous profile. The experimental schedules are available through
+`AS_SIMD_GROUPED_STORES`.
+
+Build the [Wago stream runner](../stream-order#reproduce) with revision
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676` and set
+`WAGO_STREAM_RUNNER` to its executable path. Use the [pinned compiler and
+Twitter fixture](../README.md#build-the-24-standalone-programs).
+
+```sh
+npm run build:transform
+arch=x64
+input=build/twitter.min.json
+out=build/stream-tiles/capture
+sh corpora/stream-cursors/build-tiles.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: pairwise stream scheduling' -- \
+  sh corpora/stream-cursors/measure-tiles.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs "$input" "$out"
+```
+
+Use `arch=arm64` on Apple Silicon. Pass
+`corpora/stream-cursors/tile-results` in place of the capture directory to
+verify the [archived samples](tile-results).
+
+Add `--preset 1024 4096 16384 65536 1048576` after the runner path to
+compare the automatically selected schedules with the previous transform,
+plain SIMD, and handwritten SIMD.
+
 ## Wago-targeted schedule
 
 The x64 Wago profile recognizes a vector store of either signed saturating halfword addition or rounded unsigned byte average over two vector loads. For at least 4 KiB, the main loop processes sixteen vectors per group. Four-vector groups handle smaller inputs and the remainder. The same source code enables the schedule with `AS_SIMD_TARGET=x64 AS_SIMD_ENGINE=wago`. Set `AS_SIMD_WAGO_WIDE_STREAMS=0` for the previous schedule.

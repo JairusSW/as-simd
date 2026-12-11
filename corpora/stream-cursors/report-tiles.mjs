@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+const [input, receipts] = process.argv.slice(2);
+const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const inputHash = hash(input);
+const read = name => {
+  const bytes = readFileSync(join(receipts, name));
+  const decoded = name.endsWith(".gz") ? gunzipSync(bytes) : bytes;
+  return decoded.toString("utf8").trim().split("\n").map(JSON.parse);
+};
+const median = samples => {
+  assert.equal(samples.length, 9);
+  assert.ok(samples.every(n => Number.isFinite(n) && n > 0));
+  return samples.toSorted((a, b) => a - b)[4];
+};
+const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
+let pairs = 0;
+for (const file of readdirSync(receipts)) {
+  const match = /^(x64|arm64)-(stream-tiles|stream-tile-preset)-(?:([a-z0-9]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  if (!match) continue;
+  pairs++;
+  const [, arch, suite, profile, js, wago, bytes] = match;
+  const profiles = suite === "stream-tile-preset" ? ["plain", "hand", "control", "auto"] :
+    ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"];
+  const size = Number(bytes);
+  const calls = 33554432 / size;
+  const engine = wago || (js === "node" ? "v8" : "jsc");
+  const dir = join("build/stream-tiles", arch, engine);
+  const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
+  assert.equal(forward.length, wago ? profiles.length * 24 : 24);
+  assert.equal(forward.length, reverse.length);
+  if (wago) {
+    const key = row => `${row.kernel}/${row.name}`;
+    for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(key)).size, rows.length);
+    const hashes = new Map(profiles.map(p => [p, hash(join(dir, p + ".wasm"))]));
+    for (const a of forward) {
+      const b = reverse.find(row => key(row) === key(a));
+      for (const [row, order] of [[a, "forward"], [b, "reverse"]]) {
+        assert.equal(row.order, order);
+        assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
+        assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+        assert.equal(row.inputSha256, inputHash);
+        assert.ok(hashes.has(row.name));
+        assert.equal(row.sha256, hashes.get(row.name));
+        assert.equal(row.size, size);
+        assert.equal(row.calls, calls);
+        assert.equal(row.medianNS, median(row.samplesNS));
+      }
+      console.log(JSON.stringify({ arch, suite, engine, size, profile: a.name, kernel: a.kernel,
+        rate: throughput(size, calls, 1e9, a.medianNS, b.medianNS) }));
+    }
+  } else {
+    assert.ok(profiles.includes(profile) && profile !== "control");
+    const hashes = ["control", profile].map(p => hash(join(dir, p + ".wasm")));
+    for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(row => row.name)).size, rows.length);
+    for (const a of forward) {
+      const b = reverse.find(row => row.name === a.name);
+      for (const [row, orderHashes] of [[a, hashes], [b, [...hashes].reverse()]]) {
+        assert.equal(row.arch, arch);
+        assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
+        assert.equal(row.inputSha256, inputHash);
+        assert.deepEqual(row.moduleSha256, orderHashes);
+        assert.equal(row.length, size);
+        assert.equal(row.callsPerRound, calls);
+        assert.equal(row.median, median(row.samples.map(([x, y]) => x / y)));
+      }
+      const [baseline, rate] = [0, 1].map(i => throughput(size, calls, 1000,
+        median(a.samples.map(pair => pair[i])), median(b.samples.map(pair => pair[1 - i]))));
+      console.log(JSON.stringify({ arch, suite, engine, size, profile, kernel: a.name, baseline, rate }));
+    }
+  }
+}
+assert.ok(pairs, "No tiled stream timing pairs found");

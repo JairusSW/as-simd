@@ -115,9 +115,9 @@ func main() {
 		case "bitwise-preset":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
-		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts":
+		case "cohort", "stream-sweep", "stream-tiles", "stream-tile-preset", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
-			if suite == "native-windows" || armStreams {
+			if suite == "native-windows" || suite == "stream-tile-preset" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}
 			}
 			if swarByteCounts {
@@ -125,6 +125,9 @@ func main() {
 			}
 			if suite == "stream-sweep" {
 				profiles = []string{"plain", "hand", "x64", "groups", "end4", "factor8", "end8", "factor16"}
+			}
+			if suite == "stream-tiles" {
+				profiles = []string{"plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"}
 			}
 			if suite == "wago-width" || suite == "wago-width-gated" {
 				widthSweep = true
@@ -141,7 +144,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
