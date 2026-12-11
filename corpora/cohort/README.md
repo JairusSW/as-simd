@@ -75,6 +75,20 @@ Use the host's handoff interval between engine runs where required.
 Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
 without replacing the modules used for the archived run.
 
+## M4 Max default profile confirmation
+
+A fresh build at `ffc95315` used each runtime's default as-simd profile.
+The table gives geometric mean MiB/s across the 24 kernels at 1 MiB.
+The paired runs used AC power with background VM activity.
+
+| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels at or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 18,904 | 25,344 | 47,087 | 2.49× | 24/24 |
+| JavaScriptCore | 17,511 | 26,828 | 45,516 | 2.60× | 20/24 |
+| Wago | 13,236 | 26,712 | 38,729 | 2.93× | 24/24 |
+
+[Build manifest, raw samples, and per-kernel results at both sizes](results/deployment/arm64).
+
 ## M4 Max V8 buffer loops
 
 The streaming sweep compares compact, two-vector and default single-input
