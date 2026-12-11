@@ -55,6 +55,8 @@ The packed lane arithmetic corpus compares signed magnitude, saturation, extrema
 
 The broadcast multiply corpus compares native SIMD, two-word SWAR and packed halfword gain, bias and color residuals on the same three engines. [Throughput and reproduction](broadcast-multiply).
 
+The constant byte-dot corpus compares native SIMD, direct polyfills, and handwritten and automatically packed SWAR for five byte filters. [Throughput and reproduction](dot#packed-constant-coefficients-with-simd-disabled).
+
 The wrapping-narrow corpus compares widened SIMD arithmetic against automatic narrowing fusion and handwritten SIMD at the original lane width. [Throughput and reproduction](wrapping-narrow).
 
 The threshold experiments use the installed utf-as decoder on complete documents. [V8, JavaScriptCore and Wago results](utf-as/threshold).

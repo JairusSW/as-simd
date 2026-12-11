@@ -20,6 +20,7 @@ const suiteProfiles = {
   "byte-dots": ["plain", "hand", "control", "auto"],
   "strict-byte-dots": ["plain", "hand", "relaxed", "pack", "shuffle", "auto"],
   "guarded-byte-dots": ["relaxed", "guard"],
+  "constant-byte-dots": ["plain", "native", "direct", "control", "hand", "auto"],
   "adler-byte-dots": ["plain", "hand", "control", "weights", "both"],
 };
 const read = name => {
@@ -35,26 +36,27 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
   const profiles = suiteProfiles[suite];
   const size = Number(bytes);
-  const calls = 33554432 / size;
+  const constantDots = suite === "constant-byte-dots";
+  const calls = (constantDots ? 16777216 : 33554432) / size;
   const engine = wago || (js === "node" ? "v8" : "jsc");
   const compact = suite === "stream-pipeline-compact";
   const byteDots = suite.endsWith("byte-dots");
   const guardedDots = suite === "guarded-byte-dots";
   const strictDots = suite === "strict-byte-dots" || guardedDots;
   const adler = suite.startsWith("adler-");
-  const dir = byteDots ? join("build", strictDots ? suite : "byte-dots", arch, engine) :
+  const dir = byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
     suite.startsWith("word-capture") ? join("build/word-captures", arch) :
     suite === "word-lane-algebra" || suite === "adler-groups"
       ? join("build", suite, arch) : join("build",
         suite === "stream-tile-preset" ? "stream-tiles" : compact ? "stream-pipeline" : suite, arch, engine);
   const moduleHash = profile => hash(join(dir, (adler ? "app-" : byteDots ? "dot-" : "") + profile + ".wasm"));
-  const kernels = adler ? 1 : guardedDots ? 2 : byteDots ? 4 : 24;
+  const kernels = adler ? 1 : guardedDots ? 2 : constantDots ? 5 : byteDots ? 4 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);

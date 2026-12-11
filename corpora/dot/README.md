@@ -128,3 +128,56 @@ for payload in nonnegative sign-bit; do
     "build/guarded-byte-dots/results/$payload"
 done
 ```
+
+## Packed constant coefficients with SIMD disabled
+
+The [same-source programs](constant.ts) cover two-tap stereo and contrast
+filters, asymmetric coefficients, four-tap accumulation, and an unsigned
+pixel filter expressed with standard SIMD. The [handwritten SWAR
+programs](constant-hand.ts) use separate masks and integer word operations.
+
+The transform groups byte positions that share a coefficient and uses
+one integer multiply across several independent result lanes. A two-tap
+sum is at most 64,770 after recentering signed bytes, so it fits in 16
+bits without carrying into its neighbor. For signed input, the transform
+subtracts the bias with a per-lane borrow guard. The unsigned pixel rule
+also proves that the original signed narrow cannot clip.
+
+These are MiB/s of input at 64 KiB for the unsigned pixel filter.
+Both SIMD builds enable SIMD, and the tuned column applies the native
+as-simd transform. The other three modules validate with SIMD disabled.
+
+| Host and runtime | Plain SIMD | Tuned SIMD | Direct polyfill | Handwritten SWAR | Automatic SWAR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ryzen V8 | 19,735 | 43,145 | 1,375 | 12,181 | 12,188 |
+| Ryzen JavaScriptCore | 22,046 | 40,514 | 1,385 | 11,931 | 11,790 |
+| Ryzen Wago | 14,277 | 20,951 | 1,147 | 10,069 | 9,551 |
+| M4 Max V8 | 19,547 | 41,969 | 2,524 | 18,485 | 18,423 |
+| M4 Max JavaScriptCore | 23,825 | 44,320 | 2,777 | 21,162 | 9,225 |
+| M4 Max Wago | 18,518 | 24,274 | 1,919 | 13,291 | 13,149 |
+
+Across both input sizes and all five kernels, the automatic rule gained
+1.10–8.72× over the existing packed-word profile, with a minimum of
+1.18× on M4 and 1.10× on Ryzen. Tuned native SIMD had the highest
+throughput in every 64 KiB comparison. JavaScript rates combine medians
+from opposite orders, with a separate comparison pair for each module
+and a shared packed-word control. The M4 was on AC with background VM
+and desktop activity. [Raw samples](constant-results).
+
+The SIMD-free packed arithmetic profile selects this rule with
+`AS_SIMD_WORD_ARITHMETIC=1`. Set `AS_SIMD_WORD_BYTE_DOT=0` to isolate it.
+The build checks exact scalar output, partial writes before traps,
+and the published scratch values for overlapping buffers and edge accesses.
+
+```sh
+npm run build:transform
+arch=x64
+sh corpora/dot/build-constant.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner as-simd-constant-byte-dots -- \
+  sh corpora/dot/measure-constant.sh "$arch" build/twitter.min.json \
+  build/constant-byte-dots/results "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json corpora/dot/constant-results
+```
+
+Use `arm64` on Apple Silicon. The report accepts the output directory to
+verify a fresh capture or the archived directory as shown.
