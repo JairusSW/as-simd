@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { isUtf8 } from "node:buffer";
+import { readFileSync } from "node:fs";
+
+class AssemblyScriptAbort extends Error {}
+
+async function load(path) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
+    env: { abort() { throw new AssemblyScriptAbort("AssemblyScript abort"); } },
+  });
+  const ptr = api.memory.grow(2) * 65536 + 3;
+  return { api, ptr, memory: () => new Uint8Array(api.memory.buffer) };
+}
+const [plain, ...optimized] = await Promise.all(process.argv.slice(2).map(load));
+assert.ok(optimized.length);
+const near = [0, 6, 7, 14, 15, 30, 31, 62, 63, 64, 126, 127];
+const bytes = Buffer.alloc(160, 65);
+for (const at of near) {
+  for (let pair = 0; pair < 65536; pair++) {
+    bytes[at] = pair >>> 8;
+    bytes[at + 1] = pair & 255;
+    const valid = isUtf8(bytes);
+    for (const { api, ptr, memory } of optimized) {
+      memory().set(bytes, ptr);
+      assert.equal(!!api.validateUtf8(ptr, bytes.length), valid);
+    }
+  }
+  bytes.fill(65);
+}
+
+for (let first = 0; first < 0x110000; first += 4096) {
+  const points = [];
+  for (let code = first; code < Math.min(first + 4096, 0x110000); code++)
+    if (code < 0xd800 || code >= 0xe000) points.push(code);
+  const input = Buffer.from(String.fromCodePoint(...points));
+  assert.ok(isUtf8(input));
+  for (const { api, ptr, memory } of optimized) {
+    memory().set(input, ptr);
+    assert.equal(!!api.validateUtf8(ptr, input.length), true);
+  }
+}
+
+function checkScratch(input, length = input.length, atEnd = false) {
+  const outputs = [plain, ...optimized].map(({ api, ptr, memory }) => {
+    const scratch = api.scratchPointer();
+    const target = atEnd ? memory().length - input.length : ptr;
+    memory().fill(0x9c, scratch, scratch + 64);
+    memory().set(input, target);
+    try {
+      return [api.validateUtf8(target, length), memory().slice(scratch, scratch + 64)];
+    } catch (error) {
+      if (error instanceof AssemblyScriptAbort)
+        return ["abort", memory().slice(scratch, scratch + 64)];
+      if (error instanceof WebAssembly.RuntimeError)
+        return ["trap", memory().slice(scratch, scratch + 64)];
+      throw error;
+    }
+  });
+  for (const output of outputs.slice(1))
+    assert.deepEqual(output, outputs[0]);
+}
+for (const len of [63, 64, 65, 66, 79, 80, 81, 95, 127, 128, 129, 191, 192, 193]) {
+  for (const at of near.filter(i => i < len)) {
+    for (const fragment of [[0xf0, 0x90, 0x80, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xc0, 0xaf]]) {
+      const input = Buffer.alloc(len, 65);
+      input.set(fragment.slice(0, len - at), at);
+      checkScratch(input);
+    }
+  }
+}
+checkScratch(Buffer.alloc(0), 0);
+checkScratch(Buffer.alloc(0), -1);
+for (const accessible of [0, 7, 63, 64, 65, 127, 128, 129]) {
+  checkScratch(Buffer.alloc(accessible, 65), accessible + 1, true);
+  checkScratch(Buffer.alloc(accessible, 255), accessible + 20, true);
+}
+console.log("Packed validation matched Node on every adjacent byte pair and valid code point, preserving scratch writes and traps.");

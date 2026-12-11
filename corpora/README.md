@@ -27,6 +27,8 @@ For the current scalar-only x64 cohort, run `sh corpora/applications/packed.sh b
 
 The byte-window corpus compares native SIMD, two-word SWAR, optimized unsigned byte extrema and handwritten load reuse on V8, JavaScriptCore and Wago. [Throughput and reproduction](byte-windows).
 
+The SIMD-free UTF-8 corpus compares as-simd’s direct SIMD translation with automatic packed-word lowering, utf-as’s handwritten SWAR validator, and plain SIMD. [Throughput and reproduction](utf-as/packed-words).
+
 The UTF-8 byte-shift corpus compares the automatic carry schedule with handwritten validator loops and tests byte shifts in GF(256) recovery. [Throughput and reproduction](utf-as/byte-shift).
 
 The text-mask corpus compares boolean SIMD tests and deferred lane masks in the full json-as typed parser and public utf-as validator. [Throughput and reproduction](text-masks).

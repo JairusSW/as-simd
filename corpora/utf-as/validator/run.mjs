@@ -14,12 +14,15 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const inputs = fixtures(inputDir);
 const capacity = Math.max(...inputs.map(([, input]) => input.length));
 const variants = [];
+const managedInput = process.env.AS_SIMD_UTF8_MANAGED_INPUT === "1";
 for (const profile of profiles) {
   const module = readFileSync(join(dir, profile + ".wasm"));
   const { instance: { exports: api } } = await WebAssembly.instantiate(module, {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const ptr = api.memory.grow(Math.ceil((capacity + 16) / 65536)) * 65536 + 3;
+  const ptr = managedInput
+    ? api.__pin(api.__new(capacity + 16, 1)) + 3
+    : api.memory.grow(Math.ceil((capacity + 16) / 65536)) * 65536 + 3;
   const memory = new Uint8Array(api.memory.buffer);
   variants.push({ profile, api, ptr, memory, moduleSha256: hash(module) });
 }
@@ -57,15 +60,17 @@ if (order === "check") {
   process.exit(0);
 }
 
+const roundBytes = Number(process.env.AS_SIMD_UTF8_ROUND_BYTES ?? 33554432);
+assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0 && roundBytes <= 1073741824);
 const provenance = { ...hostSnapshot(), arch: process.arch, order };
 for (const [name, input] of inputs) {
-  const checks = variants.map(({ api, ptr, memory }) => {
-    memory.set(input, ptr);
+  const checks = variants.map(({ api, ptr }) => {
+    new Uint8Array(api.memory.buffer).set(input, ptr);
     const test = () => api.validateUtf8(ptr, input.length);
     assert.equal(!!test(), isUtf8(input), name);
     return test;
   });
-  const calls = Math.ceil(33554432 / input.length);
+  const calls = Math.ceil(roundBytes / input.length);
   const samples = variants.map(() => []);
   for (let round = 0; round < 11; round++) {
     for (let i = 0; i < variants.length; i++) {

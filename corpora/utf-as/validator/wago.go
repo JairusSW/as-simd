@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -73,6 +74,15 @@ func main() {
 	if order != "forward" && order != "reverse" && order != "check" {
 		panic("invalid run order")
 	}
+	roundBytes := 33554432
+	if setting := os.Getenv("AS_SIMD_UTF8_ROUND_BYTES"); setting != "" {
+		var err error
+		roundBytes, err = strconv.Atoi(setting)
+		must(err)
+		if roundBytes <= 0 || roundBytes > 1073741824 {
+			panic("invalid AS_SIMD_UTF8_ROUND_BYTES")
+		}
+	}
 	profiles := os.Args[5:]
 	if order == "reverse" {
 		slices.Reverse(profiles)
@@ -98,16 +108,31 @@ func main() {
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	var variants []variant
+	managedInput := os.Getenv("AS_SIMD_UTF8_MANAGED_INPUT") == "1"
 	for _, profile := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], profile+".wasm"))
 		must(err)
 		hash := fmt.Sprintf("%x", sha256.Sum256(wasm))
-		base := reserveMemory(wasm, capacity)
+		var base uint32
+		if !managedInput {
+			base = reserveMemory(wasm, capacity)
+		}
 		module, err := rt.Compile(wasm)
 		must(err)
-		instance, err := rt.Instantiate(context.Background(), module)
+		imports := wago.NewImports()
+		imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {
+			panic(fmt.Sprintf("AssemblyScript abort at line %d, column %d", call.I32(2), call.I32(3)))
+		}).Params(wago.ValI32, wago.ValI32, wago.ValI32, wago.ValI32)
+		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		must(err)
 		defer instance.Close()
+		if managedInput {
+			ptr, err := instance.Invoke("__new", uint64(capacity+16), 1)
+			must(err)
+			_, err = instance.Invoke("__pin", ptr[0])
+			must(err)
+			base = uint32(ptr[0]) + 3
+		}
 		variants = append(variants, variant{profile, hash, instance, base})
 	}
 	out := json.NewEncoder(os.Stdout)
@@ -127,7 +152,7 @@ func main() {
 		if order == "check" {
 			continue
 		}
-		calls := (33554432 + length - 1) / length
+		calls := (roundBytes + length - 1) / length
 		samples := make([][]int64, len(variants))
 		for round := 0; round < 11; round++ {
 			for i := range variants {
