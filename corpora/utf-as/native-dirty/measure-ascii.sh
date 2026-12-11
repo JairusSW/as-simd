@@ -3,14 +3,16 @@ set -eu
 arch=$1
 payloads=$2
 runner=${3:-}
+engines=${4:-"v8 jsc wago"}
 out=build/utf-native-ascii
 mkdir -p "$out/results"
 export AS_SIMD_UTF8_ROUND_BYTES=16777216 AS_SIMD_UTF8_MANAGED_INPUT=1
-for engine in v8 jsc wago; do
+for engine in $engines; do
   case "$engine" in
     v8) command=node ;;
     jsc) command=bun ;;
     wago) [ -n "$runner" ] || continue; command=wago ;;
+    *) exit 2 ;;
   esac
   set -- "$arch-plain"
   for schedule in current offset4 adjacent2 adjacent4 adaptive4; do

@@ -21,6 +21,7 @@ for engine in v8 jsc wago; do
     if [ "$mode" = current ]; then
       (
         unset AS_SIMD_ASCII_RUNS AS_SIMD_ASCII_RETRY AS_SIMD_UTF8_DIRTY_BLOCKS
+        if [ "$arch-$engine" = arm64-wago ]; then export AS_SIMD_ASCII_RUNS=0; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           "$asc" "$src/entry.ts" --config none --enable simd --exportRuntime -O3 --transform ./transform -o "$out/$stem.wasm"
       )
@@ -36,6 +37,16 @@ for engine in v8 jsc wago; do
   if cmp -s "$out/$arch-$engine-offset4.wasm" "$out/$arch-$engine-adjacent4.wasm"; then
     echo "Expected distinct ASCII entry schedules for $arch-$engine" >&2
     exit 1
+  fi
+  if [ "$arch-$engine" = arm64-wago ]; then
+    (
+      unset AS_SIMD_ASCII_RUNS AS_SIMD_ASCII_RETRY AS_SIMD_UTF8_DIRTY_BLOCKS
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" "$src/entry.ts" --config none --enable simd --exportRuntime -O3 --transform ./transform \
+          -o "$out/$arch-$engine-default.wasm"
+    )
+    cmp "$out/$arch-$engine-offset4.wasm" "$out/$arch-$engine-default.wasm"
+    set -- "$@" "$arch-$engine-default"
   fi
   AS_SIMD_UTF8_MANAGED_INPUT=1 node corpora/utf-as/validator/run.mjs "$out" "$payloads" check "$@"
 done

@@ -66,7 +66,12 @@ export function tunedX64Validator() {
     return simdTarget() === "x64" && (engine === "v8" || engine === "jsc");
 }
 export function asciiRunMode() {
-    return process.env["AS_SIMD_ASCII_RUNS"] ?? (tunedAsciiRuns() || tunedX64Validator() ? "1" : "");
+    const explicit = process.env["AS_SIMD_ASCII_RUNS"];
+    if (explicit !== undefined)
+        return explicit;
+    if (tunedAsciiRuns() || tunedX64Validator())
+        return "1";
+    return simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "offset4" : "";
 }
 function asciiSchedule() {
     const explicit = asciiRunMode();

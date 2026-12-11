@@ -77,3 +77,34 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: consecutive clean UTF-8 blo
 node corpora/utf-as/packed-words/report.mjs build/utf-native-ascii "$payloads" \
   build/utf-native-ascii/results ascii
 ```
+
+The capture uses the three JSON payloads from json-as revision
+`05a114f0f7223ee59513ea6c56a856933496fa58`. Pass
+[the archived samples](ascii-results) as the report directory to verify
+both orders against rebuilt Wasm.
+
+### ARM64 Wago default
+
+ARM64 Wago now uses 256-byte ASCII groups with relative offsets and a
+fixed 512-byte delay after a failed probe. The normal build is
+byte-identical to the timed `offset4` module. Set
+`AS_SIMD_ASCII_RUNS=0` to isolate the previous transform. The standalone
+24-program ARM64 cohort compiled to identical Wasm with the ASCII rule
+enabled and disabled.
+
+Complete UTF-8 validation on the M4 Max, in MiB/s:
+
+| Input | Plain SIMD | Previous transform | ARM64 Wago default |
+| --- | ---: | ---: | ---: |
+| ASCII | 32,508 | 33,878 | 77,033 |
+| Dense Unicode | 6,800 | 7,133 | 7,097 |
+| Mixed text | 13,178 | 9,897 | 12,630 |
+| Canada | 45,994 | 46,724 | 98,152 |
+| CITM Catalog | 41,247 | 43,259 | 80,951 |
+| Twitter | 16,977 | 17,153 | 18,881 |
+
+The six-input geometric mean reached 1.49× plain SIMD and 1.52× the
+previous transform. Waiting for consecutive clean blocks gave 1.51×
+the previous transform with its fastest ARM64 Wago schedule. The tested
+V8 and JavaScriptCore builds favored their existing defaults.
+[Paired samples](ascii-results).
