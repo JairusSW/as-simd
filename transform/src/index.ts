@@ -78,8 +78,12 @@ export default class AsSimdTransform extends Transform {
     const fixedWidth = fixed === "reload" || fixed === "reuse" || fixed === "two" ||
       fixed === "two-mixed" || fixed === "two-window" || fixed === "two-window-mixed" ||
       fixed === "two-window-probe" ? fixed : undefined;
-    if (canSpecialize && (supplementary !== "off" || fixedWidth)) {
-      if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing) &&
+    const continuation = process.env["AS_SIMD_UTF_CONTINUATION"];
+    const continuationSchedule = continuation === "words" || continuation === "mixed" || continuation === "loads" ||
+      continuation === "mixed-loads" || continuation === "gate" || continuation === "load-gate" || continuation === "adaptive"
+      ? continuation : undefined;
+    if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule)) {
+      if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled UTF-8 decoding runs");
     }
