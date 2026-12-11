@@ -68,6 +68,26 @@ for (const len of [63, 64, 65, 66, 79, 80, 81, 95, 127, 128, 129, 191, 192, 193]
     }
   }
 }
+for (const len of [1025, 2049, 4159]) {
+  for (const at of [127, 128, 255, 256, 511, 512, len - 3]) {
+    // A dirty entry forces the optimizer to resume the wide ASCII scan.
+    // The second sequence sits on or near one of its probe boundaries.
+    const input = Buffer.alloc(len, 65);
+    input.set([0xe2, 0x82, 0xac], 1);
+    input.set([0xf0, 0x90, 0x80, 0x80].slice(0, len - at), at);
+    const valid = isUtf8(input);
+    for (const { api, ptr, memory } of optimized) {
+      memory().set(input, ptr);
+      assert.equal(!!api.validateUtf8(ptr, len), valid);
+    }
+    input[at + 1] = 0xff;
+    assert.equal(isUtf8(input), false);
+    for (const { api, ptr, memory } of optimized) {
+      memory().set(input, ptr);
+      assert.equal(!!api.validateUtf8(ptr, len), false);
+    }
+  }
+}
 checkScratch(Buffer.alloc(0), 0);
 checkScratch(Buffer.alloc(0), -1);
 for (const accessible of [0, 7, 63, 64, 65, 127, 128, 129]) {

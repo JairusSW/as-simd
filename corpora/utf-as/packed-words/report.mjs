@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { fixtures } from "../validator/inputs.mjs";
 
-const [dir, inputDir, receipts] = process.argv.slice(2);
+const [dir, inputDir, receipts, suite = "fallback"] = process.argv.slice(2);
+assert.ok(suite === "fallback" || suite === "tuning" || suite === "adaptive");
 const input = new Map(fixtures(inputDir));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = name => {
@@ -13,8 +14,12 @@ const read = name => {
   return (name.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8").trim()
     .split("\n").map(JSON.parse);
 };
-const profiles = ["plain", "library", "direct", "words", "grouped", "sparse", "wide"];
-const roundBytes = 1048576;
+const profiles = suite === "tuning"
+  ? ["plain", "library", "sparse", "wide", "edge", "short", "resume", "carry", "pairs"]
+  : suite === "adaptive"
+    ? ["plain", "library", "sparse", "wide", "short", "pairs", "adaptive", "adaptive-short"]
+    : ["plain", "library", "direct", "words", "grouped", "sparse", "wide"];
+const roundBytes = suite === "fallback" ? 1048576 : 16777216;
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
   const match = /^(arm64|x64)-(node|bun|wago)-forward\.jsonl(?:\.gz)?$/.exec(file);

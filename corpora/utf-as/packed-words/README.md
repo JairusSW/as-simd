@@ -22,7 +22,7 @@ dirty block. The wide profile also probes 128-byte ASCII groups at entry.
 
 ## Throughput
 
-Twitter JSON in MiB/s, measured from nine samples in each of two opposite
+Initial Twitter JSON sweep in MiB/s, measured from nine samples in each of two opposite
 module orders. All scalar columns ran with SIMD disabled.
 
 | Host and engine | Plain SIMD | utf-as handwritten SWAR | Direct as-simd fallback | Automatic packed words |
@@ -41,9 +41,39 @@ grouped words. The native and handwritten controls use utf-as's public
 dispatcher. The direct and optimized fallback builds call the same SIMD
 body with its instructions lowered to integer operations.
 
-The selected Wasm binaries match the default builds for the two targets.
+The comparison builds retain the explicit schedules used in this sweep.
 Set `AS_SIMD_UTF8_SWAR_VALIDATION=0` to isolate the original fallback.
 [Paired samples](results).
+
+## Tuned deployment profiles
+
+The adaptive schedule uses a wider ASCII probe at entry and resumes it after
+a clean block once the cursor has advanced at least 256 bytes since the
+previous probe. It also combines each lead and continuation restriction
+before reducing the packed error bits. Ryzen JavaScriptCore favors shorter
+blocks with the original pair checks. The adaptive schedule is the ARM64
+default and the x64 default with V8 or Wago hints. The x64 JavaScriptCore
+hint selects the shorter block.
+
+| Host and engine | Twitter prior → selected, MiB/s | CITM Catalog prior → selected, MiB/s |
+| --- | ---: | ---: |
+| M4 Max V8 | 10,121 → 10,577 | 57,035 → 61,734 |
+| M4 Max JavaScriptCore | 10,073 → 10,871 | 51,890 → 54,240 |
+| Ryzen V8 | 6,044 → 6,281 | 33,979 → 36,738 |
+| Ryzen JavaScriptCore | 5,162 → 5,557 | 23,304 → 29,798 |
+| Ryzen Wago | 4,087 → 4,397 | 20,229 → 40,402 |
+
+Across the six fixtures, the selected schedules improved the geometric
+mean by 12.2% on M4 V8, 8.1% on M4 JavaScriptCore, 2.7% on Ryzen V8,
+6.6% on Ryzen JavaScriptCore, and 17.0% on Ryzen Wago.
+
+On the same Wago runs, the handwritten library reached 43,334 MiB/s on CITM
+and 5,171 MiB/s on Twitter. The selected schedule reached 50,038 MiB/s on
+Canada, compared with 48,133 for the handwritten library and 45,186 for
+plain SIMD. On Ryzen JavaScriptCore the shorter block improved the mixed
+fixture from 5,248 to 6,187 MiB/s and reduced Canada throughput from 33,376
+to 31,084 MiB/s. The tuning batches used 16 MiB of input per round.
+[Schedule sweep](tuning-results), [adaptive comparison](adaptive-results).
 
 ## Reproduce
 
@@ -73,3 +103,16 @@ writes and traps with the direct baseline, and runs the public validator's
 malformed-input checks. Pass `corpora/utf-as/packed-words/results` as the report's
 last argument to verify the archived measurements against the input and Wasm
 hashes.
+
+The tuning build checks the same oracle and compares each deployment hint
+with the selected Wasm. Run timing batches independently under the host lock.
+
+```sh
+sh corpora/utf-as/packed-words/tune.sh "$arch" build "$payloads"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 word schedules' -- \
+  sh corpora/utf-as/packed-words/tune.sh "$arch" measure "$payloads" "${UTF_WAGO_RUNNER:-}"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: adaptive UTF-8 word scans' -- \
+  sh corpora/utf-as/packed-words/tune.sh "$arch" adaptive "$payloads" "${UTF_WAGO_RUNNER:-}"
+node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/results tuning
+node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/adaptive adaptive
+```

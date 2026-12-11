@@ -606,6 +606,8 @@ The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten schedu
 
 For a same-host build, set `AS_SIMD_TARGET=native` to select the architecture of the process running the compiler. An x64 process selects the x64 profile and an ARM64 process selects the ARM64 profile. Leave the target unset for a portable deployment, or specify the deployment architecture when cross-compiling.
 
+The ARM64 and x64 profiles simplify packed lane equality tests consumed by a Boolean OR reduction. They retain exact masks wherever an individual lane is observable. [Byte and halfword scan throughput](corpora/packed-zero).
+
 In SIMD-free builds, as-simd recognizes the utf-as validator and lowers complete 64-byte input blocks to packed integer words. The original validator handles the tail and potentially trapping spans. The ordinary SIMD source compiles through the same transform entry point. [Full-document throughput on V8, JavaScriptCore, and Wago](corpora/utf-as/packed-words).
 
 The ARM64 profile narrows wide SIMD shifts when a byte mask removes the cross-byte bits. With the matching V8 or JavaScriptCore hint, it also groups ASCII windows and merges carry checks when it recognizes the UTF-8 validator loop. The optimized public validator reached 1.62× plain SIMD on mixed text on M4 JavaScriptCore. [Complete validator and GF(256) reproduction](corpora/utf-as/byte-shift).
