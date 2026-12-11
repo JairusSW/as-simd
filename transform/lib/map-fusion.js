@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
@@ -151,7 +152,8 @@ class SubstituteLoad extends ExpressionRewriter {
 }
 export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
-    reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"];
+    reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
+        (targetScheduleEnabled(undefined, true) ? "4" : "0");
     rewrite(expr) {
         const block = node(expr, b.BlockId);
         if (!block || block.children.length < 4)

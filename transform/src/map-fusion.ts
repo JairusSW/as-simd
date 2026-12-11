@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
@@ -145,7 +146,8 @@ class SubstituteLoad extends ExpressionRewriter {
 /** Elide the intermediate traffic for adjacent pointwise passes. */
 export class VectorMapFusion extends ExpressionRewriter {
   rewrites = 0;
-  private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"];
+  private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
+    (targetScheduleEnabled(undefined, true) ? "4" : "0");
 
   protected rewrite(expr: number): number {
     const block = node<b.BlockInfo>(expr, b.BlockId);
