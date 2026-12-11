@@ -15,6 +15,26 @@ overlap before running the grouped loop. The fallback is the original loop.
 The build compares outputs, tails, overlaps, unaligned addresses and partial
 writes before traps against plain SIMD.
 
+## Handwritten schedules
+
+The 64 KiB rates are geometric means across the five programs. The two
+columns for each engine come from the same paired comparison.
+
+| Host | Runtime | Current as-simd, MiB/s | End-relative SIMD, MiB/s | Ratio at 1 MiB |
+| --- | --- | ---: | ---: | ---: |
+| M4 Max | V8 | 43,931 | 29,495 | 0.94× |
+| M4 Max | JavaScriptCore | 57,304 | 56,227 | 1.00× |
+| M4 Max | Wago | 26,397 | 29,648 | 1.05× |
+| Ryzen 7 7800X3D | V8 | 43,055 | 43,324 | 1.06× |
+| Ryzen 7 7800X3D | JavaScriptCore | 43,529 | 42,976 | 0.97× |
+| Ryzen 7 7800X3D | Wago | 25,935 | 23,296 | 0.91× |
+
+The four handwritten modules used the same buffer phase in memory. The
+allocator could place buffers at a different phase in the plain and
+transformed modules. The M4 ran on battery with a background VM. Compare
+the handwritten schedules directly to isolate address induction.
+[M4 raw samples](hand-results/arm64), [Ryzen raw samples](hand-results/x64).
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter fixture](../README.md#build-the-24-standalone-programs).
