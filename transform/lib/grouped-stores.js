@@ -62,13 +62,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             return 0;
     }
     const pairMixed = kind === "pairs-mixed";
+    const foldBitwise = kind === "fold-bitwise";
     const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
     if (wordGroup) {
         const inputs = bitwiseLoads(store.value);
         if (inputs < 2 || inputs > 3)
             return 0;
     }
-    else if (kind === "bitwise" && bitwiseLoads(store.value) !== 3)
+    else if ((kind === "bitwise" || foldBitwise) && bitwiseLoads(store.value) !== 3)
         return 0;
     else if ((kind === "bitwise-loads-desc" || selection === "bitwise-pair") && bitwiseLoads(store.value) !== 2)
         return 0;
@@ -136,7 +137,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const paired = kind === "pairs" || kind === "pairs-desc";
     const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
         kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
-    const groupLoads = kind === "loads" || descending || tiled || paired;
+    const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
     const endIndexed = kind === "end-index";
     if (!independent(store.value) || !reads.size ||
         ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
@@ -164,6 +165,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const stores = [];
     const iterationLoads = [];
     const bodySchedule = [];
+    const partials = [];
+    const nestedLeft = foldBitwise &&
+        b.getExpressionId(b.getExpressionInfo(store.value).left) === b.BinaryId;
     const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
     for (let i = 0; i < width; ++i) {
         let operation = copyAt(body[0], strides, i);
@@ -181,7 +185,16 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         const value = copy.value;
         if (groupLoads) {
             const schedule = new HoistVectorLoads(m, func);
-            raw._BinaryenStoreSetValue(operation, schedule.schedule(value));
+            const expression = schedule.schedule(value);
+            if (foldBitwise) {
+                const { op, left, right } = b.getExpressionInfo(expression);
+                const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+                partials.push(m.local.set(slot, nestedLeft ? left : right));
+                const partial = m.local.get(slot, b.v128);
+                raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op, nestedLeft ? partial : left, nestedLeft ? right : partial));
+            }
+            else
+                raw._BinaryenStoreSetValue(operation, expression);
             iterationLoads.push(schedule.loads);
         }
         else {
@@ -199,7 +212,18 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     const prefix = [];
     let lastPair = [];
-    if (tiled || paired) {
+    if (foldBitwise) {
+        const early = nestedLeft ? [0, 1] : [1, 2];
+        const late = nestedLeft ? 2 : 0;
+        for (let i = width - 2; i >= 0; i -= 2) {
+            for (const input of early)
+                bodySchedule.push(iterationLoads[i + 1][input], iterationLoads[i][input]);
+            bodySchedule.push(partials[i + 1], partials[i]);
+        }
+        for (let i = 0; i < width; i += 2)
+            bodySchedule.push(iterationLoads[i + 1][late], iterationLoads[i][late], stores[i + 1], stores[i]);
+    }
+    else if (tiled || paired) {
         const pair = 2;
         const order = descending ? [1, 0] : [0, 1];
         for (let start = 0; start < width; start += pair) {

@@ -242,6 +242,30 @@ node corpora/stream-cursors/report.mjs build/twitter.min.json build/stream-curso
 
 Use the [Wago stream runner](../stream-order#reproduce) at revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Pass `stream-sweep` as the final argument with `build/corpora/stream-cursors`, or `wago-width-gated` with `build/corpora/wago-width`. Set `AS_SIMD_STREAM_SWEEP_BYTES` to the input length and capture `forward` and `reverse` under the host lock. The verifier checks the archived Wasm digests and recomputes the rates.
 
+## Three-input bitwise streams
+
+`AS_SIMD_GROUPED_STORES=fold4r`, `fold8r`, or `fold16r` combines two input
+streams first and keeps their partial results live. It loads the third
+stream and stores outputs in pairs. The late pairs advance in address
+order to preserve forward-safe overlap. The original loop handles other
+address relationships and spans that can trap.
+
+The corpus includes RAID parity, a masked delta, and clearing two masks
+from a destination bitmap. The build checks that each optimized module
+contains the grouped loops and compares aligned and unaligned spans,
+overlap, output before traps, and short tails with plain SIMD.
+`loads4r` loads all three streams before computing the group. `pairs4m`
+alternates SIMD results and GP word results. `gp4` computes the grouped
+loop in GP words and uses SIMD for cleanup.
+
+```sh
+node corpora/stream-cursors/build-ternary.mjs "$arch"
+out="build/stream-ternary/results-$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-input bitwise stream scheduling' -- \
+  sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" --ternary
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
 ## Immediate stores after each input pair
 
 `AS_SIMD_GROUPED_STORES=pairs4` and `pairs8` load two consecutive

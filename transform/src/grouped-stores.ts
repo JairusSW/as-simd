@@ -4,6 +4,7 @@ import { ExpressionRewriter } from "./visitor.js";
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
   _BinaryenStoreSetValue(expr: number, value: number): void;
+  _BinaryenBinary(module: number, op: number, left: number, right: number): number;
 };
 
 class HoistVectorLoads extends ExpressionRewriter {
@@ -57,7 +58,7 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index",
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "fold-bitwise",
   copyAt: (
     expression: number,
     offsets: Map<number, number>,
@@ -95,11 +96,12 @@ export function groupVectorStores(
       return 0;
   }
   const pairMixed = kind === "pairs-mixed";
+  const foldBitwise = kind === "fold-bitwise";
   const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
   if (wordGroup) {
     const inputs = bitwiseLoads(store.value);
     if (inputs < 2 || inputs > 3) return 0;
-  } else if (kind === "bitwise" && bitwiseLoads(store.value) !== 3) return 0;
+  } else if ((kind === "bitwise" || foldBitwise) && bitwiseLoads(store.value) !== 3) return 0;
   else if ((kind === "bitwise-loads-desc" || selection === "bitwise-pair") && bitwiseLoads(store.value) !== 2) return 0;
   const strides = new Map<number, number>();
   for (const expr of body.slice(1)) {
@@ -169,7 +171,7 @@ export function groupVectorStores(
   const paired = kind === "pairs" || kind === "pairs-desc";
   const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
     kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
-  const groupLoads = kind === "loads" || descending || tiled || paired;
+  const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
   const endIndexed = kind === "end-index";
   if (!independent(store.value) || !reads.size ||
       ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
@@ -211,6 +213,9 @@ export function groupVectorStores(
   const stores: number[] = [];
   const iterationLoads: number[][] = [];
   const bodySchedule: number[] = [];
+  const partials: number[] = [];
+  const nestedLeft = foldBitwise &&
+    b.getExpressionId((b.getExpressionInfo(store.value) as b.BinaryInfo).left) === b.BinaryId;
   const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
   for (let i = 0; i < width; ++i) {
     let operation = copyAt(body[0], strides, i);
@@ -228,7 +233,15 @@ export function groupVectorStores(
     const value = copy.value;
     if (groupLoads) {
       const schedule = new HoistVectorLoads(m, func);
-      raw._BinaryenStoreSetValue(operation, schedule.schedule(value));
+      const expression = schedule.schedule(value);
+      if (foldBitwise) {
+        const { op, left, right } = b.getExpressionInfo(expression) as b.BinaryInfo;
+        const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+        partials.push(m.local.set(slot, nestedLeft ? left : right));
+        const partial = m.local.get(slot, b.v128);
+        raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op,
+          nestedLeft ? partial : left, nestedLeft ? right : partial));
+      } else raw._BinaryenStoreSetValue(operation, expression);
       iterationLoads.push(schedule.loads);
     } else {
       const slot = raw._BinaryenFunctionAddVar(func, b.v128);
@@ -246,7 +259,19 @@ export function groupVectorStores(
   }
   const prefix: number[] = [];
   let lastPair: number[] = [];
-  if (tiled || paired) {
+  if (foldBitwise) {
+    // Combine the first two streams pair by pair. Only the partial results
+    // remain live while loading the third stream. Retire pairs in address
+    // order so a forward-safe alias with the late input stays safe.
+    const early = nestedLeft ? [0, 1] : [1, 2];
+    const late = nestedLeft ? 2 : 0;
+    for (let i = width - 2; i >= 0; i -= 2) {
+      for (const input of early) bodySchedule.push(iterationLoads[i + 1][input], iterationLoads[i][input]);
+      bodySchedule.push(partials[i + 1], partials[i]);
+    }
+    for (let i = 0; i < width; i += 2)
+      bodySchedule.push(iterationLoads[i + 1][late], iterationLoads[i][late], stores[i + 1], stores[i]);
+  } else if (tiled || paired) {
     // Load pairs from each input. Tiling keeps one extra pair live across
     // the stores. Pairs always advance in address order for safe forward aliasing.
     const pair = 2;

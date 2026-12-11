@@ -15,6 +15,7 @@ const suiteProfiles = {
   "buffer-addressing-preset": ["plain", "hand", "control", "auto"],
   "stream-tiles": ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"],
   "stream-pairs": ["plain", "hand", "control", "pairs4", "pairs8", "pairs8r", "pairs4m"],
+  "stream-ternary": ["plain", "hand", "control", "loads4r", "pairs4m", "gp4", "fold4r", "fold8r", "fold16r"],
   "stream-pipeline": ["plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"],
   "stream-pipeline-compact": ["plain", "hand", "control", "pipeline4", "pipeline4c"],
   "stream-tile-preset": ["plain", "hand", "control", "auto"],
@@ -43,7 +44,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-ternary|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -68,7 +69,7 @@ for (const file of readdirSync(receipts)) {
           suite === "batch-single-refine" ? "batch-single" : suite, arch, engine);
   const moduleHash = profile => hash(join(dir, (adler ? "app-" : byteDots ? "dot-" : "") + profile + ".wasm"));
   const bufferKernels = suite.startsWith("buffer-addressing") && !bufferPreset;
-  const kernels = adler ? 1 : guardedDots ? 2 : constantDots || bufferKernels ? 5 :
+  const kernels = adler ? 1 : guardedDots ? 2 : suite === "stream-ternary" ? 3 : constantDots || bufferKernels ? 5 :
     byteDots || suite.startsWith("affine-counts") ? 4 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));

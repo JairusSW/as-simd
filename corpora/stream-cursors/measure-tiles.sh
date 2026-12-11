@@ -19,6 +19,11 @@ elif [ "${1:-}" = --pipeline ]; then
   suite=stream-pipeline
   root=build/stream-pipeline
   profiles="plain hand tiles4 tiles8r pipeline4 pipeline8r"
+elif [ "${1:-}" = --ternary ]; then
+  shift
+  suite=stream-ternary
+  root=build/stream-ternary
+  profiles="plain hand loads4r pairs4m gp4 fold4r fold8r fold16r"
 elif [ "${1:-}" = --pipeline-compact ]; then
   shift
   suite=stream-pipeline-compact
