@@ -45,6 +45,17 @@ The guard skipped fusion at that size.
 [M4 JavaScriptCore](../results/arm64-map-fusion-bun-plain-forward-65536.jsonl),
 [M4 Wago](../results/arm64-map-fusion-wago-forward-65536.jsonl).
 
+Against the explicitly four-vector handwritten loop, automatic throughput
+on Ryzen was 0.96–1.02× across the three engines and both large sizes.
+On M4 at 64 KiB it was 1.00–1.01× on V8, 1.04–1.05× on JavaScriptCore,
+and 1.02–1.04× on Wago. At 1 MiB on M4, JavaScriptCore PCM lost 6%
+and gain plus bias gained 14%. [Ryzen V8](../results/x64-map-fusion-node-hand4-forward-65536.jsonl),
+[Ryzen JavaScriptCore](../results/x64-map-fusion-bun-hand4-forward-1048576.jsonl),
+[Ryzen Wago](../results/x64-map-fusion-wago4-forward-1048576.jsonl),
+[M4 V8](../results/arm64-map-fusion-node-hand4-forward-65536.jsonl),
+[M4 JavaScriptCore](../results/arm64-map-fusion-bun-hand4-forward-1048576.jsonl),
+[M4 Wago](../results/arm64-map-fusion-wago4-forward-65536.jsonl).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20, the pinned Twitter fixture from the
