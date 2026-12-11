@@ -36,7 +36,7 @@ execFileSync(resolve("node_modules/.bin/asc"), [
   source + "/hand.ts", "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
 const profiles = ["plain", "swar", "control", "escapes", "bits"];
-if (stage === "auto") profiles.push("auto-escapes", "auto-bits");
+if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
 try {
   for (const mode of profiles) {
     const handMode = mode === "escapes" ? 1 : mode === "bits" ? 2 : 0;
@@ -55,7 +55,9 @@ try {
       ], { stdio: "inherit", env: {
         ...env, JSON_MODE: mode === "swar" ? "SWAR" : "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
-        AS_SIMD_JSON_STRUCTURAL: mode.startsWith("auto-") ? mode.slice(5) : "0",
+        ...(mode === "default" ? {} : {
+          AS_SIMD_JSON_STRUCTURAL: mode.startsWith("auto-") ? mode.slice(5) : "0",
+        }),
       } });
     }
     if (mode === "plain" || mode === "swar") {
@@ -68,4 +70,16 @@ try {
   }
 } finally {
   writeFileSync(path, original);
+}
+if (stage === "auto") {
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const dir = out + "/" + arch + "/" + engine;
+    for (const mode of ["escapes", "bits"]) {
+      assert.ok(readFileSync(dir + "/auto-" + mode + ".wasm").equals(readFileSync(dir + "/" + mode + ".wasm")),
+        arch + "/" + engine + " automatic " + mode + " should match handwritten Wasm");
+    }
+    const selected = arch === "arm64" && engine !== "wago" ? "bits" : "control";
+    assert.ok(readFileSync(dir + "/default.wasm").equals(readFileSync(dir + "/" + selected + ".wasm")),
+      arch + "/" + engine + " must emit the qualified default");
+  }
 }

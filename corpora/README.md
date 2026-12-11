@@ -33,6 +33,8 @@ The affine-counts corpus benchmarks UTF-16 text sizing, non-ASCII counting, and 
 
 The UTF-16 sizing corpus runs the complete utf-as length function on full JSON documents and text with supplementary characters. It compares packed SIMD, mixed GP/SIMD, and SIMD-free builds. [Throughput and reproduction](utf-length/groups).
 
+The JSON structural corpus finds the closing root of complete documents using json-as. It compares scalar escape handling, carried GP escape masks, and SIMD bracket classification across V8, JavaScriptCore, and Wago. [Throughput and reproduction](json-as/structural).
+
 The Boolean packed-lane corpus compares exact and borrow-based zero-lane tests in two SIMD-free scanners. [Throughput and reproduction](packed-zero).
 
 The SIMD-free UTF-8 corpus compares as-simd’s direct SIMD translation with automatic packed-word lowering, utf-as’s handwritten SWAR validator, and plain SIMD. [Throughput and reproduction](utf-as/packed-words).
