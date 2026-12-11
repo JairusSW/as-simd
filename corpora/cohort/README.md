@@ -12,6 +12,21 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## M4 Max results
+
+Throughput is the geometric mean of the 24 individual rates, in MiB/s. The
+64 KiB and 1 MiB sizes refer to the input span for each call. The V8 runs
+used Node 26.4.0 with the host on AC power and background VM activity. The
+raw receipts include a process snapshot for each run.
+
+| Engine | Input | Plain SIMD | Handwritten | as-simd | At least 1.5× plain |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 20,180 | 27,369 | 53,425 | 11 of 24 |
+| V8 | 1 MiB | 19,300 | 25,229 | 45,809 | 11 of 24 |
+
+[V8 rates for all 24 programs](results/arm64/v8-summary.jsonl),
+[raw samples and module manifest](results/arm64).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20, Node, Bun, and the
