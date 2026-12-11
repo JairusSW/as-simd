@@ -68,6 +68,28 @@ the permitted NaN classes. NaN payload selection can differ.
 [Wasm SIMD semantics](https://github.com/WebAssembly/simd/blob/main/proposals/simd/SIMD.md),
 [Wasm numeric semantics](https://webassembly.github.io/spec/core/exec/numerics.html).
 
+At 1 MiB on the Ryzen 7 7800X3D, each arrow compares throughput in
+MiB/s from two opposite module orders. The JavaScript engines used a
+separate process pair for each baseline. Wago measured plain SIMD and
+the fusion control in the same interleaved batch.
+
+| Engine | Plain SIMD → automatic | Fusion only → automatic | Handwritten → automatic |
+| --- | ---: | ---: | ---: |
+| V8 | 5,175 → 19,286 | 8,242 → 19,855 | 9,575 → 20,892 |
+| JavaScriptCore | 6,307 → 19,700 | 8,278 → 20,343 | 21,265 → 21,470 |
+| Wago | 4,758 → 16,534 | 9,142 → 16,534 | 14,737 → 16,653 |
+
+From 64 KiB to 4 MiB, the clamp reached 3.69–3.87× plain SIMD in V8,
+3.09–3.21× in JavaScriptCore, and about 3.46–3.48× in Wago. At 64 bytes
+the fusion guard kept the separate loops. Throughput stayed within 2%
+of plain SIMD in V8 and Wago and was about 5% lower in JavaScriptCore.
+[V8 plain SIMD](../results/x64-map-clamp-node-plain-forward-1048576.jsonl),
+[JavaScriptCore plain SIMD](../results/x64-map-clamp-bun-plain-forward-1048576.jsonl),
+[Wago plain SIMD and fusion control](../results/x64-map-clamp-wago-forward-1048576.jsonl),
+[V8 handwritten](../results/x64-map-clamp-node-hand4-forward-1048576.jsonl),
+[JavaScriptCore handwritten](../results/x64-map-clamp-bun-hand4-forward-1048576.jsonl),
+[Wago handwritten](../results/x64-map-clamp-wago4-forward-1048576.jsonl).
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The
