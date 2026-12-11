@@ -89,6 +89,20 @@ The paired runs used AC power with background VM activity.
 
 [Build manifest, raw samples, and per-kernel results at both sizes](results/deployment/arm64).
 
+### M4 Max after complementary byte counts
+
+The default profiles at `e7251d0e` were measured across the full cohort.
+The table shows geometric mean MiB/s at 1 MiB.
+
+| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels at or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 19,114 | 24,983 | 47,629 | 2.49× | 24/24 |
+| JavaScriptCore | 18,394 | 26,815 | 48,093 | 2.61× | 17/24 |
+| Wago | 13,536 | 27,571 | 39,875 | 2.95× | 24/24 |
+
+At 64 KiB the respective speedups over plain SIMD were 2.69×, 3.32×,
+and 2.69×. [Build manifest, raw samples, and per-kernel rates](results/deployment/arm64-complement).
+
 ## Ryzen default profile confirmation
 
 The same revision and compiler produced the x64 builds. These are
