@@ -64,18 +64,20 @@ export default class AsSimdTransform extends Transform {
     const options = this.program.options;
     const engine = process.env["AS_SIMD_ENGINE"];
     const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
-    const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "fused" : "0");
+    const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "hybrid-dot" : "0");
     const privateMemory = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
         !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
         !options.sharedMemory && !options.globalAliases?.size;
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
-    const supplementary = utfPrefix === "1" ? "entry" :
+    const packing = utfPrefix === "packed" || utfPrefix === "dot" || utfPrefix === "hybrid" ||
+      utfPrefix === "hybrid-dot" || utfPrefix === "half" || utfPrefix === "words" ? utfPrefix : undefined;
+    const supplementary = packing ? "fused" : utfPrefix === "1" ? "entry" :
       utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused" ? utfPrefix : "off";
     const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"];
     const fixedWidth = fixed === "reload" || fixed === "reuse" ? fixed : undefined;
     if (canSpecialize && (supplementary !== "off" || fixedWidth)) {
-      if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth) &&
+      if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled UTF-8 decoding runs");
     }

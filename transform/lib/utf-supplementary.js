@@ -16,12 +16,86 @@ const validateBiased = `
     const bits = v128.or(v128.or(p, q), v128.or(r, s));
     if (v128.any_true(v128.and(bits, i32x4.splat(0xfff00000)))) break;
 `;
-const helpers = (biased) => `
+function wordGroupStart(packing) {
+    switch (packing) {
+        case "words": return 0;
+        case "half": return 2;
+        case "hybrid":
+        case "hybrid-dot": return 3;
+        default: return 4;
+    }
+}
+const packedCodePoints = (dot) => `
+  // Reverse the bytes inside each point, then close the two-bit gaps
+  // within each pair and the four-bit gap between the two pairs.
+  const bytes = i8x16.shuffle(input, input, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+  const pairs = v128.or(v128.and(bytes, i32x4.splat(0x003f003f)),
+    v128.and(i32x4.shr_u(bytes, 2), i32x4.splat(0x01c00fc0)));
+  const code = ${dot ?
+    "i32x4.dot_i16x8_s(pairs, i16x8(1, 4096, 1, 4096, 1, 4096, 1, 4096))" :
+    "v128.or(v128.and(pairs, i32x4.splat(0xfff)), v128.and(i32x4.shr_u(pairs, 4), i32x4.splat(0x1ff000)))"};
+  return i32x4.sub(code, i32x4.splat(0x10000));
+`;
+const wordCodePoints = `
+@inline function __asSimdUtfWordPoints(input: u64): u64 {
+  const points = ((input & 0x0000000700000007) << 18) | ((input & 0x00003f0000003f00) << 4) |
+    ((input >> 10) & 0x00000fc000000fc0) | ((input >> 24) & 0x0000003f0000003f);
+  // A borrow across lanes is possible only if the low point is invalid.
+  // Its high bits then force the validation below to reject both lanes.
+  return points - 0x0001000000010000;
+}
+
+@inline function __asSimdUtfWordPairs(points: u64): u64 {
+  return 0xdc00d800dc00d800 | ((points >> 10) & 0x000003ff000003ff) |
+    ((points & 0x000003ff000003ff) << 16);
+}
+`;
+const vectorTail = `
+    const tail = __asSimdUtfPair(s);
+    v128.store64_lane(out, tail, 0, 48);
+    v128.store32_lane(out, tail, 2, 56);
+`;
+const orTree = (values) => {
+    if (values.length === 1)
+        return values[0];
+    const middle = Math.ceil(values.length / 2);
+    return `v128.or(${orTree(values.slice(0, middle))}, ${orTree(values.slice(middle))})`;
+};
+function mixedGroup(simdCount) {
+    const letters = ["a", "b", "c", "d"];
+    const vector = letters.slice(0, simdCount);
+    const words = letters.slice(simdCount).flatMap(letter => [letter + "0", letter + "1"]);
+    const pointNames = ["p", "q", "r", "s"];
+    const point = (input) => pointNames[letters.indexOf(input[0])] + input.slice(1);
+    const offset = (input) => letters.indexOf(input[0]) * 16 + (input.endsWith("1") ? 8 : 0);
+    const vectorTags = vector.length ? `const tags = ${orTree(vector.map(x => `__asSimdUtfShape(${x})`))};` : "";
+    const wordTags = words.map(x => `(${x} ^ 0x808080f0808080f0)`).join(" | ");
+    const wordCheck = `((${words.map(point).join(" | ")}) & 0xfff00000fff00000) != 0`;
+    const vectorCheck = vector.length
+        ? ` || v128.any_true(v128.and(${orTree(vector.map(point))}, i32x4.splat(0xfff00000)))` : "";
+    return `
+    ${vector.map(x => `const ${x} = v128.load(ptr, ${offset(x)});`).join("\n    ")}
+    ${words.map(x => `const ${x} = load<u64>(ptr, ${offset(x)});`).join("\n    ")}
+    ${vectorTags}
+    if (((${wordTags}) & 0xc0c0c0f8c0c0c0f8) != 0) break;
+    ${vector.length ? "if (v128.any_true(tags)) break;" : ""}
+    ${vector.map(x => `const ${point(x)} = __asSimdUtfCodePoints(${x});`).join("\n    ")}
+    ${words.map(x => `const ${point(x)} = __asSimdUtfWordPoints(${x});`).join("\n    ")}
+    if (${wordCheck}${vectorCheck}) break;
+    const out = dst + <usize>pos;
+    ${vector.map(x => `v128.store(out, __asSimdUtfPair(${point(x)}), ${offset(x)});`).join("\n    ")}
+    ${words.map(x => offset(x) === 56
+        ? `store<u32>(out, <u32>__asSimdUtfWordPairs(${point(x)}), 56);`
+        : `store<u64>(out, __asSimdUtfWordPairs(${point(x)}), ${offset(x)});`).join("\n    ")}
+  `;
+}
+const helpers = (biased, packing) => `
 @inline function __asSimdUtfShape(input: v128): v128 {
   return v128.xor(v128.and(input, i32x4.splat(0xc0c0c0f8)), i32x4.splat(0x808080f0));
 }
 
 @inline function __asSimdUtfCodePoints(input: v128): v128 {
+  ${packing ? packedCodePoints(packing === "dot" || packing === "hybrid-dot") : `
   ${biased ? "const cp = " : "return "}v128.or(
     v128.or(i32x4.shl(v128.and(input, i32x4.splat(7)), 18),
             i32x4.shl(v128.and(input, i32x4.splat(0x3f00)), 4)),
@@ -29,6 +103,7 @@ const helpers = (biased) => `
             v128.and(i32x4.shr_u(input, 24), i32x4.splat(0x3f))),
   );
   ${biased ? "return i32x4.sub(cp, i32x4.splat(0x10000));" : ""}
+  `}
 }
 
 @inline function __asSimdUtfPair(cp: v128): v128 {
@@ -58,12 +133,13 @@ function __asSimdUtfPrefix(src: usize, len: i32, dst: usize): i32 {
   let pos = 0;
   while (len - pos >= 80) {
     const ptr = src + <usize>pos;
+    ${wordGroupStart(packing) < 4 ? mixedGroup(wordGroupStart(packing)) : `
     const a = v128.load(ptr);
     const b = v128.load(ptr, 16);
     const c = v128.load(ptr, 32);
     const d = v128.load(ptr, 48);
     const tags = v128.or(v128.or(__asSimdUtfShape(a), __asSimdUtfShape(b)),
-                         v128.or(__asSimdUtfShape(c), __asSimdUtfShape(d)));
+                          v128.or(__asSimdUtfShape(c), __asSimdUtfShape(d)));
     if (v128.any_true(tags)) break;
     const p = __asSimdUtfCodePoints(a);
     const q = __asSimdUtfCodePoints(b);
@@ -71,19 +147,18 @@ function __asSimdUtfPrefix(src: usize, len: i32, dst: usize): i32 {
     const s = __asSimdUtfCodePoints(d);
     ${biased ? validateBiased : validateCodePoints}
 
-    // The final word establishes the boundary after 60 bytes. The generic
-    // loop consumes only its first three four-byte characters at this point.
     const out = dst + <usize>pos;
     v128.store(out, __asSimdUtfPair(p));
     v128.store(out, __asSimdUtfPair(q), 16);
     v128.store(out, __asSimdUtfPair(r), 32);
-    const tail = __asSimdUtfPair(s);
-    v128.store64_lane(out, tail, 0, 48);
-    v128.store32_lane(out, tail, 2, 56);
+    ${vectorTail}
+    `}
+    // The last word is lookahead. Keep the same boundary as the generic loop.
     pos += 60;
   }
   return pos;
 }
+${wordGroupStart(packing) < 4 ? wordCodePoints : ""}
 `;
 const dispatch = `
 function __asSimdUtfDispatch(): void {
@@ -139,7 +214,7 @@ function __asSimdUtfThreeDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth) {
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing) {
     if (placement === "off" && !fixedWidth)
         return false;
     const files = new Map(parser.sources
@@ -165,8 +240,9 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const entry = placement === "entry" || placement === "adaptive";
     const reentry = placement !== "entry" && placement !== "off";
     const supplementary = entry || reentry;
-    const supplementaryCount = supplementary ? 4 + Number(entry) + Number(reentry) : 0;
-    const source = new Source(0, owner.normalizedPath, (supplementary ? helpers(placement === "fused") : "") + (entry ? dispatch : "") + (reentry ? resume : "") +
+    const helperCount = wordGroupStart(packing) < 4 ? 6 : 4;
+    const supplementaryCount = supplementary ? helperCount + Number(entry) + Number(reentry) : 0;
+    const source = new Source(0, owner.normalizedPath, (supplementary ? helpers(placement === "fused", packing) : "") + (entry ? dispatch : "") + (reentry ? resume : "") +
         (fixedWidth ? fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload") : ""));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
@@ -183,8 +259,8 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     finally {
         parser.currentSource = previous;
     }
-    const entryBody = entry ? declarations[4]?.body : undefined;
-    const resumeBody = reentry ? declarations[entry ? 5 : 4]?.body : undefined;
+    const entryBody = entry ? declarations[helperCount]?.body : undefined;
+    const resumeBody = reentry ? declarations[helperCount + Number(entry)]?.body : undefined;
     const fixedBody = fixedWidth ? declarations[supplementaryCount + 1]?.body : undefined;
     if ((entry && !(entryBody instanceof BlockStatement)) ||
         (reentry && !(resumeBody instanceof BlockStatement)) ||
@@ -199,6 +275,6 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         owner.statements.push(declarations[supplementaryCount]);
     }
     if (supplementary)
-        owner.statements.push(...declarations.slice(0, 4));
+        owner.statements.push(...declarations.slice(0, helperCount));
     return true;
 }
