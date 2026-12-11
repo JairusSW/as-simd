@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+arch=$1
+inputs=$2
+out=$3
+wago=$4
+shift 4
+if [ "$#" -eq 0 ]; then set -- canada citm_catalog twitter escapes brackets; fi
+fixtures="$*"
+root=build/json-structural/$arch
+revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+mkdir -p "$out"
+for order in forward reverse; do
+  for fixture in $fixtures; do
+    input="$inputs/$fixture.utf16le"
+    for runtime in node bun; do
+      case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
+      for mode in plain swar escapes bits; do
+        control="$root/$engine/control.wasm"
+        trial="$root/$engine/$mode.wasm"
+        if [ "$order" = forward ]; then set -- "$control" "$trial"
+        else set -- "$trial" "$control"; fi
+        "$runtime" corpora/json-as/structural/run.mjs "$input" "$@" > "$out/$engine-$fixture-$mode-$order.jsonl"
+      done
+    done
+  done
+done
+for order in forward reverse; do
+  for fixture in $fixtures; do
+    input="$inputs/$fixture.utf16le"
+    "$wago" "$root/wago" "$input" "$order" "$revision" json-structural > "$out/wago-$fixture-$order.jsonl"
+  done
+done

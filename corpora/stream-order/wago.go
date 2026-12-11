@@ -53,6 +53,7 @@ func main() {
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
+	jsonStructural := len(os.Args) == 6 && os.Args[5] == "json-structural"
 	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
@@ -63,6 +64,9 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "json-structural":
+			profiles = []string{"plain", "control", "swar", "escapes", "bits"}
+			kernels = []string{"scan"}
 		case "utf16-length-group":
 			profiles = []string{"plain", "control", "hand1", "hand2", "hand3", "hand4"}
 			kernels = []string{"utf8_length_from_utf16"}
@@ -271,14 +275,14 @@ func main() {
 	}
 	payload, err := os.ReadFile(os.Args[2])
 	must(err)
-	if utf16Length {
+	if utf16Length || jsonStructural {
 		length = len(payload)
 		if length < 64 || length > 16*1024*1024 || length%2 != 0 {
 			panic("UTF-16 length benchmark needs an even-sized input from 64 B to 16 MiB")
 		}
 	}
 	calls := 33554432 / length
-	if constantDots || utf16Length {
+	if constantDots || utf16Length || jsonStructural {
 		calls = 16777216 / length
 	}
 	if swarByteCounts {
@@ -345,6 +349,9 @@ func main() {
 	zeroes := make([]byte, outSize)
 	for _, kernel := range kernels {
 		arguments := func(v variant) []uint64 {
+			if jsonStructural {
+				return []uint64{v.args[1], uint64(length)}
+			}
 			if utf16Length {
 				return []uint64{v.args[1], uint64(length / 2)}
 			}
@@ -365,6 +372,9 @@ func main() {
 		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
 		must(err)
 		expectedResult = slices.Clone(expectedResult)
+		if jsonStructural && expectedResult[0] != 0 {
+			expectedResult[0] -= native.args[1]
+		}
 		output, ok := native.instance.Read(uint32(native.args[0]), uint32(outSize))
 		if !ok {
 			panic("cannot read plain SIMD output")
@@ -376,6 +386,9 @@ func main() {
 			}
 			result, err := v.instance.Invoke(kernel, arguments(v)...)
 			must(err)
+			if jsonStructural && result[0] != 0 {
+				result[0] -= v.args[1]
+			}
 			got, ok := v.instance.Read(uint32(v.args[0]), uint32(outSize))
 			if !ok || !bytes.Equal(got, expected) || !slices.Equal(result, expectedResult) {
 				panic(v.name + ": incorrect " + kernel)
