@@ -554,7 +554,10 @@ export class VectorLoopUnroller {
       body.pop();
     }
     let batchedCounts = 0;
-    const countWidth = Number(process.env["AS_SIMD_BATCH_SINGLE"]);
+    const armCountWidth = engine === "wago" ? 8 : engine === "v8" || engine === "jsc" ? 4 : 0;
+    const countMode = process.env["AS_SIMD_BATCH_SINGLE"] ?? (target === "arm64" ? armCountWidth : 0);
+    const countSchedule = countMode === "simple" || countMode === "compare" ? countMode : "any";
+    const countWidth = countSchedule === "any" ? Number(countMode) : 4;
     if (header && !tail && batchCounts && [2, 4, 8].includes(countWidth) &&
         strides.size === 1 && budget.loads === 1 && !budget.stores) {
       const [cursor, step] = strides.entries().next().value!;
@@ -562,7 +565,7 @@ export class VectorLoopUnroller {
         batchedCounts = batchMaskCounts(m, func, body, cursor, label + "-lane-count",
           () => m.i32.ge_u(getCount(), m.i32.const(128)),
           (value, i) => new InductionOffsets(m, strides, i).copy(value),
-          { counter: counterIndex, width: countWidth });
+          { counter: counterIndex, width: countWidth, schedule: countSchedule });
       }
     }
     const groupedCursor = !range && simdTarget() === "x64" && budget.loads >= 2 &&

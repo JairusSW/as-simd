@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { integerSplat } from "./integer-splat.js";
 
 const byteComparisons = new Set([
   b.EqVecI8x16,
@@ -66,19 +67,50 @@ function canonicalMask(expr: number): boolean {
 }
 
 /** Materialize the low sixteen scalar mask bits as whole-byte predicates. */
-function vectorMask(m: b.Module, expr: number): { bits: number; high: number } | undefined {
+type MaskSchedule = "any" | "simple" | "compare";
+
+function comparisonMask(m: b.Module, expr: number): number {
+  if (canonicalMask(expr)) return expr;
+  const op = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (op.id !== b.BinaryId) return 0;
+  if (op.op === b.OrVec128 || op.op === b.AndVec128 || op.op === b.XorVec128) {
+    const left = comparisonMask(m, op.left), right = comparisonMask(m, op.right);
+    if (!left || !right) return 0;
+    if (op.op === b.OrVec128) return m.v128.or(left, right);
+    if (op.op === b.AndVec128) return m.v128.and(left, right);
+    return m.v128.xor(left, right);
+  }
+  const splat = (x: number) => m.i8x16.splat(m.i32.const(x));
+  if (op.op === b.SubSatUVecI8x16) {
+    const minuend = integerSplat(m, op.left, 8);
+    if (minuend !== undefined && minuend >= 128) return m.i8x16.le_u(op.right, splat(minuend - 128));
+    const subtrahend = integerSplat(m, op.right, 8);
+    if (subtrahend !== undefined && subtrahend < 128) return m.i8x16.ge_u(op.left, splat(subtrahend + 128));
+  }
+  if (op.op === b.AddSatUVecI8x16) {
+    const right = integerSplat(m, op.right, 8);
+    if (right !== undefined && right < 128) return m.i8x16.ge_u(op.left, splat(128 - right));
+    const left = integerSplat(m, op.left, 8);
+    if (left !== undefined && left < 128) return m.i8x16.ge_u(op.right, splat(128 - left));
+  }
+  return 0;
+}
+
+function vectorMask(m: b.Module, expr: number, schedule: MaskSchedule): { bits: number; high: number } | undefined {
   const n = b.getExpressionInfo(expr);
   if (n.id === b.BlockId) {
     const { children } = n as b.BlockInfo;
-    const mask = vectorMask(m, children.at(-1)!);
+    const mask = vectorMask(m, children.at(-1)!, schedule);
     if (mask) return { bits: m.block(null, [...children.slice(0, -1), mask.bits], b.v128), high: mask.high };
     return;
   }
   if (n.id === b.UnaryId) {
     const mask = n as b.UnaryInfo;
     if (mask.op !== b.BitmaskVecI8x16) return;
-    const bits = canonicalMask(mask.value) ? mask.value : m.i8x16.shr_s(mask.value, m.i32.const(7));
-    return { bits, high: 0 };
+    const bits = schedule === "compare" ? comparisonMask(m, mask.value) : canonicalMask(mask.value) ? mask.value : 0;
+    if (bits) return { bits, high: 0 };
+    if (schedule !== "simple") return { bits: m.i8x16.shr_s(mask.value, m.i32.const(7)), high: 0 };
+    return;
   }
   if (n.id === b.ConstId) {
     const value = (n as b.ConstInfo).value;
@@ -89,8 +121,8 @@ function vectorMask(m: b.Module, expr: number): { bits: number; high: number } |
   if (n.id !== b.BinaryId) return;
   const op = n as b.BinaryInfo;
   if (![b.AndInt32, b.OrInt32, b.XorInt32].includes(op.op)) return;
-  const a = vectorMask(m, op.left);
-  const c = vectorMask(m, op.right);
+  const a = vectorMask(m, op.left, schedule);
+  const c = vectorMask(m, op.right, schedule);
   if (!a || !c) return;
   switch (op.op) {
     case b.AndInt32: return { bits: m.v128.and(a.bits, c.bits), high: a.high & c.high };
@@ -107,7 +139,7 @@ export function batchMaskCounts(
   label: string,
   enough: () => number,
   copyAt: (expr: number, block: number) => number,
-  counted?: { counter: number; width: number },
+  counted?: { counter: number; width: number; schedule: MaskSchedule },
 ): number {
   if (counted ? !body.length || body.length > 2 : body.length !== 2) return 0;
   const setup = counted ? body.slice(0, -1) : [];
@@ -132,7 +164,7 @@ export function batchMaskCounts(
     )
       return 0;
     if (counted) {
-      const mask = vectorMask(m, count.value);
+      const mask = vectorMask(m, count.value, counted.schedule);
       if (!mask || mask.high) return 0;
       updates.push({ index: set.index, predicate: mask.bits });
     } else {
