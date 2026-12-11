@@ -69,6 +69,39 @@ export { v128_swar as lane } from "./fallback";
   return v128_swar(lo, hi);
 }
 
+@inline function clampSignedWord(
+  wrapped: u64, sign: u64, overflow: u64, shift: i32,
+): u64 {
+  // Overflow always flips the wrapped sign. Only positive overflow fills
+  // the remaining bits, producing the largest signed value in that lane.
+  const positive = overflow & ~sign;
+  const clearLow = overflow - (overflow >> shift);
+  return ((wrapped ^ overflow) & ~clearLow) | (positive - (positive >> shift));
+}
+
+@inline export function saturatingSigned<T, Subtract, LikelyInRange>(
+  aLo: u64, aHi: u64, bLo: u64, bHi: u64,
+): u64 {
+  const top: u64 = sizeof<T>() == 1 ? 0x8080808080808080 : 0x8000800080008000;
+  const shift = <i32>sizeof<T>() * 8 - 1;
+  const signsLo = aLo ^ bLo, signsHi = aHi ^ bHi;
+  const rawLo = isBoolean<Subtract>()
+    ? (aLo | top) - (bLo & ~top) : (aLo & ~top) + (bLo & ~top);
+  const rawHi = isBoolean<Subtract>()
+    ? (aHi | top) - (bHi & ~top) : (aHi & ~top) + (bHi & ~top);
+  let lo = rawLo ^ ((isBoolean<Subtract>() ? ~signsLo : signsLo) & top);
+  let hi = rawHi ^ ((isBoolean<Subtract>() ? ~signsHi : signsHi) & top);
+  const overflowLo = (aLo ^ rawLo) & (isBoolean<Subtract>() ? signsLo : ~signsLo) & top;
+  const overflowHi = (aHi ^ rawHi) & (isBoolean<Subtract>() ? signsHi : ~signsHi) & top;
+  if (!isBoolean<LikelyInRange>() || (overflowLo | overflowHi) != 0) {
+    lo = clampSignedWord(lo, aLo, overflowLo, shift);
+    hi = clampSignedWord(hi, aHi, overflowHi, shift);
+  }
+  if (sizeof<T>() == 1) remember_i8x16_high(hi);
+  else remember_i16x8_high(hi);
+  return v128_swar(lo, hi);
+}
+
 /** The guarded subtraction supplies a borrow in each byte's low seven bits.
  * Different top bits decide the comparison by themselves. */
 @inline export function byteExtremum<Max>(a: u64, b: u64): u64 {

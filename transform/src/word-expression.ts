@@ -442,6 +442,8 @@ export function lowerWordExpressions(
   const { add32, rotate32 } = packedArithmeticSchedule();
   const saturatingAdds = process.env["AS_SIMD_WORD_SATURATING_ADDS"] === "1";
   const target = simdTarget();
+  const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
+    (target === "x64" && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : "0");
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
   const byteExtrema = (target === "x64" || target === "arm64" || byteExtremaSetting === "1") &&
     wordProfileEnabled("AS_SIMD_WORD_BYTE_EXTREMA");
@@ -889,6 +891,12 @@ export function lowerWordExpressions(
             const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
             let helper = "lane." + method;
             if (addSat) helper = method.replace("add_sat", "saturatingAddUnsigned");
+            if ((signedSaturation === "1" || signedSaturation === "branch") &&
+                /^(add|sub)_sat<i(?:8|16)>$/.test(method)) {
+              const type = method.slice(method.indexOf("<") + 1, -1);
+              const operationType = method.startsWith("sub") ? "bool" : "i32";
+              helper = `saturatingSigned<${type}, ${operationType}, ${signedSaturation === "branch" ? "bool" : "i32"}>`;
+            }
             if (byteExtremum) helper = `byteExtrema<${method.startsWith("max") ? "bool" : "i32"}>`;
             if (broadcast >= 0) {
               const value = 2 - broadcast * 2;
