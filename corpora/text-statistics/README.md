@@ -25,7 +25,7 @@ count unless the predicate is proven to generate entire byte masks.
   added when the batch is flushed.
 
 The x64 and ARM64 speed profiles with an explicit V8, JavaScriptCore or
-Wago hint select batching. ARM64 JavaScriptCore also reuses subset counts.
+Wago hint select batching. JavaScriptCore also reuses subset counts.
 Set `AS_SIMD_SCAN_FUSION=0` to isolate the rewrite. The 24 independent
 programs in the original corpus compile to identical Wasm either way.
 
@@ -47,14 +47,14 @@ quoted CSV projection.
 | M4 Max | JavaScriptCore | 5,162 → 18,577 | 5,774 → 29,910 |
 | M4 Max | Wago | 7,831 → 16,514 | 10,090 → 21,410 |
 | Ryzen | V8 | 5,248 → 14,308 | 6,920 → 23,386 |
-| Ryzen | JavaScriptCore | 8,504 → 12,753 | 8,733 → 23,591 |
+| Ryzen | JavaScriptCore | 8,504 → 12,753 | 8,914 → 33,120 |
 | Ryzen | Wago | 4,766 → 13,357 | 7,045 → 17,460 |
 
 On M4, the automatic 64 KiB JSON scan reached 1.84×, 1.32×, and 1.76×
 the handwritten batched loop on V8, JavaScriptCore, and Wago. On CSV,
 it reached 1.30×, 1.11×, and 1.19× respectively. The same JSON-only
 comparison on Ryzen reached 2.74×, 1.45× and 1.27×. For Ryzen CSV the
-automatic schedule reached 2.14×, 0.81× and 0.94× the handwritten batch
+automatic schedule reached 2.14×, 1.12× and 0.94× the handwritten batch
 on V8, JavaScriptCore and Wago. The mixed GP/SIMD
 scan improved M4 V8 JSON from 6,416 to 7,614 MiB/s over the fused
 per-vector counts. The batched SIMD loop reached 17,177 MiB/s.
@@ -89,4 +89,57 @@ checks the input and Wasm hashes as well as the medians from both process
 orders.
 
 Pass `hand` as the fifth measurement argument for the batched handwritten
-comparison, or `shared` for the nested byte-class sweep on ARM64 JavaScriptCore.
+comparison, or `shared` for the nested byte-class sweep on JavaScriptCore.
+
+## SIMD-free scans
+
+The packed-word pass recognizes adjacent read-only reductions after
+as-simd has lowered their AssemblyScript SIMD predicates to integer
+operations. A fused iteration shares two 64-bit loads across all the
+counts. The matcher requires the same source and block count, checks that
+scratch reads have a preceding write inside the predicate, and keeps the
+final induction values. There are no writes to reorder inside the fused
+loops.
+
+- `AS_SIMD_WORD_SCAN_FUSION=1` shares the two word loads.
+- `AS_SIMD_WORD_SCAN_FUSION=pack` also combines each pair of populations
+  when both inputs contain only one bit per byte. The second mask shifts
+  one bit so the two masks are disjoint.
+- `AS_SIMD_WORD_SCAN_FUSION=batch` accumulates the flags in packed byte
+  lanes and reduces after 64 iterations. The sum fits without cross-byte
+  carries even for an all-matching block.
+
+The ARM64 profiles and Ryzen V8 select packed population counts. Ryzen
+JavaScriptCore and Wago select byte accumulators. Set
+`AS_SIMD_WORD_SCAN_FUSION=0` to measure the existing separate packed
+scans.
+
+At 64 KiB, these rates compare the separate SWAR lowering with the
+selected fused SWAR schedule, in MiB/s.
+
+| Host | Runtime | JSON | CSV |
+| --- | --- | ---: | ---: |
+| M4 Max | V8 | 3,779 → 4,283 | 4,213 → 5,964 |
+| M4 Max | JavaScriptCore | 3,900 → 4,683 | 4,540 → 7,002 |
+| M4 Max | Wago | 2,905 → 3,287 | 2,987 → 4,607 |
+| Ryzen | V8 | 2,012 → 2,281 | 2,526 → 3,537 |
+| Ryzen | JavaScriptCore | 2,152 → 2,285 | 2,662 → 3,766 |
+| Ryzen | Wago | 1,722 → 1,964 | 2,198 → 3,270 |
+
+The SIMD-free build checks that each transformed function's fused loop
+has exactly two 64-bit loads and matches the same scalar oracle as the
+native fixtures. The handwritten word loop counts comma and line-ending
+bytes separately, then adds them to obtain the separator count.
+
+```sh
+arch=x64
+sh corpora/text-statistics/build-words.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+input=build/twitter.min.json
+results=build/text-words/results/json
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed text scans' -- \
+  sh corpora/text-statistics/measure.sh "$arch" "$input" "$results" "${WAGO_STREAM_RUNNER:-}" words
+node corpora/text-statistics/report.mjs build/text-words "$input" "$results" words
+```
+
+Use `word-hand` in place of `words` for the handwritten comparison.
+[Packed-word measurements](word-results).
