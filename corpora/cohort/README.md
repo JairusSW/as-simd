@@ -117,6 +117,26 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: M4 JavaScriptCore loop widt
 node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" jsc
 ```
 
+### Standalone image threshold
+
+This sweep builds the same threshold export by itself to check the effect
+of module layout. It pairs the generated loop with plain and handwritten
+SIMD and separately tests constant hoisting and the cursor backedge. The
+handwritten experiment alternates SIMD blocks with two packed integer
+comparisons. The all-SWAR group and four-vector SIMD group use the same
+16-byte stepping and SIMD tail. Bounds checks preserve the full-width store
+on spans where a split store could expose partial writes.
+
+```sh
+arch=arm64
+for engine in jsc v8; do
+  node corpora/cohort/threshold.mjs build "$arch" "$engine"
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: standalone threshold $engine" -- \
+    node corpora/cohort/threshold.mjs measure "$arch" "$engine" build/twitter.min.json
+  node corpora/cohort/threshold.mjs report "$arch" "$engine" build/twitter.min.json
+done
+```
+
 ## M4 Max V8 buffer loops
 
 The streaming sweep compares compact, two-vector and default single-input
