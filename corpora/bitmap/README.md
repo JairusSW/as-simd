@@ -57,6 +57,36 @@ automatic schedule and still uses its previous schedule by default. Use
 [JavaScriptCore samples](../results/hub-bitmap-grouped-bun-control-forward-1048576.jsonl),
 [Wago samples](../results/hub-bitmap-grouped-wago-forward-1048576.jsonl).
 
+### Automatic mixed GP and SIMD groups
+
+The experimental schedule uses SIMD for every other vector and two native
+64-bit words for the intervening vector. It computes all results in a
+group before storing them and checks the same spans and dependencies as
+the grouped SIMD schedule. The GP-only experiment uses two words for
+every vector. Both start at 4 KiB.
+
+These are 1 MiB rates in MiB/s on Ryzen. Plain SIMD and handwritten SWAR
+each ran against the existing SIMD transform. The mixed column shows the
+fastest measured mixed width for each row and its matched control.
+
+| Runtime and kernel | Plain SIMD | Handwritten SWAR | Existing SIMD transform → mixed |
+| --- | ---: | ---: | ---: |
+| V8 bitmap difference | 32,340 | 18,943 | 34,286 → 27,430 |
+| V8 RAID parity | 31,196 | 13,814 | 34,497 → 20,241 |
+| JavaScriptCore bitmap difference | 26,337 | 19,448 | 34,495 → 30,090 |
+| JavaScriptCore RAID parity | 25,687 | 17,831 | 34,951 → 25,638 |
+| Wago bitmap difference | 18,183 | 13,752 | 27,674 → 19,284 |
+| Wago RAID parity | 16,833 | 13,089 | 21,740 → 16,900 |
+
+The mixed schedules also lost to the existing SIMD transform at 64 KiB.
+Replacing a vector with two words doubles that block's memory operations
+and increases the number of results live until the stores. The default
+profile keeps SIMD. A wider experimental build hit a GP register-allocation
+error in the ARM64 Wago compiler, so the mixed capture below is x64 only.
+[V8 samples](../results/x64-bitwise-groups-node-mixed4-forward-1048576.jsonl),
+[JavaScriptCore samples](../results/x64-bitwise-groups-bun-mixed4-forward-1048576.jsonl),
+[Wago samples](../results/x64-bitwise-groups-wago-forward-1048576.jsonl).
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).
@@ -83,6 +113,19 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: full cohort with grouped bi
     build/bitmap-grouped/results "$WAGO_RUNNER"
 ```
 
+For the automatic mixed sweep on Ryzen, build `bitwise-groups` and use
+the same Wago runner at the revision above. The profiles use
+`AS_SIMD_GROUPED_STORES=mixed2`, `mixed4`, or `mixed8` to choose the group
+width, and `gp4` or `gp8` for the GP-only comparisons.
+
+```sh
+sh corpora/bitmap/build-bitwise-groups.sh x64
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: mixed bitwise groups' -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh x64 build/twitter.min.json \
+    build/bitwise-groups/results "$WAGO_RUNNER" 65536 1048576
+node corpora/bitmap/report-bitwise-groups.mjs x64 build/twitter.min.json \
+  build/bitwise-groups/results 65536 1048576
+```
 The report commands also accept explicit Wasm and timing directories as their
 second and third arguments. They verify the pinned input and Wasm digests,
 module order, and sample medians before calculating throughput.

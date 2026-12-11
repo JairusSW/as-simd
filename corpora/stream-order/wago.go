@@ -46,6 +46,7 @@ func main() {
 	mapFusion := len(os.Args) == 6 && (os.Args[5] == "map-fusion" || os.Args[5] == "map-fusion-hand4")
 	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
+	bitwiseGroups := len(os.Args) == 6 && (os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
@@ -95,6 +96,12 @@ func main() {
 		case "bitmap-schedule":
 			profiles = []string{"plain", "control", "cursor", "group", "mixed", "words", "wide", "relative"}
 			kernels = []string{"raidParity"}
+		case "bitwise-groups":
+			profiles = []string{"plain", "hand", "control", "mixed2", "mixed4", "mixed8", "gp4", "gp8"}
+			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
+		case "native-bitwise":
+			profiles = []string{"plain", "hand", "control", "loads2", "loads4", "loads4r", "loads8", "loads8r"}
+			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
 		case "cohort", "stream-sweep", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "native-windows" || armStreams {
@@ -118,7 +125,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || chachaSwizzle) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || chachaSwizzle || bitwiseGroups) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)

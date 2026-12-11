@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [arch, input, receipts, ...sizes] = process.argv.slice(2);
+const suite = process.env.AS_SIMD_BITWISE_SUITE ?? "bitwise-groups";
+const schedules = new Map([
+  ["bitwise-groups", ["mixed2", "mixed4", "mixed8", "gp4", "gp8"]],
+  ["native-bitwise", ["loads2", "loads4", "loads4r", "loads8", "loads8r"]],
+]);
+assert.ok(schedules.has(suite));
+const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+const moduleHash = (engine, variant) => hash(`build/${suite}/${arch}/${engine}/${variant}.wasm`);
+const inputHash = hash(input);
+const variants = ["plain", "hand", ...schedules.get(suite)];
+const kernels = ["bitmapDifference", "raidParity", "bitmapSelect"];
+const orders = ["forward", "reverse"];
+const median = samples => {
+  assert.equal(samples.length, 9);
+  return [...samples].sort((a, b) => a - b)[4];
+};
+const rate = (size, calls, times, units) => size * calls * units / (1048576 * Math.sqrt(times[0] * times[1]));
+
+for (const size of sizes.map(Number)) {
+  const rows = (engine, order) => readFileSync(join(receipts,
+    `${arch}-${suite}-${engine}-${order}-${size}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
+  for (const [engine, runtime, name] of [["v8", "node", "V8"], ["jsc", "bun", "JavaScriptCore"]]) {
+    const calls = 16777216 / size;
+    for (const variant of variants) {
+      const digests = ["control", variant].map(value => moduleHash(engine, value));
+      const data = orders.map(order => rows(`${runtime}-${variant}`, order));
+      for (const kernel of kernels) {
+        const times = data.map((samples, i) => {
+          assert.equal(samples.length, kernels.length);
+          const row = samples.find(record => record.name === kernel);
+          assert.equal(row.length, size);
+          assert.equal(row.callsPerRound, calls);
+          assert.equal(row.inputSha256, inputHash);
+          assert.equal(row.engine, name);
+          assert.equal(row.arch, arch);
+          assert.deepEqual(row.moduleSha256, i ? [...digests].reverse() : digests);
+          assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
+          return [0, 1].map(j => median(row.samples.map(pair => pair[(i + j) % 2])));
+        });
+        const [baseline, candidate] = [0, 1].map(j => rate(size, calls, times.map(pair => pair[j]), 1000));
+        console.log(JSON.stringify({ arch, size, engine, kernel, variant, baseline, rate: candidate }));
+      }
+    }
+  }
+  const profiles = [...variants, "control"];
+  const calls = 33554432 / size;
+  const data = orders.map(order => rows("wago", order));
+  for (const kernel of kernels) {
+    const rates = profiles.map(variant => {
+      const times = data.map((samples, i) => {
+        assert.equal(samples.length, kernels.length * profiles.length);
+        const row = samples.find(record => record.kernel === kernel && record.name === variant);
+        assert.equal(row.size, size);
+        assert.equal(row.calls, calls);
+        assert.equal(row.arch, arch === "x64" ? "amd64" : "arm64");
+        assert.equal(row.order, orders[i]);
+        assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+        assert.equal(row.inputSha256, inputHash);
+        assert.equal(row.sha256, moduleHash("wago", variant));
+        assert.equal(row.medianNS, median(row.samplesNS));
+        return row.medianNS;
+      });
+      return rate(size, calls, times, 1e9);
+    });
+    for (const [i, variant] of variants.entries())
+      console.log(JSON.stringify({ arch, size, engine: "wago", kernel, variant, baseline: rates.at(-1), rate: rates[i] }));
+  }
+}
