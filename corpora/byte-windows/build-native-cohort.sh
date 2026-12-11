@@ -3,13 +3,13 @@ set -eu
 cd "$(dirname "$0")/../.."
 dir=build/window-native/cohort
 asc=node_modules/.bin/asc
-mkdir -p "$dir/wago"
+mkdir -p "$dir/wago" "$dir/wago-arm64"
 for profile in plain hand; do
   source=corpora/applications/index.ts
   if [ "$profile" = hand ]; then source=corpora/handwritten/index.ts; fi
   "$asc" "$source" --config none --enable simd -O3 --exportRuntime -o "$dir/$profile.wasm"
 done
-for target in x64-v8 x64-wago x64-jsc arm64-v8 arm64-jsc; do
+for target in x64-v8 x64-wago x64-jsc arm64-v8 arm64-jsc arm64-wago; do
   arch=${target%-*}
   hint=${target#*-}
   (
@@ -21,8 +21,14 @@ for target in x64-v8 x64-wago x64-jsc arm64-v8 arm64-jsc; do
       --exportRuntime --transform ./transform -o "$dir/$target-auto.wasm"
   )
 done
-for profile in plain hand; do cp "$dir/$profile.wasm" "$dir/wago/$profile.wasm"; done
-for profile in control auto; do cp "$dir/x64-wago-$profile.wasm" "$dir/wago/$profile.wasm"; done
+for profile in plain hand; do
+  cp "$dir/$profile.wasm" "$dir/wago/$profile.wasm"
+  cp "$dir/$profile.wasm" "$dir/wago-arm64/$profile.wasm"
+done
+for profile in control auto; do
+  cp "$dir/x64-wago-$profile.wasm" "$dir/wago/$profile.wasm"
+  cp "$dir/arm64-wago-$profile.wasm" "$dir/wago-arm64/$profile.wasm"
+done
 cmp "$dir/x64-jsc-control.wasm" "$dir/x64-jsc-auto.wasm"
 node corpora/check.mjs "$dir"/*.wasm
 node corpora/stream-order/traps.mjs "$dir"/*.wasm

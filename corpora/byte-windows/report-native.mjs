@@ -13,7 +13,7 @@ const rate = (length, calls, first, reverse, clock) =>
   length * calls * clock / (1048576 * Math.sqrt(first * reverse));
 
 for (const file of readdirSync(receipts)) {
-  const wago = /^(hub)-window-(native(?:-auto|-overlap)?|size|cohort)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
+  const wago = /^(hub|arm64)-window-(native(?:-auto|-overlap)?|size|cohort)-wago-forward(?:-(\d+))?\.jsonl$/.exec(file);
   const js = /^(hub|arm64)-window-(native|overlap|size|cohort)-([^-]+)-(node|bun)-forward-(\d+)\.jsonl$/.exec(file);
   if (!wago && !js) continue;
   const rows = parse(file);
@@ -21,11 +21,13 @@ for (const file of readdirSync(receipts)) {
   assert.equal(rows.length, reverse.length);
   if (wago) {
     const [, host, suite, size = "65536"] = wago;
+    const arm64 = host === "arm64";
+    const target = arm64 ? "arm64-wago" : "x64-wago";
     const expected = {
       native: ["native", "current", "0", "1", "2"],
       "native-auto": ["native", "current", "2", "roll2", "roll4", "roll8", "reload4", "reload8"],
       "native-overlap": ["native", "current", "roll4", "3", "4", "overlap", "zero"],
-      size: ["native", "x64-wago-control", "x64-wago-min8", "x64-wago-min64", "x64-wago-min256"],
+      size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
     };
     const kernels = suite === "cohort" ? 24 : 3;
@@ -34,11 +36,11 @@ for (const file of readdirSync(receipts)) {
       assert.ok(expected[suite].includes(a.name));
       const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
       for (const [row, order] of [[a, "forward"], [opposite, "reverse"]]) {
-        const module = suite === "cohort" ? "cohort/wago/" + a.name : a.name;
+        const module = suite === "cohort" ? `cohort/${arm64 ? "wago-arm64" : "wago"}/${a.name}` : a.name;
         assert.equal(row.sha256, digest(module));
         assert.equal(row.inputSha256, inputDigest);
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
-        assert.equal(row.arch, "amd64");
+        assert.equal(row.arch, arm64 ? "arm64" : "amd64");
         assert.equal(row.order, order);
         assert.equal(row.size, Number(size));
         assert.equal(row.calls, suite === "cohort" ? 33554432 / row.size : Math.min(16777216 / row.size, 32768));

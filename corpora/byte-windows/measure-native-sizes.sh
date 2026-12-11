@@ -23,8 +23,8 @@ for order in forward reverse; do
     done
     if [ -n "$wago" ]; then
       AS_SIMD_WINDOW_BYTES="$size" "$wago" "$dir" "$input" "$order" \
-        227dfd64ddb3760ae8547eb69a27da38c6cd8676 native x64-wago-control \
-        x64-wago-min8 x64-wago-min64 x64-wago-min256 \
+        227dfd64ddb3760ae8547eb69a27da38c6cd8676 native "$arch-wago-control" \
+        "$arch-wago-min8" "$arch-wago-min64" "$arch-wago-min256" \
         > "$out/$host-window-size-wago-$order-$size.jsonl"
     fi
   done

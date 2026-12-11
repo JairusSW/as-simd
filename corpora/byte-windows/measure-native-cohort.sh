@@ -22,7 +22,9 @@ for order in forward reverse; do
       done
     done
     if [ -n "$wago" ]; then
-      AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$dir/wago" "$input" "$order" \
+      modules="$dir/wago"
+      if [ "$host" = arm64 ]; then modules="$dir/wago-arm64"; fi
+      AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$modules" "$input" "$order" \
         227dfd64ddb3760ae8547eb69a27da38c6cd8676 native-windows \
         > "$out/$host-window-cohort-wago-$order-$size.jsonl"
     fi

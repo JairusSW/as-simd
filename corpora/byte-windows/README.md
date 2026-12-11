@@ -13,7 +13,7 @@ boundaries, overlap in both directions, live loop cursors and writes before
 a trap.
 
 The x64 V8 and Wago profiles and the ARM64 profile now select this schedule.
-The fast path starts at 1 KiB of input, or 4 KiB on Wago. On x64 JavaScriptCore,
+The fast path starts at 1 KiB of input, or 4 KiB on x64 Wago. On x64 JavaScriptCore,
 the reusable-load variants were 19–26% slower at 64 KiB, so that profile keeps
 the overlapping-load schedule. Use `AS_SIMD_NATIVE_WINDOWS=0` to isolate the
 previous schedule.
@@ -41,6 +41,28 @@ handwritten horizontal-maximum loop in both size classes. M4 ran on battery.
 [Wago 1 MiB](../results/hub-window-cohort-wago-forward-1048576.jsonl),
 [M4 V8](../results/arm64-window-cohort-plain-node-forward-65536.jsonl),
 [M4 JavaScriptCore](../results/arm64-window-cohort-plain-bun-forward-65536.jsonl).
+
+### ARM64 Wago profile
+
+The explicit Wago ARM64 profile now selects four-vector reuse at 1 KiB.
+At that size the three standalone filters gained 12–13% over the prior
+profile, while the 256-byte runs stayed within 1%. At 64 KiB the same
+schedules reached 2.42–2.46× the prior profile. The 4 KiB cutoff used by
+x64 Wago gave similar large-buffer rates but skipped the 1 KiB gain.
+[1 KiB sweep](../results/arm64-window-size-wago-forward-1024.jsonl),
+[64 KiB sweep](../results/arm64-window-size-wago-forward-65536.jsonl).
+
+Rates below measure horizontal maximum inside the full 24-program module.
+They are MiB/s of input on M4 Max, combining medians from both orders.
+
+| Input | Plain SIMD | Handwritten SIMD | Prior transform | Automatic | Cohort geometric mean vs plain SIMD | Cohort programs ≥1.5× |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 KiB | 12,399 | 17,304 | 12,532 | 29,974 | 2.19× | 12 of 24 |
+| 1 MiB | 13,045 | 18,294 | 13,019 | 34,310 | 2.30× | 12 of 24 |
+
+Across all 24 programs the new profile gained 3.8% at 64 KiB and 4.4% at
+1 MiB over the prior transform. M4 ran on AC power. [64 KiB cohort](../results/arm64-window-cohort-wago-forward-65536.jsonl),
+[1 MiB cohort](../results/arm64-window-cohort-wago-forward-1048576.jsonl).
 
 The standalone tests also compare rolling and reloaded groups at two, four
 and eight vectors, including the handwritten two-vector loop. At 64 KiB on
@@ -95,10 +117,13 @@ outputs one or two bytes before the source, where the overlap guard matters.
 On M4 Max, the two-rotation schedule reached 47,916 MiB/s on V8 and
 49,667 MiB/s on JavaScriptCore for the 64 KiB horizontal maximum. The
 existing four-vector reuse schedule reached 55,677 and 57,836 MiB/s in
-separate paired runs. At 1 MiB the existing schedule also led on both
-engines. These rates count input bytes and combine both module orders.
+separate paired runs. On Wago, four-vector reuse reached 28,993 MiB/s
+and the two-rotation schedule reached 23,336 MiB/s. Four-vector reuse
+also led at 1 MiB on all three engines. The rates combine both orders.
+The V8 and JavaScriptCore samples record background VM and desktop activity.
 [M4 V8 samples](../results/arm64-window-overlap-overlap-node-forward-65536.jsonl),
-[M4 JavaScriptCore samples](../results/arm64-window-overlap-overlap-bun-forward-65536.jsonl).
+[M4 JavaScriptCore samples](../results/arm64-window-overlap-overlap-bun-forward-65536.jsonl),
+[M4 Wago samples](../results/arm64-window-native-overlap-wago-forward-65536.jsonl).
 
 ```sh
 sh corpora/byte-windows/build-native.sh
@@ -108,7 +133,7 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: overlapping byte stencils' 
 node corpora/byte-windows/report-native.mjs "$dir" build/twitter.min.json "$dir/overlap-results"
 ```
 
-Use `arm64` and omit the Wago runner to reproduce the M4 run.
+Use `arm64` and a local Wago runner to reproduce the M4 run.
 
 ## Throughput
 

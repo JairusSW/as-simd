@@ -15,7 +15,7 @@ for profile in native current 0 1 2 3 4 roll2 roll4 roll8 reload4 reload8 overla
   AS_SIMD_TARGET=x64 AS_SIMD_NATIVE_WINDOWS="$profile" AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=8 \
     "$asc" "$src" --config none --enable simd -O3 --exportRuntime "$@" -o "$dir/$profile.wasm"
 done
-for target in x64-v8 x64-wago arm64-v8 arm64-jsc; do
+for target in x64-v8 x64-wago arm64-v8 arm64-jsc arm64-wago; do
   arch=${target%-*}
   hint=${target#*-}
   for profile in control min8 min64 min256; do
