@@ -94,11 +94,11 @@ The paired runs used AC power with background VM activity.
 The default profiles at `e7251d0e` were measured across the full cohort.
 The table shows geometric mean MiB/s at 1 MiB.
 
-| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels at or above hand |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| V8 | 19,114 | 24,983 | 47,629 | 2.49× | 24/24 |
-| JavaScriptCore | 18,394 | 26,815 | 48,093 | 2.61× | 17/24 |
-| Wago | 13,536 | 27,571 | 39,875 | 2.95× | 24/24 |
+| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels ≥1.5× plain | Kernels at or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 19,114 | 24,983 | 47,629 | 2.49× | 11/24 | 24/24 |
+| JavaScriptCore | 18,394 | 26,815 | 48,093 | 2.61× | 11/24 | 17/24 |
+| Wago | 13,536 | 27,571 | 39,875 | 2.95× | 23/24 | 24/24 |
 
 At 64 KiB the respective speedups over plain SIMD were 2.69×, 3.32×,
 and 2.69×. [Build manifest, raw samples, and per-kernel rates](results/deployment/arm64-complement).
@@ -108,11 +108,11 @@ and 2.69×. [Build manifest, raw samples, and per-kernel rates](results/deployme
 The same revision and compiler produced the x64 builds. These are
 geometric mean rates in MiB/s across all 24 kernels at 1 MiB.
 
-| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels at or above hand |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| V8 | 20,480 | 25,223 | 39,944 | 1.95× | 22/24 |
-| JavaScriptCore | 20,386 | 36,221 | 40,902 | 2.01× | 15/24 |
-| Wago | 15,505 | 26,804 | 30,629 | 1.98× | 23/24 |
+| Engine | Plain SIMD | Handwritten SIMD | as-simd | Speedup vs. plain SIMD | Kernels ≥1.5× plain | Kernels at or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 20,480 | 25,223 | 39,944 | 1.95× | 14/24 | 22/24 |
+| JavaScriptCore | 20,386 | 36,221 | 40,902 | 2.01× | 14/24 | 15/24 |
+| Wago | 15,505 | 26,804 | 30,629 | 1.98× | 22/24 | 23/24 |
 
 [Build manifest, raw samples, and per-kernel results at both sizes](results/deployment/x64).
 
