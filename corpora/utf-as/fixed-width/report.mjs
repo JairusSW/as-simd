@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 const [arch, suite, inputs, receipts, prefix = "", ...variants] = process.argv.slice(2);
 assert.ok(["wiki", "files", "text"].includes(suite));
@@ -9,7 +10,13 @@ assert.ok(variants.length > 0);
 const hash = data => createHash("sha256").update(data).digest("hex");
 const moduleHash = (engine, name) =>
   hash(readFileSync(join("build/utf-fixed-width", arch + "-" + engine, name + ".wasm")));
-const lines = name => readFileSync(join(receipts, prefix + name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+const baseline = process.env.UTF_FIXED_BASELINE ?? "control";
+const receipt = name => join(receipts, prefix + name + ".jsonl");
+const lines = name => {
+  const path = receipt(name);
+  const bytes = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
+  return bytes.toString("utf8").trim().split("\n").map(JSON.parse);
+};
 const aliases = new Map([
   ["The quick brown fox jumps over the lazy dog. ", "ascii"],
   ["Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", "mixed"],
@@ -38,7 +45,7 @@ for (const [engine, target] of [["node", "v8"], ["bun", "jsc"]]) {
       const b = reverse.find(row => row.seed === a.seed);
       assert.ok(a.decode && b?.decode);
       const bytes = data(a.seed, a.repeats);
-      const hashes = ["control", variant].map(name => moduleHash(target, name));
+      const hashes = [baseline, variant].map(name => moduleHash(target, name));
       for (const [i, row] of [a, b].entries()) {
         assert.equal(row.inputSha256, hash(bytes));
         assert.deepEqual(row.moduleSha256, i ? hashes.slice().reverse() : hashes);
@@ -52,11 +59,11 @@ for (const [engine, target] of [["node", "v8"], ["bun", "jsc"]]) {
     }
   }
 }
-if (arch === "x64") {
-  const stem = suite === "wiki" ? "wago-plain-wiki" : "wago";
+const stem = suite === "wiki" ? "wago-plain-wiki" : "wago";
+if (arch === "x64" || existsSync(receipt(stem + "-forward")) || existsSync(receipt(stem + "-forward") + ".gz")) {
   const [forward, reverse] = ["forward", "reverse"].map(order => lines(stem + "-" + order));
   for (const a of forward) {
-    if (!["control", ...variants].includes(a.variant)) continue;
+    if (![baseline, ...variants].includes(a.variant)) continue;
     const name = [...aliases].find(([, alias]) => alias === a.input)?.[0] ?? a.input;
     if (suite === "text" && !aliases.has(name)) continue;
     if (suite === "files" && aliases.has(name)) continue;

@@ -40,6 +40,17 @@ for (const mode of ["reuse", "reload"]) {
   assert.doesNotMatch(emitted, /__asSimdUtfPrefix\(/);
   assert.equal(scheduleSupplementaryUtf(current, "off", mode), false);
 }
+for (const mode of ["two", "two-mixed", "two-window", "two-window-mixed", "two-window-probe"]) {
+  const current = parse();
+  assert.equal(scheduleSupplementaryUtf(current, "fused", mode, "hybrid-dot"), true);
+  const src = current.sources.find(source => source.internalPath.endsWith("/utf8"));
+  const emitted = ASTBuilder.build(src);
+  assert.match(emitted, /__asSimdUtfTwo\(/);
+  assert.match(emitted, /__asSimdUtfPrefix\(/);
+  if (mode.startsWith("two-window")) assert.match(emitted, /pos \+= 60/);
+  else assert.match(emitted, /endOfCpMask >>= 48/);
+  assert.equal(scheduleSupplementaryUtf(current, "off", mode), false);
+}
 const combined = parse();
 assert.equal(scheduleSupplementaryUtf(combined, "fused", "reload"), true);
 const combinedSource = ASTBuilder.build(combined.sources.find(source => source.internalPath.endsWith("/utf8")));
@@ -51,6 +62,7 @@ for (const name of dependencies) {
   const before = changed.sources.map(source => ASTBuilder.build(source));
   assert.equal(scheduleSupplementaryUtf(changed), false, name);
   assert.equal(scheduleSupplementaryUtf(changed, "off", "reuse"), false, name);
+  assert.equal(scheduleSupplementaryUtf(changed, "off", "two-window"), false, name);
   assert.deepEqual(changed.sources.map(source => ASTBuilder.build(source)), before);
 }
 assert.equal(scheduleSupplementaryUtf(parse(undefined, true)), false);

@@ -51,6 +51,79 @@ also showed variation between process orders. [M4 HTML samples](../../results/ar
 [JavaScriptCore HTML](../../results/hub-utf-fixed-bun-auto-wiki-forward.jsonl),
 [Wago HTML](../../results/hub-utf-fixed-wago-plain-wiki-forward.jsonl).
 
+## Two-byte runs
+
+Use `AS_SIMD_UTF_FIXED_WIDTH=two` to combine the three direct decodes in
+an alternating continuation window. The decoder still handles the last
+group through its table. The `two-mixed` schedule decodes the third vector
+with two GP words using packed shifts and masks.
+
+The `two-window` schedule recognizes the full two-byte shape before
+gathering the continuation mask. It checks the live table row for the
+tail and writes all 64 bytes, including the last four scratch bytes.
+The source and destination cursors advance by 60 bytes. Bounds, overlap,
+and lookup-table guards keep the normal decoder for other cases.
+`two-window-mixed` uses GP arithmetic for the third vector.
+
+MiB/s of input on M4 Max for the dense Cyrillic fixture. The handwritten
+version combines the three direct calls and keeps the ordinary tail.
+Each JavaScript rate uses a separate comparison with the current
+transform and combines medians from both orders. Wago uses one shared
+process per order.
+
+| Runtime | Plain SIMD | Handwritten grouping | Prior transform | Whole-window SIMD | Whole-window SIMD + GP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 8,154 | 12,127 | 7,785 | 15,401 | 14,596 |
+| JavaScriptCore | 9,269 | 11,932 | 8,744 | 19,738 | 18,842 |
+| Wago | 4,812 | 6,989 | 5,044 | 10,720 | 9,512 |
+
+The M4 ran on battery. Complete Russian HTML in the same batch measured
+4,222 → 4,462 MiB/s on V8, 4,161 → 3,481 on JavaScriptCore, and
+3,034 → 2,872 on Wago.
+[M4 paired samples](two-results/arm64).
+
+MiB/s for the same Cyrillic fixture on Hub's Ryzen 7 7800X3D.
+
+| Runtime | Plain SIMD | Handwritten grouping | Prior transform | Whole-window SIMD | Whole-window SIMD + GP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 5,738 | 7,327 | 6,407 | 11,530 | 10,546 |
+| JavaScriptCore | 6,458 | 5,789 | 6,630 | 10,321 | 9,801 |
+| Wago | 5,342 | 6,777 | 5,152 | 9,005 | 7,744 |
+
+An instrumented decoder took the whole-window path 648 times on 38,912
+bytes of dense Cyrillic. It took the path zero times on the four HTML
+documents and three JSON documents. The two-byte schedules remain opt-in.
+[Ryzen paired samples](two-results/x64).
+
+Build the same modules from the pinned sources below. The two-byte
+correctness check exhausts valid code points in this width and compares
+the normal decoder's partial writes, lookup mutations and bounds traps.
+
+```sh
+npm run build:transform
+arch=arm64
+for engine in v8 jsc wago; do
+  node corpora/utf-as/fixed-width/build.mjs "$arch" "$engine" \
+    plain two-control two-hand two two-mixed two-window two-window-mixed
+done
+node corpora/utf-as/fixed-width/build.mjs "$arch" v8 two-test
+wiki=../utf-as/assembly/__benches__/fixtures/simdutf
+json=../json-as/assembly/__benches__/payloads
+out=build/utf-fixed-width/two-results/$arch
+python3 ~/benchmark-lock.py --wait --owner as-simd-two-byte-utf -- \
+  sh corpora/utf-as/fixed-width/measure-two.sh "$arch" "$json" "$wiki" "$out" "$WAGO_RUNNER"
+UTF_FIXED_BASELINE=two-control node corpora/utf-as/fixed-width/report.mjs \
+  "$arch" text "$json" "$out" '' plain two-hand two two-mixed two-window two-window-mixed
+```
+
+For the complete documents, use `files "$json"` or `wiki "$wiki"` in
+place of `text "$json"`. Use `arch=x64` on Hub.
+
+```sh
+node corpora/utf-as/fixed-width/count-windows.mjs \
+  build/utf-fixed-width/arm64-v8/two-window.wasm "$json" "$wiki"
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and utf-as revision

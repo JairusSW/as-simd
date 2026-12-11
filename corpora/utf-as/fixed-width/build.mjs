@@ -104,6 +104,7 @@ const variants = new Map([
   ["three", source.replace(before, three(pattern) + before)],
   ["reload", source.replace(before, three(pattern, true) + before)],
   ["three-two", source.replace(before, three(pattern) + two + before)],
+  ["two-hand", source.replace(before, two + before)],
   ["early-three", source.replace(gate, three(head + " && " + tagged) + gate)],
   ["ascii-long", source.replace(before, ascii(true) + before)],
   ["ascii-head", source.replace(before, ascii(false) + before)],
@@ -128,6 +129,18 @@ for (const [name, candidate] of variants) {
 const fixed = engine === "wago" ? "reuse" : "reload";
 if (!selected.length || selected.includes("auto")) compile("installed.ts", "auto", true, fixed);
 if (!selected.length || selected.includes("combined")) compile("installed.ts", "combined", true, fixed, "fused");
+const twoProfiles = ["two", "two-mixed", "two-window", "two-window-mixed", "two-window-probe"];
+const twoSupplementary = arch === "arm64" && engine !== "wago" ? "hybrid-dot" : "0";
+if (selected.includes("two-control")) compile("installed.ts", "two-control", true, "0", twoSupplementary);
+for (const profile of twoProfiles) {
+  if (selected.includes(profile)) compile("installed.ts", profile, true, profile, twoSupplementary);
+}
+if (selected.includes("two-test")) {
+  writeFileSync(dir + "/two-observe.ts", prefix +
+    'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
+  for (const profile of ["0", ...twoProfiles]) compile("two-observe.ts", "observe-" + profile, true, profile, twoSupplementary);
+  execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir], { stdio: "inherit" });
+}
 if (!selected.length) {
   assert.notDeepEqual(readFileSync(profileDir + "/control.wasm"), readFileSync(profileDir + "/auto.wasm"));
   execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check.mjs", profileDir], {stdio: "inherit"});

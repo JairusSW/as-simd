@@ -5,6 +5,7 @@ payloads=$2
 out=$3
 wago=${4:-}
 shift 4
+baseline=${UTF_FIXED_BASELINE:-control}
 mkdir -p "$out"
 export UTF_BENCH_DECODE_ONLY=1 UTF_BENCH_WIKIPEDIA="$payloads"
 for order in forward reverse; do
@@ -14,14 +15,14 @@ for order in forward reverse; do
     dir="build/utf-fixed-width/$arch-$profile"
     for mode in "$@"; do
       if [ "$order" = reverse ]; then
-        "$engine" corpora/utf-as/run.mjs "$dir/$mode.wasm" "$dir/control.wasm" > "$out/$engine-$mode-wiki-$order.jsonl"
+        "$engine" corpora/utf-as/run.mjs "$dir/$mode.wasm" "$dir/$baseline.wasm" > "$out/$engine-$mode-wiki-$order.jsonl"
       else
-        "$engine" corpora/utf-as/run.mjs "$dir/control.wasm" "$dir/$mode.wasm" > "$out/$engine-$mode-wiki-$order.jsonl"
+        "$engine" corpora/utf-as/run.mjs "$dir/$baseline.wasm" "$dir/$mode.wasm" > "$out/$engine-$mode-wiki-$order.jsonl"
       fi
     done
   done
   if [ -n "$wago" ]; then
     "$wago" "build/utf-fixed-width/$arch-wago" "$payloads" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
-      control "$@" > "$out/wago-plain-wiki-$order.jsonl"
+      "$baseline" "$@" > "$out/wago-plain-wiki-$order.jsonl"
   fi
 done
