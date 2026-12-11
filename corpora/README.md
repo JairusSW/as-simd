@@ -27,6 +27,8 @@ For the current scalar-only x64 cohort, run `sh corpora/applications/packed.sh b
 
 The byte-window corpus compares native SIMD, two-word SWAR, optimized unsigned byte extrema and handwritten load reuse on V8, JavaScriptCore and Wago. [Throughput and reproduction](byte-windows).
 
+The UTF-8 byte-shift corpus compares the automatic carry schedule with handwritten validator loops and tests byte shifts in GF(256) recovery. [Throughput and reproduction](utf-as/byte-shift).
+
 The text-mask corpus compares boolean SIMD tests and deferred lane masks in the full json-as typed parser and public utf-as validator. [Throughput and reproduction](text-masks).
 
 The map-fusion corpus compares SIMD image and audio pipelines with handwritten fused loops and automatic fusion across V8, JavaScriptCore and Wago. It includes pipelines that write a buffer and compute its peak or sum. [Throughput and reproduction](map-fusion).
