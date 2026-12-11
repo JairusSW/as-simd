@@ -35,7 +35,8 @@ fi
 if [ "${JSON_MEASURE:-both}" != js ]; then
   for order in forward reverse; do
     for model in ${JSON_WAGO_MODELS:-canada citm_catalog twitter}; do
-      AS_SIMD_JSON_PHASE=serialize "$wago" "$root/$arch/wago" "$payloads" "$order" "$revision"         "$model" plain control gp simd both > "$out/wago-$model-$order.jsonl"
+      AS_SIMD_JSON_PHASE=serialize "$wago" "$root/$arch/wago" "$payloads" "$order" "$revision" \
+        "$model" ${JSON_WAGO_PROFILES:-plain control gp simd both} > "$out/wago-$model-$order.jsonl"
     done
   done
 fi

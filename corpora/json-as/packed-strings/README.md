@@ -20,6 +20,24 @@ unaligned inputs, memory-page boundaries, overlapping spans, and partial
 writes before traps. Set `AS_SIMD_PACKED_JSON_STRINGS=gp|simd|both` to
 select the corresponding transform schedule.
 
+## M4 Max measurements
+
+| Workload | Runtime | Current transform → packed SIMD | Speedup |
+| --- | --- | ---: | ---: |
+| Short clean Twitter strings | V8 | 2,356 → 2,894 MiB/s | 1.23× |
+| Short clean Twitter strings | JavaScriptCore | 1,795 → 3,173 MiB/s | 1.77× |
+| Complete Twitter serialization | V8 | 3,972 → 3,897 MiB/s | 0.98× |
+| Complete Twitter serialization | JavaScriptCore | 2,658 → 2,825 MiB/s | 1.06× |
+| Complete CITM serialization | Wago | 2,228 → 1,971 MiB/s | 0.88× |
+
+The GP and combined candidates did not consistently improve complete
+serialization. The three schedules remain opt-in. The pinned ARM64 Wago
+compiler failed register allocation for every Twitter build, including the
+controls, and for the plain Canada build. The transformed Canada builds
+compiled and ran, ranging from 306 to 310 MiB/s.
+[JavaScript samples](results/arm64/js), [Wago Canada](results/arm64/wago-canada),
+[Wago CITM](results/arm64/wago-citm).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and a sibling json-as checkout with installed
@@ -45,4 +63,9 @@ input. The short-string measurement reports MiB/s of UTF-16 input.
 
 Set `JSON_MEASURE=js` or `JSON_MEASURE=wago` on both the capture and
 report commands to run each independently. Set `JSON_WAGO_MODELS` to a
-space-separated list to restrict Wago to the supported models.
+space-separated list to restrict Wago to the supported models. For ARM64
+Canada, use `JSON_WAGO_MODELS=canada JSON_WAGO_PROFILES="control gp simd both"`.
+
+Run `node corpora/json-as/packed-strings/verify.mjs "$arch" v8 simd` to
+compare the automatic writer body with its handwritten counterpart and
+rerun the correctness check.

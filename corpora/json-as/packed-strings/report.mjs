@@ -21,6 +21,8 @@ function rows(name) {
 const profiles = ["plain", "control", "gp", "simd", "both"];
 const measure = process.env.JSON_MEASURE ?? "both";
 const wagoModels = (process.env.JSON_WAGO_MODELS ?? "canada citm_catalog twitter").split(/\s+/);
+const wagoProfiles = (process.env.JSON_WAGO_PROFILES ?? profiles.join(" ")).split(/\s+/);
+assert.ok(wagoProfiles.includes("control"));
 const moduleHash = (engine, model, profile) => hash(readFileSync(join(root, arch, engine,
   model + "-" + profile + ".wasm")));
 
@@ -34,9 +36,9 @@ for (const model of ["canada", "citm_catalog", "twitter", "raw"]) {
   const directions = ["forward", "reverse"];
   if (measure !== "js" && wagoModels.includes(model)) {
     const inputs = directions.map(order => rows("wago-" + model + "-" + order));
-    const rates = Object.fromEntries(profiles.map(profile => {
+    const rates = Object.fromEntries(wagoProfiles.map(profile => {
       const samples = inputs.map((input, i) => {
-        assert.deepEqual(input.map(row => row.profile).sort(), profiles.toSorted());
+        assert.deepEqual(input.map(row => row.profile).sort(), wagoProfiles.toSorted());
         const row = input.find(row => row.profile === profile);
         assert.equal(row.engine, "Wago");
         assert.equal(row.order, directions[i]);
