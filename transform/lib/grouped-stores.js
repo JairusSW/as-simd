@@ -19,7 +19,7 @@ class HoistVectorLoads extends ExpressionRewriter {
         return this.module.local.get(local, b.v128);
     }
 }
-export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyStore, selection, maxBlocks) {
+export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyAt, selection, maxBlocks) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -111,10 +111,12 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 return false;
         }
     }
-    const tiled = kind === "tiles" || kind === "tiles-desc";
+    const compactPipeline = kind === "pipeline-compact";
+    const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline;
+    const tiled = kind === "tiles" || kind === "tiles-desc" || pipelined;
     const paired = kind === "pairs" || kind === "pairs-desc";
     const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
-        kind === "tiles-desc" || kind === "pairs-desc";
+        kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
     const groupLoads = kind === "loads" || descending || tiled || paired;
     if (!independent(store.value) || !reads.size ||
         (groupLoads && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
@@ -141,7 +143,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const iterationLoads = [];
     const bodySchedule = [];
     for (let i = 0; i < width; ++i) {
-        const operation = copyStore(body[0], strides, i);
+        const operation = copyAt(body[0], strides, i);
         const copy = b.getExpressionInfo(operation);
         if (wordGroup && (kind === "gp" || i % 2 === 0)) {
             for (const offset of [0, 8]) {
@@ -170,22 +172,27 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         iterationLoads.reverse();
         stores.reverse();
     }
+    const prefix = [];
+    let lastPair = [];
     if (tiled || paired) {
         const pair = 2;
         const order = descending ? [1, 0] : [0, 1];
         for (let start = 0; start < width; start += pair) {
+            const before = pipelined && start === 0 ? prefix : bodySchedule;
             for (let input = 0; input < loadCount; ++input)
                 for (const index of order)
-                    bodySchedule.push(iterationLoads[start + index][input]);
+                    before.push(iterationLoads[start + index][input]);
             if (paired || start) {
                 const first = paired ? start : start - pair;
                 for (const index of order)
                     bodySchedule.push(stores[first + index]);
             }
         }
-        if (tiled)
-            for (const index of order)
-                bodySchedule.push(stores[width - pair + index]);
+        if (tiled) {
+            lastPair = order.map(index => stores[width - pair + index]);
+            if (!pipelined)
+                bodySchedule.push(...lastPair);
+        }
     }
     else {
         if (groupLoads) {
@@ -202,11 +209,38 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         ? [m.br(label, m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32))]
         : [m.local.set(count, m.i32.sub(getCount(), m.i32.const(width))), m.br(label, canGroup())];
     const advance = [...strides.keys()].map((i) => m.local.set(i, m.i32.add(get(i), m.i32.const(width * 16))));
-    const loop = m.loop(label, m.block(null, [
-        ...bodySchedule,
-        ...advance,
-        ...backedge,
-    ]));
+    let loop;
+    if (pipelined) {
+        const nextLoads = prefix.map(load => copyAt(load, strides, width));
+        if (compactPipeline) {
+            const drain = label + "-drain";
+            loop = m.block(null, [
+                ...prefix,
+                m.block(drain, [m.loop(label, m.block(null, [
+                        ...bodySchedule,
+                        m.br(drain, m.i32.eqz(m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32))),
+                        ...nextLoads,
+                        ...lastPair.map(operation => m.copyExpression(operation)),
+                        ...advance.map(operation => m.copyExpression(operation)),
+                        m.br(label),
+                    ]))]),
+                ...lastPair,
+                ...advance,
+            ]);
+        }
+        else {
+            loop = m.block(null, [
+                ...prefix,
+                m.if(m.local.tee(savedCount, m.i32.sub(groups(), m.i32.const(1)), b.i32), m.loop(label, m.block(null, [...bodySchedule, ...nextLoads, ...lastPair, ...advance, ...backedge]))),
+                ...bodySchedule.map(operation => m.copyExpression(operation)),
+                ...lastPair.map(operation => m.copyExpression(operation)),
+                ...advance.map(operation => m.copyExpression(operation)),
+            ]);
+        }
+    }
+    else {
+        loop = m.loop(label, m.block(null, [...bodySchedule, ...advance, ...backedge]));
+    }
     const minBlocks = kind === "bitwise-loads-desc" ? 4096 :
         selection === "i16-pair" ? 1024 : counted ? 256 : width * 4;
     const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
