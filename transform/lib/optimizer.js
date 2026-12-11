@@ -22,6 +22,7 @@ import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import { firstLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared-mask.js";
+import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { groupAsciiRuns } from "./ascii-runs.js";
@@ -103,6 +104,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
+    narrowShifts = process.env["AS_SIMD_BYTE_LANE_SHIFTS"] === "1";
     thresholds = simdTarget() === "x64" &&
         process.env["AS_SIMD_SIGN_THRESHOLDS"] !== "0";
     composePermutations = process.env["AS_SIMD_PERMUTATIONS"] !== "0";
@@ -241,6 +243,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.narrowShifts)
+                    rewritten = narrowByteShift(this.module, expr);
+                if (rewritten !== expr)
+                    break;
                 if (this.extractMasks)
                     rewritten = fuseExtractMask(this.module, expr);
                 if (rewritten !== expr)
