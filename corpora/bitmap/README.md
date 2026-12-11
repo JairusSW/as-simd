@@ -174,7 +174,10 @@ At 1 MiB and 1% active chunks, sampling reached 1.67–2.08× the
 existing optimizer on V8, 1.86–1.93× on JavaScriptCore, and
 1.22–1.33× on Wago across the three workloads. The dense 1 MiB
 comparisons stayed within 4.3% of the existing optimizer across those
-runtimes. [M4 sampling measurements](results/arm64-adaptive).
+runtimes. At the 4 KiB cutoff, the 1%-active workloads gained 17–59%
+on V8, 25–30% on JavaScriptCore, and 1–7% on Wago. Dense 4 KiB inputs
+stayed within 4% across all three runtimes.
+[M4 sampling measurements](results/arm64-adaptive).
 
 ## Reproduce
 
