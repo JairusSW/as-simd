@@ -41,6 +41,14 @@ from 24,316 to 11,634 bytes.
 [M4 JavaScriptCore](../results/arm64-swar-byte-counts-bun-prior-forward-1048576.jsonl),
 [M4 Wago](../results/arm64-swar-byte-counts-wago-forward-1048576.jsonl).
 
+The single-popcount experiment combines the high word's flags with the
+low word's flags in adjacent bit positions. At 1 MiB it changed scanner
+throughput by −1.5% to +0.2% across the Ryzen engines. On M4 it gained
+4.1% in JavaScriptCore and 2.7% in Wago, while V8 hex counting lost 17%.
+The default keeps the two counts. [Ryzen packed Wago](../results/x64-swar-byte-counts-packed-wago-forward-1048576.jsonl),
+[M4 packed V8](../results/arm64-swar-byte-counts-packed-node-value-forward-1048576.jsonl),
+[M4 packed JavaScriptCore](../results/arm64-swar-byte-counts-packed-bun-value-forward-1048576.jsonl).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the
