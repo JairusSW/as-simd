@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 
-const [input, results, suite = "widths"] = process.argv.slice(2);
+const [input, results, suite = "widths", modules = "build/v8-streams"] = process.argv.slice(2);
 assert.ok(["widths", "adaptive", "hand"].includes(suite));
 const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = digest(input);
@@ -12,7 +12,7 @@ const profiles = {
   hand: ["hand", "adaptive"],
   widths: ["plain", "hand", "control", "compact", "pairs2", "no-short-pairs"],
 }[suite];
-const hashes = Object.fromEntries(profiles.map(profile => [profile, digest(`build/v8-streams/${profile}.wasm`)]));
+const hashes = Object.fromEntries(profiles.map(profile => [profile, digest(`${modules}/${profile}.wasm`)]));
 const unary = new Set(["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias", "complexConjugate", "packedByteSwap"]);
 const median = samples => {
   assert.equal(samples.length, 9);

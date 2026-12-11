@@ -124,4 +124,5 @@ single-input loops, or `2` for two-vector groups. To reproduce the size sweep, p
 `adaptive` as the third argument to the measurement and reporting scripts
 and use a separate output directory. Pass `hand` to compare the selected
 schedule directly with handwritten SIMD at 64 KiB and 1 MiB. Compact loops
-still apply eligible bulk-memory rewrites.
+still apply eligible bulk-memory rewrites. The optional fourth argument
+to both scripts selects a separate Wasm build directory.

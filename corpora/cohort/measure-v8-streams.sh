@@ -3,6 +3,7 @@ set -eu
 input=$1
 out=$2
 suite=${3:-widths}
+modules=${4:-build/v8-streams}
 mkdir -p "$out"
 case "$suite" in
   widths|hand) sizes="65536 1048576" ;;
@@ -23,8 +24,8 @@ for tier in default turbofan; do
   for size in $sizes; do
     for order in forward reverse; do
       for pair in $comparisons; do
-        before="build/v8-streams/${pair%:*}.wasm"
-        after="build/v8-streams/${pair#*:}.wasm"
+        before="$modules/${pair%:*}.wasm"
+        after="$modules/${pair#*:}.wasm"
         if [ "$order" = forward ]; then set -- "$before" "$after"; else set -- "$after" "$before"; fi
         if [ "$tier" = turbofan ]; then set -- --no-liftoff corpora/applications/run.mjs "$@";
         else set -- corpora/applications/run.mjs "$@"; fi
