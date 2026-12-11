@@ -28,15 +28,20 @@ for target in "$@"; do
       --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
   done
   case "$target" in
-    arm64-*|x64-v8) selected=fused-packed;;
-    *) selected=batch;;
+    arm64-v8|arm64-jsc|x64-v8) selected=pack-shared;;
+    arm64-wago) selected=fused-packed;;
+    x64-wago) selected=batch;;
   esac
   (
     unset AS_SIMD_WORD_SCAN_FUSION AS_SIMD_WORD_BYTE_COUNTS
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" "$src" --config none --disable simd -O3 \
       --exportRuntime --transform ./transform -o "$dir/default.wasm"
   )
-  cmp "$dir/$selected.wasm" "$dir/default.wasm"
+  if [ "$target" = x64-jsc ]; then
+    node corpora/text-statistics/check-adaptive.mjs "$dir"
+  else
+    cmp "$dir/$selected.wasm" "$dir/default.wasm"
+  fi
   node corpora/text-statistics/check.mjs "$dir"/*.wasm
   awk '
     function check() { if (body && (loads != 2 || loops != 1)) bad = 1; }

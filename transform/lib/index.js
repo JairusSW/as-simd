@@ -180,8 +180,7 @@ export default class AsSimdTransform extends Transform {
         module.runPasses(CLEANUP_PASSES);
         let wordScans = 0;
         const wordScanSchedule = wordScanSetting(speedBuild);
-        if (["1", "batch", "pack", "batch-shared", "pack-shared"].includes(wordScanSchedule ?? "") &&
-            wordScanSchedule !== undefined &&
+        if (wordScanSchedule && ["1", "batch", "pack", "batch-shared", "pack-shared", "adaptive"].includes(wordScanSchedule) &&
             !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 | binaryen.Features.MultiMemory)) &&
             module.hasMemory() && !module.getMemoryInfo().shared) {
             const scans = new WordScanFusion(module, wordScanSchedule);

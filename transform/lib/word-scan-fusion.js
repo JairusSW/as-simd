@@ -18,7 +18,11 @@ export function wordScanSetting(speedBuild) {
     if (!speedBuild || (target !== "arm64" && target !== "x64") ||
         (engine !== "v8" && engine !== "jsc" && engine !== "wago"))
         return;
-    return target === "arm64" || engine === "v8" ? "pack" : "batch";
+    if (engine === "v8" || (target === "arm64" && engine === "jsc"))
+        return "pack-shared";
+    if (target === "x64" && engine === "jsc")
+        return "adaptive";
+    return target === "arm64" ? "pack" : "batch";
 }
 function as(expr, id) {
     return b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
@@ -228,13 +232,15 @@ export class WordScanFusion extends ExpressionRewriter {
         const indices = new Set(scans.map(part => part.index));
         indices.delete(index);
         const masks = scans.map(part => packedMasks(part.delta));
-        const common = this.schedule.endsWith("-shared") ? sharedCount(masks) : undefined;
+        const adaptive = this.schedule === "adaptive";
+        const common = adaptive || this.schedule.endsWith("-shared") ? sharedCount(masks) : undefined;
+        const schedule = adaptive ? (common ? "pack" : "batch") : this.schedule;
         const masksFor = (i) => {
             if (!common || i !== common.whole)
                 return masks[i]?.map(mask => shared.replace(mask));
             return words.map(word => this.residual(m.local.get(word, b.i64), common.residual));
         };
-        const grouped = this.schedule.startsWith("batch") && masks.every(mask => mask !== undefined)
+        const grouped = schedule.startsWith("batch") && masks.every(mask => mask !== undefined)
             ? this.batched(scans, masksFor, loads, next, slot, common) : [];
         const earlier = common ? slot(b.i32) : undefined;
         const order = scans.map((_, i) => i);
@@ -245,7 +251,7 @@ export class WordScanFusion extends ExpressionRewriter {
         const updates = order.map(i => {
             const part = scans[i];
             const mask = masks[i];
-            let count = (this.schedule.startsWith("pack") || common) && mask
+            let count = (schedule.startsWith("pack") || common) && mask
                 ? this.pack(masksFor(i))
                 : shared.replace(part.delta);
             if (common && earlier !== undefined) {
