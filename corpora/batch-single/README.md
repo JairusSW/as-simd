@@ -78,8 +78,8 @@ escape result from 55% of the prior control in the first sweep to
 
 ## Counting nonmatches
 
-When a batch counts a byte inequality, the ARM64 V8 and JavaScriptCore
-profiles count equality instead and subtract from the batch size once.
+When a batch counts a byte inequality, the ARM64 V8, JavaScriptCore, and
+Wago profiles count equality instead and subtract from the batch size once.
 The build verifies that only the URI and Base64 scanners change in the
 24-program cohort. Their 1 MiB rates on M4 Max were:
 
@@ -89,8 +89,11 @@ The build verifies that only the URI and Base64 scanners change in the
 | V8 | Base64 alphabet | 29,641 MiB/s | 33,722 MiB/s | 13.8% |
 | JavaScriptCore | URI unreserved | 29,395 MiB/s | 33,485 MiB/s | 13.9% |
 | JavaScriptCore | Base64 alphabet | 29,488 MiB/s | 33,506 MiB/s | 13.6% |
+| Wago | URI unreserved | 28,903 MiB/s | 32,754 MiB/s | 13.3% |
+| Wago | Base64 alphabet | 28,456 MiB/s | 32,064 MiB/s | 12.7% |
 
-The 64 KiB pairs gained 13–14% as well. [Raw samples and paired rates](misses-results/arm64).
+The 64 KiB pairs gained 12–14%. [V8 and JavaScriptCore](misses-results/arm64),
+[Wago](misses-results/arm64-wago).
 Set `AS_SIMD_BATCH_COUNT_MISSES=0` to restore the former schedule or
 `1` to measure the equality-based schedule on other profiles.
 
@@ -101,6 +104,17 @@ sh corpora/batch-single/build.sh "$arch" misses
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: count nonmatches' -- \
   sh corpora/batch-single/measure.sh "$arch" build/twitter.min.json "$out" - --misses 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+To run the Wago pair, reuse the ARM64 modules from the build above. The
+cohort runner calls the prior optimized control `plain` in this comparison.
+
+```sh
+export AS_SIMD_COHORT_DIR=build/batch-single-misses/arm64/wago
+out=build/batch-single-misses/results-arm64-wago
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago count nonmatches' -- \
+  sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$out" wago "$WAGO_RUNNER"
+node corpora/cohort/report.mjs arm64 build/twitter.min.json "$out" wago
 ```
 
 ## Reproduce

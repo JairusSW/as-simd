@@ -7,7 +7,9 @@ asc=node_modules/.bin/asc
 mkdir -p "$root"
 if [ "${2:-}" = misses ]; then
   root=build/batch-single-misses/$arch
-  for engine in v8 jsc; do
+  engines="v8 jsc"
+  if [ "$arch" = arm64 ]; then engines="$engines wago"; fi
+  for engine in $engines; do
     dir="$root/$engine"
     mkdir -p "$dir"
     "$asc" corpora/handwritten/index.ts --config none --enable simd -O3 --exportRuntime -o "$dir/hand.wasm"
@@ -30,6 +32,21 @@ if [ "${2:-}" = misses ]; then
     chosen=control
     if [ "$arch" = arm64 ]; then chosen=misses; fi
     cmp "$dir/default.wasm" "$dir/$chosen.wasm"
+    if [ "$engine" = wago ]; then
+      cp "$dir/control.wasm" "$dir/plain.wasm"
+      cp "$dir/misses.wasm" "$dir/wago.wasm"
+      node --input-type=module - "$dir" <<'JS'
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+const dir = process.argv[2];
+const sha256 = Object.fromEntries(["plain", "hand", "wago"].map(profile =>
+  [profile, createHash("sha256").update(readFileSync(`${dir}/${profile}.wasm`)).digest("hex")]));
+const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+const asc = execFileSync("node_modules/.bin/asc", ["--version"], { encoding: "utf8" }).trim();
+writeFileSync(`${dir}/manifest.json`, JSON.stringify({ arch: "arm64", commit, asc, sha256 }, null, 2) + "\n");
+JS
+    fi
   done
   exit
 fi

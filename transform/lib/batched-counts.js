@@ -300,7 +300,8 @@ export function batchMaskCounts(m, func, body, pos, label, enough, copyAt, singl
     const lanes = updates[0].lanes === 16 ? m.i16x8 : m.i8x16;
     const missOption = process.env["AS_SIMD_BATCH_COUNT_MISSES"];
     const engine = process.env["AS_SIMD_ENGINE"];
-    const preferMisses = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
+    const preferMisses = simdTarget() === "arm64" &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
     const countMisses = !!single && !single.affineStep &&
         (missOption === "1" || (missOption === undefined && preferMisses));
     const equal = countMisses ? equalInsteadOfNotEqual(m, updates[0].predicate) : 0;

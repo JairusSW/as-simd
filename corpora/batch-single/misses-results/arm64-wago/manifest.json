@@ -1,0 +1,10 @@
+{
+  "arch": "arm64",
+  "commit": "4261222f676cc277ac8258ca5c93129bfdb7c4e4",
+  "asc": "Version 0.28.20",
+  "sha256": {
+    "plain": "b4059a17f527844e547cb2a35b6cd017d0d2d447965879dd945220e9ecf51406",
+    "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+    "wago": "22ab7650dbd5fc8cccb8ec19977de19bf8c42e17218a319c71285ad879695b5e"
+  }
+}
