@@ -159,7 +159,9 @@ export default class AsSimdTransform extends Transform {
                 !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
                 const maps = new VectorMapFusion(module);
                 maps.run();
-                mapsFused = maps.rewrites;
+                mapsFused = maps.rewrites + maps.scanRewrites;
+                if (debug && maps.scanRewrites)
+                    console.error(`[as-simd] fused ${maps.scanRewrites} groups of text scans`);
             }
             if (process.env["AS_SIMD_SHUFFLE_WIDEN"] !== "0") {
                 const widener = new ShuffleWidener(module);

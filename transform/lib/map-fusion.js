@@ -151,6 +151,108 @@ function reductionLoop(seed, init, expr, dst, allowCount) {
         return;
     return { ...loop, offset: undefined, accumulator: update.index, value: update.value, seed, reads: inputs.reads, mask };
 }
+function scanLoop(init, expr) {
+    const loop = countedLoop(init, expr);
+    if (!loop)
+        return;
+    const { index, write } = loop;
+    const update = node(write, b.LocalSetId);
+    if (!update || update.isTee)
+        return;
+    const mask = countPredicate(update.value, update.index);
+    if (!mask || mask.op !== b.BitmaskVecI8x16)
+        return;
+    let source;
+    let scratch;
+    function predicate(value) {
+        const n = b.getExpressionInfo(value);
+        if (n.type !== b.v128)
+            return false;
+        switch (n.id) {
+            case b.ConstId:
+                return true;
+            case b.LoadId: {
+                const load = n;
+                const ptr = binary(load.ptr, b.AddInt32);
+                if (source !== undefined || load.bytes !== 16 || load.offset || load.isAtomic ||
+                    !ptr || !scale(ptr.right, index))
+                    return false;
+                source = local(ptr.left);
+                return source !== undefined;
+            }
+            case b.LocalSetId: {
+                const set = n;
+                if (!set.isTee || b.getExpressionId(set.value) !== b.LoadId || !predicate(set.value))
+                    return false;
+                scratch = set.index;
+                return true;
+            }
+            case b.LocalGetId:
+                return n.index === scratch;
+            case b.BinaryId: {
+                const op = n;
+                return predicate(op.left) && predicate(op.right);
+            }
+            case b.UnaryId: {
+                const unary = n;
+                return unary.op === b.SplatVecI8x16 && !!node(unary.value, b.ConstId) || predicate(unary.value);
+            }
+            default:
+                return false;
+        }
+    }
+    if (!predicate(mask.value) || source === undefined)
+        return;
+    return { ...loop, source, mask, scratch, accumulator: update.index, value: update.value };
+}
+const byteComparisons = new Set([b.EqVecI8x16, b.NeVecI8x16,
+    b.LtSVecI8x16, b.LtUVecI8x16, b.LeSVecI8x16, b.LeUVecI8x16,
+    b.GtSVecI8x16, b.GtUVecI8x16, b.GeSVecI8x16, b.GeUVecI8x16]);
+function isByteMask(expr) {
+    const value = node(expr, b.BinaryId);
+    if (value)
+        return byteComparisons.has(value.op) ||
+            ([b.AndVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
+                isByteMask(value.left) && isByteMask(value.right));
+    const unary = node(expr, b.UnaryId);
+    return unary?.op === b.NotVec128 && isByteMask(unary.value);
+}
+function splatByte(expr, byte) {
+    const splat = node(expr, b.UnaryId);
+    if (splat?.op === b.SplatVecI8x16) {
+        const value = node(splat.value, b.ConstId)?.value;
+        return typeof value === "number" && (value & 255) === byte;
+    }
+    const literal = node(expr, b.ConstId);
+    return literal?.type === b.v128 && Array.isArray(literal.value) && literal.value.every(v => v === byte);
+}
+function isContinuationMask(scan) {
+    if (scan.scratch !== undefined)
+        return false;
+    const eq = binary(scan.mask.value, b.EqVecI8x16);
+    if (!eq || !splatByte(eq.right, 128))
+        return false;
+    const masked = binary(eq.left, b.AndVec128);
+    return !!masked && b.getExpressionId(masked.left) === b.LoadId && splatByte(masked.right, 192);
+}
+function scanGroup(children, start) {
+    const scans = [];
+    for (let i = start; i + 1 < children.length && scans.length < 4; i += 2) {
+        const scan = scanLoop(children[i], children[i + 1]);
+        const first = scans[0];
+        if (!scan || (first && (scan.source !== first.source || scan.blocks !== first.blocks)))
+            break;
+        const group = [...scans, scan];
+        const indices = new Set(group.map(other => other.index));
+        const control = new Set([scan.source, scan.blocks, ...indices]);
+        const accumulators = new Set(group.map(other => other.accumulator));
+        if (indices.has(scan.source) || indices.has(scan.blocks) || accumulators.size !== group.length ||
+            group.some(other => control.has(other.accumulator)))
+            break;
+        scans.push(scan);
+    }
+    return scans;
+}
 function loopLocals(stages) {
     const indices = new Set(stages.map(stage => stage.index));
     const offsets = new Set(stages.flatMap(stage => stage.offset === undefined ? [] : [stage.offset]));
@@ -189,6 +291,8 @@ function packedMaskCount(m, op, values) {
 }
 export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
+    scanRewrites = 0;
+    scanSchedule = process.env["AS_SIMD_SCAN_FUSION"];
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
     statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
@@ -204,6 +308,15 @@ export class VectorMapFusion extends ExpressionRewriter {
         for (let i = 0; i < children.length; ++i) {
             const first = mapLoop(children[i], children[i + 1]);
             if (!first || !invariantBases([first])) {
+                if (this.scanSchedule === "1" || this.scanSchedule === "mixed" || this.scanSchedule === "batch") {
+                    const scans = scanGroup(children, i);
+                    if (scans.length > 1) {
+                        merged.push(this.fuseScans(scans));
+                        this.scanRewrites++;
+                        i += scans.length * 2 - 1;
+                        continue;
+                    }
+                }
                 merged.push(children[i]);
                 continue;
             }
@@ -240,6 +353,75 @@ export class VectorMapFusion extends ExpressionRewriter {
             i = end - 1;
         }
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
+    }
+    fuseScans(scans) {
+        const m = this.module;
+        const [first] = scans;
+        const api = b;
+        const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
+        const shared = slot(b.v128);
+        const read = (n) => m.local.get(n, b.i32);
+        const address = m.i32.add(read(first.source), m.i32.shl(read(first.index), m.i32.const(4)));
+        const substitute = new SubstituteLoad(m);
+        const label = first.label + "-as-simd-fused-scan";
+        const increment = m.local.set(first.index, m.i32.add(read(first.index), m.i32.const(1)));
+        const scalar = this.scanSchedule === "mixed" ? scans.find(isContinuationMask) : undefined;
+        const updates = scans.map(scan => {
+            if (scan !== scalar)
+                return m.local.set(scan.accumulator, substitute.replace(scan.value, [m.local.get(shared, b.v128)]));
+            const bits = (offset) => {
+                const word = slot(b.i64);
+                const load = m.local.tee(word, m.i64.load(offset, 1, m.copyExpression(address)), b.i64);
+                const shifted = m.i64.shl(m.local.get(word, b.i64), m.i64.const(1));
+                const leading = m.i64.and(load, m.i64.xor(shifted, m.i64.const(-1)));
+                return m.i64.popcnt(m.i64.and(leading, m.i64.const(BigInt.asIntN(64, 0x8080808080808080n))));
+            };
+            const count = m.i32.wrap(m.i64.add(bits(0), bits(8)));
+            return m.local.set(scan.accumulator, m.i32.add(read(scan.accumulator), count));
+        });
+        const loop = m.loop(label, m.if(m.i32.lt_u(read(first.index), read(first.blocks)), m.block(null, [
+            m.local.set(shared, m.v128.load(0, 1, address)), ...updates, increment, m.br(label),
+        ])));
+        const otherIndices = new Set(scans.map(scan => scan.index));
+        otherIndices.delete(first.index);
+        const batch = this.scanSchedule === "batch" && scans.every(scan => isByteMask(scan.mask.value))
+            ? this.batchScans(scans, shared, address, substitute, label, slot) : [];
+        return m.block(null, [
+            m.local.set(first.index, m.i32.const(0)), ...batch,
+            loop, ...[...otherIndices].map(index => m.local.set(index, read(first.index))),
+        ]);
+    }
+    batchScans(scans, shared, address, substitute, label, slot) {
+        const m = this.module;
+        const { blocks, index } = scans[0];
+        const read = (n) => m.local.get(n, b.i32);
+        const vector = (n) => m.local.get(n, b.v128);
+        const enough = () => m.i32.ge_u(m.i32.sub(read(blocks), read(index)), m.i32.const(128));
+        const end = slot(b.i32);
+        const sums = scans.map(() => slot(b.v128));
+        const tmp = slot(b.v128);
+        const outer = label + "-batch";
+        const inner = outer + "-group";
+        const steps = [0, 16, 32, 48].flatMap(offset => [
+            m.local.set(shared, m.v128.load(0, 1, m.i32.add(m.copyExpression(address), m.i32.const(offset)))),
+            ...scans.map((scan, i) => m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), substitute.replace(scan.mask.value, [vector(shared)])))),
+        ]);
+        const flush = scans.flatMap((scan, i) => {
+            const lane = (n) => m.i32x4.extract_lane(vector(tmp), n);
+            return [
+                m.local.set(tmp, m.i32x4.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(vector(sums[i])))),
+                m.local.set(scan.accumulator, m.i32.add(read(scan.accumulator), m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3))))),
+            ];
+        });
+        return [m.if(enough(), m.loop(outer, m.block(null, [
+                ...sums.map(sum => m.local.set(sum, m.v128.const(Array(16).fill(0)))),
+                m.local.set(end, m.i32.add(read(index), m.i32.const(128))),
+                m.loop(inner, m.block(null, [...steps,
+                    m.local.set(index, m.i32.add(read(index), m.i32.const(4))),
+                    m.br(inner, m.i32.ne(read(index), read(end))),
+                ])),
+                ...flush, m.br(outer, enough()),
+            ])))];
     }
     fuse(stages, original, reductions) {
         const m = this.module;

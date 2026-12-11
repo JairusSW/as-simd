@@ -52,9 +52,13 @@ func main() {
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	adlerGroups := len(os.Args) == 6 && os.Args[5] == "adler-groups"
+	textStatistics := len(os.Args) == 6 && os.Args[5] == "text-statistics"
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "text-statistics":
+			profiles = []string{"plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"}
+			kernels = []string{"summarizeJson", "summarizeCsv"}
 		case "adler-groups":
 			profiles = []string{"plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"}
 			kernels = []string{"encodeStored"}
@@ -157,7 +161,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups) {
+			(suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || textStatistics) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -242,7 +246,7 @@ func main() {
 	zeroes := make([]byte, outSize)
 	for _, kernel := range kernels {
 		arguments := func(v variant) []uint64 {
-			if mapFusion {
+			if mapFusion || textStatistics {
 				return []uint64{v.args[0], v.args[1], v.args[3]}
 			}
 			if slices.Contains(scalar, kernel) {
