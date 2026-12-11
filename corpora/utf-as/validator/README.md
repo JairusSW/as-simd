@@ -13,8 +13,8 @@ Enable the rule with `AS_SIMD_ASCII_RUNS=1` and the deployment architecture and
 engine hints. The x64 V8 profile uses 128-byte groups. JavaScriptCore and ARM64
 use 256-byte groups. x64 Wago uses 256-byte groups with an offset relative to
 the original base address. The explicit `1` preset uses adaptive retry.
-The ARM64 Wago default uses the 256-byte relative-offset groups with fixed
-retry. [Current throughput and reproduction](../native-dirty#arm64-wago-default).
+The x64 and ARM64 Wago defaults use the 256-byte relative-offset groups
+with fixed retry. [Current throughput and reproduction](../native-dirty#wago-defaults).
 Explicit settings
 `2`, `4`, `offset2`, and `offset4` select the measured schedules.
 `AS_SIMD_ASCII_RETRY=512` selects the original fixed delay.

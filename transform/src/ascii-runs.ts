@@ -72,7 +72,9 @@ export function asciiRunMode(): string {
   const explicit = process.env["AS_SIMD_ASCII_RUNS"];
   if (explicit !== undefined) return explicit;
   if (tunedAsciiRuns() || tunedX64Validator()) return "1";
-  return simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago" ? "offset4" : "";
+  const target = simdTarget();
+  return (target === "arm64" || target === "x64") && process.env["AS_SIMD_ENGINE"] === "wago"
+    ? "offset4" : "";
 }
 
 function asciiSchedule() {

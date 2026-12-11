@@ -83,14 +83,14 @@ The capture uses the three JSON payloads from json-as revision
 [the archived samples](ascii-results) as the report directory to verify
 both orders against rebuilt Wasm.
 
-### ARM64 Wago default
+### Wago defaults
 
-ARM64 Wago now uses 256-byte ASCII groups with relative offsets and a
-fixed 512-byte delay after a failed probe. The normal build is
-byte-identical to the timed `offset4` module. Set
+Wago on x64 and ARM64 now uses 256-byte ASCII groups with relative
+offsets and a fixed 512-byte delay after a failed probe. Each default
+build is byte-identical to its timed `offset4` module. Set
 `AS_SIMD_ASCII_RUNS=0` to isolate the previous transform. The standalone
-24-program ARM64 cohort compiled to identical Wasm with the ASCII rule
-enabled and disabled.
+24-program cohort compiled to identical Wasm with the ASCII rule enabled
+and disabled on both targets.
 
 Complete UTF-8 validation on the M4 Max, in MiB/s:
 
@@ -107,4 +107,19 @@ The six-input geometric mean reached 1.49× plain SIMD and 1.52× the
 previous transform. Waiting for consecutive clean blocks gave 1.51×
 the previous transform with its fastest ARM64 Wago schedule. The tested
 V8 and JavaScriptCore builds favored their existing defaults.
+
+Complete UTF-8 validation on the Ryzen 7 7800X3D, in MiB/s:
+
+| Input | Plain SIMD | Previous transform | x64 Wago default |
+| --- | ---: | ---: | ---: |
+| ASCII | 40,967 | 41,005 | 75,252 |
+| Dense Unicode | 8,161 | 8,091 | 8,282 |
+| Mixed text | 15,395 | 15,295 | 13,948 |
+| Canada | 44,282 | 44,367 | 91,843 |
+| CITM Catalog | 44,391 | 44,433 | 84,711 |
+| Twitter | 20,549 | 20,240 | 21,864 |
+
+The Ryzen geometric mean reached 1.39× plain SIMD and 1.39× the
+previous transform. The default improved all three complete documents.
+The synthetic mixed-text fixture ran 9% slower than plain SIMD.
 [Paired samples](ascii-results).
