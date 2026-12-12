@@ -752,6 +752,14 @@ Wago's default issues separate GP loads and finishes 8% ahead of the
 shared-input experiment at 64 KiB. The new schedules stay opt-in.
 [M4 samples](float-fingerprint-results).
 
+At 64 KiB on Ryzen, the native defaults reached 5,282 MiB/s on V8,
+6,302 MiB/s on JavaScriptCore, and 4,777 MiB/s on Wago. They reached
+1.67×, 1.50×, and 1.03× their paired plain-SIMD baselines. Sharing
+the loads and extracting the SIMD-computed seed reached 7,019 MiB/s
+on V8 and 7,316 MiB/s on JavaScriptCore in the schedule sweep.
+Wago peaked at 5,902 MiB/s with the indexed GP chain.
+[Ryzen samples](float-fingerprint-results/x64).
+
 ```sh
 arch=arm64
 npm run build:transform
@@ -849,6 +857,11 @@ M4 was on AC power with background VM activity. The automatic builds
 matched the measured modules byte for byte.
 [Raw samples](float-lanes-results).
 
+At 64 KiB on Ryzen, retaining scalar lanes took the previous scalar
+profile from 836 to 1,831 MiB/s on V8, 986 to 2,664 MiB/s on
+JavaScriptCore, and 654 to 1,727 MiB/s on Wago.
+[Ryzen samples](float-lanes-results/x64).
+
 ```sh
 npm run build:transform
 node transform/__tests__/float-lanes.test.mjs
@@ -893,6 +906,12 @@ on JavaScriptCore, and 1.03× on Wago. The Wasm hot loop uses four
 defaults match the measured modules byte for byte.
 [Raw samples](float-fused-results).
 
+At 64 KiB on Ryzen, enabling fusion explicitly took the separate
+scalar loops from 1,839 to 1,947 MiB/s on V8, 2,712 to 2,947 MiB/s
+on JavaScriptCore, and 1,735 to 1,882 MiB/s on Wago. For comparison,
+native SIMD measured 3,110, 4,263, and 4,608 MiB/s.
+[Ryzen samples](float-fused-results/x64).
+
 ```sh
 npm run build:transform
 node transform/__tests__/word-map-fusion.test.mjs
@@ -912,6 +931,9 @@ labels that control `lanes.wasm` and the fused variant `fused.wasm`.
 On x64 the builder enables fusion explicitly for the fused variant.
 Pass `corpora/map-fanout/float-fused-results` as the report directory to
 verify the archived ARM64 samples against a matching build.
+For the Ryzen samples, build with `arch=x64` and use the `x64`
+subdirectory of each archive. The reporter accepts the same mode as
+the ARM64 readout.
 
 #### Localizing scratch in fused maps
 

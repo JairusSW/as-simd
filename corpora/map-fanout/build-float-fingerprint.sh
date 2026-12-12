@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-out=build/map-fanout/float-fingerprint
+out=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/float-fingerprint}
 src=corpora/map-fanout/float-fingerprint.ts
 asc=node_modules/.bin/asc
 mkdir -p "$out"
