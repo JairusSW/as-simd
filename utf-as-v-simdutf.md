@@ -112,6 +112,39 @@ The later paired-window decoder reaches **11,077 MiB/s** on
 supplementary UTF-8 and is now the ARM64 Wago default. The encoder
 keeps the measured code-point schedule. [Paired-window measurements](corpora/utf-as/widen-loads#paired-decoding-windows-on-arm64)
 
+### UTF without Wasm SIMD on Apple M4 Max
+
+The opt-in packed SWAR schedule transcodes four supplementary
+characters at a time using 64-bit integer instructions. The table
+shows MiB/s of input on the supplementary fixture. Both SWAR modules
+were built with SIMD disabled. Native rates use simdutf's valid-input
+API and come from the same process as the corresponding JS run.
+
+| Direction | Runtime | Stock SIMD utf-as | Stock SWAR utf-as | Packed SWAR | Native simdutf |
+| --- | --- | ---: | ---: | ---: | ---: |
+| UTF-8 → UTF-16 | V8 | 3,730 | 2,113 | **8,152** | 6,295 |
+| UTF-8 → UTF-16 | JavaScriptCore | 4,109 | 2,475 | **7,557** | 6,174 |
+| UTF-8 → UTF-16 | Wago | 2,266 | 1,139 | **5,713** | |
+| UTF-16 → UTF-8 | V8 | 1,160 | 2,545 | **8,395** | 3,811 |
+| UTF-16 → UTF-8 | JavaScriptCore | 1,503 | 2,925 | **8,693** | 3,814 |
+| UTF-16 → UTF-8 | Wago | 878 | 1,534 | **5,532** | |
+
+Packed SWAR was **3.05–5.02×** as fast as stock SWAR for
+supplementary decoding and **2.97–3.61×** for encoding. The JS
+engines reached **1.22–1.30×** native simdutf on decoding and
+**2.20–2.28×** on encoding. Against stock SWAR, decoding after
+an ASCII heading improved **2.85–4.77×**. The decoder's existing
+scalar loop still handles supplementary input immediately after
+BMP text, so that case stayed within 5% of stock SWAR. Twitter JSON
+and Chinese HTML encoding lost **7–14%** across the three runtimes,
+so the schedule remains opt-in.
+
+Captured December 12, 2026 on AC power with an active background VM,
+using as-simd at `78414827`. Each runtime checked all eight inputs in
+both directions before timing. The differential checker also covered
+every supplementary code point, malformed input, overlapping buffers,
+and memory page boundaries. [Raw samples](corpora/utf-as/native-simdutf/results/scalar-arm64)
+
 ### Reproduce the default profiles
 
 The default capture supports macOS ARM64 and Linux AMD64. Use a separate
@@ -196,6 +229,35 @@ node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" corpora/utf-as/n
 In the Wago receipts, `default-wago` identifies the control with
 both supplementary optimizations disabled. The `supplementary-1-wago`
 module represents the ARM64 profile before the paired-window decoder.
+
+### Reproduce the packed SWAR run
+
+```sh
+npm run build:transform
+AS_SIMD_UTF_NATIVE_CANDIDATES=scalar sh corpora/utf-as/native-simdutf/build.sh
+AS_SIMD_UTF_NATIVE_CANDIDATES=scalar sh corpora/utf-as/native-simdutf/build.sh --wago
+node corpora/utf-as/native-simdutf/check-swar-transcode.mjs
+export UTF_BENCH_NATIVE_BATCH=1 UTF_BENCH_LATE_RUNS=1
+export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
+out=build/utf-as-v-simdutf/scalar-arm64
+mkdir -p "$out"
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed SWAR UTF' -- sh -ec '
+  for order in forward reverse; do
+    node corpora/utf-as/native-simdutf/compare.mjs "$order" --scalar-transcode > "$1/v8-$order.jsonl"
+    bun corpora/utf-as/native-simdutf/compare.mjs "$order" --scalar-transcode > "$1/jsc-$order.jsonl"
+    "$2" build/utf-as-v-simdutf "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" \
+      "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 stock scalar-control-wago scalar-packed-wago \
+      > "$1/wago-$order.jsonl"
+  done
+' sh "$out" "$WAGO_RUNNER"
+node corpora/utf-as/native-simdutf/report.mjs "$out" --scalar-transcode
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --scalar-transcode
+```
+
+For an existing utf-as build with Wasm SIMD disabled, set
+`AS_SIMD_UTF_SWAR_TRANSCODE=1` and compile at `-O3` with the
+as-simd transform. The transform checks the upstream source
+before adding the packed loops.
 
 ## Earlier ARM64 tuning runs
 
