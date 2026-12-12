@@ -194,11 +194,14 @@ export default class AsSimdTransform extends Transform {
         }
         const wordMapFusion = process.env["AS_SIMD_WORD_MAP_FUSION"] ??
             (simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ? "1" : "0");
+        const tunedReverseWords = speedProfile && simdTarget() === "arm64" &&
+            (engine === "v8" || engine === "jsc" || engine === "wago");
+        const reverseWordBulk = (process.env["AS_SIMD_REVERSE_WORD_BULK"] ?? (tunedReverseWords ? "1" : "0")) === "1";
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
             !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), injectV128 && process.env["AS_SIMD_OPTIMIZE"] !== "0" && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
-            process.env["AS_SIMD_REVERSE_WORD_BULK"] === "1" && options.hasFeature(8) &&
+            reverseWordBulk && options.hasFeature(8) &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768));
         this.fallbackSources = fallback.rewritten;

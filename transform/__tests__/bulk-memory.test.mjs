@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 
 const out = "build/bulk-memory-tests";
 mkdirSync(out, { recursive: true });
-function compile(name, flags, src = "corpora/bulk-memory/plain.ts") {
+function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true, reverseWords = true) {
   const path = out + "/" + name;
   execFileSync(
     "node_modules/.bin/asc",
@@ -12,7 +12,7 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts") {
       src,
       "--config",
       "none",
-      "--enable",
+      simd ? "--enable" : "--disable",
       "simd",
       "-O3",
       ...flags,
@@ -23,7 +23,8 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts") {
     ],
     {
       env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1",
-        AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1" },
+        AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1",
+        AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
@@ -39,8 +40,14 @@ assert.equal(reverseWat.match(/memory\.fill/g)?.length, 1);
 for (const [name, extra] of [
   ["reverse-shared", ["--enable", "threads", "--sharedMemory", "--maximumMemory", "8"]],
   ["reverse-no-bulk", ["--disable", "bulk-memory"]],
-])
+]) {
   assert.doesNotMatch(compile(name, [...reverseOptions, ...flags, ...extra], reverseFixture), /memory\.(?:copy|fill)/);
+  const scalarFlags = [...reverseOptions, ...flags, ...extra];
+  assert.equal(
+    compile(name + "-scalar", scalarFlags, reverseFixture, false),
+    compile(name + "-scalar-control", scalarFlags, reverseFixture, false, false),
+  );
+}
 execFileSync(process.execPath, [
   "corpora/bulk-memory/check-reverse.mjs", out + "/reverse-plain.wasm", out + "/reverse-auto.wasm",
 ], { stdio: "inherit" });

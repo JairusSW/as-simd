@@ -2,7 +2,7 @@ import {
   BinaryExpression, BlockStatement, CallExpression, CommonFlags, DeclarationStatement, Expression,
   ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression,
   Node, ParameterNode, PropertyAccessExpression, Source, Statement, Token, UnaryPostfixExpression,
-  UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement,
+  TryStatement, UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordMapOffset } from "./word-map-fusion.js";
@@ -124,14 +124,15 @@ export function lowerBackwardWordLoops(source: Source, alias: string, parse: (te
     const loopSites: { loop: WhileStatement; owner: BlockStatement }[] = [];
     let nested = false;
     walk(fn.body, (node, parent) => {
-      if (node instanceof FunctionDeclaration) nested = true;
+      if (node instanceof FunctionDeclaration || (node instanceof TryStatement && node.catchVariable))
+        nested = true;
       if (node instanceof VariableDeclaration) {
         declarations.set(node.name.text, (declarations.get(node.name.text) ?? 0) + 1);
         pointers.delete(node.name.text);
         counts.delete(node.name.text);
         scalars.delete(node.name.text);
       }
-      if (node instanceof WhileStatement && parent instanceof BlockStatement)
+      if (node instanceof WhileStatement && node.range.source === source && parent instanceof BlockStatement)
         loopSites.push({ loop: node, owner: parent });
     });
     if (nested) continue;

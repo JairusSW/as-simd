@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, ParameterNode, PropertyAccessExpression, UnaryPostfixExpression, UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, ExpressionStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, ParameterNode, PropertyAccessExpression, UnaryPostfixExpression, TryStatement, UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordMapOffset } from "./word-map-fusion.js";
 const builtins = new Set(["v128", "i8x16", "memory", "load", "u64", "u32", "usize", "u8", "i8"]);
@@ -130,7 +130,7 @@ export function lowerBackwardWordLoops(source, alias, parse, injected, globalAli
         const loopSites = [];
         let nested = false;
         walk(fn.body, (node, parent) => {
-            if (node instanceof FunctionDeclaration)
+            if (node instanceof FunctionDeclaration || (node instanceof TryStatement && node.catchVariable))
                 nested = true;
             if (node instanceof VariableDeclaration) {
                 declarations.set(node.name.text, (declarations.get(node.name.text) ?? 0) + 1);
@@ -138,7 +138,7 @@ export function lowerBackwardWordLoops(source, alias, parse, injected, globalAli
                 counts.delete(node.name.text);
                 scalars.delete(node.name.text);
             }
-            if (node instanceof WhileStatement && parent instanceof BlockStatement)
+            if (node instanceof WhileStatement && node.range.source === source && parent instanceof BlockStatement)
                 loopSites.push({ loop: node, owner: parent });
         });
         if (nested)

@@ -55,3 +55,36 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 
 Set `AS_SIMD_REVERSE_BULK=0` to disable the rewrite or `1`
 to test it on another target.
+
+## The same loops without Wasm SIMD
+
+The ARM64 fallback recognizes the loops before vector operations
+are translated into packed words. It emits a single bulk operation
+for the same in-bounds spans, then publishes the saved high word
+that the final load or splat would have left for the fallback API.
+The resulting Wasm validates with SIMD disabled.
+
+At 1 MiB, each cell gives previous fallback / automatic bulk
+lowering in MiB/s. The other two copy forms are in the capture.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Backward copy | 29,847 / **78,782** | 9,404 / **80,261** | 24,446 / **61,886** |
+| Backward byte fill | 598 / **118,024** | 702 / **119,893** | 477 / **72,092** |
+
+Across the three copy forms, the 1 MiB speedups were **2.38–8.53×**
+over the previous fallback. Byte fill gained **151–197×** by
+skipping the boxed vector created on each old fallback iteration.
+All four kernels were within 3% of the previous fallback at
+256 bytes. At 1 MiB the automatic code reached **1.38–2.21×**
+the plain SIMD loops. The M4 Max ran on AC power with an
+active background VM. [Raw samples](results/reverse-word-arm64)
+
+At `-O3`, the ARM64 V8, JavaScriptCore, and Wago profiles produce
+the measured SIMD-free Wasm byte for byte. Build with
+`sh corpora/bulk-memory/build-reverse.sh arm64 reverse-word-bulk`.
+Use `AS_SIMD_HALFWORD_SUITE=reverse-word-bulk`, pass buffer sizes
+`256 65536 1048576`, and save results under
+`build/reverse-word-bulk/results` in the commands above. Use
+`AS_SIMD_REVERSE_WORD_BULK=0` to disable the SIMD-free rewrite
+or `1` to try it on another target.
