@@ -94,7 +94,7 @@ for size in "$@"; do
         pipeline-index:pipeline-shared pipeline-vector:pipeline-shared pipeline-first:pipeline-shared"
       round=33554432
     elif [ "$mode" = --fingerprint-fallback ]; then
-      pairs="direct:default default:words words:inline plain:inline hand:inline"
+      pairs="direct:default default:words words:inline plain:inline hand:inline plain:auto hand:auto words:auto"
       round=8388608
     elif [ "$mode" = --fingerprint-shared-compare ]; then
       pairs="default:word-extract hand-gather:word-extract word-gather:word-extract"

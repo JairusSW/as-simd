@@ -779,17 +779,22 @@ the same name for a local. The word optimizer also recognizes inferred
 `usize` cursors with constant left shifts in separate loop bodies. With
 both changes, the preview and fingerprint loops have no allocator
 calls in the emitted Wasm. The original source still uses `f32x4` and
-`i64x2` instructions.
+`i64x2` instructions. In SIMD-free `-O3` builds, eligible helpers also
+lower automatically in files using floating-point SIMD arithmetic.
+Use `AS_SIMD_WORD_HELPERS=0` to isolate the previous default.
 
-| M4 Max at 64 KiB, MiB/s | Direct polyfill | Matched control → Packed words | Handwritten scalar → Fully inlined packed words |
+| M4 Max at 64 KiB, MiB/s | Direct polyfill | Matched control → Packed words | Handwritten scalar → Automatic |
 | --- | ---: | ---: | ---: |
-| V8 | 15 | 15 → 1,445 (95×) | 5,394 → 1,437 |
-| JavaScriptCore | 18 | 18 → 1,569 (85×) | 6,204 → 1,589 |
+| V8 | 15 | 15 → 1,445 (95×) | 5,365 → 996 |
+| JavaScriptCore | 18 | 18 → 1,569 (85×) | 6,037 → 1,533 |
 
 The matched control disables vector helper lowering. In a separate
 V8 pair, named splats alone raised the prior packed build from 40 to
 87 MiB/s. Inferring separate loop cursors then raised it from 88 to
 1,434 MiB/s on V8 and from 106 to 1,567 MiB/s on JavaScriptCore.
+The explicit packed profile also enables scratch localization. In a
+direct paired run, the automatic profile reached 0.69× the explicit
+profile on V8 and 0.99× on JavaScriptCore.
 [Packed fallback samples](float-fallback-results),
 [isolated change samples](float-fallback-attribution).
 

@@ -19,7 +19,7 @@ const joined = mode === "--join";
 const statistics = mode === "--statistics";
 const extended = joined || statistics;
 const profiles = fallback
-  ? ["plain", "direct", "hand", "default", "words", "inline"]
+  ? ["plain", "direct", "hand", "default", "words", "inline", "auto"]
   : floating
   ? ["plain", "direct", "hand", "default", "grouped", "extract", "pipeline-index", "pipeline-vector", "pipeline-shared", "pipeline-first"]
   : pipeline
@@ -106,8 +106,8 @@ for (const file of readdirSync(results)) {
       assert.equal(base, "pipeline-index");
       assert.equal(profile, "pipeline-vector");
     } else {
-      assert.ok((profiles.includes(base) || base === "default" || (sharedSources && base === "previous")) &&
-        (profiles.includes(profile) || profile === "default"));
+      const recognized = name => profiles.includes(name) || name === "default";
+      assert.ok((recognized(base) || (sharedSources && base === "previous")) && recognized(profile));
     }
   } else if (direct) {
     assert.ok(base === comparison || comparison === "hand4" ||

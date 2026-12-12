@@ -179,7 +179,7 @@ func main() {
 			profiles = []string{"plain", "direct", "hand", "default", "grouped", "extract", "pipeline-index", "pipeline-vector", "pipeline-shared", "pipeline-first"}
 			kernels = []string{"signalFingerprint"}
 		case "float-fallback":
-			profiles = []string{"plain", "direct", "hand", "default", "words", "inline"}
+			profiles = []string{"plain", "direct", "hand", "default", "words", "inline", "auto"}
 			kernels = []string{"signalFingerprint"}
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
