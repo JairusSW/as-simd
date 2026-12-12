@@ -27,6 +27,12 @@ Each cell gives stock utf-as / default as-simd / native simdutf valid input in M
 
 Captured December 12, 2026 on AC power with an active background VM. The Wasm builds used the same utf-as v0.4.0 source and AssemblyScript 0.28.20 with the transform at `5f8706b5`. Node 26.4.0 ran V8 and Bun 1.4.0 ran JavaScriptCore. Native simdutf v9.5.1 selected its `arm64` backend. Every implementation matched the expected output bytes and length before timing. Rates are based on the forward and reverse nine-sample medians. The harness and rate calculation are described below. [M4 raw samples](corpora/utf-as/native-simdutf/results/current-arm64)
 
+The newer V8 default uses paired, interleaved SIMD and GP windows.
+In a separate paired capture, it reached **13,589 MiB/s** on
+supplementary decoding, or **1.94× native simdutf**. It reached
+**2.06× native** when the supplementary run followed an ASCII heading.
+[Interleaving results](corpora/utf-as/widen-loads#interleaving-simd-and-gp-operations)
+
 ### AMD Ryzen 7 7800X3D
 
 The default AMD64 profile beat native simdutf’s valid-input API on

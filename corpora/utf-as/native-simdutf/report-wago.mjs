@@ -6,13 +6,15 @@ import { gunzipSync } from "node:zlib";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
-const groups = process.argv.includes("--decoder-groups");
+const split = process.argv.includes("--decoder-group-split");
+const groups = split || process.argv.includes("--decoder-groups");
 assert.ok(!(gates && groups));
 assert.ok(arch === "arm64" || arch === "x64");
 const modules = "build/utf-as-v-simdutf";
 const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
   ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
+if (split) profiles.push("group-pair-mixed-wago", "group-pair-interleave-wago");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const moduleHashes = new Map(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
 const read = (dir, file) => {

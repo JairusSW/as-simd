@@ -194,8 +194,8 @@ UTF-8 input. Each arrow starts at the matched single-window build.
 
 The ARM64 Wago speed profile selects the paired loop. It gained
 13.4% after a BMP heading and 5.5% on repeated runs. Wago’s
-Twitter JSON rate fell 2.2% with pairing. V8 and JavaScriptCore
-keep their single-window defaults. The capture was on AC power.
+Twitter JSON rate fell 2.2% with pairing. At this stage V8 and
+JavaScriptCore kept their single-window defaults. The capture was on AC power.
 [Raw samples and per-input rates](../native-simdutf/results/groups-arm64).
 
 Set `AS_SIMD_UTF_SUPPLEMENTARY_GROUP=single` to restore the
@@ -205,6 +205,38 @@ with the [batched UTF harness](../../../utf-as-v-simdutf.md#reproduce-the-defaul
 In the Wago runner, use `UTF_BENCH_NATIVE_BATCH=decode` and
 `UTF_BENCH_LATE_RUNS=1` with `stock group-single-wago group-pair-wago`.
 The Wago report takes the same `--decoder-groups` flag.
+
+#### Interleaving SIMD and GP operations
+
+The V8 speed profile now checks each 120-byte window with six SIMD
+vectors and three GP words. It processes two vectors and then one GP
+word at each stage of the load, packing, and store sequences.
+The input validation and fallback checkpoints are
+the same as those of the previous paired loop.
+
+M4 Max rates in MiB/s compare the single window with three paired
+schedules on the supplementary-only input:
+
+| Runtime | Single window | Seven SIMD vectors | Six SIMD vectors | Six SIMD vectors, interleaved |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 11,434 | 11,596 | 13,233 | 13,589 |
+| JavaScriptCore | 15,509 | 13,905 | 16,197 | 16,157 |
+| Wago | 9,584 | 11,258 | 10,100 | 10,538 |
+
+On V8 the interleaved schedule reached 14,649 MiB/s after an ASCII
+heading and 12,147 MiB/s after BMP text, gains of 19% and 15%
+over the single window. Chinese HTML improved 12% and Canada JSON
+lost 2%. Interleaving also beat the schedule with the same SIMD
+and GP split and grouped operations by 2.7% on supplementary-only
+text. Wago retains the seven-vector schedule and JavaScriptCore
+retains the single window. [Raw samples](../native-simdutf/results/group-split-arm64).
+
+Set `AS_SIMD_UTF_SUPPLEMENTARY_GROUP=pair-mixed` for six SIMD
+vectors with grouped operations, or `pair-interleave` to interleave
+them. Build with `AS_SIMD_UTF_NATIVE_CANDIDATES=group-split` and
+use `--decoder-group-split` in the comparison and report. For Wago,
+append `group-pair-mixed-wago group-pair-interleave-wago` to the
+paired-window runner’s module list.
 
 ## Automatic shuffle widening
 

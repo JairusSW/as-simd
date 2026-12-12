@@ -12,7 +12,8 @@ const encodeOnly = includeEntry || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
-const groups = process.argv.includes("--decoder-groups");
+const split = process.argv.includes("--decoder-group-split");
+const groups = split || process.argv.includes("--decoder-groups");
 const decodeOnly = gates || groups;
 assert.ok([current, encodeOnly, supplementary, gates, groups].filter(Boolean).length <= 1);
 assert.ok(["forward", "reverse", "check"].includes(order));
@@ -25,7 +26,7 @@ const native = require(addonPath);
 const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
-const profile = groups ? "decoder-groups" : gates ? "decoder-gates" :
+const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : current ? "default" : "optimized";
 const baseline = groups ? "group-single" : supplementary || gates ? "default" : profile;
 const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `${baseline}-${engine}.wasm`]];
@@ -37,6 +38,8 @@ if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wa
 if (gates) files.push(["Continuation mask", `gate-mask-${engine}.wasm`],
   ["GP entry", `gate-entry-${engine}.wasm`], ["GP reentry", `gate-probe-${engine}.wasm`]);
 if (groups) files.push(["Paired windows", `group-pair-${engine}.wasm`]);
+if (split) files.push(["More GP lanes", `group-pair-mixed-${engine}.wasm`],
+  ["Interleaved GP lanes", `group-pair-interleave-${engine}.wasm`]);
 for (const [name, file] of files) {
   const module = readFileSync(join(root, file));
   const { instance } = await WebAssembly.instantiate(module, {
@@ -55,6 +58,7 @@ const metadata = {
   halfwordSha256: variants.get("Halfword dot + SIMD")?.sha256,
   gateSha256: gates ? Object.fromEntries(files.slice(2).map(([name]) => [name, variants.get(name).sha256])) : undefined,
   groupSha256: variants.get("Paired windows")?.sha256,
+  splitSha256: split ? files.slice(-2).map(([name]) => variants.get(name).sha256) : undefined,
 };
 const fixtures = new Map([
   ["ASCII", Buffer.from("The quick brown fox jumps over the lazy dog. ".repeat(456).slice(0, 20480))],

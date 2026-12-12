@@ -45,10 +45,12 @@ for engine in $engines; do
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
       --exportRuntime --transform as-simd -o "default-$engine.wasm"
   fi
-  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = groups ]; then
+  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = groups ] || [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = group-split ]; then
     decode=dot
     if [ "$engine" = v8 ] || { [ "$target" = arm64 ] && [ "$engine" = jsc ]; }; then decode=hybrid-dot; fi
-    for group in single pair; do
+    groups="single pair"
+    if [ "$AS_SIMD_UTF_NATIVE_CANDIDATES" = group-split ]; then groups="$groups pair-mixed pair-interleave"; fi
+    for group in $groups; do
       AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY="$decode" \
         AS_SIMD_UTF_SUPPLEMENTARY_GROUP="$group" AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 "$asc" \
         batch.ts --config none -O3 --enable simd --exportRuntime --transform as-simd \

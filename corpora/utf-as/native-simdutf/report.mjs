@@ -8,7 +8,8 @@ const includeEntry = process.argv.includes("--encode-entry");
 const encodeOnly = includeEntry || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
-const groups = process.argv.includes("--decoder-groups");
+const split = process.argv.includes("--decoder-group-split");
+const groups = split || process.argv.includes("--decoder-groups");
 const decodeOnly = groups || gates;
 assert.ok([encodeOnly, supplementary, gates, groups].filter(Boolean).length <= 1);
 const names = ["simdutf validated", "simdutf valid input", "stock utf-as", "optimized utf-as"];
@@ -17,6 +18,7 @@ if (includeEntry) names.push("GP probe + SIMD");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
 if (gates) names.push("Continuation mask", "GP entry", "GP reentry");
 if (groups) names.push("Paired windows");
+if (split) names.push("More GP lanes", "Interleaved GP lanes");
 const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
 if (decodeOnly) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
@@ -29,7 +31,7 @@ function read(engine, order) {
   assert.ok(rows.every(row => row.order === order && ["arm64", "x64"].includes(row.arch ?? row.nativeBackend)));
   if (supplementary) assert.ok(rows.every(row => row.profile === "supplementary"));
   if (gates) assert.ok(rows.every(row => row.profile === "decoder-gates"));
-  if (groups) assert.ok(rows.every(row => row.profile === "decoder-groups"));
+  if (groups) assert.ok(rows.every(row => row.profile === (split ? "decoder-group-split" : "decoder-groups")));
   return rows;
 }
 const median = values => {
@@ -58,6 +60,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
           "groupSha256", "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
         assert.deepEqual(row.gateSha256, reference.gateSha256);
+        assert.deepEqual(row.splitSha256, reference.splitSha256);
         return median(row.ms);
       });
       rates[name] = reference.bytes * reference.count * 1000 / (1048576 * Math.sqrt(times[0] * times[1]));
