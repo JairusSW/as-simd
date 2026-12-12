@@ -25,6 +25,26 @@ export function pair(left: usize, right: usize, input: usize, blocks: u32): void
     v128.store(right + offset, v128.xor(v128.load(input + offset), i64x2.splat(0x5555)));
   }
 }
+
+export function chain(p0: usize, right: usize, gain: usize, mix: usize, input: usize, salt: usize, blocks: u32): void {
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(p0 + offset, normalize(v128.load(input + offset)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(right + offset, v128.xor(v128.load(input + offset), i64x2.splat(0x5555)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(gain + offset, f32x4.mul(v128.load(p0 + offset), f32x4.splat(1.25)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(mix + offset, v128.xor(v128.xor(v128.load(right + offset), v128.load(gain + offset)),
+      v128.load(salt + offset)));
+  }
+}
 `;
 writeFileSync(path, source);
 
@@ -41,23 +61,33 @@ async function build(mode) {
   const { instance } = await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } });
   const { memory } = instance.exports;
   const base = memory.grow(1) * 65536;
-  const body = /^ \(func \$\S*\/pair [^]*?\n \)/m.exec(readFileSync(wat, "utf8"))?.[0] ?? "";
-  return { api: instance.exports, base, bytes, loops: (body.match(/\bloop \$/g) ?? []).length };
+  const text = readFileSync(wat, "utf8");
+  const body = kernel => new RegExp(`^ \\(func \\$\\S*\/${kernel} [^]*?\\n \\)`, "m").exec(text)?.[0] ?? "";
+  const loops = kernel => (body(kernel).match(/\bloop \$/g) ?? []).length;
+  return { api: instance.exports, base, bytes, loops, body };
 }
 
 const [control, automatic, forced, shared] = await Promise.all(["control", "default", "forced", "shared"].map(build));
-assert.equal(control.loops, 2);
-assert.equal(automatic.loops, 3);
+assert.equal(control.loops("pair"), 2);
+assert.equal(automatic.loops("pair"), 3);
 assert.deepEqual(automatic.bytes, forced.bytes);
-assert.equal(shared.loops, 2);
+assert.equal(shared.loops("pair"), 2);
+assert.equal(control.loops("chain"), 4);
+assert.equal(automatic.loops("chain"), 5);
+assert.equal(shared.loops("chain"), 4);
+assert.equal((control.body("chain").match(/\bi64\.load\b/g) ?? []).length, 12);
+const fused = automatic.body("chain").split(/\n +loop \$/)[1];
+assert.equal((fused.match(/\bi64\.load\b/g) ?? []).length, 4);
+assert.equal((fused.split("i64.store")[0].match(/\bi64\.load\b/g) ?? []).length, 2);
+assert.equal((fused.match(/\bi64\.store\b/g) ?? []).length, 8);
 
 const capacity = 65536;
-function run({ api, base }, offsets, blocks) {
+function run({ api, base }, offsets, blocks, kernel = "pair") {
   const data = new Uint8Array(api.memory.buffer, base, capacity);
   for (let i = 0; i < data.length; i++) data[i] = (54 + i * 19 + (i >> 7)) & 255;
   let trap = false;
   try {
-    api.pair(...offsets.map(offset => base + offset), blocks);
+    api[kernel](...offsets.map(offset => base + offset), blocks);
   } catch (error) {
     assert.ok(error instanceof WebAssembly.RuntimeError);
     trap = true;
@@ -72,4 +102,15 @@ for (const blocks of [0, 1, 3, 13, 65, 1023, 0xffffffff]) {
     assert.deepEqual(run(automatic, offsets, blocks), run(control, offsets, blocks), `${blocks} ${offsets}`);
   }
 }
-console.log("Guarded word loops share loads and preserve overlap, scratch, and partial writes before traps.");
+for (const blocks of [0, 1, 3, 13, 65, 129, 0xffffffff]) {
+  const end = capacity - Math.min(blocks, 4096) * 16;
+  for (const offsets of [[16003, 25007, 33011, 41015, 3, 48017], [3, 25007, 33011, 41015, 3, 48017],
+    [16003, 16004, 33011, 41015, 3, 48017], [16003, 25007, 16003, 41015, 3, 48017],
+    [16003, 25007, 33011, 41015, end + 1, 48017], [16003, end + 1, 33011, 41015, 3, 48017],
+    [16003, 25007, 33011, end + 1, 3, 48017], [16003, 25007, 33011, 41015, 3, end + 1],
+    [16003, 25007, 33011, 41015, 3, 16004]]) {
+    assert.deepEqual(run(automatic, offsets, blocks, "chain"), run(control, offsets, blocks, "chain"),
+      `chain ${blocks} ${offsets}`);
+  }
+}
+console.log("Guarded word loops share loads and forward results while preserving overlap, scratch, and partial writes before traps.");

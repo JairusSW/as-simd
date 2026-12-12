@@ -900,8 +900,17 @@ output. The original loops handle overlapping buffers and potentially
 trapping spans in their original order. Shared-memory builds use
 separate loops.
 
-Rates are MiB/s at 64 KiB on M4 Max. The JavaScript engines use separate
-paired runs for the comparison with handwritten scalar code.
+The SIMD-free pass can also join up to four adjacent maps and keep both
+words of a produced vector in locals for later maps in the group. It
+still writes every output buffer. For longer groups and dependent
+maps, it loads each external input at first use and reuses it if a
+later map reads it again. The four-map correctness fixture goes from
+twelve to four 64-bit loads per block. It also checks scratch state,
+overlapping spans, and writes before traps.
+
+The two-map fingerprint fixture below was measured at 64 KiB on M4 Max.
+Rates are MiB/s. The JavaScript engines use separate paired runs for the
+comparison with handwritten scalar code.
 
 | Runtime | Separate loops → Fused | Handwritten scalar → Fused |
 | --- | ---: | ---: |

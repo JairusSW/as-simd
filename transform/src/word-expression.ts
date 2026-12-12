@@ -1382,7 +1382,8 @@ export function lowerWordExpressions(
       );
       node.args = args;
       node.typeArguments = null;
-      if (mapLoads?.length && !window) mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction });
+      if (mapLoads?.length && !window)
+        mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction, result });
       if (store && automaticHelpers && expandedVectorHelper) automaticWordStores = true;
     };
     if (declarations && statement && fn.body instanceof BlockStatement) {

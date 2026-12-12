@@ -12,6 +12,7 @@ export type WordMapStore = {
   steps: string[];
   loads: WordMapLoad[];
   store: string;
+  result: string;
 };
 
 function name(expr: Expression | null): string | undefined {
@@ -80,7 +81,7 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
   return { blocks, dst, store, sources, scalars };
 }
 
-/** Interleave word stores after proving that neither output changes any input. */
+/** Share external loads and forward produced words through guarded map groups. */
 export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallExpression, WordMapStore>,
   prefix: string, definitions: string[], parse: (text: string) => Statement): void {
   if (stores.size < 2 || !(fn.body instanceof BlockStatement)) return;
@@ -96,28 +97,54 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
   const body = fn.body.statements;
   for (let index = 0; index + 1 < body.length; index++) {
     const first = mapLoop(body[index], pointers, bounds, stores);
-    const second = first && mapLoop(body[index + 1], pointers, bounds, stores);
-    if (!first || !second || first.blocks !== second.blocks || first.dst === second.dst) continue;
-    const firstInputs = new Set(first.sources.values());
-    const secondInputs = [...second.sources.values()];
-    if (!secondInputs.some(src => firstInputs.has(src))) continue;
-    const inputs = new Set([...firstInputs, ...secondInputs]);
-    if (inputs.has(first.dst) || inputs.has(second.dst)) continue;
+    if (!first) continue;
+    const inputs = new Set(first.sources.values());
+    if (inputs.has(first.dst)) continue;
+    const stages = [first];
+    const outputs = new Set([first.dst]);
+    const forwarded = new Set<string>();
+    for (let i = index + 1; i < body.length && stages.length < 4; i++) {
+      const next = mapLoop(body[i], pointers, bounds, stores);
+      if (!next || next.blocks !== first.blocks || outputs.has(next.dst) || inputs.has(next.dst)) break;
+      const sources = [...next.sources.values()];
+      if (sources.includes(next.dst) || !sources.some(src => inputs.has(src) || outputs.has(src))) break;
+      for (const src of sources) {
+        if (outputs.has(src)) forwarded.add(src);
+        else inputs.add(src);
+      }
+      outputs.add(next.dst);
+      stages.push(next);
+    }
+    if (stages.length < 2) continue;
     const tag = `${prefix}Map${definitions.length}`;
     const span = `${tag}Span`, limit = `${tag}Limit`, offset = `${tag}Offset`, i = `${tag}Index`;
     const end = (pointer: string) => `u64(${pointer}) + ${span}`;
     const disjoint = (a: string, d: string) => `((${end(a)}) <= u64(${d}) || (${end(d)}) <= u64(${a}))`;
-    const checks = [...inputs, first.dst, second.dst].map(pointer => `(${end(pointer)}) <= ${limit}`);
-    checks.push(disjoint(first.dst, second.dst));
+    const destinations = [...outputs];
+    const checks = [...inputs, ...destinations].map(pointer => `(${end(pointer)}) <= ${limit}`);
+    destinations.forEach((dst, i) => {
+      for (const previous of destinations.slice(0, i)) checks.push(disjoint(previous, dst));
+    });
     const cached = new Map([...inputs].map((src, n) => [src, `${tag}Input${n}`]));
-    const loads = [...cached].map(([src, loc]) =>
-      `const ${loc}Lo = ${prefix}.low(${src} + ${offset});\nconst ${loc}Hi = ${prefix}.high(${src} + ${offset});`);
+    const externalLoads = new Map([...cached].map(([src, loc]) => [src,
+      `const ${loc}Lo = ${prefix}.low(${src} + ${offset});\nconst ${loc}Hi = ${prefix}.high(${src} + ${offset});`]));
+    const deferLoads = stages.length > 2 || forwarded.size > 0;
+    const loads = deferLoads ? [] : [...externalLoads.values()];
+    const produced = new Map([...forwarded].map((dst, n) => [dst, `${tag}Result${n}`]));
+    const results = [...produced.values()].map(loc => `let ${loc}Lo: u64 = 0; let ${loc}Hi: u64 = 0;`);
     const calls: string[] = [];
-    const stages = [first, second];
     for (const [stage, map] of stages.entries()) {
       for (const src of inputs) checks.push(disjoint(map.dst, src));
+      if (deferLoads) {
+        for (const src of map.sources.values()) {
+          const load = externalLoads.get(src);
+          if (load) calls.push(load);
+          externalLoads.delete(src);
+        }
+      }
       const steps = map.store.steps.slice();
       const params = ["p0: usize"], args = [`${map.dst} + ${offset}`];
+      const scalar = `${tag}Scalar${stage}`;
       for (const load of map.store.loads) {
         const p = `p${load.argument}`;
         steps[load.step] = `const ${load.word}lo = ${p}Lo; const ${load.word}hi = ${p}Hi; ${prefix}.remember(${load.word}hi);`;
@@ -126,15 +153,31 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         const p = `p${arg}`, src = map.sources.get(arg);
         if (src === undefined) {
           params.push(`${p}: ${map.store.types[arg]}`);
-          args.push(`${tag}Scalar`);
+          args.push(scalar);
         } else {
+          const loc = cached.get(src) ?? produced.get(src)!;
           params.push(`${p}Lo: u64`, `${p}Hi: u64`);
-          args.push(`${cached.get(src)}Lo`, `${cached.get(src)}Hi`);
+          args.push(`${loc}Lo`, `${loc}Hi`);
         }
       }
       const helper = `${tag}Stage${stage}`;
-      definitions.push(`@inline function ${helper}(${params.join(", ")}): void { ${steps.join("\n")} ${map.store.store} }`);
-      calls.push(`${helper}(${args.join(", ")});`);
+      const result = produced.get(map.dst);
+      const work = `${steps.join("\n")} ${map.store.store}`;
+      if (result) {
+        // Keep both result words in locals. The public scratch word can
+        // reflect the last intermediate of an expanded vector helper.
+        const address = `${helper}Address`;
+        const bindings = params.map((param, i) => `const ${param} = ${i === 0 ? address : args[i]};`);
+        calls.push(`const ${address} = ${args[0]};
+        {
+          ${bindings.join("\n")}
+          ${work}
+          ${result}Lo = ${map.store.result}lo; ${result}Hi = ${map.store.result}hi;
+        }`);
+      } else {
+        definitions.push(`@inline function ${helper}(${params.join(", ")}): void { ${work} }`);
+        calls.push(`${helper}(${args.join(", ")});`);
+      }
     }
     const wrapper = parse(`{
       const ${span} = u64(${first.blocks}) << 4;
@@ -143,19 +186,22 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         for (let ${i}: u32 = 0; ${i} < ${first.blocks}; ${i}++) {
           const ${offset} = usize(${i}) << 4;
           ${loads.join("\n")}
+          ${results.join("\n")}
           ${calls.join("\n")}
         }
       }
     }`) as BlockStatement;
     const branch = wrapper.statements[2] as IfStatement;
+    const pending = new Map(stages.map((stage, i) => [`${tag}Scalar${i}`, stage.scalars.slice()]));
     walk(branch.ifTrue, node => {
-      if (!(node instanceof CallExpression)) return;
-      const stage = stages.findIndex((_, index) => name(node.expression) === `${tag}Stage${index}`);
-      if (stage < 0) return;
-      let next = 0;
-      node.args = node.args.map(arg => name(arg) === `${tag}Scalar` ? stages[stage].scalars[next++] : arg);
+      if (node instanceof CallExpression) {
+        node.args = node.args.map(arg => pending.get(name(arg) ?? "")?.shift() ?? arg);
+      } else if (node instanceof VariableDeclaration) {
+        const literal = pending.get(name(node.initializer) ?? "")?.shift();
+        if (literal) node.initializer = literal;
+      }
     });
-    branch.ifFalse = Node.createBlockStatement(body.slice(index, index + 2), body[index].range);
-    body.splice(index, 2, wrapper);
+    branch.ifFalse = Node.createBlockStatement(body.slice(index, index + stages.length), body[index].range);
+    body.splice(index, stages.length, wrapper);
   }
 }

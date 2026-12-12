@@ -9,5 +9,6 @@ export type WordMapStore = {
     steps: string[];
     loads: WordMapLoad[];
     store: string;
+    result: string;
 };
 export declare function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallExpression, WordMapStore>, prefix: string, definitions: string[], parse: (text: string) => Statement): void;

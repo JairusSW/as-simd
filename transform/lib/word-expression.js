@@ -1280,7 +1280,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             node.args = args;
             node.typeArguments = null;
             if (mapLoads?.length && !window)
-                mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction });
+                mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction, result });
             if (store && automaticHelpers && expandedVectorHelper)
                 automaticWordStores = true;
         };
