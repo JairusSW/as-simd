@@ -577,7 +577,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const byteDots = wordProfileEnabled("AS_SIMD_WORD_BYTE_DOT");
     const halfwordDotDefault = speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
     const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ?? halfwordDotDefault) === "1";
-    const boundedDots = process.env["AS_SIMD_WORD_BOUNDED_DOT"] === "1";
+    const boundedDots = (process.env["AS_SIMD_WORD_BOUNDED_DOT"] ?? halfwordDotDefault) === "1";
     const halfwordDotBias = halfwordDots &&
         (process.env["AS_SIMD_WORD_HALFWORD_DOT_BIAS"] ?? halfwordDotDefault) === "1";
     const narrow32 = process.env["AS_SIMD_WORD_NARROW32"] ?? (halfwordDotDefault === "1" ? "shifts" : undefined);

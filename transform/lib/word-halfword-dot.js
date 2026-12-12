@@ -35,7 +35,8 @@ export function halfwordDotWeights(expr, splat, constructor) {
     return [a, b];
 }
 export function boundedHalfwordDot(weights, bound) {
-    if (weights.some((weight, i) => weight < 0 || (i % 2 === 0 && bound * (weight + weights[i + 1]) > 65535)))
+    if (weights.length !== 8 || weights.every((weight, i) => weight === weights[i % 2]) ||
+        weights.some((weight, i) => weight < 0 || (i % 2 === 0 && bound * (weight + weights[i + 1]) > 65535)))
         return;
     const coefficients = [];
     for (let i = 0; i < weights.length; i += 2)

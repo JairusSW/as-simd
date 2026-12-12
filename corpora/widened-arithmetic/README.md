@@ -149,3 +149,34 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: zlib wo
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
+
+### Range-proven weighted dots
+
+When the compiler can prove that the halfwords came from unsigned
+byte widening or unsigned byte-pair sums, it checks whether each
+pair's weighted result fits in 16 bits. For eligible nonnegative
+coefficients, one 64-bit multiplication puts the two weighted
+products in the same 16-bit field. The existing dot lowering
+handles signed coefficients and pairs that can overflow.
+
+On M4 Max at 1 MiB, the complete zlib encoder improved another
+**11–13%** over the allocation-free build. Rates are MiB/s.
+
+| Runtime | Packed word locals | With packed dots | Handwritten SWAR |
+| --- | ---: | ---: | ---: |
+| V8 | 3,522 | **3,992** | 7,663 |
+| JavaScriptCore | 3,101 | **3,452** | 6,870 |
+| Wago | 2,874 | **3,257** | 5,331 |
+
+Captured December 12, 2026 at `68def65f` on AC power with a
+background VM and Docker activity. The ARM64 packed-arithmetic
+profile emits the measured Wasm byte for byte. Both target
+builds passed the zlib inflation checks. The dot test verifies
+the maximum eligible result of 65,535 and compares the signed
+and overflowing cases with native SIMD.
+[Raw samples](results/adler-bounded-dot-arm64)
+
+To reproduce this run, use `adler-bounded-dot` in place of
+`adler-word-locals` in the commands above. Use
+`AS_SIMD_WORD_BOUNDED_DOT=0` to isolate the previous profile
+or `1` to test the rewrite on another target.
