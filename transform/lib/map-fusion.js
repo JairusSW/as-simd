@@ -576,10 +576,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         if (tuneOutputs && target === "x64") {
             this.outputSchedule = { choice: "4", minBlocks: 64, limit: 2,
                 wordMultiply: engine === "jsc" ? "words" : undefined,
-                x64WordPipeline: process.env["AS_SIMD_MAP_WORD_PIPELINE"] === "0" ? undefined : {
-                    schedule: engine === "wago" ? "words-pipeline-index" : "words-pipeline-vector",
-                    maxSources: engine === "jsc" ? 2 : 3,
-                } };
+                x64WordPipeline: process.env["AS_SIMD_MAP_WORD_PIPELINE"] === "0" ? undefined :
+                    engine === "wago" ? "words-pipeline-index" : "words-pipeline-vector" };
         }
         else if (tuneOutputs && target === "arm64") {
             this.outputSchedule = { choice: undefined, minBlocks: 64, limit: 2,
@@ -692,11 +690,11 @@ export class VectorMapFusion extends ExpressionRewriter {
             const stage = wordStages[0];
             const sources = new Set(stage.sources);
             if (stage.temporaries.size && multiplied[0] >= 2 && sources.size === stage.sources.length &&
-                sources.size >= 2 && sources.size <= x64WordPipeline.maxSources &&
+                (sources.size === 2 || sources.size === 3) &&
                 stage.sources.every(src => vectorSources.has(src))) {
                 const seed = vectorSeed(stage.value, stage.sources, vectorSources);
-                if (seed && (x64WordPipeline.schedule === "words-pipeline-vector" || seed.count === sources.size))
-                    return x64WordPipeline.schedule;
+                if (seed && (x64WordPipeline === "words-pipeline-vector" || seed.count === sources.size))
+                    return x64WordPipeline;
             }
         }
         if (wordMultiply && multiplied.some(count => count > 0) &&
@@ -958,7 +956,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
         ]);
         const minBlocks = forward ? 8 :
-            schedule === this.outputSchedule.x64WordPipeline?.schedule ? 4 : this.outputSchedule.minBlocks;
+            schedule === this.outputSchedule.x64WordPipeline ? 4 : this.outputSchedule.minBlocks;
         const guard = m.if(m.i32.ge_u(get(blocks), c(minBlocks)), m.block(null, [
             m.local.set(span, m.i64.shl(extend(blocks), m.i64.const(4))),
             m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),

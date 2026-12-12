@@ -48,8 +48,7 @@ for target in "$@"; do
         -o "$dir/auto.wasm"
     )
     case "$AS_SIMD_ENGINE" in
-      v8) cmp "$dir/auto.wasm" "$dir/vector.wasm" ;;
-      jsc) cmp "$dir/auto.wasm" "$dir/default.wasm" ;;
+      v8|jsc) cmp "$dir/auto.wasm" "$dir/vector.wasm" ;;
       wago) cmp "$dir/auto.wasm" "$dir/index.wasm" ;;
     esac
   fi

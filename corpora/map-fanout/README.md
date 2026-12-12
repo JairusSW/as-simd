@@ -1017,13 +1017,15 @@ loaded by the preview, the chain extracts its words from the shared
 vector. The focused tests cover partial seeds with shared and
 independent inputs.
 
-The Ryzen V8 profile also selects the shared SIMD seed for three
-inputs. The Ryzen Wago profile selects the indexed GP loop. At
-64 KiB, the measured schedules reached 5,593 MiB/s on V8 and 4,579
-MiB/s on Wago against plain SIMD at 2,590 and 3,790 MiB/s,
-respectively. The x64 build uses `default.wasm` for the archived
-control profile and `auto.wasm` for the current selection.
-[Ryzen V8 and Wago samples](three-channel-results/x64).
+The Ryzen V8 and JavaScriptCore profiles also select the shared SIMD
+seed for three inputs. The Ryzen Wago profile selects the indexed GP
+loop. At 64 KiB, the measured schedules reached 5,593 MiB/s on V8,
+5,937 MiB/s on JavaScriptCore, and 4,579 MiB/s on Wago against plain
+SIMD at 2,590, 3,920, and 3,790 MiB/s respectively. On JavaScriptCore
+the selected schedule also reached 1.44× the previous default in a
+direct pair. The x64 build uses `default.wasm` for the archived control
+profile and `auto.wasm` for the current selection.
+[Ryzen samples](three-channel-results/x64).
 
 At 64 KiB, the automatic ARM64 profiles measured the following on M4
 Max. The rates are in MiB/s. V8 and JavaScriptCore compare against
