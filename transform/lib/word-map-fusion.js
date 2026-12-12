@@ -101,10 +101,11 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse) {
         const forwarded = new Set();
         for (let i = index + 1; i < body.length && stages.length < 4; i++) {
             const next = mapLoop(body[i], pointers, bounds, stores);
-            if (!next || next.blocks !== first.blocks || outputs.has(next.dst) || inputs.has(next.dst))
+            if (!next || next.blocks !== first.blocks || inputs.has(next.dst))
                 break;
             const sources = [...next.sources.values()];
-            if (sources.includes(next.dst) || !sources.some(src => inputs.has(src) || outputs.has(src)))
+            if ((!outputs.has(next.dst) && sources.includes(next.dst)) ||
+                !sources.some(src => inputs.has(src) || outputs.has(src)))
                 break;
             for (const src of sources) {
                 if (outputs.has(src))
@@ -134,10 +135,12 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse) {
         const loads = deferLoads ? [] : [...externalLoads.values()];
         const produced = new Map([...forwarded].map((dst, n) => [dst, `${tag}Result${n}`]));
         const results = [...produced.values()].map(loc => `let ${loc}Lo: u64 = 0; let ${loc}Hi: u64 = 0;`);
+        const lastWrite = new Map(stages.map(({ dst }, stage) => [dst, stage]));
         const calls = [];
-        for (const [stage, map] of stages.entries()) {
+        for (const dst of destinations)
             for (const src of inputs)
-                checks.push(disjoint(map.dst, src));
+                checks.push(disjoint(dst, src));
+        for (const [stage, map] of stages.entries()) {
             if (deferLoads) {
                 for (const src of map.sources.values()) {
                     const load = externalLoads.get(src);
@@ -167,7 +170,7 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse) {
             }
             const helper = `${tag}Stage${stage}`;
             const result = produced.get(map.dst);
-            const work = `${steps.join("\n")} ${map.store.store}`;
+            const work = `${steps.join("\n")} ${lastWrite.get(map.dst) === stage ? map.store.store : ""}`;
             if (result) {
                 const address = `${helper}Address`;
                 const bindings = params.map((param, i) => `const ${param} = ${i === 0 ? address : args[i]};`);

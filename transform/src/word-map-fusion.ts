@@ -87,7 +87,7 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
   return { blocks, dst, store, sources, scalars };
 }
 
-/** Share external loads and forward produced words through guarded map groups. */
+/** Share loads, forward results and eliminate overwritten stores in guarded map groups. */
 export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallExpression, WordMapStore>,
   prefix: string, definitions: string[], parse: (text: string) => Statement): void {
   if (stores.size < 2 || !(fn.body instanceof BlockStatement)) return;
@@ -111,9 +111,10 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const forwarded = new Set<string>();
     for (let i = index + 1; i < body.length && stages.length < 4; i++) {
       const next = mapLoop(body[i], pointers, bounds, stores);
-      if (!next || next.blocks !== first.blocks || outputs.has(next.dst) || inputs.has(next.dst)) break;
+      if (!next || next.blocks !== first.blocks || inputs.has(next.dst)) break;
       const sources = [...next.sources.values()];
-      if (sources.includes(next.dst) || !sources.some(src => inputs.has(src) || outputs.has(src))) break;
+      if ((!outputs.has(next.dst) && sources.includes(next.dst)) ||
+          !sources.some(src => inputs.has(src) || outputs.has(src))) break;
       for (const src of sources) {
         if (outputs.has(src)) forwarded.add(src);
         else inputs.add(src);
@@ -138,9 +139,11 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const loads = deferLoads ? [] : [...externalLoads.values()];
     const produced = new Map([...forwarded].map((dst, n) => [dst, `${tag}Result${n}`]));
     const results = [...produced.values()].map(loc => `let ${loc}Lo: u64 = 0; let ${loc}Hi: u64 = 0;`);
+    const lastWrite = new Map(stages.map(({ dst }, stage) => [dst, stage]));
     const calls: string[] = [];
+    for (const dst of destinations)
+      for (const src of inputs) checks.push(disjoint(dst, src));
     for (const [stage, map] of stages.entries()) {
-      for (const src of inputs) checks.push(disjoint(map.dst, src));
       if (deferLoads) {
         for (const src of map.sources.values()) {
           const load = externalLoads.get(src);
@@ -168,7 +171,9 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       }
       const helper = `${tag}Stage${stage}`;
       const result = produced.get(map.dst);
-      const work = `${steps.join("\n")} ${map.store.store}`;
+      // The guard makes these stores private, disjoint and nontrapping.
+      // Forward intermediate words but write only each destination's final version.
+      const work = `${steps.join("\n")} ${lastWrite.get(map.dst) === stage ? map.store.store : ""}`;
       if (result) {
         // Keep both result words in locals. The public scratch word can
         // reflect the last intermediate of an expanded vector helper.

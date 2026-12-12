@@ -55,6 +55,24 @@ the handwritten four-vector schedule. The prior optimizer is pinned to
 [M4 JavaScriptCore](../results/arm64-map-chain-bun-plain-forward-1048576.jsonl),
 [M4 Wago](../results/arm64-map-chain-wago-forward-1048576.jsonl).
 
+## Fusing in-place stages with SIMD disabled
+
+The packed-word optimizer can carry intermediate versions of a destination through a chain. A stage can consume the previous version in the same iteration, and only the final version of each destination is stored. The span checks retain the original loops when buffers alias or an access could trap.
+
+With AssemblyScript 0.28.20 and the ARM64 V8 profile, the fused loop in each of the three chain kernels uses four `i64.load` instructions for its two input vectors and two `i64.store` instructions for its output vector. The differential test also covers a chain that publishes an intermediate version to a second destination.
+
+```sh
+npm run build:transform
+node transform/__tests__/word-map-fusion.test.mjs
+mkdir -p build/in-place-fusion
+for profile in 0 1; do
+  AS_SIMD_WORD_MAP_FUSION="$profile" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=v8 \
+    node_modules/.bin/asc corpora/map-fusion/chains.ts --config none --disable simd \
+      -O3 --use HANDWRITTEN=0 --transform ./transform \
+      -o "build/in-place-fusion/$profile.wasm" -t "build/in-place-fusion/$profile.wat"
+done
+```
+
 ## Nonnegative float clamps on x64
 
 After fusion, the float blend adds a bias and then clamps each lane to
