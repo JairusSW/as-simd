@@ -140,7 +140,8 @@ function lowWords(expr: number): boolean {
 
 // Per-byte bit counts never exceed eight, so signed and unsigned pairwise
 // additions produce identical halfword and word sums.
-export function lanePopcount(m: b.Module, func: number, expr: number, inputs: Map<number, PopcountInput>): number {
+export function lanePopcount(m: b.Module, func: number, expr: number, inputs: Map<number, PopcountInput>,
+  horizontal?: "swizzle" | "shuffle"): number {
   const mask = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (mask.op !== b.AndVec128) return expr;
   const sumExpr = lowWords(mask.right) ? mask.left : lowWords(mask.left) ? mask.right : 0;
@@ -159,6 +160,17 @@ export function lanePopcount(m: b.Module, func: number, expr: number, inputs: Ma
   if (halfSum.id !== b.UnaryId || ![b.ExtAddPairwiseUVecI8x16ToI16x8, b.ExtAddPairwiseSVecI8x16ToI16x8].includes(halfSum.op)) return expr;
   const bits = b.getExpressionInfo(halfSum.value) as b.UnaryInfo;
   if (bits.id !== b.UnaryId || bits.op !== b.PopcntVecI8x16) return expr;
+
+  if (horizontal) {
+    // Every word counts four bytes, so all but its low byte are zero.
+    // Pair adjacent words as halfwords and fill the intervening lanes
+    // from those known zeros. The tee still publishes the original sum.
+    const layout = [0, 1, 4, 5, 2, 3, 2, 3, 8, 9, 12, 13, 10, 11, 10, 11];
+    const reordered = horizontal === "shuffle"
+      ? m.i8x16.shuffle(sum.left, m.local.get(words.index, b.v128), layout)
+      : m.i8x16.swizzle(sum.left, m.v128.const(layout));
+    return m.i32x4.extadd_pairwise_i16x8_u(reordered);
+  }
 
   const saved = raw._BinaryenFunctionAddVar(func, b.v128);
   raw._BinaryenUnarySetValue(halfSum.value, m.local.tee(saved, bits.value, b.v128));

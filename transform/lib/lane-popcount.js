@@ -135,7 +135,7 @@ function lowWords(expr) {
         return false;
     return mask.value.every((x, i) => x === ((i & 4) ? 0 : 255));
 }
-export function lanePopcount(m, func, expr, inputs) {
+export function lanePopcount(m, func, expr, inputs, horizontal) {
     const mask = b.getExpressionInfo(expr);
     if (mask.op !== b.AndVec128)
         return expr;
@@ -162,6 +162,13 @@ export function lanePopcount(m, func, expr, inputs) {
     const bits = b.getExpressionInfo(halfSum.value);
     if (bits.id !== b.UnaryId || bits.op !== b.PopcntVecI8x16)
         return expr;
+    if (horizontal) {
+        const layout = [0, 1, 4, 5, 2, 3, 2, 3, 8, 9, 12, 13, 10, 11, 10, 11];
+        const reordered = horizontal === "shuffle"
+            ? m.i8x16.shuffle(sum.left, m.local.get(words.index, b.v128), layout)
+            : m.i8x16.swizzle(sum.left, m.v128.const(layout));
+        return m.i32x4.extadd_pairwise_i16x8_u(reordered);
+    }
     const saved = raw._BinaryenFunctionAddVar(func, b.v128);
     raw._BinaryenUnarySetValue(halfSum.value, m.local.tee(saved, bits.value, b.v128));
     const count = (index) => m.i64.popcnt(m.i64x2.extract_lane(m.local.get(saved, b.v128), index));

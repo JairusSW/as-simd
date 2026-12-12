@@ -6,6 +6,7 @@ action=$2
 suite=${AS_SIMD_BITMAP_SUITE:-word-popcount-loads}
 case "$suite" in
   word-popcount-loads) profiles="plain prior control hand auto"; candidates="plain prior hand auto" ;;
+  word-popcount-shuffle) profiles="plain control hand auto shuffle"; candidates="plain hand auto shuffle" ;;
   bitmap-map-count) profiles="plain control hand fused auto"; candidates="plain hand fused auto" ;;
   bitmap-map-count-byte) profiles="plain control hand auto short"; candidates="plain hand auto short" ;;
   bitmap-map-count-word) profiles="plain direct control scalar hand auto"; candidates="plain direct scalar hand auto" ;;
@@ -26,10 +27,20 @@ case "$action" in
       for profile in $profiles; do
         source=corpora/word-popcount/simd.ts
         shape=0; population=0; reduction=; word=0; scratch=; extra_reductions=; byte_population=0; short_population=0
+        lane_popcount=1; horizontal=0
         set -- --enable simd --transform ./transform
         grouped=0
         early=0
-        if [ "$wide" = 1 ]; then
+        if [ "$suite" = word-popcount-shuffle ]; then
+          shape=
+          if [ "$arch" = arm64 ]; then lane_popcount=0; fi
+          case "$profile" in
+            plain) set -- --enable simd ;;
+            hand) source=corpora/word-popcount/hand-simd-horizontal.ts; set -- --enable simd ;;
+            auto) horizontal=swizzle ;;
+            shuffle) horizontal=shuffle ;;
+          esac
+        elif [ "$wide" = 1 ]; then
           scratch=AS_SIMD_WORD_SCRATCH=private
           set -- --disable simd --transform ./transform --exportRuntime
           case "$profile" in
@@ -112,14 +123,33 @@ case "$action" in
           set -- "$@" --exportRuntime
         fi
         env ${reduction:+$reduction} ${scratch:+$scratch} ${extra_reductions:+$extra_reductions} \
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_LANE_POPCOUNT=1 \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_LANE_POPCOUNT="$lane_popcount" \
+          AS_SIMD_LANE_POPCOUNT_HORIZONTAL="$horizontal" \
           AS_SIMD_MAP_BIT_COUNTS="$population" \
           AS_SIMD_MAP_BYTE_POPCOUNT="$byte_population" AS_SIMD_MAP_SHORT_POPCOUNT="$short_population" \
           AS_SIMD_WORD_MAP_BIT_COUNTS="$word" \
           AS_SIMD_WORD_PAIRWISE_POPCOUNT="$grouped" \
-          AS_SIMD_POPCOUNT_STORES=1 AS_SIMD_POPCOUNT_LOADS="$shape" AS_SIMD_EARLY_BIT_COUNTS="$early" \
+          AS_SIMD_POPCOUNT_STORES=1 ${shape:+AS_SIMD_POPCOUNT_LOADS=$shape} AS_SIMD_EARLY_BIT_COUNTS="$early" \
           node_modules/.bin/asc "$source" --config none -O3 "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
       done
+      if [ "$suite" = word-popcount-shuffle ]; then
+        test "$(rg -c '^ *i8x16.swizzle' "$out/auto.wat")" -ge 3
+        if [ "$arch" = arm64 ]; then
+          (
+            unset AS_SIMD_LANE_POPCOUNT AS_SIMD_LANE_POPCOUNT_HORIZONTAL AS_SIMD_POPCOUNT_LOADS
+            set -- --config none --enable simd -O3 --transform ./transform
+            if [ "$engine" = wago ]; then set -- "$@" --exportRuntime; fi
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              node_modules/.bin/asc corpora/word-popcount/simd.ts "$@" -o "$out/selected.wasm"
+          )
+          selected=control
+          case "$engine" in jsc) selected=shuffle ;; wago) selected=auto ;; esac
+          cmp "$out/$selected.wasm" "$out/selected.wasm"
+        fi
+        node corpora/word-popcount/check.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm "$out"/shuffle.wasm
+        node corpora/alu-mix/check-stores.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm "$out"/shuffle.wasm
+        continue
+      fi
       if [ "$suite" = bitmap-map-count-byte ]; then
         test "$(rg -c '^ *loop .*as-simd-fused-reduction-batch-counts$' "$out/auto.wat")" -eq 3
         if cmp -s "$out/control.wasm" "$out/auto.wasm" || cmp -s "$out/short.wasm" "$out/auto.wasm"; then

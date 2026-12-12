@@ -6,6 +6,7 @@ for (const [suffix, live, twoInputs, schedule] of [
   ["s", true, false, "all"], ["u", true, false, "all"],
   ["s", false, true, "all"], ["u", false, true, "all"],
   ["s", false, false, "single"], ["u", false, true, "single"],
+  ["s", true, false, "swizzle"], ["u", true, true, "shuffle"],
 ]) {
   const source = !twoInputs ? "(v128.load (local.get $src))" :
     "(v128.xor (v128.load offset=1 (local.get $src)) (v128.load offset=2 (local.get $other)))";
@@ -25,12 +26,17 @@ for (const [suffix, live, twoInputs, schedule] of [
   const func = m.getFunctionByIndex(0), body = b.getFunctionInfo(func).body;
   const store = b.getExpressionInfo(body).children[0], value = b.getExpressionInfo(store).value;
   const inputs = new Map();
-  const rewritten = lanePopcount(m, func, value, inputs);
+  const horizontal = schedule === "swizzle" || schedule === "shuffle" ? schedule : undefined;
+  const rewritten = lanePopcount(m, func, value, inputs, horizontal);
   assert.notEqual(rewritten, value);
   b._BinaryenStoreSetValue(store, rewritten);
-  const split = storeLanePopcounts(m, func, store, inputs, schedule);
-  assert.notEqual(split, store);
-  b._BinaryenBlockSetChildAt(body, 0, split);
+  if (horizontal) {
+    assert.ok(m.emitText().includes("i8x16." + horizontal));
+  } else {
+    const split = storeLanePopcounts(m, func, store, inputs, schedule);
+    assert.notEqual(split, store);
+    b._BinaryenBlockSetChildAt(body, 0, split);
+  }
   assert.ok(m.validate());
   assert.equal(m.emitText().includes("v128.load"), live || (twoInputs && schedule === "single"));
   const candidate = await build();

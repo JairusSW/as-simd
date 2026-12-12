@@ -65,6 +65,37 @@ to disable the direct loads or `1` to select them for all matched
 inputs.
 [Ryzen samples at 64 KiB and 1 MiB](load-results/x64)
 
+### Shorter horizontal sums on ARM64
+
+Each 32-bit population count fits in six bits. The optimizer moves
+the low half of each word next to its partner and uses one unsigned
+pairwise widening add. The result retains the original two 64-bit
+lanes and avoids shifting, adding, and masking those lanes.
+
+Rates at 1 MiB on M4 Max are in MiB/s of input. The JavaScriptCore
+control and handwritten figures come from separate pairs. Wago
+rotated all profiles through the same process.
+
+| Kernel | JSC prior | JSC handwritten | JSC fixed shuffle | Wago prior | Wago handwritten | Wago swizzle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cardinality | 38,628 | 43,715 | **44,354** | 22,336 | 24,104 | **24,175** |
+| Intersection | 28,705 | 35,089 | **35,174** | 18,269 | 19,446 | **19,488** |
+| Hamming distance | 29,135 | 34,590 | **35,541** | 18,125 | 19,454 | **19,406** |
+
+The selected profiles gained **14.8–22.5%** on JavaScriptCore and
+**6.7–8.2%** on Wago at 1 MiB. Both also gained at 64 KiB.
+V8 keeps the prior code because both permutations reduced throughput.
+The capture ran on AC power with background Docker and VM activity.
+[Raw M4 Max samples at 64 KiB and 1 MiB](shuffle-results/arm64)
+
+To reproduce, set `AS_SIMD_BITMAP_SUITE=word-popcount-shuffle` for
+the build and timing commands above and point the report script at
+`build/word-popcount-shuffle/results/$arch`. The `auto` profile uses
+swizzle and `shuffle` uses a fixed permutation. At `-O3`, ARM64
+JavaScriptCore selects the fixed shuffle and Wago selects swizzle.
+Use `AS_SIMD_LANE_POPCOUNT_HORIZONTAL=0` to restore the prior reduction,
+or select `swizzle` or `shuffle` explicitly.
+
 ## Fuse bitmap writes and counts
 
 The transform detects a vector store loop followed by a population

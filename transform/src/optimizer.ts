@@ -54,6 +54,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly quadChannels: boolean;
   private readonly cleanMagnitude: boolean;
   private readonly readOnlyAdlerGroups: boolean;
+  private readonly horizontalLanePopcounts: "swizzle" | "shuffle" | undefined;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose") {
@@ -67,6 +68,11 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
       unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
     const engine = process.env["AS_SIMD_ENGINE"];
+    const tunedHorizontal = speedBuild && target === "arm64" &&
+      process.env["AS_SIMD_LANE_POPCOUNT"] === undefined && process.env["AS_SIMD_POPCOUNT_LOADS"] === undefined;
+    const horizontal = process.env["AS_SIMD_LANE_POPCOUNT_HORIZONTAL"] ??
+      (tunedHorizontal && engine === "jsc" ? "shuffle" : tunedHorizontal && engine === "wago" ? "swizzle" : undefined);
+    this.horizontalLanePopcounts = horizontal === "swizzle" || horizontal === "shuffle" ? horizontal : undefined;
     this.readOnlyAdlerGroups = speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc");
     const tunedMagnitude = speedBuild && target === "arm64" && (engine === "v8" || engine === "wago");
     this.cleanMagnitude = this.lateLoops &&
@@ -367,7 +373,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.wholeEquality) rewritten = wholeVectorEquality(this.module, expr);
         if (rewritten !== expr) break;
-        if (this.lanePopcounts) rewritten = lanePopcount(this.module, this.currentFunction, expr, this.popcountInputs);
+        if (this.lanePopcounts || this.horizontalLanePopcounts)
+          rewritten = lanePopcount(this.module, this.currentFunction, expr, this.popcountInputs, this.horizontalLanePopcounts);
         if (rewritten !== expr) break;
         if (this.byteRotates) rewritten = rotateBytes(this.module, expr);
         if (rewritten !== expr) break;
