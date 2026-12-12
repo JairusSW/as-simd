@@ -12,10 +12,11 @@ PROFILES = (
     "plain-simd", "upstream-swar", "target-control", "hand-pair",
     "pair-exact", "pair-packed", "auto-pair",
 )
+TAIL_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-pair", "tail-prefix", "tail-suffix")
 HERE = Path(__file__).resolve().parent
 
 
-def prepare_handwritten(upstream):
+def prepare_handwritten(upstream, tail):
     compress = upstream / "compress.ts"
     compress.write_text(vector_compress(compress.read_text(), "tail-columns") +
                         (HERE / "rotations.ts").read_text())
@@ -30,15 +31,22 @@ def prepare_handwritten(upstream):
     text = hasher.read_text()
     hook = "  vInit();\n  vUpdate(inPtr, inLen);"
     assert text.count(hook) == 1
-    text = text.replace(hook, "  vInit();\n"
+    helpers = ["exact-batch.ts"]
+    extra = ""
+    if tail:
+        helpers.extend(("tail-hand.ts", "pair-tail-hand.ts"))
+        extra = "  if (handPairTail(inPtr, inLen, outPtr)) return;\n"
+    text = text.replace(hook, "  vInit();\n" + extra +
                         "  if (inLen == 2 * CHUNK_LEN && exactBatch(inPtr, inLen, outPtr)) return;\n"
                         "  vUpdate(inPtr, inLen);")
-    hasher.write_text(text + "\n" + (HERE / "exact-batch.ts").read_text())
+    hasher.write_text(text + "\n" + "\n".join((HERE / name).read_text() for name in helpers))
 
 
 def main():
     os.chdir(ROOT)
-    checkout, arch = sys.argv[1:]
+    checkout, arch, *mode = sys.argv[1:]
+    assert mode in ([], ["tail"])
+    tail = bool(mode)
     assert arch in ("arm64", "x64")
     archive = subprocess.check_output(["git", "-C", checkout, "archive", REVISION, "assembly/blake3"])
     entry = Path("corpora/blake3/entry.ts").read_bytes()
@@ -46,8 +54,9 @@ def main():
     assert native_entry != entry
     env = {k: v for k, v in os.environ.items() if not k.startswith("AS_SIMD_")}
     for engine in ("v8", "jsc", "wago"):
-        out = Path(f"build/blake-paired/{arch}-{engine}")
-        for name in PROFILES:
+        root = "blake-pair-tail" if tail else "blake-paired"
+        out = Path(f"build/{root}/{arch}-{engine}")
+        for name in TAIL_PROFILES if tail else PROFILES:
             upstream = out / name / "upstream"
             upstream.mkdir(parents=True, exist_ok=True)
             subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"],
@@ -55,7 +64,7 @@ def main():
             source = upstream.parent / "entry.ts"
             source.write_bytes(entry if name == "upstream-swar" else native_entry)
             if name == "hand-pair":
-                prepare_handwritten(upstream)
+                prepare_handwritten(upstream, tail)
             args = ["node_modules/.bin/asc", str(source), "--config", "none", "-O3",
                     "--enable", "bulk-memory", "-o", str(out / (name + ".wasm"))]
             if name == "upstream-swar":
@@ -63,12 +72,26 @@ def main():
             else:
                 args += ["--enable", "simd"]
             selected = env.copy()
-            if name in ("target-control", "pair-exact", "pair-packed", "auto-pair"):
+            if name in ("target-control", "pair-exact", "pair-packed", "auto-pair", "tail-prefix", "tail-suffix"):
                 args += ["--transform", "./transform"]
-                selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine,
-                                AS_SIMD_BLAKE_PAIR=str(int(name in ("pair-packed", "auto-pair"))),
-                                AS_SIMD_BLAKE_PAIR_HASH=str(int(name in ("pair-exact", "auto-pair"))))
+                selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine)
+                if tail:
+                    selected["AS_SIMD_BLAKE_PAIR_TAIL"] = name.removeprefix("tail-") if name.startswith("tail-") else "0"
+                else:
+                    selected.update(
+                        AS_SIMD_BLAKE_PAIR_TAIL="0",
+                        AS_SIMD_BLAKE_PAIR=str(int(name in ("pair-packed", "auto-pair"))),
+                        AS_SIMD_BLAKE_PAIR_HASH=str(int(name in ("pair-exact", "auto-pair"))),
+                    )
             subprocess.run(args, check=True, env=selected)
+            if tail:
+                if arch == "arm64" and name == ("tail-suffix" if engine == "jsc" else "target-control"):
+                    default_args = args.copy()
+                    default_args[default_args.index("-o") + 1] = str(out / "default.wasm")
+                    del selected["AS_SIMD_BLAKE_PAIR_TAIL"]
+                    subprocess.run(default_args, check=True, env=selected)
+                    assert (out / "default.wasm").read_bytes() == (out / (name + ".wasm")).read_bytes()
+                continue
             if arch == "arm64" and name == ("auto-pair" if engine == "jsc" else "target-control"):
                 default = out / "default.wasm"
                 default_args = args.copy()
@@ -83,11 +106,16 @@ def main():
                 args[1] = str(direct)
                 args[args.index("-o") + 1] = str(out / (name + "-direct.wasm"))
                 subprocess.run(args, check=True, env=selected)
-        assert (out / "auto-pair.wasm").read_bytes() != (out / "target-control.wasm").read_bytes()
-        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "batch-pair"], check=True)
+        changes = ("tail-prefix", "tail-suffix") if tail else ("auto-pair",)
+        for candidate in changes:
+            assert (out / (candidate + ".wasm")).read_bytes() != (out / "target-control.wasm").read_bytes()
+            subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, candidate], check=True)
+        suite = "batch-pair-tail" if tail else "batch-pair"
+        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", suite], check=True)
+        if tail:
+            continue
         subprocess.run(["node", "corpora/blake3/columns/check-tail.mjs",
                         out / "target-control-direct.wasm", out / "auto-pair-direct.wasm"], check=True)
-        subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, "auto-pair"], check=True)
 
 
 if __name__ == "__main__":

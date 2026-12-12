@@ -16,6 +16,7 @@ const nativeSchedules = {
   "batch-partial": ["target-control", "hand-partial", "auto-partial"],
   "batch-partial-boundary": ["target-control", "hand-partial", "auto-partial"],
   "batch-pair": ["target-control", "hand-pair", "pair-exact", "pair-packed", "auto-pair"],
+  "batch-pair-tail": ["target-control", "hand-pair", "tail-prefix", "tail-suffix"],
   "batch-three": ["target-control", "hand-three", "auto-three"],
   columns: ["lane-loads", "message-shuffle", "stationary-b"],
   "columns-auto": ["lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"],
@@ -68,6 +69,9 @@ const boundary = suite === "batch-partial-boundary";
 const partial = boundary || suite === "batch-partial";
 const pair = suite === "batch-pair";
 const pairSizes = [1024, 1536, 2047, 2048, 2049, 3072, 4096, 5120, 6144, 65536, maxSize];
+const pairTail = suite === "batch-pair-tail";
+const pairTailSizes = [1024, 1025, 1088, 1152, 1280, 1408, 1536, 1664, 1792, 1920, 1984, 2047, 2048,
+  2049, 3072, 4096, 65536, maxSize];
 const three = suite === "batch-three";
 const threeSizes = [2048, 2049, 2560, 3072, 3073, 6145, 7168, 7169, 15360, 64512, 65536, maxSize];
 const partialSizes = partial ? [
@@ -79,10 +83,24 @@ const threeChecks = three ? [
   2111, 2112, 2113, 6144, 6208, 6209, 10243, 1047552,
 ] : [];
 for (const size of new Set([0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097,
-  ...handoffSizes, ...treeSizes, ...partialSizes, ...threeChecks, ...(pair ? pairSizes : []), 65536, maxSize])) {
+  ...handoffSizes, ...treeSizes, ...partialSizes, ...threeChecks, ...(pair ? pairSizes : []),
+  ...(pairTail ? pairTailSizes : []), 65536, maxSize])) {
   for (const variant of variants) variant.run(size);
   const expected = expectedDigests.get(size) ?? variants[1].digest();
   for (const variant of variants) assert.equal(variant.digest(), expected, variant.name + " at " + size);
+}
+if (pairTail && mode === "check") {
+  // SHA-256 of the consecutive 32-byte digests from @noble/hashes 2.2.0.
+  const expected = "fbe97f1ae1aff3acba695f1110ea1854e99e0238ccb67183154d567df4447613";
+  for (const variant of variants) {
+    const digests = createHash("sha256");
+    for (let size = 1025; size < 2048; size++) {
+      variant.run(size);
+      digests.update(variant.digest(), "hex");
+    }
+    assert.equal(digests.digest("hex"), expected, variant.name);
+  }
+  console.log("All 1,023 partial-pair lengths matched the independent BLAKE3 digests.");
 }
 if (mode === "check" || checkPolyfill) {
   console.log("All BLAKE3 digests matched at chunk boundaries and both benchmark sizes.");
@@ -90,7 +108,7 @@ if (mode === "check" || checkPolyfill) {
   assert.ok(mode === "forward" || mode === "reverse");
   if (mode === "reverse") variants.reverse();
   const provenance = { ...hostSnapshot(), arch: process.arch, order: mode };
-  const sizes = pair ? pairSizes : three ? threeSizes :
+  const sizes = pairTail ? pairTailSizes : pair ? pairSizes : three ? threeSizes :
     boundary ? [64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, maxSize] :
     partial ? [3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, maxSize - 1] :
     suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize] :

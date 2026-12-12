@@ -51,19 +51,67 @@ function vectorG(a: string, b: string, c: string, d: string, x: string, y: strin
   ];
 }
 
-function pairedColumns(): string {
+type PairTail = "prefix" | "suffix";
+
+function pairedColumns(tail?: PairTail): string {
   const groups = [0, 1];
   const rows = ["a", "b", "c", "d"];
-  const lines = [
-    "function __asSimdBlakePairedColumns(): void {",
+  const lines = tail ? [
+    "function __asSimdBlakePairedTail(chunkDataPtr: usize, short: usize): void {",
+    "const final = (short - 1) / BLOCK_LEN;",
+    "const tailBytes = short - final * BLOCK_LEN;",
+    "const tailStart = chunkDataPtr + CHUNK_LEN;",
+    "let last = tailStart + final * BLOCK_LEN;",
+    "if (tailBytes < BLOCK_LEN) {",
+    "  memory.fill(BLOCK_BUF_V, 0, BLOCK_LEN);",
+    "  memory.copy(BLOCK_BUF_V, last, tailBytes);",
+    "  last = BLOCK_BUF_V;",
+    "}",
+    "const outCvs = SIMD_OUT_V;",
+    tail === "prefix" ? "let keyPtr = IV_PTR;" : "const keyPtr = IV_PTR;",
+    tail === "prefix" ? "const first: usize = 15 - final;" : "const first: usize = 0;",
+  ] : ["function __asSimdBlakePairedColumns(): void {"];
+  if (tail === "prefix") lines.push(
+    "for (let block: usize = 0; block < first; ++block) {",
+    "  compressCV(keyPtr, chunkDataPtr + block * BLOCK_LEN, 0, BLOCK_LEN, block == 0 ? FLAG_CHUNK_START : 0, outCvs);",
+    "  keyPtr = outCvs;",
+    "}",
+  );
+  lines.push(
     "const keyA = v128.load(keyPtr);",
     "const keyB = v128.load(keyPtr, 16);",
-    ...["a", "b"].flatMap((row, r) => groups.map(g => {
-      const src = r ? "keyB" : "keyA";
-      return `let ${row}${g} = i32x4.shuffle(${src}, ${src}, ${g}, ${g}, ${g + 2}, ${g + 2});`;
-    })),
+  );
+  // The prefix schedule delays the right chunk so both chunks finish
+  // together. Its right CV still starts from the unkeyed IV.
+  if (tail === "prefix") lines.push(
+    "const rightA = i32x4(<i32>IV0, <i32>IV1, <i32>IV2, <i32>IV3);",
+    "const rightB = i32x4(<i32>IV4, <i32>IV5, <i32>IV6, <i32>IV7);",
+  );
+  for (const [i, row] of ["a", "b"].entries()) {
+    const key = i ? "keyB" : "keyA";
+    const right = tail === "prefix" ? (i ? "rightB" : "rightA") : key;
+    const indices = tail === "prefix" ? 4 : 0;
+    for (const g of groups) {
+      lines.push(`let ${row}${g} = i32x4.shuffle(${key}, ${right}, ${g}, ${g + indices}, ${g + 2}, ${g + 2 + indices});`);
+    }
+  }
+  lines.push(
     "const iv0 = i32x4(<i32>IV0, <i32>IV0, <i32>IV2, <i32>IV2);",
     "const iv1 = i32x4(<i32>IV1, <i32>IV1, <i32>IV3, <i32>IV3);",
+  );
+  if (tail) lines.push(
+    "for (let block: usize = 0; block <= final; ++block) {",
+    "const leftBlock = block + first;",
+    "const src = chunkDataPtr + leftBlock * BLOCK_LEN;",
+    "const finish = block == final;",
+    "const src2 = finish ? last : tailStart + block * BLOCK_LEN;",
+    "let c0 = iv0, c1 = iv1;",
+    "let d0 = i32x4(0, 1, BLOCK_LEN, finish ? <i32>tailBytes : BLOCK_LEN);",
+    "const leftFlags = (leftBlock == 0 ? FLAG_CHUNK_START : 0) | (leftBlock == 15 ? FLAG_CHUNK_END : 0);",
+    "const rightFlags = (block == 0 ? FLAG_CHUNK_START : 0) | (finish ? FLAG_CHUNK_END : 0);",
+    "let d1 = i32x4(0, 0, <i32>leftFlags, <i32>rightFlags);",
+  );
+  else lines.push(
     "const nextCounter = baseCounter + 1;",
     "const counterAndLength = i32x4(<i32>baseCounter, <i32>nextCounter, BLOCK_LEN, BLOCK_LEN);",
     "const hi0 = <i32>(baseCounter >> 32), hi1 = <i32>(nextCounter >> 32);",
@@ -74,7 +122,7 @@ function pairedColumns(): string {
     "let d0 = counterAndLength;",
     "const flags = modeFlags | (block == 0 ? FLAG_CHUNK_START : 0) | (block == 15 ? FLAG_CHUNK_END : 0);",
     "let d1 = i32x4(hi0, hi1, <i32>flags, <i32>flags);",
-  ];
+  );
   for (let vec = 0; vec < 4; ++vec) {
     lines.push(`const left${vec} = v128.load(src, ${vec * 16});`,
       `const right${vec} = v128.load(src2, ${vec * 16});`);
@@ -103,7 +151,7 @@ function pairedColumns(): string {
         const start = half * 8 + 2 * g;
         const x = packedMessage(schedule[start], schedule[start + 4]);
         const y = packedMessage(schedule[start + 1], schedule[start + 5]);
-        return { flips, work: vectorG(a, b, c, d, x, y, bits => `rot${bits}v`) };
+        return { flips, work: vectorG(a, b, c, d, x, y, tail ? undefined : bits => `rot${bits}v`) };
       });
       lines.push(...rounds.flatMap(plan => plan.flips));
       for (let i = 0; i < rounds[0].work.length; i++)
@@ -124,6 +172,11 @@ function pairedColumns(): string {
         ${lane}, ${4 + lane}, ${2 + lane}, ${6 + lane}), ${lane * 32 + i * 16});`);
     }
   }
+  if (tail === "suffix") lines.push(
+    "for (let block: usize = final + 1; block < 16; ++block) {",
+    "  compressCV(outCvs, chunkDataPtr + block * BLOCK_LEN, 0, BLOCK_LEN, block == 15 ? FLAG_CHUNK_END : 0, outCvs);",
+    "}",
+  );
   return lines.concat("}").join("\n");
 }
 
@@ -363,6 +416,17 @@ const twoChunkDispatch = `
   }
 `;
 
+const partialPairDispatch = `
+  if (inLen > CHUNK_LEN && inLen < 2 * CHUNK_LEN) {
+    ${batchGuard} {
+      vInit();
+      __asSimdBlakePairedTail(inPtr, inLen - CHUNK_LEN);
+      compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT | FLAG_ROOT, outPtr);
+      return;
+    }
+  }
+`;
+
 // Each four-chunk batch is a complete subtree. Count subtrees instead of
 // leaves when merging the stack, and hold back the rightmost root input.
 function batchTree(partial: boolean, separateSmallGroups: boolean, limit: boolean): string {
@@ -459,6 +523,7 @@ export function scheduleBlakeWholeBatch(
   parser: Parser, mode: "exact" | "tree" | "partial" | "partial-four" | "partial-four-short" |
     "partial-three" | "partial-three-four" | "three" | "0" = "exact",
   includePair = false,
+  pairTail?: PairTail,
 ): boolean {
   for (const source of parser.sources) {
     if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher) continue;
@@ -475,14 +540,16 @@ export function scheduleBlakeWholeBatch(
     const three = mode === "three" || mode.startsWith("partial-three");
     const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial" || mode === "partial-three";
     const code = `function __asSimdBlakeWholeBatch(): void {
+      ${pairTail ? partialPairDispatch : ""}
       ${three ? threeChunkTail : ""}
       ${separateSmallGroups ? batchDispatch : includePair ? twoChunkDispatch : ""}
       ${mode === "exact" || mode === "three" || mode === "0" ? "" :
         batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
     }`;
-    const helperSources = partial || three ? generatedRotates() : [];
+    const helperSources = partial || three || pairTail ? generatedRotates() : [];
     if (partial) helperSources.push(partialChunkRounds());
     if (three) helperSources.push(partialChunkRounds(2));
+    if (pairTail) helperSources.push(pairedColumns(pairTail));
     const helpers = helperSources.length ?
       parseGenerated(parser, source, helperSources.join("\n"), helperSources.length) : [];
     if (helpers.length !== helperSources.length) return false;

@@ -57,6 +57,8 @@ cmp build/corpora/blake3/plain-simd.wasm build/corpora/blake3/wago-profile.wasm
 
 The x64 JavaScriptCore profile vectorizes the scalar single-block compressor and uses it for the two-chunk tail. On the pinned v0.2.0 source, the automatic 4 KiB hash reached 676 MiB/s from 355 MiB/s in plain SIMD. [Code, complete hash comparisons and reproduction](columns).
 
+The ARM64 JavaScriptCore profile fills all four SIMD lanes during two-chunk compression, including inputs with a partial second chunk. At 2,047 bytes it reaches 920 MiB/s, up from 673 MiB/s with the previous transform. [Partial-chunk comparisons](columns#a-partial-second-chunk).
+
 ## Scheduling SIMD rotates
 
 BLAKE3's four-chunk compressor uses SIMD across chunks and has four independent

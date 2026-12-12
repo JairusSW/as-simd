@@ -290,8 +290,8 @@ profile, or `AS_SIMD_BLAKE_PAIR_HASH=0` to isolate packing from the
 exact-2-KiB dispatch. The suite also measures exact batching on its own.
 The checks cover full hashes, counter rollover, flags, unaligned
 buffers, overlapping output, writes before traps, and source matching.
-The default ARM64 JavaScriptCore build emits the timed binary
-byte for byte.
+The ARM64 JavaScriptCore build with `AS_SIMD_BLAKE_PAIR_TAIL=0` emits
+the timed binary byte for byte.
 
 ```sh
 npm run build:transform
@@ -310,3 +310,50 @@ done
 
 Use the pinned Wago runner above. Set `out` to
 `corpora/blake3/columns/pair-results/arm64` when replaying the archive.
+
+## A partial second chunk
+
+Inputs from 1,025 to 2,047 bytes have one full chunk and one partial
+chunk. The transform runs their common blocks through the packed
+two-chunk compressor and finishes the longer chunk with the existing
+scalar compressor. A second schedule runs the extra blocks first so
+both chunks finish together. Both pad only the partial final block and
+use the actual block length and flags in each lane before forming the
+root. The buffer guard preserves the existing handling of scratch
+overlap and trapping spans.
+
+M4 Max JavaScriptCore throughput, in MiB/s of input:
+
+| Bytes | Plain SIMD | Previous as-simd | Handwritten columns | Scalar prefix | Scalar suffix |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,280 | 656 | 655 | 465 | 731 | **739** |
+| 1,536 | 667 | 664 | 469 | 813 | **814** |
+| 1,792 | 674 | 670 | 471 | 876 | **876** |
+| 2,047 | 672 | 673 | 470 | 921 | **920** |
+| 2,048 | 684 | 937 | 478 | 936 | **941** |
+
+The ARM64 JavaScriptCore profile selects the scalar suffix at `-O3`.
+At 2,047 bytes it was **1.37×** the previous transform and **1.96×**
+handwritten columns. At 1,536 bytes it was **1.23×** the previous
+transform in the combined run. At 1 MiB the new and previous profiles
+were within 0.4% on JavaScriptCore. V8 and Wago retain their existing
+defaults. In the same batch, the automatic suffix candidate reached
+960 MiB/s on V8 and 302 MiB/s on Wago at 2,047 bytes compared with
+their controls at 1,061 and 851 MiB/s. The M4 ran on AC with background
+VM activity and a concurrent Go compilation at the start. The
+JavaScriptCore gains at 1,792 and 2,047 bytes agreed within half a
+percentage point in the two process orders.
+[Per-size rates and both sample orders](pair-tail-results/arm64).
+
+Set `AS_SIMD_BLAKE_PAIR_TAIL=0` for the previous profile, or choose
+`prefix` or `suffix` explicitly. The build checks every partial length
+against an independent BLAKE3 reference and tests overlap, memory-end
+spans and source matching. The default ARM64 JavaScriptCore build
+matches the measured suffix module byte for byte.
+
+In the commands above, pass `tail` as the final argument to
+`build-paired.py`, set `out=build/blake-pair-tail/results/$arch`, pass
+`pair-tail` to `measure-tree.sh`, and use
+`build/blake-pair-tail/$arch-$engine` and `batch-pair-tail` with the
+reporter. Use `corpora/blake3/columns/pair-tail-results/arm64` for
+archive replay.

@@ -1,0 +1,32 @@
+Sat Dec 12 21:29:44 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	68%; charging; 1:51 remaining present: true
+16:29  up 4 days, 17:07, 20 users, load averages: 8.08 6.97 7.20
+ %CPU COMM
+800.0 /Users/work/.gvm/gos/go1.27.1/pkg/tool/darwin_arm64/compile
+ 72.7 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 70.6 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 29.2 agy
+ 19.3 /System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent
+ 14.7 /opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python
+ 14.3 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+  7.8 /usr/libexec/PerfPowerServices
+  7.8 /Applications/eqMac.app/Contents/MacOS/eqMac
+  6.1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+  5.8 /Applications/Zed.app/Contents/MacOS/zed
+Sat Dec 12 21:30:07 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	68%; charging; 1:51 remaining present: true
+16:30  up 4 days, 17:07, 20 users, load averages: 7.36 6.89 7.17
+ %CPU COMM
+ 78.9 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 25.8 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+ 14.7 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  8.4 /Applications/OpenDisk.app/Contents/MacOS/OpenDisk
+  8.2 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  7.2 /Applications/Docker.app/Contents/MacOS/Docker Desktop.app/Contents/Frameworks/Docker Desktop Helper (Renderer).app/Contents/MacOS/Docker Desktop Helper (Renderer)
+  6.6 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  5.8 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper (Renderer).app/Contents/MacOS/TIDAL Helper (Renderer)
+  3.1 /usr/sbin/coreaudiod
+  1.9 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN
+  1.6 /Applications/Zed.app/Contents/MacOS/zed

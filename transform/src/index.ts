@@ -168,11 +168,13 @@ export default class AsSimdTransform extends Transform {
     const armJscPairs = speedProfile && blakeTarget === "arm64" && engine === "jsc";
     const blakePair = (process.env["AS_SIMD_BLAKE_PAIR"] ?? (armJscPairs ? "1" : "0")) === "1";
     const blakePairHash = (process.env["AS_SIMD_BLAKE_PAIR_HASH"] ?? (armJscPairs && blakePair ? "1" : "0")) === "1";
+    const pairSetting = process.env["AS_SIMD_BLAKE_PAIR_TAIL"] ?? (armJscPairs && blakePair ? "suffix" : undefined);
+    const pairTail = pairSetting === "prefix" || pairSetting === "suffix" ? pairSetting : undefined;
     if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial" ||
         blakeBatch === "partial-four" || blakeBatch === "partial-four-short" ||
         blakeBatch === "partial-three" || blakeBatch === "partial-three-four" || blakeBatch === "three" ||
-        (blakeBatch === "0" && blakePairHash))) {
-      if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch, blakePairHash) &&
+        (blakeBatch === "0" && (blakePairHash || pairTail)))) {
+      if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch, blakePairHash, pairTail) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled a BLAKE3 chunk batch");
     }
