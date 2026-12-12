@@ -600,7 +600,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const packedPairwiseSums = (process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] ??
         (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
     const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
-    const uniformSaturation = process.env["AS_SIMD_WORD_UNIFORM_SATURATION"] === "1";
+    const uniformSaturationSetting = process.env["AS_SIMD_WORD_UNIFORM_SATURATION"];
+    const uniformSaturation = uniformSaturationSetting === "1";
+    const uniformSignedSaturation = uniformSaturation || (uniformSaturationSetting === undefined &&
+        speedBuild && target === "arm64" && (engine === "v8" || engine === "wago"));
     const laneCall = (call) => laneOperation(call, injected, packedComparisons);
     const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
         (packedCore ? "1" : "0")) === "1";
@@ -958,6 +961,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 return value instanceof IntegerLiteralExpression ||
                     (value instanceof UnaryPrefixExpression && value.operator === 82 &&
                         value.operand instanceof IntegerLiteralExpression);
+            };
+            const signedSplatValue = (term, width) => {
+                if (!(term instanceof CallExpression) || !literalSplat(term, width))
+                    return;
+                const value = term.args[0];
+                const negative = value instanceof UnaryPrefixExpression;
+                const literal = (negative ? value.operand : value);
+                const amount = i64_to_f64(literal.value);
+                if (!Number.isSafeInteger(amount))
+                    return;
+                const shift = 32 - Number(width);
+                return ((negative ? -amount : amount) << shift) >> shift;
             };
             const multiply = (operands) => `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
             let budget = 32, helperBudget = 96;
@@ -1419,8 +1434,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             products?.get(terms[1]);
                         const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
                         const subSat = packedCore && /^sub_sat<u(?:8|16)>$/.test(method);
-                        const satType = uniformSaturation && (addSat || subSat) ? method.slice(method.indexOf("<") + 1, -1) : "";
-                        const satBound = satType ? terms.findIndex((term, i) => (!subSat || i === 1) && literalSplat(term, satType.slice(1))) : -1;
+                        const constantSignedSat = uniformSignedSaturation && /^(add|sub)_sat<i(?:8|16)>$/.test(method);
+                        const satType = (uniformSaturation && (addSat || subSat)) || constantSignedSat
+                            ? method.slice(method.indexOf("<") + 1, -1) : "";
+                        const subtractSat = method.startsWith("sub_sat");
+                        const satBound = satType ? terms.findIndex((term, i) => (!subtractSat || i === 1) && (constantSignedSat
+                            ? signedSplatValue(term, satType.slice(1)) !== undefined
+                            : literalSplat(term, satType.slice(1)))) : -1;
                         const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
                         const minMax = packedComparisons && !(byteExtremaSetting === "0" && method.endsWith("<u8>")) &&
                             /^(max|min)<([iu](?:8|16|32))>$/.exec(method);
@@ -1467,8 +1487,17 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         }
                         else if (satBound >= 0) {
                             const value = satBound === 0 ? 2 : 0;
-                            low = `${prefix}.uniformSaturation<${satType}, ${subSat ? "bool" : "i32"}>(` +
-                                `${operands[value]}, ${operands[value + 1]}, ${operands[satBound * 2]})`;
+                            const uniform = constantSignedSat ? "uniformSignedSaturation" : "uniformSaturation";
+                            let subtract = subtractSat;
+                            let bound = operands[satBound * 2];
+                            if (constantSignedSat) {
+                                const signed = signedSplatValue(terms[satBound], satType.slice(1));
+                                subtract = subtract !== (signed < 0);
+                                const repeat = satType === "i8" ? 0x0101010101010101n : 0x0001000100010001n;
+                                bound = `u64(0x${(BigInt(Math.abs(signed)) * repeat).toString(16)})`;
+                            }
+                            low = `${prefix}.${uniform}<${satType}, ${subtract ? "bool" : "i32"}>(` +
+                                `${operands[value]}, ${operands[value + 1]}, ${bound})`;
                         }
                         else if (minMax && uniform >= 0) {
                             const value = uniform === 0 ? 2 : 0;

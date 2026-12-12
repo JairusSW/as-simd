@@ -7,6 +7,10 @@ const instance = module => new WebAssembly.Instance(module, {
 }).exports;
 assert.ok(variants.length >= 3);
 const signed = (value, bits) => value << (32 - bits) >> (32 - bits);
+const clampSigned = (value, bits) => {
+  const top = 2 ** (bits - 1);
+  return Math.max(-top, Math.min(top - 1, value));
+};
 const cases = [
   [8, a => Math.abs(signed(a, 8))],
   [16, a => Math.abs(signed(a, 16))],
@@ -47,6 +51,15 @@ const cases = [
   [8, a => Math.max(0, a - 211)],
   [16, a => Math.min(65535, a + 55296)],
   [16, a => Math.max(0, a - 65)],
+  [8, a => clampSigned(signed(a, 8) + 24, 8)],
+  [8, a => clampSigned(signed(a, 8) - 45, 8)],
+  [8, a => clampSigned(signed(a, 8) - 127, 8)],
+  [8, a => clampSigned(signed(a, 8) + 128, 8)],
+  [16, a => clampSigned(signed(a, 16) - 32768, 16)],
+  [16, a => clampSigned(signed(a, 16) + 4096, 16)],
+  [16, a => clampSigned(signed(a, 16) - 65, 16)],
+  [16, a => clampSigned(signed(a, 16) + 32768, 16)],
+  [16, a => clampSigned(-32768 - signed(a, 16), 16)],
 ];
 for (const [op, [bits, oracle]] of cases.entries()) {
   const bytes = bits / 8;

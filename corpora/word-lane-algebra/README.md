@@ -40,6 +40,46 @@ checks both halves of each unsigned range and includes the luma
 brightening constant. For the ARM64 V8 luma-brightening build, the
 function's packed integer arithmetic fell from 26 to 22 Wasm instructions.
 
+### Signed saturation with a constant bias
+
+The optimizer also rewrites signed 8- and 16-bit saturating add and
+subtract against a literal splat. It computes the constant's direction
+and magnitude at compile time, flips each input lane's sign bit, and
+uses the unsigned packed clamp in that biased representation. This
+preserves the minimum signed constants, including `x - (-32768)`.
+Subtractions with the constant on the left keep their original lowering.
+
+At 1 MiB on M4 Max, the SIMD-free schedules reached these input rates
+in MiB/s. Arrows compare with the general signed packed operation.
+
+| Runtime | Brighten signed bytes | Darken signed bytes | Remove 16-bit PCM bias | Restore 16-bit PCM bias |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 10,207 → 12,414 | 10,274 → 10,362 | 6,424 → 11,558 | 6,392 → 12,408 |
+| JavaScriptCore | 9,349 → 9,366 | 13,864 → 13,632 | 8,130 → 9,227 | 8,125 → 9,167 |
+| Wago | 8,346 → 10,048 | 7,437 → 8,487 | 5,097 → 8,627 | 5,111 → 10,067 |
+
+The ARM64 V8 and Wago speed profiles emit their measured builds by
+default. JavaScriptCore keeps the new lowering opt-in because its
+byte cases were flat or slightly slower. Plain SIMD reached
+24,817–57,720 MiB/s across the same inputs. The AC-powered capture
+recorded background VM and Docker activity. Both architectures
+passed exhaustive byte and halfword input checks, overlap checks,
+and writes-before-trap checks. [Raw samples](results/signed-uniform-saturation/arm64).
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/signed-uniform-saturation/results/$arch
+sh corpora/word-lane-algebra/build.sh "$arch" signed-bias
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: signed constant biases' -- \
+  env AS_SIMD_HALFWORD_SUITE=signed-uniform-saturation sh corpora/dot/measure-halfword.sh \
+  "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+Use `AS_SIMD_WORD_UNIFORM_SATURATION=0` to disable the new lowering
+or `1` to test it on another profile.
+
 ## Throughput
 
 MiB/s at 1 MiB per call. Each arrow compares the previous SIMD-free

@@ -5,6 +5,35 @@ arch=$1
 dir="build/word-lane-algebra/$arch"
 asc=node_modules/.bin/asc
 mkdir -p "$dir"
+if [ "${2:-}" = signed-bias ]; then
+  source=corpora/word-lane-algebra/signed-bias.ts
+  for engine in v8 jsc wago; do
+    out="build/signed-uniform-saturation/$arch/$engine"
+    mkdir -p "$out"
+    "$asc" "$source" --config none --enable simd --exportRuntime -O3 -o "$out/plain.wasm"
+    for enabled in 0 1; do
+      profile=control
+      if [ "$enabled" = 1 ]; then profile=auto; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_SIGNED_SATURATION=1 \
+        AS_SIMD_WORD_UNIFORM_SATURATION="$enabled" "$asc" "$source" --config none --disable simd \
+        --exportRuntime -O3 --transform ./transform -o "$out/$profile.wasm" -t "$out/$profile.wat"
+    done
+    if cmp -s "$out/control.wasm" "$out/auto.wasm"; then
+      echo "Expected signed uniform saturation to change the code for $arch/$engine" >&2
+      exit 1
+    fi
+    case "$arch-$engine" in
+      arm64-v8|arm64-wago)
+        (
+          unset AS_SIMD_WORD_UNIFORM_SATURATION AS_SIMD_WORD_SIGNED_SATURATION
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" "$source" --config none --disable simd \
+            --exportRuntime -O3 --transform ./transform -o "$out/default.wasm"
+        )
+        cmp "$out/default.wasm" "$out/auto.wasm" ;;
+    esac
+  done
+  exit
+fi
 for profile in plain hand; do
   source=corpora/applications/index.ts
   if [ "$profile" = hand ]; then source=corpora/handwritten/index.ts; fi

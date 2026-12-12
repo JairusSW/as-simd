@@ -504,6 +504,16 @@ export { v128_swar as lane } from "./fallback";
   );
 }
 
+@inline export function uniformSignedSaturation<T, Subtract>(xLo: u64, xHi: u64, magnitude: u64): u64 {
+  const top = laneTop<T>();
+  // Bias signed lanes into unsigned order. The caller normalizes the
+  // constant's magnitude and direction before emitting the helper.
+  return publishLanePair<T>(
+    uniformSaturationWord<T, Subtract>(xLo ^ top, magnitude) ^ top,
+    uniformSaturationWord<T, Subtract>(xHi ^ top, magnitude) ^ top,
+  );
+}
+
 @inline function clampSignedWord(
   wrapped: u64, sign: u64, overflow: u64, shift: i32,
 ): u64 {
