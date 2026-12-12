@@ -69,14 +69,38 @@ const depthDispatch = `
           }
         }
 `;
-const simdQuotes = `    const a = i8x16.narrow_i16x8_u(load<v128>(ptr), load<v128>(ptr, 16));
+const simdInput = `    const a = i8x16.narrow_i16x8_u(load<v128>(ptr), load<v128>(ptr, 16));
     const b = i8x16.narrow_i16x8_u(load<v128>(ptr, 32), load<v128>(ptr, 48));
     const c = i8x16.narrow_i16x8_u(load<v128>(ptr, 64), load<v128>(ptr, 80));
     const d = i8x16.narrow_i16x8_u(load<v128>(ptr, 96), load<v128>(ptr, 112));
-    const quote = i8x16.splat(34);
+`;
+const simdQuotes = simdInput + `    const quote = i8x16.splat(34);
     const quotes = __structuralBits(i8x16.eq(a, quote), i8x16.eq(b, quote),
       i8x16.eq(c, quote), i8x16.eq(d, quote));
 `;
+const lateHelpers = `
+@inline function __structuralBracket(packed: v128): v128 {
+  return i8x16.eq(v128.and(i8x16.sub(packed, i8x16.splat(91)), i8x16.splat(<i8>0xdd)),
+    i8x16.splat(0));
+}
+`;
+const classTable = `
+@inline function __structuralClass(packed: v128): v128 {
+  // Bit 7 marks quotes, bit 6 marks slashes, bit 4 marks both brackets,
+  // and bit 5 distinguishes closing brackets.
+  const lo = i8x16.swizzle(i8x16(0,0,-128,0,0,0,0,0,0,0,0,16,64,48,0,0),
+    v128.and(packed, i8x16.splat(15)));
+  const hi = i8x16.swizzle(i8x16(0,0,-128,0,0,112,0,48,0,0,0,0,0,0,0,0),
+    i8x16.shr_u(packed, 4));
+  return v128.and(lo, hi);
+}
+`;
+const vectors = ["a", "b", "c", "d"];
+const gather = (lane) => `__structuralBits(${vectors.map(lane).join(", ")})`;
+const classQuotes = simdInput + vectors.map(vector => `    const ${vector}Class = __structuralClass(${vector});\n`).join("") +
+    `    const quotes = ${gather(v => v + "Class")};\n`;
+const lateBrackets = gather(v => `__structuralBracket(${v})`);
+const classBrackets = gather(v => `i8x16.shl(${v}Class, 3)`);
 const simdEvents = `    let events =
       <u64>packedStructuralOrQuoteMask(a) | (<u64>packedStructuralOrQuoteMask(b) << 16) |
       (<u64>packedStructuralOrQuoteMask(c) << 32) | (<u64>packedStructuralOrQuoteMask(d) << 48);
@@ -112,19 +136,33 @@ const sparseBrackets = `      if (!escapedQuotes) {
 function scannerLoop(mode) {
     const words = mode === "words";
     const classify = mode === "classify";
-    const slashVectors = `      const slash = i8x16.splat(92);
+    const lut = mode === "lut";
+    const late = mode === "late" || lut;
+    const deferred = classify || late;
+    const slashVectors = lut ? vectors.map(v => `      const s${v} = i8x16.shl(${v}Class, 1);\n`).join("") : `      const slash = i8x16.splat(92);
       const sa = i8x16.eq(a, slash), sb = i8x16.eq(b, slash);
       const sc = i8x16.eq(c, slash), sd = i8x16.eq(d, slash);
 `;
-    const escapeCondition = words ? "carried || slashes" : "carried || v128.any_true(v128.or(v128.or(sa,sb), v128.or(sc,sd)))";
-    const closingCandidates = words ? "closingCandidates" : `__structuralBits(
+    const slashUnion = "v128.or(v128.or(sa,sb), v128.or(sc,sd))";
+    const slashPresent = lut ? `v128.and(${slashUnion}, i8x16.splat(<i8>0x80))` : slashUnion;
+    const escapeCondition = words ? "carried || slashes" : `carried || v128.any_true(${slashPresent})`;
+    const closingCandidates = words ? "closingCandidates" : lut ? gather(v => `i8x16.shl(${v}Class, 2)`) : `__structuralBits(
         i8x16.shl(a, 5), i8x16.shl(b, 5), i8x16.shl(c, 5), i8x16.shl(d, 5),
       )`;
-    const initialEvents = classify ? "    let outside: u64 = ~<u64>0;\n" :
+    const initialEvents = deferred ? "    let outside: u64 = ~<u64>0;\n" :
         words ? jsonStructuralWordEvents : simdEvents;
-    const remainingEvents = classify ? `      outside = ~inside;
+    const brackets = lut ? classBrackets : lateBrackets;
+    const lateEvents = `    if (!outside) {
+      ptr += 128;
+      continue;
     }
-${classifiedEvents}` : `      events &= ~inside & ~quotes;
+    let events = outside & ${brackets};
+    if (events) {
+      const closing = events & ${closingCandidates};
+`;
+    const remainingEvents = deferred ? `      outside = ~inside;
+    }
+${late ? lateEvents : classifiedEvents}` : `      events &= ~inside & ~quotes;
     }
     if (${mode === "escapes" ? 1 : 2} == 2 && events) {
       const closing = events & ${closingCandidates};
@@ -141,7 +179,7 @@ ${classifiedEvents}` : `      events &= ~inside & ~quotes;
     return `
 function __structuralDispatch(): void {
   while (ptr <= srcEnd128) {
-${words ? jsonStructuralWordQuotes : simdQuotes}    if (!quotes && inString) {
+${words ? jsonStructuralWordQuotes : lut ? classQuotes : simdQuotes}    if (!quotes && inString) {
       ptr += 128;
       continue;
     }
@@ -161,7 +199,8 @@ ${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}      
 ${mode === "sparse" ? sparseBrackets : ""}      const inside = __structuralInside(quotes & ~escapedQuotes, inString);
       if ((escapedQuotes & ~inside) != 0) {
         // A stray backslash outside a string must not suppress an opening quote.
-${classify ? simdEvents.replace(/^    /gm, "        ") : ""}        while (events) {
+${late ? `        let events = quotes | ${brackets};\n` :
+        classify ? simdEvents.replace(/^    /gm, "        ") : ""}        while (events) {
           const eventPtr = ptr + usize(ctz(events) << 1);
           events &= events - 1;
           const code = load<u16>(eventPtr);
@@ -199,7 +238,7 @@ ${mode === "depth" ? depthDispatch : ""}
           else if (--depth == 0) return ptr + usize(ctz(bit) << 1) + 2;
         }
       }
-    }${classify ? "" : sparseEvents}
+    }${deferred ? "" : sparseEvents}
     ptr += 128;
   }
 }
@@ -241,7 +280,8 @@ export function scheduleJsonStructural(parser, mode) {
         if (wide < 0)
             return false;
         const words = mode === "words";
-        const source = new Source(0, owner.normalizedPath, (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers + (mode === "depth" ? depthHelpers : "") +
+        const source = new Source(0, owner.normalizedPath, (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers + (mode === "depth" ? depthHelpers :
+            mode === "late" ? lateHelpers : mode === "lut" ? classTable : "") +
             scannerLoop(mode) + (words ? wordTail : ""));
         const tokenizer = new Tokenizer(source);
         const previous = parser.currentSource;

@@ -163,6 +163,9 @@ func main() {
 		case "json-structural-depth":
 			profiles = []string{"auto-bits", "plain", "auto-depth"}
 			kernels = []string{"scan"}
+		case "json-structural-late-events":
+			profiles = []string{"default", "plain", "classify", "auto-late", "auto-lut"}
+			kernels = []string{"scan"}
 		case "signed-blend":
 			profiles = []string{"plain", "hand", "shift", "auto"}
 			kernels = []string{"blend8", "blend16"}

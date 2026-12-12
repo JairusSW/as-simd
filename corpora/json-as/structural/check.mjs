@@ -85,6 +85,18 @@ function scan(text, options = {}) {
     } else assert.equal(result, plain, file + " for " + JSON.stringify(text.slice(0, 80)));
   }
 }
+if (files.some(file => file.endsWith("/auto-lut.wasm"))) {
+  const prefix = "[[" + "0,".repeat(29);
+  const quoted = '["' + "a".repeat(61);
+  const slashRun = "\\".repeat(3);
+  for (let low = 0; low < 256; ++low) {
+    for (const high of [0, 1, 127, 128, 255]) {
+      const unit = String.fromCharCode((high << 8) | low);
+      scan(prefix + unit + '],"abcd' + unit + '""],null]' + "x".repeat(80));
+      scan(quoted + unit + slashRun + '"x"]' + "a".repeat(64));
+    }
+  }
+}
 for (let lane = 0; lane < 16; lane++) {
   const prefix = "x".repeat(lane);
   for (const ending of ['"', '\\"x"', "\\", "\u8009", "\u0009", "]", "}", ",", " "]) {

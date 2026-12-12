@@ -10,6 +10,7 @@ const profiles = {
   "sparse-events": ["bits", "plain", "empty", "sparse", "leading"],
   "sparse-qualification": ["control", "plain", "auto-sparse"],
   depth: ["auto-bits", "plain", "auto-depth"],
+  "late-events": ["default", "plain", "classify", "auto-late", "auto-lut"],
   polyfill: ["plain", "polyfill"],
   words: ["plain", "words"],
   "words-vs-polyfill": ["polyfill", "words"],

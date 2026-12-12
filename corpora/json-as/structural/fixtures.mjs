@@ -12,5 +12,9 @@ const samples = [
     name, new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(payloads, name + ".min.json"))).trim(),
   ]),
 ];
+if (process.env.JSON_STRUCTURAL_SWEEP === "late-events") {
+  samples.push(["long_strings", JSON.stringify(Array.from({ length: 700 }, (_, i) =>
+    ["Text with [brackets] for row " + i + " 世界. ".repeat(3).repeat(i % 10 + 1), null]))]);
+}
 for (const [name, text] of samples)
   writeFileSync(join(out, name + ".utf16le"), Buffer.from(text, "utf16le"));

@@ -33,6 +33,11 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials="plain auto-depth"
     suite=json-structural-depth
     ;;
+  late-events)
+    control_mode=default
+    trials="plain classify auto-late auto-lut"
+    suite=json-structural-late-events
+    ;;
   polyfill|words)
     control_mode=plain
     trials=$JSON_STRUCTURAL_SWEEP
@@ -62,6 +67,10 @@ for order in forward reverse; do
   done
 done
 for order in forward reverse; do
+  if [ "$suite" = json-structural-late-events ]; then
+    node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
+      > "$out/wago-$order-host.json"
+  fi
   for fixture in $fixtures; do
     input="$inputs/$fixture.utf16le"
     "$wago" "$root/wago" "$input" "$order" "$revision" "$suite" > "$out/wago-$fixture-$order.jsonl"

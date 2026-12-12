@@ -42,7 +42,7 @@ On the escape-heavy synthetic array, the candidate reached 2.73× on V8,
 array reached 2.49×, 1.04×, and 1.10×, respectively.
 [Raw M4 samples](results/arm64).
 
-The ARM64 V8 and JavaScriptCore profiles select `bits` at `-O3`.
+The initial ARM64 V8 and JavaScriptCore profiles selected `bits` at `-O3`.
 Set `AS_SIMD_JSON_STRUCTURAL=0` to disable the rule or use `escapes` or
 `bits` to force either schedule. The hand and automatic builds match
 byte-for-byte with the same optimizer profile.
@@ -283,3 +283,55 @@ from plain SIMD on Canada, **9,208 → 8,842** on CITM, and
 **14,823 → 13,602** on Twitter. The sparse schedule is opt-in on x64.
 [Ryzen automatic-build samples](results/x64-sparse-qualification),
 [Ryzen handwritten schedule samples](results/x64-sparse-events).
+
+## Deferred bracket classification
+
+The `late` schedule resolves quote parity and escapes before classifying
+brackets. The ordinary path can then skip brackets in a window with no
+outside lanes and only extracts the bracket and closing masks it uses.
+The fallback for malformed escape sequences still visits quotes and
+brackets in input order. A second schedule, `lut`, tags quotes, slashes,
+and brackets using two SIMD nibble tables.
+
+At `-O3`, ARM64 V8 and JavaScriptCore select `late`. Their measured
+modules match the defaults byte for byte. Each JavaScript cell gives
+the previous transform and `late` in MiB/s of UTF-16 input from the two
+opposite module orders.
+
+| Fixture | V8 | JavaScriptCore |
+| --- | ---: | ---: |
+| Canada | 14,990 → **17,500** | 14,290 → **14,773** |
+| CITM catalog | 12,817 → **14,764** | 12,903 → **13,154** |
+| Twitter | 15,922 → **19,032** | 15,055 → **16,934** |
+| Escaped strings | 11,621 → **12,970** | 10,978 → **11,921** |
+| Dense brackets | 9,601 → **10,048** | 6,957 → **7,046** |
+| Long strings | 18,322 → **20,610** | 17,903 → **18,307** |
+
+In separate pairs, plain SIMD on V8 reached 10,514 MiB/s on Canada,
+6,578 on CITM, and 15,094 on Twitter. The handwritten separate-mask
+schedule reached 16,540, 14,146, and 15,370 respectively. Wago retains
+the sparse schedule after `late` reduced Twitter throughput from
+13,508 to 12,685 MiB/s. The table lookup stays opt-in.
+The M4 ran on battery with background VM and wasm.fyi activity.
+[Raw samples](results/arm64-late-events).
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/json-structural
+dir="$out/$arch/v8"
+export JSON_STRUCTURAL_SWEEP=late-events
+node corpora/json-as/structural/build.mjs "$arch" late-events
+node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
+  "$dir/plain.wasm" "$dir/default.wasm" "$dir/classify.wasm" "$dir/auto-late.wasm" "$dir/auto-lut.wasm"
+node corpora/json-as/structural/fixtures.mjs
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: deferred JSON classification' -- \
+  sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/late-events" "$WAGO_STREAM_RUNNER" \
+  canada citm_catalog twitter escapes brackets long_strings
+node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/late-events"
+```
+
+Rebuild the pinned Wago runner for this suite. Set
+`AS_SIMD_JSON_STRUCTURAL=bits` to restore the previous ARM64 JavaScript
+profile. The `default.wasm` fixture in this build retains that paired
+control. The `shipping.wasm` fixture uses the current default.
