@@ -95,7 +95,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const dst = localIndex(store.ptr);
     if (dst === undefined || !strides.has(dst))
         return 0;
-    const adaptiveSparse = kind === "adaptive-sparse";
+    const resumableSparse = kind === "resumable-sparse";
+    const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
     const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
     const update = skipUnchanged ? sparseUpdate(store.value, dst) : undefined;
     if (skipUnchanged && !update)
@@ -150,6 +151,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
+    const exitSparse = label + "-dense";
+    const denseStreak = resumableSparse ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
     const get = (index) => m.local.get(index, b.i32);
     const getCount = () => get(count);
     const bytes = raw._BinaryenFunctionAddVar(func, b.i64);
@@ -230,7 +233,17 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     let lastPair = [];
     if (update) {
         const nonzero = deltas.map(delta => m.local.get(delta, b.v128)).reduce((a, b) => m.v128.or(a, b));
-        bodySchedule.push(...compute, m.if(m.v128.any_true(nonzero), m.block(null, stores)));
+        if (denseStreak === undefined) {
+            bodySchedule.push(...compute, m.if(m.v128.any_true(nonzero), m.block(null, stores)));
+        }
+        else {
+            const active = m.local.tee(denseStreak, m.i32.add(get(denseStreak), m.i32.const(1)), b.i32);
+            const resume = m.if(m.i32.ge_u(active, m.i32.const(8)), m.block(null, [
+                m.local.set(count, m.i32.add(getCount(), m.i32.mul(get(savedCount), m.i32.const(width)))),
+                m.br(exitSparse),
+            ]));
+            bodySchedule.push(...compute, m.if(m.v128.any_true(nonzero), m.block(null, [resume, ...stores]), m.local.set(denseStreak, m.i32.const(0))));
+        }
     }
     else if (foldBitwise) {
         const early = nestedLeft ? [0, 1] : [1, 2];
@@ -311,6 +324,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     else {
         loop = m.loop(label, m.block(null, [...bodySchedule, ...(endIndexed ? [] : advance), ...backedge]));
+        if (denseStreak !== undefined)
+            loop = m.block(exitSparse, [loop]);
     }
     const groupCount = m.i32.shr_u(getCount(), m.i32.const(Math.log2(width)));
     const setup = endIndexed
@@ -319,6 +334,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             ...[...strides.keys()].map(i => m.local.set(i, m.i32.sub(get(i), groups()))),
         ]
         : [m.local.set(savedCount, groupCount)];
+    if (denseStreak !== undefined)
+        setup.push(m.local.set(denseStreak, m.i32.const(0)));
     const minBlocks = minBlocksOverride ?? (kind === "bitwise-loads-desc" ? 4096 :
         selection === "i16-pair" ? 1024 : counted ? 256 : width * 4);
     const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));

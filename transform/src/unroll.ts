@@ -400,10 +400,13 @@ export class VectorLoopUnroller {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+    const sparseOption = process.env["AS_SIMD_SPARSE_UPDATES"];
     if (header && grouped && !tail && sparse && body.length && groupOption === undefined &&
-        process.env["AS_SIMD_SPARSE_UPDATES"] === "1") {
+        (sparseOption === "1" || sparseOption === "2")) {
+      const mode = sparseOption === "2" ? "resumable-sparse" : "adaptive-sparse";
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-sparse-adaptive", engine === "wago" ? 8 : 4, "adaptive-sparse",
+        loop.name + (sparseOption === "2" ? "-as-simd-sparse-resume" : "-as-simd-sparse-adaptive"),
+        engine === "wago" ? 8 : 4, mode,
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
       if (fast) return this.module.block(null, [
         fast, this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, false),

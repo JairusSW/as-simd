@@ -73,6 +73,8 @@ for (const name of Object.keys(variants[0]).filter(
   if (sparseInputs) {
     const length = 16 * 257;
     cases.push([[7000, 120, 25000], 257, true]);
+    cases.push([[7000, 120, 25000], 257, "probes"]);
+    if (largeGroups) cases.push([[1, 70003, 140005], 1027, "dense-tail"]);
     for (const index of [0, 1, 2]) {
       const offsets = [7000, 120, 25000];
       offsets[index] = windowSize - length + 1;
@@ -85,7 +87,17 @@ for (const name of Object.keys(variants[0]).filter(
       const start = size - windowSize;
       const region = new Uint8Array(api.memory.buffer, start, windowSize);
       for (let i = 0; i < region.length; i++) region[i] = (i * 11 + 19) & 255;
-      if (sparse) {
+      if (sparse === "probes") {
+        for (const offset of offsets.slice(1)) {
+          for (const quarter of [0, 1, 2, 3]) {
+            const sample = offset + quarter * (count >>> 2) * 16;
+            region.fill(0, sample, sample + 16);
+          }
+        }
+      } else if (sparse === "dense-tail") {
+        for (const offset of offsets.slice(1))
+          region.fill(0, offset, offset + (count >>> 2) * 48);
+      } else if (sparse) {
         for (const offset of offsets.slice(1)) {
           // Keep the first group active, then force the skip check to
           // contend with an otherwise neutral out-of-bounds access.

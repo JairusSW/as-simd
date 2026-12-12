@@ -179,6 +179,14 @@ on V8, 25–30% on JavaScriptCore, and 1–7% on Wago. Dense 4 KiB inputs
 stayed within 4% across all three runtimes.
 [M4 sampling measurements](results/arm64-adaptive).
 
+Set `AS_SIMD_BITWISE_SUITE=bitwise-resume` to compare the sampling
+variant with `AS_SIMD_SPARSE_UPDATES=2`. The latter resumes the normal
+schedule before writing the eighth consecutive nonzero group. The
+input generator's optional `neutral-probes` layout clears the four
+sampled vectors. Its `dense-tail` layout makes the final quarter
+fully active. The build checks the handoff with live pointers and
+loop counts as well as the output buffers.
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

@@ -3,8 +3,9 @@ set -eu
 cd "$(dirname "$0")/../.."
 suite=${AS_SIMD_BITWISE_SUITE:-bitwise-sparse}
 case "$suite" in
-  bitwise-sparse) candidates="sparse4 sparse8"; label=as-simd-grouped-stores ;;
-  bitwise-adaptive) candidates=adaptive; label=as-simd-sparse-adaptive ;;
+  bitwise-sparse) candidates="sparse4 sparse8" ;;
+  bitwise-adaptive) candidates=adaptive ;;
+  bitwise-resume) candidates="adaptive resume" ;;
   *) exit 2 ;;
 esac
 for arch in "$@"; do
@@ -18,6 +19,7 @@ for arch in "$@"; do
         plain) set --; group= ;;
         control) group= ;;
         adaptive) group=; adaptive=1 ;;
+        resume) group=; adaptive=2 ;;
         *) group=$variant ;;
       esac
       (
@@ -29,7 +31,9 @@ for arch in "$@"; do
     done
     for variant in $candidates; do
       width=${variant#sparse}
-      if [ "$variant" = adaptive ]; then
+      label=as-simd-grouped-stores
+      if [ "$variant" = adaptive ] || [ "$variant" = resume ]; then
+        label=as-simd-sparse-$variant
         if [ "$engine" = wago ]; then width=8; else width=4; fi
       fi
       if ! awk -v width="$width" -v label="$label" '
@@ -47,9 +51,20 @@ for arch in "$@"; do
         echo "Expected each sparse group to test its delta before storing for $arch-$engine-$variant" >&2
         exit 1
       fi
+      if [ "$variant" = resume ]; then
+        rg -q 'br(_if)? .*as-simd-sparse-resume-dense' "$dir/$variant.wat"
+      fi
     done
     set -- "$dir/plain.wasm" "$dir/control.wasm"
     for variant in $candidates; do set -- "$@" "$dir/$variant.wasm"; done
     node corpora/stream-order/traps.mjs --large-groups --sparse-inputs "$@"
+    if [ "$suite" = bitwise-resume ]; then
+      node_modules/.bin/asc corpora/bitmap/check-grouped.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES=2 \
+        node_modules/.bin/asc corpora/bitmap/check-grouped.ts --config none --enable simd -O3 --transform ./transform \
+        -o "$dir/live-resume.wasm" --textFile "$dir/live-resume.wat"
+      rg -q 'br(_if)? .*as-simd-sparse-resume-dense' "$dir/live-resume.wat"
+      node corpora/stream-order/traps.mjs --large-groups --sparse-inputs "$dir/live-plain.wasm" "$dir/live-resume.wasm"
+    fi
   done
 done

@@ -12,12 +12,13 @@ const schedules = new Map([
   ["bitwise-preset", ["auto"]],
   ["bitwise-sparse", ["sparse4", "sparse8"]],
   ["bitwise-adaptive", ["adaptive"]],
+  ["bitwise-resume", ["adaptive", "resume"]],
 ]);
 assert.ok(schedules.has(suite));
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const moduleHash = (engine, variant) => hash(`build/${suite}/${arch}/${engine}/${variant}.wasm`);
 const inputHash = hash(input);
-const sparse = suite === "bitwise-sparse" || suite === "bitwise-adaptive";
+const sparse = suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
 const variants = sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
 const kernels = sparse ? ["raidParity", "clearMask", "setMask"] : ["bitmapDifference", "raidParity", "bitmapSelect"];
 const orders = ["forward", "reverse"];
