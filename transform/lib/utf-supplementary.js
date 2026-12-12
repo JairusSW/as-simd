@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { scheduleUtfBmpEncode, scheduleUtfSupplementaryEncode } from "./utf-supplementary-encode.js";
+import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfSupplementaryEncode } from "./utf-supplementary-encode.js";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const path = "~lib/utf-as/assembly/utf/";
 const recognized = new Map([
@@ -352,7 +352,7 @@ function __asSimdUtfTwoDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode = false) {
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode = false, encodeMasks) {
     const files = new Map(parser.sources
         .filter(source => source.internalPath.startsWith(path))
         .map(source => [source.internalPath.slice(path.length), source]));
@@ -364,8 +364,9 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const owner = files.get("utf8");
     const bmp = bmpEncode && scheduleUtfBmpEncode(parser, owner);
     const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
+    const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
     if (placement === "off" && !fixedWidth && !continuation)
-        return bmp || encoded;
+        return bmp || encoded || masks;
     const decoder = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le");
     if (!(decoder instanceof FunctionDeclaration) || !(decoder.body instanceof BlockStatement))
         return false;

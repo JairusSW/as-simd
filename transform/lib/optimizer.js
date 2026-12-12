@@ -31,7 +31,7 @@ import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
 import { fuseMaskCounts } from "./mask-count.js";
-import { SimdMaskRewriter } from "./simd.js";
+import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
 import { fuseVectorRange } from "./vector-range.js";
@@ -148,6 +148,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         simdTarget() === "arm64" ||
         (simdTarget() === "x64" &&
             process.env["AS_SIMD_ENGINE"] === "jsc");
+    selectedMasks = process.env["AS_SIMD_SELECT_LANE_MASKS"] === "1";
     tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
     scalar = simdTarget() === "x64" ||
         process.env["AS_SIMD_GP_REDUCTIONS"] === "1";
@@ -326,6 +327,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.selectedMasks)
+                    rewritten = fuseSelectedMasks(this.module, expr);
+                if (rewritten !== expr)
+                    break;
                 if (this.laneMagnitude) {
                     rewritten = fuseInlineLaneMagnitude(this.module, expr);
                     if (rewritten !== expr && this.cleanMagnitude)

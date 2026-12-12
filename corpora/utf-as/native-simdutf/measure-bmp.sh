@@ -2,17 +2,24 @@
 set -eu
 out=${1:?results directory}
 wago=${2:?Wago runner}
+mode=${3:---encode-bmp}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 utf=${UTF_AS_DIR:-../utf-as}
 json=${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}
 wasm=build/utf-as-v-simdutf
 mkdir -p "$out"
+set -- stock bmp-control-wago bmp-hand bmp-auto-wago
+case "$mode" in
+  --encode-bmp) batch=encode ;;
+  --encode-masks) batch=encode-masks; set -- "$@" bmp-mask-hand bmp-mask-wago bmp-mask-pack-wago ;;
+  *) exit 2 ;;
+esac
 for order in forward reverse; do
-  node corpora/utf-as/native-simdutf/compare.mjs "$order" --encode-bmp > "$out/v8-$order.jsonl"
-  bun corpora/utf-as/native-simdutf/compare.mjs "$order" --encode-bmp > "$out/jsc-$order.jsonl"
+  node corpora/utf-as/native-simdutf/compare.mjs "$order" "$mode" > "$out/v8-$order.jsonl"
+  bun corpora/utf-as/native-simdutf/compare.mjs "$order" "$mode" > "$out/jsc-$order.jsonl"
   node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
     > "$out/wago-$order-host.json"
-  UTF_BENCH_NATIVE_BATCH=encode UTF_BENCH_WIKIPEDIA="$utf/assembly/__benches__/fixtures/simdutf" \
-    "$wago" "$wasm" "$json" "$order" "$revision" stock bmp-control-wago bmp-hand bmp-auto-wago \
+  UTF_BENCH_NATIVE_BATCH="$batch" UTF_BENCH_WIKIPEDIA="$utf/assembly/__benches__/fixtures/simdutf" \
+    "$wago" "$wasm" "$json" "$order" "$revision" "$@" \
     > "$out/wago-$order.jsonl"
 done

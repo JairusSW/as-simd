@@ -7,7 +7,8 @@ import { gunzipSync } from "node:zlib";
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
-const bmp = process.argv.includes("--encode-bmp");
+const encodeMasks = process.argv.includes("--encode-masks");
+const bmp = encodeMasks || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
 assert.ok([gates, groups, scalar, bmp].filter(Boolean).length <= 1);
@@ -19,6 +20,7 @@ const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   bmp ? ["stock", "bmp-control-wago", "bmp-hand", "bmp-auto-wago"] :
   ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
 if (split) profiles.push("group-pair-mixed-wago", "group-pair-interleave-wago");
+if (encodeMasks) profiles.push("bmp-mask-hand", "bmp-mask-wago", "bmp-mask-pack-wago");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const moduleHashes = new Map(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
 const read = (dir, file) => {
@@ -32,7 +34,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, bmp ? 6 : scalar ? 16 : gates || groups ? 8 : 10);
+assert.equal(expected.size, encodeMasks ? 7 : bmp ? 6 : scalar ? 16 : gates || groups ? 8 : 10);
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

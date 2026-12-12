@@ -150,3 +150,34 @@ function __asSimdUtfBmp(): void {
         parser.currentSource = previous;
     }
 }
+export function scheduleUtfEncodeMasks(parser, owner, expose) {
+    const encoder = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8");
+    if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement))
+        return false;
+    const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
+    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
+        return false;
+    const statements = loop.body.statements;
+    const mask = statements.findIndex(stmt => stmt instanceof VariableStatement &&
+        stmt.declarations.some(decl => decl.name.text === "mask"));
+    if (mask < 0)
+        return false;
+    const source = new Source(0, owner.normalizedPath, expose ? `
+const mask: u32 = (<u32>i8x16.bitmask(oneByteMask) & 0x5555) |
+  (<u32>i8x16.bitmask(oneOrTwoMask) & 0xaaaa);
+` : `
+const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i16x8.splat(0x00ff)));
+`);
+    const previous = parser.currentSource;
+    parser.currentSource = owner;
+    try {
+        const replacement = parser.parseTopLevelStatement(new Tokenizer(source));
+        if (!(replacement instanceof VariableStatement))
+            return false;
+        statements[mask] = replacement;
+        return true;
+    }
+    finally {
+        parser.currentSource = previous;
+    }
+}

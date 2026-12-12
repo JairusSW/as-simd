@@ -1,10 +1,41 @@
 import binaryen from "assemblyscript/binaryen";
-const masks = new Set([
-    binaryen.BitmaskVecI8x16,
-    binaryen.BitmaskVecI16x8,
-    binaryen.BitmaskVecI32x4,
-    binaryen.BitmaskVecI64x2,
+const lanes = new Map([
+    [binaryen.BitmaskVecI8x16, 16],
+    [binaryen.BitmaskVecI16x8, 8],
+    [binaryen.BitmaskVecI32x4, 4],
+    [binaryen.BitmaskVecI64x2, 2],
 ]);
+function selectedMask(expr) {
+    const pair = binaryen.getExpressionInfo(expr);
+    if (pair.id !== binaryen.BinaryId || pair.op !== binaryen.AndInt32)
+        return;
+    const { left, right } = pair;
+    const operands = [binaryen.getExpressionInfo(left), binaryen.getExpressionInfo(right)];
+    const literal = operands.find(item => item.id === binaryen.ConstId);
+    const mask = operands.find(item => item.id === binaryen.UnaryId);
+    if (!literal || !mask || !lanes.has(mask.op))
+        return;
+    return { op: mask.op, value: mask.value, selection: literal.value };
+}
+export function fuseSelectedMasks(m, expr) {
+    const pair = binaryen.getExpressionInfo(expr);
+    if (pair.id !== binaryen.BinaryId || pair.op !== binaryen.OrInt32)
+        return expr;
+    const lo = selectedMask(pair.left), hi = selectedMask(pair.right);
+    if (!lo || !hi || lo.op !== hi.op)
+        return expr;
+    const width = lanes.get(lo.op);
+    const full = (1 << width) - 1;
+    const a = lo.selection & full, b = hi.selection & full;
+    if (!a || !b || (a & b))
+        return expr;
+    const bytesPerLane = 16 / width;
+    const selector = m.v128.const(Array.from({ length: 16 }, (_, i) => a & (1 << Math.floor(i / bytesPerLane)) ? 255 : 0));
+    const v = m.v128.bitselect(lo.value, hi.value, selector);
+    const shapes = { 16: m.i8x16, 8: m.i16x8, 4: m.i32x4, 2: m.i64x2 };
+    const result = shapes[width].bitmask(v);
+    return (a | b) === full ? result : m.i32.and(result, m.i32.const(a | b));
+}
 export class SimdMaskRewriter {
     module;
     constructor(module) {
@@ -29,7 +60,7 @@ export class SimdMaskRewriter {
             return expr;
         const left = binaryen.getExpressionInfo(pair.left);
         const right = binaryen.getExpressionInfo(pair.right);
-        if (left.op !== right.op || !masks.has(left.op))
+        if (left.op !== right.op || !lanes.has(left.op))
             return expr;
         const value = combine(left.value, right.value);
         this.rewrites++;

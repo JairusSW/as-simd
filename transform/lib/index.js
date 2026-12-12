@@ -132,9 +132,15 @@ export default class AsSimdTransform extends Transform {
         const pairedUtf = packing !== undefined &&
             (groupSetting === "pair" || groupSetting === "pair-mixed" || groupSetting === "pair-interleave")
             ? groupSetting : undefined;
-        const bmpEncode = process.env["AS_SIMD_UTF_ENCODE_BMP"] === "1";
-        if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode)) {
-            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary, pairedUtf, bmpEncode) &&
+        const encodeMaskOverride = process.env["AS_SIMD_UTF_ENCODE_MASKS"];
+        const selectLaneMasks = process.env["AS_SIMD_SELECT_LANE_MASKS"] === "1";
+        const tunedEncodeMasks = speedProfile && (armJs || armWago);
+        const encodeMasks = encodeMaskOverride === "0" ? undefined : selectLaneMasks ? "expose" :
+            encodeMaskOverride === "1" || tunedEncodeMasks ? "fused" : undefined;
+        const bmpEncode = (process.env["AS_SIMD_UTF_ENCODE_BMP"] ??
+            (tunedEncodeMasks && encodeMaskOverride !== "0" && engine === "v8" ? "1" : "0")) === "1";
+        if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks)) {
+            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary, pairedUtf, bmpEncode, encodeMasks) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled UTF transcoding runs");
         }

@@ -3,6 +3,7 @@ import b from "assemblyscript/binaryen";
 import { fuseMaskCounts } from "../lib/mask-count.js";
 
 import { packedPredicate } from "../lib/packed-predicate.js";
+import { fuseSelectedMasks } from "../lib/simd.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
@@ -114,3 +115,61 @@ predicates.dispose();
 console.log(
   "Packed signed and unsigned comparisons preserved every lane bit for all UTF-16 values.",
 );
+
+const selected = new b.Module();
+selected.setFeatures(b.Features.SIMD128);
+selected.setMemory(1, 1, "memory");
+for (const [shape, width] of [["i8x16", 16], ["i16x8", 8], ["i32x4", 4], ["i64x2", 2]]) {
+  const [left, right] = [0, 1].map(index => selected[shape].bitmask(
+    selected.v128.load(0, 1, selected.local.get(index, b.i32)),
+  ));
+  for (const [name, a, c] of [
+    ["full", 0x5555, 0xaaaa], ["sparse", 1, 2], ["overlap", 3, 2],
+  ]) {
+    const lo = selected.i32.and(selected.i32.const(a), left);
+    const hi = selected.i32.and(right, selected.i32.const(c));
+    const original = selected.i32.or(lo, hi);
+    const fused = fuseSelectedMasks(selected, original);
+    assert.equal(fused === original, name === "overlap");
+    const signature = b.createType([b.i32, b.i32]);
+    for (const [profile, code] of [["plain", original], ["auto", fused]]) {
+      const exportName = `${shape}-${name}-${profile}`;
+      selected.addFunction(exportName, signature, b.i32, [], code);
+      selected.addFunctionExport(exportName, exportName);
+    }
+  }
+}
+const observed = selected.block(null, [
+  selected.i32.store8(0, 1, selected.i32.const(0), selected.i32.const(42)),
+  selected.v128.load(0, 1, selected.local.get(0, b.i32)),
+], b.v128);
+const ordered = fuseSelectedMasks(selected, selected.i32.or(
+  selected.i32.and(selected.i8x16.bitmask(observed), selected.i32.const(0x5555)),
+  selected.i32.and(selected.i8x16.bitmask(selected.v128.load(0, 1, selected.local.get(1, b.i32))), selected.i32.const(0xaaaa)),
+));
+selected.addFunction("ordered", b.createType([b.i32, b.i32]), b.i32, [], ordered);
+selected.addFunctionExport("ordered", "ordered");
+assert.ok(selected.validate());
+const {
+  instance: { exports: gates },
+} = await WebAssembly.instantiate(selected.emitBinary());
+const buffer = new Uint8Array(gates.memory.buffer);
+for (const shape of ["i8x16", "i16x8", "i32x4", "i64x2"]) {
+  for (const name of ["full", "sparse"]) {
+    const plain = gates[`${shape}-${name}-plain`], auto = gates[`${shape}-${name}-auto`];
+    for (let state = 0; state < 65536; ++state) {
+      for (let i = 0; i < 16; ++i) {
+        buffer[i] = (state >> i & 1) * 128 + i;
+        buffer[16 + i] = (state * 40503 >> i & 1) * 128 + i;
+      }
+      assert.equal(auto(0, 16), plain(0, 16));
+    }
+    assert.throws(() => auto(65522, 16), WebAssembly.RuntimeError);
+    assert.throws(() => auto(0, 65522), WebAssembly.RuntimeError);
+  }
+}
+buffer[0] = 0;
+assert.throws(() => gates.ordered(16, 65522), WebAssembly.RuntimeError);
+assert.equal(buffer[0], 42);
+selected.dispose();
+console.log("Merged sign selections matched disjoint full and sparse masks at every lane width.");

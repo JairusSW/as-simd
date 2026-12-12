@@ -9,9 +9,9 @@ won on Twitter JSON and Chinese HTML in both directions on both hosts.
 The comparison uses simdutf's valid-input API, and each Wasm build
 passed an exact output check before timing.
 
-## Current default profiles
+## Initial default profiles
 
-On M4 Max, the current as-simd defaults beat simdutf’s valid-input API on ASCII conversion in both directions, supplementary UTF-8 decoding, and Canada JSON encoding. JavaScriptCore also wins on supplementary UTF-16 encoding. Native simdutf leads on Twitter JSON and Chinese HTML in both directions.
+On M4 Max, the initial as-simd defaults beat simdutf’s valid-input API on ASCII conversion in both directions, supplementary UTF-8 decoding, and Canada JSON encoding. JavaScriptCore also wins on supplementary UTF-16 encoding. Native simdutf leads on Twitter JSON and Chinese HTML in both directions.
 
 - **Supplementary UTF-8 → UTF-16** reaches **11,646 MiB/s on V8** and **15,643 MiB/s on JavaScriptCore**, or **1.89×** and **2.52×** native simdutf. Against stock utf-as, the gains are **3.15×** and **3.81×**.
 - **ASCII UTF-16 → UTF-8** reaches **107,819 MiB/s on V8** and **99,540 MiB/s on JavaScriptCore**, or **1.79×** and **1.69×** native simdutf.
@@ -173,8 +173,8 @@ Dense BMP improved 22% over the prior V8 transform and 12% on
 JavaScriptCore. Native simdutf led both fixtures. The handwritten module
 uses the stock encoder for other widths. The automatic module includes
 the engine's existing supplementary and ASCII optimizations. The M4
-capture ran on battery with background VM activity. The rewrite stays
-opt-in with `AS_SIMD_UTF_ENCODE_BMP=1`.
+capture ran on battery with background VM activity. This table measures
+the packing rewrite by itself with `AS_SIMD_UTF_ENCODE_BMP=1`.
 [Raw M4 samples for all six inputs](corpora/utf-as/native-simdutf/results/bmp-arm64)
 
 Build the native addon and the pinned Wago UTF runner as described
@@ -190,6 +190,34 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-byte BMP UTF-16 encod
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-bmp
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-bmp
 ```
+
+### Mixed-width UTF-16 encoding
+
+The encoder needs two bits for each UTF-16 lane to choose the UTF-8
+packing table row. The transform combines the ASCII and two-byte
+predicates in a vector, then extracts the alternating sign bits in one
+operation. The generic `AS_SIMD_SELECT_LANE_MASKS=1` rule applies the
+same rewrite to disjoint constant selections of SIMD lane masks.
+
+| M4 Max, MiB/s of UTF-16 input | Stock utf-as | Prior transform | Handwritten mask | Automatic ARM64 profile | Native valid input |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Twitter JSON, V8 | 20,864 | 21,817 | 21,673 | **23,697** | 31,247 |
+| Twitter JSON, JavaScriptCore | 23,202 | 23,041 | 24,271 | **24,658** | 30,874 |
+| Chinese HTML, JavaScriptCore | 19,701 | 21,649 | 21,670 | **23,002** | 26,594 |
+| Dense BMP, V8 | 4,332 | 4,512 | 4,693 | **5,995** | 9,038 |
+| Mixed BMP widths, JavaScriptCore | 4,936 | 4,953 | 5,751 | **5,783** | 9,003 |
+| Mixed BMP widths, Wago | 2,701 | 3,475 | 2,895 | **3,819** | |
+
+ARM64 V8 selects both the packed mask and the earlier three-byte
+shuffle. ARM64 JavaScriptCore and Wago select the mask alone. Each
+default matches its measured Wasm byte for byte. The handwritten
+module applies only the mask rewrite to stock utf-as. This batch ran
+on battery with background VM activity. [Raw samples](corpora/utf-as/native-simdutf/results/encode-masks-arm64)
+
+For the same comparison, pass `--masks` to the build and correctness
+check above and `--encode-masks` to the measurement script and both
+reporters. Use `AS_SIMD_UTF_ENCODE_MASKS=0` to reproduce the ARM64
+encoder profiles in the earlier sections.
 
 ### UTF without Wasm SIMD on Apple M4 Max
 

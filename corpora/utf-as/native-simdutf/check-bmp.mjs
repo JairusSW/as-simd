@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const dir = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-const names = ["bmp-control-v8", "bmp-auto-v8", "bmp-hand"];
+const masks = process.argv.includes("--masks");
+const names = ["bmp-control-v8", "bmp-auto-v8"];
+if (masks) names.push("bmp-mask-v8", "bmp-mask-pack-v8");
+const automatic = names.length;
+names.push("bmp-hand");
+if (masks) names.push("bmp-mask-hand");
 const variants = await Promise.all(names.map(async name => {
   const { instance } = await WebAssembly.instantiate(readFileSync(`${dir}/${name}.wasm`), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
@@ -13,7 +18,7 @@ const variants = await Promise.all(names.map(async name => {
 
 function compare(text, source, output, units = text.length, reference = undefined, manual = true) {
   const bytes = Buffer.from(text, "utf16le");
-  const results = variants.slice(0, manual ? 3 : 2).map(api => {
+  const results = variants.slice(0, manual ? variants.length : automatic).map(api => {
     const page = Buffer.from(api.memory.buffer, api.memory.buffer.byteLength - 65536);
     page.fill(0xa5);
     if (source < page.length) bytes.copy(page, source);
