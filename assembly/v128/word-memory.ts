@@ -66,6 +66,22 @@ export { v128_swar as lane } from "./fallback";
   v128_swar(0, hi);
 }
 
+@inline export function float32(word: u64, shift: i32): f32 {
+  return reinterpret<f32>(u32(word >> shift));
+}
+
+@inline export function float64(word: u64): f64 {
+  return reinterpret<f64>(word);
+}
+
+@inline export function packFloat32(lo: f32, hi: f32): u64 {
+  return u64(reinterpret<u32>(lo)) | (u64(reinterpret<u32>(hi)) << 32);
+}
+
+@inline export function packFloat64(value: f64): u64 {
+  return reinterpret<u64>(value);
+}
+
 
 @inline export function write(ptr: usize, lo: u64, hi: u64): void {
   v128_swar.store(ptr, lo, hi);

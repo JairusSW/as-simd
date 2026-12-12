@@ -4,6 +4,7 @@ import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
+import { FloatWords, floatOperation } from "./float-words.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
@@ -497,9 +498,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
     const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
-    const automaticHelpers = helperMode === undefined && speedBuild && process.env["AS_SIMD_WORD_VALUES"] !== "0" &&
-        (/\bf(?:32x4|64x2)\.(?:add|sub|mul|div)\s*\(/.test(source.text) ||
-            /\bv128\.(?:add|sub|mul|div)\s*<\s*f(?:32|64)\s*>\s*\(/.test(source.text));
+    const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
+    const hasFloatArithmetic = /\bf(?:32x4|64x2)\.(?:add|sub|mul|div)\s*\(/.test(source.text) ||
+        /\bv128\.(?:add|sub|mul|div)\s*<\s*f(?:32|64)\s*>\s*\(/.test(source.text);
+    const tuneFloat = floatMode === undefined && speedBuild && hasFloatArithmetic;
+    const automaticHelpers = helperMode === undefined && speedBuild && hasFloatArithmetic &&
+        process.env["AS_SIMD_WORD_VALUES"] !== "0";
     const vectorHelpers = (standaloneValues && helperMode === "1") || automaticHelpers
         ? wordHelpers(source, ["v128"]) : undefined;
     let automaticWordStores = false;
@@ -723,7 +727,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             });
         const slots = new Map();
         const useSlot = (local, call) => Node.createBinaryExpression(101, Node.createIdentifierExpression(slots.get(local), call.range), call, call.range);
-        const rewrite = (node, previous, reuse, packed, pairInput) => {
+        const rewrite = (node, previous, reuse, packed, pairInput, scalarFloats = tuneFloat || floatMode === "1") => {
             if (node instanceof ReturnStatement &&
                 node.value &&
                 process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0") {
@@ -793,6 +797,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const args = store ? [node.args[0]] : [];
             const argTypes = store ? ["usize"] : [];
             const steps = [];
+            const floats = store && scalarFloats ? new FloatWords(steps, prefix) : undefined;
             const products = affineFusion
                 ? new Map() : undefined;
             const halfwordSplat = (term) => term instanceof CallExpression && term.args.length === 1 &&
@@ -817,20 +822,26 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             function bindHelper(helper, call, bindings) {
                 const words = new Map(helper.writes.map(({ name }) => [name, ""]));
                 for (const [i, name] of helper.params.entries()) {
-                    const word = match(call.args[i], bindings);
+                    const word = match(call.args[i], bindings, true);
                     if (!word)
                         return;
                     words.set(name, word);
                 }
                 for (const { name, value } of helper.writes) {
-                    const word = match(value, words);
+                    const word = match(value, words, true);
                     if (!word)
                         return;
                     words.set(name, word);
                 }
                 return words;
             }
-            const match = (expr, bindings) => {
+            const match = (expr, bindings, keepFloat = false) => {
+                const word = emit(expr, bindings);
+                if (word && !keepFloat)
+                    floats?.pack(word);
+                return word;
+            };
+            const emit = (expr, bindings) => {
                 if ((bindings ? --helperBudget : --budget) < 0)
                     return;
                 if (bindings && expr instanceof IdentifierExpression)
@@ -862,7 +873,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     if (helper) {
                         const words = bindHelper(helper, expr, bindings);
                         expandedVectorHelper = true;
-                        return words && match(helper.result, words);
+                        return words && match(helper.result, words, true);
                     }
                 }
                 if (!bindings &&
@@ -893,6 +904,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             argTypes.push(type);
                         }
                         const name = "w" + steps.length, ctor = prefix + "." + ns + "_swar";
+                        floats?.publish();
                         steps.push(`const ${name}lo = ${ctor}(${params.join(", ")}); const ${name}hi = ${ctor}.take_hi();`);
                         return name;
                     }
@@ -973,12 +985,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    const floating = floats && floatOperation(method);
                     if (byteDots && method === "narrow<i32>") {
                         const dot = narrowedByteDot(expr.args, call => laneCall(call)?.[0], injected.includes("i16x8"));
                         if (dot) {
                             const input = match(dot.source, bindings);
                             if (!input)
                                 return;
+                            floats?.publish();
                             const name = "w" + steps.length;
                             const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix, dot.unsigned);
                             const hi = packedByteDotHalf(dot.plan[1], input + "hi", name + "hi", "u16", prefix, dot.unsigned);
@@ -1000,6 +1014,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                                 const acc = weights && accumulating ? match(expr.args[2], bindings) : undefined;
                                 if (!input || !weights || (accumulating && !acc))
                                     return;
+                                floats?.publish();
                                 const name = "w" + steps.length;
                                 const type = accumulating ? "u32" : "u16";
                                 const write = (half, index) => {
@@ -1034,10 +1049,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             literal instanceof IdentifierExpression && halfwords.get(literal.text);
                         const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&
                             literal.range.end <= halfword.scope.range.end;
-                        const negativeLiteral = (bindings || (halfwordScalars && method === "splat<i16>") ||
-                            (packedComparisons && /^splat<i(?:8|16|32)>$/.test(method))) &&
-                            literal instanceof UnaryPrefixExpression && literal.operator === 82 &&
-                            literal.operand instanceof IntegerLiteralExpression;
+                        const negativeLiteral = literal instanceof UnaryPrefixExpression && literal.operator === 82 &&
+                            ((floating && literal.operand instanceof FloatLiteralExpression) ||
+                                ((floating || bindings || (halfwordScalars && method === "splat<i16>") ||
+                                    (packedComparisons && /^splat<i(?:8|16|32)>$/.test(method))) &&
+                                    literal.operand instanceof IntegerLiteralExpression));
                         if (expr !== pairInput && !(literal instanceof IntegerLiteralExpression ||
                             literal instanceof FloatLiteralExpression ||
                             globalWord ||
@@ -1049,8 +1065,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         operands.push("p" + args.length);
                         args.push(globalWord ? Node.createIntegerLiteralExpression(globalWord.value, literal.range) : literal);
                         argTypes.push(scalar);
+                        if (floats && floating)
+                            return floats.write(floating.type, false, () => operands[0]);
                     }
                     else {
+                        if (floats && floating?.operator) {
+                            const [a, d] = terms;
+                            const left = match(a, bindings, true);
+                            const right = left && match(d, bindings, true);
+                            if (!left || !right)
+                                return;
+                            const x = floats.lanes(left, floating.type), y = floats.lanes(right, floating.type);
+                            return floats.write(floating.type, true, i => `${x[i]} ${floating.operator} ${y[i]}`);
+                        }
                         for (const child of terms) {
                             const value = match(child, bindings);
                             if (!value)
@@ -1058,6 +1085,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             operands.push(value + "lo", value + "hi");
                         }
                     }
+                    floats?.publish();
                     if (publishI32) {
                         low = packedAdd32(operands.filter((_, i) => i % 2 === 0), add32 === "carry");
                         high = packedAdd32(operands.filter((_, i) => i % 2 !== 0), add32 === "carry");
@@ -1132,6 +1160,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     high = combine(op, values.map((v) => v + "hi"));
                 }
                 const name = "w" + steps.length;
+                floats?.publish();
                 steps.push(`const ${name}lo = ${low}; const ${name}hi = ${high}; ` +
                     (publishI32 ? `${prefix}.remember_i32x4_high(${name}hi); ` : "") +
                     `${prefix}.${shuffleLaneScratch ? "remember_i8x16_high" : "remember"}(${name}hi);`);
@@ -1167,6 +1196,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if (!result || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
                 (previous && !usedPrior))
                 return;
+            if (floats?.hasValues && tuneFloat && !floats.reusedArithmetic) {
+                rewrite(node, previous, reuse, packed, pairInput, false);
+                return;
+            }
+            floats?.publish();
             let storeInstruction = `${prefix}.write(p0, ${result}lo, ${result}hi);`;
             if (store && offsetStore) {
                 if (storeOffset !== undefined) {
