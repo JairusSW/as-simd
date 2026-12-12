@@ -775,6 +775,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly packCounts: boolean;
   private readonly extraReductions: boolean;
   private readonly populationCounts: boolean;
+  private readonly compactPopulation: boolean;
   private readonly extremaWidth: number;
   private readonly forwardExtremaWidth: number;
   private temporaryReadCounts?: LocalReadCounts;
@@ -809,8 +810,10 @@ export class VectorMapFusion extends ExpressionRewriter {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
-    const tunedPopulation = speedBuild && target === "arm64" && knownEngine;
+    const tunedPopulation = speedBuild && (target === "arm64" || target === "x64") && knownEngine;
     this.populationCounts = (process.env["AS_SIMD_MAP_BIT_COUNTS"] ?? (tunedPopulation ? "1" : "0")) === "1";
+    this.compactPopulation = tunedPopulation && target === "x64" && engine !== "wago" &&
+      process.env["AS_SIMD_MAP_REDUCTION"] === undefined;
     const statisticsPreset = target === "arm64" ? speedBuild && knownEngine ? "batch-sum" : "pack" : "1";
     const statistics = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ?? statisticsPreset;
     const extrema = process.env["AS_SIMD_MAP_SPLIT_EXTREMA"];
@@ -1385,11 +1388,13 @@ export class VectorMapFusion extends ExpressionRewriter {
     const populationScratch = reductions.some(tail => tail.population) ? slot(b.v128) : undefined;
     const mapped = reductions.length ? slot(b.v128) : 0;
     const repeatedInput = later.some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
-    const packed = packedReductionSlots(this.packCounts && this.reductionSchedule === "4" ? reductions : [], slot);
+    const groupedReductions = this.reductionSchedule === "4" &&
+      !(this.compactPopulation && reductions.every(tail => tail.population)) ? reductions : [];
+    const packed = packedReductionSlots(this.packCounts ? groupedReductions : [], slot);
     const batch = batchReductions(m, substitute,
-      this.batchByteCounts && this.reductionSchedule === "4" ? reductions : [],
+      this.batchByteCounts ? groupedReductions : [],
       slot, { sums: this.batchByteSums });
-    const extrema = splitExtrema(m, substitute, this.reductionSchedule === "4" ? reductions : [], slot, this.extremaWidth);
+    const extrema = splitExtrema(m, substitute, groupedReductions, slot, this.extremaWidth);
     const emit = (offset: number, lane?: number): number[] => {
       const load = (source: number) => m.v128.load(offset, 1, get(inputs.get(source)!));
       const prepare: number[] = [];
@@ -1431,7 +1436,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
       m.br(group, more()),
     ]));
-    const grouped = reductions.length && this.reductionSchedule === "4"
+    const grouped = groupedReductions.length
       ? [runBatchedReductions(m, batch, label, remaining, slot, makeGroup)] : [];
     const loop = m.loop(label, m.block(null, [
       m.local.set(remaining, m.i32.sub(m.local.tee(saved, get(remaining), b.i32), c(1))),

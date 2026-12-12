@@ -85,7 +85,8 @@ func main() {
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
-		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" || os.Args[5] == "word-grouped-popcount")
+		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
+		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount")
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -315,6 +316,9 @@ func main() {
 		case "word-grouped-popcount":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"bitmapCardinality", "bitmapIntersection", "hammingDistance"}
+		case "word-wide-popcount":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"bitmapCardinality", "bitmapIntersection", "hammingDistance"}
 		case "word-constant-byte-pairs":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"stereoSum", "stereoMidSide", "interpolateLuma"}
@@ -538,7 +542,7 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if len(os.Args) == 6 && os.Args[5] == "word-grouped-popcount" {
+	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount") {
 		calls = 16777216 / length
 	}
 	if constantDots || utf16Length || jsonStructural {

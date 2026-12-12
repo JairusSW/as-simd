@@ -1,7 +1,7 @@
 import { V128Fallback } from "./value";
 import { v128_swar } from "./fallback";
 import { i8x8 } from "../v64/lanes";
-import { remember_i8x16_high, remember_i16x8_high, remember_i32x4_high } from "./lanes";
+import { i64x2_swar, remember_i8x16_high, remember_i16x8_high, remember_i32x4_high } from "./lanes";
 export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 export { remember_i32x4_high } from "./lanes";
 export { remember_i8x16_high } from "./lanes";
@@ -141,13 +141,25 @@ export { v128_swar as lane } from "./fallback";
   return u64(popcnt(u32(value))) | (u64(popcnt(u32(value >> 32))) << 32);
 }
 
-@inline export function pairwisePopcount32(lo: u64, hi: u64): u64 {
+@inline function rememberPairwisePopcounts(hi: u64): void {
   // Keep the values published by both intermediate operations available to
   // explicit scratch readers. Dead scratch writes and their inputs can fold.
   const bytes = i8x8.popcnt(hi);
   remember_i8x16_high(bytes);
   remember_i16x8_high((bytes + (bytes >> 8)) & 0x00ff00ff00ff00ff);
+}
+
+@inline export function pairwisePopcount32(lo: u64, hi: u64): u64 {
+  rememberPairwisePopcounts(hi);
   return publishLanePair<u32>(popcountWords(lo), popcountWords(hi));
+}
+
+@inline export function pairwisePopcount64(lo: u64, hi: u64): u64 {
+  rememberPairwisePopcounts(hi);
+  const words = popcountWords(hi);
+  remember_i32x4_high(words);
+  i64x2_swar(0, i64(words + (words >> 32)));
+  return v128_swar(popcnt(lo), popcnt(hi));
 }
 
 @inline function narrowedWord32<Unsigned>(value: u64): u32 {

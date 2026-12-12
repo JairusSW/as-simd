@@ -10,6 +10,7 @@ case "$suite" in
   bitmap-map-count-word) profiles="plain direct control scalar hand auto"; candidates="plain direct scalar hand auto" ;;
   word-map-scratch) profiles="auto private"; candidates="private" ;;
   word-grouped-popcount) profiles="plain direct control hand auto"; candidates="plain direct hand auto" ;;
+  word-wide-popcount) profiles="plain control hand auto"; candidates="plain hand auto" ;;
   *) exit 2 ;;
 esac
 directory="build/$suite/$arch"
@@ -24,7 +25,18 @@ case "$action" in
         shape=0; population=0; reduction=; word=0; scratch=
         set -- --enable simd --transform ./transform
         grouped=0
-        if [ "$suite" = word-grouped-popcount ]; then
+        if [ "$suite" = word-wide-popcount ]; then
+          scratch=AS_SIMD_WORD_SCRATCH=private
+          set -- --disable simd --transform ./transform --exportRuntime
+          case "$profile" in
+            plain) set -- --enable simd --exportRuntime ;;
+            hand)
+              source=corpora/word-popcount/hand-lanes.ts
+              set -- --disable simd --exportRuntime
+              ;;
+            auto) grouped=1 ;;
+          esac
+        elif [ "$suite" = word-grouped-popcount ]; then
           source=corpora/word-popcount/grouped.ts
           scratch=AS_SIMD_WORD_SCRATCH=private
           set -- --disable simd --transform ./transform --exportRuntime
@@ -63,7 +75,10 @@ case "$action" in
             plain) set -- --enable simd ;;
             hand) source=corpora/word-popcount/map-hand.ts; set -- --enable simd ;;
             fused) population=1; reduction=AS_SIMD_MAP_REDUCTION=1 ;;
-            auto) population=1 ;;
+            auto)
+              population=1
+              if [ "$arch" = x64 ]; then reduction=AS_SIMD_MAP_REDUCTION=4; fi
+              ;;
           esac
         else
           case "$profile" in
@@ -88,15 +103,17 @@ case "$action" in
         if rg -q 'as-simd-fused-reduction' "$out/control.wat"; then exit 1; fi
         if [ "$arch" = arm64 ]; then
           test "$(rg -c '^ *loop .*as-simd-fused-reduction-batch-counts$' "$out/auto.wat")" -eq 3
-          (
-            unset AS_SIMD_MAP_BIT_COUNTS AS_SIMD_MAP_REDUCTION
-            set -- --config none --enable simd -O3 --transform ./transform
-            if [ "$engine" = wago ]; then set -- "$@" --exportRuntime; fi
-            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-              node_modules/.bin/asc corpora/word-popcount/map.ts "$@" -o "$out/default.wasm"
-          )
-          cmp "$out/auto.wasm" "$out/default.wasm"
         fi
+        (
+          unset AS_SIMD_MAP_BIT_COUNTS AS_SIMD_MAP_REDUCTION
+          set -- --config none --enable simd -O3 --transform ./transform
+          if [ "$engine" = wago ]; then set -- "$@" --exportRuntime; fi
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc corpora/word-popcount/map.ts "$@" -o "$out/default.wasm"
+        )
+        default=auto
+        if [ "$arch" = x64 ] && [ "$engine" != wago ]; then default=fused; fi
+        cmp "$out/$default.wasm" "$out/default.wasm"
         node corpora/word-popcount/check-map.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/fused.wasm "$out"/auto.wasm
         continue
       fi
@@ -144,6 +161,26 @@ case "$action" in
         fi
         continue
       fi
+      if [ "$suite" = word-wide-popcount ]; then
+        test "$(rg -c '^ *i64.popcnt' "$out/auto.wat")" -eq 6
+        awk '
+          /^ \(func / { kernel = /\$corpora\/word-popcount\/simd\// }
+          kernel && /call .*__new/ { exit 1 }
+        ' "$out/auto.wat"
+        wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
+        node corpora/word-popcount/check-grouped.mjs --wide "$out"/plain.wasm "$out"/control.wasm \
+          "$out"/hand.wasm "$out"/auto.wasm
+        if [ "$arch" = arm64 ]; then
+          (
+            unset AS_SIMD_WORD_PAIRWISE_POPCOUNT AS_SIMD_WORD_SCRATCH
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              node_modules/.bin/asc corpora/word-popcount/simd.ts --config none -O3 --disable simd --exportRuntime \
+                --transform ./transform -o "$out/default.wasm"
+          )
+          cmp "$out/auto.wasm" "$out/default.wasm"
+        fi
+        continue
+      fi
       if ! rg -q 'i64x2.extract_lane' "$out/control.wat" ||
          rg -q 'v128.load|i64x2.extract_lane' "$out/auto.wat"; then
         echo "Expected the bitmap popcount to load directly into GP words on $arch/$engine" >&2
@@ -184,7 +221,19 @@ case "$action" in
             --exportRuntime --transform ./transform -o "$out/$mode.wasm" -t "$out/$mode.wat"
       done
       test "$(rg -c '^ *i32.popcnt' "$out/1.wat")" -ge 16
+      rg -q '^ \(export "namedCounts" \(func .*genericSignedCounts\)\)$' "$out/1.wat"
       node corpora/word-popcount/check-grouped.mjs "$out"/0.wasm "$out"/1.wasm
+    fi
+    if [ "$suite" = word-wide-popcount ]; then
+      out="$directory/live"
+      mkdir -p "$out"
+      for mode in 0 1; do
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_PAIRWISE_POPCOUNT="$mode" AS_SIMD_WORD_SCRATCH=private \
+          node_modules/.bin/asc corpora/word-popcount/wide-live.ts --config none --disable simd -O3 \
+            --exportRuntime --transform ./transform -o "$out/$mode.wasm" -t "$out/$mode.wat"
+      done
+      test "$(rg -c '^ *i64.popcnt' "$out/1.wat")" -eq 6
+      node corpora/word-popcount/check-grouped.mjs --wide "$out"/0.wasm "$out"/1.wasm
     fi
     ;;
   measure)
@@ -193,7 +242,9 @@ case "$action" in
     results="build/$suite/results/$arch"
     mkdir -p "$results"
     round_bytes=33554432
-    if [ "$suite" = word-grouped-popcount ]; then round_bytes=16777216; fi
+    case "$suite" in
+      word-grouped-popcount|word-wide-popcount) round_bytes=16777216 ;;
+    esac
     for size in ${AS_SIMD_BITMAP_BYTES:-65536 1048576}; do
       for order in forward reverse; do
         for runtime in node bun; do

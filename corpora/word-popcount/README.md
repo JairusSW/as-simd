@@ -82,6 +82,24 @@ counts, and `auto` uses the architecture's selected schedule.
 ARM64 V8, JavaScriptCore, and Wago enable the rewrite at `-O3`.
 Set `AS_SIMD_MAP_BIT_COUNTS=0` to isolate the previous optimizer.
 
+### Ryzen 7 7800X3D
+
+At 1 MiB, each cell gives plain SIMD, handwritten SIMD, and the
+selected automatic schedule in MiB/s of input.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Intersection and count | 10,820 / 14,975 / **22,046** | 10,461 / 13,899 / **22,525** | 8,765 / 14,028 / **15,539** |
+| Union and count | 10,888 / 15,076 / **22,023** | 10,281 / 13,502 / **22,611** | 8,555 / 13,915 / **15,523** |
+| XOR and count | 10,987 / 15,169 / **22,156** | 10,273 / 13,724 / **22,300** | 8,293 / 14,009 / **15,343** |
+
+The selected schedules reached **1.77–2.20×** plain SIMD and
+**1.09–1.67×** handwritten SIMD at 1 MiB. At 64 KiB they reached
+**1.78–2.13×** plain SIMD. V8 and JavaScriptCore use the compact fused loop
+for population counts. Wago uses the four-block schedule. All three
+activate at `-O3` and match the timed Wasm byte for byte.
+[Ryzen map and reduction samples](map-results/x64)
+
 ## Fuse bitmap writes and counts with SIMD disabled
 
 The scalar transform recognizes the same AssemblyScript source and
@@ -162,3 +180,28 @@ reporter. ARM64 V8, JavaScriptCore, and Wago enable the fusion at `-O3`
 in SIMD-free builds. Set `AS_SIMD_WORD_PAIRWISE_POPCOUNT=0` to turn it
 off, `1` to test it on other targets, or `split` to select just word
 local promotion.
+
+## Count bits in 64-bit lanes without Wasm SIMD
+
+The same transform can now follow adjacent named intermediate counts.
+For the bitmap kernels in `simd.ts`, it recognizes the final 32-bit shift,
+add, and mask, then computes the population count of each input word.
+The build checks that the three loops each use two `i64.popcnt` operations
+and have no vector allocations. It also checks that signed widening and
+named intermediate counts compile to the same function as the nested
+32-bit version.
+
+At 1 MiB on M4 Max, each cell gives plain SIMD, handwritten scalar, and
+automatic scalar in MiB/s of input.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Cardinality | 39,708 / 27,399 / **28,308** | 39,113 / 28,548 / **28,633** | 20,570 / 15,835 / **15,835** |
+| Intersection | 34,512 / 19,293 / **19,122** | 29,674 / 22,908 / **22,954** | 17,548 / 13,770 / **13,575** |
+| Hamming distance | 34,019 / 18,941 / **19,089** | 29,643 / 22,762 / **22,982** | 17,391 / 13,825 / **13,541** |
+
+The automatic build ranged from 2.1% below to 3.3% above handwritten
+scalar. The previous boxed profile ran at 48–86 MiB/s. Plain SIMD
+remained faster. The M4 ran on AC power with background VM activity.
+Use `AS_SIMD_BITMAP_SUITE=word-wide-popcount` with the commands above.
+[M4 Max samples](wide-results/arm64).
