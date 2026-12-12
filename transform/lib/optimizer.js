@@ -14,6 +14,7 @@ import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
 import { byteDotsEnabled, fuseHalfwordFields, fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
+import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
@@ -120,6 +121,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
+    widenedArithmetic = process.env["AS_SIMD_WIDENED_ARITHMETIC"] === "1";
     sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
     narrowShifts = (process.env["AS_SIMD_BYTE_LANE_SHIFTS"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
     thresholds = simdTarget() === "x64" &&
@@ -139,6 +141,13 @@ export class VectorOptimizer extends ExpressionRewriter {
     reduction = new VectorReductionRewriter(this.module);
     loops = new VectorLoopUnroller(this.module);
     visit(expr) {
+        if (this.widenedArithmetic && expr && b.getExpressionId(expr) === b.BinaryId) {
+            const fused = fuseWidenedArithmetic(this.module, expr);
+            if (fused !== expr) {
+                this.rewrites++;
+                return super.visit(fused);
+            }
+        }
         if (this.packPrefixes && expr && b.getExpressionId(expr) === b.LoopId) {
             const prefix = packPrefix(this.module, this.currentFunction, expr, process.env["AS_SIMD_PACK_PLACEMENT"]);
             if (prefix) {

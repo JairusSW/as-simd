@@ -78,7 +78,8 @@ func main() {
 	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
-		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo")
+		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
+		os.Args[5] == "widened-arithmetic")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
@@ -284,6 +285,9 @@ func main() {
 		case "q15-stereo":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"stereoGain", "stereoPan", "stereoPhase", "stereoMix"}
+		case "widened-arithmetic":
+			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"pcmProducts", "phaseProducts", "lumaPairSums", "stereoPairSums"}
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}

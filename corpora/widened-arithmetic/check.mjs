@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const kernels = {
+  pcmProducts: (view, a, b, dst) => {
+    for (let i = 0; i < 4; i++)
+      view.setInt32(dst + i * 4, view.getInt16(a + i * 2, true) * view.getInt16(b + i * 2, true), true);
+  },
+  phaseProducts: (view, a, b, dst) => {
+    for (let i = 0; i < 2; i++)
+      view.setBigUint64(dst + i * 8,
+        BigInt(view.getUint32(a + 8 + i * 4, true)) * BigInt(view.getUint32(b + 8 + i * 4, true)), true);
+  },
+  lumaPairSums: (view, a, b, dst) => {
+    for (let i = 0; i < 16; i += 2)
+      view.setUint16(dst + i, view.getUint8(a + i) + view.getUint8(a + i + 1), true);
+  },
+  stereoPairSums: (view, a, b, dst) => {
+    for (let i = 0; i < 16; i += 4)
+      view.setInt32(dst + i, view.getInt16(a + i, true) + view.getInt16(a + i + 2, true), true);
+  },
+};
+const blocks = 81;
+const bytes = blocks * 16;
+const source = Buffer.alloc(bytes * 2);
+let state = 0x21eaf043;
+for (let i = 0; i < source.length; i++) {
+  state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+  source[i] = state >>> 24;
+}
+source.fill(255, bytes - 16, bytes);
+source.fill(255, 2 * bytes - 16);
+for (const file of process.argv.slice(2)) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
+  const base = api.memory.grow(1) * 65536;
+  const a = base + 1, b = a + bytes, dst = b + bytes;
+  Buffer.from(api.memory.buffer).set(source, a);
+  for (const [kernel, reference] of Object.entries(kernels)) {
+    const expected = Buffer.alloc(bytes);
+    const view = new DataView(api.memory.buffer);
+    const output = Buffer.from(api.memory.buffer, dst, bytes);
+    api[kernel](dst, a, b, blocks);
+    expected.set(output);
+    for (let offset = 0; offset < bytes; offset += 16) {
+      reference(view, a + offset, b + offset, dst + offset);
+    }
+    assert.deepEqual(output, expected, `${kernel} ${file}`);
+  }
+}
+console.log("Widened arithmetic matches scalar products and adjacent sums.");

@@ -14,6 +14,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   narrow-shifts) suite=shifted-narrow-words ;;
   q15) suite=q15-words ;;
   q15-stereo) suite=q15-stereo ;;
+  widened-arithmetic) suite=widened-arithmetic ;;
 esac
 root="build/$suite/$arch"
 wagoSuite=$suite
