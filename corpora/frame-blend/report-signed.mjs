@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [input, receipts] = process.argv.slice(2);
+const modulesDir = process.env.AS_SIMD_BLEND_DIR ?? "build/frame-blend-signed";
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
 const median = values => {
@@ -24,7 +25,7 @@ for (const file of readdirSync(receipts)) {
   const [, arch, engine, base, length] = match;
   const bytes = Number(length);
   const calls = 33554432 / bytes;
-  const hashes = profile => hash(join("build/frame-blend-signed", arch + "-" + engine, profile + ".wasm"));
+  const hashes = profile => hash(join(modulesDir, arch + "-" + engine, profile + ".wasm"));
   const runs = [read(file), read(file.replace("-forward-", "-reverse-"))];
   const rate = (unit, elapsed) => bytes * calls * unit / (1048576 * Math.sqrt(elapsed[0] * elapsed[1]));
   comparisons++;

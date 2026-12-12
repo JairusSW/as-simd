@@ -115,12 +115,14 @@ export function fusePackedArithmetic(m: b.Module, expr: number): number {
         return m.i16x8.q15mulr_sat_s(a, right);
       }
     }
+    let floorDefault = false;
     if (signed) {
       const setting = process.env["AS_SIMD_SIGNED_AVERAGE"];
       const engine = process.env["AS_SIMD_ENGINE"];
       const target = simdTarget();
       const javascript = engine === "v8" || engine === "jsc";
-      const tuned = (target === "arm64" && (javascript || engine === "wago")) || (target === "x64" && javascript);
+      floorDefault = target === "arm64" && (javascript || engine === "wago");
+      const tuned = floorDefault || (target === "x64" && javascript);
       if (!(setting === "1" || (setting === undefined && tuned))) return expr;
     }
     if (!signed && lo.id === b.UnaryId && lo.op === (bytesOut ? b.AbsVecI16x8 : b.AbsVecI32x4)) {
@@ -144,13 +146,18 @@ export function fusePackedArithmetic(m: b.Module, expr: number): number {
     }
     const low = widenedHalf(m, sub.left, bytesOut, signed, false);
     if (!low) return expr;
+    if (!low.up && (process.env["AS_SIMD_WIDENED_FLOOR_AVERAGE"] ?? (floorDefault ? "1" : "0")) !== "1") return expr;
     const high = widenedHalf(m, sub.right, bytesOut, signed, true);
-    if (!high || !sameInputs(...low, ...high, true)) return expr;
-    if (!signed) return lane.avgr_u(...low);
-    // Adding the same integral bias to both inputs preserves rounding.
-    const sign = () => lane.splat(m.i32.const(bytesOut ? 0x80 : 0x8000));
-    const average = lane.avgr_u(m.v128.xor(low[0], sign()), m.v128.xor(low[1], sign()));
-    return m.v128.xor(average, sign());
+    if (!high || low.up !== high.up || !sameInputs(...low.inputs, ...high.inputs, true)) return expr;
+    if (!signed && low.up) return lane.avgr_u(...low.inputs);
+    const bits = bytesOut ? 8 : 16;
+    const sign = signed ? 1 << (bits - 1) : 0;
+    // Complementing both inputs reverses the rounding direction. Fold it
+    // into the same XOR that moves signed lanes into the unsigned range.
+    const mask = sign ^ (low.up ? 0 : (1 << bits) - 1);
+    const bias = () => lane.splat(m.i32.const(mask));
+    const average = lane.avgr_u(m.v128.xor(low.inputs[0], bias()), m.v128.xor(low.inputs[1], bias()));
+    return m.v128.xor(average, bias());
   }
   // ceil((a+b)/2) = (a|b) - ((a^b) >> 1), without widening either lane.
   const bytes = sub.op === b.SubVecI8x16;
@@ -245,7 +252,7 @@ function roundedProduct(m: b.Module, expr: number, high: boolean, knownBias = -1
   return inputs ? { inputs, biasLocal, biasTee } : undefined;
 }
 
-// Match (extend(a) + extend(b) + 1) >> 1 in one half of the vector.
+// Match (extend(a) + extend(b) + bias) >> 1 for bias zero or one.
 // Its result fits the original lane, so narrowing cannot saturate.
 function widenedHalf(
   m: b.Module,
@@ -253,7 +260,7 @@ function widenedHalf(
   bytes: boolean,
   signed: boolean,
   high: boolean,
-): [number, number] | undefined {
+): { inputs: [number, number]; up: boolean } | undefined {
   const shift = b.getExpressionInfo(expr) as b.SIMDShiftInfo;
   const shiftOp = bytes ? signed ? b.ShrSVecI16x8 : b.ShrUVecI16x8 :
     signed ? b.ShrSVecI32x4 : b.ShrUVecI32x4;
@@ -264,13 +271,14 @@ function widenedHalf(
   const biased = b.getExpressionInfo(shift.vec) as b.BinaryInfo;
   if (biased.id !== b.BinaryId || biased.op !== add) return;
   const width = bytes ? 16 : 32;
-  let pair: number;
-  if (integerSplat(m, biased.right, width) === 1) pair = biased.left;
-  else if (integerSplat(m, biased.left, width) === 1) pair = biased.right;
-  else return;
+  const right = integerSplat(m, biased.right, width);
+  const left = integerSplat(m, biased.left, width);
+  const pair = right === 0 || right === 1 ? biased.left :
+    left === 0 || left === 1 ? biased.right : shift.vec;
   const sum = b.getExpressionInfo(pair) as b.BinaryInfo;
   if (sum.id !== b.BinaryId || sum.op !== add) return;
-  return extendedInputs(sum, bytes, signed, high);
+  const inputs = extendedInputs(sum, bytes, signed, high);
+  return inputs ? { inputs, up: right === 1 || left === 1 } : undefined;
 }
 
 function extendedInputs(

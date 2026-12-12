@@ -49,3 +49,21 @@ Use the [pinned payload](../README.md#build-the-24-standalone-programs)
 and [Wago stream runner](../stream-order#reproduce). Use `arch=x64`
 on the Ryzen host. Run `sh corpora/frame-blend/build.sh` for the
 unsigned SIMD and handwritten profiles.
+
+The floor-rounded rule recognizes the widening loop without the
+addition of one. It complements both inputs and the result to reverse
+the rounding direction, using the same three XOR instructions for the
+signed case. The ARM64 V8, JavaScriptCore, and Wago profiles select it
+for signed averages. Set `AS_SIMD_WIDENED_FLOOR_AVERAGE=1` to force
+it for signed or unsigned averages, or `0` to disable it. Set
+`AS_SIMD_BLEND_ROUND=0` and
+`AS_SIMD_BLEND_DIR=build/frame-blend-floor` when building and measuring
+the floor-rounded corpus. Use the same module directory when reporting
+the results.
+
+At 64 KiB on M4 Max, signed floor rounding reached **38,969–39,866 MiB/s**
+on V8, **41,088–41,171 MiB/s** on JavaScriptCore, and
+**20,980–21,081 MiB/s** on Wago. These rates were **1.45×**, **2.06–2.07×**,
+and **1.42–1.43×** the widened loops. On Wago the automatic loop
+also beat handwritten signed-shift arithmetic by 6–7%.
+[M4 floor-rounded samples](results/arm64-floor).

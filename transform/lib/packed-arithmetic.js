@@ -112,12 +112,14 @@ export function fusePackedArithmetic(m, expr) {
                 return m.i16x8.q15mulr_sat_s(a, right);
             }
         }
+        let floorDefault = false;
         if (signed) {
             const setting = process.env["AS_SIMD_SIGNED_AVERAGE"];
             const engine = process.env["AS_SIMD_ENGINE"];
             const target = simdTarget();
             const javascript = engine === "v8" || engine === "jsc";
-            const tuned = (target === "arm64" && (javascript || engine === "wago")) || (target === "x64" && javascript);
+            floorDefault = target === "arm64" && (javascript || engine === "wago");
+            const tuned = floorDefault || (target === "x64" && javascript);
             if (!(setting === "1" || (setting === undefined && tuned)))
                 return expr;
         }
@@ -144,14 +146,19 @@ export function fusePackedArithmetic(m, expr) {
         const low = widenedHalf(m, sub.left, bytesOut, signed, false);
         if (!low)
             return expr;
-        const high = widenedHalf(m, sub.right, bytesOut, signed, true);
-        if (!high || !sameInputs(...low, ...high, true))
+        if (!low.up && (process.env["AS_SIMD_WIDENED_FLOOR_AVERAGE"] ?? (floorDefault ? "1" : "0")) !== "1")
             return expr;
-        if (!signed)
-            return lane.avgr_u(...low);
-        const sign = () => lane.splat(m.i32.const(bytesOut ? 0x80 : 0x8000));
-        const average = lane.avgr_u(m.v128.xor(low[0], sign()), m.v128.xor(low[1], sign()));
-        return m.v128.xor(average, sign());
+        const high = widenedHalf(m, sub.right, bytesOut, signed, true);
+        if (!high || low.up !== high.up || !sameInputs(...low.inputs, ...high.inputs, true))
+            return expr;
+        if (!signed && low.up)
+            return lane.avgr_u(...low.inputs);
+        const bits = bytesOut ? 8 : 16;
+        const sign = signed ? 1 << (bits - 1) : 0;
+        const mask = sign ^ (low.up ? 0 : (1 << bits) - 1);
+        const bias = () => lane.splat(m.i32.const(mask));
+        const average = lane.avgr_u(m.v128.xor(low.inputs[0], bias()), m.v128.xor(low.inputs[1], bias()));
+        return m.v128.xor(average, bias());
     }
     const bytes = sub.op === b.SubVecI8x16;
     if (!bytes && sub.op !== b.SubVecI16x8)
@@ -244,17 +251,15 @@ function widenedHalf(m, expr, bytes, signed, high) {
     if (biased.id !== b.BinaryId || biased.op !== add)
         return;
     const width = bytes ? 16 : 32;
-    let pair;
-    if (integerSplat(m, biased.right, width) === 1)
-        pair = biased.left;
-    else if (integerSplat(m, biased.left, width) === 1)
-        pair = biased.right;
-    else
-        return;
+    const right = integerSplat(m, biased.right, width);
+    const left = integerSplat(m, biased.left, width);
+    const pair = right === 0 || right === 1 ? biased.left :
+        left === 0 || left === 1 ? biased.right : shift.vec;
     const sum = b.getExpressionInfo(pair);
     if (sum.id !== b.BinaryId || sum.op !== add)
         return;
-    return extendedInputs(sum, bytes, signed, high);
+    const inputs = extendedInputs(sum, bytes, signed, high);
+    return inputs ? { inputs, up: right === 1 || left === 1 } : undefined;
 }
 function extendedInputs(sum, bytes, signed, high) {
     let extend;

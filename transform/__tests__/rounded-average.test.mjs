@@ -51,6 +51,7 @@ for (const invalid of [
 
 // Signed widening is safe only with the matching arithmetic shift and bias.
 const previousSignedAverage = process.env.AS_SIMD_SIGNED_AVERAGE;
+const previousFloorAverage = process.env.AS_SIMD_WIDENED_FLOOR_AVERAGE;
 try {
   process.env.AS_SIMD_SIGNED_AVERAGE = "1";
   for (const [wide, narrowSigned, low, high, unsignedHigh, average] of [
@@ -61,7 +62,8 @@ try {
   ]) {
     const half = (extend, { bias = 1, second = get(1), signedShift = true } = {}) =>
       (signedShift ? wide.shr_s : wide.shr_u)(
-        wide.add(wide.add(extend(get(0)), extend(second)), wide.splat(m.i32.const(bias))),
+        bias ? wide.add(wide.add(extend(get(0)), extend(second)), wide.splat(m.i32.const(bias))) :
+          wide.add(extend(get(0)), extend(second)),
         m.i32.const(1),
       );
     const expression = () => narrowSigned(half(low), half(high));
@@ -80,10 +82,27 @@ try {
     const disabled = expression();
     assert.equal(fusePackedArithmetic(m, disabled), disabled);
     process.env.AS_SIMD_SIGNED_AVERAGE = "1";
+    const floor = () => narrowSigned(half(low, { bias: 0 }), half(high, { bias: 0 }));
+    process.env.AS_SIMD_WIDENED_FLOOR_AVERAGE = "0";
+    const unselectedFloor = floor();
+    assert.equal(fusePackedArithmetic(m, unselectedFloor), unselectedFloor);
+    process.env.AS_SIMD_WIDENED_FLOOR_AVERAGE = "1";
+    const fusedFloor = b.getExpressionInfo(fusePackedArithmetic(m, floor()));
+    assert.equal(fusedFloor.op, b.XorVec128);
+    assert.equal(b.getExpressionInfo(fusedFloor.left).op, average);
+    const mismatch = narrowSigned(half(low, { bias: 0 }), half(high));
+    assert.equal(fusePackedArithmetic(m, mismatch), mismatch);
   }
+  const unsignedFloor = m.i8x16.narrow_i16x8_u(
+    w.shr_u(w.add(w.extend_low_i8x16_u(get(0)), w.extend_low_i8x16_u(get(1))), m.i32.const(1)),
+    w.shr_u(w.add(w.extend_high_i8x16_u(get(0)), w.extend_high_i8x16_u(get(1))), m.i32.const(1)),
+  );
+  assert.notEqual(fusePackedArithmetic(m, unsignedFloor), unsignedFloor);
 } finally {
   if (previousSignedAverage === undefined) delete process.env.AS_SIMD_SIGNED_AVERAGE;
   else process.env.AS_SIMD_SIGNED_AVERAGE = previousSignedAverage;
+  if (previousFloorAverage === undefined) delete process.env.AS_SIMD_WIDENED_FLOOR_AVERAGE;
+  else process.env.AS_SIMD_WIDENED_FLOOR_AVERAGE = previousFloorAverage;
 }
 // Addition permits reversed high-half operands; subtraction requires the same order.
 function saturated(op, highOp, reverse = false, signedHigh = false) {

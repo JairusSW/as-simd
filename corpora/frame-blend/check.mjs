@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const [out = "build/corpora/frame-blend", kind] = process.argv.slice(2);
-const signed = kind === "signed";
+const signedFloor = kind === "signed-floor";
+const signed = kind === "signed" || signedFloor;
 for (const mode of signed ? ["auto"] : ["auto", "widened-auto"]) {
   const wat = readFileSync(out + "/" + mode + ".wat", "utf8");
   for (const op of ["i8x16.avgr_u", "i16x8.avgr_u"])
     assert.ok(wat.includes(op), mode + " " + op);
 }
 
-if (signed) assert.doesNotMatch(readFileSync(out + "/floor.wat", "utf8"), /\.avgr_u/);
+if (kind === "signed") assert.doesNotMatch(readFileSync(out + "/floor.wat", "utf8"), /\.avgr_u/);
 
-const modes = signed ? ["plain", "hand", "shift", "auto", "floor"] :
+const modes = signedFloor ? ["plain", "hand", "shift", "auto"] : signed ? ["plain", "hand", "shift", "auto", "floor"] :
   ["plain", "hand", "auto", "widened", "widened-auto"];
 for (const mode of modes) {
   const { instance } = await WebAssembly.instantiate(
@@ -24,7 +25,7 @@ for (const mode of modes) {
   const a = 257,
     b = a + 65537,
     dst = b + 65537;
-  const rounding = mode === "floor" ? 0 : 1;
+  const rounding = signedFloor || mode === "floor" ? 0 : 1;
   const average = (x, y) => (x + y + rounding) >> 1;
   const samples = signed ? new Int8Array(memory.buffer) : bytes;
   // Exhaust every byte pair in unaligned vectors.

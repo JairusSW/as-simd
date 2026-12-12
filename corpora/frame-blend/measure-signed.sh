@@ -7,7 +7,7 @@ wago=$4
 shift 4
 if [ "$#" -eq 0 ]; then set -- 65536 1048576; fi
 engine=${target#*-}
-dir=build/frame-blend-signed/$target
+dir=${AS_SIMD_BLEND_DIR:-build/frame-blend-signed}/$target
 case "$engine" in
   v8) runtime=node ;;
   jsc) runtime=bun ;;
