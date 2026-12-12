@@ -67,6 +67,8 @@ The constant byte-dot corpus compares native SIMD, direct polyfills, and handwri
 
 The wrapping-narrow corpus compares widened SIMD arithmetic against automatic narrowing fusion and handwritten SIMD at the original lane width. [Throughput and reproduction](wrapping-narrow).
 
+The widened-arithmetic corpus combines vector widens with multiplication and recognizes pairwise sums behind channel shuffles. [Throughput and reproduction](widened-arithmetic).
+
 The threshold experiments use the installed utf-as decoder on complete documents. [V8, JavaScriptCore and Wago results](utf-as/threshold).
 
 The UTF-8 validator experiment groups consecutive ASCII blocks in the upstream utf-as validation driver. [Complete-document rates and reproduction](utf-as/validator).

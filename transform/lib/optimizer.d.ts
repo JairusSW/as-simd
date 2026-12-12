@@ -4,6 +4,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     rewrites: number;
     private readonly vectorRanges;
     private readonly unsignedRangeWidth;
+    private readonly widenedArithmetic;
     constructor(module: b.Module, speedBuild?: boolean);
     private readonly extractMasks;
     private readonly packedTags;
@@ -45,7 +46,6 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly maskedExtrema;
     private readonly laneClamp;
     private readonly wrappingNarrow;
-    private readonly widenedArithmetic;
     private readonly sharedByteThreshold;
     private readonly narrowShifts;
     private readonly thresholds;

@@ -1,0 +1,57 @@
+# Widened SIMD arithmetic
+
+The transform folds two identical integer widens followed by multiplication
+into a widening multiply. It also folds an even/odd lane split, widen, and
+add into a pairwise widening sum when both shuffles read the same vector.
+The pass preserves the order of potentially trapping loads and rejects
+mixed signedness or lane selections that differ from the fused instruction.
+
+The four AssemblyScript kernels model signed PCM products, unsigned
+fixed-point phase products, luminance pair sums, and stereo channel sums.
+The handwritten source selects the fused SIMD instructions directly.
+
+## Apple M4 Max
+
+These are MiB/s of input at 1 MiB. Each cell gives plain SIMD /
+as-simd with the new pass disabled / handwritten SIMD / automatic.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| PCM products | 37,882 / 37,786 / 37,794 / **37,413** | 35,856 / 37,488 / 37,306 / **37,793** | 23,290 / 28,610 / 23,951 / **37,646** |
+| Phase products | 27,122 / 27,029 / 37,855 / **37,870** | 26,153 / 26,441 / 36,828 / **37,648** | 18,393 / 21,426 / 24,272 / **36,384** |
+| Luminance pair sums | 34,640 / 34,650 / 57,537 / **57,503** | 46,411 / 48,128 / 57,708 / **57,137** | 17,952 / 33,270 / 27,173 / **44,224** |
+| Stereo pair sums | 30,691 / 34,547 / 57,408 / **57,494** | 44,943 / 48,721 / 59,115 / **57,583** | 17,891 / 33,103 / 27,338 / **43,788** |
+
+Against the same transform profile with this pass disabled, the phase
+products gained **40–70%** across the three runtimes. The pair sums
+gained **66% on V8**, **18–19% on JavaScriptCore**, and **32–33% on
+Wago**. On the JS engines, automatic throughput was within 3% of
+handwritten SIMD. Wago's automatic builds also use the loop scheduler,
+which is enabled in both the control and automatic builds.
+
+Captured December 12, 2026 on AC power with a background VM, at
+`d6cc1c3a`. Rates combine medians from both execution orders. The
+report verifies module and payload digests. Both target builds pass a
+scalar oracle and overlap and trap checks. ARM64 V8, JavaScriptCore,
+and Wago now select the pass at `-O3` and produce the measured Wasm
+byte for byte. [Raw samples](results/arm64)
+
+## Reproduce
+
+Build the [stream runner](../stream-order#reproduce) from the current
+source against Wago revision `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+Use the [pinned Twitter fixture](../README.md#build-the-24-standalone-programs).
+
+```sh
+npm run build:transform
+arch=arm64
+sh corpora/widened-arithmetic/build.sh "$arch"
+out=build/widened-arithmetic/results
+export AS_SIMD_HALFWORD_SUITE=widened-arithmetic
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: widened SIMD arithmetic' -- \
+  sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+Set `AS_SIMD_WIDENED_ARITHMETIC=0` to disable the pass.
+Set `AS_SIMD_WIDENED_ARITHMETIC=1` to test it on other targets.

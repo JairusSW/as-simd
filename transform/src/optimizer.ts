@@ -44,6 +44,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   rewrites = 0;
   private readonly vectorRanges: boolean;
   private readonly unsignedRangeWidth: number;
+  private readonly widenedArithmetic: boolean;
 
   constructor(module: b.Module, speedBuild = false) {
     super(module);
@@ -54,6 +55,10 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.vectorRanges = (ranges ?? (target === "x64" && speedBuild ? "1" : "0")) === "1";
     this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
       unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const tunedWidening = speedBuild && target === "arm64" &&
+      (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedWidening ? "1" : "0")) === "1";
   }
   private readonly extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
   private readonly packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
@@ -132,7 +137,6 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
   private readonly laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
-  private readonly widenedArithmetic = process.env["AS_SIMD_WIDENED_ARITHMETIC"] === "1";
   private readonly sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
   private readonly narrowShifts =
     (process.env["AS_SIMD_BYTE_LANE_SHIFTS"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";

@@ -25,4 +25,13 @@ for engine in v8 jsc wago; do
     i16x8.extadd_pairwise_i8x16_u i32x4.extadd_pairwise_i16x8_s; do
     rg -q -F "$instruction" "$out/auto.wat"
   done
+  if [ "$arch" = arm64 ]; then
+    (
+      unset AS_SIMD_WIDENED_ARITHMETIC
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc "corpora/$suite/index.ts" --config none -O3 --enable simd --exportRuntime \
+        --use HAND=0 --transform ./transform -o "$out/default.wasm"
+    )
+    cmp "$out/default.wasm" "$out/auto.wasm"
+  fi
 done
