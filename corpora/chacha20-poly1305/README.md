@@ -155,8 +155,8 @@ The measured `interleave` kernel handles chunk sizes that are multiples of
 256 bytes, with bounds on the chunk size, Poly1305 state, and ChaCha20 counter.
 Other chunks use the existing path. The automatic ARM64 JavaScript profiles
 now use the remainder support described below.
-At 255 and 257 bytes, Wago's fallback lost 7–9% against its two-stage build, so
-Wago uses interleaving only when explicitly selected. Use
+At 255 and 257 bytes in this build, Wago's fallback lost 7–9% against its
+two-stage build. The bulk staging work below addresses short chunks. Use
 `AS_SIMD_AEAD_OPEN=interleave` to select this kernel, `serial` for the matched
 control, or `0` to disable the open kernel. The transform checks the pinned
 AEAD, cipher, authenticator, and dependency sources before installing the
@@ -203,9 +203,8 @@ two-stage build at 255 bytes.
 [Raw timings, per-size rates, and host snapshots](results/tails-arm64).
 
 ARM64 V8 and JavaScriptCore select the remainder kernel automatically at
-`-O3` with SIMD and both stage optimizations enabled. On Wago, set
-`AS_SIMD_AEAD_OPEN=interleave-tail` alongside the two stage flags above
-to try it. Checks cover all 256 remainders, segmented messages, staging
+`-O3` with SIMD and both stage optimizations enabled. See the Wago settings
+under bulk staging below. Checks cover all 256 remainders, segmented messages, staging
 buffers, and counter overflow with matching side effects before the trap.
 Substitute `tails` for `pipeline` in the build, measurement, and report
 commands above. The `tails` build verifies that ARM64 V8 and JavaScriptCore
@@ -238,8 +237,8 @@ Wago versus two-stage seal. Timing ran on AC with background VM activity.
 The ARM64 V8 and JavaScriptCore speed profiles select interleaved seal at
 `-O3` with SIMD and both stage optimizations enabled. The new kernel
 accepts chunks of at least 512 bytes that pass the state, length, and counter
-checks. Wago's fallback was 12–15% slower at 255 and 511 bytes, so Wago
-keeps the two-stage seal by default. Set `AS_SIMD_AEAD_SEAL=interleave`
+checks. This build's Wago fallback was 12–15% slower at 255 and 511 bytes.
+The bulk staging work below removes those losses. Set `AS_SIMD_AEAD_SEAL=interleave`
 to select it, `serial` for the matched control, or `0` to disable it.
 
 Substitute `seal` for `pipeline` in the build, measurement, and report
@@ -247,3 +246,44 @@ commands above. The build verifies that ARM64 V8 and JavaScriptCore
 defaults match the measured interleaved artifacts byte for byte. Checks
 cover all 256 tail lengths, segmented ciphertext and tags, both staging
 buffers, and counter-overflow effects.
+
+## Bulk staging for short messages
+
+The `dispatch` suite compares the two optimized stages, the previous
+interleaved kernels, a caller-side length check, and the length check with
+bulk staging. The checked staging copies the same bytes as the upstream
+loops within the lengths of the pinned buffers. Open stages ciphertext
+before authentication and decryption. Seal fills the ciphertext staging
+buffer only after encryption succeeds. Oversized chunks retain the upstream
+path, and the existing state and counter checks govern the interleaved
+kernels.
+
+At these short sizes on M4 Max, the following rates are in MiB/s.
+
+| Runtime | Open 255 bytes, previous → bulk | Seal 511 bytes, previous → bulk |
+| --- | ---: | ---: |
+| V8 | 290 → 319 | 380 → 486 |
+| JavaScriptCore | 256 → 293 | 362 → 457 |
+| Wago | 158 → 183 | 205 → 281 |
+
+On Wago, the length check alone reached 155 MiB/s for 255-byte open and
+205 MiB/s for 511-byte seal. Bulk staging beat the two-stage build at
+both sizes by 5% and 16%, respectively. At 64 KiB, the bulk build reached
+1,467 MiB/s for Wago open and 1,434 MiB/s for Wago seal, or 2.90× and
+2.98× the two-stage build. V8's 64 KiB open rate fell 1.5% against the
+previous interleaved build. Timing ran on AC with background VM activity.
+[Raw timings, per-size rates, and host snapshots](results/dispatch-arm64).
+
+At `-O3` with SIMD and bulk memory enabled, the ARM64 V8 and JavaScriptCore
+speed profiles select bulk staging automatically. For ARM64 Wago, selecting
+`AS_SIMD_CHACHA20_STREAM=1` and `AS_SIMD_POLY1305_WORDS=1` also selects both
+interleaved kernels and bulk staging on the measured Wago revision.
+`AS_SIMD_AEAD_OPEN=0` and `AS_SIMD_AEAD_SEAL=0` explicitly disable those
+kernels. `AS_SIMD_AEAD_DISPATCH=inner` reproduces the prior dispatch, `guard`
+selects the length check alone, and `copy` selects bulk staging.
+
+Substitute `dispatch` for `pipeline` in the build, measurement, and report
+commands above. The build checks the generated ARM64 default artifacts
+against the measured bulk staging artifacts. Correctness checks exercise
+both operations across chunk boundaries and preserve the published buffers
+and partial output on counter overflow.

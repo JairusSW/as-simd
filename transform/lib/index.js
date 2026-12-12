@@ -68,7 +68,8 @@ export default class AsSimdTransform extends Transform {
             return;
         const options = this.program.options;
         const engine = process.env["AS_SIMD_ENGINE"];
-        const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
+        const arm64 = simdTarget() === "arm64";
+        const armJs = arm64 && (engine === "v8" || engine === "jsc");
         const privateMemory = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
             !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768) &&
@@ -77,15 +78,17 @@ export default class AsSimdTransform extends Transform {
         const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
         const polyWords = process.env["AS_SIMD_POLY1305_WORDS"] ?? (speedProfile && armJs ? "1" : "0");
         const chachaStream = process.env["AS_SIMD_CHACHA20_STREAM"] ?? (speedProfile && armJs ? "1" : "0");
-        const openSchedule = process.env["AS_SIMD_AEAD_OPEN"] ??
-            (speedProfile && armJs && polyWords === "1" && chachaStream === "1" ? "interleave-tail" : undefined);
+        const bulkMemory = options.hasFeature(8);
+        const tunedAead = speedProfile && polyWords === "1" && chachaStream === "1" &&
+            (armJs || (arm64 && engine === "wago" && bulkMemory));
+        const openSchedule = process.env["AS_SIMD_AEAD_OPEN"] ?? (tunedAead ? "interleave-tail" : undefined);
         const openMode = openSchedule === "serial" || openSchedule === "interleave" || openSchedule === "interleave-tail"
             ? openSchedule : undefined;
-        const sealSchedule = process.env["AS_SIMD_AEAD_SEAL"] ??
-            (speedProfile && armJs && polyWords === "1" && chachaStream === "1" ? "interleave" : undefined);
+        const sealSchedule = process.env["AS_SIMD_AEAD_SEAL"] ?? (tunedAead ? "interleave" : undefined);
         const sealMode = sealSchedule === "serial" || sealSchedule === "interleave" ? sealSchedule : undefined;
+        const aeadDispatch = process.env["AS_SIMD_AEAD_DISPATCH"] ?? (tunedAead && bulkMemory ? "copy" : "inner");
         const aeadPipeline = canSpecialize && (openMode || sealMode)
-            ? prepareChaChaPoly(parser, openMode, sealMode, polyWords === "factored" || engine === "wago") : undefined;
+            ? prepareChaChaPoly(parser, openMode, sealMode, polyWords === "factored" || engine === "wago", aeadDispatch === "guard" || aeadDispatch === "copy" ? aeadDispatch : "inner") : undefined;
         if (privateMemory && (polyWords === "1" || polyWords === "factored") &&
             packPoly1305Words(parser, polyWords === "factored" || engine === "wago") &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {

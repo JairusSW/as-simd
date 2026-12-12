@@ -680,7 +680,7 @@ On ARM64, `AS_SIMD_ENGINE=wago` selects four-vector end-relative addressing for 
 
 On ARM64, the V8, JavaScriptCore, and Wago profiles interleave independent SIMD blocks in eligible loops with alternating register-only rounds. The transform checks memory bounds and aliasing before doing work out of block order. At 1 MiB, ChaCha20 reached 1.48–1.49× the previous profile on V8 and JavaScriptCore and 2.00× on Wago, within 1% of the handwritten schedule. [ChaCha20 benchmarks](corpora/chacha20).
 
-The ARM64 V8 and JavaScriptCore speed profiles also interleave four-block SIMD ChaCha20 with packed GP Poly1305 in the recognized ChainSafe implementation. At 64 KiB, authenticated encryption reached 1.42× and 1.49× the matched serial kernel, respectively. Wago supports the same schedule as an opt-in. [Complete ChaCha20-Poly1305 results](corpora/chacha20-poly1305).
+The ARM64 V8 and JavaScriptCore speed profiles also interleave four-block SIMD ChaCha20 with packed GP Poly1305 in the recognized ChainSafe implementation. At 64 KiB, authenticated encryption reached 1.42× and 1.49× the matched serial kernel, respectively. ARM64 Wago selects the interleaved schedule and bulk staging when both stage optimizations and bulk memory are enabled. [Complete ChaCha20-Poly1305 results](corpora/chacha20-poly1305).
 
 The ARM64 V8, JavaScriptCore, and Wago profiles batch eligible halfword mask counts into four SIMD accumulators. On AMD64, V8 selects the same schedule for counted halfword loops and Wago selects it for single halfword counts. Set `AS_SIMD_BATCH_AFFINE=0` to isolate the effect. [Text count benchmarks](corpora/affine-counts).
 

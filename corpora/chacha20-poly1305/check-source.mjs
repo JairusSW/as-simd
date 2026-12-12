@@ -15,6 +15,7 @@ for (const [sources, rewrite] of [
   [[cipher, auth, "assembly/chacha20poly1305.ts"], parser => prepareChaChaPoly(parser, "interleave", undefined, false)()],
   [[cipher, auth, "assembly/chacha20poly1305.ts"], parser => prepareChaChaPoly(parser, "interleave-tail", "interleave", false)()],
   [[cipher, auth, "assembly/chacha20poly1305.ts"], parser => prepareChaChaPoly(parser, undefined, "interleave", false)()],
+  [[cipher, auth, "assembly/chacha20poly1305.ts"], parser => prepareChaChaPoly(parser, "interleave-tail", "interleave", false, "copy")()],
 ]) {
   const files = [...sources, "assembly/util.ts", "common/const.ts"];
   for (const changed of ["", ...files]) {

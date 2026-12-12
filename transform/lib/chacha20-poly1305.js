@@ -111,24 +111,46 @@ export function __asSimdChaChaOpenTail(length: u32): void {
     chacha20CounterPtr, chacha20OutputPtr + full);
 }
 `;
-function openWrapper(withTail) {
+function openWrapper(withTail, dispatch) {
+    const guard = dispatch === "inner" ? "" : "length >= 256 && ";
+    const copy = dispatch === "copy" ? `
+  if (length <= u32(DATA_CHUNK_LENGTH)) {
+    memory.copy(poly1305InputPtr, ciphertext, length);
+    memory.copy(chacha20InputPtr, ciphertext, length);
+    poly1305Update(length);
+    chacha20StreamXORUpdate(length);
+    return;
+  }
+` : "";
     return `
 function __asSimdChaChaPolyDispatch(): void {
-  if (__asSimdChaChaPolyOpen(ciphertext, length, chacha20InputPtr, chacha20OutputPtr,
+  if (${guard}__asSimdChaChaPolyOpen(ciphertext, length, chacha20InputPtr, chacha20OutputPtr,
       chacha20KeyPtr, chacha20CounterPtr)) {
     ${withTail ? "__asSimdChaChaOpenTail(length)" : "chacha20StreamXORUpdate(0)"};
     return;
+  }${copy}
+}
+`;
+}
+function sealWrapper(dispatch) {
+    const guard = dispatch === "inner" ? "" : "length >= 512 && ";
+    const copy = dispatch === "copy" ? `
+  if (length <= u32(DATA_CHUNK_LENGTH)) {
+    memory.copy(chacha20InputPtr, plaintext, length);
+    chacha20StreamXORUpdate(length);
+    memory.copy(poly1305InputPtr, chacha20OutputPtr, length);
+    poly1305Update(length);
+    return;
   }
-}
-`;
-}
-const sealWrapper = `
+` : "";
+    return `
 function __asSimdChaChaPolySealDispatch(): void {
-  if (__asSimdChaChaPolySeal(plaintext, length, chacha20InputPtr, chacha20OutputPtr,
-      chacha20KeyPtr, chacha20CounterPtr)) return;
+  if (${guard}__asSimdChaChaPolySeal(plaintext, length, chacha20InputPtr, chacha20OutputPtr,
+      chacha20KeyPtr, chacha20CounterPtr)) return;${copy}
 }
 `;
-export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap) {
+}
+export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap, dispatch = "inner") {
     const ciphers = new Map([...matchingChainSafeSources(parser, "chacha20", chacha20Digest)].map(source => [source.internalPath, source]));
     const authenticators = new Map([...matchingChainSafeSources(parser, "poly1305", poly1305Digest)].map(source => [source.internalPath, source]));
     const installed = new Set();
@@ -158,28 +180,28 @@ export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap) {
         const openDispatch = openMode ? parse(parser, source, [
             'import { __asSimdChaChaPolyOpen } from "./poly1305";',
             ...(withTail ? ['import { __asSimdChaChaOpenTail } from "./chacha20";'] : []),
-            openWrapper(withTail),
+            openWrapper(withTail, dispatch),
         ]) : [];
         const sealDispatch = sealMode ? parse(parser, source, [
             'import { __asSimdChaChaPolySeal } from "./poly1305";',
-            sealWrapper,
+            sealWrapper(dispatch),
         ]) : [];
         const cleanup = withTail || sealMode ? parse(parser, cipher, [tailCipher]) : [];
         if (!kernel || !cleanup || !openDispatch || !sealDispatch)
             continue;
         const wrappers = [[open, openDispatch], [seal, sealDispatch]];
-        const dispatch = wrappers.flatMap(([target, wrapper]) => {
+        const entries = wrappers.flatMap(([target, wrapper]) => {
             const entry = wrapper.at(-1);
             if (!(entry instanceof FunctionDeclaration) || !(entry.body instanceof BlockStatement))
                 return [];
             return [{ target, imports: wrapper.slice(0, -1), prefix: entry.body.statements }];
         });
-        if (dispatch.length !== Number(!!openMode) + Number(!!sealMode))
+        if (entries.length !== Number(!!openMode) + Number(!!sealMode))
             continue;
         edits.push(() => {
             cipher.statements.push(...cleanup);
             poly.statements.push(...kernel);
-            for (const { target, imports, prefix } of dispatch) {
+            for (const { target, imports, prefix } of entries) {
                 source.statements.push(...imports);
                 target.statements.unshift(...prefix);
             }

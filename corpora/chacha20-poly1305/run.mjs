@@ -138,8 +138,8 @@ if (mode === "check") {
         assert.deepEqual(result, results[0], `counter ${counter} at ${length} bytes`);
     }
   }
-  if (["pipeline", "tails", "seal"].includes(suite)) {
-    const operation = suite === "seal" ? "seal" : "open";
+  const aeadOperations = suite === "dispatch" ? ["open", "seal"] : [suite === "seal" ? "seal" : "open"];
+  if (["pipeline", "tails", "seal", "dispatch"].includes(suite)) for (const operation of aeadOperations) {
     const test = oracle(1537, 17);
     const states = variants.map(v => {
       setup(v, test);
@@ -158,8 +158,7 @@ if (mode === "check") {
     for (const state of states.slice(1)) assert.deepEqual(state, states[0]);
     for (const v of variants) assert.deepEqual(v.get("mac", 16), test.tag);
   }
-  if (suite === "tails" || suite === "seal") {
-    const operation = suite === "seal" ? "seal" : "open";
+  if (["tails", "seal", "dispatch"].includes(suite)) for (const operation of aeadOperations) {
     for (let residue = 0; residue < 256; residue++) {
       const test = oracle(512 + residue, residue % 33, residue);
       for (const v of variants) {
@@ -167,7 +166,7 @@ if (mode === "check") {
         compare(v, test, operation, true);
       }
     }
-    for (const size of [256, 257, 319, 511, 512, 513, 768, 769]) {
+    for (const size of [1, 64, 255, 256, 257, 319, 511, 512, 513, 768, 769]) {
       const increments = Math.ceil(size / 64);
       for (const start of [0xffffffff - increments, 0x100000000 - increments]) {
         const states = variants.map(v => {
@@ -185,8 +184,11 @@ if (mode === "check") {
             assert.match(error.message, /AssemblyScript abort/);
             status = "overflow";
           }
-          return [status, v.get("output", size), v.get("mac", 16), v.get("streamCounter", 16),
+          const observed = [status, v.get("output", size), v.get("mac", 16), v.get("streamCounter", 16),
             v.get("streamInput", size), v.get("polyInput", size)];
+          // A trapped call skips the digest that clears the accumulator.
+          if (status === "overflow") v.api.poly1305Digest();
+          return observed;
         });
         assert.equal(states[0][0], start + increments > 0xffffffff ? "overflow" : "ok");
         for (const state of states.slice(1)) assert.deepEqual(state, states[0]);

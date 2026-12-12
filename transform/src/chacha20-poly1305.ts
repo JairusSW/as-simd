@@ -9,6 +9,7 @@ import { poly1305Digest, poly1305Schedule } from "./poly1305-words.js";
 const aeadDigest = "61ce831bd2006e96505954fe2211fc1b153eff3f774cff303fdee6effd609083";
 export type OpenSchedule = "serial" | "interleave" | "interleave-tail";
 export type SealSchedule = "serial" | "interleave";
+export type AeadDispatch = "inner" | "guard" | "copy";
 
 function findFunction(source: Source, name: string): FunctionDeclaration | undefined {
   return source.statements.find((node): node is FunctionDeclaration =>
@@ -146,24 +147,46 @@ export function __asSimdChaChaOpenTail(length: u32): void {
 }
 `;
 
-function openWrapper(withTail: boolean): string {
+function openWrapper(withTail: boolean, dispatch: AeadDispatch): string {
+  const guard = dispatch === "inner" ? "" : "length >= 256 && ";
+  const copy = dispatch === "copy" ? `
+  if (length <= u32(DATA_CHUNK_LENGTH)) {
+    memory.copy(poly1305InputPtr, ciphertext, length);
+    memory.copy(chacha20InputPtr, ciphertext, length);
+    poly1305Update(length);
+    chacha20StreamXORUpdate(length);
+    return;
+  }
+` : "";
   return `
 function __asSimdChaChaPolyDispatch(): void {
-  if (__asSimdChaChaPolyOpen(ciphertext, length, chacha20InputPtr, chacha20OutputPtr,
+  if (${guard}__asSimdChaChaPolyOpen(ciphertext, length, chacha20InputPtr, chacha20OutputPtr,
       chacha20KeyPtr, chacha20CounterPtr)) {
     ${withTail ? "__asSimdChaChaOpenTail(length)" : "chacha20StreamXORUpdate(0)"};
     return;
-  }
+  }${copy}
 }
 `;
 }
 
-const sealWrapper = `
+function sealWrapper(dispatch: AeadDispatch): string {
+  const guard = dispatch === "inner" ? "" : "length >= 512 && ";
+  const copy = dispatch === "copy" ? `
+  if (length <= u32(DATA_CHUNK_LENGTH)) {
+    memory.copy(chacha20InputPtr, plaintext, length);
+    chacha20StreamXORUpdate(length);
+    memory.copy(poly1305InputPtr, chacha20OutputPtr, length);
+    poly1305Update(length);
+    return;
+  }
+` : "";
+  return `
 function __asSimdChaChaPolySealDispatch(): void {
-  if (__asSimdChaChaPolySeal(plaintext, length, chacha20InputPtr, chacha20OutputPtr,
-      chacha20KeyPtr, chacha20CounterPtr)) return;
+  if (${guard}__asSimdChaChaPolySeal(plaintext, length, chacha20InputPtr, chacha20OutputPtr,
+      chacha20KeyPtr, chacha20CounterPtr)) return;${copy}
 }
 `;
+}
 
 /** Read the original sources first; install after the standalone rewrites. */
 export function prepareChaChaPoly(
@@ -171,6 +194,7 @@ export function prepareChaChaPoly(
   openMode: OpenSchedule | undefined,
   sealMode: SealSchedule | undefined,
   factorWrap: boolean,
+  dispatch: AeadDispatch = "inner",
 ): () => number {
   const ciphers = new Map([...matchingChainSafeSources(parser, "chacha20", chacha20Digest)].map(
     source => [source.internalPath, source]));
@@ -201,25 +225,25 @@ export function prepareChaChaPoly(
     const openDispatch = openMode ? parse(parser, source, [
       'import { __asSimdChaChaPolyOpen } from "./poly1305";',
       ...(withTail ? ['import { __asSimdChaChaOpenTail } from "./chacha20";'] : []),
-      openWrapper(withTail),
+      openWrapper(withTail, dispatch),
     ]) : [];
     const sealDispatch = sealMode ? parse(parser, source, [
       'import { __asSimdChaChaPolySeal } from "./poly1305";',
-      sealWrapper,
+      sealWrapper(dispatch),
     ]) : [];
     const cleanup = withTail || sealMode ? parse(parser, cipher, [tailCipher]) : [];
     if (!kernel || !cleanup || !openDispatch || !sealDispatch) continue;
     const wrappers = [[open, openDispatch], [seal, sealDispatch]] as const;
-    const dispatch = wrappers.flatMap(([target, wrapper]) => {
+    const entries = wrappers.flatMap(([target, wrapper]) => {
       const entry = wrapper.at(-1);
       if (!(entry instanceof FunctionDeclaration) || !(entry.body instanceof BlockStatement)) return [];
       return [{ target, imports: wrapper.slice(0, -1), prefix: entry.body.statements }];
     });
-    if (dispatch.length !== Number(!!openMode) + Number(!!sealMode)) continue;
+    if (entries.length !== Number(!!openMode) + Number(!!sealMode)) continue;
     edits.push(() => {
       cipher.statements.push(...cleanup);
       poly.statements.push(...kernel);
-      for (const { target, imports, prefix } of dispatch) {
+      for (const { target, imports, prefix } of entries) {
         source.statements.push(...imports);
         target.statements.unshift(...prefix);
       }
