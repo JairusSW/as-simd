@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, countedLoop, local } from "./byte-loop.js";
-import { i64LaneShiftOps, shiftI64Lane } from "./mixed-lanes.js";
+import { i64LaneShiftOps, LocalReadCounts, shiftI64Lane } from "./mixed-lanes.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
@@ -8,17 +8,30 @@ function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefin
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
 }
 
-function vectorInputs(value: number) {
+type CloseTemporaries = (definitions: ReadonlySet<number>, reads: ReadonlyMap<number, number>) => boolean;
+
+function vectorInputs(value: number, closeTemporaries?: CloseTemporaries) {
   const loads: b.LoadInfo[] = [];
   const reads = new Set<number>();
+  const temporaries = new Set<number>();
+  const temporaryReads = new Map<number, number>();
   function pure(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
     if (n.id === b.ConstId) return true;
     if (n.type !== b.v128) return false;
     switch (n.id) {
-      case b.LocalGetId:
-        reads.add((n as b.LocalGetInfo).index);
+      case b.LocalGetId: {
+        const { index } = n as b.LocalGetInfo;
+        if (temporaries.has(index)) temporaryReads.set(index, (temporaryReads.get(index) ?? 0) + 1);
+        else reads.add(index);
         return true;
+      }
+      case b.LocalSetId: {
+        const set = n as b.LocalSetInfo;
+        if (!closeTemporaries || !set.isTee || !pure(set.value)) return false;
+        temporaries.add(set.index);
+        return true;
+      }
       case b.LoadId: {
         const input = n as b.LoadInfo;
         if (loads.length >= 2 || input.isAtomic || input.bytes !== 16 || input.offset) return false;
@@ -43,7 +56,9 @@ function vectorInputs(value: number) {
         return false;
     }
   }
-  return pure(value) && loads.length ? { loads, reads } : undefined;
+  if (!pure(value) || !loads.length || (temporaries.size &&
+      ([...temporaries].some(index => reads.has(index)) || !closeTemporaries?.(temporaries, temporaryReads)))) return;
+  return { loads, reads, temporaries };
 }
 
 function scale(expr: number, index: number): boolean {
@@ -51,7 +66,7 @@ function scale(expr: number, index: number): boolean {
   return !!shift && local(shift.left) === index && constant(shift.right, 4);
 }
 
-function mapLoop(init: number, expr: number) {
+function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries) {
   const loop = countedLoop(init, expr);
   if (!loop) return;
   const { write, index } = loop;
@@ -62,7 +77,7 @@ function mapLoop(init: number, expr: number) {
   const dst = local(address.left);
   const offset = node<b.LocalSetInfo>(address.right, b.LocalSetId);
   if (dst === undefined || (offset ? !offset.isTee || !scale(offset.value, index) : !scale(address.right, index))) return;
-  const inputs = vectorInputs(store.value);
+  const inputs = vectorInputs(store.value, closeTemporaries);
   if (!inputs) return;
   const sources: number[] = [];
   for (const load of inputs.loads) {
@@ -72,7 +87,8 @@ function mapLoop(init: number, expr: number) {
     if (src === undefined || (offset ? local(read.right) !== offset.index : !scale(read.right, index))) return;
     sources.push(src);
   }
-  return { ...loop, sources, dst, offset: offset?.index, value: store.value, reads: inputs.reads };
+  return { ...loop, sources, dst, offset: offset?.index, value: store.value,
+    reads: inputs.reads, temporaries: inputs.temporaries };
 }
 
 type MapLoop = NonNullable<ReturnType<typeof mapLoop>>;
@@ -274,6 +290,7 @@ function invariantBases(stages: readonly MapLoop[], reductions: readonly Reducti
 function outputMaps(
   children: readonly number[], start: number, first: MapLoop, limit: number,
   forward?: { exactAliases: boolean; joinLimit: number },
+  closeTemporaries?: CloseTemporaries,
 ): MapLoop[] {
   const stages = [first];
   const exactAliases = forward?.exactAliases;
@@ -284,7 +301,7 @@ function outputMaps(
   let matched = 1;
   let chain = true;
   for (let i = start + 2; i + 1 < children.length && stages.length < scanLimit; i += 2) {
-    const next = mapLoop(children[i], children[i + 1]);
+    const next = mapLoop(children[i], children[i + 1], closeTemporaries);
     if (!next || next.blocks !== first.blocks || outputs.has(next.dst) ||
         (!exactAliases && (sources.has(next.dst) || next.sources.includes(next.dst))) ||
         !invariantBases([...stages, next])) break;
@@ -306,10 +323,17 @@ function outputMaps(
 const wordOperations = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
 const wordArithmetic = new Set([b.AddVecI64x2, b.SubVecI64x2, b.MulVecI64x2]);
 
-function sharedWordMap(expr: number, arithmetic: boolean): boolean {
+function sharedWordMap(expr: number, arithmetic: boolean, locals = new Set<number>()): boolean {
   const n = b.getExpressionInfo(expr);
   if (n.id === b.LoadId) return true;
   if (n.id === b.ConstId) return n.type === b.v128;
+  if (arithmetic && n.id === b.LocalGetId) return locals.has((n as b.LocalGetInfo).index);
+  if (arithmetic && n.id === b.LocalSetId) {
+    const set = n as b.LocalSetInfo;
+    if (!set.isTee || !sharedWordMap(set.value, arithmetic, locals)) return false;
+    locals.add(set.index);
+    return true;
+  }
   if (arithmetic && n.id === b.UnaryId) {
     const splat = n as b.UnaryInfo;
     if (splat.op !== b.SplatVecI64x2) return false;
@@ -319,24 +343,32 @@ function sharedWordMap(expr: number, arithmetic: boolean): boolean {
   if (arithmetic && n.id === b.SIMDShiftId) {
     const shift = n as b.SIMDShiftInfo;
     return i64LaneShiftOps.has(shift.op) && b.getExpressionId(shift.shift) === b.ConstId &&
-      sharedWordMap(shift.vec, arithmetic);
+      sharedWordMap(shift.vec, arithmetic, locals);
   }
   if (n.id !== b.BinaryId) return false;
   const op = n as b.BinaryInfo;
   return (wordOperations.has(op.op) || (arithmetic && wordArithmetic.has(op.op))) &&
-    sharedWordMap(op.left, arithmetic) && sharedWordMap(op.right, arithmetic);
+    sharedWordMap(op.left, arithmetic, locals) && sharedWordMap(op.right, arithmetic, locals);
 }
 
 function containsWordMultiply(expr: number): boolean {
+  const tee = node<b.LocalSetInfo>(expr, b.LocalSetId);
+  if (tee) return containsWordMultiply(tee.value);
   const shift = node<b.SIMDShiftInfo>(expr, b.SIMDShiftId);
   if (shift) return containsWordMultiply(shift.vec);
   const op = node<b.BinaryInfo>(expr, b.BinaryId);
   return !!op && (op.op === b.MulVecI64x2 || containsWordMultiply(op.left) || containsWordMultiply(op.right));
 }
 
-function mapWord(m: b.Module, expr: number, lane: number, load: () => number): number {
+function mapWord(m: b.Module, expr: number, lane: number, load: () => number,
+  temporary: (index: number) => number): number {
   const n = b.getExpressionInfo(expr);
   if (n.id === b.LoadId) return load();
+  if (n.id === b.LocalGetId) return m.local.get(temporary((n as b.LocalGetInfo).index), b.i64);
+  if (n.id === b.LocalSetId) {
+    const set = n as b.LocalSetInfo;
+    return m.local.tee(temporary(set.index), mapWord(m, set.value, lane, load, temporary), b.i64);
+  }
   if (n.id === b.UnaryId) return m.copyExpression((n as b.UnaryInfo).value);
   if (n.id === b.ConstId) {
     const bytes = (n as b.ConstInfo).value as number[];
@@ -347,11 +379,11 @@ function mapWord(m: b.Module, expr: number, lane: number, load: () => number): n
   if (n.id === b.SIMDShiftId) {
     const shift = n as b.SIMDShiftInfo;
     const count = b.getExpressionInfo(shift.shift) as b.ConstInfo;
-    return shiftI64Lane(m, shift.op, mapWord(m, shift.vec, lane, load), count.value as number);
+    return shiftI64Lane(m, shift.op, mapWord(m, shift.vec, lane, load, temporary), count.value as number);
   }
   const op = n as b.BinaryInfo;
-  const left = mapWord(m, op.left, lane, load);
-  const right = mapWord(m, op.right, lane, load);
+  const left = mapWord(m, op.left, lane, load, temporary);
+  const right = mapWord(m, op.right, lane, load, temporary);
   switch (op.op) {
     case b.AndVec128: return m.i64.and(left, right);
     case b.OrVec128: return m.i64.or(left, right);
@@ -366,6 +398,7 @@ function mapWord(m: b.Module, expr: number, lane: number, load: () => number): n
 
 const outputSchedules = new Set(["1", "4", "mixed", "extract", "words", "words2", "word-pack",
   "word-extract", "word-gather"]);
+const wordOutputSchedules = new Set(["words", "words2", "word-pack", "word-extract", "word-gather"]);
 
 class SubstituteLoad extends ExpressionRewriter {
   replace(value: number, privateLoads: readonly number[]): number {
@@ -429,6 +462,21 @@ export class VectorMapFusion extends ExpressionRewriter {
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
   private readonly statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
     (simdTarget() === "arm64" ? "pack" : "1");
+  private temporaryReadCounts?: LocalReadCounts;
+
+  override runFunction(func: number): void {
+    this.temporaryReadCounts = undefined;
+    super.runFunction(func);
+  }
+
+  private readonly closeTemporaries: CloseTemporaries = (definitions, reads) => {
+    if (!this.temporaryReadCounts) {
+      this.temporaryReadCounts = new LocalReadCounts(this.module);
+      this.temporaryReadCounts.scan(this.currentFunction);
+    }
+    const { complete, counts } = this.temporaryReadCounts;
+    return complete && [...definitions].every(index => (counts.get(index) ?? 0) === (reads.get(index) ?? 0));
+  };
   private readonly packCounts = this.statisticsSchedule === "pack";
   private readonly extraReductions = this.packCounts || this.statisticsSchedule === "1";
   private readonly forwardSchedule?: {
@@ -498,8 +546,10 @@ export class VectorMapFusion extends ExpressionRewriter {
     if (!block || block.children.length < 4) return expr;
     const { children } = block;
     const merged: number[] = [];
+    const { choice, limit, wordMultiply } = this.outputSchedule;
+    const close = wordMultiply || (choice && wordOutputSchedules.has(choice)) ? this.closeTemporaries : undefined;
     for (let i = 0; i < children.length; ++i) {
-      const first = mapLoop(children[i], children[i + 1]);
+      const first = mapLoop(children[i], children[i + 1], close);
       if (!first || !invariantBases([first])) {
         if (this.scanSchedule === "1" || this.scanSchedule === "mixed" ||
             this.scanSchedule === "batch" || this.scanSchedule === "batch-shared") {
@@ -515,7 +565,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         continue;
       }
       const stages = [first];
-      for (let j = i + 2; j + 1 < children.length; j += 2) {
+      for (let j = i + 2; !first.temporaries.size && j + 1 < children.length; j += 2) {
         const stage = mapLoop(children[j], children[j + 1]);
         if (!stage || stage.blocks !== first.blocks || stage.dst !== first.dst ||
             stage.sources.filter(src => src === first.dst).length !== 1 ||
@@ -523,10 +573,10 @@ export class VectorMapFusion extends ExpressionRewriter {
         stages.push(stage);
       }
       const mappedEnd = i + stages.length * 2;
-      const reductions = this.followingReductions(children, mappedEnd, stages);
+      const reductions = first.temporaries.size ? [] : this.followingReductions(children, mappedEnd, stages);
       const end = mappedEnd + 3 * reductions.length;
       if (stages.length === 1 && !reductions.length) {
-        if (this.forwardSchedule) {
+        if (this.forwardSchedule && !first.temporaries.size) {
           const { mode, limit, joinLimit, interleaveJoin, aliasOrdinary, ordinary } = this.forwardSchedule;
           const next = ordinary === "shared-input" || this.forwardAliases === "shared-input"
             ? mapLoop(children[i + 2], children[i + 3]) : undefined;
@@ -550,16 +600,15 @@ export class VectorMapFusion extends ExpressionRewriter {
             }
           }
         }
-        const { choice, limit, wordMultiply } = this.outputSchedule;
         if (wordMultiply || (choice !== undefined && outputSchedules.has(choice))) {
-          const outputs = outputMaps(children, i, first, limit);
+          const outputs = outputMaps(children, i, first, limit, undefined, close);
           if (outputs.length > 1) {
             const words = wordMultiply &&
               (wordMultiply !== "word-gather" || new Set(outputs.flatMap(stage => stage.sources)).size === 1) &&
               outputs.some(stage => !sharedWordMap(stage.value, true)) &&
               outputs.some(stage => sharedWordMap(stage.value, true) && containsWordMultiply(stage.value));
             const selected = words ? wordMultiply : choice;
-            if (selected) {
+            if (selected && (!outputs.some(stage => stage.temporaries.size) || wordOutputSchedules.has(selected))) {
               merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), selected));
               this.rewrites++;
               i += outputs.length * 2 - 1;
@@ -655,6 +704,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const packWords = schedule === "word-pack";
     const eligible = stages.map(stage => sharedWordMap(stage.value, arithmetic));
     const useWords = (arithmetic || rawWords || schedule === "extract") && eligible.includes(false);
+    const scratch = stages.map((stage, i) => new Map(eligible[i] && useWords ?
+      [...stage.temporaries].map(index => [index, [slot(b.i64), slot(b.i64)]] as const) : []));
     const vectorSources = useWords && (rawWords || gatherWords)
       ? new Set(stages.flatMap((stage, i) => eligible[i] ? [] : stage.sources))
       : new Set(sources);
@@ -694,7 +745,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             return rawWords ? m.i64.load(offset + lane * 8, 1, cursor(src)) :
               m.i64x2.extract_lane(vector(src), lane);
           };
-          return mapWord(m, stage.value, lane, load);
+          return mapWord(m, stage.value, lane, load, index => scratch[i].get(index)![lane]);
         };
         if (packWords) {
           const value = m.i64x2.replace_lane(m.i64x2.splat(word(0)), 1, word(1));

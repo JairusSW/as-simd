@@ -82,9 +82,12 @@ function laneRotate(value, temporary) {
         return;
     return { input: first.vec, distance: first.op === b.ShlVecI64x2 ? firstCount : secondCount };
 }
-class LocalReadCounts extends ExpressionRewriter {
+export class LocalReadCounts extends ExpressionRewriter {
     counts = new Map();
     complete = true;
+    scan(func) {
+        this.visit(b.getFunctionInfo(func).body);
+    }
     visit(expr) {
         if (!expr || !this.complete || b.getExpressionId(expr) === b.NopId)
             return expr;
@@ -127,7 +130,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const temporary = (index) => {
         if (!reads) {
             const scan = new LocalReadCounts(m);
-            scan.runFunction(func);
+            scan.scan(func);
             reads = scan.complete ? scan.counts : new Map();
         }
         return reads.get(index) === 1;

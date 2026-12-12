@@ -7,7 +7,10 @@ const previousForward = process.env.AS_SIMD_MAP_FORWARD;
 process.env.AS_SIMD_MAP_OUTPUTS = "word-gather";
 process.env.AS_SIMD_MAP_FORWARD = "0";
 try {
-  for (const operation of ["shl", "shr_s", "shr_u"]) {
+  for (const [operation, temporary, liveOut] of [
+    ["shl", false, false], ["shr_s", false, false], ["shr_u", false, false],
+    ["shr_u", true, false], ["shr_u", true, true],
+  ]) {
     const m = new b.Module();
     m.setFeatures(b.Features.SIMD128);
     m.setMemory(1, 1, "memory");
@@ -23,21 +26,26 @@ try {
         m.br(label),
       ]))),
     ];
-    m.addFunction("run", b.createType([b.i32, b.i32, b.i32, b.i32]), b.none, [b.i32, b.i32],
+    const hash = m.i64x2[operation](
+      m.i64x2.mul(load(5), m.i64x2.splat(m.i64.const(0x9e3779b185ebca87n))),
+      m.i32.const(-57),
+    );
+    const scratch = () => m.local.get(6, b.v128);
+    const fingerprint = temporary ?
+      m.v128.xor(m.local.tee(6, hash, b.v128), m.i64x2.shr_u(scratch(), m.i32.const(33))) : hash;
+    m.addFunction("run", b.createType([b.i32, b.i32, b.i32, b.i32]), b.none, [b.i32, b.i32, b.v128],
       m.block(null, [
         ...loop("preview", 4, 0, m.i8x16.add_saturate_u(load(4), m.i8x16.splat(m.i32.const(24)))),
-        ...loop("fingerprint", 5, 1, m.i64x2[operation](
-          m.i64x2.mul(load(5), m.i64x2.splat(m.i64.const(0x9e3779b185ebca87n))),
-          m.i32.const(-57),
-        )),
+        ...loop("fingerprint", 5, 1, fingerprint),
+        ...(liveOut ? [m.v128.store(0, 1, m.i32.const(1049), scratch())] : []),
       ]));
     m.addFunctionExport("run", "run");
     const plain = m.emitBinary();
     const fusion = new VectorMapFusion(m);
     fusion.run();
-    assert.equal(fusion.rewrites, 1, operation);
+    assert.equal(fusion.rewrites, liveOut ? 0 : 1, operation);
     assert.ok(m.validate(), operation);
-    assert.ok(m.emitText().includes("(i64." + operation), operation);
+    assert.equal(m.emitText().includes("(i64." + operation), !liveOut, operation);
     const instances = await Promise.all([plain, m.emitBinary()].map(async bytes =>
       (await WebAssembly.instantiate(bytes)).instance.exports));
     for (const [dst, hash, src, count] of [
@@ -65,4 +73,4 @@ try {
   if (previousForward === undefined) delete process.env.AS_SIMD_MAP_FORWARD;
   else process.env.AS_SIMD_MAP_FORWARD = previousForward;
 }
-console.log("Folded GP shifts matched SIMD shift counts, aliases, and partial writes.");
+console.log("Folded GP shifts matched SIMD shift counts, aliases, partial writes, and live-out temporaries.");
