@@ -12,13 +12,14 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
-The 24 programs rebuilt at `8a8219bc` match every timed M4 Max
-native module byte for byte, including plain and handwritten SIMD.
-The Ryzen build matches all five hashes in the `a4da7f94` manifest,
-whose timing receipts cover V8 and JavaScriptCore. The separate
-Ryzen Wago timing below used an earlier Wago module.
+The 24 programs rebuilt at `daf8e94f` match every timed native module
+byte for byte, including plain and handwritten SIMD. The M4 capture
+covers all three runtimes. The Ryzen JavaScript capture uses the
+`a4da7f94` manifest, and the later Wago capture uses the same plain,
+handwritten, and Wago module hashes.
 [M4 manifest](results/shipping/arm64/manifest.json),
-[Ryzen manifest](results/deployment/a4da7f94/x64/manifest.json).
+[Ryzen JavaScript manifest](results/deployment/a4da7f94/x64/manifest.json),
+[Ryzen Wago manifest](results/deployment/ryzen-wago-current/x64/manifest.json).
 
 ## M4 Max results
 
@@ -70,8 +71,8 @@ VM activity. The raw receipts include a process snapshot for each run.
 
 ## Ryzen 7 7800X3D results
 
-These runs replay against the byte-identical current V8 and JavaScriptCore
-modules. Rates are geometric means in MiB/s across all 24 programs.
+These runs replay against the byte-identical current modules. Rates
+are geometric means in MiB/s across all 24 programs.
 
 | Engine | Input | Plain SIMD | Handwritten SIMD | as-simd | vs. plain | At least 1.5× plain | At or above hand |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -79,8 +80,15 @@ modules. Rates are geometric means in MiB/s across all 24 programs.
 | V8 | 1 MiB | 20,463 | 25,134 | 40,441 | 1.98× | 15/24 | 22/24 |
 | JavaScriptCore | 64 KiB | 19,946 | 36,962 | 41,652 | 2.09× | 17/24 | 15/24 |
 | JavaScriptCore | 1 MiB | 20,271 | 36,143 | 41,021 | 2.02× | 14/24 | 18/24 |
+| Wago | 64 KiB | 14,599 | 24,631 | 28,023 | 1.92× | 22/24 | 24/24 |
+| Wago | 1 MiB | 15,305 | 26,933 | 31,042 | 2.03× | 23/24 | 22/24 |
 
-[Per-program rates and raw samples](results/deployment/a4da7f94/x64).
+Every Wago program reached at least 1.30× plain SIMD at both sizes.
+RAID parity reached 1.40× at 64 KiB and 1.41× at 1 MiB. Packed byte
+swap reached 1.49× at 64 KiB. The Wago capture ran on Hub through
+the persistent SSH socket and shared benchmark lock.
+[JavaScript rates and raw samples](results/deployment/a4da7f94/x64),
+[Wago rates and raw samples](results/deployment/ryzen-wago-current/x64).
 
 ### Earlier Ryzen capture
 
