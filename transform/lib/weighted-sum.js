@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
-import { groupAdlerCopy } from "./adler-groups.js";
+import { groupAdler } from "./adler-groups.js";
 import { adlerByteDotSchedule, relaxedByteDotAdd, signedByteBias } from "./dot-product.js";
 import { targetScheduleEnabled } from "./target.js";
 export function weightedBytesEnabled() {
@@ -41,7 +41,7 @@ export function weightedByteLoop(expr) {
         return;
     return { ...parsed, sum, total };
 }
-export function foldWeightedBytes(m, func, expr, copyDelta) {
+export function foldWeightedBytes(m, func, expr, copyDelta, readOnlyGroups = false) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -54,8 +54,12 @@ export function foldWeightedBytes(m, func, expr, copyDelta) {
     const slot = (t) => raw._BinaryenFunctionAddVar(func, t);
     if (!(m.getFeatures() & b.Features.SIMD128))
         return packedWeighted(m, slot, parsed.loop.name, expr, pointer, end, sum, total);
-    const grouped = copyDelta === undefined ? 0 :
-        groupAdlerCopy(m, slot, loop.name + ".as-simd-adler-group", pointer, end, sum, total, copyDelta);
+    const scanGroups = process.env["AS_SIMD_ADLER_SCAN_GROUPS"];
+    const tunedScan = scanGroups === undefined && readOnlyGroups &&
+        !(raw._BinaryenExpressionGetSideEffects(b.getFunctionInfo(func).body, m.ptr) & raw.SideEffects.WritesMemory);
+    const grouped = copyDelta !== undefined || scanGroups === "1" || tunedScan
+        ? groupAdler(m, slot, loop.name + ".as-simd-adler-group", pointer, end, sum, total, copyDelta)
+        : 0;
     const v = (n) => m.local.get(n, b.v128), g = (n) => m.local.get(n, b.i32);
     const set = m.local.set, i = m.i32, w = m.i32x4, c = i.const;
     const input = slot(b.v128), sums = slot(b.v128), prior = slot(b.v128), weights = slot(b.v128), start = slot(b.i32);

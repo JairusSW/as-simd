@@ -8,4 +8,4 @@ export declare function weightedByteLoop(expr: number): {
     end: number;
     updates: number[];
 } | undefined;
-export declare function foldWeightedBytes(m: b.Module, func: number, expr: number, copyDelta?: number): number;
+export declare function foldWeightedBytes(m: b.Module, func: number, expr: number, copyDelta?: number, readOnlyGroups?: boolean): number;

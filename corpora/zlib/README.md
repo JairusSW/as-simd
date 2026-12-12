@@ -84,6 +84,35 @@ Set `AS_SIMD_ADLER_PAIR_WEIGHTS=0` to restore the original weights or
 `1` to try the pair sum on another target. A selected Relaxed SIMD byte
 dot schedule still takes precedence.
 
+### Adler-32 without a copy
+
+The same grouping applies to the ordinary byte loop that computes
+Adler-32 without copying data. The fixture reduces both running sums
+every 5,552 bytes. Its independent reference uses the checksum from
+Node zlib's stream trailer, including at chunk boundaries.
+
+MiB/s at 1 MiB on M4 Max. Each JavaScript comparison ran in both
+process orders against the same prior transform. Wago ran all four
+variants in both orders.
+
+| Engine | Conventional SIMD | Handwritten paired SIMD | Prior transform | Grouped by as-simd |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 14,424 | 20,542 | 14,656 | **22,961** |
+| JavaScriptCore | 17,015 | 21,979 | 17,387 | **30,877** |
+| Wago | 13,100 | 16,384 | 15,265 | **16,504** |
+
+The ARM64 V8 and JavaScriptCore `-O3` profiles select the measured
+schedule for matching loops in functions without memory writes. It
+reached 1.59× and 1.81× conventional SIMD in those engines. The M4
+snapshots recorded an active background VM. The scan also passed an
+end-of-memory trap check. [Raw samples](scan-results/arm64).
+
+Use `sh corpora/zlib/build-pair-weights.sh "$arch" adler-scan` with the
+reproduction commands above. Set `AS_SIMD_HALFWORD_SUITE=adler-scan`
+and the corresponding output directory when measuring. Use
+`AS_SIMD_ADLER_SCAN_GROUPS=0` to disable grouping, or `1` to test it
+on another profile.
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import binaryen from "assemblyscript/binaryen";
-import { groupAdlerCopy } from "../../transform/lib/adler-groups.js";
+import { groupAdler } from "../../transform/lib/adler-groups.js";
 
 const b = binaryen;
 const byteDots = process.argv.includes("--byte-dots") ? ["weights", "both"] : ["0"];
+const copy = !process.argv.includes("--scan");
 for (const [arch, byteDot] of ["x64", "arm64"].flatMap(arch => byteDots.map(mode => [arch, mode]))) {
   process.env.AS_SIMD_TARGET = arch;
   process.env.AS_SIMD_ADLER_BYTE_DOT = byteDot;
@@ -18,10 +19,10 @@ for (const [arch, byteDot] of ["x64", "arm64"].flatMap(arch => byteDots.map(mode
     const { i32: i, i64: w } = m;
     const byte = slot(b.i32);
     const body = m.block(null, [
-      groupAdlerCopy(m, slot, "$groups", 0, 1, 2, 3, 4),
+      groupAdler(m, slot, "$groups", 0, 1, 2, 3, copy ? 4 : undefined),
       m.loop("$tail", m.if(i.lt_u(get(0), get(1)), m.block(null, [
         m.local.set(byte, i.load8_u(0, 1, get(0))),
-        i.store8(0, 1, i.add(get(0), get(4)), get(byte)),
+        ...(copy ? [i.store8(0, 1, i.add(get(0), get(4)), get(byte))] : []),
         m.local.set(2, i.add(get(2), get(byte))),
         m.local.set(3, i.add(get(3), get(2))),
         m.local.set(0, i.add(get(0), i.const(1))),
@@ -45,9 +46,9 @@ for (const [arch, byteDot] of ["x64", "arm64"].flatMap(arch => byteDots.map(mode
         }
         const packed = BigInt.asIntN(64, (BigInt(c) << 32n) | BigInt(a));
         assert.equal(api.raw(src, src + length, seedA, seedB, dst - src), packed, `${arch} ${mode} ${byteDot} ${length}`);
-        assert.deepEqual(bytes.subarray(dst, dst + length), bytes.subarray(src, src + length));
+        assert.deepEqual(bytes.subarray(dst, dst + length), copy ? bytes.subarray(src, src + length) : new Uint8Array(length));
       }
     }
   }
 }
-console.log("All Adler schedules matched wrapping seeds, maximum byte values, group boundaries and copied bytes.");
+console.log(`All Adler ${copy ? "copy" : "scan"} schedules matched wrapping seeds, maximum byte values and group boundaries.`);

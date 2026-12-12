@@ -48,6 +48,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     widenChannels;
     quadChannels;
     cleanMagnitude;
+    readOnlyAdlerGroups;
     constructor(module, speedBuild = false, popcountLoads) {
         super(module);
         this.speedBuild = speedBuild;
@@ -61,6 +62,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
             unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
         const engine = process.env["AS_SIMD_ENGINE"];
+        this.readOnlyAdlerGroups = speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc");
         const tunedMagnitude = speedBuild && target === "arm64" && (engine === "v8" || engine === "wago");
         this.cleanMagnitude = this.lateLoops &&
             (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
@@ -399,7 +401,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 break;
             case b.LoopId:
                 if (this.weightedBytes)
-                    rewritten = foldWeightedBytes(this.module, this.currentFunction, expr);
+                    rewritten = foldWeightedBytes(this.module, this.currentFunction, expr, undefined, this.readOnlyAdlerGroups);
                 if (rewritten !== expr)
                     break;
                 if (this.foldCrc)

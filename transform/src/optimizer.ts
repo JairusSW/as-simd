@@ -53,6 +53,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly widenChannels: boolean;
   private readonly quadChannels: boolean;
   private readonly cleanMagnitude: boolean;
+  private readonly readOnlyAdlerGroups: boolean;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose") {
@@ -66,6 +67,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
       unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
     const engine = process.env["AS_SIMD_ENGINE"];
+    this.readOnlyAdlerGroups = speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc");
     const tunedMagnitude = speedBuild && target === "arm64" && (engine === "v8" || engine === "wago");
     this.cleanMagnitude = this.lateLoops &&
       (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
@@ -389,7 +391,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
         break;
       case b.LoopId:
-        if (this.weightedBytes) rewritten = foldWeightedBytes(this.module, this.currentFunction, expr);
+        if (this.weightedBytes)
+          rewritten = foldWeightedBytes(this.module, this.currentFunction, expr, undefined, this.readOnlyAdlerGroups);
         if (rewritten !== expr) break;
         if (this.foldCrc) rewritten = foldCrc16(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;

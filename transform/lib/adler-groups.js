@@ -8,7 +8,7 @@ const shapes = {
     mix4: [false, true, false, false],
     gp2: [true, true],
 };
-export function groupAdlerCopy(m, slot, label, pointer, end, sum, total, delta) {
+export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
     const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ??
         (target === "arm64" && (engine === "v8" || engine === "jsc") ? "mix4" :
@@ -48,7 +48,7 @@ export function groupAdlerCopy(m, slot, label, pointer, end, sum, total, delta) 
         body.push(addVector(vector.prior, vec(vector.sum)));
     if (gp)
         body.push(addGP(gp.prior, get(gp.sum)));
-    const destination = () => i.add(get(pointer), get(delta));
+    const destination = delta === undefined ? undefined : () => i.add(get(pointer), get(delta));
     const coeff = (n, step = 1) => m.v128.const(Array.from({ length: 16 }, (_, j) => j % 2 === 0 ? n - step * (j >> 1) : 0));
     const top = (value) => i.wrap(w.shr_u(value, k(48)));
     const ones = () => k(0x0001000100010001n);
@@ -62,7 +62,9 @@ export function groupAdlerCopy(m, slot, label, pointer, end, sum, total, delta) 
         if (!scalar) {
             const input = slot(b.v128);
             const blockSum = slot(b.v128), blockWeight = slot(b.v128);
-            body.push(m.local.set(input, m.v128.load(offset, 1, get(pointer))), m.v128.store(offset, 1, destination(), vec(input)));
+            body.push(m.local.set(input, m.v128.load(offset, 1, get(pointer))));
+            if (destination)
+                body.push(m.v128.store(offset, 1, destination(), vec(input)));
             if (byteDot) {
                 const signed = slot(b.v128);
                 const coefficients = Array.from({ length: 16 }, (_, i) => gap + 16 - i);
@@ -86,7 +88,10 @@ export function groupAdlerCopy(m, slot, label, pointer, end, sum, total, delta) 
         }
         const unpack = (at) => {
             const raw = slot(b.i64), even = slot(b.i64), pairs = slot(b.i64);
-            body.push(m.local.set(raw, w.load(at, 1, get(pointer))), w.store(at, 1, destination(), word(raw)), m.local.set(even, w.and(word(raw), mask())), m.local.set(pairs, w.add(word(even), w.and(w.shr_u(word(raw), k(8)), mask()))));
+            body.push(m.local.set(raw, w.load(at, 1, get(pointer))));
+            if (destination)
+                body.push(w.store(at, 1, destination(), word(raw)));
+            body.push(m.local.set(even, w.and(word(raw), mask())), m.local.set(pairs, w.add(word(even), w.and(w.shr_u(word(raw), k(8)), mask()))));
             return { even, pairs };
         };
         const lo = unpack(offset), hi = unpack(offset + 8);

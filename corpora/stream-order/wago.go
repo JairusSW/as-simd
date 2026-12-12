@@ -77,7 +77,8 @@ func main() {
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
-			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" || os.Args[5] == "zlib-forward")
+			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
+			os.Args[5] == "adler-scan" || os.Args[5] == "zlib-forward")
 	constantDots := len(os.Args) == 6 &&
 		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "signed-byte-dots" ||
 			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs" || os.Args[5] == "word-constant-byte-pairs")
@@ -311,6 +312,9 @@ func main() {
 		case "adler-word-locals", "adler-bounded-dot":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodeStored"}
+		case "adler-scan":
+			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"adlerScan"}
 		case "byte-dots":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"quantizedPairs", "pixelFilter", "quantizedQuads", "colorClipped"}

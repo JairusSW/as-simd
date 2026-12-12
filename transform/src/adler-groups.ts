@@ -10,8 +10,8 @@ const shapes = {
   gp2: [true, true],
 } as const;
 
-/** Copy each slice with the same register class used for its Adler terms. */
-export function groupAdlerCopy(
+/** Accumulate Adler terms and optionally copy each slice with the same registers. */
+export function groupAdler(
   m: b.Module,
   slot: (type: number) => number,
   label: string,
@@ -19,7 +19,7 @@ export function groupAdlerCopy(
   end: number,
   sum: number,
   total: number,
-  delta: number,
+  delta?: number,
 ): number {
   const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
   const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ??
@@ -58,7 +58,7 @@ export function groupAdlerCopy(
   if (vector) body.push(addVector(vector.prior, vec(vector.sum)));
   if (gp) body.push(addGP(gp.prior, get(gp.sum)));
 
-  const destination = () => i.add(get(pointer), get(delta));
+  const destination = delta === undefined ? undefined : () => i.add(get(pointer), get(delta));
   const coeff = (n: number, step = 1) => m.v128.const(Array.from({ length: 16 }, (_, j) =>
     j % 2 === 0 ? n - step * (j >> 1) : 0));
   const top = (value: number) => i.wrap(w.shr_u(value, k(48)));
@@ -73,10 +73,8 @@ export function groupAdlerCopy(
     if (!scalar) {
       const input = slot(b.v128);
       const blockSum = slot(b.v128), blockWeight = slot(b.v128);
-      body.push(
-        m.local.set(input, m.v128.load(offset, 1, get(pointer))),
-        m.v128.store(offset, 1, destination(), vec(input)),
-      );
+      body.push(m.local.set(input, m.v128.load(offset, 1, get(pointer))));
+      if (destination) body.push(m.v128.store(offset, 1, destination(), vec(input)));
       if (byteDot) {
         const signed = slot(b.v128);
         const coefficients = Array.from({ length: 16 }, (_, i) => gap + 16 - i);
@@ -117,9 +115,9 @@ export function groupAdlerCopy(
     }
     const unpack = (at: number) => {
       const raw = slot(b.i64), even = slot(b.i64), pairs = slot(b.i64);
+      body.push(m.local.set(raw, w.load(at, 1, get(pointer))));
+      if (destination) body.push(w.store(at, 1, destination(), word(raw)));
       body.push(
-        m.local.set(raw, w.load(at, 1, get(pointer))),
-        w.store(at, 1, destination(), word(raw)),
         m.local.set(even, w.and(word(raw), mask())),
         m.local.set(pairs, w.add(word(even), w.and(w.shr_u(word(raw), k(8)), mask()))),
       );
