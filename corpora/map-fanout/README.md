@@ -275,7 +275,8 @@ in Wago across the two fixtures.
 
 At 1 MiB on Ryzen, the same portable scalar-count build reached
 15,036–15,876 MiB/s on V8 (2.09–2.12× plain SIMD) and
-16,481–19,094 MiB/s on JavaScriptCore (2.19–2.28×).
+16,481–19,094 MiB/s on JavaScriptCore (2.19–2.28×). Wago reached
+9,795–10,739 MiB/s (2.37–2.51×).
 [Portable Ryzen samples](forward-results/x64-statistics-portable).
 
 ## Independent output passes
