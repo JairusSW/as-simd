@@ -187,6 +187,13 @@ sampled vectors. Its `dense-tail` layout makes the final quarter
 fully active. The build checks the handoff with live pointers and
 loop counts as well as the output buffers.
 
+In the 1 MiB M4 test with neutral probes and a dense stream, sampling
+alone reached 0.80–0.87× the normal schedule on Wago. The handoff
+reached 1.01–1.02×. With a dense tail, it reached 1.40–1.46× on V8,
+1.56–1.58× on JavaScriptCore, and 1.15–1.25× on Wago. Some sparse
+V8 mask operations ran faster with sampling alone.
+[M4 handoff measurements](results/arm64-resume).
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).
