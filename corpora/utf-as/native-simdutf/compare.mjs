@@ -8,7 +8,8 @@ import { lateRuns } from "../late-runs.mjs";
 
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
-const encodeOnly = includeEntry || process.argv.includes("--encode");
+const bmp = process.argv.includes("--encode-bmp");
+const encodeOnly = bmp || includeEntry || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
@@ -28,11 +29,13 @@ const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
-  supplementary ? "supplementary" : scalar ? "scalar-transcode" : current ? "default" : "optimized";
-const baseline = groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" : profile;
+  supplementary ? "supplementary" : scalar ? "scalar-transcode" : bmp ? "encode-bmp" : current ? "default" : "optimized";
+const baseline = groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
+  bmp ? "bmp-control" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
-if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
+if (bmp) files.push(["Handwritten BMP", "bmp-hand.wasm"], ["Automatic BMP", `bmp-auto-${engine}.wasm`]);
+else if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wasm`],
   ["GP probe + SIMD", `supplementary-entry-${engine}.wasm`],
@@ -62,6 +65,7 @@ const metadata = {
   gateSha256: gates ? Object.fromEntries(files.slice(2).map(([name]) => [name, variants.get(name).sha256])) : undefined,
   groupSha256: variants.get("Paired windows")?.sha256,
   splitSha256: split ? files.slice(-2).map(([name]) => variants.get(name).sha256) : undefined,
+  bmpSha256: bmp ? files.slice(-2).map(([name]) => variants.get(name).sha256) : undefined,
 };
 const fixtures = new Map([
   ["ASCII", Buffer.from("The quick brown fox jumps over the lazy dog. ".repeat(456).slice(0, 20480))],
@@ -71,6 +75,7 @@ const fixtures = new Map([
   ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
 ]);
 if (decodeOnly || scalar) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
+if (bmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 for (const [fixture, utf8] of fixtures) {
   const text = decoder.decode(utf8);

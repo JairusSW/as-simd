@@ -5,7 +5,8 @@ import { gunzipSync } from "node:zlib";
 
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
-const encodeOnly = includeEntry || process.argv.includes("--encode");
+const bmp = process.argv.includes("--encode-bmp");
+const encodeOnly = bmp || includeEntry || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
@@ -15,7 +16,8 @@ const decodeOnly = groups || gates;
 assert.ok([encodeOnly, supplementary, gates, groups, scalar].filter(Boolean).length <= 1);
 const names = ["simdutf validated", "simdutf valid input", "stock utf-as", scalar ? "SWAR utf-as" : "optimized utf-as"];
 if (scalar) names.push("Packed SWAR");
-if (encodeOnly) names.push("SIMD code points", "SIMD direct");
+if (bmp) names.push("Handwritten BMP", "Automatic BMP");
+else if (encodeOnly) names.push("SIMD code points", "SIMD direct");
 if (includeEntry) names.push("GP probe + SIMD");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
 if (gates) names.push("Continuation mask", "GP entry", "GP reentry");
@@ -24,6 +26,7 @@ if (split) names.push("More GP lanes", "Interleaved GP lanes");
 const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
 if (decodeOnly || scalar) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
+if (bmp) fixtures.push("Three-byte BMP");
 const directions = decodeOnly ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
 function read(engine, order) {
   const path = join(directory, `${engine}-${order}.jsonl`);
@@ -35,6 +38,7 @@ function read(engine, order) {
   if (gates) assert.ok(rows.every(row => row.profile === "decoder-gates"));
   if (scalar) assert.ok(rows.every(row => row.profile === "scalar-transcode" && /^[a-f0-9]{64}$/.test(row.packedSwarSha256)));
   if (groups) assert.ok(rows.every(row => row.profile === (split ? "decoder-group-split" : "decoder-groups")));
+  if (bmp) assert.ok(rows.every(row => row.profile === "encode-bmp" && row.bmpSha256?.length === 2));
   return rows;
 }
 const median = values => {
@@ -64,6 +68,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
           assert.equal(row[key], reference[key]);
         assert.deepEqual(row.gateSha256, reference.gateSha256);
         assert.deepEqual(row.splitSha256, reference.splitSha256);
+        assert.deepEqual(row.bmpSha256, reference.bmpSha256);
         return median(row.ms);
       });
       rates[name] = reference.bytes * reference.count * 1000 / (1048576 * Math.sqrt(times[0] * times[1]));

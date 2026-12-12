@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const dir = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
+const names = ["bmp-control-v8", "bmp-auto-v8", "bmp-hand"];
+const variants = await Promise.all(names.map(async name => {
+  const { instance } = await WebAssembly.instantiate(readFileSync(`${dir}/${name}.wasm`), {
+    env: { abort() { throw new Error("AssemblyScript abort"); } },
+  });
+  instance.exports.memory.grow(2);
+  return instance.exports;
+}));
+
+function compare(text, source, output, units = text.length, reference = undefined, manual = true) {
+  const bytes = Buffer.from(text, "utf16le");
+  const results = variants.slice(0, manual ? 3 : 2).map(api => {
+    const page = Buffer.from(api.memory.buffer, api.memory.buffer.byteLength - 65536);
+    page.fill(0xa5);
+    if (source < page.length) bytes.copy(page, source);
+    const base = api.memory.buffer.byteLength - page.length;
+    let result;
+    try {
+      result = api.encodeBatch(base + source, units, base + output, 1);
+    } catch (error) {
+      assert.ok(error instanceof WebAssembly.RuntimeError);
+      result = "trap";
+    }
+    if (reference !== undefined) {
+      assert.equal(result, reference.length);
+      assert.deepEqual(page.subarray(output, output + result), reference);
+    }
+    return [result, page.slice()];
+  });
+  for (const result of results.slice(1)) assert.deepEqual(result, results[0], `units=${units} src=${source} dst=${output}`);
+}
+
+// Exercise every three-byte value outside the surrogate range, including
+// noncharacters, with different positions in the homogeneous vector.
+const bmp = [];
+for (let unit = 0x800; unit <= 0xffff; unit++)
+  if (unit < 0xd800 || unit >= 0xe000) bmp.push(String.fromCharCode(unit));
+for (let start = 0; start < bmp.length; start += 1021) {
+  const text = bmp.slice(start, start + 1021).join("").padEnd(32, "世");
+  compare(text, 35, 4097, text.length, Buffer.from(text));
+}
+const shifted = "世界中文".repeat(24);
+for (let prefix = 0; prefix < 17; prefix++) {
+  const text = "a".repeat(prefix) + shifted + "Жé𐐷🚀" + shifted.slice(prefix);
+  compare(text, 35, 4097, text.length, Buffer.from(text), false);
+}
+for (const [src, dst] of [[35, 35], [35, 40], [39, 35], [35, 65532], [35, 65516], [65536 - shifted.length * 2, 65],
+  [65537 - shifted.length * 2, 65]]) {
+  compare(shifted, src, dst);
+}
+for (const bad of ["\ud800", "\udfff"]) {
+  const text = shifted + bad + shifted;
+  compare(text, 35, 4097, text.length, undefined, false);
+}
+console.log("Three-byte BMP, mixed text, malformed input, overlap, and boundary checks passed.");

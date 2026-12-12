@@ -132,8 +132,9 @@ export default class AsSimdTransform extends Transform {
         const pairedUtf = packing !== undefined &&
             (groupSetting === "pair" || groupSetting === "pair-mixed" || groupSetting === "pair-interleave")
             ? groupSetting : undefined;
-        if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary)) {
-            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary, pairedUtf) &&
+        const bmpEncode = process.env["AS_SIMD_UTF_ENCODE_BMP"] === "1";
+        if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode)) {
+            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary, pairedUtf, bmpEncode) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled UTF transcoding runs");
         }

@@ -1,5 +1,5 @@
 import {
-  BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer, WhileStatement,
+  BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 
 const points = `
@@ -110,6 +110,52 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
     owner.statements.push(pack);
     if (packing === "entry") encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
     else surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
+    return true;
+  } finally {
+    parser.currentSource = previous;
+  }
+}
+
+/** Pack homogeneous three-byte BMP lanes before the generic table packing. */
+export function scheduleUtfBmpEncode(parser: Parser, owner: Source): boolean {
+  const encoder = owner.statements.find(
+    stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8",
+  );
+  if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
+  const loop = encoder.body.statements[5];
+  if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
+  const statements = loop.body.statements;
+  const variable = (name: string) => statements.findIndex(stmt =>
+    stmt instanceof VariableStatement && stmt.declarations.some(decl => decl.name.text === name));
+  const generic = variable("t0");
+  const mask = variable("mask");
+  if (generic < 0 || mask <= generic || !(statements[mask + 1] instanceof IfStatement)) return false;
+  // Select the lead byte, middle byte and tail byte from the two vectors.
+  // Odd bytes of tail are zero, as are the original store's scratch bytes.
+  const shuffle = (first: number) =>
+    [0, 1, 2, 3].flatMap(i => [2 * (first + i), 2 * (first + i) + 1, 16 + 2 * (first + i)])
+      .concat([17, 17, 17, 17]).join(", ");
+  const source = new Source(SourceKind.User, owner.normalizedPath, `
+function __asSimdUtfBmp(): void {
+  if (mask == 0) {
+    const prefix = v128.or(i16x8.shr_u(inv, 12),
+      v128.or(v128.and(i16x8.shl(inv, 2), i16x8.splat(0x3f00)), i16x8.splat(<i16>0x80e0)));
+    const tail = v128.or(v128.and(inv, i16x8.splat(0x3f)), i16x8.splat(0x80));
+    v128.store(out, i8x16.shuffle(prefix, tail, ${shuffle(0)}));
+    v128.store(out, i8x16.shuffle(prefix, tail, ${shuffle(4)}), 12);
+    out += 24;
+    i += 8;
+    continue;
+  }
+}
+`);
+  const previous = parser.currentSource;
+  parser.currentSource = owner;
+  try {
+    const dispatch = parser.parseTopLevelStatement(new Tokenizer(source));
+    if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return false;
+    const [savedMask] = statements.splice(mask, 2);
+    statements.splice(generic, 0, savedMask, ...dispatch.body.statements);
     return true;
   } finally {
     parser.currentSource = previous;

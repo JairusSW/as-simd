@@ -152,6 +152,45 @@ The later paired-window decoder reaches **11,077 MiB/s** on
 supplementary UTF-8 and is now the ARM64 Wago default. The encoder
 keeps the measured code-point schedule. [Paired-window measurements](corpora/utf-as/widen-loads#paired-decoding-windows-on-arm64)
 
+### Three-byte BMP encoding
+
+The opt-in encoder specializes vectors whose eight UTF-16 lanes all
+encode to three bytes. It packs the lead and middle byte together, then
+uses two fixed shuffles to interleave them with the trailing bytes.
+The existing UTF-8 length mask selects the branch, and both stores keep
+the original offsets and padding writes.
+
+| M4 Max, MiB/s of UTF-16 input | Stock utf-as | Prior transform | Handwritten | Automatic | Native valid input |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dense BMP, V8 | 4,486 | 4,622 | 5,346 | **5,621** | 9,187 |
+| Dense BMP, JavaScriptCore | 4,992 | 5,033 | 5,896 | **5,611** | 9,159 |
+| Dense BMP, Wago | 2,766 | 3,608 | 3,527 | **3,580** | |
+| Chinese HTML, V8 | 21,243 | 22,550 | 22,128 | **22,955** | 29,893 |
+| Chinese HTML, JavaScriptCore | 23,431 | 23,959 | 24,174 | **24,022** | 29,531 |
+| Chinese HTML, Wago | 12,184 | 13,598 | 12,114 | **13,779** | |
+
+Dense BMP improved 22% over the prior V8 transform and 12% on
+JavaScriptCore. Native simdutf led both fixtures. The handwritten module
+uses the stock encoder for other widths. The automatic module includes
+the engine's existing supplementary and ASCII optimizations. The M4
+capture ran on battery with background VM activity. The rewrite stays
+opt-in with `AS_SIMD_UTF_ENCODE_BMP=1`.
+[Raw M4 samples for all six inputs](corpora/utf-as/native-simdutf/results/bmp-arm64)
+
+Build the native addon and the pinned Wago UTF runner as described
+below, then run:
+
+```sh
+npm run build:transform
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64
+node corpora/utf-as/native-simdutf/check-bmp.mjs
+out=build/utf-as-v-simdutf/bmp-results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-byte BMP UTF-16 encoding' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$WAGO_RUNNER"
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-bmp
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-bmp
+```
+
 ### UTF without Wasm SIMD on Apple M4 Max
 
 The opt-in packed SWAR schedule transcodes four supplementary

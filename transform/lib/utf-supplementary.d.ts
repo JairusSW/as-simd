@@ -5,4 +5,4 @@ export declare const wordCodePoints = "\n@inline function __asSimdUtfWordPoints(
 export type SupplementaryGroup = "pair" | "pair-mixed" | "pair-interleave";
 export type UtfFixedWidth = "reuse" | "reload" | "two" | "two-mixed" | "two-window" | "two-window-mixed" | "two-window-probe";
 export type ContinuationSchedule = "words" | "mixed" | "loads" | "mixed-loads" | "gate" | "load-gate" | "adaptive";
-export declare function scheduleSupplementaryUtf(parser: Parser, placement?: "entry" | "reentry" | "adaptive" | "fused" | "probe" | "off", fixedWidth?: UtfFixedWidth, packing?: SupplementaryPacking, continuation?: ContinuationSchedule, encode?: UtfEncodeSchedule, paired?: SupplementaryGroup): boolean;
+export declare function scheduleSupplementaryUtf(parser: Parser, placement?: "entry" | "reentry" | "adaptive" | "fused" | "probe" | "off", fixedWidth?: UtfFixedWidth, packing?: SupplementaryPacking, continuation?: ContinuationSchedule, encode?: UtfEncodeSchedule, paired?: SupplementaryGroup, bmpEncode?: boolean): boolean;

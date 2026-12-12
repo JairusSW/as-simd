@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { scheduleUtfSupplementaryEncode, type UtfEncodeSchedule } from "./utf-supplementary-encode.js";
+import { scheduleUtfBmpEncode, scheduleUtfSupplementaryEncode, type UtfEncodeSchedule } from "./utf-supplementary-encode.js";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
@@ -399,6 +399,7 @@ export function scheduleSupplementaryUtf(
   continuation?: ContinuationSchedule,
   encode?: UtfEncodeSchedule,
   paired?: SupplementaryGroup,
+  bmpEncode = false,
 ): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
@@ -409,8 +410,9 @@ export function scheduleSupplementaryUtf(
       return false;
   }
   const owner = files.get("utf8")!;
+  const bmp = bmpEncode && scheduleUtfBmpEncode(parser, owner);
   const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
-  if (placement === "off" && !fixedWidth && !continuation) return encoded;
+  if (placement === "off" && !fixedWidth && !continuation) return bmp || encoded;
   const decoder = owner.statements.find(
     stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le",
   );

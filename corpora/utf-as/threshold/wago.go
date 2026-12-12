@@ -75,7 +75,7 @@ func main() {
 	}
 
 	batch := os.Getenv("UTF_BENCH_NATIVE_BATCH")
-	batched := batch == "1" || batch == "decode"
+	batched := batch == "1" || batch == "decode" || batch == "encode"
 	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
 		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
@@ -120,6 +120,9 @@ func main() {
 		input, err := os.ReadFile(filepath.Join(os.Getenv("UTF_BENCH_WIKIPEDIA"), "chinese.html"))
 		must(err)
 		inputs = append(inputs, fixture{"Chinese HTML", input})
+		if batch == "encode" {
+			inputs = append(inputs, fixture{"Three-byte BMP", []byte(strings.Repeat("世界漢字中文東京京都。", 1024))})
+		}
 	}
 	if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" {
 		const heading = "English heading. "
@@ -144,8 +147,10 @@ func main() {
 			decode.method = "decodeBatch"
 			decode.direction = "UTF-8 to UTF-16"
 		}
-		measure(out, variants, in.name, decode, order, revision)
-		if batch == "1" {
+		if batch != "encode" {
+			measure(out, variants, in.name, decode, order, revision)
+		}
+		if batch == "1" || batch == "encode" {
 			encode := conversion{littleEndian, in.input, len(units), len(in.input), "encodeBatch", "UTF-16 to UTF-8"}
 			measure(out, variants, in.name, encode, order, revision)
 		}
