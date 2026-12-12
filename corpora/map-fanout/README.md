@@ -580,3 +580,12 @@ for engine in v8 jsc wago; do
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-sources
 ```
+
+On M4 V8, the default shifted preview reached **20,707 MiB/s** at
+64 KiB and **19,281 MiB/s** at 1 MiB, **1.67×** and **1.56×** plain
+SIMD. Separate pairs measured **1.08×** and **1.04×** handwritten
+shared loads. The two-input PCM mix measured within 3% of plain
+SIMD in the default comparison. Forcing shared GP loads on that mix
+reached **0.84×** plain SIMD at 1 MiB.
+[M4 default-build samples](fingerprint-shifted-default-results),
+[M4 schedule sweep](fingerprint-shifted-results).
