@@ -45,7 +45,20 @@ for engine in $engines; do
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
       --exportRuntime --transform as-simd -o "default-$engine.wasm"
   fi
-  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = gates ]; then
+  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = groups ]; then
+    decode=dot
+    if [ "$engine" = v8 ] || { [ "$target" = arm64 ] && [ "$engine" = jsc ]; }; then decode=hybrid-dot; fi
+    for group in single pair; do
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY="$decode" \
+        AS_SIMD_UTF_SUPPLEMENTARY_GROUP="$group" AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 "$asc" \
+        batch.ts --config none -O3 --enable simd --exportRuntime --transform as-simd \
+        -o "group-$group-$engine.wasm"
+    done
+    if cmp -s "group-single-$engine.wasm" "group-pair-$engine.wasm"; then
+      echo "Expected $target/$engine paired windows to change the decoder" >&2
+      exit 1
+    fi
+  elif [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = gates ]; then
     decode=dot
     if [ "$engine" = v8 ]; then decode=hybrid-dot; fi
     for gate in mask entry probe; do

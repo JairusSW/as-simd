@@ -41,7 +41,12 @@ for engine in v8 jsc wago; do
         --enable simd --exportRuntime -O3 --transform as-simd -o "$out/default.bin"
     )
     selected=hybrid-dot
-    if [ "$engine" = wago ]; then selected=dot; fi
+    if [ "$engine" = wago ]; then
+      selected=dot-pair
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY=dot AS_SIMD_UTF_SUPPLEMENTARY_GROUP=pair \
+        "$asc" installed.ts --config none --enable simd --exportRuntime -O3 --transform as-simd -o "$out/$selected.wasm"
+      node "$root/corpora/utf-as/widen-loads/check-four.mjs" "$out/plain.wasm" "$out/$selected.wasm"
+    fi
     cmp "$out/$selected.wasm" "$out/default.bin"
   fi
 done

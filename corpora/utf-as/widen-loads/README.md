@@ -174,6 +174,38 @@ node corpora/utf-as/widen-loads/report-packing.mjs "$payloads" \
 
 Use `arch=x64` on Hub.
 
+### Paired decoding windows on ARM64
+
+The paired loop consumes 120 bytes across two original 60-byte
+checkpoints. It validates seven SIMD vectors, two packed GP points,
+and the final lookahead word before storing. If either window fails,
+the original 60-byte loop restarts at the same input pointer.
+The differential check covers malformed bytes around offsets 60,
+120, and 240 as well as overlaps and memory traps.
+
+On M4 Max, the paired variant measured the following in MiB/s of
+UTF-8 input. Each arrow starts at the matched single-window build.
+
+| Runtime | Supplementary only | After an ASCII heading | Chinese HTML |
+| --- | ---: | ---: | ---: |
+| V8 | 11,581 → 11,989 | 12,440 → 12,703 | 5,325 → 5,891 |
+| JavaScriptCore | 15,685 → 13,912 | 16,685 → 14,820 | 6,497 → 6,342 |
+| Wago | 9,510 → 11,077 | 10,081 → 11,769 | 4,232 → 4,787 |
+
+The ARM64 Wago speed profile selects the paired loop. It gained
+13.4% after a BMP heading and 5.5% on repeated runs. Wago’s
+Twitter JSON rate fell 2.2% with pairing. V8 and JavaScriptCore
+keep their single-window defaults. The capture was on AC power.
+[Raw samples and per-input rates](../native-simdutf/results/groups-arm64).
+
+Set `AS_SIMD_UTF_SUPPLEMENTARY_GROUP=single` to restore the
+single-window schedule. For the paired comparison, build with
+`AS_SIMD_UTF_NATIVE_CANDIDATES=groups` and use `--decoder-groups`
+with the [batched UTF harness](../../../utf-as-v-simdutf.md#reproduce-the-default-profiles).
+In the Wago runner, use `UTF_BENCH_NATIVE_BATCH=decode` and
+`UTF_BENCH_LATE_RUNS=1` with `stock group-single-wago group-pair-wago`.
+The Wago report takes the same `--decoder-groups` flag.
+
 ## Automatic shuffle widening
 
 The transform recognizes zero-padding shuffles that widen the low or high

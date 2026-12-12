@@ -102,6 +102,10 @@ On the four other inputs, changes ranged from −1.2% to +4.7%. The
 halfword-dot encoder measured 8,917 MiB/s on supplementary input,
 3% below the default candidate. [Wago samples](corpora/utf-as/native-simdutf/results/wago-arm64)
 
+The later paired-window decoder reaches **11,077 MiB/s** on
+supplementary UTF-8 and is now the ARM64 Wago default. The encoder
+keeps the measured code-point schedule. [Paired-window measurements](corpora/utf-as/widen-loads#paired-decoding-windows-on-arm64)
+
 ### Reproduce the default profiles
 
 The default capture supports macOS ARM64 and Linux AMD64. Use a separate
@@ -185,7 +189,7 @@ node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" corpora/utf-as/n
 
 In the Wago receipts, `default-wago` identifies the control with
 both supplementary optimizations disabled. The `supplementary-1-wago`
-module represents the shipping ARM64 profile.
+module represents the ARM64 profile before the paired-window decoder.
 
 ## Earlier ARM64 tuning runs
 

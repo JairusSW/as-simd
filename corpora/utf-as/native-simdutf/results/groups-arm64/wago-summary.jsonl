@@ -1,0 +1,8 @@
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"ASCII","rates":{"stock":25230.725277841408,"group-single-wago":25318.725851605304,"group-pair-wago":25196.59321742364}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Supplementary","rates":{"stock":2230.293426916463,"group-single-wago":9510.103795052328,"group-pair-wago":11076.921477196018}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Canada JSON","rates":{"stock":25427.166710602593,"group-single-wago":25426.399244350123,"group-pair-wago":25534.514489477733}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Twitter JSON","rates":{"stock":8167.721952089105,"group-single-wago":8187.307868562955,"group-pair-wago":8003.163982251695}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Chinese HTML","rates":{"stock":4399.024057998849,"group-single-wago":4231.697802415141,"group-pair-wago":4787.3518599262925}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"after-ascii","rates":{"stock":2423.5408614472058,"group-single-wago":10080.576015388875,"group-pair-wago":11768.666982035695}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"after-bmp","rates":{"stock":2293.8826508840802,"group-single-wago":8404.11331225924,"group-pair-wago":9527.178017656259}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"repeated-runs","rates":{"stock":2434.0923897295443,"group-single-wago":7444.3626343596825,"group-pair-wago":7851.579468454941}}
