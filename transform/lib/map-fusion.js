@@ -436,7 +436,8 @@ function mapWord(m, expr, lane, load, temporary, steps, input) {
     }
 }
 const wordOutputSchedules = new Set(["words", "words2", "word-pack", "word-extract", "word-gather",
-    "words-pipeline2", "words-pipeline4", "words-index", "words-pipeline-index", "words-pipeline-vector"]);
+    "words-pipeline2", "words-pipeline4", "words-index", "words-pipeline-index", "words-pipeline-vector",
+    "words-pipeline-shared", "words-pipeline-shared-first"]);
 const outputSchedules = new Set(["1", "4", "mixed", "extract", ...wordOutputSchedules]);
 class SubstituteLoad extends ExpressionRewriter {
     replace(value, privateLoads) {
@@ -718,7 +719,10 @@ export class VectorMapFusion extends ExpressionRewriter {
         const sources = exactAliases ? [...lastReads.keys()] : forward ? inputs.filter(ptr => !outputs.includes(ptr)) : inputs;
         const addresses = [...new Set([...sources, ...outputs])];
         const vectorWordInputs = schedule === "words-pipeline-vector";
-        const indexed = schedule === "words-index" || schedule === "words-pipeline-index" || vectorWordInputs;
+        const sharedFirst = schedule === "words-pipeline-shared-first";
+        const sharedPipeline = schedule === "words-pipeline-shared" || sharedFirst;
+        const indexed = schedule === "words-index" || schedule === "words-pipeline-index" ||
+            vectorWordInputs || sharedPipeline;
         const offset = indexed ? slot(b.i32) : undefined;
         const cursors = new Map(indexed ? [] : addresses.map(ptr => [ptr, slot(b.i32)]));
         const vectors = new Map(inputs.map(src => [src, slot(b.v128)]));
@@ -747,7 +751,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const packed = packedReductionSlots(groupForward && this.forwardReduction === "pack" ? reductions : [], slot);
         const gatherWords = schedule === "word-gather";
         const pipelineWords = schedule === "words-pipeline2" || schedule === "words-pipeline4" ||
-            schedule === "words-pipeline-index" || vectorWordInputs;
+            schedule === "words-pipeline-index" || vectorWordInputs || sharedPipeline;
         const arithmetic = wordOutputSchedules.has(schedule);
         const rawWords = schedule === "mixed" || schedule === "words" || schedule === "words2" ||
             indexed || pipelineWords;
@@ -771,16 +775,16 @@ export class VectorMapFusion extends ExpressionRewriter {
                         wordSources.set(src, [slot(b.i64), slot(b.i64)]);
             }
         }
-        const preload = (offset) => [
+        const preload = (offset, saved = vectors) => [
             ...[...wordSources].flatMap(([src, words]) => words.map((word, lane) => m.local.set(word, m.i64.load(offset + lane * 8, 1, cursor(src))))),
             ...[...vectorSources].map(src => {
                 const words = wordSources.get(src);
                 const value = words ? m.i64x2.replace_lane(m.i64x2.splat(m.local.get(words[0], b.i64)), 1, m.local.get(words[1], b.i64)) : m.v128.load(offset, 1, cursor(src));
-                return m.local.set(vectors.get(src), value);
+                return m.local.set(saved.get(src), value);
             }),
         ];
-        const emitVector = (stage, offset) => {
-            const value = replace.replace(stage.value, stage.sources.map(vector));
+        const emitVector = (stage, offset, saved = vectors) => {
+            const value = replace.replace(stage.value, stage.sources.map(src => m.local.get(saved.get(src), b.v128)));
             const published = forward ? vectors.get(stage.dst) : undefined;
             return m.v128.store(offset, 1, cursor(stage.dst), published === undefined ? value : m.local.tee(published, value, b.v128));
         };
@@ -796,6 +800,8 @@ export class VectorMapFusion extends ExpressionRewriter {
                         const words = wordSources.get(src);
                         if (words)
                             return m.local.get(words[lane], b.i64);
+                        if (sharedPipeline && vectorSources.has(src))
+                            return m.i64x2.extract_lane(vector(src), lane);
                         return rawWords ? m.i64.load(offset + lane * 8, 1, cursor(src)) :
                             m.i64x2.extract_lane(vector(src), lane);
                     };
@@ -811,12 +817,14 @@ export class VectorMapFusion extends ExpressionRewriter {
         ];
         const emitWordPipeline = (width) => {
             const vectorSteps = [];
+            const sharedLoads = [];
             const chains = [];
             for (let offset = 0; offset < width * 16; offset += 16) {
-                vectorSteps.push(...preload(offset));
+                const saved = sharedPipeline ? new Map([...vectorSources].map(src => [src, slot(b.v128)])) : vectors;
+                (sharedPipeline ? sharedLoads : vectorSteps).push(...preload(offset, saved));
                 for (const [i, stage] of stages.entries()) {
                     if (!eligible[i]) {
-                        vectorSteps.push(emitVector(stage, offset));
+                        vectorSteps.push(emitVector(stage, offset, saved));
                         continue;
                     }
                     const input = prefixes[i] ? { expr: prefixes[i], vector: slot(b.v128) } : undefined;
@@ -827,7 +835,12 @@ export class VectorMapFusion extends ExpressionRewriter {
                         const locals = new Map();
                         const address = offset + lane * 8;
                         let next = 0;
-                        const load = () => m.i64.load(address, 1, cursor(stage.sources[next++]));
+                        const load = () => {
+                            const src = stage.sources[next++];
+                            const shared = sharedPipeline ? saved.get(src) : undefined;
+                            return shared === undefined ? m.i64.load(address, 1, cursor(src)) :
+                                m.i64x2.extract_lane(m.local.get(shared, b.v128), lane);
+                        };
                         const result = mapWord(m, stage.value, lane, load, (index, write) => {
                             if (write)
                                 locals.set(index, slot(b.i64));
@@ -840,7 +853,8 @@ export class VectorMapFusion extends ExpressionRewriter {
             const phases = Math.max(...chains.map(chain => chain.length));
             const issue = (phase) => chains.flatMap(chain => phase < chain.length ? [chain[phase]] : []);
             const heads = issue(0);
-            return [...(prefixes.some(Boolean) ? [...vectorSteps, ...heads] : [...heads, ...vectorSteps]),
+            const vectorsFirst = sharedFirst || prefixes.some(Boolean);
+            return [...sharedLoads, ...(vectorsFirst ? [...vectorSteps, ...heads] : [...heads, ...vectorSteps]),
                 ...Array.from({ length: phases - 1 }, (_, i) => i + 1).flatMap(issue)];
         };
         const emitGroup = (width) => {
