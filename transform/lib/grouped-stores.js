@@ -147,11 +147,12 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const compactPipeline = kind === "pipeline-compact" || foldPipeline;
     const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline;
     const tiled = kind === "tiles" || kind === "tiles-desc" || pipelined;
-    const paired = kind === "pairs" || kind === "pairs-desc";
+    const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
+    const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
     const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
-        kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
+        kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
     const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
-    const endIndexed = kind === "end-index" || kind === "fold-end-index";
+    const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
     if (!independent(store.value) || !reads.size ||
         ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;

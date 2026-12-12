@@ -58,7 +58,7 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" |
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "end-pairs" | "end-pairs-desc" |
     "fold-bitwise" | "fold-end-index" | "fold-pipeline" |
     "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm",
   copyAt: (
@@ -181,11 +181,12 @@ export function groupVectorStores(
   const compactPipeline = kind === "pipeline-compact" || foldPipeline;
   const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline;
   const tiled = kind === "tiles" || kind === "tiles-desc" || pipelined;
-  const paired = kind === "pairs" || kind === "pairs-desc";
+  const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
+  const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
   const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
-    kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc";
+    kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
   const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
-  const endIndexed = kind === "end-index" || kind === "fold-end-index";
+  const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
   if (!independent(store.value) || !reads.size ||
       ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   // Larger expression trees need their intermediate vector registers.

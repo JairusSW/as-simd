@@ -351,10 +351,12 @@ export class VectorLoopUnroller {
             const copyAt = (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store);
             const folded = process.env["AS_SIMD_FOLD_END_INDEX"] !== "0"
                 ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-fold-end-index", 4, "fold-end-index", copyAt, undefined, 4096) : 0;
+            const paired = process.env["AS_SIMD_END_PAIRS"] !== "0"
+                ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-pairs", 4, "end-pairs", copyAt, "paired-binary", 16384, 4096) : 0;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-index", 4, "end-index", copyAt, undefined, undefined, 4096);
-            if (folded || fast)
+            if (folded || paired || fast)
                 return this.module.block(null, [
-                    ...[folded, fast].filter(Boolean),
+                    ...[folded, paired, fast].filter(Boolean),
                     this.rewrite(expr, func, tail, grouped, reuseWindows, false, sparse),
                 ]);
         }
@@ -388,7 +390,7 @@ export class VectorLoopUnroller {
         const tileGroup = /^tiles([48])(r?)$/.exec(group ?? "");
         const pipelineGroup = /^pipeline([48])([rc]?)$/.exec(group ?? "");
         const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
-        const endGroup = /^end([48])$/.exec(group ?? "");
+        const endGroup = /^end([48])(pr?)?$/.exec(group ?? "");
         const sparseGroup = /^sparse([48])$/.exec(group ?? "");
         const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
         const foldGroup = /^fold(4|8|16)(r|rend|pipe)$/.exec(group ?? "");
@@ -396,7 +398,7 @@ export class VectorLoopUnroller {
             foldGroup[2] === "pipe" ? "fold-pipeline" : "fold-bitwise") :
             wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
                 sparseGroup ? "sparse-update" :
-                    endGroup ? "end-index" :
+                    endGroup ? (endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
                         pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
                             pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
                                 tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
