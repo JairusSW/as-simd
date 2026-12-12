@@ -121,9 +121,11 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
     const requested = process.env["AS_SIMD_MIXED_ROTATES"];
-    const defaultSchedule = allowDefaultRotates && requested === undefined && target === "x64" &&
+    const tunedRotates = allowDefaultRotates && requested === undefined &&
         (engine === "v8" || engine === "jsc" || engine === "wago");
-    const rotateSchedule = requested ?? (defaultSchedule ? (engine === "jsc" ? "gp" : "mixed") : "");
+    const defaultSchedule = tunedRotates && target === "x64";
+    const armRotates = tunedRotates && target === "arm64";
+    const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
     const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
     const rotates = new Map();
     let reads;
@@ -203,6 +205,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
         return;
     if (defaultSchedule && rotates.size && multiplies < 2 && engine !== "jsc")
         return mixedLaneStore(m, func, expr, false);
+    if (armRotates && rotates.size && (rotates.size < 2 || (multiplies < 2 && engine !== "v8")))
+        return mixedLaneStore(m, func, expr, false);
     if (target !== "x64" && (loads !== 1 || masks !== 0))
         return;
     const jsc = target === "x64" && engine === "jsc";
@@ -224,6 +228,13 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
         period = 1;
     if (rotates.size >= 2 && rotateSchedule === "mixed")
         period = defaultSchedule && engine === "v8" && multiplies >= 3 ? 1 : 2;
+    const armVectorStore = armRotates && rotates.size >= 2 && (engine === "jsc" || multiplies >= 3);
+    if (armVectorStore)
+        period = 1;
+    const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
+    const vectorLoad = loads === 1 && (memorySchedule === "load" || memorySchedule === "both");
+    const vectorStore = memorySchedule === "store" || memorySchedule === "both";
+    let sourceVector;
     const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);
     const binary = (op, a, c) => raw._BinaryenBinary(m.ptr, op, a, c);
     const locals = new Map();
@@ -238,6 +249,12 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                 return m.block(null, n.children.map((x) => lane(x, high)), b.i64);
             case b.LoadId: {
                 const v = n;
+                if (vectorLoad) {
+                    sourceVector ??= raw._BinaryenFunctionAddVar(func, b.v128);
+                    const vector = high ? m.local.get(sourceVector, b.v128) :
+                        m.local.tee(sourceVector, m.copyExpression(expr), b.v128);
+                    return m.i64x2.extract_lane(vector, high ? 1 : 0);
+                }
                 return m.i64.load(v.offset + (high ? 8 : 0), Math.min(v.align, 8), m.copyExpression(v.ptr));
             }
             case b.LocalGetId:
@@ -283,14 +300,20 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const low = newLocal();
     const dst = () => m.copyExpression(store.ptr);
     const align = Math.min(store.align, 8);
+    const pack = (lo, hi) => m.i64x2.replace_lane(m.i64x2.splat(lo), 1, hi);
+    const lowWord = () => m.local.get(low, b.i64);
+    const lowValue = lane(store.value, false);
+    const highValue = lane(store.value, true);
     return {
         period,
         body: m.block(null, [
-            m.local.set(low, lane(store.value, false)),
-            m.i64.store(store.offset + 8, align, dst(), lane(store.value, true)),
-            m.i64.store(store.offset, align, dst(), m.local.get(low, b.i64)),
+            m.local.set(low, lowValue),
+            ...(vectorStore ? [m.v128.store(store.offset, store.align, dst(), pack(lowWord(), highValue))] : [
+                m.i64.store(store.offset + 8, align, dst(), highValue),
+                m.i64.store(store.offset, align, dst(), lowWord()),
+            ]),
             ...(period === 1
-                ? [...defined].map((i) => m.local.set(i, m.i64x2.replace_lane(m.i64x2.splat(m.local.get(locals.get(i), b.i64)), 1, m.local.get(upper.get(i), b.i64))))
+                ? [...defined].map((i) => m.local.set(i, pack(m.local.get(locals.get(i), b.i64), m.local.get(upper.get(i), b.i64))))
                 : []),
         ]),
     };

@@ -65,7 +65,7 @@ const first = `(v128.or
 const shifted = `(v128.xor
   (i64x2.shr_u (local.tee $x ${first}) (i32.const 13))
   (i64x2.shl (local.get $x) (i32.const 51)))`;
-async function rotateModule(active, liveDistance = false) {
+async function rotateModule(active, liveDistance = false, memorySchedule = "") {
   const m = b.parseText(`(module (memory (export "memory") 1)
     (func $rotates (export "rotates") (param $dst i32) (param $src i32)
       (local $x v128) (local $distance i32)
@@ -76,12 +76,19 @@ async function rotateModule(active, liveDistance = false) {
     const func = m.getFunction("rotates");
     const { body } = b.getFunctionInfo(func);
     const store = b.getExpressionInfo(body).children[0];
+    const original = process.env.AS_SIMD_MIXED_WORD_MEMORY;
+    process.env.AS_SIMD_MIXED_WORD_MEMORY = memorySchedule;
     const plan = mixedLaneStore(m, func, store);
+    if (original === undefined) delete process.env.AS_SIMD_MIXED_WORD_MEMORY;
+    else process.env.AS_SIMD_MIXED_WORD_MEMORY = original;
     if (liveDistance) assert.equal(plan, undefined);
     else {
       assert.equal(plan?.period, 1);
       b._BinaryenBlockSetChildAt(body, 0, plan.body);
-      assert.equal((m.emitText().match(/\(i64\.rotl/g) ?? []).length, 4);
+      const wat = m.emitText();
+      assert.equal((wat.match(/\(i64\.rotl/g) ?? []).length, 4);
+      assert.equal((wat.match(/\(v128\.load/g) ?? []).length, ["load", "both"].includes(memorySchedule) ? 1 : 0);
+      assert.equal((wat.match(/\(v128\.store/g) ?? []).length, ["store", "both"].includes(memorySchedule) ? 1 : 0);
     }
   }
   assert.ok(m.validate());
@@ -90,7 +97,8 @@ async function rotateModule(active, liveDistance = false) {
   return instance.exports;
 }
 await rotateModule(true, true);
-const rotatePair = await Promise.all([rotateModule(false), rotateModule(true)]);
+const rotatePair = await Promise.all([rotateModule(false),
+  ...["", "load", "store", "both"].map(mode => rotateModule(true, false, mode))]);
 for (const [dst, src] of [[1, 8], [7, 2], [11, 11], [65529, 0], [4, 65527]]) {
   const results = rotatePair.map(api => {
     const memory = new Uint8Array(api.memory.buffer);
@@ -104,6 +112,6 @@ for (const [dst, src] of [[1, 8], [7, 2], [11, 11], [65529, 0], [4, 65527]]) {
     }
     return [trapped, memory.slice(0, 64), memory.slice(-64)];
   });
-  assert.deepEqual(...results);
+  for (const result of results.slice(1)) assert.deepEqual(result, results[0]);
 }
 console.log("Packed rotates preserve writes before traps and leave live shift counts in place.");
