@@ -496,7 +496,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
     const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
-    const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"
+    const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
+    const automaticHelpers = helperMode === undefined && speedBuild && process.env["AS_SIMD_WORD_VALUES"] !== "0" &&
+        (/\bf(?:32x4|64x2)\.(?:add|sub|mul|div)\s*\(/.test(source.text) ||
+            /\bv128\.(?:add|sub|mul|div)\s*<\s*f(?:32|64)\s*>\s*\(/.test(source.text));
+    const vectorHelpers = (standaloneValues && helperMode === "1") || automaticHelpers
         ? wordHelpers(source, ["v128"]) : undefined;
     const wordConstants = new Map();
     if (vectorHelpers) {
@@ -894,7 +898,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const lane = laneCall(expr);
                 const shuffle = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
                     packedShuffle(expr, bindings ? undefined : vectors);
-                const shift = standaloneValues && wordShift(expr, injected);
+                const shift = (standaloneValues || (automaticHelpers && bindings)) && wordShift(expr, injected);
                 if (!op && !lane && !shuffle && !shift && !permutation)
                     return;
                 if (op !== "load")
