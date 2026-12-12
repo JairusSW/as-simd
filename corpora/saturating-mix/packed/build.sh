@@ -28,7 +28,7 @@ for mode in plain boxed control mask subtract predicted auto branch; do
 done
 node corpora/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/mask.wasm" "$out/subtract.wasm" "$out/predicted.wasm" "$out/auto.wasm" "$out/branch.wasm"
 
-if [ "$arch" = x64 ]; then
+if [ "$arch" = x64 ] || [ "$arch" = arm64 ]; then
   unset AS_SIMD_WORD_SIGNED_SATURATION
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE=1 AS_SIMD_WORD_ARITHMETIC=1 \
     node_modules/.bin/asc corpora/saturating-mix/packed/plain.ts --config none --disable simd -O3 \

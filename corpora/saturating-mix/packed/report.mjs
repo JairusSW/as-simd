@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 const [arch, input, results, prefix = "", runWago] = process.argv.slice(2);
 const modes = ["plain", "mask", "subtract", "predicted", "auto", "branch"];
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hashes = (engine, mode) =>
   hash(readFileSync(join("build/packed-saturation", arch + "-" + engine, mode + ".wasm")));
-const read = name => readFileSync(join(results, prefix + name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+const read = name => {
+  const file = join(results, prefix + name + ".jsonl");
+  const bytes = existsSync(file) ? readFileSync(file) : gunzipSync(readFileSync(file + ".gz"));
+  return bytes.toString().trim().split("\n").map(JSON.parse);
+};
 const paired = (a, b) => Math.sqrt(a * b).toFixed(2);
 const orders = ["forward", "reverse"];
 function median(samples) {

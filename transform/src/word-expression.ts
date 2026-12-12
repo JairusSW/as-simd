@@ -604,7 +604,7 @@ export function lowerWordExpressions(
   const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
     (packedCore ? "1" : "0")) === "1";
   const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
-    (target === "x64" && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : "0");
+    ((target === "x64" || target === "arm64") && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : "0");
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
   const byteExtrema = (target === "x64" || target === "arm64" || byteExtremaSetting === "1") &&
     wordProfileEnabled("AS_SIMD_WORD_BYTE_EXTREMA");

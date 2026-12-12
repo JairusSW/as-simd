@@ -1,11 +1,11 @@
 # Signed saturation with SIMD disabled
 
-The x64 packed arithmetic profile lowers signed 8- and 16-bit saturating
+The x64 and ARM64 packed arithmetic profiles lower signed 8- and 16-bit saturating
 addition and subtraction to operations on two GP words. Per-lane guard bits
 contain the carry or borrow. The resulting overflow flags flip the wrapped
 sign and fill the lower bits only on positive overflow. Existing
 AssemblyScript SIMD calls select this lowering without source edits when
-compiled with `--disable simd`, `AS_SIMD_TARGET=x64`, and
+compiled with `--disable simd`, a matching `AS_SIMD_TARGET`, and
 `AS_SIMD_WORD_ARITHMETIC=1`. Set `AS_SIMD_WORD_SIGNED_SATURATION=0` to
 measure the previous fallback or `branch` to skip clamping when neither
 word overflows.
@@ -44,11 +44,35 @@ schedule. [V8 timings](../../results/hub-packed-saturation-node-auto-tone-forwar
 [JavaScriptCore timings](../../results/hub-packed-saturation-bun-auto-tone-forward.jsonl),
 [Wago timings](../../results/hub-packed-saturation-wago-tone-forward.jsonl).
 
+## M4 Max
+
+The branchless lowering accelerated signed byte subtraction by 1.41× on
+V8, 1.45× on JavaScriptCore, and 1.31× on Wago for the tone fixture.
+It also gained 1.04–1.10× on signed addition and halfword subtraction
+across the two fixtures. Rates below are input MiB/s.
+
+| Runtime and kernel | Plain SIMD | Previous fallback | Automatic branchless | Automatic with branch |
+| --- | ---: | ---: | ---: | ---: |
+| V8 signed 8-bit difference | 47,538 | 5,604 | 7,922 | 8,217 |
+| JavaScriptCore signed 8-bit difference | 49,009 | 6,043 | 8,779 | 8,917 |
+| Wago signed 8-bit difference | 20,646 | 5,139 | 6,713 | 6,407 |
+| V8 16-bit mix | 47,684 | 7,541 | 8,006 | 11,408 |
+| JavaScriptCore 16-bit mix | 48,479 | 8,549 | 8,985 | 12,761 |
+| Wago 16-bit mix | 19,933 | 6,227 | 6,857 | 8,114 |
+
+The conditional path reached 1.48–1.52× the prior JS fallback on loud
+16-bit mixing but fell to 0.98× on Wago loud subtraction. The branchless
+schedule is the ARM64 default in the packed arithmetic profile.
+The host was on AC power with concurrent VM activity.
+[Samples in both orders](arm64-results).
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the existing
 [Wago stream runner](../../stream-order#reproduce) at revision
 `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
+Replace `x64` with `arm64` to reproduce the M4 run.
 
 ```sh
 npm run build:transform
