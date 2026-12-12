@@ -61,7 +61,7 @@ func main() {
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
-	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused")
+	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
 	mapOutputs := floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
@@ -189,6 +189,9 @@ func main() {
 			kernels = []string{"signalFingerprint"}
 		case "float-fused":
 			profiles = []string{"plain", "hand", "lanes", "fused"}
+			kernels = []string{"signalFingerprint"}
+		case "float-scratch":
+			profiles = []string{"plain", "hand", "fused", "local", "fp", "private"}
 			kernels = []string{"signalFingerprint"}
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}

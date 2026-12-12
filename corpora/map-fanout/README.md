@@ -912,3 +912,43 @@ labels that control `lanes.wasm` and the fused variant `fused.wasm`.
 On x64 the builder enables fusion explicitly for the fused variant.
 Pass `corpora/map-fanout/float-fused-results` as the report directory to
 verify the archived ARM64 samples against a matching build.
+
+#### Localizing scratch in fused maps
+
+The ARM64 Wago profile now keeps overwritten scratch values in locals
+when it fuses word maps. A final write stays visible across a call or
+trap. The localization pass distinguishes unary and binary opcodes,
+so a trapping float-to-integer conversion remains a barrier.
+
+At 64 KiB on M4 Max, Wago rose from **2,622 to 3,829 MiB/s** with
+floating-point scratch localization. The handwritten scalar loop
+reached **3,453 MiB/s** in that run. At 1 MiB, the corresponding rates
+were **2,660**, **3,915**, and **3,511 MiB/s**. That is 1.46–1.47× the
+previous fused profile and 1.11–1.12× handwritten scalar.
+Native SIMD reached **5,231 MiB/s** at 64 KiB and **5,430 MiB/s** at 1 MiB.
+
+The measured module has two scratch global writes in the complete
+exported function, down from 82. Whole-module scratch privatization
+reached 3,914 MiB/s at 64 KiB on the same workload. That profile stays
+opt-in. JavaScriptCore gained about 3% from localizing scratch and V8
+stayed within 2% of its existing profile. [Raw samples](float-scratch-results).
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/map-fanout/float-fingerprint/float-scratch/results-$arch
+for engine in v8 jsc wago; do
+  sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine" scratch
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: fused map scratch $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
+    "$out" --fingerprint-scratch 4096 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-scratch
+```
+
+Pass `corpora/map-fanout/float-scratch-results` as the report directory
+to verify the archived samples. For ARM64 Wago, `fp.wasm` is the current
+default and `fused.wasm` is the fused control built with
+`AS_SIMD_WORD_SCRATCH=0`. To reproduce the earlier fused-map archive,
+use `fused.wasm` from the `fused` build mode, which preserves the same
+control.
