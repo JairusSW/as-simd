@@ -80,3 +80,15 @@ export function recursiveByteSum(dst: usize, a: usize, b: usize, blocks: u32): i
   }
   return i32x4.extract_lane(sum, 1);
 }
+
+export function signedByteMinimum(dst: usize, a: usize, b: usize, blocks: u32): i32 {
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, v128.and(v128.load(a + offset), v128.load(b + offset)));
+  }
+  let low = i8x16.splat(97);
+  for (let i: u32 = 0; i < blocks; ++i) {
+    low = i8x16.min_s(low, v128.load(dst + (usize(i) << 4)));
+  }
+  return i8x16.extract_lane_s(low, 1) + 3 * i8x16.extract_lane_s(low, 3);
+}

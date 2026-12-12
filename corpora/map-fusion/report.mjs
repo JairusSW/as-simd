@@ -18,7 +18,7 @@ const median = samples => {
 const rate = (size, calls, multiplier, a, b) => size * calls * multiplier / (1048576 * Math.sqrt(a * b));
 let matched = 0;
 for (const path of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-map-(fusion|masked|chain|word-chain|word-uniform|clamp|reduction4?|statistics(?:-packed|-batch|-sum)?)-(?:(node|bun)-(plain|hand|hand4|control|prior|extrema|saturation)|(wago4?))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(path);
+  const match = /^(x64|arm64)-map-(fusion|masked|chain|word-chain|word-uniform|clamp|reduction4?|statistics(?:-packed|-batch|-sum|-split)?)-(?:(node|bun)-(plain|hand|hand4|control|prior|extrema|saturation)|(wago4?))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(path);
   if (!match) continue;
   matched++;
   const [, arch, suite, engine, control, wago, size] = match;
@@ -31,7 +31,8 @@ for (const path of readdirSync(receipts)) {
   const opposite = path.replace("-forward-", "-reverse-");
   const forward = read(path), reverse = read(opposite);
   const variant = wago ? "wago" : engine === "node" ? "v8" : "jsc";
-  const digest = name => hash(`build/map-${suite}/${arch}-${variant}/${name}.wasm`);
+  const modules = process.env.AS_SIMD_MAP_BUILD_DIR ?? `build/map-${suite}`;
+  const digest = name => hash(`${modules}/${arch}-${variant}/${name}.wasm`);
   const calls = wago ? Math.min(33554432 / length, 32768) : 16777216 / length;
   const profiles = wago === "wago4" ? ["hand4", "auto"] :
     suite === "word-uniform" ? ["control", "extrema", "saturation", "auto"] :

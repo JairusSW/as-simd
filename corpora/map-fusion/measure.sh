@@ -7,13 +7,14 @@ wago=$4
 shift 4
 mkdir -p "$output"
 suite=${AS_SIMD_MAP_SUITE:-fusion}
-case "$suite" in fusion|masked|chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum);; *) exit 2;; esac
+case "$suite" in fusion|masked|chain|word-chain|word-uniform|clamp|reduction|reduction4|statistics|statistics-packed|statistics-batch|statistics-sum|statistics-split);; *) exit 2;; esac
+modules=${AS_SIMD_MAP_BUILD_DIR:-build/map-$suite}
 modes="plain hand control"
 if [ "$suite" = chain ]; then modes="$modes prior"; fi
 if [ "$suite" = clamp ]; then modes="plain control"; fi
 wagoProfile="map-$suite"
 wagoLabel=wago
-case "$suite" in statistics-batch|statistics-sum) wagoProfile=map-statistics-packed ;; esac
+case "$suite" in statistics-batch|statistics-sum|statistics-split) wagoProfile=map-statistics-packed ;; esac
 if [ "$suite" = word-chain ]; then
   modes="plain hand control prior"
   wagoProfile=map-chain
@@ -29,7 +30,7 @@ for order in forward reverse; do
     for runtime in node bun; do
       profile=v8
       if [ "$runtime" = bun ]; then profile=jsc; fi
-      dir="build/map-$suite/$arch-$profile"
+      dir="$modules/$arch-$profile"
       for mode in $modes; do
         first="$dir/$mode.wasm"
         second="$dir/auto.wasm"
@@ -38,7 +39,7 @@ for order in forward reverse; do
           > "$output/$arch-map-$suite-$runtime-$mode-$order-$size.jsonl"
       done
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "build/map-$suite/$arch-wago" "$input" "$order" \
+    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$modules/$arch-wago" "$input" "$order" \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$wagoProfile" \
       > "$output/$arch-map-$suite-$wagoLabel-$order-$size.jsonl"
   done

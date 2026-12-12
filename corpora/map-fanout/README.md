@@ -315,6 +315,28 @@ Use the statistics commands above with
 build uses `pack`, and the candidate uses `batch-sum` for
 `AS_SIMD_MAP_FORWARD_REDUCE`.
 
+#### Independent integer extrema
+
+The ARM64 Wago speed profile uses two independent peak accumulators
+in the four-vector forwarded loop and merges them before the tail.
+The rule matches signed or unsigned integer SIMD min and max. Each
+accumulator starts with the original seed. Floating-point reductions
+and recurrences that read the accumulator inside the input expression
+retain their existing order.
+
+At 1 MiB, Wago's PCM rate rose from 16,574 to **17,068 MiB/s** and
+luminance from 17,796 to **19,027 MiB/s**, gains of 3% and 7%.
+At 64 KiB the gains were 3% and 6%. Four accumulators cut Wago's
+1 MiB PCM rate by 8%. JavaScript results for both widths varied
+by workload and size. The M4 ran on AC power with background VM
+and desktop activity. [Two- and four-chain samples](forward-results/arm64-extrema).
+
+To replay each experiment, set `AS_SIMD_FORWARD_STATS_PROFILE=extrema`
+and `AS_SIMD_MAP_SPLIT_EXTREMA` to `2` or `4`. Use the statistics
+build and sweep commands above with a separate module directory per
+width. The control uses one accumulator. Set
+`AS_SIMD_MAP_SPLIT_EXTREMA=0` to override the Wago default.
+
 ## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.

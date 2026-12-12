@@ -10,6 +10,8 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly batchByteSums;
     private readonly packCounts;
     private readonly extraReductions;
+    private readonly extremaWidth;
+    private readonly forwardExtremaWidth;
     private temporaryReadCounts?;
     runFunction(func: number): void;
     private readonly closeTemporaries;

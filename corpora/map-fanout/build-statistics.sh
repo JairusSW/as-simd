@@ -43,6 +43,8 @@ for target in "$@"; do
     (
       export AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD=grouped
       export AS_SIMD_MAP_FORWARD_REDUCE="$reduce" AS_SIMD_MAP_FORWARD_ALIASES=0
+      split=${AS_SIMD_MAP_SPLIT_EXTREMA:-2}
+      unset AS_SIMD_MAP_SPLIT_EXTREMA
       if [ "$profile" = selected ]; then
         case "$variant" in
           control|default) unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_ALIASES ;;
@@ -52,6 +54,11 @@ for target in "$@"; do
         case "$variant" in
           control) export AS_SIMD_MAP_FORWARD_REDUCE=pack ;;
           default) export AS_SIMD_MAP_FORWARD_REDUCE=batch-sum ;;
+        esac
+      elif [ "$profile" = extrema ]; then
+        case "$variant" in
+          control) export AS_SIMD_MAP_FORWARD_REDUCE=batch-sum ;;
+          default) export AS_SIMD_MAP_FORWARD_REDUCE=batch-sum AS_SIMD_MAP_SPLIT_EXTREMA="$split" ;;
         esac
       elif [ "$profile" = portable ]; then
         unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_MAP_FORWARD_JOIN AS_SIMD_MAP_FORWARD_ALIASES
@@ -64,10 +71,11 @@ for target in "$@"; do
   for variant in control packed default; do
     case "$variant" in
       control)
-        case "$profile" in experimental) expected=0 ;; batched) expected=1 ;; *) continue ;; esac ;;
+        case "$profile" in experimental|extrema) expected=0 ;; batched) expected=1 ;; *) continue ;; esac ;;
       packed) expected=1 ;;
       default)
-        if [ "$profile" = batched ] || { [ "$profile" = selected ] && [ "${target%-*}" = arm64 ]; }; then expected=0
+        if [ "$profile" = batched ] || [ "$profile" = extrema ] ||
+           { [ "$profile" = selected ] && [ "${target%-*}" = arm64 ]; }; then expected=0
         else expected=4; fi ;;
     esac
     if ! awk -v expected="$expected" '

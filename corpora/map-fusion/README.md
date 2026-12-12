@@ -405,6 +405,15 @@ sweep, and output directory. The tests include dense signed and
 unsigned sums across batch boundaries, a recurrence with a live
 accumulator, and trapping memory spans. [Paired samples](statistics-sum-results/arm64).
 
+The single-output PCM peak uses one accumulator by default. The
+`statistics-split` suite compared two and four independent min/max
+accumulators against this schedule at 64 KiB and 1 MiB. PCM
+throughput stayed within 1.5% across all three ARM64 runtimes.
+Set `AS_SIMD_MAP_SPLIT_EXTREMA` to `2` or `4` and
+`AS_SIMD_MAP_BUILD_DIR` to a separate directory per width when
+building, timing, and reporting this suite.
+[Two- and four-chain samples](extrema-results/arm64).
+
 ## Throughput
 
 MiB/s of input at 64 KiB. Each result combines both module orders. The
