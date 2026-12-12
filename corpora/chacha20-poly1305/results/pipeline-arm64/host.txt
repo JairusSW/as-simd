@@ -1,0 +1,36 @@
+Sat Dec 12 22:12:51 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	88%; charging; 0:57 remaining present: true
+ 79.4 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd
+ 65.9 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 36.3 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+ 22.9 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper (Renderer).app/Contents/MacOS/TIDAL Helper (Renderer)
+ 22.3 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 15.0 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)
+ 12.0 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  9.3 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  6.5 /Users/work/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex
+  5.8 /Applications/Zed.app/Contents/MacOS/zed
+  3.8 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/MacOS/Discord
+  2.6 agy
+  2.3 /opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex
+  2.3 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN
+  2.0 agy
+Sat Dec 12 22:13:06 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	88%; charging; 0:57 remaining present: true
+302.7 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 81.2 /usr/libexec/storagekitd
+ 31.5 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+ 23.5 /System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd
+ 22.0 agy
+ 20.5 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 19.1 /Applications/Docker.app/Contents/MacOS/Docker Desktop.app/Contents/Frameworks/Docker Desktop Helper (Renderer).app/Contents/MacOS/Docker Desktop Helper (Renderer)
+ 18.6 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper (Renderer).app/Contents/MacOS/TIDAL Helper (Renderer)
+ 17.7 /Applications/OpenDisk.app/Contents/MacOS/OpenDisk
+ 15.3 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd
+ 11.3 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)
+ 10.6 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds
+  9.3 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  8.8 /System/Library/PrivateFrameworks/TCC.framework/Support/tccd
+  8.7 /System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd

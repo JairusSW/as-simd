@@ -4,13 +4,17 @@ import { join } from "node:path";
 import { ASTBuilder, Parser } from "assemblyscript/dist/assemblyscript.js";
 import { packPoly1305Words } from "../../transform/lib/poly1305-words.js";
 import { packChaChaStream } from "../../transform/lib/chacha20-stream.js";
+import { prepareChaChaPolyOpen } from "../../transform/lib/chacha20-poly1305.js";
 
 const root = process.argv[2];
-for (const [source, rewrite] of [
-  ["assembly/poly1305.ts", parser => packPoly1305Words(parser, false)],
-  ["assembly/chacha20.ts", packChaChaStream],
+const cipher = "assembly/chacha20.ts";
+const auth = "assembly/poly1305.ts";
+for (const [sources, rewrite] of [
+  [[auth], parser => packPoly1305Words(parser, false)],
+  [[cipher], packChaChaStream],
+  [[cipher, auth, "assembly/chacha20poly1305.ts"], parser => prepareChaChaPolyOpen(parser, "interleave", false)()],
 ]) {
-  const files = [source, "assembly/util.ts", "common/const.ts"];
+  const files = [...sources, "assembly/util.ts", "common/const.ts"];
   for (const changed of ["", ...files]) {
     const parser = new Parser();
     for (const file of files) {
@@ -24,4 +28,4 @@ for (const [source, rewrite] of [
     else assert.notDeepEqual(after, before);
   }
 }
-console.log("The ChaCha20 and Poly1305 rewrites matched their pinned sources and rejected changed dependencies.");
+console.log("The ChaCha20, Poly1305, and combined open rewrites matched their pinned sources and rejected changed dependencies.");

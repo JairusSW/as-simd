@@ -5,9 +5,9 @@ import {
 
 import { matchingChainSafeSources } from "./chainsafe-source.js";
 
-const digest = "2a2f477fa93d8e0067cc539cbcdab70d31b6aa395ffcb4b141e3acec805e9dbf";
+export const poly1305Digest = "2a2f477fa93d8e0067cc539cbcdab70d31b6aa395ffcb4b141e3acec805e9dbf";
 
-function packedBlocks(factorWrap: boolean): string {
+export function poly1305Schedule(factorWrap: boolean): { load: string[]; step: string[]; save: string[] } {
   const limbs = [0, 1, 2, 3, 4];
   const pair = (name: string, ptr: string, limb: number) => `
     const ${name}Pair${limb} = load<u32>(${ptr}, ${4 * limb});
@@ -23,6 +23,40 @@ function packedBlocks(factorWrap: boolean): string {
     return `let d${i} = ${direct}${tail};`;
   });
 
+  const load = [
+    "const mask: u64 = 0x3ffffff;",
+    ...limbs.map(i => pair("h", "_h", i)),
+    ...limbs.map(i => pair("r", "_r", i)),
+    ...(factorWrap ? [] : limbs.slice(1).map(i => `const q${i} = r${i} * 5;`)),
+  ];
+  const step = [
+    "const lo = load<u64>(ptr);",
+    "const hi = load<u64>(ptr, 8);",
+    "h0 += lo & mask;",
+    "h1 += (lo >> 26) & mask;",
+    "h2 += ((lo >> 52) | (hi << 12)) & mask;",
+    "h3 += (hi >> 14) & mask;",
+    "h4 += (hi >> 40) | high;",
+    ...products,
+    ...limbs.slice(0, -1).map(i => `d${i + 1} += d${i} >> 26; h${i} = d${i} & mask;`),
+    "h4 = d4 & mask;",
+    "h0 += (d4 >> 26) * 5;",
+    "h1 += h0 >> 26;",
+    "h0 &= mask;",
+    "ptr += 16;",
+  ];
+  // Convert back to ten 13-bit limbs with only limb 1 allowed an extra carry.
+  const save = [
+    ...limbs.slice(1, -1).map(i => `h${i + 1} += h${i} >> 26; h${i} &= mask;`),
+    "h0 += (h4 >> 26) * 5;",
+    "h4 &= mask;",
+    ...limbs.map(i => `store<u32>(_h, u32(h${i} & 0x1fff) | (u32(h${i} >> 13) << 16), ${4 * i});`),
+  ];
+  return { load, step, save };
+}
+
+function packedBlocks(factorWrap: boolean): string {
+  const { load, step, save } = poly1305Schedule(factorWrap);
   return `
 function __asSimdPoly1305Words(): void {
   if (!_finished && m == poly1305InputPtr && bytes >= 32 &&
@@ -30,33 +64,13 @@ function __asSimdPoly1305Words(): void {
       u64(m) + mpos + bytes <= (u64(memory.size()) << 16)) {
     const mask: u64 = 0x3ffffff;
     const high: u64 = _fin ? 0 : 1 << 24;
-    ${limbs.map(i => pair("h", "_h", i)).join("\n")}
-    ${limbs.map(i => pair("r", "_r", i)).join("\n")}
-    ${factorWrap ? "" : limbs.slice(1).map(i => `const q${i} = r${i} * 5;`).join("\n")}
+    ${load.slice(1).join("\n")}
     let ptr = m + mpos;
     const blocks = bytes >> 4;
     for (let i: u32 = 0; i < blocks; ++i) {
-      const lo = load<u64>(ptr);
-      const hi = load<u64>(ptr, 8);
-      h0 += lo & mask;
-      h1 += (lo >> 26) & mask;
-      h2 += ((lo >> 52) | (hi << 12)) & mask;
-      h3 += (hi >> 14) & mask;
-      h4 += (hi >> 40) | high;
-      ${products.join("\n")}
-      ${limbs.slice(0, -1).map(i => `d${i + 1} += d${i} >> 26; h${i} = d${i} & mask;`).join("\n")}
-      h4 = d4 & mask;
-      h0 += (d4 >> 26) * 5;
-      h1 += h0 >> 26;
-      h0 &= mask;
-      ptr += 16;
+      ${step.join("\n")}
     }
-    // The existing finish and tail paths expect ten 13-bit limbs with
-    // only limb 1 allowed to have an extra carry.
-    ${limbs.slice(1, -1).map(i => `h${i + 1} += h${i} >> 26; h${i} &= mask;`).join("\n")}
-    h0 += (h4 >> 26) * 5;
-    h4 &= mask;
-    ${limbs.map(i => `store<u32>(_h, u32(h${i} & 0x1fff) | (u32(h${i} >> 13) << 16), ${4 * i});`).join("\n")}
+    ${save.join("\n")}
     return;
   }
 }
@@ -65,7 +79,7 @@ function __asSimdPoly1305Words(): void {
 
 export function packPoly1305Words(parser: Parser, factorWrap: boolean): number {
   let changed = 0;
-  for (const source of matchingChainSafeSources(parser, "poly1305", digest)) {
+  for (const source of matchingChainSafeSources(parser, "poly1305", poly1305Digest)) {
     const fn = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "_blocks");
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
     const synthetic = new Source(SourceKind.User, source.normalizedPath, packedBlocks(factorWrap));

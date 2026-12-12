@@ -1,6 +1,6 @@
 import { ASTBuilder, BlockStatement, ForStatement, FunctionDeclaration, Source, Tokenizer, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { matchingChainSafeSources } from "./chainsafe-source.js";
-const digest = "a3d74a4ed680f8a9928d70a2dd6e8e46aa81129ede82b5b9250a8231385a1c2b";
+export const chacha20Digest = "a3d74a4ed680f8a9928d70a2dd6e8e46aa81129ede82b5b9250a8231385a1c2b";
 const registers = Array.from({ length: 16 }, (_, i) => i);
 const lanes = [0, 1, 2, 3];
 function quarterRoundOperations(statements) {
@@ -64,7 +64,7 @@ function initialState(core) {
     return registers.map(i => i === 12 ? "i32x4(counter, counter + 1, counter + 2, counter + 3)" :
         `i32x4.splat(${values.get(i)})`);
 }
-function streamKernel(core) {
+export function chacha20Schedule(core) {
     const loop = core.statements.find(node => node instanceof ForStatement);
     if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement) || loop.body.statements.length !== 96)
         return undefined;
@@ -79,21 +79,16 @@ function streamKernel(core) {
     });
     if (!rounds[0] || !rounds[1])
         return undefined;
-    const code = [
-        "function __asSimdChaChaFour(out: usize, payload: usize, key: usize, input: usize, counter: i32): void {",
-        ...state.map((value, i) => `let x${i} = ${value};`),
-        "for (let round = 0; round < 10; ++round) {",
-        ...rounds[0], ...rounds[1],
-        "}",
-    ];
+    const load = state.map((value, i) => `let x${i} = ${value};`);
+    const save = [];
     for (const row of lanes) {
         const first = row * 4;
         for (const n of lanes)
-            code.push(`x${first + n} = i32x4.add(x${first + n}, ${state[first + n]});`);
+            save.push(`x${first + n} = i32x4.add(x${first + n}, ${state[first + n]});`);
         for (const n of lanes) {
             const word = first + 2 * (n & 1);
             const half = n & 2;
-            code.push(`const p${row}_${n} = i32x4.shuffle(x${word}, x${word + 1},
+            save.push(`const p${row}_${n} = i32x4.shuffle(x${word}, x${word + 1},
         ${half}, ${half + 4}, ${half + 1}, ${half + 5});`);
         }
         for (const block of lanes) {
@@ -102,12 +97,12 @@ function streamKernel(core) {
             const offset = 64 * block + 16 * row;
             const key = `i32x4.shuffle(p${row}_${vector}, p${row}_${vector + 1},
         ${half}, ${half + 1}, ${half + 4}, ${half + 5})`;
-            code.push(`v128.store(out, v128.xor(${key}, v128.load(payload, ${offset})), ${offset});`);
+            save.push(`v128.store(out, v128.xor(${key}, v128.load(payload, ${offset})), ${offset});`);
         }
     }
-    return code.concat("}").join("\n");
+    return { load, rounds: [rounds[0], rounds[1]], save };
 }
-function rotateHelpers() {
+export function chachaRotateHelpers() {
     return [7, 8, 12, 16].map(bits => {
         const op = bits % 8 === 0
             ? `i8x16.shuffle(v, v, ${registers.map(i => (i & ~3) | ((i + 4 - bits / 8) & 3)).join(", ")})`
@@ -131,7 +126,7 @@ function __asSimdChaChaStream(): void {
 `;
 export function packChaChaStream(parser) {
     let changed = 0;
-    for (const source of matchingChainSafeSources(parser, "chacha20", digest)) {
+    for (const source of matchingChainSafeSources(parser, "chacha20", chacha20Digest)) {
         const find = (name) => source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === name);
         const core = find("core"), stream = find("doStreamXORUpdate");
         if (!(core instanceof FunctionDeclaration) || !(core.body instanceof BlockStatement) ||
@@ -140,10 +135,19 @@ export function packChaChaStream(parser) {
         const outer = stream.body.statements[0];
         if (!(outer instanceof ForStatement) || !(outer.initializer instanceof VariableStatement))
             continue;
-        const kernel = streamKernel(core.body);
-        if (!kernel)
+        const schedule = chacha20Schedule(core.body);
+        if (!schedule)
             continue;
-        const text = new Source(0, source.normalizedPath, [prefix, kernel, ...rotateHelpers()].join("\n"));
+        const kernel = [
+            "function __asSimdChaChaFour(out: usize, payload: usize, key: usize, input: usize, counter: i32): void {",
+            ...schedule.load,
+            "for (let round = 0; round < 10; ++round) {",
+            ...schedule.rounds.flat(),
+            "}",
+            ...schedule.save,
+            "}",
+        ].join("\n");
+        const text = new Source(0, source.normalizedPath, [prefix, kernel, ...chachaRotateHelpers()].join("\n"));
         const previous = parser.currentSource;
         try {
             parser.currentSource = source;

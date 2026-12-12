@@ -138,6 +138,23 @@ if (mode === "check") {
         assert.deepEqual(result, results[0], `counter ${counter} at ${length} bytes`);
     }
   }
+  if (suite === "pipeline") {
+    const test = oracle(1537, 17);
+    const states = variants.map(v => {
+      setup(v, test);
+      let offset = 0;
+      return [256, 768, 512, 1].map(length => {
+        v.put("input", test.sealed.subarray(offset, offset + length));
+        v.api.openUpdate(offset === 0, offset + length === test.sealed.length,
+          length, test.sealed.length, test.aad.length);
+        assert.deepEqual(v.get("output", length), test.message.subarray(offset, offset + length));
+        offset += length;
+        return [v.get("streamInput", 768), v.get("polyInput", 768), v.get("streamCounter", 16)];
+      });
+    });
+    for (const state of states.slice(1)) assert.deepEqual(state, states[0]);
+    for (const v of variants) assert.deepEqual(v.get("mac", 16), test.tag);
+  }
   console.log("ChaCha20-Poly1305 matched OpenSSL, including segmented messages. Poly1305 matched the independent BigInt oracle.");
   process.exit(0);
 }

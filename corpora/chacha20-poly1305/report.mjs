@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { profiles, sizes } from "./profiles.mjs";
 
 const [arch, results, wagoRevision, suite = "manual"] = process.argv.slice(2);
-const root = join("build/chacha20-poly1305", suite === "auto" ? "auto-" + arch : arch);
+const root = join("build/chacha20-poly1305", suite === "manual" ? arch : suite + "-" + arch);
 const names = profiles(suite);
 const lengths = sizes(suite);
 const operations = ["seal", "open"];

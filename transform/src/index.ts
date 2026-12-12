@@ -8,6 +8,7 @@ import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
 import { packPoly1305Words } from "./poly1305-words.js";
 import { packChaChaStream } from "./chacha20-stream.js";
+import { prepareChaChaPolyOpen } from "./chacha20-poly1305.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -83,15 +84,22 @@ export default class AsSimdTransform extends Transform {
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
     const polyWords = process.env["AS_SIMD_POLY1305_WORDS"] ?? (speedProfile && armJs ? "1" : "0");
+    const chachaStream = process.env["AS_SIMD_CHACHA20_STREAM"] ?? (speedProfile && armJs ? "1" : "0");
+    const openSchedule = process.env["AS_SIMD_AEAD_OPEN"] ??
+      (speedProfile && armJs && polyWords === "1" && chachaStream === "1" ? "interleave" : undefined);
+    const openPipeline = canSpecialize && (openSchedule === "serial" || openSchedule === "interleave")
+      ? prepareChaChaPolyOpen(parser, openSchedule, polyWords === "factored" || engine === "wago") : undefined;
     if (privateMemory && (polyWords === "1" || polyWords === "factored") &&
         packPoly1305Words(parser, polyWords === "factored" || engine === "wago") &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] packed Poly1305 products into 26-bit limbs");
     }
-    const chachaStream = process.env["AS_SIMD_CHACHA20_STREAM"] ?? (speedProfile && armJs ? "1" : "0");
     if (canSpecialize && chachaStream === "1" && packChaChaStream(parser) &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] packed four ChaCha20 blocks into SIMD lanes");
+    }
+    if (openPipeline?.() && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error(`[as-simd] scheduled ChaCha20-Poly1305 open with ${openSchedule} work`);
     }
     const jsonDigits = process.env["AS_SIMD_JSON_DIGITS"] ??
       (speedProfile && armJs && engine === "v8" ? "hybrid" : undefined);

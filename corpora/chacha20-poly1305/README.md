@@ -92,7 +92,8 @@ handles the remainder and any group near counter overflow.
 
 The ARM64 V8 and JavaScriptCore speed profiles use both rewrites at
 `-O3` with `--enable simd`. Set `AS_SIMD_CHACHA20_STREAM=0` to isolate
-the packed authenticator. On the measured Wago revision, set both
+the packed authenticator. Set `AS_SIMD_AEAD_OPEN=0` to reproduce the
+two-stage build below. On the measured Wago revision, set both
 `AS_SIMD_CHACHA20_STREAM=1` and `AS_SIMD_POLY1305_WORDS=1`.
 
 At 64 KiB, rates are MiB/s of input. The handwritten column uses the
@@ -121,3 +122,58 @@ report commands above and use a separate output directory. This
 build also checks that the scalar-round matcher rejects changes to
 any of its source dependencies, and verifies counter-wrap behavior on
 both sides of the four-block boundary.
+
+## Interleaved SIMD and GP authenticated decryption
+
+The pinned AssemblyScript source stages ciphertext in two disjoint buffers.
+The transform uses bulk copies for those buffers, then processes each 256-byte
+group with four SIMD cipher lanes and sixteen packed GP authenticator steps.
+It reads the original cipher rounds and keeps the Poly1305 recurrence in order.
+The interleaved schedule distributes an authenticator step among the cipher's
+column operations in each double round, then adds a step after the diagonal
+operations in the first six rounds. The serial control runs the same cipher and
+authenticator steps consecutively within each group and uses the same copies.
+
+At 64 KiB, throughput was the geometric mean of two opposite-order process
+medians on the M4 Max, in MiB/s of ciphertext.
+
+| Runtime | Two optimized stages | Serial groups | Interleaved groups | Gain over serial groups |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 731 | 1,036 | 1,446 | 1.40× |
+| JavaScriptCore | 686 | 1,037 | 1,532 | 1.48× |
+| Wago | 495 | 975 | 1,423 | 1.46× |
+
+At 1 KiB, interleaving improved over serial groups by 1.33× on V8, 1.35× on
+JavaScriptCore, and 1.24× on Wago. Throughput measures the effect of the emitted
+instruction order, including any changes in native code generation. The host
+ran on AC with a busy background VM. At 64 KiB both process orders showed a
+gain of 1.38–1.41× on V8, 1.48× on JavaScriptCore, and 1.44–1.48× on Wago.
+[Raw timings, per-size rates, and host snapshots](results/pipeline-arm64).
+
+The ARM64 V8 and JavaScriptCore speed profiles use the interleaved kernel
+automatically at `-O3` with SIMD and both stage optimizations enabled. It
+handles chunk sizes that are multiples of 256 bytes, with bounds on the chunk
+size, Poly1305 state, and ChaCha20 counter. Other chunks use the existing path.
+At 255 and 257 bytes, Wago's fallback lost 7–9% against its two-stage build, so
+Wago uses interleaving only when explicitly selected. Use
+`AS_SIMD_AEAD_OPEN=interleave` to select it, `serial` for the matched
+control, or `0` for the two-stage build. The transform checks the pinned
+AEAD, cipher, authenticator, and dependency sources before installing the
+kernel.
+
+Build and measure with `pipeline` as the suite argument. The build checks
+that the default ARM64 V8 and JavaScriptCore artifacts match the measured
+interleaved artifacts byte for byte. The streaming checks also compare both
+staging buffers and the cipher counter after each call. Wago and
+JavaScriptCore check their measured modules against Node's OpenSSL fixtures.
+
+```sh
+arch=arm64
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+out=build/chacha20-poly1305/pipeline-results
+npm run build:transform
+node corpora/chacha20-poly1305/build.mjs "$arch" ../as-chacha20poly1305 pipeline
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: interleaved AEAD open' -- \
+  sh corpora/chacha20-poly1305/measure.sh "$arch" "$out" "$WAGO_RUNNER" "$revision" pipeline
+node corpora/chacha20-poly1305/report.mjs "$arch" "$out" "$revision" pipeline
+```
