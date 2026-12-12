@@ -3,15 +3,15 @@ import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import binaryen from "assemblyscript/binaryen";
 
-const dir = "build/corpora/zlib/";
-assert.match(
-  readFileSync(dir + "encode-auto.wat", "utf8"),
-  /i32x4\.dot_i16x8_s/,
-);
+const [directory, ...variants] = process.argv.slice(2);
+const dir = (directory ?? "build/corpora/zlib") + "/";
+if (!directory) {
+  assert.match(readFileSync(dir + "encode-auto.wat", "utf8"), /i32x4\.dot_i16x8_s/);
+}
 const lengths = [
   0, 1, 15, 16, 17, 31, 32, 33, 5551, 5552, 5553, 65534, 65535, 65536, 131073,
 ];
-for (const variant of [
+for (const variant of variants.length ? variants : [
   "plain",
   "off",
   "auto",

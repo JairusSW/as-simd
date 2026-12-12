@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 
 const out = "build/bulk-memory-tests";
 mkdirSync(out, { recursive: true });
-function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true, reverseWords = true) {
+function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true, reverseWords = true, forwardWords = false) {
   const path = out + "/" + name;
   execFileSync(
     "node_modules/.bin/asc",
@@ -25,13 +25,33 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
       env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1",
         AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1",
         AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1",
-        AS_SIMD_PATTERN_WORD_FILL: reverseWords ? "1" : "0" },
+        AS_SIMD_PATTERN_WORD_FILL: reverseWords ? "1" : "0",
+        AS_SIMD_FORWARD_WORD_BULK: forwardWords ? "1" : "0" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
 }
 compile("plain", []);
 const flags = ["--transform", "./transform"];
+const forwardFixture = "corpora/bulk-memory/forward.ts";
+const allocatedFlags = [...flags, "--exportRuntime"];
+compile("forward-native", ["--exportRuntime"], forwardFixture);
+const forwardControl = compile("forward-control", allocatedFlags, forwardFixture, false);
+const forwardAuto = compile("forward-auto", allocatedFlags, forwardFixture, false, true, true);
+assert.equal(forwardAuto.match(/memory\.copy/g)?.length, 3);
+assert.equal(forwardAuto.match(/memory\.fill/g)?.length, (forwardControl.match(/memory\.fill/g)?.length ?? 0) + 1);
+for (const [name, extra] of [
+  ["forward-shared", ["--enable", "threads", "--sharedMemory", "--maximumMemory", "8"]],
+  ["forward-no-bulk", ["--disable", "bulk-memory"]],
+]) {
+  const options = [...allocatedFlags, ...extra];
+  assert.equal(compile(name, options, forwardFixture, false, false, true),
+    compile(name + "-control", options, forwardFixture, false, false));
+}
+execFileSync(process.execPath, [
+  "corpora/bulk-memory/check-forward.mjs", out + "/forward-native.wasm",
+  out + "/forward-control.wasm", out + "/forward-auto.wasm",
+], { stdio: "inherit" });
 const reverseFixture = "corpora/bulk-memory/reverse.ts";
 const reverseOptions = ["--use", "HAND=0"];
 compile("reverse-plain", reverseOptions, reverseFixture);

@@ -68,7 +68,7 @@ export function injectPortableVectors(
   baseDir: string,
   privateSimd: boolean,
   fuseWordStores: boolean,
-  wordBulk = { reverse: false, patterns: false },
+  wordBulk = { reverse: false, patterns: false, forward: false },
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean } {
   let rewritten = 0;
   let automaticWordStores = false;
@@ -191,7 +191,7 @@ export function injectPortableVectors(
       importOwner.normalizedPath,
       baseDir,
     );
-    if ((wordBulk.reverse || wordBulk.patterns) && needed.includes("v128")) {
+    if ((wordBulk.reverse || wordBulk.patterns || wordBulk.forward) && needed.includes("v128")) {
       let alias = "__as_simd_reverse_bulk";
       while (source.text.includes(alias)) alias += "_";
       // Only the byte fills and copies need to publish a saved high word.

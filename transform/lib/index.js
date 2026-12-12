@@ -199,13 +199,15 @@ export default class AsSimdTransform extends Transform {
             (engine === "v8" || engine === "jsc" || engine === "wago");
         const reverseWordBulk = (process.env["AS_SIMD_REVERSE_WORD_BULK"] ?? (tunedWordBulk ? "1" : "0")) === "1";
         const patternWordFill = (process.env["AS_SIMD_PATTERN_WORD_FILL"] ?? (tunedWordBulk ? "1" : "0")) === "1";
+        const forwardWordBulk = process.env["AS_SIMD_FORWARD_WORD_BULK"] === "1";
         const scalarBulk = injectV128 && process.env["AS_SIMD_OPTIMIZE"] !== "0" && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
             options.hasFeature(8) && !options.isWasm64 && !options.sharedMemory &&
             !options.hasFeature(2048) && !options.hasFeature(32) && !options.hasFeature(32768);
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
             !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
-            !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill });
+            !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
+            forward: scalarBulk && forwardWordBulk });
         this.fallbackSources = fallback.rewritten;
         if (simdTarget() === "arm64") {
             if (engine === "wago" && fallback.fusedWordMaps)

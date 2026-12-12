@@ -167,3 +167,15 @@ In the timing commands above, use
 under `build/word-pattern-fill/results`. Set
 `AS_SIMD_PATTERN_WORD_FILL=0` to isolate the previous fallback
 or `1` to try the rewrite on another target.
+
+### Forward copies and byte fills without Wasm SIMD
+
+Set `AS_SIMD_FORWARD_WORD_BULK=1` to lower forward cursor, indexed,
+and remaining-byte loops to bulk memory in SIMD-free builds. Guards
+preserve the original loop for short spans and potentially trapping
+accesses, and for overlaps where earlier stores affect later reads.
+The original tail handles any remaining bytes.
+
+The [zlib stored-block encoder](../zlib#forward-copy-without-wasm-simd)
+uses the remaining-byte form. Run the focused correctness suite with
+`npm run build:transform && node transform/__tests__/bulk-memory.test.mjs`.

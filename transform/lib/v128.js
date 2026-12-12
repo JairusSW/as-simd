@@ -30,7 +30,7 @@ const VECTOR_NAMES = [
     "f32x16",
     "f64x8",
 ];
-export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false }) {
+export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }) {
     let rewritten = 0;
     let automaticWordStores = false;
     let fusedWordMaps = false;
@@ -102,7 +102,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             continue;
         const importOwner = dependency && entry ? entry : source;
         const specifier = computeVectorImportSpecifier(importOwner.normalizedPath, baseDir);
-        if ((wordBulk.reverse || wordBulk.patterns) && needed.includes("v128")) {
+        if ((wordBulk.reverse || wordBulk.patterns || wordBulk.forward) && needed.includes("v128")) {
             let alias = "__as_simd_reverse_bulk";
             while (source.text.includes(alias))
                 alias += "_";

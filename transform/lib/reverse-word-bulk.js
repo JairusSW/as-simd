@@ -25,9 +25,9 @@ function expression(stmt) {
         return stmt.expression;
     return undefined;
 }
-function stepBack(stmt, pointer) {
+function stepPointer(stmt, pointer, op) {
     const expr = expression(stmt);
-    return expr instanceof BinaryExpression && expr.operator === 103 &&
+    return expr instanceof BinaryExpression && expr.operator === op &&
         name(expr.left) === pointer && literal(expr.right, 16);
 }
 function baseOf(expr, count, offset) {
@@ -42,6 +42,20 @@ function baseOf(expr, count, offset) {
         return name(expr.right);
     if (matches(expr.right))
         return name(expr.left);
+    return undefined;
+}
+function byteFillValue(value, scalars, mutated) {
+    const splat = method(value, "i8x16", "splat", 1);
+    if (!splat)
+        return;
+    const [valueArgument] = splat.args;
+    const argument = valueArgument instanceof CallExpression && name(valueArgument.expression) === "u8" &&
+        !valueArgument.typeArguments?.length && valueArgument.args.length === 1 ? valueArgument.args[0] : valueArgument;
+    const scalar = name(argument);
+    if (scalar && scalars.has(scalar) && !mutated.includes(scalar))
+        return scalar;
+    if (argument instanceof IntegerLiteralExpression)
+        return String(i64_to_f64(argument.value) & 255);
     return undefined;
 }
 function backwardLoop(loop, pointers, counts, scalars, records) {
@@ -80,8 +94,8 @@ function backwardLoop(loop, pointers, counts, scalars, records) {
     else if (post !== undefined) {
         dst = name(destination);
         src = load && name(load.args[0]);
-        if (!dst || statements.length !== (load ? 2 : 1) || !stepBack(statements[0], dst) ||
-            (load && (!src || src === dst || !stepBack(statements[1], src))))
+        if (!dst || statements.length !== (load ? 2 : 1) || !stepPointer(statements[0], dst, 103) ||
+            (load && (!src || src === dst || !stepPointer(statements[1], src, 103))))
             return;
         cursors = true;
     }
@@ -95,20 +109,12 @@ function backwardLoop(loop, pointers, counts, scalars, records) {
     const record = name(value);
     if (record && records.has(record))
         return { count, dst, record, cursor };
-    const splat = method(value, "i8x16", "splat", 1);
-    if (!splat)
-        return;
-    const [valueArgument] = splat.args;
-    const argument = valueArgument instanceof CallExpression && name(valueArgument.expression) === "u8" &&
-        !valueArgument.typeArguments?.length && valueArgument.args.length === 1 ? valueArgument.args[0] : valueArgument;
-    const scalar = name(argument);
-    if (scalar && scalars.has(scalar) && scalar !== count && (!cursors || scalar !== dst))
-        return { count, dst, byte: scalar, cursor };
-    if (argument instanceof IntegerLiteralExpression)
-        return { count, dst, byte: String(i64_to_f64(argument.value) & 255), cursor };
+    const byte = byteFillValue(value, scalars, cursors ? [count, dst] : [count]);
+    if (byte !== undefined)
+        return { count, dst, byte, cursor };
     return undefined;
 }
-function forwardPattern(loop, pointers, counts, records) {
+function forwardLoop(loop, pointers, counts, records, scalars, simple, byteRangeBindings) {
     const statements = loop.body instanceof BlockStatement ? loop.body.statements : [loop.body];
     const first = statements.length && expression(statements[0]);
     const store = first && method(first, "v128", "store", 2);
@@ -116,17 +122,49 @@ function forwardPattern(loop, pointers, counts, records) {
         return;
     const [destination, value] = store.args;
     const record = name(value);
-    if (!record || !records.has(record))
+    const captured = record && records.has(record) ? record : undefined;
+    if (!captured && !simple)
         return;
+    const load = simple && method(value, "v128", "load", 1);
     if (loop instanceof WhileStatement) {
         const count = loop.condition instanceof UnaryPostfixExpression ? decrement(loop.condition) : undefined;
-        const dst = name(destination);
-        if (!count || !counts.has(count) || !dst || !pointers.has(dst) || statements.length !== 2)
+        if (count && counts.has(count)) {
+            const dst = name(destination), src = load ? name(load.args[0]) : undefined;
+            if (!dst || !pointers.has(dst) || (load && (!src || !pointers.has(src))))
+                return;
+            const cursors = src && src !== dst ? [dst, src] : [dst];
+            if (statements.length !== cursors.length + 1 ||
+                !cursors.every(pointer => statements.slice(1).some(stmt => stepPointer(stmt, pointer, 102))))
+                return;
+            if (src || captured)
+                return { count, dst, src, record: captured, cursor: "forward" };
+            const byte = byteFillValue(value, scalars, [count, dst]);
+            if (byte !== undefined)
+                return { count, dst, byte, cursor: "forward" };
             return;
-        const step = expression(statements[1]);
-        if (step instanceof BinaryExpression && step.operator === 102 &&
-            name(step.left) === dst && literal(step.right, 16))
-            return { count, dst, record, cursor: "forward" };
+        }
+        const condition = loop.condition;
+        if (!simple || statements.length !== 2 || !(condition instanceof BinaryExpression) ||
+            condition.operator !== 75 || !literal(condition.right, 16))
+            return;
+        const distance = condition.left;
+        if (!(distance instanceof BinaryExpression) || distance.operator !== 82)
+            return;
+        const limit = name(distance.left), index = name(distance.right);
+        const indexDeclaration = index && byteRangeBindings.get(index);
+        const mutableIndex = indexDeclaration && !(indexDeclaration.flags & 8);
+        if (!limit || !index || limit === index || (!counts.has(limit) && !byteRangeBindings.has(limit)) ||
+            (!counts.has(index) && !mutableIndex) ||
+            !stepPointer(statements[1], index, 102))
+            return;
+        const dst = baseOf(destination, index, index), src = load ? baseOf(load.args[0], index, index) : undefined;
+        if (!dst || !pointers.has(dst) || (load && (!src || !pointers.has(src))))
+            return;
+        if (src || captured)
+            return { count: limit, dst, src, record: captured, index, byteRange: true };
+        const byte = byteFillValue(value, scalars, [index]);
+        if (byte !== undefined)
+            return { count: limit, dst, byte, index, byteRange: true };
         return;
     }
     const { initializer, condition, incrementor } = loop;
@@ -140,8 +178,14 @@ function forwardPattern(loop, pointers, counts, records) {
         name(incrementor.operand) !== index)
         return;
     const dst = baseOf(destination, index);
-    if (dst && pointers.has(dst))
-        return { count, dst, record, index };
+    const src = load ? baseOf(load.args[0], index) : undefined;
+    if (!dst || !pointers.has(dst) || (load && (!src || !pointers.has(src))))
+        return;
+    if (src || captured)
+        return { count, dst, src, record: captured, index };
+    const byte = byteFillValue(value, scalars, [index]);
+    if (byte !== undefined)
+        return { count, dst, byte, index };
     return undefined;
 }
 function capturedVector(declaration, injected) {
@@ -161,7 +205,7 @@ function capturedVector(declaration, injected) {
         value.args.length === Number(ns.split("x")[1]) && !value.typeArguments?.length;
 }
 export function lowerWordBulkLoops(source, alias, parse, injected, modes, globalAliases) {
-    if (!injected.includes("v128") || (!source.text.includes("--") && !source.text.includes("for")))
+    if (!injected.includes("v128") || (!modes.forward && !source.text.includes("--") && !source.text.includes("for")))
         return false;
     let shadowed = [...(globalAliases ?? [])].some(symbol => builtins.has(symbol));
     walk(source, node => {
@@ -203,7 +247,7 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
                 scalars.delete(node.name.text);
                 records.delete(node.name.text);
             }
-            if ((node instanceof WhileStatement || (modes.patterns && node instanceof ForStatement)) &&
+            if ((node instanceof WhileStatement || ((modes.patterns || modes.forward) && node instanceof ForStatement)) &&
                 node.range.source === source && parent instanceof BlockStatement)
                 loopSites.push({ loop: node, owner: parent });
         });
@@ -226,7 +270,7 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
                     pointers.add(n);
                     declaredAt.set(n, declaration.range.end);
                 }
-                if (modes.patterns && simpleType(declaration.type ?? undefined, "u32")) {
+                if ((modes.patterns || modes.forward) && simpleType(declaration.type ?? undefined, "u32")) {
                     counts.add(n);
                     declaredAt.set(n, declaration.range.end);
                 }
@@ -234,22 +278,39 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
         }
         for (const { loop, owner } of loopSites) {
             const backward = loop instanceof WhileStatement ? backwardLoop(loop, pointers, counts, scalars, records) : undefined;
-            const plan = backward ?? (modes.patterns ? forwardPattern(loop, pointers, counts, records) : undefined);
-            if (!plan || (!plan.record && !modes.reverse) ||
+            const byteRangeBindings = new Map();
+            if (modes.forward && !backward && loop instanceof WhileStatement) {
+                for (const stmt of owner.statements) {
+                    if (stmt === loop)
+                        break;
+                    if (!(stmt instanceof VariableStatement))
+                        continue;
+                    for (const declaration of stmt.declarations) {
+                        const n = declaration.name.text;
+                        if (declarations.get(n) === 1 && simpleType(declaration.type ?? undefined, "u32"))
+                            byteRangeBindings.set(n, declaration);
+                    }
+                }
+            }
+            const plan = backward ?? ((modes.patterns || modes.forward)
+                ? forwardLoop(loop, pointers, counts, records, scalars, modes.forward, byteRangeBindings) : undefined);
+            if (!plan || (!plan.record && backward && !modes.reverse) ||
                 (!plan.src && !plan.record && !injected.includes("i8x16")))
                 continue;
-            const { count, dst, src, byte, cursor, record, index } = plan;
+            const { count, dst, src, byte, cursor, record, index, byteRange } = plan;
             if ([count, dst, src, record, index].some(binding => binding && (declaredAt.get(binding) ?? 0) > loop.range.start))
                 continue;
             const span = alias + "Span", limit = alias + "Limit";
             const d = alias + "Dst", s = alias + "Src";
             const fits = (pointer) => cursor === "backward"
                 ? `${pointer} >= ${span} && u64(${pointer}) <= ${limit}`
-                : `u64(${pointer}) + ${index ? `(u64(${count}) << 4)` : span} <= ${limit}`;
+                : byteRange ? `u64(${pointer}) + ${index} + ${span} <= ${limit}` :
+                    `u64(${pointer}) + ${index ? `(u64(${count}) << 4)` : span} <= ${limit}`;
             const bounds = src ? `${fits(dst)} && ${fits(src)}` : fits(dst);
-            const direction = src ? `&& (${d} >= ${s} || ${s} - ${d} >= ${span})` : "";
+            const direction = src ? backward ? `&& (${d} >= ${s} || ${s} - ${d} >= ${span})`
+                : `&& (${d} <= ${s} || ${d} - ${s} >= ${span})` : "";
             const address = (pointer) => cursor === "backward" ? `${pointer} - ${span}` :
-                index ? `${pointer} + (usize(${index}) << 4)` : pointer;
+                byteRange ? `${pointer} + ${index}` : index ? `${pointer} + (usize(${index}) << 4)` : pointer;
             const filled = alias + "Filled", left = alias + "Left", chunk = alias + "Chunk";
             const operation = record ? `v128.store(${d}, ${record});
         let ${filled}: usize = 16;
@@ -259,21 +320,24 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
           memory.copy(${d} + ${filled}, ${d}, ${chunk});
           ${filled} += ${chunk};
         }` : src ? `memory.copy(${d}, ${s}, ${span});` : `memory.fill(${d}, u8(${byte}), ${span});`;
-            const minimum = record ? patternFillMinimum / 16 : 64;
+            const minimum = byteRange ? (record ? patternFillMinimum : 1024) : record ? patternFillMinimum / 16 : 64;
             const remaining = index ? `${count} - ${index}` : count;
             const eligible = index ? `${index} < ${count} && ${remaining} >= ${minimum}` : `${count} >= ${minimum}`;
             const advance = cursor === "backward" ? `${dst} = ${d}; ${src ? `${src} = ${s};` : ""}` :
-                cursor === "forward" ? `${dst} += ${span};` : "";
-            const fast = parse(`if (${eligible} && ${count} <= 0x0fffffff) {
-        const ${span}: usize = usize(${remaining}) << 4;
+                cursor === "forward" ? `${dst} += ${span}; ${src && src !== dst ? `${src} += ${span};` : ""}` : "";
+            const maximum = byteRange ? "" : ` && ${count} <= 0x0fffffff`;
+            const length = byteRange ? `usize(${remaining}) & ~usize(15)` : `usize(${remaining}) << 4`;
+            const lastHigh = backward ? `load<u64>(${d}, 8)` : `load<u64>(${d} + ${span} - 8)`;
+            const fast = parse(`if (${eligible}${maximum}) {
+        const ${span}: usize = ${length};
         const ${limit}: u64 = u64(memory.size()) << 16;
         const ${d}: usize = ${address(dst)};
         ${src ? `const ${s}: usize = ${address(src)};` : ""}
         if (${bounds} ${direction}) {
           ${operation}
-          ${record ? "" : `${alias}.remember(load<u64>(${d}, 8));`}
+          ${record ? "" : `${alias}.remember(${lastHigh});`}
           ${advance}
-          ${index ? `${index} = ${count};` : `${count} = 0;`}
+          ${byteRange ? `${index} += u32(${span});` : index ? `${index} = ${count};` : `${count} = 0;`}
         }
       }`);
             owner.statements.splice(owner.statements.indexOf(loop), 0, fast);

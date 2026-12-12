@@ -77,3 +77,35 @@ receipt directory.
 With Relaxed SIMD enabled, the transform can use byte dot products for
 the Adler-32 weights and, on selected engines, for the ordinary byte sum.
 [Complete encoder rates and reproduction](../dot).
+
+## Forward copy without Wasm SIMD
+
+The SIMD-free transform can replace the encoder's forward vector
+copy with one bulk copy per stored block. The Adler-32 pass is
+the same in both SIMD-free builds. Rates below are MiB/s at 1 MiB
+on an M4 Max. For the JavaScript engines, the two comparisons each
+have their own paired medians.
+
+| Engine | Plain SIMD | SWAR fallback | SWAR + bulk copy | Gain over SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 3,168 | 8,536 | 10,323 | 21% |
+| JavaScriptCore | 3,198 | 8,212 | 10,362 | 26% |
+| Wago | 2,878 | 6,125 | 6,055 | −1% |
+
+At 64 KiB the gains over SWAR were 16% on V8, 47% on
+JavaScriptCore, and 55% on Wago. The pass remains opt-in using
+`AS_SIMD_FORWARD_WORD_BULK=1`. The capture ran on AC power
+with a background VM. The build checks fifteen stream lengths per
+profile with Node's inflater, and the timing runner compares output
+bytes before measuring.
+[Raw samples](forward-results/arm64)
+
+```sh
+npm run build:transform
+arch=arm64
+input=build/twitter.min.json
+sh corpora/zlib/forward-bulk.sh "$arch" build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: zlib forward copy' -- \
+  sh corpora/zlib/forward-bulk.sh "$arch" measure "$input" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs "$input" "build/zlib-forward/$arch/results"
+```

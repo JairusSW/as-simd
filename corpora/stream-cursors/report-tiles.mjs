@@ -41,6 +41,7 @@ const suiteProfiles = {
   "adler-bounded-dot": ["plain", "control", "auto", "hand"],
   "adler-word-locals": ["plain", "control", "auto", "hand"],
   "adler-pairwise": ["plain", "control", "auto"],
+  "zlib-forward": ["plain", "swar-control", "swar-auto"],
   "adler-groups": ["plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"],
   "byte-dots": ["plain", "hand", "control", "auto"],
   "strict-byte-dots": ["plain", "hand", "relaxed", "pack", "shuffle", "auto"],
@@ -73,7 +74,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|zlib-forward|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -87,7 +88,7 @@ for (const file of readdirSync(receipts)) {
   const halfwordDots = suite.endsWith("-halfword-dots") || suite.endsWith("narrow-words") || suite.startsWith("q15-") || suite.startsWith("widened-");
   const guardedDots = suite === "guarded-byte-dots";
   const strictDots = suite === "strict-byte-dots" || guardedDots;
-  const adler = suite.startsWith("adler-");
+  const adler = suite.startsWith("adler-") || suite === "zlib-forward";
   const bufferPreset = suite.startsWith("buffer-addressing") && suite.endsWith("-preset");
   const ternaryRoot = suite.startsWith("stream-ternary") ? process.env.AS_SIMD_TERNARY_MODULES : undefined;
   const dir = ternaryRoot ? join(ternaryRoot, arch, engine) :
@@ -114,7 +115,7 @@ for (const file of readdirSync(receipts)) {
   const kernels = adler ? 1 : guardedDots ? 2 : suite.startsWith("stream-ternary") ? 3 : constantDots || bufferKernels ? 5 :
     inPlace || selected ? 10 : suite === "lane-alignment" || anchor ? 6 :
     byteDots || halfwordDots || unary || suite.startsWith("affine-counts") || suite === "byte-alignment" || suite.startsWith("reverse-") || suite.endsWith("pattern-fill") ? 4 : 24;
-  const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
+  const [forward, reverse] = [file, file.replace(/-forward-(\d+\.jsonl(?:\.gz)?)$/, "-reverse-$1")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);
   if (wago) {
@@ -148,7 +149,8 @@ for (const file of readdirSync(receipts)) {
     assert.ok((profiles.includes(profile) && profile !== "control") ||
       (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)) ||
       (ternaryPreset && ["auto", "auto-hand"].includes(profile)));
-    const comparison = suite === "affine-counts-preset" ? ["handwide", profile] :
+    const comparison = suite === "zlib-forward" ? [profile, "swar-auto"] :
+      suite === "affine-counts-preset" ? ["handwide", profile] :
       strictDots ? ["relaxed", profile] : compact ? ["pipeline4", profile] :
       profile === "auto-hand" ? ["hand", "auto"] :
       ["control", profile === "control-repeat" ? "control" : profile];

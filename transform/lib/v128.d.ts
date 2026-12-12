@@ -3,6 +3,7 @@ import { Parser, Program } from "assemblyscript/dist/assemblyscript.js";
 export declare function injectPortableVectors(parser: Parser, injectV128: boolean, baseDir: string, privateSimd: boolean, fuseWordStores: boolean, wordBulk?: {
     reverse: boolean;
     patterns: boolean;
+    forward: boolean;
 }): {
     rewritten: number;
     automaticWordStores: boolean;

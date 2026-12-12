@@ -68,7 +68,7 @@ export function encode(dst: usize, input: usize, n: u32): u32 {
   store<u16>(dst, 0x0178); dst += 2;
   let a: u32 = 1, b: u32 = 0, left = n;
   do {
-    const size = min<u32>(left, 65535);
+    const size: u32 = min<u32>(left, 65535);
     store<u8>(dst, u8(left == size));
     store<u16>(dst, u16(size), 1);
     store<u16>(dst, u16(~size), 3);

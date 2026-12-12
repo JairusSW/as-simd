@@ -77,7 +77,7 @@ func main() {
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
-			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot")
+			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "zlib-forward")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
@@ -262,6 +262,9 @@ func main() {
 			}
 		case "adler-groups":
 			profiles = []string{"plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"}
+			kernels = []string{"encodeStored"}
+		case "zlib-forward":
+			profiles = []string{"plain", "swar-control", "swar-auto"}
 			kernels = []string{"encodeStored"}
 		case "adler-byte-dots":
 			profiles = []string{"plain", "hand", "control", "weights", "both"}
