@@ -65,6 +65,11 @@ for (const file of [baseline, candidate]) {
     serialize() {
       retain(e.serialize(model));
     },
+    roundtrip() {
+      const value = e.__pin(e.parse(input));
+      retain(e.serialize(value));
+      e.__unpin(value);
+    },
   });
 }
 if (options.includes("--verify")) {
@@ -74,7 +79,8 @@ if (options.includes("--verify")) {
 } else {
   const host = hostSnapshot();
   const calls = Math.max(2, Math.min(32, Math.ceil(4194304 / encoded.length)));
-  for (const phase of ["parse", "serialize"]) {
+  const phases = options.includes("--roundtrip") ? ["roundtrip"] : ["parse", "serialize"];
+  for (const phase of phases) {
     const samples = [];
     for (let r = -2; r < 9; r++) {
       const times = [];

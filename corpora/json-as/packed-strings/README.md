@@ -89,8 +89,8 @@ rerun the correctness check.
 
 ## Packed words with SIMD disabled
 
-At `-O3`, the ARM64 and untargeted SIMD-free profiles recognize the
-checked json-as string writers and use two packed paths. A clean string
+The SIMD-free `hybrid` schedule introduced at `e2775bab` recognizes
+the checked json-as string writers and uses two packed paths. A clean string
 with disjoint, in-bounds spans is scanned with 64-bit words and copied in
 one operation. On a failed scan the range writer still handles its
 32-byte ASCII loop and tail with packed words. It checks the upper
@@ -134,3 +134,63 @@ Set `AS_SIMD_JSON_STRING_WORDS=0` to select the previous SIMD-free
 writer, or use `clean`, `stream`, or `hybrid` for explicit comparisons.
 [Serialization samples](word-results), [parse-only samples](word-parse-results),
 [Twitter schedule sweep](word-screen-results).
+
+### Packed escape handling
+
+The opt-in `escape` schedule builds the original UTF-16 event mask from
+two 64-bit words and copies the escape suffix without boxed vectors. Its
+Unicode and post-escape prefix loops also use packed words. The event
+mask retains the original ASCII and conservative Unicode markers.
+
+On M4, complete Twitter serialization reached 985 MiB/s on V8 and
+1,054 MiB/s on JavaScriptCore in direct comparisons with the hybrid
+default, gains of **2.58×** and **2.47×**. In separate comparisons with
+the pre-optimization fallback, the rates were 970 and 1,077 MiB/s,
+**6.90×** and **6.50×**. CITM Catalog serialization reached 2,265 and
+2,374 MiB/s against that pre-optimization build.
+
+CITM Catalog parse-only throughput fell by about 12% on both engines
+against the hybrid build. The full `escape` schedule remains opt-in.
+All measured variants passed full typed-model validation and exact
+serialization checks. The V8 profile at 3,200 serializations recorded
+1,179 allocator and GC samples with packed escapes and 3,527 with the
+hybrid build.
+
+Use the build commands above to prepare `escape`. Set
+`AS_SIMD_JSON_WORD_BASE=hybrid` when running `measure-words.sh` for the
+direct comparison, then pass `word-escape` to the reporter. Also set
+`AS_SIMD_JSON_PARSE_ONLY=1` and use `word-escape-parse-only` to reproduce
+the isolated parse comparison.
+
+[Hybrid comparisons](escape-results), [original fallback comparisons](escape-full-results),
+[isolated parse samples](escape-parse-results), [V8 profiles](escape-profiles).
+
+### Default packed escape mask
+
+At `-O3`, the ARM64 and untargeted SIMD-free builds select
+`escape-mask` for the recognized json-as writers. Compared with
+`hybrid`, it packs the exceptional block mask and suffix copies while
+retaining the existing Unicode and post-escape prefix loops.
+
+| Complete model serialization | V8, hybrid → default | JavaScriptCore, hybrid → default |
+| --- | ---: | ---: |
+| Twitter | 377 → 574 MiB/s (1.52×) | 436 → 678 MiB/s (1.56×) |
+| CITM Catalog | 2,008 → 2,109 MiB/s (1.05×) | 1,615 → 1,732 MiB/s (1.07×) |
+| Canada | 659 → 655 MiB/s | 649 → 649 MiB/s |
+
+Fresh parse-only throughput was within 3.1% of the hybrid build across
+all three models. When each timed iteration parsed and serialized the
+same document, Twitter improved from 294 to 394 MiB/s on V8 and from
+336 to 406 MiB/s on JavaScriptCore. Canada and CITM Catalog stayed within
+3.3%. All automatic modules validated without SIMD. The Twitter and
+CITM automatic builds matched the explicitly timed schedules byte for
+byte.
+
+Set `AS_SIMD_JSON_ESCAPE_SPLIT=1` for both the build and the comparison
+to include `escape-mask` and `escape-copy`. To reproduce the combined
+timing, set `AS_SIMD_JSON_WORD_BASE=hybrid AS_SIMD_JSON_ROUNDTRIP=1`
+and report the `escape-roundtrip-<model>` results with
+`word-escape-roundtrip`.
+
+[Serialization samples](mask-results), [fresh parse samples](mask-parse-results),
+[round-trip samples](mask-roundtrip-results), [split schedule samples](escape-split-results).
