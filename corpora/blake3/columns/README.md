@@ -186,3 +186,21 @@ at 4 KiB minus one byte and **1,971 MiB/s** at 8 KiB minus one byte,
 **1.94×** and **1.88×** plain SIMD. The default matched the measured
 Wasm byte for byte.
 [Partial batch timings](partial-results).
+
+Use `partial-boundary` in place of `partial` to compare the full
+batching path against the previous transform with batching disabled.
+That suite includes tests just below and above 2 KiB and at the
+first eligible partial fourth chunk. Use `batch-partial-boundary`
+with the reporter.
+
+On M4 at exactly 2 KiB the unrestricted batch reached **0.91×** the
+previous V8 transform, **0.78×** on JavaScriptCore, and **0.94×**
+on Wago. At 4 KiB minus one byte it reached **1.83×**, **1.79×**,
+and **1.67×** respectively. At 1 MiB the JavaScriptCore result was
+**0.78×** the previous transform.
+[Boundary samples](partial-boundary-results).
+
+The `partial-four` experiment starts with the four-chunk case.
+The JavaScriptCore experiment also caps batching at 8 KiB. Use
+`partial-four` as the build and measurement mode and
+`batch-partial-boundary` with the reporter.

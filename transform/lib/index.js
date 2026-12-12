@@ -113,7 +113,8 @@ export default class AsSimdTransform extends Transform {
         }
         const x64Batch = simdTarget() === "x64" && (engine === "v8" || engine === "wago");
         const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? (x64Batch ? "partial" : "0");
-        if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial")) {
+        if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial" ||
+            blakeBatch === "partial-four" || blakeBatch === "partial-four-short")) {
             if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled a BLAKE3 chunk batch");

@@ -256,12 +256,13 @@ const batchDispatch = `
 
 // Each four-chunk batch is a complete subtree. Count subtrees instead of
 // leaves when merging the stack, and hold back the rightmost root input.
-function batchTree(partial: boolean): string {
+function batchTree(partial: boolean, separateSmallGroups: boolean, limit: boolean): string {
   const remaining = "const remaining = inLen & (4 * CHUNK_LEN - 1);";
-  const exact = "inLen >= 8 * CHUNK_LEN && (inLen & (4 * CHUNK_LEN - 1)) == 0";
+  const firstGroup = separateSmallGroups ? 8 : 4;
+  const exact = `inLen >= ${firstGroup} * CHUNK_LEN && (inLen & (4 * CHUNK_LEN - 1)) == 0`;
   return `
   ${partial ? remaining : ""}
-  if ((${exact}) ${partial ? "|| remaining > 3 * CHUNK_LEN" : ""}) {
+  if (((${exact}) ${partial ? "|| remaining > 3 * CHUNK_LEN" : ""})${limit ? " && inLen <= 8 * CHUNK_LEN" : ""}) {
     ${batchGuard} {
       vInit();
       const groups = <i32>(inLen / (4 * CHUNK_LEN)) ${partial ? "+ <i32>(remaining != 0)" : ""};
@@ -307,7 +308,9 @@ function batchTree(partial: boolean): string {
 }
 
 /** A whole-batch tree can hash every leaf before constructing the root. */
-export function scheduleBlakeWholeBatch(parser: Parser, mode: "exact" | "tree" | "partial" = "exact"): boolean {
+export function scheduleBlakeWholeBatch(
+  parser: Parser, mode: "exact" | "tree" | "partial" | "partial-four" | "partial-four-short" = "exact",
+): boolean {
   for (const source of parser.sources) {
     if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher) continue;
     const folder = source.internalPath.slice(0, -"hasher_simd".length);
@@ -319,10 +322,11 @@ export function scheduleBlakeWholeBatch(parser: Parser, mode: "exact" | "tree" |
         !matches("constants", constants)) continue;
     const hash = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "hashSimdScratch");
     if (!(hash instanceof FunctionDeclaration) || !(hash.body instanceof BlockStatement)) continue;
-    const partial = mode === "partial";
+    const partial = mode.startsWith("partial");
+    const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial";
     const code = `function __asSimdBlakeWholeBatch(): void {
-      ${batchDispatch}
-      ${mode === "exact" ? "" : batchTree(partial)}
+      ${separateSmallGroups ? batchDispatch : ""}
+      ${mode === "exact" ? "" : batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
     }`;
     const helpers = partial ? parseGenerated(parser, source, [...generatedRotates(), partialChunkRounds()].join("\n"), 5) : [];
     if (partial && helpers.length !== 5) return false;

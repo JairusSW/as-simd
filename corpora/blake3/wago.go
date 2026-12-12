@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|batch-tree|batch-partial]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|batch-tree|batch-partial|batch-partial-boundary]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -115,17 +115,18 @@ func main() {
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
 		case "privacy":
 			profiles = append(profiles, "word-private-base", "word-private-expose", "word-private-inline", "word-private-expose-masks", "word-private-masks")
-		case "scalar-batches", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial":
+		case "scalar-batches", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial", "batch-partial-boundary":
 			schedules := map[string][]string{
-				"scalar-batches": {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
-				"schedule":       {"stages", "quarters", "swizzle", "shift", "mixed"},
-				"pressure":       {"scratch", "scratch4", "shift8", "shift16"},
-				"rotate":         {"shift8", "rotate-auto-0", "rotate-auto-1"},
-				"transpose":      {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
-				"batch-tree":     {"target-control", "hand-tree", "auto-tree"},
-				"batch-partial":  {"target-control", "hand-partial", "auto-partial"},
-				"columns":        {"lane-loads", "message-shuffle", "stationary-b"},
-				"columns-auto":   {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
+				"scalar-batches":         {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
+				"schedule":               {"stages", "quarters", "swizzle", "shift", "mixed"},
+				"pressure":               {"scratch", "scratch4", "shift8", "shift16"},
+				"rotate":                 {"shift8", "rotate-auto-0", "rotate-auto-1"},
+				"transpose":              {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
+				"batch-tree":             {"target-control", "hand-tree", "auto-tree"},
+				"batch-partial":          {"target-control", "hand-partial", "auto-partial"},
+				"batch-partial-boundary": {"target-control", "hand-partial", "auto-partial"},
+				"columns":                {"lane-loads", "message-shuffle", "stationary-b"},
+				"columns-auto":           {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
 			}
 			profiles = append(profiles[:2], schedules[os.Args[4]]...)
 			nativeSchedules = true
@@ -173,12 +174,13 @@ func main() {
 		checks = append(checks, 5121, 6144, 7169, 8192)
 	}
 	tree := len(os.Args) == 5 && os.Args[4] == "batch-tree"
-	partial := len(os.Args) == 5 && os.Args[4] == "batch-partial"
+	boundary := len(os.Args) == 5 && os.Args[4] == "batch-partial-boundary"
+	partial := boundary || len(os.Args) == 5 && os.Args[4] == "batch-partial"
 	if tree {
 		checks = append(checks, 8191, 8192, 8193, 12288, 16384, 20480, 24576, 28672, 32768, 65535, 65537, maxSize-4096)
 	}
 	if partial {
-		checks = append(checks, 3072, 3073, 3135, 3136, 3137, 3584, 7169, 7232, 7679, 8191, 8192, 8193, 12287, 65535, maxSize-1)
+		checks = append(checks, 2047, 3071, 3072, 3073, 3135, 3136, 3137, 3584, 7169, 7232, 7679, 8191, 8192, 8193, 12287, 65535, maxSize-1)
 	}
 	for _, size := range checks {
 		for _, v := range variants {
@@ -203,7 +205,9 @@ func main() {
 	}
 	out := json.NewEncoder(os.Stdout)
 	sizes := []int{65536, maxSize}
-	if partial {
+	if boundary {
+		sizes = []int{64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, maxSize}
+	} else if partial {
 		sizes = []int{3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, maxSize - 1}
 	} else if tree {
 		sizes = []int{4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize}

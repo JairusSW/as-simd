@@ -42,7 +42,8 @@ def main():
     engine = sys.argv[2] if len(sys.argv) > 2 else "wago"
     mode = sys.argv[3] if len(sys.argv) > 3 else "transpose"
     arch = sys.argv[4] if len(sys.argv) > 4 else "x64"
-    profiles = {"transpose": PROFILES, "tree": TREE_PROFILES, "partial": PARTIAL_PROFILES}[mode]
+    profiles = {"transpose": PROFILES, "tree": TREE_PROFILES, "partial": PARTIAL_PROFILES,
+                "partial-boundary": PARTIAL_PROFILES, "partial-four": PARTIAL_PROFILES}[mode]
     out = OUT if mode == "transpose" else Path(f"build/blake-{mode}") / f"{arch}-{engine}"
     archive = subprocess.check_output(["git", "-C", checkout, "archive", REVISION, "assembly/blake3"])
     entry = Path("corpora/blake3/entry.ts").read_bytes()
@@ -83,7 +84,7 @@ def main():
         if automatic:
             args += ["--transform", "./transform"]
             if profile == "auto-partial":
-                batch = "partial"
+                batch = ("partial-four-short" if engine == "jsc" else mode) if mode == "partial-four" else "partial"
             elif profile == "auto-tree" or mode == "partial":
                 batch = "tree"
             else:
@@ -97,11 +98,13 @@ def main():
             del selected["AS_SIMD_BLAKE_BATCH"]
             subprocess.run(args, check=True, env=selected)
             assert default.read_bytes() == (out / (profile + ".wasm")).read_bytes()
-    auto = {"transpose": "auto-batch", "tree": "auto-tree", "partial": "auto-partial"}[mode]
+    auto = {"transpose": "auto-batch", "tree": "auto-tree", "partial": "auto-partial",
+            "partial-boundary": "auto-partial", "partial-four": "auto-partial"}[mode]
     assert (out / (auto + ".wasm")).read_bytes() != (out / "target-control.wasm").read_bytes()
-    suite = mode if mode == "transpose" else "batch-" + mode
+    suite = "batch-partial-boundary" if mode == "partial-four" else mode if mode == "transpose" else "batch-" + mode
     subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", suite], check=True)
-    subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, auto], check=True)
+    subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, auto, batch if auto == "auto-partial" else mode],
+                   check=True)
 
 
 if __name__ == "__main__":

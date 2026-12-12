@@ -238,12 +238,13 @@ const batchDispatch = `
     }
   }
 `;
-function batchTree(partial) {
+function batchTree(partial, separateSmallGroups, limit) {
     const remaining = "const remaining = inLen & (4 * CHUNK_LEN - 1);";
-    const exact = "inLen >= 8 * CHUNK_LEN && (inLen & (4 * CHUNK_LEN - 1)) == 0";
+    const firstGroup = separateSmallGroups ? 8 : 4;
+    const exact = `inLen >= ${firstGroup} * CHUNK_LEN && (inLen & (4 * CHUNK_LEN - 1)) == 0`;
     return `
   ${partial ? remaining : ""}
-  if ((${exact}) ${partial ? "|| remaining > 3 * CHUNK_LEN" : ""}) {
+  if (((${exact}) ${partial ? "|| remaining > 3 * CHUNK_LEN" : ""})${limit ? " && inLen <= 8 * CHUNK_LEN" : ""}) {
     ${batchGuard} {
       vInit();
       const groups = <i32>(inLen / (4 * CHUNK_LEN)) ${partial ? "+ <i32>(remaining != 0)" : ""};
@@ -302,10 +303,11 @@ export function scheduleBlakeWholeBatch(parser, mode = "exact") {
         const hash = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "hashSimdScratch");
         if (!(hash instanceof FunctionDeclaration) || !(hash.body instanceof BlockStatement))
             continue;
-        const partial = mode === "partial";
+        const partial = mode.startsWith("partial");
+        const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial";
         const code = `function __asSimdBlakeWholeBatch(): void {
-      ${batchDispatch}
-      ${mode === "exact" ? "" : batchTree(partial)}
+      ${separateSmallGroups ? batchDispatch : ""}
+      ${mode === "exact" ? "" : batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
     }`;
         const helpers = partial ? parseGenerated(parser, source, [...generatedRotates(), partialChunkRounds()].join("\n"), 5) : [];
         if (partial && helpers.length !== 5)
