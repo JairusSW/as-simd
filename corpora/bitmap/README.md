@@ -243,6 +243,14 @@ At 1 MiB with 1% active chunks, the in-place schedules reached
 and 1.67× on Wago. Dense and separate-buffer results at the same size
 stayed within 2%. [M4 PCM timing results](results/arm64-audio).
 
+The ARM64 V8, JavaScriptCore and Wago profiles select this schedule for
+signed 16-bit saturating addition and wrapping subtraction at 64 KiB
+and above. The generated PCM loops match the measured experiment with
+the entry cutoff raised from 4 KiB to 64 KiB. Set
+`AS_SIMD_AUDIO_PROFILE=selected` when building the ARM64 fixtures to
+measure that default, or set `AS_SIMD_SPARSE_UPDATES=0` when compiling
+an application to disable this optimization.
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

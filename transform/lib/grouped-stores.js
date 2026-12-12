@@ -95,7 +95,13 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const dst = localIndex(store.ptr);
     if (dst === undefined || !strides.has(dst))
         return 0;
-    const resumableSparse = kind === "resumable-sparse";
+    const neutralPcm = kind === "neutral-pcm";
+    if (neutralPcm) {
+        const value = b.getExpressionInfo(store.value);
+        if (value.id !== b.BinaryId || ![b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op))
+            return 0;
+    }
+    const resumableSparse = kind === "resumable-sparse" || neutralPcm;
     const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
     const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
     const update = skipUnchanged ? sparseUpdate(store.value, dst, resumableSparse) : undefined;

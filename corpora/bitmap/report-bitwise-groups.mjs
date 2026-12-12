@@ -6,6 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [arch, input, receipts, ...sizes] = process.argv.slice(2);
 const suite = process.env.AS_SIMD_BITWISE_SUITE ?? "bitwise-groups";
+const modules = process.env.AS_SIMD_BITWISE_MODULES ?? `build/${suite}`;
 const schedules = new Map([
   ["bitwise-groups", ["mixed2", "mixed4", "mixed8", "gp4", "gp8"]],
   ["native-bitwise", ["loads2", "loads4", "loads4r", "loads8", "loads8r"]],
@@ -17,7 +18,7 @@ const schedules = new Map([
 ]);
 assert.ok(schedules.has(suite));
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const moduleHash = (engine, variant) => hash(`build/${suite}/${arch}/${engine}/${variant}.wasm`);
+const moduleHash = (engine, variant) => hash(`${modules}/${arch}/${engine}/${variant}.wasm`);
 const inputHash = hash(input);
 const audio = suite === "neutral-audio";
 const sparse = audio || suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";

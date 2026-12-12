@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 suite=${AS_SIMD_BITWISE_SUITE:-bitwise-sparse}
+modules=${AS_SIMD_BITWISE_MODULES:-build/$suite}
 source_file=corpora/bitmap/sparse.ts
 kernel_count=3
 case "$suite" in
@@ -13,7 +14,7 @@ case "$suite" in
 esac
 for arch in "$@"; do
   for engine in v8 jsc wago; do
-    dir="build/$suite/$arch/$engine"
+    dir="$modules/$arch/$engine"
     mkdir -p "$dir"
     for variant in plain control $candidates; do
       set -- --transform ./transform
@@ -28,6 +29,8 @@ for arch in "$@"; do
       (
         export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES="$adaptive"
         if [ -n "$group" ]; then export AS_SIMD_GROUPED_STORES="$group"; else unset AS_SIMD_GROUPED_STORES; fi
+        if [ "$suite" = neutral-audio ] && [ "$variant" = resume ] &&
+            [ "${AS_SIMD_AUDIO_PROFILE:-experimental}" = selected ]; then unset AS_SIMD_SPARSE_UPDATES; fi
         node_modules/.bin/asc "$source_file" --config none --enable simd -O3 --exportRuntime \
           "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
       )

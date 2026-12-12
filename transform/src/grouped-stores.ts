@@ -59,7 +59,7 @@ export function groupVectorStores(
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
     "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "fold-bitwise" | "fold-end-index" |
-    "sparse-update" | "adaptive-sparse" | "resumable-sparse",
+    "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm",
   copyAt: (
     expression: number,
     offsets: Map<number, number>,
@@ -128,7 +128,12 @@ export function groupVectorStores(
   }
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
-  const resumableSparse = kind === "resumable-sparse";
+  const neutralPcm = kind === "neutral-pcm";
+  if (neutralPcm) {
+    const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
+    if (value.id !== b.BinaryId || ![b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op)) return 0;
+  }
+  const resumableSparse = kind === "resumable-sparse" || neutralPcm;
   const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
   const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
   const update = skipUnchanged ? sparseUpdate(store.value, dst, resumableSparse) : undefined;

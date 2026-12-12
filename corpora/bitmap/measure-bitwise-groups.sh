@@ -6,6 +6,7 @@ output=$3
 wago=$4
 shift 4
 suite=${AS_SIMD_BITWISE_SUITE:-bitwise-groups}
+modules=${AS_SIMD_BITWISE_MODULES:-build/$suite}
 case "$suite" in
   bitwise-groups) variants="plain hand mixed2 mixed4 mixed8 gp4 gp8";;
   native-bitwise) variants="plain hand loads2 loads4 loads4r loads8 loads8r";;
@@ -23,7 +24,7 @@ for order in forward reverse; do
     for runtime in node bun; do
       engine=v8
       if [ "$runtime" = bun ]; then engine=jsc; fi
-      dir="build/$suite/$arch/$engine"
+      dir="$modules/$arch/$engine"
       for variant in $variants; do
         first="$dir/control.wasm"
         second="$dir/$variant.wasm"
@@ -35,7 +36,7 @@ for order in forward reverse; do
           > "$prefix-$runtime-$variant-$order-$length.jsonl"
       done
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$wago" "build/$suite/$arch/wago" "$input" "$order" \
+    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$wago" "$modules/$arch/wago" "$input" "$order" \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$prefix-wago-$order-$length.jsonl"
   done
 done
