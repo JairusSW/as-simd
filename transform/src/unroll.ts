@@ -481,8 +481,9 @@ export class VectorLoopUnroller {
     const endGroup = /^end([48])$/.exec(group ?? "");
     const sparseGroup = /^sparse([48])$/.exec(group ?? "");
     const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
-    const foldGroup = /^fold(4|8|16)r(end)?$/.exec(group ?? "");
-    const kind = foldGroup ? (foldGroup[2] ? "fold-end-index" : "fold-bitwise") :
+    const foldGroup = /^fold(4|8|16)(r|rend|pipe)$/.exec(group ?? "");
+    const kind = foldGroup ? (foldGroup[2] === "rend" ? "fold-end-index" :
+      foldGroup[2] === "pipe" ? "fold-pipeline" : "fold-bitwise") :
       wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
       sparseGroup ? "sparse-update" :
       endGroup ? "end-index" :

@@ -157,6 +157,9 @@ func main() {
 		case "stream-ternary-preset":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"raidParity", "maskedDelta", "bitmapClear"}
+		case "stream-ternary-pipeline":
+			profiles = []string{"plain", "hand", "control", "fold4pipe", "fold8pipe"}
+			kernels = []string{"raidParity", "maskedDelta", "bitmapClear"}
 		case "word-affine":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"recoverTwo"}
@@ -339,8 +342,8 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" &&
-			(suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || mapJoin || erasure) {
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (suite == "stream-ternary-pipeline" ||
+			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)

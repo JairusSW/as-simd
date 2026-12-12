@@ -4,22 +4,25 @@ import { mkdirSync, readFileSync } from "node:fs";
 
 const [arch, mode, requestedWidth] = process.argv.slice(2);
 assert.ok(arch === "x64" || arch === "arm64");
-assert.ok(mode === undefined || ["addressing", "addressing-current", "addressing-selected"].includes(mode));
+assert.ok(mode === undefined || ["addressing", "addressing-current", "addressing-selected", "fold-pipeline"].includes(mode));
 const compareCurrent = mode === "addressing-current";
 const selected = mode === "addressing-selected";
 assert.ok(!selected || arch === "arm64");
-const addressing = mode !== undefined;
+const pipeline = mode === "fold-pipeline";
+const addressing = mode !== undefined && !pipeline;
 const width = Number(requestedWidth ?? (arch === "arm64" ? 4 : 8));
 assert.ok([4, 8, 16].includes(width));
-const root = process.env.AS_SIMD_TERNARY_MODULES ?? (addressing ? "build/stream-ternary-addressing" : "build/stream-ternary");
+const root = process.env.AS_SIMD_TERNARY_MODULES ??
+  (addressing ? "build/stream-ternary-addressing" : pipeline ? "build/stream-ternary-pipeline" : "build/stream-ternary");
 const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 for (const engine of ["v8", "jsc", "wago"]) {
   const dir = `${root}/${arch}/${engine}`;
   mkdirSync(dir, { recursive: true });
   const modules = [];
   const profiles = addressing ? ["plain", "hand", "control", "auto"] :
+    pipeline ? ["plain", "hand", "control", "fold4pipe", "fold8pipe"] :
     ["plain", "hand", "control", "loads4r", "pairs4m", "gp4", "fold4r", "fold8r", "fold16r"];
-  const selectedWidth = arch === "arm64" && engine === "v8" ? 4 :
+  const selectedWidth = pipeline ? 0 : arch === "arm64" && engine === "v8" ? 4 :
     arch === "x64" && (engine === "jsc" || engine === "wago") ? 8 : 0;
   if (!addressing && selectedWidth) profiles.push("auto");
   for (const profile of profiles) {

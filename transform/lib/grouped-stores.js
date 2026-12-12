@@ -62,7 +62,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             return 0;
     }
     const pairMixed = kind === "pairs-mixed";
-    const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index";
+    const foldPipeline = kind === "fold-pipeline";
+    const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index" || foldPipeline;
     const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
     if (wordGroup) {
         const inputs = bitwiseLoads(store.value);
@@ -143,7 +144,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 return false;
         }
     }
-    const compactPipeline = kind === "pipeline-compact";
+    const compactPipeline = kind === "pipeline-compact" || foldPipeline;
     const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline;
     const tiled = kind === "tiles" || kind === "tiles-desc" || pipelined;
     const paired = kind === "pairs" || kind === "pairs-desc";
@@ -266,12 +267,15 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         const early = nestedLeft ? [0, 1] : [1, 2];
         const late = nestedLeft ? 2 : 0;
         for (let i = width - 2; i >= 0; i -= 2) {
+            const schedule = foldPipeline && i === 0 ? prefix : bodySchedule;
             for (const input of early)
-                bodySchedule.push(iterationLoads[i + 1][input], iterationLoads[i][input]);
-            bodySchedule.push(partials[i + 1], partials[i]);
+                schedule.push(iterationLoads[i + 1][input], iterationLoads[i][input]);
+            schedule.push(partials[i + 1], partials[i]);
         }
-        for (let i = 0; i < width; i += 2)
-            bodySchedule.push(iterationLoads[i + 1][late], iterationLoads[i][late], stores[i + 1], stores[i]);
+        for (let i = 0; i < width; i += 2) {
+            const schedule = foldPipeline && i === width - 2 ? lastPair : bodySchedule;
+            schedule.push(iterationLoads[i + 1][late], iterationLoads[i][late], stores[i + 1], stores[i]);
+        }
     }
     else if (tiled || paired) {
         const pair = 2;

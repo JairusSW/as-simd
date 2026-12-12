@@ -58,7 +58,8 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "fold-bitwise" | "fold-end-index" |
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" |
+    "fold-bitwise" | "fold-end-index" | "fold-pipeline" |
     "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm",
   copyAt: (
     expression: number,
@@ -97,7 +98,8 @@ export function groupVectorStores(
       return 0;
   }
   const pairMixed = kind === "pairs-mixed";
-  const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index";
+  const foldPipeline = kind === "fold-pipeline";
+  const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index" || foldPipeline;
   const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
   if (wordGroup) {
     const inputs = bitwiseLoads(store.value);
@@ -176,7 +178,7 @@ export function groupVectorStores(
         return false;
     }
   }
-  const compactPipeline = kind === "pipeline-compact";
+  const compactPipeline = kind === "pipeline-compact" || foldPipeline;
   const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline;
   const tiled = kind === "tiles" || kind === "tiles-desc" || pipelined;
   const paired = kind === "pairs" || kind === "pairs-desc";
@@ -319,11 +321,14 @@ export function groupVectorStores(
     const early = nestedLeft ? [0, 1] : [1, 2];
     const late = nestedLeft ? 2 : 0;
     for (let i = width - 2; i >= 0; i -= 2) {
-      for (const input of early) bodySchedule.push(iterationLoads[i + 1][input], iterationLoads[i][input]);
-      bodySchedule.push(partials[i + 1], partials[i]);
+      const schedule = foldPipeline && i === 0 ? prefix : bodySchedule;
+      for (const input of early) schedule.push(iterationLoads[i + 1][input], iterationLoads[i][input]);
+      schedule.push(partials[i + 1], partials[i]);
     }
-    for (let i = 0; i < width; i += 2)
-      bodySchedule.push(iterationLoads[i + 1][late], iterationLoads[i][late], stores[i + 1], stores[i]);
+    for (let i = 0; i < width; i += 2) {
+      const schedule = foldPipeline && i === width - 2 ? lastPair : bodySchedule;
+      schedule.push(iterationLoads[i + 1][late], iterationLoads[i][late], stores[i + 1], stores[i]);
+    }
   } else if (tiled || paired) {
     // Load pairs from each input. Tiling keeps one extra pair live across
     // the stores. Pairs always advance in address order for safe forward aliasing.

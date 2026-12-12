@@ -340,6 +340,31 @@ Use the `addressing-current` build mode and a separate output directory to
 compare with the runtime's default transform. Use `addressing-selected`
 on ARM64 to compare the default with the short-buffer selection disabled.
 
+### Carrying folded pairs into the next group
+
+`AS_SIMD_GROUPED_STORES=fold4pipe` and `fold8pipe` combine the first
+pair of the next group before storing the last pair of the current
+group. They retain two partial vectors across the backedge and drain
+the last group without reading past the input. The existing span and
+alias guards apply before any loads move across stores.
+
+On M4 Wago the eight-vector pipeline reached **25,871 MiB/s** for RAID
+parity at 1 MiB, **1.41× plain SIMD** and **1.02×** the default
+transform. At 64 KiB it reached **0.895×** the default. At 1 MiB,
+JavaScriptCore gained 4.6% over the default on this kernel and V8
+lost 2.3%. [M4 pipeline samples](ternary-results/pipeline-arm64).
+
+```sh
+npm run build:transform
+arch=arm64
+out="build/stream-ternary-pipeline/results-$arch"
+node corpora/stream-cursors/build-ternary.mjs "$arch" fold-pipeline
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: folded loop pipeline' -- \
+  sh corpora/stream-cursors/measure-tiles.sh "$arch" build/twitter.min.json "$out" \
+  "$WAGO_STREAM_RUNNER" --ternary-pipeline
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
 ### Reproduce the original sweep
 
 ```sh
