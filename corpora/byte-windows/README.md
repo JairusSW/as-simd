@@ -127,6 +127,10 @@ The confirmed M4 defaults reached **23,303–23,734 MiB/s**
 **12,206–12,450 MiB/s** (4.30–4.37×) on Wago at 1 MiB.
 [M4 default 5×5 samples](rectangular-default-results).
 
+The Ryzen V8 default reached **15,711–16,123 MiB/s** at 1 MiB,
+**3.32–3.41×** plain SIMD and **1.15–1.17×** handwritten in direct
+comparisons. [Ryzen default 5×5 samples](rectangular-default-results).
+
 ### Shared loads for morphological gradients
 
 A morphological gradient subtracts the local minimum from the local

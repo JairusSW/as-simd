@@ -553,3 +553,8 @@ handwritten preview and **1.30×** the handwritten PCM mix in paired
 runs. The default grouped schedule was faster in separate pairs:
 `word-extract` reached **0.84×** the default on the preview and
 **0.76×** on the mix. [Direct Ryzen comparisons](fingerprint-shared-compare-results).
+
+At 64 KiB on Ryzen Wago, the grouped SIMD build reached **14,037 MiB/s**
+for the preview and **12,601 MiB/s** for the PCM mix. Extracting words
+from vectors reached **11,831** and **10,188 MiB/s**, respectively.
+[Ryzen Wago schedule comparison](fingerprint-source-results).

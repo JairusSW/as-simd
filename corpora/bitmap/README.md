@@ -282,6 +282,8 @@ raised from 4 KiB to 1 MiB. The full x64 cohort build changes only
 `pcmMix` and `pcmResidual` in the Wago module.
 At 1 MiB and 1% active chunks, the default reached
 **51,948–54,286 MiB/s**, **1.76–1.82×** the previous optimizer.
+The same default measured **0.99–1.07×** with fully active in-place
+inputs and **1.00–1.07×** with 1% active separate inputs.
 [Ryzen default PCM timings](results/x64-audio-selected).
 
 Set `AS_SIMD_AUDIO_PROFILE=selected` when building the default fixtures.
