@@ -547,6 +547,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
     const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
     const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
+    const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
     const laneCall = (call) => laneOperation(call, injected, packedComparisons);
     const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
         (packedCore ? "1" : "0")) === "1";
@@ -1118,7 +1119,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             products?.get(terms[1]);
                         const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
                         const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
-                        const minMax = packedComparisons && /^(max|min)<([iu](?:8|16|32))>$/.exec(method);
+                        const minMax = packedComparisons && !(byteExtremaSetting === "0" && method.endsWith("<u8>")) &&
+                            /^(max|min)<([iu](?:8|16|32))>$/.exec(method);
+                        const uniform = uniformExtrema && minMax
+                            ? terms.findIndex(term => literalSplat(term, minMax[2].slice(1))) : -1;
                         const comparison = packedComparisons && /^(lt|le|gt|ge)<([iu](8|16|32))>$/.exec(method);
                         const bound = comparison ? terms.findIndex(term => literalSplat(term, comparison[3])) : -1;
                         let helper = "lane." + method;
@@ -1136,7 +1140,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         }
                         if (byteExtremum)
                             helper = `byteExtrema<${method.startsWith("max") ? "bool" : "i32"}>`;
-                        else if (minMax && !(minMax[2] === "u8" && byteExtremaSetting === "0"))
+                        else if (minMax)
                             helper = `laneExtrema<${minMax[2]}, ${minMax[1] === "max" ? "bool" : "i32"}>`;
                         if (broadcast >= 0) {
                             const value = 2 - broadcast * 2;
@@ -1151,6 +1155,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         else if (residual) {
                             steps[residual.index] = "";
                             low = `${prefix}.affineBroadcast(${[...residual.operands, ...operands.slice(0, 2), String(method === "sub<i16>")].join(", ")})`;
+                        }
+                        else if (minMax && uniform >= 0) {
+                            const value = uniform === 0 ? 2 : 0;
+                            low = `${prefix}.uniformExtrema<${minMax[2]}, ${minMax[1] === "max" ? "bool" : "i32"}>(` +
+                                `${operands[value]}, ${operands[value + 1]}, ${operands[uniform * 2]})`;
                         }
                         else if (comparison && bound >= 0) {
                             const op = comparison[1];

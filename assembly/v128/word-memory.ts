@@ -167,6 +167,15 @@ export { v128_swar as lane } from "./fallback";
   return isBoolean<Invert>() ? ~result : result;
 }
 
+@inline function uniformExtremumWord<T, Max>(x: u64, bound: u64): u64 {
+  const mask = greaterThanUniformWord<T, i32, i32>(x, bound);
+  return (isBoolean<Max>() ? bound : x) ^ ((x ^ bound) & mask);
+}
+
+@inline export function uniformExtrema<T, Max>(xLo: u64, xHi: u64, bound: u64): u64 {
+  return publishLanePair<T>(uniformExtremumWord<T, Max>(xLo, bound), uniformExtremumWord<T, Max>(xHi, bound));
+}
+
 @inline export function uniformThreshold<T, Reverse, Invert>(
   xLo: u64, xHi: u64, boundLo: u64, boundHi: u64,
 ): u64 {

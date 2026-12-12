@@ -22,6 +22,13 @@ for profile in control core compare all; do
     --config none --runtime stub --exportRuntime --disable simd -O3 --transform ./transform \
     -o "$dir/edge-$profile.wasm" -t "$dir/edge-$profile.wat"
 done
+AS_SIMD_TARGET="$arch" AS_SIMD_WORD_UNIFORM_EXTREMA=1 "$asc" corpora/word-lane-algebra/edges.ts \
+  --config none --runtime stub --exportRuntime --disable simd -O3 --transform ./transform \
+  -o "$dir/edge-uniform-extrema.wasm"
+if cmp -s "$dir/edge-all.wasm" "$dir/edge-uniform-extrema.wasm"; then
+  echo "Expected uniform extrema to change the packed lane code" >&2
+  exit 1
+fi
 (
   unset AS_SIMD_WORD_LANE_ALGEBRA
   AS_SIMD_TARGET="$arch" "$asc" corpora/applications/index.ts --config none \

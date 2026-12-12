@@ -33,6 +33,14 @@ const cases = [
   [32, a => a >= 2147483648 ? -1 : 0],
   [8, a => a > 211 ? -1 : 0],
   [16, a => 55296 >= a ? -1 : 0],
+  [8, a => Math.min(signed(a, 8), -45)],
+  [8, a => Math.max(signed(a, 8), 23)],
+  [16, a => Math.min(signed(a, 16), 11000)],
+  [16, a => Math.max(signed(a, 16), -11000)],
+  [16, a => Math.min(a, 55296)],
+  [32, a => Math.max(a, 2147483648)],
+  [32, a => Math.min(a | 0, -1)],
+  [8, a => Math.min(211, a)],
 ];
 for (const [op, [bits, oracle]] of cases.entries()) {
   const bytes = bits / 8;

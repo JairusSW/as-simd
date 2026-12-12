@@ -17,6 +17,11 @@ The fixtures exercise ordinary lane and generic SIMD calls. An independent
 scalar oracle covers all 65,536 byte pairs, all halfword inputs with varied
 partners, 32-bit extremes, unaligned and overlapping spans, and traps.
 
+`AS_SIMD_WORD_UNIFORM_EXTREMA=1` also uses the carry-based comparison for
+integer min/max against a constant splat. The resulting lane mask selects
+the bound or the input. The checks cover signed and unsigned bounds,
+both operand orders, overlap and trapping spans.
+
 ## Throughput
 
 MiB/s at 1 MiB per call. Each arrow compares the previous SIMD-free

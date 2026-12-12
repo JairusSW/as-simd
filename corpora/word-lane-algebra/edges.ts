@@ -27,6 +27,14 @@ export function apply(op: i32, dst: usize, left: usize, right: usize): void {
     case 22: v128.store(dst, i32x4.ge_u(a, i32x4.splat(-2147483648))); return;
     case 23: v128.store(dst, v128.gt<u8>(a, v128.splat<u8>(211))); return;
     case 24: v128.store(dst, v128.ge<u16>(v128.splat<u16>(55296), a)); return;
+    case 25: v128.store(dst, i8x16.min_s(a, i8x16.splat(-45))); return;
+    case 26: v128.store(dst, i8x16.max_s(i8x16.splat(23), a)); return;
+    case 27: v128.store(dst, i16x8.min_s(a, i16x8.splat(11000))); return;
+    case 28: v128.store(dst, i16x8.max_s(i16x8.splat(-11000), a)); return;
+    case 29: v128.store(dst, v128.min<u16>(v128.splat<u16>(55296), a)); return;
+    case 30: v128.store(dst, i32x4.max_u(a, i32x4.splat(-2147483648))); return;
+    case 31: v128.store(dst, i32x4.min_s(i32x4.splat(-1), a)); return;
+    case 32: v128.store(dst, i8x16.min_u(i8x16.splat(-45), a)); return;
   }
   unreachable();
 }
