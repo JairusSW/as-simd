@@ -117,6 +117,15 @@ The existing transform reached **3,701–3,742 MiB/s** and the handwritten
 loop reached **8,456–8,651 MiB/s**. The single-vector schedule remains
 opt-in. [Single-vector samples](rectangular-single-results).
 
+Use `AS_SIMD_ROWS_PROFILE=loop` and
+`AS_SIMD_ROWS_DIR=build/rectangular-loop` to compare the single-vector
+loop with a serial vertical reduction, a front-tested loop, and both
+changes together. Pass `rows-wide-loop` to the reporter. The combined
+variant emits the same steady-state Wasm instructions as the handwritten
+loop for all three fixtures after accounting for local numbering and
+the load and store alignment hints. The generated guard still checks
+each source span and preserves the original loop for fallback and tails.
+
 The ARM64 profiles and Ryzen V8 and JavaScriptCore select four-vector groups for
 these wider windows at 1 KiB and above. Use
 `AS_SIMD_ROWS_PROFILE=selected` with `AS_SIMD_ROWS_SUITE=rows-wide`

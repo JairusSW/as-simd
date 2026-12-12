@@ -20,6 +20,10 @@ if [ "$suite" = rows-wide ]; then
     profiles="plain hand current rows-tree1"
     pairs="plain:rows-tree1 hand:rows-tree1 current:rows-tree1"
   fi
+  if [ "${AS_SIMD_ROWS_PROFILE:-}" = loop ]; then
+    profiles="plain hand current rows-tree1 rows-tree1-chain rows-tree1-top rows-tree1-chain-top"
+    pairs="plain:rows-tree1 hand:rows-tree1 rows-tree1:rows-tree1-chain rows-tree1:rows-tree1-top rows-tree1:rows-tree1-chain-top"
+  fi
 fi
 if [ "$suite" = rows-gradient ]; then
   output=build/gradient-windows
