@@ -7,7 +7,7 @@ import {
   jsonStructuralWordEvents, jsonStructuralWordHelpers, jsonStructuralWordQuotes,
 } from "./json-structural-words.js";
 
-type StructuralSchedule = "escapes" | "bits" | "classify" | "words";
+type StructuralSchedule = "escapes" | "bits" | "classify" | "sparse" | "words";
 
 // The SIMD inputs and control flow must match the expected scanner.
 const signature = "a6b81700a16c5b7c9c7b15ebd72196acb22b25354ddaea4f3aa00787fdf3af52";
@@ -73,6 +73,23 @@ const classifiedEvents = `    const fold = i8x16.splat(<i8>0xdf);
     if (events) {
 `;
 
+// With at most one bracket, only its quote prefix and the final carry matter.
+const sparseBrackets = `      if (!escapedQuotes) {
+        const brackets = events & ~quotes;
+        if ((brackets & (brackets - 1)) == 0) {
+          if (brackets &&
+              (inString == ((popcnt(quotes & (brackets - 1)) & 1) != 0))) {
+            const eventPtr = ptr + usize(ctz(brackets) << 1);
+            if ((load<u16>(eventPtr) & 4) == 0) depth++;
+            else if (--depth == 0) return eventPtr + 2;
+          }
+          inString = inString != ((popcnt(quotes) & 1) != 0);
+          ptr += 128;
+          continue;
+        }
+      }
+`;
+
 function scannerLoop(mode: StructuralSchedule): string {
   const words = mode === "words";
   const classify = mode === "classify";
@@ -122,7 +139,7 @@ ${words ? "      const slashes = __jsonWordField(a, b, c, d, 16);\n" : slashVect
       if (${escapeCondition}) {
 ${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}        escapedQuotes = quotes & __structuralOddFollowers(slashes, carried);
       }
-      const inside = __structuralInside(quotes & ~escapedQuotes, inString);
+${mode === "sparse" ? sparseBrackets : ""}      const inside = __structuralInside(quotes & ~escapedQuotes, inString);
       if ((escapedQuotes & ~inside) != 0) {
         // A stray backslash outside a string must not suppress an opening quote.
 ${classify ? simdEvents.replace(/^    /gm, "        ") : ""}        while (events) {

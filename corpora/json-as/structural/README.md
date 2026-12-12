@@ -231,3 +231,16 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: sparse JSON events' -- \
   sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/sparse-events-results/$arch" "$WAGO_STREAM_RUNNER"
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/sparse-events-results/$arch"
 ```
+
+On M4 Wago the single-bracket schedule improved Twitter from
+**12,192 to 13,573 MiB/s** compared with the four-vector `bits` schedule.
+Plain SIMD reached **13,004 MiB/s** in the same capture. It stayed within
+2.5% of `bits` on Canada, CITM, and the escape-heavy array. V8 and
+JavaScriptCore changed by less than 5% on the same schedule.
+[M4 sparse-event samples](results/arm64-sparse-events).
+
+Use `AS_SIMD_JSON_STRUCTURAL=sparse` to select the single-bracket schedule
+automatically. Build with `auto-sparse` in place of `sparse-events` to
+check byte-for-byte equivalence with the handwritten module. The
+`sparse-qualification` sweep compares it with plain SIMD and the
+transform with structural scheduling disabled.

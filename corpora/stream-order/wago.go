@@ -84,6 +84,9 @@ func main() {
 		case "json-structural-sparse-events":
 			profiles = []string{"bits", "plain", "empty", "sparse", "leading"}
 			kernels = []string{"scan"}
+		case "json-structural-sparse-qualification":
+			profiles = []string{"control", "plain", "auto-sparse"}
+			kernels = []string{"scan"}
 		case "json-structural-polyfill":
 			profiles = []string{"plain", "polyfill"}
 			kernels = []string{"scan"}

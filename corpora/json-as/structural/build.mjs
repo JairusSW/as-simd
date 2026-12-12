@@ -52,6 +52,7 @@ execFileSync(resolve("node_modules/.bin/asc"), [
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "default-words"] :
   stage === "classify" ? ["classify", "auto-classify"] :
+  stage === "auto-sparse" ? ["plain", "control", "sparse", "auto-sparse"] :
   stage === "sparse-events" ? ["plain", "bits", ...sparseEvents] :
   stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
 if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
@@ -109,10 +110,11 @@ if (stage === "words") {
   assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
     arch + " must select the word scanner by default when SIMD is unavailable");
 }
-if (stage === "classify" || stage === "auto") {
+if (stage === "classify" || stage === "auto" || stage === "auto-sparse") {
+  const modes = stage === "classify" ? ["classify"] : stage === "auto-sparse" ? ["sparse"] : ["escapes", "bits"];
   for (const engine of ["v8", "jsc", "wago"]) {
     const dir = out + "/" + arch + "/" + engine;
-    for (const mode of stage === "classify" ? ["classify"] : ["escapes", "bits"]) {
+    for (const mode of modes) {
       assert.ok(readFileSync(dir + "/auto-" + mode + ".wasm").equals(readFileSync(dir + "/" + mode + ".wasm")),
         arch + "/" + engine + " automatic " + mode + " should match handwritten Wasm");
     }

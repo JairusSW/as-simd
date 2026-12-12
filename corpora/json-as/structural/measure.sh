@@ -24,6 +24,10 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials="plain empty sparse leading"
     suite=json-structural-sparse-events
     ;;
+  sparse-qualification)
+    trials="plain auto-sparse"
+    suite=json-structural-sparse-qualification
+    ;;
   polyfill|words)
     control_mode=plain
     trials=$JSON_STRUCTURAL_SWEEP

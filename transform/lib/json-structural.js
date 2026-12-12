@@ -58,6 +58,21 @@ const classifiedEvents = `    const fold = i8x16.splat(<i8>0xdf);
     let events = opening | closing;
     if (events) {
 `;
+const sparseBrackets = `      if (!escapedQuotes) {
+        const brackets = events & ~quotes;
+        if ((brackets & (brackets - 1)) == 0) {
+          if (brackets &&
+              (inString == ((popcnt(quotes & (brackets - 1)) & 1) != 0))) {
+            const eventPtr = ptr + usize(ctz(brackets) << 1);
+            if ((load<u16>(eventPtr) & 4) == 0) depth++;
+            else if (--depth == 0) return eventPtr + 2;
+          }
+          inString = inString != ((popcnt(quotes) & 1) != 0);
+          ptr += 128;
+          continue;
+        }
+      }
+`;
 function scannerLoop(mode) {
     const words = mode === "words";
     const classify = mode === "classify";
@@ -107,7 +122,7 @@ ${words ? "      const slashes = __jsonWordField(a, b, c, d, 16);\n" : slashVect
       if (${escapeCondition}) {
 ${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}        escapedQuotes = quotes & __structuralOddFollowers(slashes, carried);
       }
-      const inside = __structuralInside(quotes & ~escapedQuotes, inString);
+${mode === "sparse" ? sparseBrackets : ""}      const inside = __structuralInside(quotes & ~escapedQuotes, inString);
       if ((escapedQuotes & ~inside) != 0) {
         // A stray backslash outside a string must not suppress an opening quote.
 ${classify ? simdEvents.replace(/^    /gm, "        ") : ""}        while (events) {
