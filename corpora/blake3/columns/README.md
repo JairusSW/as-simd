@@ -200,7 +200,7 @@ and **1.67×** respectively. At 1 MiB the JavaScriptCore result was
 **0.78×** the previous transform.
 [Boundary samples](partial-boundary-results).
 
-ARM64 V8 and Wago default to `partial-four`, which starts batching
+The ARM64 V8 and Wago comparison used `partial-four`, which starts batching
 when the fourth chunk is available. The builder checks that the default
 and explicit builds produce identical WebAssembly. The JavaScriptCore
 experiment also caps batching at 8 KiB. Use `partial-four` as the build
@@ -214,3 +214,39 @@ one byte Wago reached **1,508 MiB/s**, **2.17×** the previous
 transform. JavaScriptCore still measured **0.78×** at 1 MiB
 with the cap, so its experiment stays opt-in.
 [Guarded batch timings](partial-four-results).
+
+## Final three-chunk subtrees
+
+An input can end with two full chunks followed by a third chunk of
+1–1,024 bytes. The automatic schedule compresses those three leaves
+together and fills the fourth vector lane with zeros. It saves the
+short chunk's chaining value when its last block completes and keeps
+the two full chunks in the vector loop. The handwritten comparator runs
+the first pair in SIMD and the short chunk with the scalar compressor.
+Both preserve BLAKE3's root flag and merge preceding complete subtrees.
+
+On M4 Max, rates in MiB/s of input combine the two module orders. Each
+cell gives plain SIMD / prior transform / handwritten / automatic.
+
+| Input bytes | V8 | JavaScriptCore | Wago |
+| ---: | ---: | ---: | ---: |
+| 2,560 | 983 / 980 / 999 / **1,202** | 563 / 590 / 563 / **745** | 821 / 818 / 831 / **988** |
+| 3,072 | 992 / 990 / 1,015 / **1,455** | 571 / 605 / 580 / **873** | 852 / 849 / 862 / **1,202** |
+| 7,168 | 1,351 / 1,357 / 1,358 / **1,634** | 763 / 876 / 770 / **950** | 1,107 / 1,112 / 1,111 / **1,328** |
+| 1,048,576 | 1,756 / 1,776 / 1,774 / **1,813** | 1,020 / 1,288 / 1,026 / **1,023** | 1,455 / 1,479 / 1,458 / **1,459** |
+
+ARM64 V8 selects the three-chunk path alongside the earlier four-chunk
+schedule. The default is byte-for-byte identical to the timed candidate.
+The Wago candidate slowed down at 7,169 bytes, and the JavaScriptCore
+candidate slowed down on long input. Both remain opt-in. The M4 ran on
+AC power with background VM activity.
+[M4 samples including upstream SWAR](three-results/arm64).
+
+For the build and capture commands above use `three` as the mode,
+`build/blake-three` as the output prefix, and `batch-three` with the
+reporter. The build checks every length from 2,049 through 3,072 bytes,
+longer inputs with preceding subtrees, overlapping output, exact memory
+boundaries, and traps. Use `AS_SIMD_BLAKE_BATCH=partial-four` on ARM64 V8
+to restore the previous profile. The explicit candidates are
+`partial-three-four` on ARM64 V8 and Wago, `partial-three` on AMD64 V8
+and Wago, and `three` on JavaScriptCore.

@@ -5,7 +5,8 @@ import { ASTBuilder, Parser } from "assemblyscript/dist/assemblyscript.js";
 import { scheduleBlakeWholeBatch } from "../../../transform/lib/blake-columns.js";
 
 const [dir, candidate = "auto-batch", profile] = process.argv.slice(2);
-const mode = candidate === "auto-partial" ? profile ?? "partial" : candidate === "auto-tree" ? "tree" : "exact";
+const mode = candidate === "auto-three" ? profile : candidate === "auto-partial" ? profile ?? "partial" :
+  candidate === "auto-tree" ? "tree" : "exact";
 const sources = ["hasher_simd", "compress_simd", "compress", "constants"];
 for (const changed of ["", ...sources]) {
   const parser = new Parser();
@@ -31,9 +32,10 @@ for (const e of variants) if (mode !== "exact") e.memory.grow(1);
 const bytes = Uint8Array.from({ length: span }, (_, i) => (i * 11 + (i >> 5)) % 251);
 const sizes = mode === "exact" ? [] : [8192, 12288, 16384, 20480, 24576, 61440, 65536, 8191, 8193];
 if (mode.startsWith("partial")) sizes.push(3073, 3135, 3136, 3137, 4095, 7169, 7232, 12287, 65535);
+if (candidate === "auto-three") sizes.push(2049, 2111, 2112, 2113, 3072, 6145, 7168, 10243, 15360, 64512);
 for (const len of [4096, 2048, 4097, 2047, 0, ...sizes, 4096]) {
   const addresses = [[0, 5001], [3, 1803], [1, span - 16], [span - 1024, 5600]];
-  if (mode.startsWith("partial") && len > 0) {
+  if ((mode.startsWith("partial") || candidate === "auto-three") && len > 0) {
     addresses.push([span - len, 671], [span - len + 1, 671]);
   }
   for (const [offset, output] of addresses) {

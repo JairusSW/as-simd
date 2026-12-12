@@ -13,6 +13,7 @@ OUT = Path("build/blake-transpose")
 PROFILES = ("plain-simd", "upstream-swar", "direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch")
 TREE_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-tree", "auto-tree")
 PARTIAL_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-partial", "auto-partial")
+THREE_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-three", "auto-three")
 
 
 def transpose(source, profile):
@@ -43,7 +44,8 @@ def main():
     mode = sys.argv[3] if len(sys.argv) > 3 else "transpose"
     arch = sys.argv[4] if len(sys.argv) > 4 else "x64"
     profiles = {"transpose": PROFILES, "tree": TREE_PROFILES, "partial": PARTIAL_PROFILES,
-                "partial-boundary": PARTIAL_PROFILES, "partial-four": PARTIAL_PROFILES}[mode]
+                "partial-boundary": PARTIAL_PROFILES, "partial-four": PARTIAL_PROFILES,
+                "three": THREE_PROFILES}[mode]
     out = OUT if mode == "transpose" else Path(f"build/blake-{mode}") / f"{arch}-{engine}"
     archive = subprocess.check_output(["git", "-C", checkout, "archive", REVISION, "assembly/blake3"])
     entry = Path("corpora/blake3/entry.ts").read_bytes()
@@ -56,12 +58,12 @@ def main():
         upstream.mkdir(parents=True, exist_ok=True)
         subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"], input=archive, check=True)
         scalar = profile == "upstream-swar"
-        automatic = profile in ("target-control", "auto-batch", "auto-tree", "auto-partial")
+        transformed = profile in ("target-control", "auto-batch", "auto-tree", "auto-partial", "auto-three", "hand-three")
         (path / "entry.ts").write_bytes(entry if scalar else native_entry)
         if profile in ("direct-shuffle", "load-lanes"):
             chunks = upstream / "compress_simd.ts"
             chunks.write_text(transpose(chunks.read_text(), profile))
-        if profile in ("exact-batch", "hand-tree", "hand-partial"):
+        if profile in ("exact-batch", "hand-tree", "hand-partial", "hand-three"):
             hasher = upstream / "hasher_simd.ts"
             code = hasher.read_text()
             key = "  vInit();\n  vUpdate(inPtr, inLen);"
@@ -73,7 +75,12 @@ def main():
                 helper += "\n" + Path("corpora/blake3/columns/tree-hand.ts").read_text()
             if profile == "hand-partial":
                 hook = hook.replace("  vUpdate", "  if (partialBatchTree(inPtr, inLen, outPtr)) return;\n  vUpdate")
+                helper += "\n" + Path("corpora/blake3/columns/tail-hand.ts").read_text()
                 helper += "\n" + Path("corpora/blake3/columns/partial-hand.ts").read_text()
+            if profile == "hand-three":
+                hook = "  vInit();\n  if (threeChunkTail(inPtr, inLen, outPtr)) return;\n  vUpdate(inPtr, inLen);"
+                helper = Path("corpora/blake3/columns/tail-hand.ts").read_text()
+                helper += "\n" + Path("corpora/blake3/columns/three-hand.ts").read_text()
             hasher.write_text(code.replace(key, hook) + "\n" + helper)
         selected = env.copy()
         args = ["node_modules/.bin/asc", str(path / "entry.ts"), "--config", "none",
@@ -81,31 +88,45 @@ def main():
                 "-O3", "-o", str(out / (profile + ".wasm"))]
         if scalar:
             args += ["--use", "USE_SWAR=1"]
-        if automatic:
+        if transformed:
             args += ["--transform", "./transform"]
             if profile == "auto-partial":
                 batch = ("partial-four-short" if engine == "jsc" else mode) if mode == "partial-four" else "partial"
+            elif mode == "three":
+                if profile == "hand-three":
+                    batch = "0"
+                elif engine == "jsc":
+                    batch = "three" if profile == "auto-three" else "0"
+                elif arch == "arm64":
+                    batch = "partial-three-four" if profile == "auto-three" else "partial-four"
+                else:
+                    batch = "partial-three" if profile == "auto-three" else "partial"
             elif profile == "auto-tree" or mode == "partial":
                 batch = "tree"
             else:
                 batch = "1" if mode == "tree" or profile == "auto-batch" else "0"
             selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine, AS_SIMD_BLAKE_COLUMNS="0",
                             AS_SIMD_BLAKE_BATCH=batch)
+            if mode == "three":
+                del selected["AS_SIMD_BLAKE_COLUMNS"]
         subprocess.run(args, check=True, env=selected)
-        selected_default = (arch == "x64" and mode in ("partial", "partial-boundary")) or (
-            arch == "arm64" and mode == "partial-four")
-        if selected_default and engine in ("v8", "wago") and profile == "auto-partial":
+        selected_default = profile == "auto-partial" and engine in ("v8", "wago") and (
+            arch == "x64" and mode in ("partial", "partial-boundary") or
+            arch == "arm64" and mode == "partial-four" and engine == "wago")
+        selected_default |= profile == "auto-three" and arch == "arm64" and engine == "v8"
+        if selected_default:
             default = out / "default.wasm"
             args[args.index("-o") + 1] = str(default)
             del selected["AS_SIMD_BLAKE_BATCH"]
             subprocess.run(args, check=True, env=selected)
             assert default.read_bytes() == (out / (profile + ".wasm")).read_bytes()
     auto = {"transpose": "auto-batch", "tree": "auto-tree", "partial": "auto-partial",
-            "partial-boundary": "auto-partial", "partial-four": "auto-partial"}[mode]
+            "partial-boundary": "auto-partial", "partial-four": "auto-partial", "three": "auto-three"}[mode]
     assert (out / (auto + ".wasm")).read_bytes() != (out / "target-control.wasm").read_bytes()
     suite = "batch-partial-boundary" if mode == "partial-four" else mode if mode == "transpose" else "batch-" + mode
     subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", suite], check=True)
-    subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, auto, batch if auto == "auto-partial" else mode],
+    subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, auto,
+                    batch if auto in ("auto-partial", "auto-three") else mode],
                    check=True)
 
 

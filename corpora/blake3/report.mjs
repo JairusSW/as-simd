@@ -5,9 +5,10 @@ import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [dir, stem, suite] = process.argv.slice(2);
-assert.ok(dir && stem && (suite === undefined || ["batch-tree", "batch-partial", "batch-partial-boundary"].includes(suite)),
-  "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER [batch-tree|batch-partial|batch-partial-boundary]");
-const sizes = suite === "batch-partial-boundary" ? [64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, 1048576] :
+assert.ok(dir && stem && (suite === undefined || ["batch-tree", "batch-partial", "batch-partial-boundary", "batch-three"].includes(suite)),
+  "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER [batch-tree|batch-partial|batch-partial-boundary|batch-three]");
+const sizes = suite === "batch-three" ? [2048, 2049, 2560, 3072, 3073, 6145, 7168, 7169, 15360, 64512, 65536, 1048576] :
+  suite === "batch-partial-boundary" ? [64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, 1048576] :
   suite === "batch-partial" ? [3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, 1048575] :
   suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, 1048576] :
   [64, 1024, 2048, 4096, 65536, 1048576];
@@ -43,7 +44,7 @@ const forward = read("forward");
 const reverse = read("reverse");
 assert.deepEqual(new Set(forward.keys()), new Set(reverse.keys()));
 if (suite) {
-  const mode = suite === "batch-tree" ? "tree" : "partial";
+  const mode = suite === "batch-three" ? "three" : suite === "batch-tree" ? "tree" : "partial";
   const profiles = ["plain-simd", "upstream-swar", "target-control", "hand-" + mode, "auto-" + mode];
   assert.deepEqual(new Set(forward.keys()), new Set(sizes.flatMap(size => profiles.map(profile => size + " " + profile))));
 }

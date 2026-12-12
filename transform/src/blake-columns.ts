@@ -78,15 +78,18 @@ function vectorRounds(): string {
   return lines.join("\n");
 }
 
-/** Finalize lane three independently while the full chunks keep running. */
-function partialChunkRounds(): string {
+/** Finalize the short chunk while the full chunks keep running. */
+function partialChunkRounds(full: 2 | 3 = 3): string {
   const lanes = [0, 1, 2, 3];
+  const name = full === 3 ? "__asSimdBlakePartialGroup" : "__asSimdBlakePartialThree";
+  const selectLane = (lane: number, normal: string, tail: string) =>
+    lane === full ? tail : lane < full ? normal : "0";
   const lines = [
-    "function __asSimdBlakePartialGroup(src: usize, counter: u64, short: usize): void {",
+    `function ${name}(src: usize, counter: u64, short: usize): void {`,
     "const lastBlock = (short - 1) / BLOCK_LEN;",
     "const tailBytes = short - lastBlock * BLOCK_LEN;",
     "const fullBytes = short - (short % BLOCK_LEN);",
-    "const tail = src + 3 * CHUNK_LEN;",
+    `const tail = src + ${full} * CHUNK_LEN;`,
     "if (tailBytes < BLOCK_LEN) {",
     "memory.fill(BLOCK_BUF_V, 0, BLOCK_LEN);",
     "memory.copy(BLOCK_BUF_V, tail + fullBytes, tailBytes);",
@@ -103,14 +106,14 @@ function partialChunkRounds(): string {
     ...lanes.map(i => `let r${8 + i} = i32x4.splat(<i32>IV${i});`),
     "let r12 = counters;",
     "let r13 = highCounters;",
-    "let r14 = i32x4(64, 64, 64, finish ? <i32>tailBytes : 64);",
-    "let r15 = i32x4(<i32>(start | end), <i32>(start | end), <i32>(start | end),",
-    "  <i32>(start | (finish ? FLAG_CHUNK_END : 0)));",
+    `let r14 = i32x4(${lanes.map(i => selectLane(i, "64", "finish ? <i32>tailBytes : 64")).join(", ")});`,
+    `let r15 = i32x4(${lanes.map(i => selectLane(i, "<i32>(start | end)", "<i32>(start | (finish ? FLAG_CHUNK_END : 0))")).join(", ")});`,
   ];
   for (let i = 0; i < 4; i++) {
     for (const lane of lanes) {
-      const ptr = lane === 3 ? "last" : `src + off + ${lane} * CHUNK_LEN`;
-      lines.push(`const t${i}_${lane} = v128.load(${ptr}, ${i * 16});`);
+      const ptr = lane === full ? "last" : `src + off + ${lane} * CHUNK_LEN`;
+      const value = lane > full ? "i32x4.splat(0)" : `v128.load(${ptr}, ${i * 16})`;
+      lines.push(`const t${i}_${lane} = ${value};`);
     }
     for (const lane of lanes) {
       const pair = lane & 2;
@@ -139,8 +142,8 @@ function partialChunkRounds(): string {
   const writeLane = (lane: number) => [0, 4].map(word =>
     `v128.store(SIMD_OUT_V, ${laneWords(lane, word)}, ${lane * 32 + word * 4});`);
   lines.push(...Array.from({ length: 8 }, (_, i) => `r${i} = v128.xor(r${i}, r${i + 8});`),
-    "if (finish) {", ...writeLane(3), "}", "}",
-    ...lanes.slice(0, 3).flatMap(writeLane), "}");
+    "if (finish) {", ...writeLane(full), "}", "}",
+    ...lanes.slice(0, full).flatMap(writeLane), "}");
   return lines.join("\n");
 }
 
@@ -307,9 +310,48 @@ function batchTree(partial: boolean, separateSmallGroups: boolean, limit: boolea
   `;
 }
 
+// Two full leaves form the left child of the final subtree. Only its right
+// leaf can be partial. Earlier four-leaf subtrees are already on the stack.
+const threeChunkTail = `
+  const tailBytes = inLen & (4 * CHUNK_LEN - 1);
+  if (tailBytes > 2 * CHUNK_LEN && tailBytes <= 3 * CHUNK_LEN) {
+    ${batchGuard} {
+      vInit();
+      const groups = (inLen - tailBytes) / (4 * CHUNK_LEN);
+      for (let group: usize = 0; group < groups; group++) {
+        compress4Chunks(inPtr + group * (4 * CHUNK_LEN), KEY_BUF_V, u64(group) * 4, 0, SIMD_OUT_V);
+        compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
+        compressCV(IV_PTR, SIMD_OUT_V + 64, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V + 32);
+        const node = CV_STACK_V + <usize>vCvStackLen * 32;
+        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, node);
+        vCvStackLen++;
+        vMergeSubtrees(u64(group) + 1);
+      }
+      __asSimdBlakePartialThree(inPtr + inLen - tailBytes, u64(groups) * 4, tailBytes - 2 * CHUNK_LEN);
+      compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
+      memory.copy(PARENT_BUF_V + 32, SIMD_OUT_V + 64, 32);
+      if (vCvStackLen == 0) {
+        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT | FLAG_ROOT, outPtr);
+        return;
+      }
+      compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, MERGE_TMP_V);
+      while (vCvStackLen > 0) {
+        vCvStackLen--;
+        memory.copy(PARENT_BUF_V, CV_STACK_V + <usize>vCvStackLen * 32, 32);
+        memory.copy(PARENT_BUF_V + 32, MERGE_TMP_V, 32);
+        const root = vCvStackLen == 0;
+        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT | (root ? FLAG_ROOT : 0),
+          root ? outPtr : MERGE_TMP_V);
+      }
+      return;
+    }
+  }
+`;
+
 /** A whole-batch tree can hash every leaf before constructing the root. */
 export function scheduleBlakeWholeBatch(
-  parser: Parser, mode: "exact" | "tree" | "partial" | "partial-four" | "partial-four-short" = "exact",
+  parser: Parser, mode: "exact" | "tree" | "partial" | "partial-four" | "partial-four-short" |
+    "partial-three" | "partial-three-four" | "three" = "exact",
 ): boolean {
   for (const source of parser.sources) {
     if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher) continue;
@@ -323,13 +365,19 @@ export function scheduleBlakeWholeBatch(
     const hash = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "hashSimdScratch");
     if (!(hash instanceof FunctionDeclaration) || !(hash.body instanceof BlockStatement)) continue;
     const partial = mode.startsWith("partial");
-    const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial";
+    const three = mode === "three" || mode.startsWith("partial-three");
+    const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial" || mode === "partial-three";
     const code = `function __asSimdBlakeWholeBatch(): void {
+      ${three ? threeChunkTail : ""}
       ${separateSmallGroups ? batchDispatch : ""}
-      ${mode === "exact" ? "" : batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
+      ${mode === "exact" || mode === "three" ? "" : batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
     }`;
-    const helpers = partial ? parseGenerated(parser, source, [...generatedRotates(), partialChunkRounds()].join("\n"), 5) : [];
-    if (partial && helpers.length !== 5) return false;
+    const helperSources = partial || three ? generatedRotates() : [];
+    if (partial) helperSources.push(partialChunkRounds());
+    if (three) helperSources.push(partialChunkRounds(2));
+    const helpers = helperSources.length ?
+      parseGenerated(parser, source, helperSources.join("\n"), helperSources.length) : [];
+    if (helpers.length !== helperSources.length) return false;
     const [dispatch] = parseGenerated(parser, source, code, 1);
     if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return false;
     hash.body.statements.unshift(...dispatch.body.statements);
