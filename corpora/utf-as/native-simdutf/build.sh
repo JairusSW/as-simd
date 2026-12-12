@@ -36,7 +36,7 @@ for engine in v8 jsc; do
     if [ "$engine" = v8 ]; then decode=hybrid-dot; fi
     for encode in 1 entry; do
       candidate="supplementary-$encode-$engine.wasm"
-      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY="$decode" \
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY="$decode" AS_SIMD_HALFWORD_FIELDS=0 \
         AS_SIMD_UTF_ENCODE_SUPPLEMENTARY="$encode" "$asc" batch.ts --config none -O3 --enable simd \
         --exportRuntime --transform as-simd -o "$candidate"
       if cmp -s "default-$engine.wasm" "$candidate"; then
@@ -44,6 +44,14 @@ for engine in v8 jsc; do
         exit 1
       fi
     done
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY="$decode" \
+      AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=1 AS_SIMD_HALFWORD_FIELDS=1 "$asc" \
+      batch.ts --config none -O3 --enable simd --exportRuntime --transform as-simd \
+      -o "supplementary-fields-$engine.wasm"
+    if cmp -s "supplementary-1-$engine.wasm" "supplementary-fields-$engine.wasm"; then
+      echo "Expected $target/$engine halfword fusion to change the supplementary module" >&2
+      exit 1
+    fi
   fi
   if [ "$target" != arm64 ]; then continue; fi
   AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \

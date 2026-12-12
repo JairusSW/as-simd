@@ -99,8 +99,13 @@ Replace `--current` with `--supplementary` in the checks and
 four timing commands, use a separate output directory, and pass
 `--supplementary` after that directory in the report command.
 The candidates use mixed SIMD and GP decoding on V8, and SIMD dot
-products on JavaScriptCore. The two encoder schedules compare
-code-point packing with and without the GP entry probe.
+products on JavaScriptCore. The encoder candidates compare
+code-point packing, the GP entry probe, and a masked halfword
+dot product that combines the two surrogate payloads. The compiler
+recognizes the last pattern in ordinary SIMD source when
+`AS_SIMD_HALFWORD_FIELDS=1`. Both masked fields must fit in signed
+positive halfword lanes, and a bitwise merge can use the dot product
+only when the shifted fields do not overlap.
 
 ## Earlier ARM64 tuning runs
 

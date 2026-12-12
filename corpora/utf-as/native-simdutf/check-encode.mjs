@@ -14,17 +14,24 @@ try {
 }
 copyFileSync("corpora/utf-as/native-simdutf/batch.ts", dir + "/batch.ts");
 const variants = [];
-for (const enable of ["0", "1", "direct", "entry"]) {
+for (const enable of ["0", "1", "direct", "entry", "fields"]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
     "batch.ts", "--config", "none", "--enable", "simd", "-O3",
     "--transform", resolve("transform/lib/index.js"), "-o", file + ".wasm", "-t", file + ".wat",
   ], {
     cwd: dir,
-    env: { ...process.env, AS_SIMD_UTF_ENCODE_SUPPLEMENTARY: enable, AS_SIMD_UTF_SUPPLEMENTARY: "0" },
+    env: {
+      ...process.env,
+      AS_SIMD_UTF_ENCODE_SUPPLEMENTARY: enable === "fields" ? "1" : enable,
+      AS_SIMD_UTF_SUPPLEMENTARY: "0",
+      AS_SIMD_HALFWORD_FIELDS: enable === "fields" ? "1" : "0",
+    },
   });
-  assert.equal(readFileSync(file + ".wat", "utf8").includes("0x808080f0"), enable !== "0",
+  const text = readFileSync(file + ".wat", "utf8");
+  assert.equal(text.includes("0x808080f0"), enable !== "0",
     "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
+  assert.equal(text.includes("i32x4.dot_i16x8_s"), enable === "fields", "expected the halfword pack to become a dot product");
   const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
   });

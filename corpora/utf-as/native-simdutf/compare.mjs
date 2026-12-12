@@ -27,7 +27,8 @@ const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `${baseline}
 if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wasm`],
-  ["GP probe + SIMD", `supplementary-entry-${engine}.wasm`]);
+  ["GP probe + SIMD", `supplementary-entry-${engine}.wasm`],
+  ["Halfword dot + SIMD", `supplementary-fields-${engine}.wasm`]);
 for (const [name, file] of files) {
   const module = readFileSync(join(root, file));
   const { instance } = await WebAssembly.instantiate(module, {
@@ -43,6 +44,7 @@ const metadata = {
   pointsSha256: variants.get("SIMD code points")?.sha256,
   directSha256: variants.get("SIMD direct")?.sha256,
   entrySha256: variants.get("GP probe + SIMD")?.sha256,
+  halfwordSha256: variants.get("Halfword dot + SIMD")?.sha256,
 };
 const fixtures = new Map([
   ["ASCII", Buffer.from("The quick brown fox jumps over the lazy dog. ".repeat(456).slice(0, 20480))],
