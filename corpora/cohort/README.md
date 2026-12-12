@@ -84,6 +84,34 @@ against the requested value. Rebuild the Wago stream runner for this
 mode and use a separate results directory per phase. Unset the phase
 when replaying older captures.
 
+### Current M4 Max comparison with matched placement
+
+The build at `18ab5844` compared all 24 programs with the same buffer
+placement in plain SIMD, handwritten SIMD, and as-simd. Phase 0 starts
+at an address divisible by 64. Phase 1 starts one byte later.
+
+At 1 MiB, the table gives geometric-mean throughput in MiB/s across
+all 24 programs. The JavaScript engines compare against handwritten
+code in separate pairs.
+
+| Runtime | Phase | Plain SIMD | Handwritten SIMD | as-simd | At least 1.5× plain | At or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 19,024 | 25,748 | 47,612 | 11/24 | 24/24 |
+| V8 | 1 | 18,713 | 23,064 | 46,627 | 11/24 | 24/24 |
+| JavaScriptCore | 0 | 18,597 | 27,538 | 48,899 | 11/24 | 16/24 |
+| JavaScriptCore | 1 | 17,918 | 26,913 | 47,197 | 11/24 | 22/24 |
+| Wago | 0 | 13,805 | 28,156 | 40,550 | 23/24 | 24/24 |
+| Wago | 1 | 13,676 | 27,803 | 38,671 | 16/24 | 24/24 |
+
+At 64 KiB, the automatic JavaScriptCore `thresholdImage` rate fell
+from 102,113 to 69,073 MiB/s across the two phases.
+`lumaBrightness` fell from 106,305 to 70,204 MiB/s. At 1 MiB,
+JavaScriptCore's phase-1 simple buffer maps were generally near
+plain SIMD. Every build passed byte-level output checks, and the
+native automatic profiles passed overlap and trap checks. The M4
+ran on AC with an active background VM.
+[Per-program results and raw samples](results/matched-phases/arm64).
+
 ## Direct polyfill and optimized SWAR
 
 Set `AS_SIMD_COHORT_SWAR=1` for the build and capture to add four SIMD-free
