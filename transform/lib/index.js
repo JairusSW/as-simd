@@ -214,7 +214,8 @@ export default class AsSimdTransform extends Transform {
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
             forward: scalarBulk && forwardWordBulk }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
-            process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), popcountWidth);
+            process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), popcountWidth, injectV128 && privateMemory && speedProfile &&
+            (process.env["AS_SIMD_WORD_STEREO_STORES"] ?? (tunedWordBulk ? "1" : "0")) === "1");
         this.fallbackSources = fallback.rewritten;
         if (simdTarget() === "arm64") {
             if (engine === "wago" && fallback.fusedWordMaps)

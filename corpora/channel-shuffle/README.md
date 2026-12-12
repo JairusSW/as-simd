@@ -27,6 +27,30 @@ above** handwritten scalar. Plain SIMD led all four operations.
 The captured rounds used AC power and recorded background activity.
 [Raw samples at 64 KiB and 1 MiB](results/arm64)
 
+## Share both stereo outputs
+
+When adjacent stores select the even and odd bytes of the same two
+captured vectors, the compiler can split the channels together. Two
+stages of masked swaps partition each word. Both stores reuse that
+result in their original order. The rewrite keeps both source snapshots
+and publishes each shuffle's scratch value before its store.
+
+At 1 MiB on M4 Max, these are MiB/s per input span. Each cell gives
+plain SIMD, separate packed shuffles, handwritten scalar, and the
+automatic shared shuffle.
+
+| Store order | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Left first | 10,810 / 5,372 / 5,705 / **5,556** | 16,156 / 5,695 / 6,174 / **6,082** | 7,691 / 4,435 / 5,093 / **5,027** |
+| Right first | 10,909 / 5,313 / 5,656 / **5,606** | 17,277 / 5,736 / 6,192 / **6,024** | 7,966 / 4,526 / 5,102 / **5,203** |
+
+Across both sizes the new schedule gained **3–6% on V8**, **5–7% on
+JavaScriptCore**, and **12–15% on Wago** over separate packed shuffles.
+It stayed within **2.8%** of handwritten scalar. Both orders passed an
+independent scalar oracle, including overlapping outputs, partially
+completed writes at memory bounds, and scratch reads after a trap.
+[Stereo samples at 64 KiB and 1 MiB](results/stereo/arm64)
+
 ## Reproduce
 
 Use the [pinned benchmark input](../README.md#build-the-24-standalone-programs)
@@ -44,3 +68,9 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "build/chann
 At `-O3` the ARM64 V8, JavaScriptCore, and Wago profiles take this
 path in SIMD-free builds. Set `AS_SIMD_WORD_BYTE_ROUTING=0` to disable it
 or `1` to test it on another target.
+
+Export `AS_SIMD_CHANNEL_SUITE=stereo-byte-stores` for the stereo
+build and timing commands. Read its receipts from
+`build/stereo-byte-stores/results/$arch`. The ARM64 profiles also select
+the shared stereo schedule at `-O3`. Set `AS_SIMD_WORD_STEREO_STORES=0`
+to retain separate shuffles or `1` to test other architectures.

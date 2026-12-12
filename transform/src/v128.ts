@@ -72,6 +72,7 @@ export function injectPortableVectors(
   tuneByteDotScratch = false,
   countWordMaps: boolean | "private" = false,
   defaultPairwisePopcount?: 32 | 64,
+  stereoWordStores = false,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean } {
   let rewritten = 0;
   let automaticWordStores = false;
@@ -247,7 +248,7 @@ export function injectPortableVectors(
       const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
       const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild,
         (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps,
-        defaultPairwisePopcount);
+        defaultPairwisePopcount, stereoWordStores);
       const { helpers } = lowered;
       automaticWordStores ||= lowered.automaticWordStores;
       fusedWordMaps ||= lowered.fusedWordMaps;

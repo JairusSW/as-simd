@@ -86,7 +86,8 @@ func main() {
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
-		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "channel-shuffle")
+		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount")
+	channelShuffles := len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" || os.Args[5] == "stereo-byte-stores")
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -94,7 +95,8 @@ func main() {
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
-	mapOutputs := threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
+	mapOutputs := threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
+		os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
@@ -120,6 +122,9 @@ func main() {
 		case "channel-shuffle":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"interleaveLow", "interleaveHigh", "extractStereoRight", "splitRedGreen"}
+		case "stereo-byte-stores":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"splitStereo", "splitStereoRightFirst"}
 		case "json-structural":
 			profiles = []string{"plain", "control", "swar", "escapes", "bits"}
 			kernels = []string{"scan"}
@@ -512,7 +517,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
-			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || bulkMemory || bitmapCounts || textStatistics || mapOutputs || mapJoin || erasure) {
+			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || bulkMemory || bitmapCounts || channelShuffles || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -545,7 +550,7 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if len(os.Args) == 6 && os.Args[5] == "channel-shuffle" {
+	if channelShuffles {
 		calls = 8388608 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount") {

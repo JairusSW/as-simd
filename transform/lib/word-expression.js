@@ -14,7 +14,7 @@ import { wordHelpers } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
-import { packedByteRouting } from "./word-byte-routing.js";
+import { fuseStereoByteStores, packedByteRouting } from "./word-byte-routing.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const nontrappingMapLane = /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
 const operations = new Map([
@@ -440,7 +440,7 @@ function windowStore(window, prefix, result, store, reuseLoads) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount, stereoWordStores = false) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -669,7 +669,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         return undefined;
     };
     const laneMethod = (call) => laneCall(call)?.[0];
+    const stereoHelper = prefix + "StereoPair";
+    const recognizeStereo = stereoWordStores && source.text.includes("shuffle");
+    let fusedStereoStores = false;
     for (const fn of functions) {
+        if (recognizeStereo && statement) {
+            const fused = fuseStereoByteStores(fn, injected, operation, stereoHelper, statement);
+            fusedStereoStores ||= fused;
+        }
         const widePopcounts = pairwisePopcount && splitPopcountLocals
             ? exposeWordPopcountChains(fn, laneMethod, operation, call => wordShift(call, injected), popcountSchedule === "1")
             : undefined;
@@ -1692,13 +1699,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const privatePopcountScratch = defaultPairwisePopcount && pairwisePopcount &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
         definitions.some(def => def.includes(`${prefix}.pairwisePopcount`));
-    const privateWordScratch = privatePopcountScratch || (countWordMaps === "private" && fusedWordMapCount) ||
+    const privateStereoScratch = fusedStereoStores && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+    const privateWordScratch = privatePopcountScratch || privateStereoScratch ||
+        (countWordMaps === "private" && fusedWordMapCount) ||
         [...privateScratchHelpers].some(key => helpers.has(key));
     const inlineAll = inlineHelpers === "all" ||
         (privateWordScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
     return {
         helpers: [...(inlineAll ? definitions.map((definition) => "@inline " + definition) : definitions),
-            ...mapDefinitions],
+            ...mapDefinitions, ...(fusedStereoStores ? [
+                `@inline function ${stereoHelper}(d: usize, e: usize, a: usize, b: usize, oddFirst: bool, ` +
+                    `laneFirst: bool, laneSecond: bool): void { ${prefix}.splitStereoWords(d, e, a, b, oddFirst, laneFirst, laneSecond); }`,
+            ] : [])],
         automaticWordStores,
         fusedWordMaps: mapDefinitions.length > 0,
         privateWordScratch,

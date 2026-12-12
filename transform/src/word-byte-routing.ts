@@ -1,3 +1,9 @@
+import {
+  BlockStatement, CallExpression, CommonFlags, Expression, ExpressionStatement, FunctionDeclaration,
+  IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, Statement, VariableDeclaration, VariableStatement,
+} from "assemblyscript/dist/assemblyscript.js";
+import { genericLaneType, simpleType, walk } from "./source-tree.js";
+
 type PackedHalf = (words: string[]) => string;
 
 /** Recognize the byte routes for two-channel interleave and channel extraction. */
@@ -35,4 +41,77 @@ export function packedByteRouting(bytes: readonly number[], prefix: string): Pac
     }).join(" | "));
   }
   return halves;
+}
+
+type VectorOperation = (expr: Expression) => string | undefined;
+
+export function fuseStereoByteStores(fn: FunctionDeclaration, injected: readonly string[], vector: VectorOperation,
+  helper: string, parse: (text: string) => Statement): boolean {
+  if (!(fn.body instanceof BlockStatement)) return false;
+  const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
+  const uses = new Map<string, number>();
+  let nested = false;
+  walk(fn.body, node => {
+    if (node instanceof FunctionDeclaration) nested = true;
+    if (node instanceof VariableStatement) for (const decl of node.declarations) pointers.delete(decl.name.text);
+    if (node instanceof IdentifierExpression) uses.set(node.text, (uses.get(node.text) ?? 0) + 1);
+  });
+  if (nested) return false;
+  const pointer = (expr: Expression) => expr instanceof IdentifierExpression && pointers.has(expr.text);
+  const single = (stmt: Statement) => stmt instanceof VariableStatement && stmt.declarations.length === 1
+    ? stmt.declarations[0] : undefined;
+  const read = (decl: VariableDeclaration | undefined) => {
+    if (!decl) return;
+    const load = decl.initializer;
+    if (!(decl.flags & CommonFlags.Const) || (decl.type && !simpleType(decl.type, "v128")) ||
+        uses.get(decl.name.text) !== 3 || !(load instanceof CallExpression) ||
+        vector(load) !== "load" || load.args.length !== 1 || !pointer(load.args[0])) return;
+    return { name: decl.name.text, ptr: load.args[0] };
+  };
+  const write = (stmt: Statement, first: string, second: string) => {
+    const store = stmt instanceof ExpressionStatement ? stmt.expression : undefined;
+    if (!(store instanceof CallExpression) || vector(store) !== "store" ||
+        store.args.length !== 2 || !pointer(store.args[0])) return;
+    const shuffle = store.args[1];
+    if (!(shuffle instanceof CallExpression) || shuffle.args.length !== 18 ||
+        !(shuffle.expression instanceof PropertyAccessExpression) || shuffle.expression.property.text !== "shuffle" ||
+        !(shuffle.expression.expression instanceof IdentifierExpression)) return;
+    const ns = shuffle.expression.expression.text;
+    const laneScratch = ns === "i8x16" && !shuffle.typeArguments?.length;
+    const laneType = ns === "v128" && genericLaneType(shuffle);
+    if (!injected.includes(ns) || (!laneScratch && laneType !== "i8" && laneType !== "u8")) return;
+    const [a, b, ...lanes] = shuffle.args;
+    if (!(a instanceof IdentifierExpression) || a.text !== first ||
+        !(b instanceof IdentifierExpression) || b.text !== second ||
+        !(lanes[0] instanceof IntegerLiteralExpression)) return;
+    const parity = i64_to_f64(lanes[0].value);
+    if ((parity !== 0 && parity !== 1) ||
+        !lanes.every((lane, index) => lane instanceof IntegerLiteralExpression &&
+          i64_to_f64(lane.value) === index * 2 + parity)) return;
+    return { ptr: store.args[0], parity, laneScratch };
+  };
+  let changed = false;
+  walk(fn.body, node => {
+    if (!(node instanceof BlockStatement)) return;
+    const { statements } = node;
+    for (let index = 0; index + 2 < statements.length; ++index) {
+      const start = statements[index];
+      const pair = start instanceof VariableStatement && start.declarations.length === 2 ? start.declarations : undefined;
+      const store = index + (pair ? 1 : 2);
+      if (store + 1 >= statements.length) break;
+      const a = read(pair?.[0] ?? single(start));
+      const b = read(pair?.[1] ?? single(statements[index + 1]));
+      if (!a || !b || a.name === b.name) continue;
+      const first = write(statements[store], a.name, b.name);
+      const second = write(statements[store + 1], a.name, b.name);
+      if (!first || !second || first.parity === second.parity) continue;
+      const replacement = parse(`${helper}(0, 0, 0, 0, ` +
+        `${first.parity === 1}, ${first.laneScratch}, ${second.laneScratch});`) as ExpressionStatement;
+      const call = replacement.expression as CallExpression;
+      call.args.splice(0, 4, first.ptr, second.ptr, a.ptr, b.ptr);
+      statements.splice(index, store + 2 - index, replacement);
+      changed = true;
+    }
+  });
+  return changed;
 }

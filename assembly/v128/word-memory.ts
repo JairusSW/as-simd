@@ -42,6 +42,35 @@ export { v128_swar as lane } from "./fallback";
   return u32(word | (word >> 16));
 }
 
+@inline function separateStereoWord(word: u64): u64 {
+  let moved = (word ^ (word >> 8)) & 0x0000ff000000ff00;
+  word ^= moved ^ (moved << 8);
+  moved = (word ^ (word >> 16)) & 0x00000000ffff0000;
+  return word ^ moved ^ (moved << 16);
+}
+
+@inline export function splitStereoWords(
+  first: usize, second: usize, a: usize, b: usize,
+  oddFirst: bool, firstLaneScratch: bool, secondLaneScratch: bool,
+): void {
+  const al = load<u64>(a), ah = load<u64>(a, 8);
+  remember(ah);
+  const bl = load<u64>(b), bh = load<u64>(b, 8);
+  remember(bh);
+  const a0 = separateStereoWord(al), a1 = separateStereoWord(ah);
+  const b0 = separateStereoWord(bl), b1 = separateStereoWord(bh);
+  const evenLo = u64(u32(a0)) | (a1 << 32), oddLo = (a0 >> 32) | (a1 & 0xffffffff00000000);
+  const evenHi = u64(u32(b0)) | (b1 << 32), oddHi = (b0 >> 32) | (b1 & 0xffffffff00000000);
+  const firstHi = oddFirst ? oddHi : evenHi;
+  if (firstLaneScratch) remember_i8x16_high(firstHi);
+  else remember(firstHi);
+  write(first, oddFirst ? oddLo : evenLo, firstHi);
+  const secondHi = oddFirst ? evenHi : oddHi;
+  if (secondLaneScratch) remember_i8x16_high(secondHi);
+  else remember(secondHi);
+  write(second, oddFirst ? evenLo : oddLo, secondHi);
+}
+
 @inline function broadcastProduct(word: u64, factor: u64, bias: u64): u64 {
   const even: u64 = 0x0000ffff0000ffff;
   // A 16-bit product plus a 16-bit bias still fits one 32-bit slot.

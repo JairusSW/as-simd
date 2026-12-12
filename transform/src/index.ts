@@ -231,6 +231,8 @@ export default class AsSimdTransform extends Transform {
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined,
       countWordMaps && (privateMapCountScratch ? "private" : true),
       popcountWidth,
+      injectV128 && privateMemory && speedProfile &&
+        (process.env["AS_SIMD_WORD_STEREO_STORES"] ?? (tunedWordBulk ? "1" : "0")) === "1",
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {
