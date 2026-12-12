@@ -56,6 +56,11 @@ const patternOptions = ["--use", "HAND=0"];
 compile("pattern-plain", patternOptions, patternFixture);
 assert.equal(compile("pattern-auto", [...patternOptions, ...flags], patternFixture)
   .match(/memory\.copy/g)?.length, 4);
+for (const [name, extra] of [
+  ["pattern-shared", ["--enable", "threads", "--sharedMemory", "--maximumMemory", "8"]],
+  ["pattern-no-bulk", ["--disable", "bulk-memory"]],
+])
+  assert.doesNotMatch(compile(name, [...patternOptions, ...flags, ...extra], patternFixture), /memory\.(?:copy|fill)/);
 execFileSync(process.execPath, [
   "corpora/bulk-memory/check-pattern.mjs", out + "/pattern-plain.wasm", out + "/pattern-auto.wasm",
 ], { stdio: "inherit" });

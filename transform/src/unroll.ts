@@ -340,7 +340,8 @@ function pointerTerminatedLoop(
 
 export class VectorLoopUnroller {
   private readonly reverseBulk: boolean;
-  private readonly patternFill: boolean;
+  private readonly forwardPatterns: boolean;
+  private readonly reversePatterns: boolean;
 
   constructor(private readonly module: b.Module, speedBuild = false) {
     const engine = process.env["AS_SIMD_ENGINE"];
@@ -348,8 +349,10 @@ export class VectorLoopUnroller {
       (engine === "v8" || engine === "jsc" || engine === "wago");
     this.reverseBulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
       (process.env["AS_SIMD_REVERSE_BULK"] ?? (tunedReverse ? "1" : "0")) === "1";
-    this.patternFill = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
-      process.env["AS_SIMD_PATTERN_FILL"] === "1";
+    const patterns = process.env["AS_SIMD_BULK_MEMORY"] === "0" ? "0" :
+      process.env["AS_SIMD_PATTERN_FILL"] ?? (tunedReverse ? "reverse" : "0");
+    this.forwardPatterns = patterns === "1";
+    this.reversePatterns = this.forwardPatterns || patterns === "reverse";
   }
 
   rewrite(
@@ -358,9 +361,9 @@ export class VectorLoopUnroller {
   ): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
-    const patternFunc = this.patternFill ? func : undefined;
-    if (!tail && (this.reverseBulk || patternFunc)) {
-      const reverse = bulkReverseVectorMemory(this.module, expr, this.reverseBulk, patternFunc);
+    const patternFunc = this.forwardPatterns ? func : undefined;
+    if (!tail && (this.reverseBulk || this.reversePatterns)) {
+      const reverse = bulkReverseVectorMemory(this.module, expr, this.reverseBulk, this.reversePatterns ? func : undefined);
       if (reverse !== expr) return reverse;
     }
     const header = node<b.BlockInfo>(loop.body, b.BlockId);

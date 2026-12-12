@@ -88,3 +88,42 @@ Use `AS_SIMD_HALFWORD_SUITE=reverse-word-bulk`, pass buffer sizes
 `build/reverse-word-bulk/results` in the commands above. Use
 `AS_SIMD_REVERSE_WORD_BULK=0` to disable the SIMD-free rewrite
 or `1` to try it on another target.
+
+## Repeated vectors
+
+For a loop that writes the same 16-byte pattern, as-simd can store
+four copies first, then double the initialized region with
+`memory.copy` until the span is full. This covers constant audio
+samples, a broadcast pixel, and records captured before the loop.
+The fast path requires an in-bounds private-memory span of at least
+4 KiB. The original stores handle shorter spans and preserve writes
+before a trap.
+
+Backward record fill at 64 KiB on M4 Max, in MiB/s of output:
+
+| Runtime | Previous as-simd | Automatic bulk fill | Handwritten bulk fill |
+| --- | ---: | ---: | ---: |
+| V8 | 41,517 | **98,330** | 101,252 |
+| JavaScriptCore | 57,281 | **105,099** | 102,892 |
+| Wago | 41,463 | **69,432** | 69,078 |
+
+That is **1.67–2.37×** the previous transform. The gain at 1 MiB
+was **18–55%**. Forward fills had mixed results against the
+existing vector loop scheduler. ARM64 V8, JavaScriptCore, and
+Wago now select bulk expansion for backward fills at `-O3`.
+Their generated backward loop matches the measured loop.
+The capture at `e6fde996` recorded AC power and background VM
+and Docker activity. [Raw samples across all four kernels and three sizes](results/pattern-arm64)
+
+```sh
+npm run build:transform
+sh corpora/bulk-memory/build-pattern.sh arm64
+export AS_SIMD_HALFWORD_SUITE=pattern-fill
+out=build/pattern-fill/results
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: repeated vector fills' -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 4096 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+Set `AS_SIMD_PATTERN_FILL=1` to test both directions, `reverse`
+for backward fills only, or `0` to disable the rewrite.
