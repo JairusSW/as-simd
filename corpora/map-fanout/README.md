@@ -824,3 +824,46 @@ with an 8 MiB round and two outputs in `corpora/applications/run.mjs`.
 The scratch study used `b7b0fc24` with `AS_SIMD_WORD_SCRATCH=1` and
 `AS_SIMD_WORD_SCRATCH=private`. Set `AS_SIMD_WORD_SCRATCH=0` on the current
 build to reproduce the unlocalized V8 module.
+
+#### Retaining floating-point lanes
+
+SIMD-free builds previously packed every intermediate float result back into
+two integer words. The optimizer now keeps dependent arithmetic in scalar
+`f32` or `f64` locals and packs the final value. It materializes the words for
+integer consumers and publishes scratch before a possible trap. In the M4
+V8 module, conversions from integer bits to f32 fell from 36 to 8 and
+conversions back fell from 32 to 4 in the exported kernel.
+
+Rates are MiB/s across the complete preview and fingerprint workload at
+64 KiB on M4 Max. V8 and JavaScriptCore use separate paired runs for
+the native and handwritten comparisons.
+
+| Runtime | Previous automatic fallback → Scalar lanes | Native SIMD | Handwritten scalar |
+| --- | ---: | ---: | ---: |
+| V8 | 1,421 → 3,610 (2.54×) | 5,345 | 5,361 |
+| JavaScriptCore | 1,551 → 4,374 (2.82×) | 7,408 | 6,083 |
+| Wago | 863 → 2,554 (2.96×) | 5,349 | 3,510 |
+
+The gains held at 1 MiB at 2.53×, 2.80×, and 2.97×, respectively. The
+M4 was on AC power with background VM activity. The automatic builds
+matched the measured modules byte for byte.
+[Raw samples](float-lanes-results).
+
+```sh
+npm run build:transform
+node transform/__tests__/float-lanes.test.mjs
+arch=arm64
+out=build/map-fanout/float-fingerprint/float-lanes/results-$arch
+for engine in v8 jsc wago; do
+  sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine" lanes
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: scalar float lanes $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
+    "$out" --fingerprint-lanes 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-lanes
+```
+
+Set `AS_SIMD_WORD_FLOAT_LANES=0` to restore packed intermediates. The
+builder labels that control `auto.wasm` and the current default
+`lanes.wasm`. Pass `corpora/map-fanout/float-lanes-results` as the report
+directory to replay the archive against those builds.

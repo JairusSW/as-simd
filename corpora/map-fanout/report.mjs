@@ -7,18 +7,21 @@ import { gunzipSync } from "node:zlib";
 const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
   ["--direct", "--preset", "--join", "--statistics", "--fingerprint", "--fingerprint-sources",
-    "--fingerprint-pipeline", "--fingerprint-float", "--fingerprint-fallback"].includes(mode));
+    "--fingerprint-pipeline", "--fingerprint-float", "--fingerprint-fallback", "--fingerprint-lanes"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
 const sharedSources = mode === "--fingerprint-sources";
 const pipeline = mode === "--fingerprint-pipeline";
 const fallback = mode === "--fingerprint-fallback";
-const floating = mode === "--fingerprint-float" || fallback;
+const floatLanes = mode === "--fingerprint-lanes";
+const floating = mode === "--fingerprint-float" || fallback || floatLanes;
 const fingerprint = mode === "--fingerprint" || sharedSources || pipeline || floating;
 const joined = mode === "--join";
 const statistics = mode === "--statistics";
 const extended = joined || statistics;
-const profiles = fallback
+const profiles = floatLanes
+  ? ["plain", "hand", "auto", "lanes"]
+  : fallback
   ? ["plain", "direct", "hand", "default", "words", "inline", "auto"]
   : floating
   ? ["plain", "direct", "hand", "default", "grouped", "extract", "pipeline-index", "pipeline-vector", "pipeline-shared", "pipeline-first"]
@@ -57,12 +60,13 @@ for (const file of readdirSync(results)) {
   if (!match) continue;
   const [, arch, engine, comparison, size] = match;
   const bytes = Number(size);
-  const roundBytes = fallback ? 8388608 :
+  const roundBytes = fallback || floatLanes ? 8388608 :
     mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432;
   const calls = roundBytes / bytes;
   const inputMiB = calls * bytes / 1048576;
   const modules = fingerprint ? process.env.AS_SIMD_FINGERPRINT_MODULES ??
-    (fallback ? "build/map-fanout/float-fingerprint/fallback" :
+    (floatLanes ? "build/map-fanout/float-fingerprint/float-lanes" :
+      fallback ? "build/map-fanout/float-fingerprint/fallback" :
       floating ? "build/map-fanout/float-fingerprint" : pipeline ? "build/map-fanout/fingerprint-pipeline" :
       sharedSources ? "build/map-fanout/fingerprint-sources" : "build/map-fanout/fingerprint") :
     process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
