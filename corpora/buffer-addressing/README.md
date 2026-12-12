@@ -227,3 +227,32 @@ capture phases 2, 4, and 8 under one lock. Save the results under
 `build/lane-alignment/results` and replay them with the same reporter.
 `AS_SIMD_ALIGN_LANE_MAPS=4` or `8` selects an experimental width.
 `AS_SIMD_ALIGN_LANE_MAPS=0` disables the alignment fast path.
+
+### Different input and output phases
+
+For single-input maps with a wider lane or constant period, the ARM64
+JavaScriptCore profile aligns the destination even when the input has
+a different phase. Wago prefers the destination and aligns the input
+when the destination is already aligned or cannot be shifted by a
+complete lane period. Both profiles keep the shared-phase requirement
+for two-input maps. The disjoint-span and bounds checks apply to every
+layout.
+
+At 64 KiB on M4 Max, when the input was aligned and the destination
+started four bytes later modulo 16, aligning the stores raised
+JavaScriptCore PCM magnitude from **75,074 to 96,402 MiB/s** and
+float gain from **73,944 to 95,421 MiB/s**. With the destination
+already aligned, aligning the loads cut those JavaScriptCore rates
+by 27–30%. On Wago, with the destination already aligned,
+aligning the loads improved PCM magnitude and float gain by
+8–9% at 1 MiB. The one-sided two-input schedules frequently lost
+throughput. The M4 capture ran on AC power with background activity.
+[Load- and store-alignment samples](alignment-anchor-results/arm64).
+
+Build with `sh corpora/buffer-addressing/build-alignment.sh arm64 anchor`
+and rebuild the pinned Wago runner. Use the commands above with
+`--alignment-anchor`, saving the captures under `build/alignment-anchor/results`.
+Set `AS_SIMD_BUFFER_PHASE` and `AS_SIMD_OUTPUT_SKEW` to 0 and 4,
+4 and 12, 4 and 4, or 8 and 8. The reporter verifies both actual
+address phases. `AS_SIMD_ALIGNMENT_ANCHOR=store` or `load` selects the
+corresponding experimental policy.

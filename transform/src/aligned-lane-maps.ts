@@ -63,8 +63,9 @@ class ByteOffset extends ExpressionRewriter {
 
 /** For disjoint lane maps, overlapping edge stores can cover the unaligned ends. */
 export function alignLaneMap(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, { width, minBlocks, maxSources, wideLanes }: {
+  label: string, { width, minBlocks, maxSources, wideLanes, side, unarySide }: {
     width: number; minBlocks: number; maxSources: number; wideLanes: boolean;
+    side: "shared" | "load" | "store" | "either"; unarySide?: "store" | "either";
   },
   fallback: () => number): number {
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
@@ -117,6 +118,10 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
   }
   const period = lanePeriod(store.value);
   if (!period || !sources.size || sources.size > maxSources) return 0;
+  const first = sources.values().next().value!;
+  const selected = period > 1 && sources.size === 1 && unarySide ? unarySide :
+    side === "either" && sources.size > 1 ? "shared" : side;
+  const anchor = selected === "load" ? first : dst;
 
   const raw = b as unknown as { _BinaryenFunctionAddVar(f: number, type: number): number };
   const slot = (type: number) => raw._BinaryenFunctionAddVar(func, type);
@@ -128,15 +133,24 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
   const address = (index: number) => m.i64.extend_u(get(index));
   const end = (index: number) => m.i64.add(address(index), length());
   const fits = (index: number) => m.i64.le_u(end(index), m.local.get(limit, b.i64));
-  const phase = () => m.i32.and(get(dst), c(15));
+  const phaseOf = (index: number) => m.i32.and(get(index), c(15));
+  const phaseSlot = selected === "either" ? slot(b.i32) : undefined;
+  const phase = () => phaseSlot === undefined ? phaseOf(anchor) : get(phaseSlot);
+  const laneAligned = (index: number) => m.i32.eqz(m.i32.and(get(index), c(period - 1)));
+  const nonzero = (value: number) => m.i32.ne(value, c(0));
+  const phaseTest = () => nonzero(phaseSlot === undefined ? phase() :
+    m.local.tee(phaseSlot, m.select(m.i32.and(nonzero(phaseOf(dst)), laneAligned(dst)),
+      phaseOf(dst), phaseOf(first)), b.i32));
   let safe = m.i32.and(fits(dst), m.i64.lt_u(length(), m.i64.const(0x100000000n)));
-  if (period > 1) safe = m.i32.and(safe, m.i32.eqz(m.i32.and(get(dst), c(period - 1))));
+  if (period > 1) safe = m.i32.and(safe, phaseSlot === undefined ? laneAligned(anchor) :
+    m.i32.eqz(m.i32.and(phase(), c(period - 1))));
   for (const src of sources) {
-    const samePhase = m.i32.eq(m.i32.and(get(src), c(15)), phase());
     const apart = m.i32.or(m.i64.le_u(end(dst), address(src)), m.i64.le_u(end(src), address(dst)));
-    safe = m.i32.and(safe, m.i32.and(fits(src), m.i32.and(samePhase, apart)));
+    const compatible = (selected === "shared" || selected === "load") && src !== anchor
+      ? m.i32.and(m.i32.eq(phaseOf(src), phase()), apart) : apart;
+    safe = m.i32.and(safe, m.i32.and(fits(src), compatible));
   }
-  const guard = m.if(m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), m.i32.ne(phase(), c(0))), m.block(null, [
+  const guard = m.if(m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), phaseTest()), m.block(null, [
     m.local.set(bytes, m.i64.shl(m.i64.extend_u(get(count)), m.i64.const(4))),
     m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
     safe,

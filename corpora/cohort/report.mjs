@@ -93,6 +93,7 @@ for (const sizeText of stocks) {
           assert.equal(row.length, size);
           assert.equal(row.callsPerRound, calls);
           assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);
+          assert.equal(row.outputPhases, undefined);
           assert.deepEqual(row.moduleSha256, i ? hashes.toReversed() : hashes);
           assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
           return [row.name, [0, 1].map(j => median(row.samples.map(sample => sample[i ? 1 - j : j])))];

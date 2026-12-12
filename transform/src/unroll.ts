@@ -401,9 +401,13 @@ export class VectorLoopUnroller {
       (alignedEngine === "jsc" || alignedEngine === "wago");
     const width = alignedPreset ? 4 : Number(alignment);
     if (align && header && !tail && body.length && [4, 8].includes(width)) {
+      const anchor = process.env["AS_SIMD_ALIGNMENT_ANCHOR"];
       const options = { width, minBlocks: alignedPreset ? 4096 : 32,
         maxSources: alignedPreset && alignedEngine === "wago" ? 1 : 2,
-        wideLanes: alignedPreset || laneAlignment !== undefined };
+        wideLanes: alignedPreset || laneAlignment !== undefined,
+        side: anchor === "load" || anchor === "store" || anchor === "either" ? anchor : "shared",
+        unarySide: alignedPreset && anchor === undefined ? alignedEngine === "wago" ? "either" : "store" : undefined,
+      } as const;
       const fast = alignLaneMap(this.module, func, body, counterIndex, savedIndex, loop.name, options,
         () => this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, sparse, false));
       if (fast) return fast;

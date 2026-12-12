@@ -42,6 +42,15 @@ func main() {
 		}
 		phase = value
 	}
+	skew := -1
+	if text, ok := os.LookupEnv("AS_SIMD_OUTPUT_SKEW"); ok {
+		value, err := strconv.Atoi(text)
+		if err != nil || value < 0 || value > 15 || strconv.Itoa(value) != text ||
+			phase < 0 || len(os.Args) != 6 || os.Args[5] != "alignment-anchor" {
+			panic("AS_SIMD_OUTPUT_SKEW requires a buffer phase and the alignment-anchor suite")
+		}
+		skew = value
+	}
 	length := 65536
 	profiles := []string{"native", "x64-wago-0", "x64-wago-4", "x64-wago-8"}
 	kernels := []string{"pcmMix", "pcmResidual", "lumaBlend", "morphologyHorizontalMax",
@@ -342,6 +351,9 @@ func main() {
 		case "lane-alignment":
 			profiles = []string{"control", "align4", "align8"}
 			kernels = []string{"pcmMix", "pcmResidual", "pcmMagnitude", "vectorGain", "vectorBias", "complexConjugate"}
+		case "alignment-anchor":
+			profiles = []string{"control", "store4", "load4"}
+			kernels = []string{"pcmMix", "pcmResidual", "pcmMagnitude", "vectorGain", "vectorBias", "complexConjugate"}
 		case "cohort", "current-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
@@ -400,7 +412,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || suite == "byte-alignment" || suite == "lane-alignment" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
 			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -473,6 +485,9 @@ func main() {
 	}
 	if mapOutputs || erasure {
 		outSize *= 2
+	}
+	if skew >= 0 {
+		outputOffset += skew
 	}
 	allocation := outputOffset + 2*length
 	if mapJoin {
@@ -633,6 +648,9 @@ func main() {
 			}
 			if phase >= 0 {
 				receipt["bufferPhase"] = v.args[1] & 63
+			}
+			if skew >= 0 {
+				receipt["outputPhase"] = v.args[0] & 63
 			}
 			must(out.Encode(receipt))
 		}

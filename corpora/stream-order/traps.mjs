@@ -56,7 +56,12 @@ for (const name of Object.keys(variants[0]).filter(
   if (largeGroups) {
     cases.push(
       ...[1, 2, 4, 7, 8, 15].map(phase => [[phase, 70016 + phase, 140032 + phase], 257]),
+      ...[0, 2, 4, 8].flatMap(phase => [[phase + 4, 70016 + phase, 140032 + phase],
+        [phase, 70020 + phase, 140036 + phase], [phase, 70020 + phase, 140032 + phase]]
+        .map(offsets => [offsets, 257])),
       ...[4095, 4096, 4097].map(count => [[1, 70017, 140033], count]),
+      ...[[4, 70016, 140032], [0, 70020, 140036], [8, 70020, 140036], [0, 70024, 140040]]
+        .map(offsets => [offsets, 4096]),
       [[70017, 70001, 140001], 257],
       [[1, 70017, windowSize - 16 * 257 + 1], 257],
       ...[127, 128, 129, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097].map(count => [[1, 70003, 140005], count]),

@@ -22,6 +22,10 @@ const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
 const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
 const phase = phaseText === undefined ? undefined : Number(phaseText);
 assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase < 64 && String(phase) === phaseText));
+const skewText = process.env.AS_SIMD_OUTPUT_SKEW;
+const skew = skewText === undefined ? undefined : Number(skewText);
+assert.ok(skew === undefined || (phase !== undefined && outputAlias === undefined && outputSpans === 1 &&
+  Number.isInteger(skew) && skew >= 0 && skew < 16 && String(skew) === skewText));
 const padding = phase === undefined ? 0 : 63;
 const aliasFirst = outputAlias === "first-input";
 assert.ok(outputAlias === undefined || (aliasFirst && outputSpans === 1) ||
@@ -36,6 +40,7 @@ const provenance = {
 };
 if (outputAlias) provenance.outputAlias = outputAlias;
 if (phase !== undefined) provenance.bufferPhases = [];
+if (skew !== undefined) provenance.outputPhases = [];
 const variants = [];
 for (const path of [baseline, candidate]) {
   const wasm = readFileSync(path);
@@ -51,7 +56,7 @@ for (const path of [baseline, candidate]) {
   const threeInputs = outputSpans === 2 &&
     Object.entries(exports).some(([name, fn]) => !name.startsWith("__") && typeof fn === "function" && fn.length === 6);
   const inputBytes = threeInputs ? length * 3 + 32 : length * 2 + 16;
-  const outputOffset = threeInputs ? inputBytes : length * 3;
+  const outputOffset = (threeInputs ? inputBytes : length * 3) + (skew ?? 0);
   const capacity = outputOffset + outputSpans * length + 65536;
   const allocation = capacity + padding;
   const start = exports.__new
@@ -59,6 +64,7 @@ for (const path of [baseline, candidate]) {
     : exports.memory.grow(Math.ceil(allocation / 65536)) * 65536;
   const base = phase === undefined ? start : start + ((phase - start) & 63);
   if (phase !== undefined) provenance.bufferPhases.push(base & 63);
+  if (skew !== undefined) provenance.outputPhases.push((base + outputOffset) & 63);
   const view = () => new Uint8Array(exports.memory.buffer, base, capacity);
   const bytes = view();
   for (let i = 0; i < inputBytes; i++)
