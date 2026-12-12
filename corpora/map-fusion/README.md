@@ -71,6 +71,11 @@ At 1 MiB on M4 Max, the geometric means of the forward and reverse median rates 
 
 The luma chain gained 29–41% at 1 MiB and 17–21% at 64 KiB over prior SWAR. The 1 MiB fused SWAR rates were 0.21–0.43× plain SIMD and 0.07–0.18× handwritten SIMD across the three chains.
 
+The default ARM64 V8 and JavaScriptCore profiles keep four-stage in-place
+chains with signed saturating arithmetic separate. This retains the
+original loop structure for the PCM chain, which slowed down in the
+measured fused build. Set `AS_SIMD_WORD_MAP_FUSION=1` to force fusion.
+
 The 1 MiB Ryzen 7 7800X3D run used Node 26.10.0, Bun 1.3.14 and Wago. The JavaScript snapshots recorded light desktop and network activity. [Raw Ryzen samples](word-chain-results/x64).
 
 | Engine | PCM mix | Luma mask | Float blend |

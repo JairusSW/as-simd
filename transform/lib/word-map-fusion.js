@@ -1,5 +1,6 @@
 import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, FloatLiteralExpression, ForStatement, IdentifierExpression, IntegerLiteralExpression, Node, UnaryPostfixExpression, UnaryPrefixExpression, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
+import { simdTarget } from "./target.js";
 function name(expr) {
     return expr instanceof IdentifierExpression ? expr.text : undefined;
 }
@@ -82,6 +83,9 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse) {
         return;
     const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
     const bounds = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "u32")).map(p => p.name.text));
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
+        (engine === "v8" || engine === "jsc");
     walk(fn.body, node => {
         if (node instanceof VariableDeclaration) {
             pointers.delete(node.name.text);
@@ -115,6 +119,11 @@ export function fuseWordMaps(fn, stores, prefix, definitions, parse) {
         }
         if (stages.length < 2)
             continue;
+        if (avoidLongSaturation && stages.length === 4 && outputs.size < stages.length &&
+            stages.some(map => map.store.signedSaturation)) {
+            index += stages.length - 1;
+            continue;
+        }
         const tag = `${prefix}Map${definitions.length}`;
         const span = `${tag}Span`, limit = `${tag}Limit`, offset = `${tag}Offset`, i = `${tag}Index`;
         const end = (pointer) => `u64(${pointer}) + ${span}`;

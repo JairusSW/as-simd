@@ -10,6 +10,7 @@ export type WordMapStore = {
     loads: WordMapLoad[];
     store: string;
     result: string;
+    signedSaturation: boolean;
 };
 export declare function wordMapOffset(expr: Expression | null | undefined, index?: string): boolean;
 export declare function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallExpression, WordMapStore>, prefix: string, definitions: string[], parse: (text: string) => Statement): void;

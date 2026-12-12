@@ -5,6 +5,7 @@ import {
   UnaryPostfixExpression, UnaryPrefixExpression, VariableDeclaration, VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
+import { simdTarget } from "./target.js";
 
 export type WordMapLoad = { argument: number; step: number; word: string };
 export type WordMapStore = {
@@ -13,6 +14,7 @@ export type WordMapStore = {
   loads: WordMapLoad[];
   store: string;
   result: string;
+  signedSaturation: boolean;
 };
 
 function name(expr: Expression | null): string | undefined {
@@ -93,6 +95,9 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
   if (stores.size < 2 || !(fn.body instanceof BlockStatement)) return;
   const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
   const bounds = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "u32")).map(p => p.name.text));
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
+    (engine === "v8" || engine === "jsc");
   // Pointer and count parameters must resolve to the original definitions.
   walk(fn.body, node => {
     if (node instanceof VariableDeclaration) {
@@ -121,6 +126,13 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       stages.push(next);
     }
     if (stages.length < 2) continue;
+    // Deep in-place saturation chains lost throughput on ARM64 V8 and JSC.
+    // Keep these passes separate unless the deployment explicitly requests fusion.
+    if (avoidLongSaturation && stages.length === 4 && outputs.size < stages.length &&
+        stages.some(map => map.store.signedSaturation)) {
+      index += stages.length - 1;
+      continue;
+    }
     const tag = `${prefix}Map${definitions.length}`;
     const span = `${tag}Span`, limit = `${tag}Limit`, offset = `${tag}Offset`, i = `${tag}Index`;
     const end = (pointer: string) => `u64(${pointer}) + ${span}`;

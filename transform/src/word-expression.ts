@@ -905,6 +905,7 @@ export function lowerWordExpressions(
       const argTypes = store ? ["usize"] : [];
       const steps: string[] = [];
       let mapLoads: WordMapLoad[] | undefined = mapStores && store && !offsetStore && !wide ? [] : undefined;
+      let mapSignedSaturation = false;
       const floats = store && scalarFloats ? new FloatWords(steps, prefix) : undefined;
       const products = affineFusion
         ? new Map<Expression, { index: number; operands: string[] }>() : undefined;
@@ -1212,6 +1213,7 @@ export function lowerWordExpressions(
             low = packedAdd32(operands.filter((_, i) => i % 2 === 0), add32 === "carry");
             high = packedAdd32(operands.filter((_, i) => i % 2 !== 0), add32 === "carry");
           } else {
+            mapSignedSaturation ||= !!mapLoads && /^(?:add|sub)_sat<i(?:8|16)>$/.test(method);
             const broadcast = broadcastMultiply && method === "mul<i16>"
               ? terms.findIndex(halfwordSplat) : -1;
             const bias = affineFusion && method === "add<i16>"
@@ -1397,7 +1399,8 @@ export function lowerWordExpressions(
       node.args = args;
       node.typeArguments = null;
       if (mapLoads?.length && !window)
-        mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction, result });
+        mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction,
+          result, signedSaturation: mapSignedSaturation });
       if (store && automaticHelpers && expandedVectorHelper) automaticWordStores = true;
     };
     if (declarations && statement && fn.body instanceof BlockStatement) {

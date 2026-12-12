@@ -8,13 +8,17 @@ const path = `${dir}/input.ts`;
 const source = integer => `
 import { v128_swar } from "../../assembly/v128/fallback";
 
-${integer ? "" : `
 @inline function normalize(x: v128): v128 {
   const half = f32x4.mul(v128.or(v128.and(x, i32x4.splat(0x7fffff)), i32x4.splat(0x3f800000)), f32x4.splat(0.5));
   return f32x4.sub(half, f32x4.splat(0.75));
-}`}
+}
+
+@inline function halve(x: v128): v128 {
+  return i16x8.shr_s(x, 1);
+}
 
 export function scratch(): u64 { return v128_swar.take_hi(); }
+export function resetScratch(): void { v128_swar(0, 0); }
 
 export function pair(left: usize, right: usize, input: usize, blocks: u32): void {
   for (let i: u32 = 0; i < blocks; i++) {
@@ -85,6 +89,25 @@ export function self(dst: usize, side: usize, input: usize, blocks: u32): void {
     v128.store(dst + offset, v128.xor(v128.load(dst + offset), v128.load(side + offset)));
   }
 }
+
+export function signedChain(dst: usize, a: usize, b: usize, blocks: u32): void {
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, i16x8.add_sat_s(v128.load(a + offset), v128.load(b + offset)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, halve(v128.load(dst + offset)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, i16x8.min_s(v128.load(dst + offset), i16x8.splat(11000)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, i16x8.max_s(v128.load(dst + offset), i16x8.splat(-11000)));
+  }
+}
 `;
 
 async function build(mode, integer) {
@@ -104,14 +127,16 @@ async function build(mode, integer) {
   const text = readFileSync(wat, "utf8");
   const body = kernel => new RegExp(`^ \\(func \\$\\S*\/${kernel} [^]*?\\n \\)`, "m").exec(text)?.[0] ?? "";
   const loops = kernel => (body(kernel).match(/\bloop \$/g) ?? []).length;
-  return { api: instance.exports, base, bytes, loops, body };
+  return { api: instance.exports, base, loops, body };
 }
 
 for (const integer of [false, true]) {
   const [control, automatic, forced, shared] = await Promise.all(["control", "default", "forced", "shared"].map(mode => build(mode, integer)));
   assert.equal(control.loops("pair"), 2);
   assert.equal(automatic.loops("pair"), 3);
-  assert.deepEqual(automatic.bytes, forced.bytes);
+  assert.equal(forced.loops("pair"), 3);
+  assert.equal(automatic.loops("signedChain"), 4);
+  assert.equal(forced.loops("signedChain"), 5);
   assert.equal(shared.loops("pair"), 2);
   assert.equal(control.loops("chain"), 4);
   assert.equal(automatic.loops("chain"), 5);
@@ -138,6 +163,7 @@ for (const integer of [false, true]) {
   function run({ api, base }, offsets, blocks, kernel = "pair") {
     const data = new Uint8Array(api.memory.buffer, base, capacity);
     for (let i = 0; i < data.length; i++) data[i] = (54 + i * 19 + (i >> 7)) & 255;
+    api.resetScratch();
     let trap = false;
     try {
       api[kernel](...offsets.map(offset => base + offset), blocks);
@@ -158,6 +184,8 @@ for (const integer of [false, true]) {
         `in place ${blocks} ${offsets}`);
       assert.deepEqual(run(automatic, offsets, blocks, "self"), run(control, offsets, blocks, "self"),
         `self ${blocks} ${offsets}`);
+      assert.deepEqual(run(forced, offsets, blocks, "signedChain"), run(control, offsets, blocks, "signedChain"),
+        `signed chain ${blocks} ${offsets}`);
     }
   }
   for (const blocks of [0, 1, 3, 13, 65, 129, 0xffffffff]) {
