@@ -4,11 +4,11 @@ const range = "serializeStringRangeReservedAt_SIMD";
 const medium = "serializeMediumStringReservedAt_SIMD";
 const suffix = "/serialize/simd/string.ts";
 const relevant = new Set([
-    range, medium, "copyCleanUnicode", "hasStringSpecial",
+    range, medium, "copyCleanUnicode", "copyCleanAfterEscape", "hasStringSpecial",
     "SPLAT_0022", "SPLAT_005C", "SPLAT_0020", "SPLAT_FFD8", "SURROGATE_MASK", "SURROGATE_BASE",
     "SURROGATE_LOW_BOUND", "BYTE_QUOTE", "BYTE_BACKSLASH", "BYTE_SPACE",
 ]);
-const signature = "7639e305f329169f0cae7b262f53ed6dc035513c2262a1923e76df0de8b96502";
+const signature = "5c38eb1b797c8d6e3542ad791285cee01e208e6893390dbda08cc3f77b4f8a27";
 const helpers = `
 @inline function __jsonWordZero(word: u64): u64 {
   return (word - 0x0001000100010001) & ~word;
@@ -89,7 +89,75 @@ const rangePrefix = `function __jsonWordRange(): void {
     }
   }
 }`;
+const escapeHelpers = `
+@inline function __jsonWordZeroLanes(word: u64): u64 {
+  return ~(word | ((word & 0x7fff7fff7fff7fff) + 0x7fff7fff7fff7fff)) & 0x8000800080008000;
+}
+
+@inline function __jsonWordAsciiEvents(word: u64): u64 {
+  const high: u64 = 0x8000800080008000;
+  const controls = ~(((word | high) - 0x0020002000200020) | word) & high;
+  return controls | __jsonWordZeroLanes(word ^ 0x0022002200220022) |
+    __jsonWordZeroLanes(word ^ 0x005c005c005c005c);
+}
+
+@inline function __jsonWordUnicodeEvents(word: u64): u64 {
+  return __jsonWordAsciiEvents(word) |
+    __jsonWordZeroLanes((word ^ 0xd800d800d800d800) & 0xf800f800f800f800);
+}
+
+@inline function __jsonWordByteMarkers(high: u64): i32 {
+  return <i32>((((high >> 15) * 0x0001000400100040) >> 48) & 0x55);
+}
+
+@inline function __jsonWordEscapeMask(word: u64): i32 {
+  const high: u64 = 0x8000800080008000;
+  const unicode = word & high & ((word | high) - 0x5800580058005800);
+  return __jsonWordByteMarkers(__jsonWordAsciiEvents(word)) | (__jsonWordByteMarkers(unicode) << 1);
+}
+`;
+function escapeLoop(loop) {
+    const body = loop.indexOf("  if (mask == 0)");
+    if (body < 0)
+        return;
+    const packed = loop.slice(body)
+        .replaceAll("store<v128>(bs.offset, block);", "store<u64>(bs.offset, blockHi, 8); store<u64>(bs.offset, blockLo);")
+        .replace(/store<v128>\(dstIdx, load<v128>\(srcIdx, (1|2)\), (4|12)\);/g, (_, from, to) => `const suffixLo = load<u64>(srcIdx, ${from}); const suffixHi = load<u64>(srcIdx, ${Number(from) + 8});
+       store<u64>(dstIdx, suffixHi, ${Number(to) + 8}); store<u64>(dstIdx, suffixLo, ${to});`);
+    if (packed.includes("v128"))
+        return;
+    return `function __jsonWordEscape(): void {
+    while (srcStart < srcEnd16) {
+      const blockLo = load<u64>(srcStart);
+      const blockHi = load<u64>(srcStart, 8);
+      let mask = __jsonWordEscapeMask(blockLo) | (__jsonWordEscapeMask(blockHi) << 8);
+      ${packed}
+  }`;
+}
+function copyPrefix(unicode) {
+    const events = unicode
+        ? "__jsonWordUnicodeEvents(a) | __jsonWordUnicodeEvents(b) | __jsonWordUnicodeEvents(c) | __jsonWordUnicodeEvents(d)"
+        : "__jsonWordPairEvents(a, b, c, d)";
+    return `function __jsonWordCopy(): void {
+    while (src <= end32) {
+      const a = load<u64>(src);
+      const b = load<u64>(src, 8);
+      const c = load<u64>(src, 16);
+      const d = load<u64>(src, 24);
+      if (${events}) break;
+      __jsonStoreWordPair(dst, a, b, c, d);
+      src += 32;
+      dst += 32;
+    }
+  }`;
+}
+const schedules = ["clean", "stream", "hybrid", "escape", "escape-mask", "escape-copy"];
+export function isJsonStringWordSchedule(schedule) {
+    return schedules.some(candidate => candidate === schedule);
+}
 export function lowerJsonStringWords(parser, schedule) {
+    const packedMask = schedule === "escape" || schedule === "escape-mask";
+    const packedCopy = schedule === "escape" || schedule === "escape-copy";
     for (const source of parser.sources) {
         if (!source.normalizedPath.endsWith(suffix))
             continue;
@@ -143,6 +211,31 @@ export function lowerJsonStringWords(parser, schedule) {
             const loopStatements = schedule === "clean" ? [] : statements(rangePrefix);
             if (!mediumStatements || !entryStatements || !loopStatements)
                 return false;
+            if (packedMask || packedCopy) {
+                const unicode = declarations.get("copyCleanUnicode")?.body;
+                const afterEscape = declarations.get("copyCleanAfterEscape")?.body;
+                if (!(unicode instanceof BlockStatement) || !(afterEscape instanceof BlockStatement))
+                    return false;
+                const escape = escapeLoop(ASTBuilder.build(rangeBody.statements[6]));
+                const replacement = escape && statements(escape);
+                const unicodeLoop = statements(copyPrefix(true));
+                const escapedLoop = statements(copyPrefix(false));
+                if (!replacement || !unicodeLoop || !escapedLoop)
+                    return false;
+                const tokenizer = parse(escapeHelpers);
+                for (let i = 0; i < 5; i++) {
+                    const node = parser.parseTopLevelStatement(tokenizer);
+                    if (!(node instanceof FunctionDeclaration))
+                        return false;
+                    parsed.push(node);
+                }
+                if (packedMask)
+                    rangeBody.statements.splice(6, 1, ...replacement);
+                if (packedCopy) {
+                    unicode.statements.splice(1, 1, ...unicodeLoop);
+                    afterEscape.statements.splice(1, 1, ...escapedLoop);
+                }
+            }
             mediumBody.statements.unshift(...mediumStatements);
             rangeBody.statements.unshift(...entryStatements);
             if (loopStatements.length)

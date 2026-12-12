@@ -1,2 +1,6 @@
 import { Parser } from "assemblyscript/dist/assemblyscript.js";
-export declare function lowerJsonStringWords(parser: Parser, schedule: "clean" | "stream" | "hybrid"): boolean;
+declare const schedules: readonly ["clean", "stream", "hybrid", "escape", "escape-mask", "escape-copy"];
+type JsonStringWordSchedule = typeof schedules[number];
+export declare function isJsonStringWordSchedule(schedule: string): schedule is JsonStringWordSchedule;
+export declare function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSchedule): boolean;
+export {};

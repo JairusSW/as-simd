@@ -77,6 +77,9 @@ for (const size of [...[0, 2, 4, 6, 8, 10, 12, 14], ...(range ? [16, 18, 24, 30,
   emit(-131074, size, -25);
 }
 if (range) {
+  const mixed = "漢字\\\u0000\ud800\ud800\udc00\udfff\"å\uffff𐐷";
+  for (let prefix = 0; prefix < 24; prefix++)
+    output("p".repeat(prefix) + mixed + "plain tail ".repeat(6) + mixed);
   for (const available of [7, 8, 15, 16, 23, 24, 31, 32]) {
     emit(-96, 32, -2 - available);
     emit(-available, 32, -96);
