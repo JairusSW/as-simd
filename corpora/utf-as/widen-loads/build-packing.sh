@@ -36,14 +36,20 @@ for engine in v8 jsc wago; do
   node "$root/corpora/utf-as/widen-loads/check-four.mjs" "$@"
   if [ "$arch" = arm64 ]; then
     (
-      unset AS_SIMD_UTF_SUPPLEMENTARY
+      unset AS_SIMD_UTF_SUPPLEMENTARY AS_SIMD_UTF_SUPPLEMENTARY_GROUP
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" installed.ts --config none \
         --enable simd --exportRuntime -O3 --transform as-simd -o "$out/default.bin"
     )
     selected=hybrid-dot
-    if [ "$engine" = wago ]; then
-      selected=dot-pair
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY=dot AS_SIMD_UTF_SUPPLEMENTARY_GROUP=pair \
+    group=
+    case "$engine" in
+      v8) group=pair-interleave ;;
+      wago) selected=dot; group=pair ;;
+    esac
+    if [ -n "$group" ]; then
+      packing=$selected
+      selected=$packing-$group
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY="$packing" AS_SIMD_UTF_SUPPLEMENTARY_GROUP="$group" \
         "$asc" installed.ts --config none --enable simd --exportRuntime -O3 --transform as-simd -o "$out/$selected.wasm"
       node "$root/corpora/utf-as/widen-loads/check-four.mjs" "$out/plain.wasm" "$out/$selected.wasm"
     fi

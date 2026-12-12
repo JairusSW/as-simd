@@ -124,9 +124,13 @@ export default class AsSimdTransform extends Transform {
       (fastArmJsc || (armWago && speedProfile) ? "1" : "0");
     const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ? encodeSetting
       : encodeSetting === "1" ? "points" : undefined;
-    const groupSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GROUP"] ??
-      (armWago && speedProfile && utfPrefixSetting === undefined ? "pair" : "single");
-    const pairedUtf = packing !== undefined && groupSetting === "pair";
+    const defaultGroup = speedProfile && utfPrefixSetting === undefined
+      ? armWago ? "pair" : armJs && engine === "v8" ? "pair-interleave" : "single"
+      : "single";
+    const groupSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GROUP"] ?? defaultGroup;
+    const pairedUtf = packing !== undefined &&
+      (groupSetting === "pair" || groupSetting === "pair-mixed" || groupSetting === "pair-interleave")
+      ? groupSetting : undefined;
     if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary)) {
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary, pairedUtf) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
