@@ -87,6 +87,12 @@ stores in all three hash-round comparisons. The default hash rounds were
 throughput includes a larger share of runner call overhead, and the mixer
 and hash rounds gained 16% and 19%. [Raw timings and all sizes](results/arm64-memory).
 
+V8's ARM64 machine code contains GP `ror` and `mul` alongside SIMD shifts
+inside the same unrolled mixer loop. The hash-round loop uses GP `ror` and
+`madd` followed by a `str q` for each finished pair. The disassembly shows
+which instructions the engine selected. Throughput measures their combined
+effect, and the capture has no per-cycle issue counters.
+
 ## Reproduce
 
 Use [AssemblyScript 0.28.20 and the pinned Twitter input](../../README.md#build-the-24-standalone-programs).
@@ -129,3 +135,12 @@ node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" ''
 Extract the ARM64 memory archive into the results directory to replay
 the measurements against the rebuilt Wasm. The reporter verifies every
 input length, module hash, payload hash, and Wago revision.
+
+To inspect the V8 machine code on ARM64, compile the same module with
+TurboFan and print the resulting code:
+
+```sh
+node --no-liftoff --no-wasm-lazy-compilation --print-wasm-code \
+  -e 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))' \
+  build/rotate-chains/arm64-v8/auto.wasm
+```
