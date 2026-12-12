@@ -1,0 +1,44 @@
+# Signed and unsigned rounded midpoints
+
+The signed fixture mixes two PCM channels at equal gain. Its original
+SIMD loop widens both operands, adds one before an arithmetic right shift,
+and narrows the result. The ARM64 V8, JavaScriptCore and Wago profiles
+recognize this pattern. Set `AS_SIMD_SIGNED_AVERAGE=1` to force it or
+`AS_SIMD_SIGNED_AVERAGE=0` to disable it. The lowering flips the sign bit of each input lane,
+uses one unsigned rounded average, and flips the output sign bit. The
+same integral offset applied to both operands preserves the round toward
+positive infinity.
+
+The handwritten `hand` profile uses the same biased average. The
+`shift` profile computes the midpoint as
+`(a | b) - ((a ^ b) >> 1)` with an arithmetic shift at the original lane
+width. The `floor` check removes the rounding bias and verifies that the
+compiler retains its original result. Checks cover every byte pair
+and every halfword against boundary values and its complement.
+
+At 64 KiB on M4 Max, the automatic loop reached **37,453–38,203 MiB/s**
+on V8, **40,376–40,567 MiB/s** on JavaScriptCore, and
+**20,736–21,014 MiB/s** on Wago in the plain SIMD comparisons. These
+rates were **1.66–1.69×**, **2.05–2.06×**, and **1.42–1.44×** the
+widened loops. The handwritten signed-shift loop stayed within 3% on
+the JS engines, and the automatic Wago loop ran 7–8% faster.
+[M4 raw samples](results/arm64).
+
+```sh
+npm run build:transform
+arch=arm64
+for engine in v8 jsc wago; do
+  sh corpora/frame-blend/build-signed.sh "$arch-$engine"
+done
+out="build/frame-blend-signed/results-$arch"
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: signed midpoint $engine" -- \
+    sh corpora/frame-blend/measure-signed.sh "$arch-$engine" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+done
+node corpora/frame-blend/report-signed.mjs build/twitter.min.json "$out"
+```
+
+Use the [pinned payload](../README.md#build-the-24-standalone-programs)
+and [Wago stream runner](../stream-order#reproduce). Use `arch=x64`
+on the Ryzen host. Run `sh corpora/frame-blend/build.sh` for the
+unsigned SIMD and handwritten profiles.

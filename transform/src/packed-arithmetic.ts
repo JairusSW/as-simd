@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 
 import { integerSplat } from "./integer-splat.js";
+import { simdTarget } from "./target.js";
 
 /** Combine disjoint, masked additions that pack two fields in a lane. */
 export function fusePackedTags(m: b.Module, expr: number): number {
@@ -114,8 +115,13 @@ export function fusePackedArithmetic(m: b.Module, expr: number): number {
         return m.i16x8.q15mulr_sat_s(a, right);
       }
     }
-    if (signed) return expr;
-    if (lo.id === b.UnaryId && lo.op === (bytesOut ? b.AbsVecI16x8 : b.AbsVecI32x4)) {
+    if (signed) {
+      const setting = process.env["AS_SIMD_SIGNED_AVERAGE"];
+      const engine = process.env["AS_SIMD_ENGINE"];
+      const armProfile = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+      if (!(setting === "1" || (setting === undefined && armProfile))) return expr;
+    }
+    if (!signed && lo.id === b.UnaryId && lo.op === (bytesOut ? b.AbsVecI16x8 : b.AbsVecI32x4)) {
       const hi = b.getExpressionInfo(sub.right) as b.UnaryInfo;
       if (hi.id !== b.UnaryId || hi.op !== lo.op) return expr;
       const a = b.getExpressionInfo((lo as b.UnaryInfo).value) as b.BinaryInfo;
@@ -134,12 +140,15 @@ export function fusePackedArithmetic(m: b.Module, expr: number): number {
       }
       return expr;
     }
-    const low = widenedHalf(m, sub.left, bytesOut, false);
+    const low = widenedHalf(m, sub.left, bytesOut, signed, false);
     if (!low) return expr;
-    const high = widenedHalf(m, sub.right, bytesOut, true);
-    return high && sameInputs(...low, ...high, true)
-      ? lane.avgr_u(...low)
-      : expr;
+    const high = widenedHalf(m, sub.right, bytesOut, signed, true);
+    if (!high || !sameInputs(...low, ...high, true)) return expr;
+    if (!signed) return lane.avgr_u(...low);
+    // Adding the same integral bias to both inputs preserves rounding.
+    const sign = () => lane.splat(m.i32.const(bytesOut ? 0x80 : 0x8000));
+    const average = lane.avgr_u(m.v128.xor(low[0], sign()), m.v128.xor(low[1], sign()));
+    return m.v128.xor(average, sign());
   }
   // ceil((a+b)/2) = (a|b) - ((a^b) >> 1), without widening either lane.
   const bytes = sub.op === b.SubVecI8x16;
@@ -235,19 +244,18 @@ function roundedProduct(m: b.Module, expr: number, high: boolean, knownBias = -1
 }
 
 // Match (extend(a) + extend(b) + 1) >> 1 in one half of the vector.
-// Its result fits the original unsigned lane, so narrowing cannot saturate.
+// Its result fits the original lane, so narrowing cannot saturate.
 function widenedHalf(
   m: b.Module,
   expr: number,
   bytes: boolean,
+  signed: boolean,
   high: boolean,
 ): [number, number] | undefined {
   const shift = b.getExpressionInfo(expr) as b.SIMDShiftInfo;
-  if (
-    shift.id !== b.SIMDShiftId ||
-    shift.op !== (bytes ? b.ShrUVecI16x8 : b.ShrUVecI32x4)
-  )
-    return;
+  const shiftOp = bytes ? signed ? b.ShrSVecI16x8 : b.ShrUVecI16x8 :
+    signed ? b.ShrSVecI32x4 : b.ShrUVecI32x4;
+  if (shift.id !== b.SIMDShiftId || shift.op !== shiftOp) return;
   const count = b.getExpressionInfo(shift.shift) as b.ConstInfo;
   if (count.id !== b.ConstId || count.value !== 1) return;
   const add = bytes ? b.AddVecI16x8 : b.AddVecI32x4;
@@ -260,7 +268,7 @@ function widenedHalf(
   else return;
   const sum = b.getExpressionInfo(pair) as b.BinaryInfo;
   if (sum.id !== b.BinaryId || sum.op !== add) return;
-  return extendedInputs(sum, bytes, false, high);
+  return extendedInputs(sum, bytes, signed, high);
 }
 
 function extendedInputs(
