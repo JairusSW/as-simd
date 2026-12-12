@@ -262,6 +262,12 @@ At the 64 KiB cutoff it gained 47–48%, 75–77%, and 66% respectively.
 Dense and separate-buffer calls stayed within 2.8% at both sizes.
 [Default ARM64 timings](results/arm64-audio-selected).
 
+The experimental schedule on Ryzen reached 62,320–62,452 MiB/s on V8
+(1.30–1.31×), 67,808–67,956 MiB/s on JavaScriptCore (1.33×), and
+54,448–54,776 MiB/s on Wago (1.75–1.83×) at 1 MiB with 1% active
+chunks. The comparison uses the prior optimizer on the same in-place
+buffers. [Ryzen PCM samples](results/x64-audio).
+
 Set
 `AS_SIMD_AUDIO_PROFILE=selected` when building the ARM64 fixtures to
 measure that default, or set `AS_SIMD_SPARSE_UPDATES=0` when compiling
