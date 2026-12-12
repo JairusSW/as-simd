@@ -353,7 +353,7 @@ export default class AsSimdTransform extends Transform {
             (this.fallbackSources && (floatingScratch || wordProfileEnabled("AS_SIMD_WORD_SCRATCH")) ?
                 "1" : undefined);
         if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
-            (scratchMode === "1" || scratchMode === "expose" || scratchMode === "private")) {
+            (scratchMode === "1" || scratchMode === "float" || scratchMode === "expose" || scratchMode === "private")) {
             const level = binaryen.getOptimizeLevel();
             const shrink = binaryen.getShrinkLevel();
             try {
@@ -365,8 +365,8 @@ export default class AsSimdTransform extends Transform {
                 binaryen.setOptimizeLevel(level);
                 binaryen.setShrinkLevel(shrink);
             }
-            if (scratchMode === "1") {
-                scratch = localizeWordScratch(module);
+            if (scratchMode === "1" || scratchMode === "float") {
+                scratch = localizeWordScratch(module, scratchMode === "float");
                 if (scratch)
                     module.runPasses(["simplify-locals", "vacuum"]);
                 if (debug)

@@ -60,6 +60,30 @@ console.log(
   "Scratch localization preserved calls, traps, branch exits and exported globals.",
 );
 
+const floating = binaryen.parseText(`(module
+  (global $word (mut i64) (i64.const 0))
+  (func (export "peek") (result i64) (global.get $word))
+  (func (export "divide") (param $bits i64) (param $d f64) (result i64)
+    (global.set $word (local.get $bits))
+    (global.set $word (i64.reinterpret_f64 (f64.div (f64.reinterpret_i64 (global.get $word)) (local.get $d))))
+    (global.get $word))
+  (func (export "truncate") (param $input f64)
+    (global.set $word (i64.const 71))
+    (global.set $word (i64.trunc_f64_u (local.get $input)))))`);
+const beforeFloat = floating.emitBinary();
+assert.equal(localizeWordScratch(floating), 0);
+assert.equal(localizeWordScratch(floating, true), 2);
+assert.equal(floating.validate(), 1);
+for (const candidate of [beforeFloat, floating.emitBinary()]) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(candidate);
+  assert.equal(api.divide(0x4000000000000000n, 2), 0x3ff0000000000000n);
+  assert.equal(api.divide(0x4000000000000000n, 0), 0x7ff0000000000000n);
+  assert.equal(api.peek(), 0x7ff0000000000000n);
+  assert.throws(() => api.truncate(-1), WebAssembly.RuntimeError);
+  assert.equal(api.peek(), 71n);
+}
+console.log("Floating-point scratch localization preserved division by zero and trapping conversions.");
+
 const opts = binaryen.parseText(`(module
   (import "env" "replace" (func $replace))
   (memory 1)

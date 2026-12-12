@@ -1,7 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 const raw = b;
-const pureIntegers = new Set([
+const pureIntegerBinary = new Set([
     b.AddInt32,
     b.SubInt32,
     b.MulInt32,
@@ -24,9 +24,29 @@ const pureIntegers = new Set([
     b.ShrSInt64,
     b.RotLInt64,
     b.RotRInt64,
+]);
+const pureIntegerUnary = new Set([
     b.ExtendSInt32,
     b.ExtendUInt32,
     b.WrapInt64,
+]);
+const pureFloatBinary = new Set([
+    b.AddFloat32, b.SubFloat32, b.MulFloat32, b.DivFloat32,
+    b.AddFloat64, b.SubFloat64, b.MulFloat64, b.DivFloat64,
+    b.MinFloat32, b.MaxFloat32, b.CopySignFloat32,
+    b.MinFloat64, b.MaxFloat64, b.CopySignFloat64,
+    b.EqFloat32, b.NeFloat32, b.LtFloat32, b.LeFloat32, b.GtFloat32, b.GeFloat32,
+    b.EqFloat64, b.NeFloat64, b.LtFloat64, b.LeFloat64, b.GtFloat64, b.GeFloat64,
+]);
+const pureFloatUnary = new Set([
+    b.AbsFloat32, b.NegFloat32, b.SqrtFloat32,
+    b.AbsFloat64, b.NegFloat64, b.SqrtFloat64,
+    b.CeilFloat32, b.FloorFloat32, b.TruncFloat32, b.NearestFloat32,
+    b.CeilFloat64, b.FloorFloat64, b.TruncFloat64, b.NearestFloat64,
+    b.ReinterpretFloat32, b.ReinterpretFloat64, b.ReinterpretInt32, b.ReinterpretInt64,
+    b.ConvertSInt32ToFloat32, b.ConvertSInt32ToFloat64, b.ConvertUInt32ToFloat32, b.ConvertUInt32ToFloat64,
+    b.ConvertSInt64ToFloat32, b.ConvertSInt64ToFloat64, b.ConvertUInt64ToFloat32, b.ConvertUInt64ToFloat64,
+    b.PromoteFloat32, b.DemoteFloat64,
 ]);
 function privateWords(m, accept) {
     const exports = new Set();
@@ -204,7 +224,7 @@ export function privatizeWordScratch(m) {
     new Replace(m).run();
     return rewrites;
 }
-export function localizeWordScratch(m) {
+export function localizeWordScratch(m, floating = false) {
     if (sharedState(m))
         return 0;
     const words = privateWords(m, () => true);
@@ -268,7 +288,7 @@ export function localizeWordScratch(m) {
                     return;
                 case b.UnaryId: {
                     const { op, value } = info();
-                    if (pureIntegers.has(op))
+                    if (pureIntegerUnary.has(op) || floating && pureFloatUnary.has(op))
                         visit(value);
                     else
                         pending.clear();
@@ -276,7 +296,7 @@ export function localizeWordScratch(m) {
                 }
                 case b.BinaryId: {
                     const { op, left, right } = info();
-                    if (pureIntegers.has(op)) {
+                    if (pureIntegerBinary.has(op) || floating && pureFloatBinary.has(op)) {
                         visit(left);
                         visit(right);
                     }
