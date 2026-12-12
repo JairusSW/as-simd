@@ -154,6 +154,20 @@ at 1 MiB, JavaScriptCore reached 4.45× on the same kernel, and Wago reached
 3.46× on URI unreserved character classification.
 [Build manifest, raw samples, and per-kernel rates](results/deployment/x64-complement).
 
+### Ryzen JavaScript engines at `a4da7f94`
+
+These rates use the same 24 programs and source revision as the M4
+sweep above. Throughput is the geometric mean in MiB/s.
+
+| Engine | Input | Plain SIMD | Handwritten SIMD | as-simd | vs. plain | At least 1.5× | At or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 20,775 | 26,324 | 42,715 | 2.06× | 16/24 | 22/24 |
+| V8 | 1 MiB | 20,463 | 25,134 | 40,441 | 1.98× | 15/24 | 22/24 |
+| JavaScriptCore | 64 KiB | 19,946 | 36,962 | 41,652 | 2.09× | 17/24 | 15/24 |
+| JavaScriptCore | 1 MiB | 20,271 | 36,143 | 41,021 | 2.02× | 14/24 | 18/24 |
+
+[Ryzen build manifest, raw samples, and per-kernel rates](results/deployment/a4da7f94/x64).
+
 ### JavaScriptCore single-input loop widths
 
 The width sweep measures compact loops and two-, four-, and eight-vector
