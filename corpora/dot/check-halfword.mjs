@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const weights = { stereoMid: [16384, 16384], stereoSide: [8192, -8192], colorMix: [4899, 9617], fullNegative: [-32768, -32768] };
+const biases = { stereoMid: 16384, stereoSide: 1073741824, colorMix: -1073741824, fullNegative: 2147483647 };
 const edge = [0x8000, 0x8001, 0xffff, 0, 1, 0x7fff];
 const length = 65536 * 4;
-for (const path of process.argv.slice(2)) {
+for (const path of process.argv.slice(2).filter(option => option !== "--bias")) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
@@ -19,7 +20,8 @@ for (const path of process.argv.slice(2)) {
     for (const [kernel, [a, b]] of Object.entries(weights)) {
       api[kernel](dst, src, 0, length / 16);
       for (let offset = 0; offset < length; offset += 4) {
-        const expected = (a * memory.getInt16(src + offset, true) + b * memory.getInt16(src + offset + 2, true)) | 0;
+        const bias = process.argv.includes("--bias") ? biases[kernel] : 0;
+        const expected = (a * memory.getInt16(src + offset, true) + b * memory.getInt16(src + offset + 2, true) + bias) | 0;
         assert.equal(memory.getInt32(dst + offset, true), expected, `${kernel} at ${offset}`);
       }
     }

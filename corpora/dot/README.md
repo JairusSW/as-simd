@@ -221,3 +221,35 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: constant halfword dots' -- 
   sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
+
+### Folding the rounding bias
+
+For a constant add or subtract immediately after a halfword dot,
+the transform folds the offset into the existing packed lane
+correction. The correction wraps at 32 bits and still subtracts
+the low bits under a guard. The high-bit adjustment stays local
+to each lane. The rewrite matches a literal `i32x4.splat` on the
+right of the dot, which cannot trap or observe the dot’s scratch
+value before the final add.
+
+The ARM64 packed-arithmetic profile enables both rewrites. Use
+`AS_SIMD_WORD_HALFWORD_DOT_BIAS=0` to keep the halfword dot
+optimization and isolate the separate add. Set
+`AS_SIMD_HALFWORD_SUITE=bias` for the same build and timing
+commands above, and use a separate output directory.
+
+At 1 MiB on M4 Max, fusing the offset improved the four programs by
+31–45% on V8, 57–86% on JavaScriptCore, and 29–34% on Wago over
+packed dots with a separate add or subtract. Rates for stereo mid
+rounding were:
+
+| Runtime | Previous SWAR | Fused SWAR |
+| --- | ---: | ---: |
+| V8 | 9,229 | 13,338 |
+| JavaScriptCore | 8,939 | 15,628 |
+| Wago | 8,723 | 11,304 |
+
+Rates are MiB/s of input. The final ARM64 packed-arithmetic
+modules matched the measured automatic builds byte for byte.
+The tests include overflow, trap, overlap, and live scratch
+checks. [Raw samples](halfword-bias-results/arm64).

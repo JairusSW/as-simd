@@ -77,7 +77,7 @@ func main() {
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
-	halfwordDots := len(os.Args) == 6 && os.Args[5] == "constant-halfword-dots"
+	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
@@ -271,7 +271,7 @@ func main() {
 		case "constant-byte-dots":
 			profiles = []string{"plain", "native", "direct", "control", "hand", "auto"}
 			kernels = []string{"stereoPairs", "adjacentContrast", "asymmetricPairs", "accumulateFourTaps", "unsignedPairs"}
-		case "constant-halfword-dots":
+		case "constant-halfword-dots", "biased-halfword-dots":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"stereoMid", "stereoSide", "colorMix", "fullNegative"}
 		case "arm64-chacha":
