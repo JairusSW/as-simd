@@ -1202,6 +1202,8 @@ node corpora/applications/run.mjs build/corpora/xxhash64/bench-simd.wasm build/c
 
 With the x64 Wago profile, the automatic loop now groups two XXH64 stripes at a time. Full 64 KiB hashes reached 16,847 MiB/s against 10,448 MiB/s plain SIMD and 12,642 MiB/s with the previous transform. [Complete hash sizes, Wago timings and reproduction](xxhash64/stripe).
 
+The same GP lowering applies to loops with one to four vector states. On M4 Max, the stereo and multichannel sample-tag fixtures reached 2.35–4.52× plain SIMD across V8, JavaScriptCore, and Wago, within 2.4% of handwritten GP at 65,520 bytes. [Sample-tag sources and results](xxhash64/stripe#automatic-lowering-for-one-to-four-vector-states).
+
 ### ChaCha20 block function
 
 Two complementary shifts of the same vector followed by OR or XOR can rotate each integer lane. When the rotation is byte-aligned, the x64 JavaScriptCore profile emits a fixed byte shuffle. The ChaCha20 block function uses this for its 8- and 16-bit rotations and keeps shifts for its 7- and 12-bit rotations. The build checks 4,096 blocks from each variant against OpenSSL and tests overlapping and unaligned spans. [Source](chacha20/index.ts), [OpenSSL check](chacha20/check.mjs).

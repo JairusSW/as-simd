@@ -1,0 +1,112 @@
+node 240 stereoSampleTag plain 6668.88 6649.50
+node 240 multichannelSampleTag plain 7690.63 7071.99
+node 240 stereoSampleTag hand 6809.05 11992.15
+node 240 multichannelSampleTag hand 7941.68 9175.29
+node 240 stereoSampleTag auto 6753.29 11661.23
+node 240 multichannelSampleTag auto 7604.80 8887.85
+node 240 stereoSampleTag hand-auto 12094.88 11508.14
+node 240 multichannelSampleTag hand-auto 10329.54 9948.81
+node 240 stereoSampleTag plain-auto 6899.77 11538.11
+node 240 multichannelSampleTag plain-auto 7244.65 8877.06
+bun 240 stereoSampleTag plain 3758.29 3757.69
+bun 240 multichannelSampleTag plain 7048.89 7302.22
+bun 240 stereoSampleTag hand 3742.46 10208.70
+bun 240 multichannelSampleTag hand 6984.00 12376.86
+bun 240 stereoSampleTag auto 3672.33 9463.24
+bun 240 multichannelSampleTag auto 6970.92 12152.54
+bun 240 stereoSampleTag hand-auto 10231.98 9416.18
+bun 240 multichannelSampleTag hand-auto 12620.16 12341.21
+bun 240 stereoSampleTag plain-auto 3802.45 9453.71
+bun 240 multichannelSampleTag plain-auto 7476.34 12381.49
+wago 240 stereoSampleTag control 691.43
+wago 240 stereoSampleTag plain 689.68
+wago 240 stereoSampleTag hand 696.31
+wago 240 stereoSampleTag auto 691.70
+wago 240 multichannelSampleTag control 684.51
+wago 240 multichannelSampleTag plain 688.23
+wago 240 multichannelSampleTag hand 691.07
+wago 240 multichannelSampleTag auto 687.57
+node 1008 stereoSampleTag plain 4544.31 4583.27
+node 1008 multichannelSampleTag plain 10765.36 10171.55
+node 1008 stereoSampleTag hand 4561.99 12537.93
+node 1008 multichannelSampleTag hand 10369.53 20317.05
+node 1008 stereoSampleTag auto 4608.01 13009.73
+node 1008 multichannelSampleTag auto 10649.02 21046.08
+node 1008 stereoSampleTag hand-auto 12700.55 12496.76
+node 1008 multichannelSampleTag hand-auto 20637.38 20245.83
+node 1008 stereoSampleTag plain-auto 4617.26 12413.63
+node 1008 multichannelSampleTag plain-auto 10158.14 20826.61
+bun 1008 stereoSampleTag plain 3054.52 3031.57
+bun 1008 multichannelSampleTag plain 7885.71 7950.49
+bun 1008 stereoSampleTag hand 3031.41 12480.86
+bun 1008 multichannelSampleTag hand 7882.96 22617.27
+bun 1008 stereoSampleTag auto 3024.84 12248.56
+bun 1008 multichannelSampleTag auto 7976.21 22476.33
+bun 1008 stereoSampleTag hand-auto 12331.06 12390.80
+bun 1008 multichannelSampleTag hand-auto 22769.69 22601.96
+bun 1008 stereoSampleTag plain-auto 3081.05 12417.50
+bun 1008 multichannelSampleTag plain-auto 8032.82 22865.40
+wago 1008 stereoSampleTag control 1845.18
+wago 1008 stereoSampleTag plain 1833.24
+wago 1008 stereoSampleTag hand 2504.33
+wago 1008 stereoSampleTag auto 2507.04
+wago 1008 multichannelSampleTag control 2392.94
+wago 1008 multichannelSampleTag plain 2418.32
+wago 1008 multichannelSampleTag hand 2656.94
+wago 1008 multichannelSampleTag auto 2655.05
+node 65520 stereoSampleTag plain 3640.08 3656.71
+node 65520 multichannelSampleTag plain 10197.95 10049.42
+node 65520 stereoSampleTag hand 3665.36 11837.46
+node 65520 multichannelSampleTag hand 10335.95 31934.68
+node 65520 stereoSampleTag auto 3680.12 11649.82
+node 65520 multichannelSampleTag auto 10391.99 31853.59
+node 65520 stereoSampleTag hand-auto 11645.87 11658.65
+node 65520 multichannelSampleTag hand-auto 31717.30 30985.55
+node 65520 stereoSampleTag plain-auto 3642.73 11670.33
+node 65520 multichannelSampleTag plain-auto 10065.93 31550.27
+bun 65520 stereoSampleTag plain 2545.89 2551.44
+bun 65520 multichannelSampleTag plain 7380.29 7398.71
+bun 65520 stereoSampleTag hand 2524.53 11456.64
+bun 65520 multichannelSampleTag hand 7448.36 31470.60
+bun 65520 stereoSampleTag auto 2532.10 11470.90
+bun 65520 multichannelSampleTag auto 7517.97 31071.25
+bun 65520 stereoSampleTag hand-auto 11016.89 10946.27
+bun 65520 multichannelSampleTag hand-auto 30377.35 30430.95
+bun 65520 stereoSampleTag plain-auto 2453.80 11084.69
+bun 65520 multichannelSampleTag plain-auto 7372.13 31024.53
+wago 65520 stereoSampleTag control 3760.78
+wago 65520 stereoSampleTag plain 3783.81
+wago 65520 stereoSampleTag hand 10789.85
+wago 65520 stereoSampleTag auto 10869.16
+wago 65520 multichannelSampleTag control 9957.11
+wago 65520 multichannelSampleTag plain 9961.98
+wago 65520 multichannelSampleTag hand 23614.79
+wago 65520 multichannelSampleTag auto 23453.92
+node 1048560 stereoSampleTag plain 3573.23 3602.86
+node 1048560 multichannelSampleTag plain 9965.89 9974.50
+node 1048560 stereoSampleTag hand 3585.75 11399.98
+node 1048560 multichannelSampleTag hand 10176.98 31246.44
+node 1048560 stereoSampleTag auto 3600.72 11537.02
+node 1048560 multichannelSampleTag auto 10160.93 31250.11
+node 1048560 stereoSampleTag hand-auto 11352.78 11558.57
+node 1048560 multichannelSampleTag hand-auto 32067.41 31551.44
+node 1048560 stereoSampleTag plain-auto 3436.76 11403.29
+node 1048560 multichannelSampleTag plain-auto 10020.93 31006.73
+bun 1048560 stereoSampleTag plain 2549.20 2551.34
+bun 1048560 multichannelSampleTag plain 7579.42 7612.96
+bun 1048560 stereoSampleTag hand 2511.91 11454.31
+bun 1048560 multichannelSampleTag hand 7298.56 30336.99
+bun 1048560 stereoSampleTag auto 2505.55 11286.08
+bun 1048560 multichannelSampleTag auto 7003.17 29219.15
+bun 1048560 stereoSampleTag hand-auto 10863.68 10731.24
+bun 1048560 multichannelSampleTag hand-auto 29383.72 28661.58
+bun 1048560 stereoSampleTag plain-auto 2533.10 11528.27
+bun 1048560 multichannelSampleTag plain-auto 7374.01 31390.36
+wago 1048560 stereoSampleTag control 3884.07
+wago 1048560 stereoSampleTag plain 3851.99
+wago 1048560 stereoSampleTag hand 11232.03
+wago 1048560 stereoSampleTag auto 11311.34
+wago 1048560 multichannelSampleTag control 10498.91
+wago 1048560 multichannelSampleTag plain 10212.57
+wago 1048560 multichannelSampleTag hand 25434.22
+wago 1048560 multichannelSampleTag auto 25041.89

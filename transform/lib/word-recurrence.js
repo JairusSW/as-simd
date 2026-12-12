@@ -119,9 +119,10 @@ function cursorUpdate(expr, operator, stride) {
         return update;
     return undefined;
 }
-function recurrenceStripes(m, first, second, counters, back, updates) {
+function recurrenceStripes(m, first, second, counters, back, updates, precompute) {
     const setting = process.env["AS_SIMD_WORD_RECURRENCE_STRIPES"];
-    const width = setting === undefined && simdTarget() === "x64" &&
+    const early = /^(early|mixed)(2|4)$/.exec(setting ?? "");
+    const width = early ? Number(early[2]) : setting === undefined && simdTarget() === "x64" &&
         process.env["AS_SIMD_ENGINE"] === "wago" ? 2 : Number(setting);
     if ((width !== 2 && width !== 4) || counters.length !== 1)
         return 0;
@@ -146,7 +147,8 @@ function recurrenceStripes(m, first, second, counters, back, updates) {
     const room = () => m.i32.ge_u(bytes(), m.i32.const(take + 32));
     const inBounds = () => m.i64.le_u(m.i64.add(m.i64.extend_u(cursor()), m.i64.extend_u(bytes())), m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)));
     const label = back.name + "-as-simd-stripes";
-    const body = Array.from({ length: width }, (_, i) => updates(i * 32)).flat();
+    const body = early ? precompute(width, early[1] === "mixed") :
+        Array.from({ length: width }, (_, i) => updates(i * 32)).flat();
     body.push(m.local.set(advance.index, m.i32.add(cursor(), m.i32.const(take))));
     body.push(m.local.set(remaining.index, m.i32.sub(bytes(), m.i32.const(take))));
     body.push(m.br(label, room()));
@@ -154,14 +156,14 @@ function recurrenceStripes(m, first, second, counters, back, updates) {
 }
 export function lowerWordRecurrences(m, func, expr) {
     const loop = b.getExpressionInfo(expr);
-    if (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
+    if (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.SharedEverything) ||
         !m.hasMemory() ||
         m.getMemoryInfo().shared ||
         b.getExpressionId(loop.body) !== b.BlockId)
         return expr;
     const body = b.getExpressionInfo(loop.body);
     const steps = body.children;
-    if (body.type !== b.none || steps.length < 3)
+    if (body.type !== b.none || steps.length < 2)
         return expr;
     const back = b.getExpressionInfo(steps[steps.length - 1]);
     if (back.id !== b.BreakId ||
@@ -169,15 +171,22 @@ export function lowerWordRecurrences(m, func, expr) {
         back.value ||
         !back.condition)
         return expr;
-    const a = recurrence(steps[0]), c = recurrence(steps[1]);
-    if (!a || !c || new Set([a.state, a.sum, c.state, c.sum]).size !== 4)
-        return expr;
-    if (!counter(back.condition) || !steps.slice(2, -1).every(counter))
+    const recurrences = [];
+    while (recurrences.length < steps.length - 1) {
+        const match = recurrence(steps[recurrences.length]);
+        if (!match)
+            break;
+        recurrences.push(match);
+    }
+    const tail = steps.slice(recurrences.length);
+    const locals = new Set(recurrences.flatMap(({ state, sum }) => [state, sum]));
+    if (recurrences.length < 1 || recurrences.length > 4 || locals.size !== 2 * recurrences.length ||
+        !counter(back.condition) || !tail.slice(0, -1).every(counter))
         return expr;
     const init = [], updates = [], finish = [];
     const word = (slot) => m.local.get(slot, b.i64);
     const pack = (lo, hi) => m.i64x2.replace_lane(m.i64x2.splat(word(lo)), 1, word(hi));
-    for (const r of [a, c]) {
+    for (const r of recurrences) {
         const states = [], sums = [];
         for (const lane of [0, 1]) {
             const state = raw._BinaryenFunctionAddVar(func, b.i64);
@@ -186,16 +195,46 @@ export function lowerWordRecurrences(m, func, expr) {
             sums.push(sum);
             init.push(m.local.set(state, m.i64x2.extract_lane(m.local.get(r.state, b.v128), lane)));
             const scalar = (e) => m.i64x2.extract_lane(m.copyExpression(e), lane);
-            updates.push(offset => {
+            const multiply = (offset) => {
                 const load = m.i64.load(r.load.offset + 8 * lane + offset, Math.min(8, r.load.align), m.copyExpression(r.load.ptr));
-                const next = m.i64.add(word(state), m.i64.mul(load, scalar(r.factor)));
+                return m.i64.mul(load, scalar(r.factor));
+            };
+            const apply = (product) => {
+                const next = m.i64.add(word(state), product);
                 return m.local.set(state, m.i64.mul(m.i64.rotl(m.local.tee(sum, next, b.i64), m.i64.const(r.distance)), scalar(r.scale)));
-            });
+            };
+            updates.push({ multiply, apply });
         }
         finish.push(m.local.set(r.state, pack(states[0], states[1])), m.local.set(r.sum, pack(sums[0], sums[1])));
     }
-    const lower = (offset) => updates.map(update => update(offset));
-    const stripes = recurrenceStripes(m, a, c, steps.slice(2, -1), back, lower);
-    const run = m.loop(loop.name, m.block(body.name, [...lower(0), ...steps.slice(2)]));
+    const lower = (offset) => updates.map(update => update.apply(update.multiply(offset)));
+    const [a, c] = recurrences;
+    const precompute = (width, mixed) => {
+        const early = [];
+        const rounds = [];
+        for (let stripe = 0; stripe < width; stripe++) {
+            const offset = stripe * 32;
+            let vector;
+            if (mixed) {
+                vector = raw._BinaryenFunctionAddVar(func, b.v128);
+                const inputs = m.v128.load(a.load.offset + offset, a.load.align, m.copyExpression(a.load.ptr));
+                early.push(m.local.set(vector, m.i64x2.mul(inputs, m.copyExpression(a.factor))));
+            }
+            for (const [lane, update] of updates.entries()) {
+                if (vector !== undefined && lane < 2) {
+                    rounds.push(update.apply(m.i64x2.extract_lane(m.local.get(vector, b.v128), lane)));
+                }
+                else {
+                    const term = raw._BinaryenFunctionAddVar(func, b.i64);
+                    early.push(m.local.set(term, update.multiply(offset)));
+                    rounds.push(update.apply(word(term)));
+                }
+            }
+        }
+        return [...early, ...rounds];
+    };
+    const stripes = recurrences.length === 2
+        ? recurrenceStripes(m, a, c, tail.slice(0, -1), back, lower, precompute) : 0;
+    const run = m.loop(loop.name, m.block(body.name, [...lower(0), ...tail]));
     return m.block(null, [...init, ...(stripes ? [stripes] : []), run, ...finish]);
 }

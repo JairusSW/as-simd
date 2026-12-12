@@ -80,11 +80,13 @@ console.log(
 );
 
 const reference = kernel({byteCount: true});
-for (const width of [2, 4]) {
-  process.env.AS_SIMD_WORD_RECURRENCE_STRIPES = String(width);
+for (const schedule of ["2", "4", "early2", "early4", "mixed2", "mixed4"]) {
+  process.env.AS_SIMD_WORD_RECURRENCE_STRIPES = schedule;
   const striped = kernel({byteCount: true});
   assert.ok(apply(striped));
-  assert.match(striped.emitText(), /as-simd-stripes/);
+  const text = striped.emitText();
+  assert.match(text, /as-simd-stripes/);
+  if (schedule.startsWith("mixed")) assert.match(text, /i64x2\.mul/);
   const changed = kernel({byteCount: true, stride: 31});
   assert.ok(apply(changed));
   assert.doesNotMatch(changed.emitText(), /as-simd-stripes/);

@@ -4,11 +4,19 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [arch, payload, directory, prefix = "", wago] = process.argv.slice(2);
+const suite = process.env.AS_SIMD_XXH_STRIPE_SUITE;
+const pipeline = suite === "pipeline", tags = suite === "signal-tags";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const input = hash(readFileSync(payload));
-const wasmHash = (engine, name) => hash(readFileSync(`build/xxh-stripe/${arch}-${engine}/bench-${name}.wasm`));
-const variants = ["plain", "hand", "preload", "unroll2", "unroll4", "premultiply", "gp-vector-load"];
+const modules = tags ? "build/xxh-signal-tags" : pipeline ? "build/xxh-stripe-pipeline" : "build/xxh-stripe";
+const wasmHash = (engine, name) => hash(readFileSync(`${modules}/${arch}-${engine}/bench-${name}.wasm`));
+const variants = tags ? ["plain", "hand", "auto", "hand-auto", "plain-auto"] :
+  pipeline ? ["plain", "hand", "auto2", "auto4", "early2", "early4", "mixed2", "mixed4"] :
+    ["plain", "hand", "preload", "unroll2", "unroll4", "premultiply", "gp-vector-load"];
+const wagoProfiles = tags ? ["control", "plain", "hand", "auto"] : pipeline ? ["control", ...variants] :
+  ["control", ...variants, "auto", "auto4"];
 const orders = ["forward", "reverse"];
+const kernels = tags ? ["stereoSampleTag", "multichannelSampleTag"] : ["xxh64"];
 const records = name => readFileSync(join(directory, prefix + name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(samples) {
   assert.equal(samples.length, 9);
@@ -18,40 +26,49 @@ function median(samples) {
 function combine(a, b) {
   return Math.sqrt(a * b).toFixed(2);
 }
-for (const size of [256, 65536, 1048576]) {
-  const engines = size <= 65536 ? [["node", "v8"], ["bun", "jsc"]] : [];
+for (const size of tags ? [240, 1008, 65520, 1048560] : pipeline ? [256, 1024, 65536, 1048576] : [256, 65536, 1048576]) {
+  const engines = tags || pipeline || size <= 65536 ? [["node", "v8"], ["bun", "jsc"]] : [];
   for (const [runtime, profile] of engines) {
     for (const variant of variants) {
-      const observations = orders.map((order, i) => {
-        const [row] = records(`${runtime}-${variant}-${size}-${order}`);
-        assert.equal(row.name, "xxh64");
-        assert.equal(row.length, size);
-        assert.equal(row.inputSha256, input);
-        const profiles = i ? [variant, "control"] : ["control", variant];
-        assert.deepEqual(row.moduleSha256, profiles.map(name => wasmHash(profile, name)));
-        assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
-        const scale = 1000 * size * row.callsPerRound / 1048576;
-        const rates = profiles.map((_, j) => scale / median(row.samples.map(sample => sample[j])));
-        return i ? rates.reverse() : rates;
-      });
-      console.log(runtime, size, variant, combine(observations[0][0], observations[1][0]),
-        combine(observations[0][1], observations[1][1]));
+      const captures = orders.map(order => records(`${runtime}-${variant}-${size}-${order}`));
+      for (const kernel of kernels) {
+        const observations = captures.map((rows, i) => {
+          assert.equal(rows.length, kernels.length);
+          const row = rows.find(item => item.name === kernel);
+          assert.equal(row.length, size);
+          assert.equal(row.inputSha256, input);
+          if (tags || pipeline) {
+            assert.equal(row.arch, arch);
+            assert.equal(row.callsPerRound, Math.floor(16777216 / size));
+          }
+          const names = variant === "hand-auto" ? ["hand", "auto"] : variant === "plain-auto" ?
+            ["plain", "auto"] : ["control", variant];
+          if (i) names.reverse();
+          assert.deepEqual(row.moduleSha256, names.map(name => wasmHash(profile, name)));
+          assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
+          const scale = 1000 * size * row.callsPerRound / 1048576;
+          const rates = names.map((_, j) => scale / median(row.samples.map(sample => sample[j])));
+          return i ? rates.reverse() : rates;
+        });
+        console.log(runtime, size, ...(tags ? [kernel] : []), variant, combine(observations[0][0], observations[1][0]),
+          combine(observations[0][1], observations[1][1]));
+      }
     }
   }
   if (wago !== "wago") continue;
   const captures = orders.map(order => records(`wago-${size}-${order}`));
-  for (const variant of ["control", ...variants, "auto", "auto4"]) {
+  for (const kernel of kernels) for (const variant of wagoProfiles) {
     const values = captures.map((rows, i) => {
-      const row = rows.find(r => r.name === "bench-" + variant);
-      assert.equal(row.kernel, "xxh64");
+      const row = rows.find(r => r.name === "bench-" + variant && r.kernel === kernel);
       assert.equal(row.order, orders[i]);
       assert.equal(row.size, size);
       assert.equal(row.inputSha256, input);
       assert.equal(row.sha256, wasmHash("wago", variant));
-      assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+      assert.equal(row.wagoRevision,
+        process.env.WAGO_STREAM_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
       assert.equal(row.medianNS, median(row.samplesNS));
       return 1e9 * row.calls * size / 1048576 / row.medianNS;
     });
-    console.log("wago", size, variant, combine(...values));
+    console.log("wago", size, ...(tags ? [kernel] : []), variant, combine(...values));
   }
 }
