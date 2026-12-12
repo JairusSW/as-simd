@@ -90,6 +90,24 @@ const native = (
   )
 ).instance;
 
+for (const profile of ["v128-native", "v128-fallback"]) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(
+    readFileSync(`${output}/${profile}.wasm`), imports,
+  );
+  const dst = api.memory.grow(1) * 65536;
+  // Sparse vectors sort as four zero lanes even if memory at 0 is in use.
+  new Uint8Array(api.memory.buffer, 0, 16).fill(0x7d);
+  for (const len of [0, 1, 2, 3, 17, 48, 49, 97, 257]) {
+    const expected = Array.from({ length: len }, (_, i) =>
+      i % 3 === 1 ? [0, 0, 0, 0] : [i * 11 % 13 - 6, i + 1, 2, 3],
+    ).sort((a, b) => a[0] - b[0] || a[1] - b[1]).flat();
+    for (const fixed of [0, 1]) {
+      api.sortVectorCollection(dst, len, fixed);
+      assert.deepEqual([...new Int32Array(api.memory.buffer, dst, len * 4)], expected, `sort ${len}/${fixed}`);
+    }
+  }
+}
+
 for (let kind = 0; kind < 5; kind++) {
   const values = [native.exports, fallback.exports].map(api => {
     new Uint8Array(api.memory.buffer, 9, 8).set([3,2,1,0,255,254,253,252]);

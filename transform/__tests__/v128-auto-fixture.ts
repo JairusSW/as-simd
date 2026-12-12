@@ -276,6 +276,27 @@ export function collectionLane(kind: i32, lane: i32): i64 {
   }
   return i64x2.extract_lane(value, 1);
 }
+
+function compareVectorKey(a: v128, b: v128): i32 {
+  const key = i32x4.extract_lane(a, 0) - i32x4.extract_lane(b, 0);
+  return key != 0 ? key : i32x4.extract_lane(a, 1) - i32x4.extract_lane(b, 1);
+}
+
+export function sortVectorCollection(dst: usize, len: i32, fixed: bool): void {
+  if (fixed) {
+    const values = new StaticArray<v128>(len);
+    for (let i = 0; i < len; ++i)
+      if (i % 3 != 1) values[i] = i32x4((i * 11 % 13) - 6, i + 1, 2, 3);
+    values.sort(compareVectorKey);
+    for (let i = 0; i < len; ++i) v128.store(dst + (usize(i) << 4), values[i]);
+  } else {
+    const values = new Array<v128>(len);
+    for (let i = 0; i < len; ++i)
+      if (i % 3 != 1) values[i] = i32x4((i * 11 % 13) - 6, i + 1, 2, 3);
+    values.sort(compareVectorKey);
+    for (let i = 0; i < len; ++i) v128.store(dst + (usize(i) << 4), values[i]);
+  }
+}
 class CollectionObject {}
 export function readEmptyReference(): bool {
   return new Array<CollectionObject>(2)[0] instanceof CollectionObject;

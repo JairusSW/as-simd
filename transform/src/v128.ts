@@ -101,28 +101,40 @@ export function injectPortableVectors(
     entry &&
     process.env["AS_SIMD_LEGACY_ARRAY_READS"] !== "1"
   ) {
-    const helper = "__as_simd_collectionLoad";
     const module = computeVectorImportSpecifier(
       entry.normalizedPath,
       baseDir,
     ).replace(/index$/, "v128/generic-memory");
     for (const source of parser.sources) {
+      const sorting = source.internalPath === libraryPrefix + "util/sort";
       if (
+        !sorting &&
         source.internalPath !== libraryPrefix + "array" &&
         source.internalPath !== libraryPrefix + "staticarray"
       )
         continue;
+      const method = sorting ? "collectionValue" : "collectionLoad";
+      const helper = "__as_simd_" + method;
       let changed = false;
       for (const statement of source.statements)
-        walk(statement, (node) => {
+        walk(statement, (node, parent) => {
           if (
             node instanceof CallExpression &&
             node.expression instanceof IdentifierExpression &&
             node.expression.text === "load" &&
-            node.args.length === 1 &&
+            (sorting || node.args.length === 1) &&
             node.typeArguments?.length === 1 &&
-            simpleType(node.typeArguments[0], "T")
+            simpleType(node.typeArguments[0], "T") &&
+            !(sorting && parent instanceof CallExpression &&
+              parent.expression instanceof IdentifierExpression && parent.expression.text === helper)
           ) {
+            if (sorting) {
+              // Keep the builtin's static offsets and alignment as written.
+              // Normalize only the value handed to the generic sorter.
+              node.args = [
+                Node.createCallExpression(node.expression, node.typeArguments, node.args, node.range),
+              ];
+            }
             node.expression = Node.createIdentifierExpression(
               helper,
               node.expression.range,
@@ -134,7 +146,7 @@ export function injectPortableVectors(
         source.statements.unshift(
           parseImport(
             parser,
-            `import { collectionLoad as ${helper} } from "${module}";`,
+            `import { ${method} as ${helper} } from "${module}";`,
             entry,
           ),
         );
