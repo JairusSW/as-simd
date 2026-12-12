@@ -10,7 +10,12 @@ root=build/stream-tiles
 profiles="plain hand loads8r tiles4 tiles8 tiles8r"
 engines="node bun"
 runWago=true
-if [ "${1:-}" = --preset ]; then
+if [ "${1:-}" = --chacha-rounds ]; then
+  shift
+  suite=chacha-rounds
+  root="build/$suite"
+  profiles="plain auto hand two"
+elif [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
   profiles="plain hand auto"

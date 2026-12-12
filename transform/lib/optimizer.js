@@ -1,4 +1,5 @@
 import { fuseExtractMask } from "./extract-mask.js";
+import { pairAlternatingRounds } from "./alternating-rounds.js";
 import { foldWeightedBytes, weightedBytesEnabled } from "./weighted-sum.js";
 import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { wholeVectorEquality } from "./vector-equality.js";
@@ -149,6 +150,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         (simdTarget() === "x64" &&
             process.env["AS_SIMD_ENGINE"] === "jsc");
     selectedMasks = process.env["AS_SIMD_SELECT_LANE_MASKS"] === "1";
+    alternatingRounds = process.env["AS_SIMD_ALTERNATING_ROUNDS"] === "1";
     tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
     scalar = simdTarget() === "x64" ||
         process.env["AS_SIMD_GP_REDUCTIONS"] === "1";
@@ -411,6 +413,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
                 break;
             case b.LoopId:
+                if (this.alternatingRounds)
+                    rewritten = pairAlternatingRounds(this.module, expr);
+                if (rewritten !== expr)
+                    break;
                 if (this.weightedBytes)
                     rewritten = foldWeightedBytes(this.module, this.currentFunction, expr, undefined, this.readOnlyAdlerGroups);
                 if (rewritten !== expr)

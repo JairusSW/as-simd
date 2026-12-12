@@ -66,7 +66,7 @@ func main() {
 	mapReduction := len(os.Args) == 6 && (os.Args[5] == "map-reduction" || os.Args[5] == "map-reduction4" ||
 		os.Args[5] == "map-statistics" || os.Args[5] == "map-statistics-packed")
 	mapMasks := len(os.Args) == 6 && (os.Args[5] == "map-masked" || os.Args[5] == "map-word-uniform")
-	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
+	chachaSwizzle := len(os.Args) == 6 && (os.Args[5] == "arm64-chacha" || os.Args[5] == "chacha-rounds")
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
@@ -409,6 +409,9 @@ func main() {
 			kernels = []string{"rgbaFill", "audioPattern", "repeatRecord", "repeatRecordBack"}
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
+			kernels = []string{"chachaBlocks"}
+		case "chacha-rounds":
+			profiles = []string{"plain", "control", "auto", "hand", "two"}
 			kernels = []string{"chachaBlocks"}
 		case "map-reduction", "map-reduction4":
 			profiles = []string{"plain", "hand", "control", "auto"}
