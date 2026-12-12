@@ -12,6 +12,15 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+The 24 programs rebuilt at `072a6eeb` match the timed M4 Max
+modules byte for byte, including plain and handwritten SIMD.
+On Ryzen, the V8 and JavaScriptCore builds match their
+`a4da7f94` timing artifacts. That archive includes the current Wago
+module hash, and its timing receipts cover the two JavaScript engines.
+The separate Ryzen Wago timing below was captured with an earlier
+Wago module. [M4 manifest](results/shipping/arm64/manifest.json),
+[Ryzen manifest](results/deployment/a4da7f94/x64/manifest.json).
+
 ## M4 Max results
 
 The matched-buffer capture at `caf76e19` uses the shipping transform
