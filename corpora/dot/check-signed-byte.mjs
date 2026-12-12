@@ -14,12 +14,23 @@ for (const file of process.argv.slice(2)) {
     mem.setUint8(src + i * 2, i);
     mem.setUint8(src + i * 2 + 1, i >>> 8);
   }
-  for (const [name, signed, scale] of [["stereoDifference", true, 1], ["pixelGradient", false, 64]]) {
+  const filters = {
+    stereoDifference: [true, [1, -1]],
+    pixelGradient: [false, [64, -64]],
+    stereoSum: [true, [1, 1]],
+    stereoMidSide: [true, [1, 1, 1, -1]],
+    interpolateLuma: [false, [48, 16]],
+  };
+  const kernels = Object.keys(api).filter(name => !name.startsWith("__") && typeof api[name] === "function");
+  assert.ok(kernels.length > 0);
+  for (const name of kernels) {
+    const [signed, weights] = filters[name];
     api[name](dst, src, 0, span / 16);
     for (let i = 0; i < span; i += 2) {
       const a = signed ? mem.getInt8(src + i) : mem.getUint8(src + i);
       const b = signed ? mem.getInt8(src + i + 1) : mem.getUint8(src + i + 1);
-      assert.equal(mem.getInt16(dst + i, true), (a - b) * scale, `${name} pair ${i / 2}`);
+      assert.equal(mem.getInt16(dst + i, true), a * weights[i % weights.length] + b * weights[(i + 1) % weights.length],
+        `${name} pair ${i / 2}`);
     }
   }
 }

@@ -8,6 +8,8 @@ const raw = b as unknown as {
   _BinaryenBinary(module: number, op: number, left: number, right: number): number;
   _BinaryenSIMDTernary(module: number, op: number, a: number, b: number, c: number): number;
   _BinaryenFunctionAddVar(func: number, type: number): number;
+  _BinaryenExpressionGetSideEffects(expr: number, module: number): number;
+  SideEffects: { WritesLocal: number };
 };
 
 type HalfwordField = { input: number; local: number; half: number; mask: number; factor: number };
@@ -314,6 +316,98 @@ export function fuseByteDifferences(m: b.Module, expr: number): number {
   const correction = (samples.unsigned ? -255 : 1) * scale;
   const scaled = scale === 1 ? sum : half.mul(sum, half.splat(m.i32.const(scale)));
   return half.add(scaled, half.splat(m.i32.const(correction)));
+}
+
+function pairCoefficients(m: b.Module, expr: number): number[] | undefined {
+  const bytes = constantBytes(m, expr);
+  if (bytes?.length === 16)
+    return Array.from({ length: 8 }, (_, i) => ((bytes[2 * i] | (bytes[2 * i + 1] << 8)) << 16) >> 16);
+  const splat = integerSplat(m, expr, 16);
+  return splat === undefined ? undefined : new Array<number>(8).fill((splat << 16) >> 16);
+}
+
+function bytePairInputs(m: b.Module, low: b.BinaryInfo, high: b.BinaryInfo) {
+  for (const [sample, weight, weightsFirst] of [[low.left, low.right, false], [low.right, low.left, true]] as const) {
+    const node = b.getExpressionInfo(weight) as b.LocalSetInfo;
+    const assignment = node.id === b.LocalSetId && node.isTee ? node : undefined;
+    const first = pairCoefficients(m, assignment?.value ?? weight);
+    if (!first) continue;
+    for (const [other, coefficient] of [[high.left, high.right], [high.right, high.left]]) {
+      const samples = sourcePair(sample, other);
+      if (!samples) continue;
+      const use = b.getExpressionInfo(coefficient) as b.LocalGetInfo;
+      const source = b.getExpressionInfo(samples.value) as b.LocalGetInfo | b.LocalSetInfo;
+      if (assignment?.index === source.index) continue;
+      const reuse = assignment && use.id === b.LocalGetId && use.index === assignment.index;
+      if (reuse && weightsFirst && source.id === b.LocalSetId &&
+          (raw._BinaryenExpressionGetSideEffects((source as b.LocalSetInfo).value, m.ptr) & raw.SideEffects.WritesLocal))
+        continue;
+      const second = reuse ? first : pairCoefficients(m, coefficient);
+      if (second) return { samples, weights: [...first, ...second], assignment, weightsFirst, source };
+    }
+  }
+  return undefined;
+}
+
+/** Fuse bounded constant byte filters without a widened result or narrow. */
+export function fuseConstantBytePairs(m: b.Module, expr: number): number {
+  const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8) return expr;
+  const low = byteOperands(narrow.left), high = byteOperands(narrow.right);
+  if (!low || !high) return expr;
+  const plan = bytePairInputs(m, low, high);
+  if (!plan) return expr;
+  const { samples, weights, assignment, weightsFirst, source } = plan;
+  const even = weights.filter((_, i) => i % 2 === 0);
+  const odd = weights.filter((_, i) => i % 2 !== 0);
+  const min = samples.unsigned ? 0 : -128;
+  const max = samples.unsigned ? 255 : 127;
+  for (let i = 0; i < 8; i++) {
+    const x = even[i], y = odd[i];
+    const lo = Math.min(x * min, x * max) + Math.min(y * min, y * max);
+    const hi = Math.max(x * min, x * max) + Math.max(y * min, y * max);
+    if (lo < -32768 || hi > 32767) return expr;
+  }
+
+  const half = m.i16x8;
+  let input = samples.value;
+  const setup: number[] = [];
+  if (assignment) {
+    // Exposed constant locals can appear as a tee in the low dot and a get
+    // in the high dot. Keep the assignment and preserve the operand order.
+    if (!weightsFirst && source.id === b.LocalSetId) {
+      setup.push(m.drop(input));
+      input = m.local.get(source.index, b.v128);
+    }
+    setup.push(m.local.set(assignment.index, assignment.value));
+  }
+  const finish = (result: number) => setup.length ? m.block(null, [...setup, result], b.v128) : result;
+  const vec = (values: number[]) => m.v128.const(values.flatMap(value => [value & 255, (value >> 8) & 255]));
+  const mul = (value: number, factors: number[]) => {
+    const factor = factors[0];
+    if (factor > 0 && !(factor & (factor - 1)) && factors.every(weight => weight === factor))
+      return factor === 1 ? value : half.shl(value, m.i32.const(Math.log2(factor)));
+    return half.mul(value, vec(factors));
+  };
+  if (even.every((weight, i) => Math.abs(weight) === Math.abs(odd[i]))) {
+    const subtract = even.map((weight, i) => weight !== odd[i]);
+    const adjusted = subtract.some(Boolean)
+      ? m.v128.xor(input, vec(subtract.map(lane => lane ? 0xff00 : 0))) : input;
+    const pairs = samples.unsigned ? half.extadd_pairwise_i8x16_u(adjusted) : half.extadd_pairwise_i8x16_s(adjusted);
+    const scaled = mul(pairs, even);
+    const correction = even.map((weight, i) => subtract[i] ? (samples.unsigned ? -255 : 1) * weight : 0);
+    return finish(correction.some(Boolean) ? half.add(scaled, vec(correction)) : scaled);
+  }
+
+  const left = (value: number) => samples.unsigned
+    ? m.v128.and(value, half.splat(m.i32.const(255))) : half.shr_s(half.shl(value, m.i32.const(8)), m.i32.const(8));
+  const right = (value: number) => (samples.unsigned ? half.shr_u : half.shr_s)(value, m.i32.const(8));
+  if (even.every(weight => weight === 0)) return finish(mul(right(input), odd));
+  if (odd.every(weight => weight === 0)) return finish(mul(left(input), even));
+  // If widening originally used a tee, evaluate it in the first term and
+  // read its saved value in the second term.
+  const reuse = m.local.get(source.index, b.v128);
+  return finish(half.add(mul(left(input), even), mul(right(reuse), odd)));
 }
 
 /** Fuse the two conventional signed halfword dot products into byte pairs.

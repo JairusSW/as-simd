@@ -6,6 +6,7 @@ suite=${2:-signed-byte-dots}
 case "$suite" in
   signed-byte-dots) profiles="plain direct control hand auto" ;;
   native-byte-differences) profiles="plain control auto" ;;
+  constant-byte-pairs) profiles="plain control hand auto" ;;
   *) exit 2 ;;
 esac
 for engine in v8 jsc wago; do
@@ -21,13 +22,21 @@ for engine in v8 jsc wago; do
       hand) fixture=corpora/dot/signed-byte-hand.ts; set -- --disable simd ;;
       auto) dot=1 ;;
     esac
-    differences=0
+    differences=0; pairs=0
     if [ "$suite" = native-byte-differences ] && [ "$profile" != plain ]; then
       set -- --enable simd --transform ./transform
       differences=$dot
     fi
+    if [ "$suite" = constant-byte-pairs ]; then
+      fixture=corpora/dot/constant-pairs.ts
+      set -- --enable simd
+      case "$profile" in
+        hand) fixture=corpora/dot/constant-pairs-hand.ts ;;
+        control|auto) set -- --enable simd --transform ./transform; pairs=$dot ;;
+      esac
+    fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC="$arithmetic" \
-      AS_SIMD_WORD_BYTE_DOT="$dot" AS_SIMD_BYTE_DIFFERENCES="$differences" \
+      AS_SIMD_WORD_BYTE_DOT="$dot" AS_SIMD_BYTE_DIFFERENCES="$differences" AS_SIMD_CONSTANT_BYTE_PAIRS="$pairs" \
       node_modules/.bin/asc "$fixture" --config none -O3 --exportRuntime "$@" \
         -o "$out/dot-$profile.wasm" -t "$out/dot-$profile.wat"
     if [ "$suite" = signed-byte-dots ] && [ "$profile" != plain ]; then
@@ -38,11 +47,17 @@ for engine in v8 jsc wago; do
     echo "Expected $suite lowering on $arch/$engine" >&2
     exit 1
   fi
-  if [ "$suite" = native-byte-differences ] && [ "$arch" = arm64 ]; then
+  if [ "$suite" = constant-byte-pairs ] && rg -q 'i32x4\.dot_i16x8_s|i16x8\.narrow_i32x4_s' "$out/dot-auto.wat"; then
+    echo "Expected all coefficient pairs to lower on $arch/$engine" >&2
+    exit 1
+  fi
+  if [ "$suite" != signed-byte-dots ] && [ "$arch" = arm64 ]; then
+    fixture=corpora/dot/signed-byte.ts
+    if [ "$suite" = constant-byte-pairs ]; then fixture=corpora/dot/constant-pairs.ts; fi
     (
-      unset AS_SIMD_BYTE_DIFFERENCES
+      unset AS_SIMD_BYTE_DIFFERENCES AS_SIMD_CONSTANT_BYTE_PAIRS
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-        node_modules/.bin/asc corpora/dot/signed-byte.ts --config none -O3 --exportRuntime \
+        node_modules/.bin/asc "$fixture" --config none -O3 --exportRuntime \
           --enable simd --transform ./transform -o "$out/default.wasm"
     )
     cmp "$out/dot-auto.wasm" "$out/default.wasm"

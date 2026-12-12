@@ -18,6 +18,7 @@ export declare class StrictByteDots extends ExpressionRewriter {
     private lower;
 }
 export declare function fuseByteDifferences(m: b.Module, expr: number): number;
+export declare function fuseConstantBytePairs(m: b.Module, expr: number): number;
 export declare function fuseNarrowByteDots(m: b.Module, expr: number): number;
 export declare function widenRelaxedByteDots(m: b.Module, expr: number): number;
 export declare function fusePairwiseProduct(module: b.Module, reduction: b.UnaryInfo, expr: number): number;

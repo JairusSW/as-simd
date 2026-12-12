@@ -248,9 +248,42 @@ at `-O3`. The default builds match the measured Wasm byte for byte.
 Reproduce with `sh corpora/dot/build-signed-byte.sh "$arch" native-byte-differences`
 and use `AS_SIMD_CONSTANT_DOT_SUITE=native-byte-differences` in the
 measurement command above. Use `build/native-byte-differences/results/$arch`
-for the results directory. Set `AS_SIMD_BYTE_DIFFERENCES=0` to disable
-the rule. The M4 ran on AC power with background VM activity.
+for the results directory. Use `AS_SIMD_BYTE_DIFFERENCES=0` and
+`AS_SIMD_CONSTANT_BYTE_PAIRS=0` to disable both native byte-pair
+rewrites. The M4 ran on AC power with background VM activity.
 [Raw samples for 64 KiB and 1 MiB](native-difference-results/arm64)
+
+### Constant-weight stereo sums and luma interpolation
+
+The constant-weight matcher also handles coefficients held in local
+variables. For equal-magnitude weights, it computes sums and differences
+with one pairwise add and a lane mask. For unequal weights, it keeps
+the products and result in 16-bit lanes when the proven output range
+fits. Saturating inputs retain the original dot and narrow.
+
+At 1 MiB on M4 Max, each cell gives plain SIMD, handwritten SIMD,
+and automatic SIMD in MiB/s of input. The JavaScript comparisons
+share an as-simd control in separate pairs.
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Stereo sum | 19,992 / 57,792 / **56,528** | 39,306 / 56,735 / **63,017** | 20,170 / 26,191 / **36,817** |
+| Alternating stereo sum and difference | 19,119 / 55,332 / **49,871** | 23,245 / 54,754 / **66,524** | 20,313 / 26,338 / **37,340** |
+| 3:1 luma interpolation | 19,824 / 40,775 / **49,086** | 22,876 / 39,479 / **47,875** | 20,593 / 24,931 / **32,133** |
+
+Automatic throughput was **1.56–2.83×** plain SIMD across those
+1 MiB cases and exceeded the handwritten rates in seven of nine.
+V8's two stereo filters were within 10% of the handwritten rates
+at 1 MiB and faster than handwritten at 64 KiB. The M4 ran on AC
+power with background VM activity. [Raw samples](constant-pair-results/arm64)
+
+ARM64 V8, JavaScriptCore, and Wago use this rule at `-O3`.
+Set `AS_SIMD_CONSTANT_BYTE_PAIRS=0` to isolate it. Build with
+`sh corpora/dot/build-signed-byte.sh "$arch" constant-byte-pairs`
+and use `AS_SIMD_CONSTANT_DOT_SUITE=constant-byte-pairs` and
+`build/constant-byte-pairs/results/$arch` in the timing command
+above. The verification runs all possible byte pairs through each
+filter, including named weights and swapped dot operands.
 
 ## Constant signed halfword dot products without SIMD
 

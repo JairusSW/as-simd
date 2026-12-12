@@ -79,7 +79,8 @@ func main() {
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "zlib-forward")
 	constantDots := len(os.Args) == 6 &&
-		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "signed-byte-dots" || os.Args[5] == "native-byte-differences")
+		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "signed-byte-dots" ||
+			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs")
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
@@ -294,6 +295,9 @@ func main() {
 		case "native-byte-differences":
 			profiles = []string{"plain", "control", "auto"}
 			kernels = []string{"stereoDifference", "pixelGradient"}
+		case "constant-byte-pairs":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"stereoSum", "stereoMidSide", "interpolateLuma"}
 		case "constant-halfword-dots", "biased-halfword-dots":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"stereoMid", "stereoSide", "colorMix", "fullNegative"}

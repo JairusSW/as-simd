@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
-import { fuseByteDifferences, fuseHalfwordFields, fusePairwiseProduct } from "../lib/dot-product.js";
+import { fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fusePairwiseProduct } from "../lib/dot-product.js";
 
 const m = new b.Module();
 const input = m.local.get(0, b.v128);
@@ -104,6 +104,25 @@ for (const [name, unsigned, scale, reversed, eligible] of [
     : differences.i32x4.dot_i16x8_s(widen(byteInput()), weights()));
   const narrow = half.narrow_i32x4_s(dots[0], dots[1]);
   assert.equal(fuseByteDifferences(differences, narrow) !== narrow, eligible, name);
+  assert.equal(fuseConstantBytePairs(differences, narrow) !== narrow, eligible, name);
+}
+for (const weightsFirst of [true, false]) {
+  const zero = differences.v128.const(new Array(16).fill(0));
+  const samples = differences.local.tee(1, differences.block(null, [
+    differences.local.set(2, zero), half.splat(differences.i32.const(5)),
+  ], b.v128), b.v128);
+  const lowSamples = half.extend_low_i8x16_s(samples);
+  const weights = differences.local.tee(2, half.splat(differences.i32.const(1)), b.v128);
+  const [a, c] = weightsFirst ? [weights, lowSamples] : [lowSamples, weights];
+  const narrow = half.narrow_i32x4_s(
+    differences.i32x4.dot_i16x8_s(a, c),
+    differences.i32x4.dot_i16x8_s(
+      half.extend_high_i8x16_s(differences.local.get(1, b.v128)),
+      differences.local.get(2, b.v128),
+    ),
+  );
+  assert.equal(fuseConstantBytePairs(differences, narrow) !== narrow, !weightsFirst,
+    "a coefficient read must see any intervening local write");
 }
 differences.dispose();
 

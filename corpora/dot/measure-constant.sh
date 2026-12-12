@@ -12,6 +12,7 @@ case "$suite" in
   constant-byte-dots) export JSC_useWasmRelaxedSIMD=1; profiles="plain native direct hand auto" ;;
   signed-byte-dots) profiles="plain direct hand auto" ;;
   native-byte-differences) profiles="plain auto" ;;
+  constant-byte-pairs) profiles="plain hand auto" ;;
   *) exit 2 ;;
 esac
 root=build/$suite/$arch
