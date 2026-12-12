@@ -49,6 +49,15 @@ for engine in v8 jsc wago; do
     cmp "$out/auto-back.wat" "$out/default-back.wat"
   fi
   if [ "$suite" = word-pattern-fill ]; then
+    if [ "$arch" = arm64 ]; then
+      (
+        unset AS_SIMD_PATTERN_WORD_FILL
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          node_modules/.bin/asc corpora/bulk-memory/pattern.ts --config none --disable simd -O3 --use HAND=0 \
+          --exportRuntime --transform ./transform -o "$out/default.wasm"
+      )
+      cmp "$out/default.wasm" "$out/auto.wasm"
+    fi
     node corpora/bulk-memory/check-pattern.mjs --allocated "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
     wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
     for pattern in 0 1; do

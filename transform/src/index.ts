@@ -201,9 +201,10 @@ export default class AsSimdTransform extends Transform {
     }
     const wordMapFusion = process.env["AS_SIMD_WORD_MAP_FUSION"] ??
       (simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ? "1" : "0");
-    const tunedReverseWords = speedProfile && simdTarget() === "arm64" &&
+    const tunedWordBulk = speedProfile && simdTarget() === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
-    const reverseWordBulk = (process.env["AS_SIMD_REVERSE_WORD_BULK"] ?? (tunedReverseWords ? "1" : "0")) === "1";
+    const reverseWordBulk = (process.env["AS_SIMD_REVERSE_WORD_BULK"] ?? (tunedWordBulk ? "1" : "0")) === "1";
+    const patternWordFill = (process.env["AS_SIMD_PATTERN_WORD_FILL"] ?? (tunedWordBulk ? "1" : "0")) === "1";
     const scalarBulk = injectV128 && process.env["AS_SIMD_OPTIMIZE"] !== "0" && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
       options.hasFeature(Feature.BulkMemory) && !options.isWasm64 && !options.sharedMemory &&
       !options.hasFeature(Feature.Memory64) && !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything);
@@ -216,7 +217,7 @@ export default class AsSimdTransform extends Transform {
       injectV128 && wordMapFusion === "1" &&
         !options.isWasm64 && !options.sharedMemory && !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything),
-      { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && process.env["AS_SIMD_PATTERN_WORD_FILL"] === "1" },
+      { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill },
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {

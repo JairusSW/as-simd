@@ -194,6 +194,7 @@ export function injectPortableVectors(
     if ((wordBulk.reverse || wordBulk.patterns) && needed.includes("v128")) {
       let alias = "__as_simd_reverse_bulk";
       while (source.text.includes(alias)) alias += "_";
+      // Only the byte fills and copies need to publish a saved high word.
       if (lowerWordBulkLoops(source, alias, text => parseStatement(parser, text, source),
         needed, wordBulk, parser.options?.globalAliases?.keys())) {
         source.statements.unshift(parseImport(parser,

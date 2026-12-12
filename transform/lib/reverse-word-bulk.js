@@ -1,6 +1,7 @@
 import { BinaryExpression, BlockStatement, CallExpression, DeclarationStatement, ExpressionStatement, ForStatement, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, UnaryPostfixExpression, TryStatement, UnaryPrefixExpression, VariableDeclaration, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordMapOffset } from "./word-map-fusion.js";
+import { patternFillMinimum } from "./pattern-fill.js";
 const builtins = new Set(["v128", "i8x16", "memory", "load", "u64", "u32", "usize", "u8", "i8"]);
 const name = (expr) => expr instanceof IdentifierExpression ? expr.text : undefined;
 const literal = (expr, value) => expr instanceof IntegerLiteralExpression && i64_to_f64(expr.value) === value;
@@ -171,7 +172,7 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
     });
     if (shadowed)
         return false;
-    let changed = false;
+    let needsScratchImport = false;
     for (const fn of source.statements) {
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
             continue;
@@ -258,7 +259,7 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
           memory.copy(${d} + ${filled}, ${d}, ${chunk});
           ${filled} += ${chunk};
         }` : src ? `memory.copy(${d}, ${s}, ${span});` : `memory.fill(${d}, u8(${byte}), ${span});`;
-            const minimum = record ? 256 : 64;
+            const minimum = record ? patternFillMinimum / 16 : 64;
             const remaining = index ? `${count} - ${index}` : count;
             const eligible = index ? `${index} < ${count} && ${remaining} >= ${minimum}` : `${count} >= ${minimum}`;
             const advance = cursor === "backward" ? `${dst} = ${d}; ${src ? `${src} = ${s};` : ""}` :
@@ -276,8 +277,9 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
         }
       }`);
             owner.statements.splice(owner.statements.indexOf(loop), 0, fast);
-            changed = true;
+            if (!record)
+                needsScratchImport = true;
         }
     }
-    return changed;
+    return needsScratchImport;
 }

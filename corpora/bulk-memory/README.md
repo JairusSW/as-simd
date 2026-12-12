@@ -127,3 +127,43 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 
 Set `AS_SIMD_PATTERN_FILL=1` to test both directions, `reverse`
 for backward fills only, or `0` to disable the rewrite.
+
+### Repeated patterns without Wasm SIMD
+
+The SIMD-free transform seeds one vector from the captured value,
+then expands the pattern using bulk memory. It handles forward
+cursor loops, forward indexed loops, and backward indexed loops.
+The fast path preserves the final cursor or counter and the
+fallback's saved words. The original code handles short spans,
+wrapped addresses, and accesses that can trap.
+
+At 1 MiB on M4 Max, the table gives the previous SWAR fallback
+and automatic bulk fill rates in MiB/s.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| RGBA fill | 22,230 / **81,659** | 20,637 / **83,307** | 14,812 / **62,720** |
+| Audio pattern | 21,507 / **79,143** | 13,404 / **83,940** | 14,940 / **63,075** |
+| Forward record fill | 10,332 / **81,587** | 16,284 / **83,497** | 4,589 / **62,714** |
+| Backward record fill | 10,039 / **82,057** | 16,252 / **81,382** | 4,477 / **61,789** |
+
+The 1 MiB results were **3.67–13.80×** the previous SWAR
+fallback and **1.21–2.15×** plain SIMD. All were within about
+5% of handwritten SIMD-free bulk fills. The 64 KiB results
+were **3.24–16.83×** the previous fallback and **1.51–2.56×**
+plain SIMD. The M4 Max ran on AC power with a background VM.
+[Raw samples at 4 KiB, 64 KiB, and 1 MiB](results/word-pattern-arm64)
+
+Both target builds passed checks for aliased source records,
+out-of-bounds calls, and the saved words used by the SWAR
+fallback. ARM64 V8, JavaScriptCore, and Wago select the pass
+automatically at `-O3` with SIMD disabled. The default builds
+match the measured Wasm byte for byte.
+
+To reproduce the SIMD-free run, build with
+`sh corpora/bulk-memory/build-pattern.sh arm64 word-pattern-fill`.
+In the timing commands above, use
+`AS_SIMD_HALFWORD_SUITE=word-pattern-fill` and write receipts
+under `build/word-pattern-fill/results`. Set
+`AS_SIMD_PATTERN_WORD_FILL=0` to isolate the previous fallback
+or `1` to try the rewrite on another target.

@@ -6,6 +6,7 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordMapOffset } from "./word-map-fusion.js";
+import { patternFillMinimum } from "./pattern-fill.js";
 
 const builtins = new Set(["v128", "i8x16", "memory", "load", "u64", "u32", "usize", "u8", "i8"]);
 const name = (expr: Expression) => expr instanceof IdentifierExpression ? expr.text : undefined;
@@ -169,7 +170,7 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
   });
   if (shadowed) return false;
 
-  let changed = false;
+  let needsScratchImport = false;
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
     const pointers = new Set<string>(), counts = new Set<string>(), scalars = new Set<string>(), records = new Set<string>();
@@ -247,7 +248,7 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
           memory.copy(${d} + ${filled}, ${d}, ${chunk});
           ${filled} += ${chunk};
         }` : src ? `memory.copy(${d}, ${s}, ${span});` : `memory.fill(${d}, u8(${byte}), ${span});`;
-      const minimum = record ? 256 : 64;
+      const minimum = record ? patternFillMinimum / 16 : 64;
       const remaining = index ? `${count} - ${index}` : count;
       const eligible = index ? `${index} < ${count} && ${remaining} >= ${minimum}` : `${count} >= ${minimum}`;
       const advance = cursor === "backward" ? `${dst} = ${d}; ${src ? `${src} = ${s};` : ""}` :
@@ -265,8 +266,8 @@ export function lowerWordBulkLoops(source: Source, alias: string, parse: (text: 
         }
       }`);
       owner.statements.splice(owner.statements.indexOf(loop), 0, fast);
-      changed = true;
+      if (!record) needsScratchImport = true;
     }
   }
-  return changed;
+  return needsScratchImport;
 }
