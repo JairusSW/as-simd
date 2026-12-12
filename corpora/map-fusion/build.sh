@@ -12,7 +12,7 @@ case "$suite" in
   word-uniform) source=chains; modes="control extrema saturation auto";;
   clamp) source=chains; modes="plain hand4 control auto";;
   reduction|reduction4) source=reductions; modes="plain hand control auto";;
-  statistics|statistics-packed) source=statistics; modes="plain hand control auto";;
+  statistics|statistics-packed|statistics-batch) source=statistics; modes="plain hand control auto";;
   *) exit 2;;
 esac
 dir="build/map-$suite/$profile"
@@ -48,6 +48,11 @@ for mode in $modes; do
     export AS_SIMD_MAP_REDUCTION=4
     if [ "$mode" = auto ]; then export AS_SIMD_MAP_EXTRA_REDUCTIONS=pack; fi
     if [ "$mode" = control ]; then export AS_SIMD_MAP_EXTRA_REDUCTIONS=1; fi
+  fi
+  if [ "$suite" = statistics-batch ]; then
+    export AS_SIMD_MAP_REDUCTION=4
+    if [ "$mode" = auto ]; then export AS_SIMD_MAP_EXTRA_REDUCTIONS=batch; fi
+    if [ "$mode" = control ]; then export AS_SIMD_MAP_EXTRA_REDUCTIONS=pack; fi
   fi
   if [ "$suite" != clamp ] || [ "$mode" = control ]; then export AS_SIMD_FLOAT_CLAMP=0; fi
   set -- --transform ./transform
@@ -98,12 +103,16 @@ if [ "$source" = statistics ]; then
   if [ "$suite" = statistics ]; then
     test "$(countsInGroups "$dir/auto.wat")" -eq 12
     test "$(countsInGroups "$dir/control.wat")" -eq 0
-  else
+  elif [ "$suite" = statistics-packed ]; then
     test "$(countsInGroups "$dir/auto.wat")" -eq 6
     test "$(countsInGroups "$dir/control.wat")" -eq 12
+  else
+    test "$(countsInGroups "$dir/auto.wat")" -eq 2
+    test "$(countsInGroups "$dir/control.wat")" -eq 6
+    test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-batch-counts$' "$dir/auto.wat")" -eq 1
   fi
   if { [ "$target" = x64 ] && [ "$suite" = statistics ]; } ||
-     { [ "$target" = arm64 ] && [ "$suite" = statistics-packed ]; }; then
+     { [ "$target" = arm64 ] && [ "$suite" = statistics-batch ]; }; then
     (
       unset AS_SIMD_MAP_REDUCTION AS_SIMD_MAP_EXTRA_REDUCTIONS
       AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/statistics.ts \
@@ -117,15 +126,20 @@ if [ "$source" = statistics ]; then
     exit 1
   fi
   node corpora/check.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
-  node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+  set --
+  if [ "$suite" = statistics-batch ]; then set -- --large-groups; fi
+  node corpora/stream-order/traps.mjs "$@" "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
   "$asc" corpora/map-fusion/statistics-live.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
-  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/statistics-live.ts \
+  live_counts=1
+  if [ "$target" = arm64 ]; then live_counts=pack; fi
+  if [ "$suite" = statistics-batch ]; then live_counts=batch; fi
+  AS_SIMD_MAP_EXTRA_REDUCTIONS="$live_counts" AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" corpora/map-fusion/statistics-live.ts \
     --config none --enable simd -O3 --transform ./transform -t "$dir/live-auto.wat" -o "$dir/live-auto.wasm"
-  test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/live-auto.wat")" -eq 1
+  test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/live-auto.wat")" -eq 2
   awk '/loop .*fused-reduction-group4$/ { group = 1; next }
     $1 == "loop" { group = 0 }
     group && ($1 == "v128.xor" || $1 == "i32.div_u") { exit 1 }' "$dir/live-auto.wat"
-  node corpora/stream-order/traps.mjs "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+  node corpora/stream-order/traps.mjs "$@" "$dir/live-plain.wasm" "$dir/live-auto.wasm"
   exit 0
 fi
 if [ "$source" = reductions ]; then

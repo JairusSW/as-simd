@@ -557,6 +557,13 @@ function flushPackedReductions(m: b.Module, packed: ReadonlyMap<ReductionLoop, n
       masks.map(mask => m.local.get(mask, b.v128))))));
 }
 
+function sumByteLanes(m: b.Module, vector: number, scratch: number): number {
+  const words = m.i32x4.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(vector));
+  const lane = (i: number) => m.i32x4.extract_lane(i === 0 ? m.local.tee(scratch, words, b.v128) :
+    m.local.get(scratch, b.v128), i);
+  return m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3)));
+}
+
 /** Elide the intermediate traffic for adjacent pointwise passes. */
 export class VectorMapFusion extends ExpressionRewriter {
   rewrites = 0;
@@ -572,8 +579,9 @@ export class VectorMapFusion extends ExpressionRewriter {
   };
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
-  private readonly statisticsSchedule = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ??
-    (simdTarget() === "arm64" ? "pack" : "1");
+  private readonly batchByteCounts: boolean;
+  private readonly packCounts: boolean;
+  private readonly extraReductions: boolean;
   private temporaryReadCounts?: LocalReadCounts;
 
   override runFunction(func: number): void {
@@ -589,8 +597,6 @@ export class VectorMapFusion extends ExpressionRewriter {
     const { complete, counts } = this.temporaryReadCounts;
     return complete && [...definitions].every(index => (counts.get(index) ?? 0) === (reads.get(index) ?? 0));
   };
-  private readonly packCounts = this.statisticsSchedule === "pack";
-  private readonly extraReductions = this.packCounts || this.statisticsSchedule === "1";
   private readonly forwardSchedule?: {
     mode: "forward" | "forward-group";
     limit: number;
@@ -608,6 +614,11 @@ export class VectorMapFusion extends ExpressionRewriter {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+    const statisticsPreset = target === "arm64" ? speedBuild && knownEngine ? "batch" : "pack" : "1";
+    const statistics = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ?? statisticsPreset;
+    this.batchByteCounts = statistics === "batch";
+    this.packCounts = statistics === "pack" || this.batchByteCounts;
+    this.extraReductions = this.packCounts || statistics === "1";
     const forward = process.env["AS_SIMD_MAP_FORWARD"];
     const aliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"];
     const join = process.env["AS_SIMD_MAP_FORWARD_JOIN"];
@@ -1159,6 +1170,10 @@ export class VectorMapFusion extends ExpressionRewriter {
     const mapped = reductions.length ? slot(b.v128) : 0;
     const repeatedInput = later.some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
     const packed = packedReductionSlots(this.packCounts && this.reductionSchedule === "4" ? reductions : [], slot);
+    const byteCounts = new Map(this.batchByteCounts && this.reductionSchedule === "4"
+      ? reductions.filter(tail => tail.mask?.op === b.BitmaskVecI8x16)
+        .map(tail => [tail, { sum: slot(b.v128), fullLaneMask: isByteMask(tail.mask!.value) }] as const)
+      : []);
     const emit = (offset: number, lane?: number): number[] => {
       const load = (source: number) => m.v128.load(offset, 1, get(inputs.get(source)!));
       const prepare: number[] = [];
@@ -1183,6 +1198,13 @@ export class VectorMapFusion extends ExpressionRewriter {
         m.local.set(mapped, value),
         m.v128.store(offset, 1, get(output), getMapped()),
         ...reductions.map(reduction => {
+          const bytes = lane === undefined ? undefined : byteCounts.get(reduction);
+          if (bytes) {
+            const mask = substitute.replace(reduction.mask!.value, [getMapped()]);
+            const sum = m.local.get(bytes.sum, b.v128);
+            return m.local.set(bytes.sum, bytes.fullLaneMask ? m.i8x16.sub(sum, mask) :
+              m.i8x16.add(sum, m.i8x16.shr_u(mask, c(7))));
+          }
           const predicate = lane === undefined ? undefined : packed.get(reduction)?.[lane];
           return reduceVector(m, substitute, reduction, getMapped(), predicate);
         }),
@@ -1192,13 +1214,30 @@ export class VectorMapFusion extends ExpressionRewriter {
       m.local.set(input, m.i32.add(get(input), c(size))));
     const group = label + "-group4";
     const fourRemaining = () => m.i32.ge_u(get(remaining), c(4));
-    const grouped = reductions.length && this.reductionSchedule === "4" ? [m.if(fourRemaining(),
-      m.loop(group, m.block(null, [
-        ...[0, 16, 32, 48].flatMap((offset, lane) => emit(offset, lane)),
-        ...flushPackedReductions(m, packed),
-        ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
-        m.br(group, fourRemaining()),
-      ])))] : [];
+    const makeGroup = (more: () => number) => m.loop(group, m.block(null, [
+      ...[0, 16, 32, 48].flatMap((offset, lane) => emit(offset, lane)),
+      ...flushPackedReductions(m, packed),
+      ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
+      m.br(group, more()),
+    ]));
+    const grouped: number[] = [];
+    if (byteCounts.size) {
+      const batch = label + "-batch-counts";
+      const stop = slot(b.i32), scratch = slot(b.v128);
+      // Each lane increases by at most one per block. Flush every 128
+      // blocks, or finish the last complete group, before bytes can wrap.
+      grouped.push(m.if(fourRemaining(), m.loop(batch, m.block(null, [
+        ...[...byteCounts.values()].map(({ sum }) => m.local.set(sum, m.v128.const(Array(16).fill(0)))),
+        m.local.set(stop, m.select(m.i32.gt_u(get(remaining), c(128)),
+          m.i32.sub(get(remaining), c(128)), m.i32.and(get(remaining), c(3)))),
+        makeGroup(() => m.i32.ne(get(remaining), get(stop))),
+        ...[...byteCounts].map(([tail, { sum }]) => m.local.set(tail.accumulator,
+          m.i32.add(get(tail.accumulator), sumByteLanes(m, m.local.get(sum, b.v128), scratch)))),
+        m.br(batch, fourRemaining()),
+      ]))));
+    } else if (reductions.length && this.reductionSchedule === "4") {
+      grouped.push(m.if(fourRemaining(), makeGroup(fourRemaining)));
+    }
     const loop = m.loop(label, m.block(null, [
       m.local.set(remaining, m.i32.sub(m.local.tee(saved, get(remaining), b.i32), c(1))),
       m.if(get(saved), m.block(null, [

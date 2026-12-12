@@ -6,12 +6,12 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly scanSchedule;
     private readonly outputSchedule;
     private readonly reductionSchedule;
-    private readonly statisticsSchedule;
+    private readonly batchByteCounts;
+    private readonly packCounts;
+    private readonly extraReductions;
     private temporaryReadCounts?;
     runFunction(func: number): void;
     private readonly closeTemporaries;
-    private readonly packCounts;
-    private readonly extraReductions;
     private readonly forwardSchedule?;
     private readonly forwardAliases?;
     private readonly forwardReduction?;

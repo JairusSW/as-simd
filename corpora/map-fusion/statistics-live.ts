@@ -26,3 +26,15 @@ export function trappingCount(dst: usize, a: usize, b: usize, blocks: u32): u32 
   }
   return hits;
 }
+
+export function rawSignCount(dst: usize, a: usize, b: usize, blocks: u32): u32 {
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, v128.and(v128.load(a + offset), v128.load(b + offset)));
+  }
+  let hits: u32 = 0;
+  for (let i: u32 = 0; i < blocks; ++i) {
+    hits += popcnt(i8x16.bitmask(v128.load(dst + (usize(i) << 4))));
+  }
+  return hits;
+}

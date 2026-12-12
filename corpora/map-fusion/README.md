@@ -301,8 +301,8 @@ for possibly trapping spans or forward overlap.
 
 On ARM64 the default narrows four halfword or word sign masks using signed
 saturation, preserving each lane's sign. One population count handles
-the four-vector group. Byte predicates and the x64 and portable profiles
-count each vector separately. Set `AS_SIMD_MAP_EXTRA_REDUCTIONS=0` to keep
+the four-vector group. The x64 and portable profiles count each vector
+separately. Set `AS_SIMD_MAP_EXTRA_REDUCTIONS=0` to keep
 only the original vector reduction, `1` for per-vector counts, or `pack`
 to try the packed schedule on another target.
 
@@ -335,6 +335,49 @@ the original separate passes. The M4 JavaScriptCore variants were
 Ryzen V8 emitted vector arithmetic and scalar `popcntl` for all three
 functions. The static instruction counts cover each whole function
 including fallback paths. [Native V8 instruction counts](../results/x64-map-statistics-v8-native.json).
+
+### Batching byte predicate counts
+
+The ARM64 V8, JavaScriptCore, and Wago speed profiles use
+`AS_SIMD_MAP_EXTRA_REDUCTIONS=batch` by default. It accumulates byte predicates in
+SIMD byte lanes for up to 128 vectors at a time. A full-lane comparison
+mask can be subtracted directly. Other byte masks contribute their
+high bits, extracted with a lane shift. Each batch ends with one
+horizontal sum. Partial groups use the original population count.
+This leaves the halfword and word mask packing available alongside
+the byte schedule.
+
+The `statistics-batch` suite compares the batched build against the
+existing packed schedule, plain SIMD, and handwritten fusion. It
+checks counts on both sides of the batch boundary, arbitrary
+byte signs, overlaps, and partial writes before traps.
+
+At 1 MiB on M4 Max, the luma kernel measured the following rates in
+MiB/s of input. The JavaScript speeds against plain, packed, and
+handwritten code each come from their own pair.
+
+| Engine | Packed | Batched | vs plain SIMD | vs handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 16,771 | 19,758 | 2.47× | 1.32× |
+| JavaScriptCore | 14,040 | 29,293 | 3.27× | 2.13× |
+| Wago | 19,090 | 21,158 | 2.14× | 1.26× |
+
+The gains over the packed schedule persisted at 64 KiB and 4 MiB.
+The halfword and float statistics reuse their existing packed rules.
+The host ran on AC power with a background VM and Docker activity.
+[Paired samples](statistics-batch-results/arm64).
+
+```sh
+npm run build:transform
+for engine in v8 jsc wago; do
+  sh corpora/map-fusion/build.sh "arm64-$engine" statistics-batch
+done
+out=build/map-statistics-batch/results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused byte statistics' -- \
+  env AS_SIMD_MAP_SUITE=statistics-batch sh corpora/map-fusion/measure.sh \
+  arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 65536 1048576 4194304
+node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
+```
 
 ## Throughput
 
