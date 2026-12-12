@@ -908,6 +908,12 @@ later map reads it again. The four-map correctness fixture goes from
 twelve to four 64-bit loads per block. It also checks scratch state,
 overlapping spans, and writes before traps.
 
+The ARM64 profiles also apply this schedule to integer-only maps with
+operations such as saturating updates, lane extrema, and comparisons.
+The integer fixture uses inferred offset locals and puts the offset on
+either side of the pointer addition. Its four-pass loop drops from ten
+64-bit loads per block to four.
+
 The two-map fingerprint fixture below was measured at 64 KiB on M4 Max.
 Rates are MiB/s. The JavaScript engines use separate paired runs for the
 comparison with handwritten scalar code.

@@ -32,6 +32,16 @@ function scalarLiteral(expr: Expression): boolean {
   return expr instanceof IntegerLiteralExpression || expr instanceof FloatLiteralExpression;
 }
 
+export function wordMapOffset(expr: Expression | null | undefined, index?: string): boolean {
+  if (!(expr instanceof BinaryExpression) || expr.operator !== Token.LessThan_LessThan || !literal(expr.right, 4))
+    return false;
+  const cast = expr.left;
+  if (!(cast instanceof CallExpression) || name(cast.expression) !== "usize" ||
+      cast.typeArguments?.length || cast.args.length !== 1) return false;
+  const cursor = name(cast.args[0]);
+  return cursor !== undefined && (index === undefined || cursor === index);
+}
+
 function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: ReadonlySet<string>,
   stores: ReadonlyMap<CallExpression, WordMapStore>) {
   if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement) || loop.body.statements.length !== 2)
@@ -47,15 +57,11 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
   if (blocks === undefined || !bounds.has(blocks)) return;
   const [offset, statement] = loop.body.statements;
   const declaration = oneDeclaration(offset);
-  const shift = declaration?.initializer;
-  if (!(shift instanceof BinaryExpression) || shift.operator !== Token.LessThan_LessThan || !literal(shift.right, 4) ||
-      !(shift.left instanceof CallExpression) || name(shift.left.expression) !== "usize" ||
-      shift.left.typeArguments?.length || shift.left.args.length !== 1 || name(shift.left.args[0]) !== i ||
-      !(declaration!.flags & CommonFlags.Const)) return;
+  if (!declaration || !(declaration.flags & CommonFlags.Const) || !wordMapOffset(declaration.initializer, i)) return;
   const pointer = (expr: Expression) => {
-    if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus ||
-        name(expr.right) !== declaration!.name.text) return;
-    const p = name(expr.left);
+    if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus) return;
+    const left = name(expr.left), right = name(expr.right);
+    const p = right === declaration.name.text ? left : left === declaration.name.text ? right : undefined;
     return p !== undefined && pointers.has(p) ? p : undefined;
   };
   const call = statement instanceof ExpressionStatement ? statement.expression : undefined;

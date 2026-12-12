@@ -32,7 +32,7 @@ import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation } from "./float-words.js";
-import { fuseWordMaps, type WordMapLoad, type WordMapStore } from "./word-map-fusion.js";
+import { fuseWordMaps, wordMapOffset, type WordMapLoad, type WordMapStore } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
 import {
   lowerWordLocals,
@@ -45,6 +45,10 @@ import { wordHelpers, type WordHelper } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
+
+// These lane operations can be reordered after guarding their input and output spans.
+const nontrappingMapLane =
+  /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
 
 const operations: ReadonlyMap<string, number> = new Map([
   ["not", 1],
@@ -594,7 +598,8 @@ export function lowerWordExpressions(
   const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
   const hasFloatArithmetic = /\bf(?:32x4|64x2)\.(?:add|sub|mul|div)\s*\(/.test(source.text) ||
     /\bv128\.(?:add|sub|mul|div)\s*<\s*f(?:32|64)\s*>\s*\(/.test(source.text);
-  fuseStores &&= speedBuild && (hasFloatArithmetic || process.env["AS_SIMD_WORD_MAP_FUSION"] === "1");
+  fuseStores &&= speedBuild;
+  const inferMapOffsets = speedBuild && (target === "arm64" || fuseStores);
   const tuneFloat = floatMode === undefined && speedBuild && hasFloatArithmetic;
   const automaticHelpers = helperMode === undefined && speedBuild && hasFloatArithmetic &&
     process.env["AS_SIMD_WORD_VALUES"] !== "0";
@@ -733,8 +738,8 @@ export function lowerWordExpressions(
         if (seen.has(name)) ambiguous.add(name);
         seen.add(name);
         if (scope && indexed && addressType(n.type ?? undefined)) pointers.set(name, [scope]);
-        if (scope && indexed && vectorHelpers && !n.type && (n.flags & CommonFlags.Const) &&
-            pointerInitializer(n.initializer)) {
+        if (scope && indexed && !n.type && (n.flags & CommonFlags.Const) &&
+            ((vectorHelpers && pointerInitializer(n.initializer)) || (inferMapOffsets && wordMapOffset(n.initializer)))) {
           const bindings = inferredPointers.get(name);
           if (bindings) bindings.push(scope);
           else inferredPointers.set(name, [scope]);
@@ -1030,7 +1035,7 @@ export function lowerWordExpressions(
         const shift = (standaloneValues || (automaticHelpers && bindings)) && wordShift(expr, injected);
         if (!op && !lane && !shuffle && !shift && !permutation) return;
         // Only lane arithmetic with no possible traps or hidden reads can move across stores.
-        if (mapLoads && (shuffle || permutation || lane && !/^(splat|add|sub|mul|div)</.test(lane[0])))
+        if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))
           mapLoads = undefined;
         if (op !== "load") vectorOps++;
         let low: string, high: string;

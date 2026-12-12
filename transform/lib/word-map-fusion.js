@@ -14,6 +14,16 @@ function scalarLiteral(expr) {
         expr = expr.operand;
     return expr instanceof IntegerLiteralExpression || expr instanceof FloatLiteralExpression;
 }
+export function wordMapOffset(expr, index) {
+    if (!(expr instanceof BinaryExpression) || expr.operator !== 89 || !literal(expr.right, 4))
+        return false;
+    const cast = expr.left;
+    if (!(cast instanceof CallExpression) || name(cast.expression) !== "usize" ||
+        cast.typeArguments?.length || cast.args.length !== 1)
+        return false;
+    const cursor = name(cast.args[0]);
+    return cursor !== undefined && (index === undefined || cursor === index);
+}
 function mapLoop(loop, pointers, bounds, stores) {
     if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement) || loop.body.statements.length !== 2)
         return;
@@ -31,17 +41,13 @@ function mapLoop(loop, pointers, bounds, stores) {
         return;
     const [offset, statement] = loop.body.statements;
     const declaration = oneDeclaration(offset);
-    const shift = declaration?.initializer;
-    if (!(shift instanceof BinaryExpression) || shift.operator !== 89 || !literal(shift.right, 4) ||
-        !(shift.left instanceof CallExpression) || name(shift.left.expression) !== "usize" ||
-        shift.left.typeArguments?.length || shift.left.args.length !== 1 || name(shift.left.args[0]) !== i ||
-        !(declaration.flags & 8))
+    if (!declaration || !(declaration.flags & 8) || !wordMapOffset(declaration.initializer, i))
         return;
     const pointer = (expr) => {
-        if (!(expr instanceof BinaryExpression) || expr.operator !== 81 ||
-            name(expr.right) !== declaration.name.text)
+        if (!(expr instanceof BinaryExpression) || expr.operator !== 81)
             return;
-        const p = name(expr.left);
+        const left = name(expr.left), right = name(expr.right);
+        const p = right === declaration.name.text ? left : left === declaration.name.text ? right : undefined;
         return p !== undefined && pointers.has(p) ? p : undefined;
     };
     const call = statement instanceof ExpressionStatement ? statement.expression : undefined;
