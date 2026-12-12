@@ -1,0 +1,5 @@
+import b from "assemblyscript/binaryen";
+export declare const patternFillMinimum = 4096;
+export declare function uniformByte(m: b.Module, expr: number, writes: ReadonlySet<number>): number | undefined;
+export declare function invariantPattern(expr: number, writes: ReadonlySet<number>): boolean;
+export declare function fillPattern(m: b.Module, func: number, label: string, dst: () => number, bytes: () => number, value: number): number;

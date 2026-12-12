@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { fillPattern, invariantPattern, patternFillMinimum, uniformByte } from "./pattern-fill.js";
 
 function localIndex(expr: number): number | undefined {
   const info = b.getExpressionInfo(expr);
@@ -46,6 +47,7 @@ export function bulkVectorMemory(
   originalLoop: number,
   range?: Pick<b.BinaryInfo, "op" | "left" | "right">,
   byteIndex = false,
+  pattern?: { func?: number; saved: number },
 ): { expression: number; replacesLoop: boolean } | undefined {
   if (
     body.length !== 1 ||
@@ -109,6 +111,7 @@ export function bulkVectorMemory(
     );
   const value = b.getExpressionInfo(store.value);
   let operation: number,
+    patternFill = false,
     valid = inBounds(dst);
   if (value.id === b.LoadId) {
     const load = value as b.LoadInfo;
@@ -135,26 +138,14 @@ export function bulkVectorMemory(
     operation = m.memory.copy(dst(), src(), length());
   } else {
     if (strides.size !== 1) return undefined;
-    let byte: number;
-    if (value.id === b.ConstId) {
-      const bytes = (value as b.ConstInfo).value;
-      if (!Array.isArray(bytes) || !bytes.every((v) => v === bytes[0]))
-        return undefined;
-      byte = m.i32.const(bytes[0]);
-    } else if (
-      value.id === b.UnaryId &&
-      (value as b.UnaryInfo).op === b.SplatVecI8x16
-    ) {
-      const operand = (value as b.UnaryInfo).value;
-      const source = localIndex(operand);
-      if (
-        (source !== undefined && strides.has(source)) ||
-        (source === undefined && b.getExpressionId(operand) !== b.ConstId)
-      )
-        return undefined;
-      byte = m.copyExpression(operand);
+    const writes = new Set([...strides.keys(), counter, pattern?.saved ?? -1]);
+    const byte = uniformByte(m, store.value, writes);
+    if (byte !== undefined) operation = m.memory.fill(dst(), byte, length());
+    else if (pattern?.func && invariantPattern(store.value, writes)) {
+      patternFill = true;
+      const name = (b.getExpressionInfo(originalLoop) as b.LoopInfo).name;
+      operation = fillPattern(m, pattern.func, name + "-pattern-fill", dst, length, store.value);
     } else return undefined;
-    operation = m.memory.fill(dst(), byte, length());
   }
   // Advance the range induction last because the other updates use its old value.
   const pointers = [...strides.keys()].filter((i) => i !== induction);
@@ -164,6 +155,7 @@ export function bulkVectorMemory(
     : pointers.map((i) => m.local.set(i, m.i32.add(get(i), length())));
   if (!range) updates.push(m.local.set(counter, m.i32.const(0)));
   // A byte length of exactly 4 GiB cannot be passed to a memory32 bulk op.
+  const minimum = patternFill ? patternFillMinimum : 1024;
   const eligible = indexed
     ? m.i32.and(
         (range!.op === b.LtSInt32 ? m.i32.lt_s : m.i32.lt_u)(
@@ -171,17 +163,17 @@ export function bulkVectorMemory(
           m.copyExpression(range!.right),
         ),
         m.i32.and(
-          m.i32.ge_u(distance(), m.i32.const(64)),
+          m.i32.ge_u(distance(), m.i32.const(minimum / 16)),
           m.i32.le_u(distance(), m.i32.const(0x0fffffff)),
         ),
       )
     : range
       ? m.i32.and(
           m.i32.lt_u(get(induction!), m.copyExpression(range.right)),
-          m.i32.ge_u(length(), m.i32.const(1024)),
+          m.i32.ge_u(length(), m.i32.const(minimum)),
         )
       : m.i32.and(
-          m.i32.ge_u(get(counter), m.i32.const(64)),
+          m.i32.ge_u(get(counter), m.i32.const(minimum / 16)),
           m.i32.le_u(get(counter), m.i32.const(0x0fffffff)),
         );
   const fast = m.block(null, [operation, ...updates]);
@@ -199,7 +191,7 @@ export function bulkVectorMemory(
 // For an unsigned remaining-byte guard, an initial index beyond the limit
 // wraps the subtraction. Retain the original loop on that path.
 export function bulkRemainingBytes(
-  m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo,
+  m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number,
 ): number | undefined {
   const distance = binary(guard.left, b.SubInt32);
   if (!distance || !constant(guard.right, 16)) return;
@@ -215,5 +207,6 @@ export function bulkRemainingBytes(
   const add = binary(update.value, b.AddInt32);
   if (!add || local(add.left) !== index || !constant(add.right, 16)) return;
   const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
-  return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true)?.expression;
+  return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true,
+    { func: patternFunc, saved: -1 })?.expression;
 }

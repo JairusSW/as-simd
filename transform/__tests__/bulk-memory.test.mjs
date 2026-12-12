@@ -24,7 +24,7 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
     {
       env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1",
         AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1",
-        AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0" },
+        AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
@@ -51,6 +51,26 @@ for (const [name, extra] of [
 execFileSync(process.execPath, [
   "corpora/bulk-memory/check-reverse.mjs", out + "/reverse-plain.wasm", out + "/reverse-auto.wasm",
 ], { stdio: "inherit" });
+const patternFixture = "corpora/bulk-memory/pattern.ts";
+const patternOptions = ["--use", "HAND=0"];
+compile("pattern-plain", patternOptions, patternFixture);
+assert.equal(compile("pattern-auto", [...patternOptions, ...flags], patternFixture)
+  .match(/memory\.copy/g)?.length, 4);
+execFileSync(process.execPath, [
+  "corpora/bulk-memory/check-pattern.mjs", out + "/pattern-plain.wasm", out + "/pattern-auto.wasm",
+], { stdio: "inherit" });
+const changingWat = compile("pattern-changing", flags, "transform/__tests__/bulk-pattern-fixture.ts");
+assert.doesNotMatch(changingWat, /memory\.(?:copy|fill)/);
+const changing = await WebAssembly.instantiate(readFileSync(out + "/pattern-changing.wasm"));
+const changingApi = changing.instance.exports;
+const changingStart = changingApi.memory.grow(1) * 65536;
+const changingView = new DataView(changingApi.memory.buffer, changingStart);
+assert.equal(changingApi.changingBytes(changingStart, 1024), -1);
+for (let block = 0; block < 1024; block++)
+  assert.equal(changingView.getUint8(block * 16), (1023 - block) & 255);
+assert.equal(changingApi.changingPixels(changingStart, 1024), -1);
+for (let block = 0; block < 1024; block++)
+  assert.equal(changingView.getUint32(block * 16, true), block);
 const optimized = compile("auto", flags);
 assert.match(optimized, /memory\.copy/);
 assert.equal(optimized.match(/memory\.fill/g)?.length, 2);

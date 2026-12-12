@@ -21,6 +21,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   adler-bounded-dot) suite=adler-bounded-dot ;;
   reverse-bulk) suite=reverse-bulk ;;
   reverse-word-bulk) suite=reverse-word-bulk ;;
+  pattern-fill) suite=pattern-fill ;;
 esac
 root="build/$suite/$arch"
 wagoSuite=$suite

@@ -1,6 +1,9 @@
 import b from "assemblyscript/binaryen";
-export declare function bulkVectorMemory(m: b.Module, body: number[], strides: Map<number, number>, counter: number, originalLoop: number, range?: Pick<b.BinaryInfo, "op" | "left" | "right">, byteIndex?: boolean): {
+export declare function bulkVectorMemory(m: b.Module, body: number[], strides: Map<number, number>, counter: number, originalLoop: number, range?: Pick<b.BinaryInfo, "op" | "left" | "right">, byteIndex?: boolean, pattern?: {
+    func?: number;
+    saved: number;
+}): {
     expression: number;
     replacesLoop: boolean;
 } | undefined;
-export declare function bulkRemainingBytes(m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo): number | undefined;
+export declare function bulkRemainingBytes(m: b.Module, expr: number, label: string, body: number, guard: b.BinaryInfo, patternFunc?: number): number | undefined;

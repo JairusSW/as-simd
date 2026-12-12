@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { fillPattern, invariantPattern, patternFillMinimum, uniformByte } from "./pattern-fill.js";
 function localIndex(expr) {
     const info = b.getExpressionInfo(expr);
     if (info.id === b.LocalGetId)
@@ -33,7 +34,7 @@ function recordAddress(ptr, index) {
                 (constant(op.left, 16) && localIndex(op.right) === index)));
     }
 }
-export function bulkVectorMemory(m, body, strides, counter, originalLoop, range, byteIndex = false) {
+export function bulkVectorMemory(m, body, strides, counter, originalLoop, range, byteIndex = false, pattern) {
     if (body.length !== 1 ||
         !(m.getFeatures() & b.Features.BulkMemory) ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -84,7 +85,7 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
     const memoryBytes = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const inBounds = (address) => m.i64.le_u(m.i64.add(m.i64.extend_u(address()), m.i64.extend_u(length())), memoryBytes());
     const value = b.getExpressionInfo(store.value);
-    let operation, valid = inBounds(dst);
+    let operation, patternFill = false, valid = inBounds(dst);
     if (value.id === b.LoadId) {
         const load = value;
         const src = () => m.copyExpression(load.ptr);
@@ -101,25 +102,17 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
     else {
         if (strides.size !== 1)
             return undefined;
-        let byte;
-        if (value.id === b.ConstId) {
-            const bytes = value.value;
-            if (!Array.isArray(bytes) || !bytes.every((v) => v === bytes[0]))
-                return undefined;
-            byte = m.i32.const(bytes[0]);
-        }
-        else if (value.id === b.UnaryId &&
-            value.op === b.SplatVecI8x16) {
-            const operand = value.value;
-            const source = localIndex(operand);
-            if ((source !== undefined && strides.has(source)) ||
-                (source === undefined && b.getExpressionId(operand) !== b.ConstId))
-                return undefined;
-            byte = m.copyExpression(operand);
+        const writes = new Set([...strides.keys(), counter, pattern?.saved ?? -1]);
+        const byte = uniformByte(m, store.value, writes);
+        if (byte !== undefined)
+            operation = m.memory.fill(dst(), byte, length());
+        else if (pattern?.func && invariantPattern(store.value, writes)) {
+            patternFill = true;
+            const name = b.getExpressionInfo(originalLoop).name;
+            operation = fillPattern(m, pattern.func, name + "-pattern-fill", dst, length, store.value);
         }
         else
             return undefined;
-        operation = m.memory.fill(dst(), byte, length());
     }
     const pointers = [...strides.keys()].filter((i) => i !== induction);
     if (induction !== undefined)
@@ -129,11 +122,12 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
         : pointers.map((i) => m.local.set(i, m.i32.add(get(i), length())));
     if (!range)
         updates.push(m.local.set(counter, m.i32.const(0)));
+    const minimum = patternFill ? patternFillMinimum : 1024;
     const eligible = indexed
-        ? m.i32.and((range.op === b.LtSInt32 ? m.i32.lt_s : m.i32.lt_u)(get(induction), m.copyExpression(range.right)), m.i32.and(m.i32.ge_u(distance(), m.i32.const(64)), m.i32.le_u(distance(), m.i32.const(0x0fffffff))))
+        ? m.i32.and((range.op === b.LtSInt32 ? m.i32.lt_s : m.i32.lt_u)(get(induction), m.copyExpression(range.right)), m.i32.and(m.i32.ge_u(distance(), m.i32.const(minimum / 16)), m.i32.le_u(distance(), m.i32.const(0x0fffffff))))
         : range
-            ? m.i32.and(m.i32.lt_u(get(induction), m.copyExpression(range.right)), m.i32.ge_u(length(), m.i32.const(1024)))
-            : m.i32.and(m.i32.ge_u(get(counter), m.i32.const(64)), m.i32.le_u(get(counter), m.i32.const(0x0fffffff)));
+            ? m.i32.and(m.i32.lt_u(get(induction), m.copyExpression(range.right)), m.i32.ge_u(length(), m.i32.const(minimum)))
+            : m.i32.and(m.i32.ge_u(get(counter), m.i32.const(minimum / 16)), m.i32.le_u(get(counter), m.i32.const(0x0fffffff)));
     const fast = m.block(null, [operation, ...updates]);
     const replacesLoop = byteIndex || (indexed && process.env["AS_SIMD_INDEXED_BULK_UNROLL"] !== "1");
     const expression = replacesLoop
@@ -141,7 +135,7 @@ export function bulkVectorMemory(m, body, strides, counter, originalLoop, range,
         : m.if(m.i32.and(eligible, valid), fast);
     return { expression, replacesLoop };
 }
-export function bulkRemainingBytes(m, expr, label, body, guard) {
+export function bulkRemainingBytes(m, expr, label, body, guard, patternFunc) {
     const distance = binary(guard.left, b.SubInt32);
     if (!distance || !constant(guard.right, 16))
         return;
@@ -161,5 +155,5 @@ export function bulkRemainingBytes(m, expr, label, body, guard) {
     if (!add || local(add.left) !== index || !constant(add.right, 16))
         return;
     const range = { op: b.LtUInt32, left: distance.right, right: distance.left };
-    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true)?.expression;
+    return bulkVectorMemory(m, [store], new Map([[index, 16]]), -1, expr, range, true, { func: patternFunc, saved: -1 })?.expression;
 }

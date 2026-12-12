@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, local } from "./byte-loop.js";
+import { fillPattern, invariantPattern, patternFillMinimum, uniformByte } from "./pattern-fill.js";
 function info(expr, kind) {
     if (!expr || b.getExpressionId(expr) !== kind)
         return;
@@ -51,19 +52,7 @@ function cursor(ptr) {
         return tee.index;
     return undefined;
 }
-function filledByte(m, expr, writes) {
-    const value = info(expr, b.ConstId)?.value;
-    if (Array.isArray(value) && value.every(byte => byte === value[0]))
-        return m.i32.const(value[0]);
-    const splat = info(expr, b.UnaryId);
-    if (splat?.op !== b.SplatVecI8x16)
-        return;
-    const source = local(splat.value);
-    if (source !== undefined ? !writes.has(source) : b.getExpressionId(splat.value) === b.ConstId)
-        return m.copyExpression(splat.value);
-    return undefined;
-}
-export function bulkReverseVectorMemory(m, expr) {
+export function bulkReverseVectorMemory(m, expr, simple, patternFunc) {
     if (!(m.getFeatures() & b.Features.BulkMemory) ||
         (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)) ||
         !m.hasMemory() || m.getMemoryInfo().shared)
@@ -138,21 +127,32 @@ export function bulkReverseVectorMemory(m, expr) {
         : i.and(i.ge_u(get(slot), length()), w.le_u(w.extend_u(get(slot)), limit()));
     let valid = fits(dst);
     let bulk;
+    let minimum = 64;
     if (src !== undefined) {
+        if (!simple)
+            return expr;
         valid = i.and(valid, i.and(fits(src), i.or(i.ge_u(start(dst), start(src)), i.ge_u(i.sub(start(src), start(dst)), length()))));
         bulk = m.memory.copy(start(dst), start(src), length());
     }
     else {
         if (!index)
             writes.add(dst);
-        const byte = filledByte(m, store.value, writes);
-        if (byte === undefined)
+        const byte = uniformByte(m, store.value, writes);
+        if (byte !== undefined) {
+            if (!simple)
+                return expr;
+            bulk = m.memory.fill(start(dst), byte, length());
+        }
+        else if (patternFunc && invariantPattern(store.value, writes)) {
+            minimum = patternFillMinimum / 16;
+            bulk = fillPattern(m, patternFunc, loop.name + "-reverse-pattern-fill", () => start(dst), length, store.value);
+        }
+        else
             return expr;
-        bulk = m.memory.fill(start(dst), byte, length());
     }
     const updates = index ? (tmp === undefined ? [] : [m.local.set(tmp, i.const(0))]) :
         [m.local.set(dst, start(dst)), ...(src === undefined ? [] : [m.local.set(src, start(src))])];
-    const eligible = i.and(i.ge_u(get(count), i.const(64)), i.le_u(get(count), i.const(0x0fffffff)));
+    const eligible = i.and(i.ge_u(get(count), i.const(minimum)), i.le_u(get(count), i.const(0x0fffffff)));
     return m.block(null, [
         m.if(m.if(eligible, valid, i.const(0)), m.block(null, [bulk, ...updates, m.local.set(count, i.const(0))])),
         expr,

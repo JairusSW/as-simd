@@ -340,6 +340,7 @@ function pointerTerminatedLoop(
 
 export class VectorLoopUnroller {
   private readonly reverseBulk: boolean;
+  private readonly patternFill: boolean;
 
   constructor(private readonly module: b.Module, speedBuild = false) {
     const engine = process.env["AS_SIMD_ENGINE"];
@@ -347,6 +348,8 @@ export class VectorLoopUnroller {
       (engine === "v8" || engine === "jsc" || engine === "wago");
     this.reverseBulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
       (process.env["AS_SIMD_REVERSE_BULK"] ?? (tunedReverse ? "1" : "0")) === "1";
+    this.patternFill = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
+      process.env["AS_SIMD_PATTERN_FILL"] === "1";
   }
 
   rewrite(
@@ -355,8 +358,9 @@ export class VectorLoopUnroller {
   ): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
-    if (!tail && this.reverseBulk) {
-      const reverse = bulkReverseVectorMemory(this.module, expr);
+    const patternFunc = this.patternFill ? func : undefined;
+    if (!tail && (this.reverseBulk || patternFunc)) {
+      const reverse = bulkReverseVectorMemory(this.module, expr, this.reverseBulk, patternFunc);
       if (reverse !== expr) return reverse;
     }
     const header = node<b.BlockInfo>(loop.body, b.BlockId);
@@ -391,7 +395,7 @@ export class VectorLoopUnroller {
       range = node<b.BinaryInfo>(guard.condition, b.BinaryId);
       if (range?.op === b.GeUInt32 && process.env["AS_SIMD_BYTE_INDEX_BULK"] === "1" &&
           process.env["AS_SIMD_BULK_MEMORY"] !== "0")
-        return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range) ?? expr;
+        return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range, patternFunc) ?? expr;
       if (
         !range ||
         ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op)
@@ -795,7 +799,7 @@ export class VectorLoopUnroller {
     }
     const bulk =
       process.env["AS_SIMD_BULK_MEMORY"] !== "0"
-        ? bulkVectorMemory(m, body, strides, counterIndex, expr, range)
+        ? bulkVectorMemory(m, body, strides, counterIndex, expr, range, false, { func: patternFunc, saved: savedIndex })
         : undefined;
     if (bulk?.replacesLoop) return bulk.expression;
     if (compactUnary) return bulk ? m.block(null, [bulk.expression, expr]) : expr;
