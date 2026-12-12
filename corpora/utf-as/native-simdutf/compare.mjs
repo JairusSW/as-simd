@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { hostSnapshot } from "../../host-snapshot.mjs";
 
 const [order] = process.argv.slice(2);
-const encodeOnly = process.argv.includes("--encode");
+const includeEntry = process.argv.includes("--encode-entry");
+const encodeOnly = includeEntry || process.argv.includes("--encode");
 assert.ok(["forward", "reverse", "check"].includes(order));
 const root = "build/utf-as-v-simdutf";
 const utf = process.env.UTF_AS_DIR ?? "../utf-as";
@@ -19,6 +20,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `optimized-${engine}.wasm`]];
 if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
+if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 for (const [name, file] of files) {
   const module = readFileSync(join(root, file));
   const { instance } = await WebAssembly.instantiate(module, {
@@ -33,6 +35,7 @@ const metadata = {
   optimizedSha256: variants.get("optimized utf-as").sha256,
   pointsSha256: variants.get("SIMD code points")?.sha256,
   directSha256: variants.get("SIMD direct")?.sha256,
+  entrySha256: variants.get("GP probe + SIMD")?.sha256,
 };
 const fixtures = new Map([
   ["ASCII", Buffer.from("The quick brown fox jumps over the lazy dog. ".repeat(456).slice(0, 20480))],

@@ -29,7 +29,7 @@ for engine in v8 jsc; do
     echo "Expected the ARM64 $engine transform to change the stock module" >&2
     exit 1
   fi
-  for pack in 1 direct; do
+  for pack in 1 direct entry; do
     AS_SIMD_UTF_ENCODE_SUPPLEMENTARY="$pack" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
       "$asc" batch.ts --config none -O3 --enable simd --exportRuntime --transform as-simd -o "encode-$pack-$engine.wasm"
     if cmp -s "encode-$pack-$engine.wasm" "optimized-$engine.wasm"; then

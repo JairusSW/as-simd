@@ -91,3 +91,5 @@ node corpora/utf-as/native-simdutf/report.mjs corpora/utf-as/native-simdutf/resu
 ```
 
 To make a fresh capture, rerun the build and capture commands above with `--encode` appended to each invocation of `compare.mjs` and `report.mjs`.
+
+The experimental `entry` schedule uses one GP word test at function entry and batches only a leading supplementary run. The original encoder handles the rest of the input. Use `--encode-entry` in place of `--encode` to include this schedule in a new capture. The archived encoder samples predate it.

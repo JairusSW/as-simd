@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { scheduleUtfSupplementaryEncode } from "./utf-supplementary-encode.js";
+import { scheduleUtfSupplementaryEncode, type UtfEncodeSchedule } from "./utf-supplementary-encode.js";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
@@ -357,7 +357,7 @@ export function scheduleSupplementaryUtf(
   fixedWidth?: UtfFixedWidth,
   packing?: SupplementaryPacking,
   continuation?: ContinuationSchedule,
-  encode?: "direct" | "points",
+  encode?: UtfEncodeSchedule,
 ): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))

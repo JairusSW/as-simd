@@ -14,7 +14,7 @@ try {
 }
 copyFileSync("corpora/utf-as/native-simdutf/batch.ts", dir + "/batch.ts");
 const variants = [];
-for (const enable of ["0", "1", "direct"]) {
+for (const enable of ["0", "1", "direct", "entry"]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
     "batch.ts", "--config", "none", "--enable", "simd", "-O3",
@@ -79,6 +79,7 @@ const input = Buffer.from(run, "utf16le");
 const end = page + 65536;
 compare(input, "trap", page, end - input.length + 1);
 compare(input, "trap", end - input.length, page, input.length / 2 + 1);
+compare(input.subarray(0, 8), "trap", end - 8, page, input.length / 2);
 points(run, end - input.length, page);
 points(run, page, end - input.length);
 points(run, page, page);

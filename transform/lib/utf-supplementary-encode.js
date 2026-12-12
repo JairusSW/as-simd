@@ -22,24 +22,15 @@ const direct = `
   return v128.or(v128.or(v128.or(first, second), v128.or(thirdHi, v128.or(thirdLo, fourth))),
     i32x4.splat(0x808080f0));
 `;
-function sourceText(packing) {
+function run(atEntry) {
     return `
-@inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
-${packing === "direct" ? direct : points}
-}
-
-function __asSimdEncodeSurrogateRun(): void {
-  // Keep every pair inside the original vector loop, which can read ahead.
-  const batch = 16;
-  const remaining = batch + 16 + SAFE_MARGIN - 2;
-  if (surrBits == 0xffff && len - i >= remaining) {
     const srcEnd = <u64>src + <u64>len * 2;
     const dstEnd = <u64>dst + <u64>len * 3;
     const limit = <u64>memory.size() << 16;
     // Preserve the order of accesses for overlaps and potentially trapping calls.
     if (srcEnd <= limit && dstEnd <= limit && (srcEnd <= <u64>dst || dstEnd <= <u64>src)) {
-      const start = i;
-      let low = inv;
+      ${atEntry ? "" : "const start = i;"}
+      let low = ${atEntry ? "v128.load(src)" : "inv"};
       while (true) {
         const high = v128.load(src + (<usize>i << 1), 16);
         const expected = i32x4.splat(0xdc00d800);
@@ -52,10 +43,37 @@ function __asSimdEncodeSurrogateRun(): void {
         if (len - i < remaining) break;
         low = v128.load(src + (<usize>i << 1));
       }
-      if (i != start) continue;
+      ${atEntry ? "" : "if (i != start) continue;"}
     }
+`;
+}
+const inlineDispatch = `
+function __asSimdEncodeDispatch(): void {
+  // Keep every pair inside the original vector loop, which can read ahead.
+  const batch = 16;
+  const remaining = batch + 16 + SAFE_MARGIN - 2;
+  if (surrBits == 0xffff && len - i >= remaining) {
+${run(false)}
   }
 }
+`;
+const entryDispatch = `
+function __asSimdEncodeDispatch(): void {
+  const batch = 16;
+  const remaining = batch + 16 + SAFE_MARGIN - 2;
+  // At this length the original loop's first action is to load 16 bytes.
+  // A word test rejects ordinary text before entering the checked SIMD loop.
+  if (len >= remaining && (load<u64>(src) & 0xfc00fc00fc00fc00) == 0xdc00d800dc00d800) {
+${run(true)}
+  }
+}
+`;
+function sourceText(packing) {
+    return `
+@inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
+${packing === "direct" ? direct : points}
+}
+${packing === "entry" ? entryDispatch : inlineDispatch}
 `;
 }
 export function scheduleUtfSupplementaryEncode(parser, owner, packing) {
@@ -79,7 +97,10 @@ export function scheduleUtfSupplementaryEncode(parser, owner, packing) {
             !(dispatch.body instanceof BlockStatement))
             return false;
         owner.statements.push(pack);
-        surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
+        if (packing === "entry")
+            encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
+        else
+            surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
         return true;
     }
     finally {

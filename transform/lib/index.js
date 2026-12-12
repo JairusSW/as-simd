@@ -112,7 +112,8 @@ export default class AsSimdTransform extends Transform {
             continuation === "mixed-loads" || continuation === "gate" || continuation === "load-gate" || continuation === "adaptive"
             ? continuation : undefined;
         const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ?? (fastArmJsc ? "1" : "0");
-        const encodeSupplementary = encodeSetting === "direct" ? "direct" : encodeSetting === "1" ? "points" : undefined;
+        const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ? encodeSetting
+            : encodeSetting === "1" ? "points" : undefined;
         if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary)) {
             if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
