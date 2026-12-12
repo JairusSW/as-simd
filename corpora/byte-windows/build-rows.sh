@@ -36,6 +36,7 @@ for target in "$@"; do
       *)
         if { [ "$arch" = arm64 ] && [ -n "$default" ]; } || [ "$target" = x64-v8 ] || [ "$target" = x64-jsc ]; then
           default=rows-tree4
+          if [ "$target" = arm64-wago ]; then default=rows-tree4-index; fi
         else
           default=
         fi ;;

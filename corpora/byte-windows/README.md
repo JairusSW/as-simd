@@ -139,21 +139,30 @@ fixtures. It was **26–29%** faster than handwritten SIMD. V8 and
 JavaScriptCore stayed within 1.2% of their four-vector controls at
 both sizes. The AC-powered capture recorded background VM activity.
 Both architecture builds passed overlap and trap checks. Both Wago
-builds also matched an independent pixel-by-pixel oracle. The indexed
-variants remain opt-in. [M4 samples](rectangular-index-results/arm64).
+builds also matched an independent pixel-by-pixel oracle.
+[M4 samples](rectangular-index-results/arm64).
+
+A second M4 Wago capture used the default 1 KiB entry threshold.
+The indexed four-vector loop gained **4.0–4.6%** at 1 MiB, reaching
+**12,875–13,028 MiB/s**. At 64 KiB it gained **4.7–5.8%**, and at
+the entry threshold it stayed within 1.2% of the control. The ARM64
+Wago profile now emits this measured module. The AC-powered capture
+recorded background Docker and VM activity.
+[Default cutoff samples](rectangular-index-preset-results/arm64).
 
 Set `AS_SIMD_ROWS_PROFILE=index`, `AS_SIMD_ROWS_SUITE=rows-wide` and
 `AS_SIMD_ROWS_DIR=build/rectangular-index` to reproduce the comparisons
 with the row build and measurement commands above. Pass `rows-wide-index`
 to the reporter. The one- and four-vector controls keep their own
-cursor for every row.
+cursor for every row. Set `AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64` for
+the default cutoff comparison.
 
 The ARM64 profiles and Ryzen V8 and JavaScriptCore select four-vector groups for
 these wider windows at 1 KiB and above. Use
 `AS_SIMD_ROWS_PROFILE=selected` with `AS_SIMD_ROWS_SUITE=rows-wide`
 and pass `rows-wide-default` to the reporter to check these builds.
 
-The confirmed M4 defaults reached **23,303–23,734 MiB/s**
+The earlier M4 defaults reached **23,303–23,734 MiB/s**
 (8.04–8.21× plain SIMD) on the JS engines and
 **12,206–12,450 MiB/s** (4.30–4.37×) on Wago at 1 MiB.
 [M4 default 5×5 samples](rectangular-default-results).

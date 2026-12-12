@@ -1,0 +1,14 @@
+208.4 /Applications/Docker.app/Contents/MacOS/com.docker.backend
+189.4 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+  8.7 /Users/work/Library/Application Support/Zed/languages/gopls/gopls_0.24.0_go_1.27.1
+  7.7 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  6.0 /Applications/Docker.app/Contents/Resources/bin/docker
+  5.7 /Applications/Docker.app/Contents/Resources/bin/docker
+  5.0 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  4.6 /Applications/Docker.app/Contents/Resources/bin/docker
+  3.7 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  3.2 /Applications/Docker.app/Contents/MacOS/com.docker.backend
+  1.6 /Applications/Zed.app/Contents/MacOS/zed
+  1.5 /Applications/OpenDisk.app/Contents/MacOS/OpenDisk
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	100%; charged; 0:00 remaining present: true

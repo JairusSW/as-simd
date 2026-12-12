@@ -82,7 +82,8 @@ export function nativeWindowSchedule() {
   if (setting === undefined && (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago")) {
     rowLayouts.push(target === "arm64" && engine === "wago" ? "rows-roll2" : "rows-roll4");
-    if (target === "arm64" || engine === "v8" || engine === "jsc") rowLayouts.push("rows-tree4");
+    if (target === "arm64" || engine === "v8" || engine === "jsc")
+      rowLayouts.push(target === "arm64" && engine === "wago" ? "rows-tree4-index" : "rows-tree4");
     if (engine === "wago") rowLayouts.push("rows-gradient2");
   }
   return {
