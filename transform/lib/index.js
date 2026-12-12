@@ -13,6 +13,7 @@ import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
+import { Feature } from "assemblyscript/dist/assemblyscript.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { VectorOptimizer } from "./optimizer.js";
@@ -61,10 +62,10 @@ export default class AsSimdTransform extends Transform {
         const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
         const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "hybrid-dot" : "0");
         const privateMemory = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
-            !options.hasFeature(2048) &&
-            !options.hasFeature(32) && !options.hasFeature(32768) &&
+            !options.hasFeature(Feature.Memory64) &&
+            !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
             !options.sharedMemory && !options.globalAliases?.size;
-        const canSpecialize = privateMemory && options.hasFeature(16);
+        const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
         const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
         const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
         const jsonStructural = jsonStructuralSetting ??
@@ -111,9 +112,8 @@ export default class AsSimdTransform extends Transform {
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled UTF-8 decoding runs");
         }
-        const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? (simdTarget() === "x64"
-            ? engine === "v8" ? "partial" : engine === "wago" ? "tree" : "0"
-            : "0");
+        const x64Batch = simdTarget() === "x64" && (engine === "v8" || engine === "wago");
+        const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? (x64Batch ? "partial" : "0");
         if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial")) {
             if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
@@ -133,7 +133,7 @@ export default class AsSimdTransform extends Transform {
                 console.error(`[as-simd] merged ${merged} UTF-8 chunk dispatches`);
         }
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
-            !this.program.options.hasFeature(16);
+            !this.program.options.hasFeature(Feature.Simd);
         const jsonWordStructural = jsonStructuralSetting ?? (speedProfile ? "words" : "0");
         if (injectV128 && privateMemory && jsonWordStructural === "words" &&
             scheduleJsonStructural(parser, "words") &&
@@ -156,11 +156,11 @@ export default class AsSimdTransform extends Transform {
             if (scheduleBlakeScalarBatches(parser, scalarBatch) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled scalar BLAKE3 chunk compression");
         }
-        this.fallbackSources = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
-            !this.program.options.hasFeature(32));
+        this.fallbackSources = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(Feature.Simd) &&
+            !this.program.options.hasFeature(Feature.Threads));
     }
     afterInitialize(program) {
-        if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))
+        if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(Feature.Simd))
             initializeVectorDefaults(program, this.baseDir, this.fieldAccessors);
     }
     afterCompile(module) {

@@ -176,10 +176,13 @@ build mode and pass `partial` after the runner path when measuring.
 The build directory becomes `build/blake-partial`. Pass
 `batch-partial` to the reporter for these runs.
 
-The x64 V8 profile selects the partial batch by default. At 4 KiB
+The x64 V8 and Wago profiles select the partial batch by default. At 4 KiB
 minus one byte it reached **2,063 MiB/s**, **2.02× plain SIMD**
-and **2.01× handwritten**. At 8 KiB minus one byte it reached
+and **2.01× handwritten** on V8. At 8 KiB minus one byte it reached
 **2,056 MiB/s**, **1.50× plain SIMD** and **1.51× handwritten**.
 M4 Wago reached **1,465 MiB/s** at the latter size, **2.14× plain
-SIMD** and **1.34× handwritten**.
+SIMD** and **1.34× handwritten**. On Ryzen, Wago reached **1,866 MiB/s**
+at 4 KiB minus one byte and **1,971 MiB/s** at 8 KiB minus one byte,
+**1.94×** and **1.88×** plain SIMD. The default matched the measured
+Wasm byte for byte.
 [Partial batch timings](partial-results).

@@ -678,7 +678,7 @@ With `-O3`, the ARM64 V8, JavaScriptCore, and Wago profiles and the AMD64 V8 pro
 
 The ARM64 V8 and JavaScriptCore profiles use packed escape parity and bracket counts in the recognized json-as structural scanner at `-O3`. At the same optimization level with Wasm SIMD disabled, the transform lowers that SIMD scanner to allocation-free packed integer words. Set `AS_SIMD_JSON_STRUCTURAL=0` to restore the previous lowering. [Complete-document scan benchmarks](corpora/json-as/structural).
 
-On x64 V8 and Wago, the transform batches recognized blake-as inputs in two- or four-chunk groups and builds the root directly. The V8 profile also batches a partial fourth chunk. Set `AS_SIMD_BLAKE_BATCH=0` to disable batching. On x64 JavaScriptCore, the transform vectorizes the recognized blake-as single-block compression and two-chunk tail. Set `AS_SIMD_BLAKE_COLUMNS=0` to disable this rule. [BLAKE3 hash rates and reproduction](corpora/blake3/columns).
+On x64 V8 and Wago, the transform batches recognized blake-as inputs in two- or four-chunk groups and builds the root directly. The fourth chunk may be partial. Set `AS_SIMD_BLAKE_BATCH=0` to disable batching. On x64 JavaScriptCore, the transform vectorizes the recognized blake-as single-block compression and two-chunk tail. Set `AS_SIMD_BLAKE_COLUMNS=0` to disable this rule. [BLAKE3 hash rates and reproduction](corpora/blake3/columns).
 
 On ARM64, the V8 and JavaScriptCore profiles use mixed SIMD and GP registers for long runs of supplementary characters in the recognized utf-as decoder. Set `AS_SIMD_UTF_SUPPLEMENTARY=0` to disable it or `fused` to compare the earlier SIMD-only schedule. [UTF-8 decoder throughput and source requirements](corpora/utf-as/widen-loads#packing-with-simd-and-gp-registers).
 
