@@ -7,7 +7,7 @@ import { fourBlockStream } from "./stream4.mjs";
 
 const [arch, checkout = "../as-chacha20poly1305", suite = "manual"] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
-assert.ok(["manual", "auto", "pipeline", "tails"].includes(suite));
+assert.ok(["manual", "auto", "pipeline", "tails", "seal"].includes(suite));
 const fixture = "corpora/chacha20-poly1305";
 const root = `build/chacha20-poly1305/${suite === "manual" ? "" : suite + "-"}${arch}`;
 const revision = "75a7a23255ee3f752988ba1a508672c154163b70";
@@ -16,7 +16,7 @@ const entry = readFileSync(join(fixture, "entry.ts"));
 const core = readFileSync(join(fixture, "core.ts"), "utf8");
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AS_SIMD_")));
 const names = profiles(suite);
-const sharedSource = suite === "tails";
+const sharedSource = suite === "tails" || suite === "seal";
 
 for (const engine of ["v8", "jsc", "wago"]) {
   const dir = join(root, engine);
@@ -29,7 +29,8 @@ for (const engine of ["v8", "jsc", "wago"]) {
     const source = join(work, "entry.ts");
     writeFileSync(source, entry);
     const simd = !["stock", "scalar-words"].includes(name);
-    const open = name.startsWith("open-") ? name.slice(5) : undefined;
+    const open = suite === "seal" ? "interleave-tail" : name.startsWith("open-") ? name.slice(5) : undefined;
+    const seal = name.startsWith("seal-") ? name.slice(5) : "0";
     if (simd && !name.startsWith("auto-") && !open) {
       const file = join(upstream, "assembly/chacha20.ts");
       const original = readFileSync(file, "utf8");
@@ -49,10 +50,11 @@ for (const engine of ["v8", "jsc", "wago"]) {
     execFileSync("node_modules/.bin/asc", args, { stdio: "inherit", env: {
       ...target, AS_SIMD_POLY1305_WORDS: open || name.includes("words") || name === "auto-both" ? "1" : "0",
       AS_SIMD_CHACHA20_STREAM: open || name.startsWith("auto-") ? "1" : "0",
-      AS_SIMD_AEAD_OPEN: open ?? "0",
+      AS_SIMD_AEAD_OPEN: open ?? "0", AS_SIMD_AEAD_SEAL: seal,
     } });
     const armJs = arch === "arm64" && engine !== "wago";
-    const selected = suite === "tails" ? armJs && name === "open-interleave-tail" :
+    const selected = suite === "seal" ? armJs && name === "seal-interleave" :
+      suite === "tails" ? armJs && name === "open-interleave-tail" :
       suite === "pipeline" ? armJs && name === "open-interleave" :
       suite === "auto" ? armJs && name === "auto-both" : armJs ? name.includes("words") : name === "control";
     if (selected) {
@@ -61,12 +63,13 @@ for (const engine of ["v8", "jsc", "wago"]) {
         ...target, ...(suite === "manual" ? { AS_SIMD_CHACHA20_STREAM: "0" } : {}),
         ...(suite === "auto" ? { AS_SIMD_AEAD_OPEN: "0" } : {}),
         ...(suite === "pipeline" ? { AS_SIMD_AEAD_OPEN: "interleave" } : {}),
+        ...(suite === "seal" ? {} : { AS_SIMD_AEAD_SEAL: "0" }),
       } });
       assert.deepEqual(readFileSync(defaults), readFileSync(wasm));
     }
   }
   const compare = suite === "auto" ? ["auto-stream", "auto-both"] : ["control", "words"];
-  const pairs = suite === "tails" || suite === "pipeline"
+  const pairs = sharedSource || suite === "pipeline"
     ? names.slice(1).map((name, i) => [names[i], name])
     : [compare];
   for (const pair of pairs) assert.notDeepEqual(...pair.map(name => readFileSync(join(dir, name + ".wasm"))));

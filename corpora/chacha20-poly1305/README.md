@@ -92,8 +92,9 @@ handles the remainder and any group near counter overflow.
 
 The ARM64 V8 and JavaScriptCore speed profiles use both rewrites at
 `-O3` with `--enable simd`. Set `AS_SIMD_CHACHA20_STREAM=0` to isolate
-the packed authenticator. Set `AS_SIMD_AEAD_OPEN=0` to reproduce the
-two-stage build below. On the measured Wago revision, set both
+the packed authenticator. Set `AS_SIMD_AEAD_OPEN=0` and
+`AS_SIMD_AEAD_SEAL=0` to reproduce the two-stage build below. On the
+measured Wago revision, set both
 `AS_SIMD_CHACHA20_STREAM=1` and `AS_SIMD_POLY1305_WORDS=1`.
 
 At 64 KiB, rates are MiB/s of input. The handwritten column uses the
@@ -157,7 +158,7 @@ now use the remainder support described below.
 At 255 and 257 bytes, Wago's fallback lost 7–9% against its two-stage build, so
 Wago uses interleaving only when explicitly selected. Use
 `AS_SIMD_AEAD_OPEN=interleave` to select this kernel, `serial` for the matched
-control, or `0` for the two-stage build. The transform checks the pinned
+control, or `0` to disable the open kernel. The transform checks the pinned
 AEAD, cipher, authenticator, and dependency sources before installing the
 kernel.
 
@@ -209,3 +210,40 @@ buffers, and counter overflow with matching side effects before the trap.
 Substitute `tails` for `pipeline` in the build, measurement, and report
 commands above. The `tails` build verifies that ARM64 V8 and JavaScriptCore
 defaults match the measured remainder artifacts byte for byte.
+
+## Interleaved authenticated encryption
+
+Seal must produce ciphertext before it can authenticate it. The transform
+encrypts the first 256 bytes, then overlaps authentication of each completed
+group with encryption of the next. It processes the final group and any
+suffix before digest. The existing cipher handles the partial group and the
+existing Poly1305 update buffers the last 0–15 bytes. Both exported staging
+buffers retain the bytes that upstream would publish.
+
+At 64 KiB on the M4 Max, the following rates are in MiB/s. The serial and
+interleaved kernels copy the same bytes and execute the same arithmetic.
+Every variant uses the same previously optimized open path.
+
+| Runtime | Two-stage seal | Matched serial | Interleaved seal | Gain over serial |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 649 | 1,084 | 1,544 | 1.42× |
+| JavaScriptCore | 625 | 1,048 | 1,558 | 1.49× |
+| Wago | 488 | 985 | 1,406 | 1.43× |
+
+Both process orders confirmed the gains. At 512 bytes the combined change
+improved throughput by 1.52× on V8, 1.53× on JavaScriptCore, and 1.40× on
+Wago versus two-stage seal. Timing ran on AC with background VM activity.
+[Raw timings, per-size rates, and host snapshots](results/seal-arm64).
+
+The ARM64 V8 and JavaScriptCore speed profiles select interleaved seal at
+`-O3` with SIMD and both stage optimizations enabled. The new kernel
+accepts chunks of at least 512 bytes that pass the state, length, and counter
+checks. Wago's fallback was 12–15% slower at 255 and 511 bytes, so Wago
+keeps the two-stage seal by default. Set `AS_SIMD_AEAD_SEAL=interleave`
+to select it, `serial` for the matched control, or `0` to disable it.
+
+Substitute `seal` for `pipeline` in the build, measurement, and report
+commands above. The build verifies that ARM64 V8 and JavaScriptCore
+defaults match the measured interleaved artifacts byte for byte. Checks
+cover all 256 tail lengths, segmented ciphertext and tags, both staging
+buffers, and counter-overflow effects.

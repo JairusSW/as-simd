@@ -1,0 +1,36 @@
+Sat Dec 12 22:30:25 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	94%; charging; 0:33 remaining present: true
+109.5 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 49.4 /Applications/Docker.app/Contents/MacOS/com.docker.backend
+ 32.5 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+ 21.7 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 18.6 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper (Renderer).app/Contents/MacOS/TIDAL Helper (Renderer)
+ 13.9 /Applications/OpenDisk.app/Contents/MacOS/OpenDisk
+  9.9 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)
+  9.0 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  6.8 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  5.2 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper
+  5.0 /usr/libexec/dasd
+  4.1 /Applications/Docker.app/Contents/MacOS/Docker Desktop.app/Contents/Frameworks/Docker Desktop Helper (Renderer).app/Contents/MacOS/Docker Desktop Helper (Renderer)
+  3.1 /Applications/Docker.app/Contents/Resources/bin/docker
+  3.0 /Applications/Docker.app/Contents/Resources/bin/docker
+  2.7 /Applications/Docker.app/Contents/Resources/bin/docker
+Sat Dec 12 22:30:40 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	94%; charging; 0:33 remaining present: true
+ 68.9 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 31.6 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+ 22.5 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 18.5 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)
+ 17.5 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper (Renderer).app/Contents/MacOS/TIDAL Helper (Renderer)
+  8.4 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  6.5 /Applications/OpenDisk.app/Contents/MacOS/OpenDisk
+  5.9 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  4.5 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper
+  3.2 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/MacOS/Discord
+  2.4 /Applications/Docker.app/Contents/MacOS/Docker Desktop.app/Contents/Frameworks/Docker Desktop Helper (Renderer).app/Contents/MacOS/Docker Desktop Helper (Renderer)
+  1.0 /Applications/Docker.app/Contents/MacOS/com.docker.backend
+  0.9 /Applications/Zed.app/Contents/MacOS/zed
+  0.7 agy
+  0.6 /opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex

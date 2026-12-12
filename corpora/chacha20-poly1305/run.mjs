@@ -138,17 +138,19 @@ if (mode === "check") {
         assert.deepEqual(result, results[0], `counter ${counter} at ${length} bytes`);
     }
   }
-  if (suite === "pipeline" || suite === "tails") {
+  if (["pipeline", "tails", "seal"].includes(suite)) {
+    const operation = suite === "seal" ? "seal" : "open";
     const test = oracle(1537, 17);
     const states = variants.map(v => {
       setup(v, test);
       let offset = 0;
-      const spans = suite === "tails" ? [256, 768, 513] : [256, 768, 512, 1];
+      const spans = suite !== "pipeline" ? [256, 768, 513] : [256, 768, 512, 1];
       return spans.map(length => {
-        v.put("input", test.sealed.subarray(offset, offset + length));
-        v.api.openUpdate(offset === 0, offset + length === test.sealed.length,
-          length, test.sealed.length, test.aad.length);
-        assert.deepEqual(v.get("output", length), test.message.subarray(offset, offset + length));
+        const [input, output] = operation === "seal" ? [test.message, test.sealed] : [test.sealed, test.message];
+        v.put("input", input.subarray(offset, offset + length));
+        v.api[operation + "Update"](offset === 0, offset + length === input.length,
+          length, input.length, test.aad.length);
+        assert.deepEqual(v.get("output", length), output.subarray(offset, offset + length));
         offset += length;
         return [v.get("streamInput", 768), v.get("polyInput", 768), v.get("streamCounter", 16)];
       });
@@ -156,20 +158,21 @@ if (mode === "check") {
     for (const state of states.slice(1)) assert.deepEqual(state, states[0]);
     for (const v of variants) assert.deepEqual(v.get("mac", 16), test.tag);
   }
-  if (suite === "tails") {
+  if (suite === "tails" || suite === "seal") {
+    const operation = suite === "seal" ? "seal" : "open";
     for (let residue = 0; residue < 256; residue++) {
       const test = oracle(512 + residue, residue % 33, residue);
       for (const v of variants) {
-        compare(v, test, "open");
-        compare(v, test, "open", true);
+        compare(v, test, operation);
+        compare(v, test, operation, true);
       }
     }
-    for (const size of [256, 257, 319, 511, 512, 513]) {
+    for (const size of [256, 257, 319, 511, 512, 513, 768, 769]) {
       const increments = Math.ceil(size / 64);
       for (const start of [0xffffffff - increments, 0x100000000 - increments]) {
         const states = variants.map(v => {
           setup(v, inputFor(size));
-          v.api.openUpdate(true, false, 0, size, 32);
+          v.api[operation + "Update"](true, false, 0, size, 32);
           const counter = v.get("streamCounter", 16);
           counter.writeUInt32LE(start);
           v.put("streamCounter", counter);
@@ -177,7 +180,7 @@ if (mode === "check") {
           v.put("output", Buffer.alloc(size, 0xaa));
           let status = "ok";
           try {
-            v.api.openUpdate(false, true, size, size, 32);
+            v.api[operation + "Update"](false, true, size, size, 32);
           } catch (error) {
             assert.match(error.message, /AssemblyScript abort/);
             status = "overflow";

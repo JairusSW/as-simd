@@ -65,7 +65,7 @@ func (v variant) run(method string, length int) {
 
 func main() {
 	if len(os.Args) < 5 || len(os.Args) > 6 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
-		panic("usage: aead-wago WASM_DIR ORACLE forward|reverse|check WAGO_REVISION [manual|auto|pipeline|tails]")
+		panic("usage: aead-wago WASM_DIR ORACLE forward|reverse|check WAGO_REVISION [manual|auto|pipeline|tails|seal]")
 	}
 	dir, order, revision := os.Args[1], os.Args[3], os.Args[4]
 	profiles := []string{"stock", "plain-simd", "control", "words", "scalar-words", "simd4", "words4"}
@@ -77,6 +77,9 @@ func main() {
 	}
 	if len(os.Args) == 6 && os.Args[5] == "tails" {
 		profiles = []string{"auto-both", "open-interleave", "open-interleave-tail"}
+	}
+	if len(os.Args) == 6 && os.Args[5] == "seal" {
+		profiles = []string{"open-interleave-tail", "seal-serial", "seal-interleave"}
 	}
 	if order == "reverse" {
 		slices.Reverse(profiles)

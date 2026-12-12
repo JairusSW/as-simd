@@ -30,16 +30,28 @@ function mix(vector, scalar) {
         return [...vector.slice(first, end), line];
     });
 }
+function groupSchedule(chacha, step, serial) {
+    const [columns, diagonals] = chacha.rounds;
+    const cipher = serial ? [...columns, ...diagonals] : [
+        ...mix(columns, step),
+        ...diagonals,
+        "if (round < 6) {", ...step, "}",
+    ];
+    return [
+        "const out = outBuf + offset;",
+        "const payload = inBuf + offset;",
+        "const counter = <i32>(start + (offset >> 6));",
+        ...chacha.load,
+        "for (let round = 0; round < 10; ++round) {",
+        ...cipher,
+        "}",
+        ...(serial ? ["for (let block = 0; block < 16; ++block) {", ...step, "}"] : []),
+        ...chacha.save,
+    ];
+}
 function openKernel(chacha, mode, factorWrap) {
     const auth = poly1305Schedule(factorWrap);
     const withTail = mode === "interleave-tail";
-    const [columns, diagonals] = chacha.rounds;
-    const cipher = mode === "serial" ? [...columns, ...diagonals] : [
-        ...mix(columns, auth.step),
-        ...diagonals,
-        "if (round < 6) {", ...auth.step, "}",
-    ];
-    const remainder = mode === "serial" ? ["for (let block = 0; block < 16; ++block) {", ...auth.step, "}"] : [];
     return [
         "export function __asSimdChaChaPolyOpen(ciphertext: usize, length: u32, inBuf: usize, outBuf: usize, key: usize, input: usize): bool {",
         `if (_finished || _fin || _leftover != 0 || length < 256 || length > u32(DATA_CHUNK_LENGTH)${withTail ? "" : " || (length & 255) != 0"}) return false;`,
@@ -52,15 +64,7 @@ function openKernel(chacha, mode, factorWrap) {
         "const high: u64 = 1 << 24;",
         ...auth.load,
         `for (let offset: u32 = 0; offset < ${withTail ? "full" : "length"}; offset += 256) {`,
-        "const out = outBuf + offset;",
-        "const payload = inBuf + offset;",
-        "const counter = <i32>(start + (offset >> 6));",
-        ...chacha.load,
-        "for (let round = 0; round < 10; ++round) {",
-        ...cipher,
-        "}",
-        ...remainder,
-        ...chacha.save,
+        ...groupSchedule(chacha, auth.step, mode === "serial"),
         "}",
         ...(withTail ? [
             "const end = poly1305InputPtr + (length & ~u32(15));",
@@ -69,6 +73,33 @@ function openKernel(chacha, mode, factorWrap) {
         ...auth.save,
         ...(withTail ? ["if ((length & 15) != 0) update(ptr, length & 15);"] : []),
         `store<u32>(input, start + (${withTail ? "full" : "length"} >> 6));`,
+        "return true;",
+        "}",
+    ].join("\n");
+}
+function sealKernel(chacha, mode, factorWrap) {
+    const auth = poly1305Schedule(factorWrap);
+    return [
+        "export function __asSimdChaChaPolySeal(plaintext: usize, length: u32, inBuf: usize, outBuf: usize, key: usize, input: usize): bool {",
+        "if (_finished || _fin || _leftover != 0 || length < 512 || length > u32(DATA_CHUNK_LENGTH)) return false;",
+        "const start = load<u32>(input);",
+        "if (u64(start) + ((length + 63) >> 6) > 0xffffffff) return false;",
+        "const full = length & ~u32(255);",
+        "memory.copy(inBuf, plaintext, length);",
+        "chacha20StreamXORUpdate(256);",
+        "store<u32>(input, start + (full >> 6));",
+        "if (full != length) __asSimdChaChaOpenTail(length);",
+        "let ptr = outBuf;",
+        "const high: u64 = 1 << 24;",
+        ...auth.load,
+        "for (let offset: u32 = 256; offset < full; offset += 256) {",
+        ...groupSchedule(chacha, auth.step, mode === "serial"),
+        "}",
+        "const end = outBuf + (length & ~u32(15));",
+        "while (ptr < end) {", ...auth.step, "}",
+        ...auth.save,
+        "if ((length & 15) != 0) update(ptr, length & 15);",
+        "memory.copy(poly1305InputPtr, outBuf, length);",
         "return true;",
         "}",
     ].join("\n");
@@ -91,45 +122,67 @@ function __asSimdChaChaPolyDispatch(): void {
 }
 `;
 }
-export function prepareChaChaPolyOpen(parser, mode, factorWrap) {
+const sealWrapper = `
+function __asSimdChaChaPolySealDispatch(): void {
+  if (__asSimdChaChaPolySeal(plaintext, length, chacha20InputPtr, chacha20OutputPtr,
+      chacha20KeyPtr, chacha20CounterPtr)) return;
+}
+`;
+export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap) {
     const ciphers = new Map([...matchingChainSafeSources(parser, "chacha20", chacha20Digest)].map(source => [source.internalPath, source]));
     const authenticators = new Map([...matchingChainSafeSources(parser, "poly1305", poly1305Digest)].map(source => [source.internalPath, source]));
     const installed = new Set();
     const edits = [];
-    const withTail = mode === "interleave-tail";
+    const withTail = openMode === "interleave-tail";
     for (const source of matchingChainSafeSources(parser, "chacha20poly1305", aeadDigest)) {
         const cipher = ciphers.get(importedPath(source, "./chacha20") ?? "");
         const poly = authenticators.get(importedPath(source, "./poly1305") ?? "");
         if (!cipher || !poly || installed.has(poly))
             continue;
-        const core = findFunction(cipher, "core"), open = findFunction(source, "doOpenUpdate");
-        if (!(core?.body instanceof BlockStatement) || !(open?.body instanceof BlockStatement))
+        const core = findFunction(cipher, "core");
+        const open = findFunction(source, "doOpenUpdate")?.body, seal = findFunction(source, "doSealUpdate")?.body;
+        if (!(core?.body instanceof BlockStatement) || !(open instanceof BlockStatement) || !(seal instanceof BlockStatement))
             continue;
         const plan = chacha20Schedule(core.body);
         if (!plan)
             continue;
         const kernel = parse(parser, poly, [
             'import { load32 } from "./util";',
-            openKernel(plan, mode, factorWrap),
+            ...(openMode ? [openKernel(plan, openMode, factorWrap)] : []),
+            ...(sealMode ? [
+                'import { chacha20StreamXORUpdate, __asSimdChaChaOpenTail } from "./chacha20";',
+                sealKernel(plan, sealMode, factorWrap),
+            ] : []),
             ...chachaRotateHelpers(),
         ]);
-        const wrapper = parse(parser, source, [
+        const openDispatch = openMode ? parse(parser, source, [
             'import { __asSimdChaChaPolyOpen } from "./poly1305";',
             ...(withTail ? ['import { __asSimdChaChaOpenTail } from "./chacha20";'] : []),
             openWrapper(withTail),
-        ]);
-        const cleanup = withTail ? parse(parser, cipher, [tailCipher]) : [];
-        const entry = wrapper?.at(-1);
-        if (!kernel || !cleanup || !wrapper || !(entry instanceof FunctionDeclaration) ||
-            !(entry.body instanceof BlockStatement))
+        ]) : [];
+        const sealDispatch = sealMode ? parse(parser, source, [
+            'import { __asSimdChaChaPolySeal } from "./poly1305";',
+            sealWrapper,
+        ]) : [];
+        const cleanup = withTail || sealMode ? parse(parser, cipher, [tailCipher]) : [];
+        if (!kernel || !cleanup || !openDispatch || !sealDispatch)
             continue;
-        const target = open.body;
-        const prefix = entry.body.statements;
+        const wrappers = [[open, openDispatch], [seal, sealDispatch]];
+        const dispatch = wrappers.flatMap(([target, wrapper]) => {
+            const entry = wrapper.at(-1);
+            if (!(entry instanceof FunctionDeclaration) || !(entry.body instanceof BlockStatement))
+                return [];
+            return [{ target, imports: wrapper.slice(0, -1), prefix: entry.body.statements }];
+        });
+        if (dispatch.length !== Number(!!openMode) + Number(!!sealMode))
+            continue;
         edits.push(() => {
             cipher.statements.push(...cleanup);
             poly.statements.push(...kernel);
-            source.statements.push(...wrapper.slice(0, -1));
-            target.statements.unshift(...prefix);
+            for (const { target, imports, prefix } of dispatch) {
+                source.statements.push(...imports);
+                target.statements.unshift(...prefix);
+            }
         });
         installed.add(poly);
     }

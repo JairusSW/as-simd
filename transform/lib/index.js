@@ -8,7 +8,7 @@ import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
 import { packPoly1305Words } from "./poly1305-words.js";
 import { packChaChaStream } from "./chacha20-stream.js";
-import { prepareChaChaPolyOpen } from "./chacha20-poly1305.js";
+import { prepareChaChaPoly } from "./chacha20-poly1305.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -79,9 +79,13 @@ export default class AsSimdTransform extends Transform {
         const chachaStream = process.env["AS_SIMD_CHACHA20_STREAM"] ?? (speedProfile && armJs ? "1" : "0");
         const openSchedule = process.env["AS_SIMD_AEAD_OPEN"] ??
             (speedProfile && armJs && polyWords === "1" && chachaStream === "1" ? "interleave-tail" : undefined);
-        const openPipeline = canSpecialize &&
-            (openSchedule === "serial" || openSchedule === "interleave" || openSchedule === "interleave-tail")
-            ? prepareChaChaPolyOpen(parser, openSchedule, polyWords === "factored" || engine === "wago") : undefined;
+        const openMode = openSchedule === "serial" || openSchedule === "interleave" || openSchedule === "interleave-tail"
+            ? openSchedule : undefined;
+        const sealSchedule = process.env["AS_SIMD_AEAD_SEAL"] ??
+            (speedProfile && armJs && polyWords === "1" && chachaStream === "1" ? "interleave" : undefined);
+        const sealMode = sealSchedule === "serial" || sealSchedule === "interleave" ? sealSchedule : undefined;
+        const aeadPipeline = canSpecialize && (openMode || sealMode)
+            ? prepareChaChaPoly(parser, openMode, sealMode, polyWords === "factored" || engine === "wago") : undefined;
         if (privateMemory && (polyWords === "1" || polyWords === "factored") &&
             packPoly1305Words(parser, polyWords === "factored" || engine === "wago") &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
@@ -91,8 +95,11 @@ export default class AsSimdTransform extends Transform {
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] packed four ChaCha20 blocks into SIMD lanes");
         }
-        if (openPipeline?.() && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
-            console.error(`[as-simd] scheduled ChaCha20-Poly1305 open with ${openSchedule} work`);
+        if (aeadPipeline?.() && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+            if (openMode)
+                console.error(`[as-simd] scheduled ChaCha20-Poly1305 open with ${openMode} work`);
+            if (sealMode)
+                console.error(`[as-simd] scheduled ChaCha20-Poly1305 seal with ${sealMode} work`);
         }
         const jsonDigits = process.env["AS_SIMD_JSON_DIGITS"] ??
             (speedProfile && armJs && engine === "v8" ? "hybrid" : undefined);
