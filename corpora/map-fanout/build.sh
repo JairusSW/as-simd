@@ -16,6 +16,15 @@ if ! grep -q 'as-simd-outputs-group' "$out/edges-4.wat"; then
   echo "Expected a fused group with live counters and three outputs" >&2
   exit 1
 fi
+awk '
+  /^ \(func \$.*\/mixedBitselect / { kernel = 1 }
+  /^ \(func / && $0 !~ /\/mixedBitselect / { kernel = 0 }
+  kernel && /loop \$.*as-simd-outputs-group/ { group = 1 }
+  kernel && /loop \$.*as-simd-outputs-tail/ { group = 0 }
+  kernel && group && $1 == "i64.store" { words++ }
+  kernel && group && $1 == "i16x8.add_sat_s" { vectors++ }
+  END { exit words != 8 || vectors != 4 }
+' "$out/edges-mixed.wat"
 node corpora/map-fanout/check.mjs "$out/edges-0.wasm" "$out"/edges-*.wasm
 for target in "$@"; do
   dir="$out/$target"

@@ -13,6 +13,7 @@ const MIX2: u64 = 0xc4ceb9fe1a85ec53;
 }
 
 @inline function seed(a: v128, b: v128, c: v128): v128 {
+  if (isDefined(MASKED) && MASKED) return v128.bitselect(a, b, c);
   return v128.xor(i64x2.sub(c, a), b);
 }
 

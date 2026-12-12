@@ -1062,3 +1062,28 @@ handwritten loop and the transform variants. It covers unaligned inputs,
 aliased outputs, tails, and memory traps after earlier writes. The
 benchmark reports MiB/s per input stream. Set `WAGO_STREAM_RUNNER` to the
 pinned stream runner before measuring Wago.
+
+#### Masked fingerprints
+
+Set `AS_SIMD_FINGERPRINT_MASKED=1` to use the third input as a per-bit
+mask selecting between the first two channels before fingerprinting.
+The preview still uses all three channels. For a mixed schedule with
+shared vector loads, the optimizer keeps the select in SIMD and hands
+the two selected words to independent GP hash chains. The indexed
+schedule can instead lower each select to three GP Boolean operations.
+It evaluates each operand once and preserves the original order.
+
+The fixture checks the hash against an independent integer reference.
+The shared-vector build checks that a four-vector group has twelve
+SIMD loads, four selects, eight lane extracts, and GP multiplications.
+The basic fan-out fixture also checks the all-GP select in the same
+loop as a SIMD saturated mix.
+
+```sh
+export AS_SIMD_FINGERPRINT_MASKED=1
+export AS_SIMD_FINGERPRINT_MODULES=build/map-fanout/masked-three-channel
+sh corpora/map-fanout/build-three-channel.sh arm64-v8 arm64-jsc arm64-wago
+```
+
+Use the three-channel capture and report commands above with these
+environment variables set.

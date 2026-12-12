@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const ownedMemory = process.argv[2] === "--owned-memory";
+const maskedFingerprint = process.env.AS_SIMD_FINGERPRINT_MASKED === "1";
 const modules = await Promise.all(process.argv.slice(ownedMemory ? 3 : 2).map(async (path) => ({
   path,
   ...await WebAssembly.instantiate(readFileSync(path), {
@@ -49,8 +50,14 @@ function checkSignal(bytes, left, right, a, b, count, c) {
   }
   for (let offset = 0; offset < count * 16; offset += 8) {
     let hash = view.getBigUint64(a + offset - base, true);
-    if (c !== undefined) hash = BigInt.asUintN(64, view.getBigUint64(c + offset - base, true) - hash);
-    hash ^= view.getBigUint64(b + offset - base, true);
+    const center = view.getBigUint64(b + offset - base, true);
+    if (c !== undefined && maskedFingerprint) {
+      const mask = view.getBigUint64(c + offset - base, true);
+      hash = center ^ ((hash ^ center) & mask);
+    } else {
+      if (c !== undefined) hash = BigInt.asUintN(64, view.getBigUint64(c + offset - base, true) - hash);
+      hash ^= center;
+    }
     hash = BigInt.asUintN(64, (hash ^ (hash >> 33n)) * 0xff51afd7ed558ccdn);
     hash = BigInt.asUintN(64, (hash ^ (hash >> 33n)) * 0xc4ceb9fe1a85ec53n);
     assert.equal(view.getBigUint64(right + offset - base, true), hash ^ (hash >> 33n));
@@ -59,15 +66,15 @@ function checkSignal(bytes, left, right, a, b, count, c) {
 
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
   "previewFingerprint", "mixFingerprint", "signalFingerprint", "stereoLevelMix", "frameHighlightChanges",
-  "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "threeChannelFingerprint"];
+  "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "threeChannelFingerprint", "mixedBitselect"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
   const left = base + 40011;
   const right = base + 60019;
   const c = base + 80023;
-  const threeInputs = name === "threeChannelFingerprint";
-  if (name === "signalFingerprint" || threeInputs) {
+  const threeInputs = name === "threeChannelFingerprint" || name === "mixedBitselect";
+  if (name === "signalFingerprint" || name === "threeChannelFingerprint") {
     const count = 129;
     const sources = threeInputs ? [a, b, c] : [a, b];
     const [trap, bytes] = run(plain, name, [left, right, ...sources, count]);

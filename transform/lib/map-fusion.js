@@ -374,6 +374,11 @@ function sharedWordMap(expr, arithmetic, locals = new Set()) {
         return i64LaneShiftOps.has(shift.op) && b.getExpressionId(shift.shift) === b.ConstId &&
             sharedWordMap(shift.vec, arithmetic, locals);
     }
+    if (n.id === b.SIMDTernaryId) {
+        const select = n;
+        return select.op === b.BitselectVec128 && sharedWordMap(select.a, arithmetic, locals) &&
+            sharedWordMap(select.b, arithmetic, locals) && sharedWordMap(select.c, arithmetic, locals);
+    }
     if (n.id !== b.BinaryId)
         return false;
     const op = n;
@@ -387,6 +392,9 @@ function wordMultiplyCount(expr) {
     const shift = node(expr, b.SIMDShiftId);
     if (shift)
         return wordMultiplyCount(shift.vec);
+    const select = node(expr, b.SIMDTernaryId);
+    if (select)
+        return wordMultiplyCount(select.a) + wordMultiplyCount(select.b) + wordMultiplyCount(select.c);
     const op = node(expr, b.BinaryId);
     return op ? Number(op.op === b.MulVecI64x2) + wordMultiplyCount(op.left) + wordMultiplyCount(op.right) : 0;
 }
@@ -404,6 +412,17 @@ function vectorSeed(expr, sources, vectors) {
         }
         else if (n.id === b.SIMDShiftId) {
             visit(n.vec);
+        }
+        else if (n.id === b.SIMDTernaryId) {
+            const select = n;
+            const first = next;
+            const yes = visit(select.a), no = visit(select.b), mask = visit(select.c);
+            if (yes && no && mask) {
+                const count = yes + no + mask;
+                if (!seed || count > seed.count)
+                    seed = { expr: value, first, count };
+                return count;
+            }
         }
         else if (n.id === b.BinaryId) {
             const op = n;
@@ -423,7 +442,7 @@ function vectorSeed(expr, sources, vectors) {
     visit(expr);
     return seed;
 }
-function mapWord(m, expr, lane, load, temporary, steps, input) {
+function mapWord(m, expr, lane, load, temporary, slot, steps, input) {
     let next = 0;
     function emit(expr) {
         if (input?.expr === expr && next === input.first) {
@@ -457,6 +476,13 @@ function mapWord(m, expr, lane, load, temporary, steps, input) {
             const shift = n;
             const count = b.getExpressionInfo(shift.shift);
             return shiftI64Lane(m, shift.op, emit(shift.vec), count.value);
+        }
+        if (n.id === b.SIMDTernaryId) {
+            const select = n;
+            const yes = emit(select.a), no = emit(select.b), mask = emit(select.c);
+            const saved = slot();
+            const difference = m.i64.xor(yes, m.local.tee(saved, no, b.i64));
+            return m.i64.xor(m.i64.and(difference, mask), m.local.get(saved, b.i64));
         }
         const op = n;
         const left = emit(op.left);
@@ -829,6 +855,7 @@ export class VectorMapFusion extends ExpressionRewriter {
                 checks.push(disjoint(outputs[i], other));
         }
         const replace = new SubstituteLoad(m);
+        const wordSlot = () => slot(b.i64);
         const packed = packedReductionSlots(groupForward && this.forwardReduction === "pack" ? reductions : [], slot);
         const gatherWords = schedule === "word-gather";
         const pipelineWords = schedule === "words-pipeline2" || schedule === "words-pipeline4" ||
@@ -885,7 +912,7 @@ export class VectorMapFusion extends ExpressionRewriter {
                         return rawWords ? m.i64.load(offset + lane * 8, 1, cursor(src)) :
                             m.i64x2.extract_lane(vector(src), lane);
                     };
-                    return mapWord(m, stage.value, lane, load, index => scratch[i].get(index)[lane]);
+                    return mapWord(m, stage.value, lane, load, index => scratch[i].get(index)[lane], wordSlot);
                 };
                 if (packWords) {
                     const value = m.i64x2.replace_lane(m.i64x2.splat(word(0)), 1, word(1));
@@ -935,7 +962,7 @@ export class VectorMapFusion extends ExpressionRewriter {
                             if (write)
                                 locals.set(index, slot(b.i64));
                             return locals.get(index);
-                        }, steps, input);
+                        }, wordSlot, steps, input);
                         chains.push([...steps, m.i64.store(address, 1, cursor(stage.dst), result)]);
                     }
                 }
