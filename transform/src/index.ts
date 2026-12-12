@@ -210,6 +210,10 @@ export default class AsSimdTransform extends Transform {
       injectV128 && wordMapFusion === "1" &&
         !options.isWasm64 && !options.sharedMemory && !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything),
+      injectV128 && process.env["AS_SIMD_OPTIMIZE"] !== "0" && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
+        process.env["AS_SIMD_REVERSE_WORD_BULK"] === "1" && options.hasFeature(Feature.BulkMemory) &&
+        !options.isWasm64 && !options.sharedMemory && !options.hasFeature(Feature.Memory64) &&
+        !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything),
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {

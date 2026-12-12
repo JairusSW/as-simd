@@ -82,7 +82,7 @@ func main() {
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
-	reverseBulk := len(os.Args) == 6 && os.Args[5] == "reverse-bulk"
+	reverseBulk := len(os.Args) == 6 && (os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
@@ -300,7 +300,7 @@ func main() {
 		case "widened-words":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"lumaPairs", "gradientPairs", "colorPairs", "stereoPairs"}
-		case "reverse-bulk":
+		case "reverse-bulk", "reverse-word-bulk":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"copyBack", "copyBackCount", "copyBackEnds", "fillBack"}
 		case "arm64-chacha":

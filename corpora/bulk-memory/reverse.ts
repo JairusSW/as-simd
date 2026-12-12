@@ -39,7 +39,7 @@ export function copyBackEnds(dst: usize, src: usize, unused: usize, blocks: u32)
     memory.copy(dst, src, bytes);
     return dst;
   }
-  let to = dst + bytes, from = src + bytes;
+  let to: usize = dst + bytes, from: usize = src + bytes;
   while (blocks--) {
     to -= 16;
     from -= 16;
