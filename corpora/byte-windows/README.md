@@ -69,6 +69,8 @@ The Ryzen V8 default reached **24,735–25,622 MiB/s** at 1 MiB,
 The JavaScriptCore default reached **19,384–21,213 MiB/s** in the
 plain SIMD pairs (**1.51–1.66×**) and **1.00–1.02× handwritten**
 in separate comparisons.
+The Wago default reached **18,647–19,120 MiB/s** at the same size,
+**2.28–2.32× plain SIMD** and **1.03–1.09× handwritten**.
 [Ryzen default samples](row-default-results).
 
 ### Wider rectangular windows
@@ -145,6 +147,11 @@ On Ryzen JavaScriptCore the two-vector gradient improved on the prior
 optimizer by about **6%** at 1 MiB. The four-vector schedule reached
 **0.87–0.88× plain SIMD**. The JavaScriptCore profile retains the prior
 gradient schedule. [Ryzen JavaScriptCore gradient samples](gradient-results).
+
+Ryzen Wago's two-vector gradient reached **12,213–12,528 MiB/s** at
+1 MiB, **1.91–1.96× plain SIMD** and **1.17–1.19× handwritten**.
+It also gained 18–21% over plain SIMD on the 1 KiB inputs.
+[Ryzen Wago gradient samples](gradient-results).
 
 The `rows-gradient-stream4` and `rows-gradient-stream8` experiments
 store each output once its next input column is ready. This

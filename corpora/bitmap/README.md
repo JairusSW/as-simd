@@ -280,6 +280,9 @@ The x64 Wago profile selects the same two PCM loops starting at 1 MiB.
 Their emitted instructions match the experiment with the entry cutoff
 raised from 4 KiB to 1 MiB. The full x64 cohort build changes only
 `pcmMix` and `pcmResidual` in the Wago module.
+At 1 MiB and 1% active chunks, the default reached
+**51,948–54,286 MiB/s**, **1.76–1.82×** the previous optimizer.
+[Ryzen default PCM timings](results/x64-audio-selected).
 
 Set `AS_SIMD_AUDIO_PROFILE=selected` when building the default fixtures.
 For x64 also set `AS_SIMD_BITWISE_ENGINES=wago` in the build, capture,

@@ -539,6 +539,12 @@ and **1.24×** plain SIMD in matched comparisons. The corresponding
 `word-gather` rates were **14,086** and **10,852 MiB/s**.
 [Ryzen shared-load samples](fingerprint-source-results).
 
+Ryzen JavaScriptCore reached **16,974 MiB/s** for the 64 KiB preview
+and **13,766 MiB/s** for the mix with `word-extract`, **1.90×** and
+**1.64×** plain SIMD. In a separate comparison with the existing
+two-load schedule, extracting words gained 12% on the preview and
+lost 15% on the mix. [JavaScriptCore samples](fingerprint-source-results).
+
 Use `--fingerprint-shared-compare` to pair `word-extract` with the
 current default, handwritten shared loads, and `word-gather`. The
 reporter continues to use `--fingerprint-sources`.
