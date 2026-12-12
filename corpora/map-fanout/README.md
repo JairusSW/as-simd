@@ -785,7 +785,7 @@ Use `AS_SIMD_WORD_HELPERS=0` to isolate the previous default.
 
 | M4 Max at 64 KiB, MiB/s | Direct polyfill | Matched control → Packed words | Handwritten scalar → Automatic |
 | --- | ---: | ---: | ---: |
-| V8 | 15 | 15 → 1,445 (95×) | 5,365 → 996 |
+| V8 | 15 | 15 → 1,445 (95×) | 5,052 → 1,343 |
 | JavaScriptCore | 18 | 18 → 1,569 (85×) | 6,037 → 1,533 |
 | Wago | 13 | 13 → 942 (72×) | 3,463 → 834 |
 
@@ -796,11 +796,12 @@ V8 pair, named splats alone raised the prior packed build from 40 to
 The explicit packed profile also enables scratch localization. In a
 direct paired run before ARM64 V8 enabled scratch localization by default,
 the automatic profile reached 0.69× the explicit profile on V8 and 0.99×
-on JavaScriptCore. In a separate V8 pair, scratch localization raised
-the automatic build from 1,005 to 1,432 MiB/s (1.43×). The latest V8
-default matched the measured localized module byte for byte. The more
-aggressive private scratch experiment reached 1,508 MiB/s from
-999 MiB/s in its own pair.
+on JavaScriptCore. Scratch localization raised the automatic V8 build
+from 1,005 to 1,432 MiB/s (1.43×) in one pair and from 880 to
+1,257 MiB/s (1.43×) in a separate confirmation. The latest V8 default
+matched the measured localized module byte for byte and ran within 1%
+of the explicit packed profile. The more aggressive private scratch
+experiment reached 1,508 MiB/s from 999 MiB/s in its own pair.
 [Packed fallback samples](float-fallback-results),
 [isolated change samples](float-fallback-attribution).
 
@@ -817,9 +818,9 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-f
 ```
 
 Use the same input and `corpora/map-fanout/float-fallback-results` as
-the report directory to check the archived samples. Rebuild `b7b0fc24`
-to match the automatic V8 rows from before scratch localization. The
-isolated comparisons use `words.wasm` from `d665a0e6`, `399b7a85`, and
-`31e2f9b7`, with an 8 MiB round and two outputs in
-`corpora/applications/run.mjs`. The scratch comparisons used `b7b0fc24`
-with `AS_SIMD_WORD_SCRATCH=1` and `AS_SIMD_WORD_SCRATCH=private`.
+the report directory to check the archived samples. The isolated
+comparisons use `words.wasm` from `d665a0e6`, `399b7a85`, and `31e2f9b7`,
+with an 8 MiB round and two outputs in `corpora/applications/run.mjs`.
+The scratch study used `b7b0fc24` with `AS_SIMD_WORD_SCRATCH=1` and
+`AS_SIMD_WORD_SCRATCH=private`. Set `AS_SIMD_WORD_SCRATCH=0` on the current
+build to reproduce the unlocalized V8 module.
