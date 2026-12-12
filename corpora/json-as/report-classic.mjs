@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+const [receipts] = process.argv.slice(2);
+assert.ok(receipts);
+const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
+const wagoRevision = process.env.AS_SIMD_CLASSIC_WAGO_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676";
+const upstream = join(root, "upstream");
+const { corpora } = JSON.parse(readFileSync(join(upstream, "bench/simdjson/workloads.json"), "utf8"));
+const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const median = values => {
+  assert.equal(values.length, 9);
+  assert.ok(values.every(value => Number.isFinite(value) && value > 0));
+  return values.toSorted((a, b) => a - b)[4];
+};
+const read = (fixture, engine, order) => {
+  const path = join(receipts, `${fixture}-${engine}-${order}.jsonl`);
+  const bytes = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
+  return bytes.toString("utf8").trim().split("\n").map(JSON.parse);
+};
+for (const { name, layouts } of corpora) {
+  for (const layout of layouts) {
+    const fixture = name + "." + layout;
+    const input = join(upstream, "assembly/__benches__/payloads", fixture + ".json");
+    const bytes = readFileSync(input).length;
+    const inputSha256 = digest(input);
+    for (const engine of ["v8", "jsc", "wago"]) {
+      const profiles = ["native", "classic-" + engine];
+      const modules = profiles.map(profile => digest(join(root, "models", name + "-" + profile + ".wasm")));
+      if (engine === "wago" && ["forward", "reverse"].some(order =>
+        existsSync(join(receipts, `${fixture}-wago-${order}.error`)))) {
+        console.error(`Wago failed on ${fixture}. See the archived error.`);
+        continue;
+      }
+      const captures = ["forward", "reverse"].map(order => read(fixture, engine, order));
+      for (const rows of captures) assert.equal(rows.length, engine === "wago" ? 6 : 3);
+      for (const phase of ["parse", "serialize", "validate"]) {
+        let calls;
+        let arch;
+        const times = captures.map((capture, index) => {
+          const rows = capture.filter(row => row.phase === phase);
+          for (const row of rows) {
+            assert.equal(row.inputSha256, inputSha256);
+            calls ??= row.calls;
+            arch ??= row.arch;
+            assert.equal(row.arch, arch);
+            assert.equal(row.calls, calls);
+          }
+          const order = index === 0 ? "forward" : "reverse";
+          if (engine === "wago") {
+            assert.equal(rows.length, 2);
+            return profiles.map((profile, i) => {
+              const row = rows.find(value => value.profile === profile);
+              assert.equal(row.order, order);
+              assert.equal(row.model, name);
+              assert.equal(row.length, bytes);
+              assert.equal(row.engine, "Wago");
+              assert.equal(row.revision, wagoRevision);
+              assert.equal(row.moduleSha256, modules[i]);
+              assert.equal(row.medianNS, median(row.samplesNS));
+              return row.medianNS * 1e-6;
+            });
+          }
+          assert.equal(rows.length, 1);
+          const [row] = rows;
+          assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
+          assert.deepEqual(row.moduleSha256, index ? modules.toReversed() : modules);
+          return [index, 1 - index].map(i => median(row.samples.map(times => times[i])));
+        });
+        const [main, candidate] = [0, 1].map(i => calls * bytes * 1000 / (1048576 * Math.sqrt(times[0][i] * times[1][i])));
+        console.log(JSON.stringify({ arch, engine, fixture, phase, main, candidate, speedup: candidate / main, identical: modules[0] === modules[1] }));
+      }
+    }
+  }
+}

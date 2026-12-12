@@ -29,6 +29,7 @@ for (const file of [baseline, candidate]) {
   const input = e.__pin(e.__new(encoded.length, 2));
   new Uint8Array(e.memory.buffer, input, encoded.length).set(encoded);
   const model = e.__pin(e.parse(input));
+  if (options.includes("--validate")) assert.equal(e.validate(input), 1, file);
   const output = e.serialize(model);
   const len = new DataView(e.memory.buffer).getUint32(output - 4, true);
   const actual = Buffer.from(e.memory.buffer, output, len).toString("utf16le");
@@ -70,6 +71,9 @@ for (const file of [baseline, candidate]) {
       retain(e.serialize(value));
       e.__unpin(value);
     },
+    validate() {
+      if (e.validate(input) !== 1) throw Error("Rejected an input during validation");
+    },
   });
 }
 if (options.includes("--verify")) {
@@ -80,6 +84,7 @@ if (options.includes("--verify")) {
   const host = hostSnapshot();
   const calls = Math.max(2, Math.min(32, Math.ceil(4194304 / encoded.length)));
   const phases = options.includes("--roundtrip") ? ["roundtrip"] : ["parse", "serialize"];
+  if (options.includes("--validate")) phases.push("validate");
   for (const phase of phases) {
     const samples = [];
     for (let r = -2; r < 9; r++) {

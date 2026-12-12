@@ -60,8 +60,12 @@ func main() {
 	if phase == "" {
 		phase = "parse"
 	}
-	if phase != "parse" && phase != "serialize" {
+	if phase != "parse" && phase != "serialize" && phase != "validate" && phase != "all" {
 		panic("invalid AS_SIMD_JSON_PHASE")
+	}
+	layout := os.Getenv("AS_SIMD_JSON_LAYOUT")
+	if layout == "" {
+		layout = "min"
 	}
 	out := json.NewEncoder(os.Stdout)
 	names := []string{"canada", "citm_catalog", "twitter"}
@@ -70,7 +74,7 @@ func main() {
 		names, profiles = os.Args[5:6], os.Args[6:]
 	}
 	for _, name := range names {
-		src, err := os.ReadFile(filepath.Join(corpus, name+".min.json"))
+		src, err := os.ReadFile(filepath.Join(corpus, name+"."+layout+".json"))
 		must(err)
 		units := utf16.Encode([]rune(string(src)))
 		input := make([]byte, 0, len(units)*2)
@@ -107,6 +111,9 @@ func run(dir, model, order, rev, phase string, profiles []string, input, src []b
 			panic("input write failed")
 		}
 		v.model = invoke(v, "__pin", invoke(v, "parse", v.input))
+		if (phase == "all" || phase == "validate") && invoke(v, "validate", v.input) != 1 {
+			panic("JSON validation failed")
+		}
 		result := invoke(v, "serialize", v.model)
 		lenBytes, ok := instance.Read(uint32(result-4), 4)
 		if !ok {
@@ -129,6 +136,16 @@ func run(dir, model, order, rev, phase string, profiles []string, input, src []b
 	if order == "reverse" {
 		slices.Reverse(variants)
 	}
+	phases := []string{phase}
+	if phase == "all" {
+		phases = []string{"parse", "serialize", "validate"}
+	}
+	for _, stage := range phases {
+		measure(variants, stage, order, model, rev, input, src, out)
+	}
+}
+
+func measure(variants []*variant, phase, order, model, rev string, input, src []byte, out *json.Encoder) {
 	calls := max(2, min(32, (4194304+len(input)-1)/len(input)))
 	samples := make([][]int64, len(variants))
 	for round := 0; round < 11; round++ {
@@ -137,9 +154,14 @@ func run(dir, model, order, rev, phase string, profiles []string, input, src []b
 			v := variants[index]
 			start := time.Now()
 			for c := 0; c < calls; c++ {
-				if phase == "serialize" {
+				switch phase {
+				case "validate":
+					if invoke(v, phase, v.input) != 1 {
+						panic("Rejected an input during validation")
+					}
+				case "serialize":
 					v.retain(invoke(v, phase, v.model))
-				} else {
+				default:
 					v.retain(invoke(v, phase, v.input))
 				}
 			}

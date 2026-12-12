@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 const root = path.resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const out = path.resolve(process.env.AS_SIMD_MODEL_OUT ?? "build/corpora/models");
+const classic = process.env.AS_SIMD_CLASSIC === "1";
 const { readSchema } = await import(pathToFileURL(path.join(root, "bench/simdjson/generate.mjs")));
 mkdirSync(out, { recursive: true });
 copyFileSync(
@@ -40,7 +41,7 @@ for (const { name, source, root: type } of workloads) {
       type +
       "):string { return JSON.stringify<" +
       type +
-      ">(value); }\n",
+      ">(value); }\n" + (classic ? "export function validate(text:string):bool { return JSON.validate(text); }\n" : ""),
   );
   if (process.env.AS_SIMD_MODEL_PREPARE_ONLY === "1") continue;
   const variants = process.env.AS_SIMD_MODEL_VARIANTS?.split(",") ?? [
@@ -54,7 +55,8 @@ for (const { name, source, root: type } of workloads) {
   for (const variant of variants) {
     const sample = variant === "sample-x64";
     if (
-      !["native", "portable", "arm64", "x64", "jsc", "shared-mask", "current", "current-x64", "sample-x64"].includes(
+      !["native", "portable", "arm64", "x64", "jsc", "shared-mask", "current", "current-x64", "sample-x64",
+        "classic-v8", "classic-jsc", "classic-wago"].includes(
         variant,
       )
     )
@@ -69,6 +71,7 @@ for (const { name, source, root: type } of workloads) {
         "simd",
         "--exportRuntime",
         "-O3",
+        ...(classic ? ["--enable", "bulk-memory", "--noAssert", "--uncheckedBehavior", "always"] : []),
         "--transform",
         path.join(root, "transform"),
         ...(variant === "native" ? [] : ["--transform", "./transform"]),
@@ -83,11 +86,13 @@ for (const { name, source, root: type } of workloads) {
         env: {
           ...process.env,
           ...(sample ? {AS_SIMD_PACK_PREFIX: "", AS_SIMD_PERMUTATIONS: "", AS_SIMD_FLAG_COUNTS: ""} : {}),
-          AS_SIMD_TARGET: variant === "current" ? "" :
+          AS_SIMD_TARGET: classic ? process.env.AS_SIMD_TARGET ?? "arm64" : variant === "current" ? "" :
             ["jsc", "shared-mask", "current-x64", "sample-x64"].includes(variant) ? "x64" : variant,
-          AS_SIMD_LOOP_CONSTANTS: (variant.startsWith("current") || sample) ? "1" : "0",
-          AS_SIMD_ENGINE: variant === "jsc" ? "jsc" : "",
-          AS_SIMD_SHARED_MASKS: (variant.startsWith("current") || sample) ? "" : variant === "shared-mask" ? "1" : "0",
+          ...(classic ? {} : {
+            AS_SIMD_LOOP_CONSTANTS: (variant.startsWith("current") || sample) ? "1" : "0",
+            AS_SIMD_SHARED_MASKS: (variant.startsWith("current") || sample) ? "" : variant === "shared-mask" ? "1" : "0",
+          }),
+          AS_SIMD_ENGINE: variant.startsWith("classic-") ? variant.slice(8) : variant === "jsc" ? "jsc" : "",
           JSON_MODE: "SIMD",
           JSON_STRICT: "true",
           JSON_CACHE: "0",

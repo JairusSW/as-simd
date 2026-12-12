@@ -1,0 +1,69 @@
+# json-as main with and without as-simd
+
+This comparison uses the nine corpora and 16 layouts in the classic
+manifest at json-as main `05a114f0f7223ee59513ea6c56a856933496fa58`.
+The baseline uses the json-as transform alone. The candidate adds
+as-simd `10c78e1c` with an explicit ARM64 runtime profile. Both use
+AssemblyScript 0.28.20 at `-O3`, strict SIMD parsing, caching disabled,
+and json-as's Binaryen postprocessing with wasm-opt 130. Only the
+candidate uses as-simd.
+
+## M4 Max results
+
+The table gives the geometric mean throughput ratio of as-simd to
+json-as main across the completed layouts. A ratio above 1× favors
+as-simd.
+
+| Runtime | Layouts | Typed parse | Owned serialize | Validate |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 16 of 16 | 1.004× | 0.984× | 0.972× |
+| JavaScriptCore | 16 of 16 | 0.988× | 1.014× | 1.000× |
+| Wago | 12 of 16 | 0.998× | 1.010× | 1.017× |
+
+The full-model aggregate stayed near parity with json-as main. The
+V8 and JavaScriptCore comparisons cover all nine corpora. Wago aborted
+during repeated Twitter calls and failed to compile Lottie's serializer,
+so its geometric mean covers seven corpora. The capture ran on battery
+with background VM activity.
+
+JavaScriptCore's pretty Twitter parse was slower in both process orders
+(0.90× and 0.76×). V8's Canada validation was slower in both layouts.
+V8 OTFCC serialization also lost in both orders, with substantial
+variation in the size of the loss (0.80× and 0.42×).
+[Per-layout rates in MiB/s](results/arm64-summary.jsonl),
+[raw timings and Wago errors](results/arm64.tar.gz).
+
+## Method
+
+The runner times complete typed parsing, owned serialization, and
+validation separately. Before timing, both builds must validate the
+input and produce identical serialized bytes. The JavaScript harness
+also checks the full model against the upstream Python oracle. Each
+process alternates the module order across nine retained samples, and
+a second process starts from the opposite order. The parsing and
+serialization loops retain eight outputs. Both Wasm modules receive
+the same pre-decoded UTF-16 text, and reported throughput counts the
+original UTF-8 input bytes. The report checks the input and module hashes
+before calculating throughput from the two process medians.
+
+## Reproduction
+
+Build the Wago model runner from
+[`window-scan/wago.go`](../window-scan/wago.go) using Wago revision
+`40aa8e2f4d6be40040bc2dca142cf85482c389a0`. Set `WAGO_RUNNER` to its
+absolute path. Use a sibling json-as checkout containing the pinned
+source, or pass its path as `JSON_AS_DIR`. The build stages the Git
+revision without editing that checkout.
+
+```sh
+npm run build:transform
+sh corpora/json-as/classic.sh build
+export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+out=build/json-classic/results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: json-as main full classic comparison' -- \
+  sh corpora/json-as/classic.sh measure "$out" "$WAGO_RUNNER"
+node corpora/json-as/report-classic.mjs "$out"
+```
+
+To verify the archived timings, extract `results/arm64.tar.gz` into the
+results directory and run the same reporter against the rebuilt modules.
