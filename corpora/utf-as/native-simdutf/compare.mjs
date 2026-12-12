@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { hostSnapshot } from "../../host-snapshot.mjs";
+
+const [order] = process.argv.slice(2);
+assert.ok(["forward", "reverse", "check"].includes(order));
+const root = "build/utf-as-v-simdutf";
+const utf = process.env.UTF_AS_DIR ?? "../utf-as";
+const json = process.env.JSON_PAYLOADS ?? "../json-as/assembly/__benches__/payloads";
+const require = createRequire(import.meta.url);
+const addonPath = "../../../" + root + "/simdutf.node";
+const native = require(addonPath);
+const engine = globalThis.Bun ? "jsc" : "v8";
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const variants = new Map();
+for (const [name, file] of [["stock utf-as", "stock.wasm"], ["optimized utf-as", `optimized-${engine}.wasm`]]) {
+  const module = readFileSync(join(root, file));
+  const { instance } = await WebAssembly.instantiate(module, {
+    env: { abort() { throw new Error("AssemblyScript abort"); } },
+  });
+  variants.set(name, { api: instance.exports, sha256: hash(module) });
+}
+const metadata = {
+  ...hostSnapshot(), arch: process.arch, order, nativeBackend: native.backend,
+  nativeSha256: hash(readFileSync(join(root, "simdutf.node"))),
+  stockSha256: variants.get("stock utf-as").sha256,
+  optimizedSha256: variants.get("optimized utf-as").sha256,
+};
+const fixtures = new Map([
+  ["ASCII", Buffer.from("The quick brown fox jumps over the lazy dog. ".repeat(456).slice(0, 20480))],
+  ["Supplementary", Buffer.from("𐐷🎵🚀𠮷𝄞".repeat(1024))],
+  ["Canada JSON", readFileSync(join(json, "canada.min.json"))],
+  ["Twitter JSON", readFileSync(join(json, "twitter.min.json"))],
+  ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
+]);
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+for (const [fixture, utf8] of fixtures) {
+  const text = decoder.decode(utf8);
+  assert.deepEqual(Buffer.from(text), utf8);
+  const utf16 = Buffer.from(text, "utf16le");
+  for (const decode of [true, false]) {
+    const input = decode ? utf8 : utf16;
+    const expected = decode ? utf16 : utf8;
+    const units = decode ? text.length : utf8.length;
+    const count = Math.ceil((16 * 1024 * 1024) / input.length);
+    const outputBytes = input.length * 2 + 32;
+    const converters = [true, false].map(validate => {
+      const output = Buffer.alloc(outputBytes);
+      return {
+        name: validate ? "simdutf validated" : "simdutf valid input",
+        run: calls => native.run(input, output, calls, decode, validate),
+        view: () => output,
+      };
+    });
+    const allocated = [];
+    for (const [name, { api }] of variants) {
+      const outputStart = Math.ceil(input.length / 16) * 16;
+      const src = api.__pin(api.__new(outputStart + outputBytes, 1));
+      const dst = src + outputStart;
+      allocated.push([api, src]);
+      new Uint8Array(api.memory.buffer, src, input.length).set(input);
+      const convert = decode ? api.decodeBatch : api.encodeBatch;
+      converters.push({
+        name,
+        run: calls => convert(src, decode ? input.length : text.length, dst, calls),
+        view: () => Buffer.from(api.memory.buffer, dst, outputBytes),
+      });
+    }
+    if (order === "reverse") converters.reverse();
+    for (const { run, view, name } of converters) {
+      view().fill(0x5a);
+      assert.equal(run(1), units, name);
+      assert.deepEqual(view().subarray(0, expected.length), expected, name);
+    }
+    if (order !== "check") {
+      const samples = new Map(converters.map(({ name }) => [name, []]));
+      for (let round = -3; round < 9; ++round) {
+        for (let index = 0; index < converters.length; ++index) {
+          const { run, name } = converters[(index + round + converters.length) % converters.length];
+          const start = performance.now();
+          const total = run(count);
+          const ms = performance.now() - start;
+          assert.equal(total, count * units, name);
+          if (round >= 0) samples.get(name).push(ms);
+        }
+      }
+      for (const [name, ms] of samples) {
+        console.log(JSON.stringify({
+          ...metadata, name, fixture, direction: decode ? "UTF-8 to UTF-16" : "UTF-16 to UTF-8",
+          inputSha256: hash(input), bytes: input.length, count, ms,
+        }));
+      }
+    }
+    for (const [api, src] of allocated) api.__unpin(src);
+  }
+}
+if (order === "check") console.log(`Verified both directions on ${fixtures.size} inputs and four implementations in ${engine}.`);

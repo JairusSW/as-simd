@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
+const names = ["simdutf validated", "simdutf valid input", "stock utf-as", "optimized utf-as"];
+const orders = ["forward", "reverse"];
+const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
+const directions = ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
+function read(engine, order) {
+  const path = join(directory, `${engine}-${order}.jsonl`);
+  const contents = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
+  const rows = contents.toString().trim().split("\n").map(JSON.parse);
+  assert.equal(rows.length, names.length * fixtures.length * directions.length);
+  assert.ok(rows.every(row => row.order === order && (row.arch ?? row.nativeBackend) === "arm64"));
+  return rows;
+}
+const median = values => {
+  assert.equal(values.length, 9);
+  assert.ok(values.every(value => Number.isFinite(value) && value > 0));
+  return values.toSorted((a, b) => a - b)[4];
+};
+for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
+  const data = orders.map(order => read(engine, order));
+  for (const direction of directions) for (const fixture of fixtures) {
+    const reference = data[0].find(row => row.fixture === fixture && row.direction === direction);
+    const rates = {};
+    for (const name of names) {
+      const times = data.map(rows => {
+        const matching = rows.filter(row => row.fixture === fixture && row.direction === direction && row.name === name);
+        assert.equal(matching.length, 1);
+        const [row] = matching;
+        assert.equal(row.engine, runtime);
+        for (const key of ["inputSha256", "stockSha256", "optimizedSha256", "nativeSha256", "nativeBackend", "bytes", "count"])
+          assert.equal(row[key], reference[key]);
+        return median(row.ms);
+      });
+      rates[name] = reference.bytes * reference.count * 1000 / (1048576 * Math.sqrt(times[0] * times[1]));
+    }
+    console.log(JSON.stringify({ runtime, backend: reference.nativeBackend, fixture, direction, rates }));
+  }
+}

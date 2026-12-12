@@ -1,0 +1,70 @@
+# utf-as vs native simdutf
+
+Optimized `utf-as` beat native simdutf on **supplementary-only UTF-8 decoding** and **ASCII UTF-16 encoding** on M4 Max. Native simdutf's valid-input API led on the mixed-width documents and on encoding supplementary characters.
+
+- **Supplementary UTF-8 → UTF-16** reached **1.72× on V8** and **2.58× on JavaScriptCore** versus native simdutf's valid-input API. Against stock `utf-as`, the same builds reached **3.17×** and **3.81×**.
+- **ASCII UTF-16 → UTF-8** reached **1.80× on V8** and **1.69× on JavaScriptCore** versus native simdutf's valid-input API. Canada JSON encoding also led by **18%** and **22%** respectively.
+- Native simdutf's valid-input API was **2.66–3.47×** as fast on supplementary UTF-16 encoding. It also led on Twitter JSON and Chinese HTML in both directions.
+
+## Full results
+
+Rates are MiB/s of input. Each engine is compared with native simdutf in the same process.
+
+### UTF-8 → UTF-16
+
+| Input | Engine | Stock utf-as | Optimized utf-as | simdutf validated | simdutf valid input |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ASCII | V8 | 46,216 | 45,885 | 26,131 | 39,047 |
+| ASCII | JavaScriptCore | 45,216 | 45,320 | 25,875 | 38,366 |
+| Supplementary | V8 | 3,636 | 11,528 | 3,745 | 6,698 |
+| Supplementary | JavaScriptCore | 4,107 | 15,638 | 3,572 | 6,053 |
+| Canada JSON | V8 | 29,229 | 29,546 | 25,258 | 38,157 |
+| Canada JSON | JavaScriptCore | 28,439 | 28,690 | 23,955 | 35,497 |
+| Twitter JSON | V8 | 10,545 | 10,769 | 10,850 | 13,968 |
+| Twitter JSON | JavaScriptCore | 10,184 | 11,040 | 10,342 | 13,718 |
+| Chinese HTML | V8 | 6,143 | 5,871 | 6,586 | 7,237 |
+| Chinese HTML | JavaScriptCore | 5,684 | 6,348 | 6,649 | 7,282 |
+
+### UTF-16 → UTF-8
+
+| Input | Engine | Stock utf-as | Optimized utf-as | simdutf validated | simdutf valid input |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ASCII | V8 | 39,769 | 106,135 | 58,941 | 58,852 |
+| ASCII | JavaScriptCore | 45,395 | 98,371 | 57,736 | 58,116 |
+| Supplementary | V8 | 1,144 | 1,096 | 3,774 | 3,807 |
+| Supplementary | JavaScriptCore | 1,471 | 1,410 | 3,706 | 3,748 |
+| Canada JSON | V8 | 39,517 | 69,829 | 58,906 | 59,070 |
+| Canada JSON | JavaScriptCore | 44,102 | 70,761 | 57,833 | 58,088 |
+| Twitter JSON | V8 | 21,117 | 22,145 | 31,451 | 31,197 |
+| Twitter JSON | JavaScriptCore | 23,107 | 23,213 | 31,211 | 31,370 |
+| Chinese HTML | V8 | 20,086 | 22,420 | 29,664 | 28,858 |
+| Chinese HTML | JavaScriptCore | 23,759 | 23,404 | 29,423 | 29,464 |
+
+## Method
+
+- Apple M4 Max on AC power, with background VM and desktop activity recorded in the samples. Node 26.4.0 ran V8 and Bun 1.4.0 ran JavaScriptCore.
+- [Native simdutf v9.5.1](https://github.com/simdutf/simdutf/releases/tag/v9.5.1) was built with Apple Clang at `-O3` and selected its `arm64` backend. The two columns use its [validating and valid-input conversion APIs](https://github.com/simdutf/simdutf#conversion).
+- [utf-as v0.4.0](https://github.com/JairusSW/utf-as/commit/ed2a0b277ac90850c644b6d5f99c4f6c139a0345) was built from the same source with AssemblyScript 0.28.20, `--enable simd -O3`, and either the stock build or the ARM64 `as-simd` profile at `ea434751`. These are the caller-provided-buffer kernels. Allocation, copying the input into Wasm, and sizing calls are outside the timing.
+- All inputs are valid UTF. The synthetic ASCII and supplementary fixtures each have 20 KiB of UTF-8 input. Canada and Twitter use the json-as payloads and Chinese HTML comes from the utf-as corpus. Each variant had to produce the expected length and exact bytes.
+- Each process warmed up the implementations before recording nine rounds. The runner rotated the implementations and repeated the run in reverse order. Rates use the geometric mean of the two median elapsed times. The native and Wasm kernels each run a batch after one host call.
+
+## Reproduce
+
+[Source harness](corpora/utf-as/native-simdutf) · [Raw samples](corpora/utf-as/native-simdutf/results)
+
+```sh
+sh corpora/utf-as/native-simdutf/build.sh
+node corpora/utf-as/native-simdutf/compare.mjs check
+bun corpora/utf-as/native-simdutf/compare.mjs check
+
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: utf-as vs native simdutf' -- sh -ec '
+  out=build/utf-as-v-simdutf
+  node corpora/utf-as/native-simdutf/compare.mjs forward > "$out/v8-forward.jsonl"
+  bun corpora/utf-as/native-simdutf/compare.mjs forward > "$out/jsc-forward.jsonl"
+  bun corpora/utf-as/native-simdutf/compare.mjs reverse > "$out/jsc-reverse.jsonl"
+  node corpora/utf-as/native-simdutf/compare.mjs reverse > "$out/v8-reverse.jsonl"
+'
+node corpora/utf-as/native-simdutf/report.mjs build/utf-as-v-simdutf
+```
+
+The same report command accepts `corpora/utf-as/native-simdutf/results` to replay the archived captures. Set `UTF_AS_DIR`, `JSON_PAYLOADS`, or `NODE_INCLUDE_DIR` when your source tree or Node headers live elsewhere.

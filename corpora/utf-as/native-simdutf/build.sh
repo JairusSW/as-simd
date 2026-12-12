@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../../.."
+root=$PWD
+out="$root/build/utf-as-v-simdutf"
+native="$out/upstream"
+utf=$(cd "${UTF_AS_DIR:-../utf-as}" && pwd)
+include=${NODE_INCLUDE_DIR:-$(dirname "$(command -v node)")/../include/node}
+revision=9392cd2a86fbf5639facf778f0da6888b19cb90b
+if [ ! -d "$native/.git" ]; then
+  git clone --depth 1 --branch v9.5.1 https://github.com/simdutf/simdutf.git "$native"
+fi
+test "$(git -C "$native" rev-parse HEAD)" = "$revision"
+test "$(git -C "$utf" rev-parse HEAD)" = ed2a0b277ac90850c644b6d5f99c4f6c139a0345
+mkdir -p "$out/node_modules"
+ln -sfn "$utf" "$out/node_modules/utf-as"
+ln -sfn "$root" "$out/node_modules/as-simd"
+cp corpora/utf-as/native-simdutf/batch.ts "$out/batch.ts"
+c++ -std=c++17 -O3 -bundle -undefined dynamic_lookup -I"$include" \
+  -I"$native/include" -I"$native/src" "$native/src/simdutf.cpp" \
+  corpora/utf-as/native-simdutf/addon.cpp -o "$out/simdutf.node"
+cd "$out"
+asc="$root/node_modules/.bin/asc"
+"$asc" batch.ts --config none -O3 --enable simd --exportRuntime -o stock.wasm
+for engine in v8 jsc; do
+  AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
+    --exportRuntime --transform as-simd -o "optimized-$engine.wasm"
+  if cmp -s stock.wasm "optimized-$engine.wasm"; then
+    echo "Expected the ARM64 $engine transform to change the stock module" >&2
+    exit 1
+  fi
+done
