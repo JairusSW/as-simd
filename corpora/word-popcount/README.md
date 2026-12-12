@@ -49,3 +49,35 @@ improved cardinality over the existing GP schedule, and the two-input
 results varied with the engine. ARM64 selects native SIMD by default.
 The capture ran on AC power with background VM activity.
 [Raw samples at 64 KiB and 1 MiB](load-results/arm64)
+
+## Fuse bitmap writes and counts
+
+The transform detects a vector store loop followed by a population
+count over its output. It forwards the just-computed vector to the
+count, including any pure masking applied by the reduction, and
+keeps the original loops as the fallback for unsafe ranges. On ARM64,
+two independent vector accumulators collect counts across groups
+of 128 blocks and widen before adding to the scalar total.
+
+At 1 MiB on M4 Max, each cell gives plain SIMD, handwritten SIMD,
+and automatic fusion in MiB/s of input.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Intersection and count | 15,525 / 35,215 / **34,558** | 14,914 / 42,536 / **37,255** | 11,843 / 22,823 / **23,859** |
+| Union and count | 15,392 / 35,902 / **35,246** | 15,608 / 37,640 / **36,626** | 11,251 / 23,174 / **23,695** |
+| XOR and count | 14,978 / 35,222 / **35,453** | 15,879 / 37,480 / **38,104** | 11,729 / 23,270 / **24,250** |
+
+The default was **2.01–2.50×** plain SIMD at 1 MiB and
+**1.99–3.91×** at 64 KiB. At 64 KiB the automatic rates
+were within 3.2% of handwritten SIMD. JavaScriptCore's 1 MiB
+intersection trailed the handwritten version by 12%. The paired
+processes recorded background Docker and VM activity.
+[Raw M4 Max samples](map-results/arm64)
+
+Set `AS_SIMD_BITMAP_SUITE=bitmap-map-count` for both the build and
+the timing commands above and use `build/bitmap-map-count/results/$arch`
+as the receipt directory. `fused` forwards the result with scalar
+counts, and `auto` uses the architecture's selected schedule.
+ARM64 V8, JavaScriptCore, and Wago enable the rewrite at `-O3`.
+Set `AS_SIMD_MAP_BIT_COUNTS=0` to isolate the previous optimizer.

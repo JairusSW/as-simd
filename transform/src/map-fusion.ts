@@ -108,11 +108,14 @@ function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries
 
 type MapLoop = NonNullable<ReturnType<typeof mapLoop>>;
 
-function countPredicate(value: number, accumulator: number): b.UnaryInfo | undefined {
+function countDelta(value: number, accumulator: number): number {
   const add = binary(value, b.AddInt32);
-  if (!add) return;
-  const delta = local(add.left) === accumulator ? add.right :
+  if (!add) return 0;
+  return local(add.left) === accumulator ? add.right :
     local(add.right) === accumulator ? add.left : 0;
+}
+
+function countPredicate(delta: number): b.UnaryInfo | undefined {
   const count = node<b.UnaryInfo>(delta, b.UnaryId);
   if (count?.op !== b.PopcntInt32) return;
   const mask = node<b.UnaryInfo>(count.value, b.UnaryId);
@@ -121,7 +124,25 @@ function countPredicate(value: number, accumulator: number): b.UnaryInfo | undef
   return undefined;
 }
 
-function reductionLoop(seed: number, init: number, expr: number, allowCount: boolean) {
+function populationInput(delta: number, close: CloseTemporaries): number | undefined {
+  const wrap = node<b.UnaryInfo>(delta, b.UnaryId);
+  const sum = wrap?.op === b.WrapInt64 ? binary(wrap.value, b.AddInt64) : undefined;
+  if (!sum) return;
+  const extract = (expr: number) => {
+    const count = node<b.UnaryInfo>(expr, b.UnaryId);
+    const lane = count?.op === b.PopcntInt64 ? node<b.SIMDExtractInfo>(count.value, b.SIMDExtractId) : undefined;
+    return lane?.op === b.ExtractLaneVecI64x2 ? lane : undefined;
+  };
+  const first = extract(sum.left), second = extract(sum.right);
+  if (!first || !second || first.index === second.index) return;
+  const write = node<b.LocalSetInfo>(first.vec, b.LocalSetId), read = node<b.LocalGetInfo>(second.vec, b.LocalGetId);
+  if (write?.isTee && read?.index === write.index &&
+      close(new Set([write.index]), new Map([[write.index, 1]]))) return write.value;
+  return undefined;
+}
+
+function reductionLoop(seed: number, init: number, expr: number, allowCount: boolean,
+  closePopulation?: CloseTemporaries) {
   const loop = countedLoop(init, expr, true);
   const initial = node<b.LocalSetInfo>(seed, b.LocalSetId);
   if (!loop || !initial || initial.isTee) return;
@@ -136,8 +157,10 @@ function reductionLoop(seed: number, init: number, expr: number, allowCount: boo
   }
   const update = node<b.LocalSetInfo>(loop.write, b.LocalSetId);
   if (!update || update.isTee || update.index !== initial.index || b.getExpressionType(update.value) !== type) return;
-  const mask = count ? countPredicate(update.value, update.index) : undefined;
-  const expression = count ? mask?.value : update.value;
+  const delta = count ? countDelta(update.value, update.index) : 0;
+  const mask = delta ? countPredicate(delta) : undefined;
+  const population = delta && !mask && closePopulation ? populationInput(delta, closePopulation) : undefined;
+  const expression = count ? mask?.value ?? population : update.value;
   if (!expression) return;
   const inputs = vectorInputs(expression);
   if (count) inputs?.reads.add(update.index);
@@ -145,7 +168,7 @@ function reductionLoop(seed: number, init: number, expr: number, allowCount: boo
   const address = mapAddress(inputs.loads[0].ptr, loop.index);
   if (!address || address.offset !== undefined) return;
   return { ...loop, source: address.pointer, offset: undefined, accumulator: update.index,
-    value: update.value, seed, reads: inputs.reads, mask };
+    value: update.value, seed, reads: inputs.reads, mask, population };
 }
 
 type ReductionLoop = NonNullable<ReturnType<typeof reductionLoop>>;
@@ -158,7 +181,7 @@ function scanLoop(init: number, expr: number) {
   const { index, write } = loop;
   const update = node<b.LocalSetInfo>(write, b.LocalSetId);
   if (!update || update.isTee) return;
-  const mask = countPredicate(update.value, update.index);
+  const mask = countPredicate(countDelta(update.value, update.index));
   if (!mask || mask.op !== b.BitmaskVecI8x16) return;
   let source: number | undefined;
   let scratch: number | undefined;
@@ -548,7 +571,16 @@ function packedReductionSlots(reductions: readonly ReductionLoop[], slot: (type:
   return packed;
 }
 
-function reduceVector(m: b.Module, replace: SubstituteLoad, tail: ReductionLoop, value: number, predicate?: number) {
+function reduceVector(m: b.Module, replace: SubstituteLoad, tail: ReductionLoop, value: number,
+  predicate?: number, populationScratch?: number) {
+  if (tail.population) {
+    const input = replace.replace(tail.population, [value]);
+    const scratch = populationScratch!;
+    const low = m.i64.popcnt(m.i64x2.extract_lane(m.local.tee(scratch, input, b.v128), 0));
+    const high = m.i64.popcnt(m.i64x2.extract_lane(m.local.get(scratch, b.v128), 1));
+    return m.local.set(tail.accumulator,
+      m.i32.add(m.local.get(tail.accumulator, b.i32), m.i32.wrap(m.i64.add(low, high))));
+  }
   return predicate === undefined
     ? m.local.set(tail.accumulator, replace.replace(tail.value, [value]))
     : m.local.set(predicate, replace.replace(tail.mask!.value, [value]));
@@ -621,8 +653,8 @@ function splitExtrema(m: b.Module, replace: SubstituteLoad, reductions: readonly
 }
 
 type BatchedReduction = {
-  register: number;
-  update(value: number): number;
+  registers: readonly number[];
+  update(value: number, lane: number): number;
   flush(): number;
 };
 
@@ -633,6 +665,26 @@ function batchReductions(m: b.Module, replace: SubstituteLoad, reductions: reado
   let hasSums = false;
   for (const tail of reductions) {
     const mask = tail.mask;
+    if (tail.population) {
+      const value = tail.population;
+      const registers = [slot(b.v128), slot(b.v128)];
+      const save = scratch ??= slot(b.v128);
+      pending.set(tail, {
+        registers,
+        update(input, lane) {
+          const register = registers[lane & 1];
+          const pairs = m.i16x8.extadd_pairwise_i8x16_u(m.i8x16.popcnt(replace.replace(value, [input])));
+          return m.local.set(register, m.i16x8.add(m.local.get(register, b.v128), pairs));
+        },
+        flush() {
+          const halves = m.i16x8.add(m.local.get(registers[0], b.v128), m.local.get(registers[1], b.v128));
+          const words = m.i32x4.extadd_pairwise_i16x8_u(halves);
+          return m.local.set(tail.accumulator,
+            m.i32.add(m.local.get(tail.accumulator, b.i32), sumWordLanes(m, words, save)));
+        },
+      });
+      continue;
+    }
     const halfwords = mask?.op === b.BitmaskVecI16x8;
     if (mask && (mask.op === b.BitmaskVecI8x16 || (options.halfwords && halfwords))) {
       const register = slot(b.v128);
@@ -640,7 +692,7 @@ function batchReductions(m: b.Module, replace: SubstituteLoad, reductions: reado
       const lanes = halfwords ? m.i16x8 : m.i8x16;
       const fullMask = isLaneMask(mask.value, halfwords ? halfwordComparisons : byteComparisons);
       pending.set(tail, {
-        register,
+        registers: [register],
         update(input) {
           const flags = replace.replace(mask.value, [input]);
           const sum = m.local.get(register, b.v128);
@@ -662,7 +714,7 @@ function batchReductions(m: b.Module, replace: SubstituteLoad, reductions: reado
     const register = slot(b.v128);
     hasSums = true;
     pending.set(tail, {
-      register,
+      registers: [register],
       update(input) {
         const value = replace.replace(sum.input, [input]);
         const pairs = sum.signed ? m.i16x8.extadd_pairwise_i8x16_s(value) :
@@ -692,8 +744,9 @@ function runBatchedReductions(m: b.Module, batch: ReturnType<typeof batchReducti
   const updates = [...batch.pending.values()];
   // In 128 blocks a predicate lane reaches at most 128. Halfword
   // sums of byte pairs stay in [-32768, 32512] or [0, 65280].
+  // Bit counts contribute at most 16 to each halfword per block.
   return m.if(enough(), m.loop(loop, m.block(null, [
-    ...updates.map(({ register }) => m.local.set(register, m.v128.const(Array(16).fill(0)))),
+    ...updates.flatMap(({ registers }) => registers.map(register => m.local.set(register, m.v128.const(Array(16).fill(0))))),
     m.local.set(stop, m.select(m.i32.gt_u(count(), c(128)),
       m.i32.sub(count(), c(128)), m.i32.and(count(), c(3)))),
     group(() => m.i32.ne(count(), m.local.get(stop, b.i32))),
@@ -721,6 +774,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly batchByteSums: boolean;
   private readonly packCounts: boolean;
   private readonly extraReductions: boolean;
+  private readonly populationCounts: boolean;
   private readonly extremaWidth: number;
   private readonly forwardExtremaWidth: number;
   private temporaryReadCounts?: LocalReadCounts;
@@ -755,6 +809,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+    const tunedPopulation = speedBuild && target === "arm64" && knownEngine;
+    this.populationCounts = (process.env["AS_SIMD_MAP_BIT_COUNTS"] ?? (tunedPopulation ? "1" : "0")) === "1";
     const statisticsPreset = target === "arm64" ? speedBuild && knownEngine ? "batch-sum" : "pack" : "1";
     const statistics = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ?? statisticsPreset;
     const extrema = process.env["AS_SIMD_MAP_SPLIT_EXTREMA"];
@@ -947,7 +1003,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const limit = this.extraReductions ? 4 : 1;
     const outputs = new Set(stages.map(stage => stage.dst));
     for (let i = start; reductions.length < limit && i + 2 < children.length; i += 3) {
-      const tail = reductionLoop(children[i], children[i + 1], children[i + 2], this.extraReductions);
+      const tail = reductionLoop(children[i], children[i + 1], children[i + 2], this.extraReductions,
+        this.populationCounts ? this.closeTemporaries : undefined);
       if (!tail || !outputs.has(tail.source) || tail.blocks !== stages[0].blocks ||
           stages.some(stage => stage.reads.has(tail.accumulator)) ||
           reductions.some(other => other.reads.has(tail.accumulator) || tail.reads.has(other.accumulator)) ||
@@ -1011,6 +1068,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       for (const other of outputs.slice(0, i)) checks.push(disjoint(outputs[i], other));
     }
     const replace = new SubstituteLoad(m);
+    const populationScratch = reductions.some(tail => tail.population) ? slot(b.v128) : undefined;
     const wordSlot = () => slot(b.i64);
     const batch = batchReductions(m, replace,
       groupForward && this.forwardReduction === "batch-sum" ? reductions : [], slot, { halfwords: true, sums: true });
@@ -1079,7 +1137,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         return [0, 1].map(lane =>
           m.i64.store(offset + lane * 8, 1, cursor(stage.dst), word(lane)));
       }),
-      ...reductions.map(tail => reduceVector(m, replace, tail, vector(tail.source))),
+      ...reductions.map(tail => reduceVector(m, replace, tail, vector(tail.source), undefined, populationScratch)),
     ];
     const emitWordPipeline = (width: number) => {
       const vectorSteps: number[] = [];
@@ -1153,9 +1211,9 @@ export class VectorMapFusion extends ExpressionRewriter {
         for (const tail of reductions) {
           const value = m.local.get(forwarded.get(tail.source)!, b.v128);
           const batched = batch.pending.get(tail);
-          computes.push(batched ? batched.update(value) :
+          computes.push(batched ? batched.update(value, offset / 16) :
             extrema.update(tail, value, offset / 16) ??
-            reduceVector(m, replace, tail, value, packed.get(tail)?.[offset / 16]));
+            reduceVector(m, replace, tail, value, packed.get(tail)?.[offset / 16], populationScratch));
         }
       }
       return [...computes, ...flushPackedReductions(m, packed), ...stores.flat()];
@@ -1324,6 +1382,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     }
     const substitute = new SubstituteLoad(m);
     const label = first.label + (reductions.length ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
+    const populationScratch = reductions.some(tail => tail.population) ? slot(b.v128) : undefined;
     const mapped = reductions.length ? slot(b.v128) : 0;
     const repeatedInput = later.some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
     const packed = packedReductionSlots(this.packCounts && this.reductionSchedule === "4" ? reductions : [], slot);
@@ -1356,10 +1415,10 @@ export class VectorMapFusion extends ExpressionRewriter {
         m.v128.store(offset, 1, get(output), getMapped()),
         ...reductions.map(reduction => {
           const batched = lane === undefined ? undefined : batch.pending.get(reduction);
-          if (batched) return batched.update(getMapped());
+          if (batched) return batched.update(getMapped(), lane!);
           const predicate = lane === undefined ? undefined : packed.get(reduction)?.[lane];
           return (lane === undefined ? undefined : extrema.update(reduction, getMapped(), lane)) ??
-            reduceVector(m, substitute, reduction, getMapped(), predicate);
+            reduceVector(m, substitute, reduction, getMapped(), predicate, populationScratch);
         }),
       ];
     };
