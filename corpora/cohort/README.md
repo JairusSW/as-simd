@@ -12,7 +12,7 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
-The 24 programs rebuilt at `daf8e94f` match every timed native module
+The 24 programs rebuilt at `3e4f1346` match every timed native module
 byte for byte, including plain and handwritten SIMD. The M4 capture
 covers all three runtimes. The Ryzen JavaScript capture uses the
 `a4da7f94` manifest, and the later Wago capture uses the same plain,
@@ -131,6 +131,21 @@ done
 Use the host's handoff interval between engine runs where required.
 Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
 without replacing the modules used for the archived run.
+
+To verify the archived native-SIMD numbers from your current checkout,
+build both architectures and replay the timing samples without taking
+a benchmark lock. The replay checks the actual Wasm hashes, payload,
+and per-program measurements, then compares the results with the
+published summaries.
+
+```sh
+node corpora/cohort/build.mjs arm64
+node corpora/cohort/build.mjs x64
+node corpora/cohort/verify-current.mjs build/twitter.min.json
+```
+
+Pass the parent directory of alternate `arm64` and `x64` build folders
+as the second argument to `verify-current.mjs`.
 
 Set `AS_SIMD_BUFFER_PHASE` to an integer from 0 through 63 for
 matched buffer placement. Both runners reserve room to start each
