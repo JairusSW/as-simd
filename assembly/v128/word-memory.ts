@@ -263,6 +263,29 @@ export { v128_swar as lane } from "./fallback";
   return ~(((value & ~top) + ~top) | value) & top;
 }
 
+@inline function q15Word(input: u64, gain: i32): u64 {
+  const top: u64 = 0x8000800080008000;
+  if (gain == -32768) {
+    // Negation is exact except for the minimum sample, which saturates.
+    const negated = (top - (input & ~top)) ^ (~input & top);
+    return negated - ((zeroLaneFlags(input & ~top, top) & input) >> 15);
+  }
+  const mask: u64 = 0x0000ffff0000ffff;
+  const magnitude = u64(gain < 0 ? -gain : gain);
+  const recentered = input ^ (gain < 0 ? ~top : top);
+  // For negative gain, the recentered sample is 32767 - x. Add one
+  // magnitude to the rounding bias so both cases can subtract gain
+  // magnitudes after the shift. The unsigned products fit in 32 bits.
+  const rounding = (16384 + (gain < 0 ? magnitude : 0)) * 0x0000000100000001;
+  const even = ((((recentered & mask) * magnitude) + rounding) >> 15) & mask;
+  const odd = (((((recentered >> 16) & mask) * magnitude) + rounding) >> 15) & mask;
+  return unbiasPackedDot<u16>(even | (odd << 16), magnitude * 0x0001000100010001);
+}
+
+@inline export function q15Broadcast(lo: u64, hi: u64, gain: i32): u64 {
+  return publishLanePair<u16>(q15Word(lo, gain), q15Word(hi, gain));
+}
+
 @inline export function rangeAll<T, LastLower>(
   lo: u64, hi: u64, bias: u64, outsideMask: u64, lastLimit: u64,
 ): bool {

@@ -570,6 +570,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const halfwordDotBias = halfwordDots &&
         (process.env["AS_SIMD_WORD_HALFWORD_DOT_BIAS"] ?? halfwordDotDefault) === "1";
     const narrow32 = process.env["AS_SIMD_WORD_NARROW32"] ?? (halfwordDotDefault === "1" ? "shifts" : undefined);
+    const q15Constant = (process.env["AS_SIMD_WORD_Q15_CONSTANT"] ?? halfwordDotDefault) === "1";
     const gatherShifts = narrow32 === "shifts";
     const shiftedHalfword = (expr) => {
         if (!(expr instanceof CallExpression) || wordShift(expr, injected) !== "shr<i32>")
@@ -1023,6 +1024,26 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const dotWeights = (candidate) => candidate instanceof CallExpression
                         ? halfwordDotWeights(candidate, laneCall(candidate)?.[0] === "splat<i16>", injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings)
                         : undefined;
+                    if (q15Constant && method === "q15mulr_sat<i16>") {
+                        const gainOf = (candidate) => {
+                            const weights = dotWeights(candidate);
+                            return weights && weights[0] === weights[1] ? weights[0] : undefined;
+                        };
+                        const leftGain = gainOf(expr.args[0]);
+                        const gain = leftGain ?? gainOf(expr.args[1]);
+                        if (gain !== undefined) {
+                            const left = match(expr.args[0], bindings);
+                            const right = left && match(expr.args[1], bindings);
+                            if (!left || !right)
+                                return;
+                            const input = leftGain === undefined ? left : right;
+                            floats?.publish();
+                            const name = "w" + steps.length;
+                            steps.push(`const ${name}lo = ${prefix}.q15Broadcast(${input}lo, ${input}hi, ${gain}); ` +
+                                `const ${name}hi = ${prefix}.lane.take_hi();`);
+                            return name;
+                        }
+                    }
                     const dotWithBias = (candidate) => {
                         if (!(candidate instanceof CallExpression))
                             return;
