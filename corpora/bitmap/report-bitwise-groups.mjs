@@ -18,6 +18,7 @@ const schedules = new Map([
   ["bitwise-resume", ["adaptive", "resume"]],
   ["neutral-audio", ["resume"]],
   ["parity-update", ["adaptive", "resume", "auto"]],
+  ["parity-alias", ["auto"]],
 ]);
 assert.ok(schedules.has(suite));
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -25,9 +26,11 @@ const moduleHash = (engine, variant) => hash(`${modules}/${arch}/${engine}/${var
 const inputHash = hash(input);
 const audio = suite === "neutral-audio";
 const parity = suite === "parity-update";
+const parityAlias = suite === "parity-alias";
 const sparse = audio || suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
-const variants = sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
-const kernels = parity ? ["parityUpdate", "parityUpdateLeft"] : audio ? ["pcmMix", "pcmResidual"] : sparse ?
+const variants = parityAlias ? schedules.get(suite) :
+  sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
+const kernels = parity || parityAlias ? ["parityUpdate", "parityUpdateLeft"] : audio ? ["pcmMix", "pcmResidual"] : sparse ?
   ["raidParity", "clearMask", "setMask"] : ["bitmapDifference", "raidParity", "bitmapSelect"];
 const orders = ["forward", "reverse"];
 const median = samples => {

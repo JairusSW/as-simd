@@ -11,9 +11,11 @@ case "$suite" in
   bitwise-resume) candidates="adaptive resume" ;;
   neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
   parity-update) candidates="hand adaptive resume auto"; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
+  parity-alias) candidates=auto; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   *) exit 2 ;;
 esac
 for arch in "$@"; do
+  if [ "$suite" = parity-alias ]; then [ "$arch" = arm64 ] || exit 2; fi
   for engine in ${AS_SIMD_BITWISE_ENGINES:-v8 jsc wago}; do
     dir="$modules/$arch/$engine"
     mkdir -p "$dir"
@@ -31,12 +33,17 @@ for arch in "$@"; do
         *) group=$variant ;;
       esac
       if [ "$suite" = parity-update ]; then set -- "$@" --use "HAND=$hand"; fi
+      if [ "$suite" = parity-alias ]; then set -- "$@" --enable bulk-memory --use HAND=0; fi
       (
         export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES="$adaptive"
         if [ -n "$group" ]; then export AS_SIMD_GROUPED_STORES="$group"; else unset AS_SIMD_GROUPED_STORES; fi
         if [ "$suite" = neutral-audio ] && [ "$variant" = resume ] &&
             [ "${AS_SIMD_AUDIO_PROFILE:-experimental}" = selected ]; then unset AS_SIMD_SPARSE_UPDATES; fi
         if [ "$variant" = auto ]; then unset AS_SIMD_SPARSE_UPDATES; fi
+        if [ "$suite" = parity-alias ]; then
+          unset AS_SIMD_SPARSE_UPDATES AS_SIMD_BULK_ALIAS_XOR
+          if [ "$variant" = control ]; then export AS_SIMD_BULK_ALIAS_XOR=0; fi
+        fi
         node_modules/.bin/asc "$source_file" --config none --enable simd -O3 --exportRuntime \
           "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
       )
@@ -73,6 +80,19 @@ for arch in "$@"; do
     set -- "$dir/plain.wasm" "$dir/control.wasm"
     for variant in $candidates; do set -- "$@" "$dir/$variant.wasm"; done
     node corpora/stream-order/traps.mjs --large-groups --sparse-inputs "$@"
+    if [ "$suite" = parity-alias ]; then
+      test "$(rg -c '^\s+memory.copy$' "$dir/auto.wat")" -eq "$kernel_count"
+      ! rg -q '^\s+memory.copy$' "$dir/control.wat"
+      for variant in plain auto; do
+        set --
+        if [ "$variant" = auto ]; then set -- --transform ./transform; fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/bitmap/check-grouped.ts \
+          --config none --enable simd --enable bulk-memory -O3 "$@" \
+          -o "$dir/live-$variant.wasm" --textFile "$dir/live-$variant.wat"
+      done
+      rg -q '^\s+memory.copy$' "$dir/live-auto.wat"
+      node corpora/stream-order/traps.mjs --large-groups "$dir/live-plain.wasm" "$dir/live-auto.wasm"
+    fi
     if [ "$suite" = bitwise-resume ]; then
       node_modules/.bin/asc corpora/bitmap/check-grouped.ts --config none --enable simd -O3 -o "$dir/live-plain.wasm"
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES=2 \

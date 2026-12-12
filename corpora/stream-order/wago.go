@@ -70,7 +70,7 @@ func main() {
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
-			os.Args[5] == "neutral-audio" || os.Args[5] == "parity-update")
+			os.Args[5] == "neutral-audio" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
@@ -90,8 +90,9 @@ func main() {
 	aliasFirst := outputAlias == "first-input"
 	alignmentInPlace := len(os.Args) == 6 && os.Args[5] == "alignment-in-place"
 	alignmentSelected := len(os.Args) == 6 && os.Args[5] == "alignment-selected"
+	parityAlias := len(os.Args) == 6 && os.Args[5] == "parity-alias"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || parityAlias || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -349,6 +350,9 @@ func main() {
 			kernels = []string{"pcmMix", "pcmResidual"}
 		case "parity-update":
 			profiles = []string{"plain", "hand", "control", "adaptive", "resume", "auto"}
+			kernels = []string{"parityUpdate", "parityUpdateLeft"}
+		case "parity-alias":
+			profiles = []string{"control", "auto"}
 			kernels = []string{"parityUpdate", "parityUpdateLeft"}
 		case "byte-alignment":
 			profiles = []string{"control", "align4", "align8"}

@@ -268,6 +268,47 @@ The archive contains directories named `<size>-1`, `<size>-100`,
 the matching directory to the report. The payload case uses
 `build/twitter.min.json` directly.
 
+### Exact aliases in three-input XOR
+
+The ARM64 profiles use bulk memory when `dst ^= a ^ b` has two
+identical cursors. If the destination aliases either source, two terms
+cancel and the update copies the remaining source. If the source
+cursors are identical, the destination stays as it was. In both cases,
+the span guard checks the three original accesses and preserves the
+effect of forward overlap and traps. The code advances all live
+cursors and preserves the loop count.
+
+With the destination aliasing the first source, the M4 Max measured
+these rates for `parityUpdate` in MiB/s per input stream. Each
+comparison uses the same default profile with the bulk alias rule
+disabled as its control.
+
+| Engine | 64 KiB control → automatic | 1 MiB control → automatic |
+| --- | ---: | ---: |
+| V8 | 70,007 → 112,644 (1.61×) | 51,632 → 79,976 (1.55×) |
+| JavaScriptCore | 82,564 → 113,192 (1.37×) | 54,524 → 80,063 (1.47×) |
+| Wago | 33,512 → 74,884 (2.23×) | 39,850 → 57,692 (1.45×) |
+
+Both XOR associations gained throughput in place. Disjoint calls
+stayed within 2% at 64 KiB and 1 MiB. This capture used AC power
+with background VM activity. [Raw samples](results/arm64-parity-alias).
+
+```sh
+npm run build:transform
+export AS_SIMD_BITWISE_SUITE=parity-alias
+sh corpora/bitmap/build-sparse.sh arm64
+export AS_SIMD_OUTPUT_ALIAS=first-input
+out=build/parity-alias/results/alias
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: aliased parity' -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 16384 65536 1048576
+node corpora/bitmap/report-bitwise-groups.mjs arm64 build/twitter.min.json "$out" 16384 65536 1048576
+```
+
+Use the current pinned Wago stream runner. Unset `AS_SIMD_OUTPUT_ALIAS`
+and select a separate results directory to measure disjoint calls.
+Set `AS_SIMD_BULK_ALIAS_XOR=0` to isolate the previous transform.
+The rule requires Wasm bulk memory.
+
 ### In-place PCM mix and residual
 
 The same handoff supports integer vector addition and subtraction

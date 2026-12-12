@@ -88,6 +88,18 @@ for (const name of Object.keys(variants[0]).filter(
     if (name === "clipFloatUpper" || name === "gateFloatUpper") {
       cases.push([[4, 70020, 140036], 4097, "float-edges"], [[4, 4, 140036], 4097, "float-edges"]);
     }
+    if (name.startsWith("parityUpdate") || name === "observe") {
+      cases.push(
+        [[1, 70017, 70017], 4097],
+        [[70017, 1, 1], 4097],
+        [[97, 97, 81], 4097],
+        [[81, 97, 81], 4097],
+        [[97, 81, 97], 4097],
+        [[81, 81, 97], 4097],
+        [[windowSize - 40, windowSize - 40, 70017], 4097],
+        [[70017, windowSize - 40, windowSize - 40], 4097],
+      );
+    }
   }
   if (sparseInputs) {
     const length = 16 * 257;
