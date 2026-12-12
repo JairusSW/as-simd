@@ -17,15 +17,17 @@ const schedules = new Map([
   ["bitwise-adaptive", ["adaptive"]],
   ["bitwise-resume", ["adaptive", "resume"]],
   ["neutral-audio", ["resume"]],
+  ["parity-update", ["adaptive", "resume", "auto"]],
 ]);
 assert.ok(schedules.has(suite));
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const moduleHash = (engine, variant) => hash(`${modules}/${arch}/${engine}/${variant}.wasm`);
 const inputHash = hash(input);
 const audio = suite === "neutral-audio";
+const parity = suite === "parity-update";
 const sparse = audio || suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
 const variants = sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
-const kernels = audio ? ["pcmMix", "pcmResidual"] : sparse ?
+const kernels = parity ? ["parityUpdate", "parityUpdateLeft"] : audio ? ["pcmMix", "pcmResidual"] : sparse ?
   ["raidParity", "clearMask", "setMask"] : ["bitmapDifference", "raidParity", "bitmapSelect"];
 const orders = ["forward", "reverse"];
 const median = samples => {
@@ -43,9 +45,11 @@ for (const size of sizes.map(Number)) {
   for (const [engine, runtime, name] of [["v8", "node", "V8"], ["jsc", "bun", "JavaScriptCore"]]) {
     if (!engines.has(engine)) continue;
     const calls = 16777216 / size;
-    for (const variant of variants) {
-      const digests = ["control", variant].map(value => moduleHash(engine, value));
-      const data = orders.map(order => rows(`${runtime}-${variant}`, order));
+    const comparisons = variants.map(variant => [variant, "control", variant]);
+    if (parity) comparisons.push(["plain-auto", "plain", "auto"], ["hand-auto", "hand", "auto"]);
+    for (const [label, base, variant] of comparisons) {
+      const digests = [base, variant].map(value => moduleHash(engine, value));
+      const data = orders.map(order => rows(`${runtime}-${label}`, order));
       for (const kernel of kernels) {
         const times = data.map((samples, i) => {
           assert.equal(samples.length, kernels.length);
@@ -61,7 +65,9 @@ for (const size of sizes.map(Number)) {
           return [0, 1].map(j => median(row.samples.map(pair => pair[(i + j) % 2])));
         });
         const [baseline, candidate] = [0, 1].map(j => rate(size, calls, times.map(pair => pair[j]), 1000));
-        console.log(JSON.stringify({ arch, size, engine, kernel, variant, baseline, rate: candidate }));
+        console.log(JSON.stringify({
+          arch, size, engine, kernel, variant, ...(base === "control" ? {} : { base }), baseline, rate: candidate,
+        }));
       }
     }
   }

@@ -10,6 +10,7 @@ case "$suite" in
   bitwise-adaptive) candidates=adaptive ;;
   bitwise-resume) candidates="adaptive resume" ;;
   neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
+  parity-update) candidates="hand adaptive resume auto"; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   *) exit 2 ;;
 esac
 for arch in "$@"; do
@@ -19,29 +20,37 @@ for arch in "$@"; do
     for variant in plain control $candidates; do
       set -- --transform ./transform
       adaptive=0
+      hand=0
       case "$variant" in
         plain) set --; group= ;;
+        hand) set --; group=; hand=1 ;;
         control) group= ;;
         adaptive) group=; adaptive=1 ;;
         resume) group=; adaptive=2 ;;
+        auto) group= ;;
         *) group=$variant ;;
       esac
+      if [ "$suite" = parity-update ]; then set -- "$@" --use "HAND=$hand"; fi
       (
         export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES="$adaptive"
         if [ -n "$group" ]; then export AS_SIMD_GROUPED_STORES="$group"; else unset AS_SIMD_GROUPED_STORES; fi
         if [ "$suite" = neutral-audio ] && [ "$variant" = resume ] &&
             [ "${AS_SIMD_AUDIO_PROFILE:-experimental}" = selected ]; then unset AS_SIMD_SPARSE_UPDATES; fi
+        if [ "$variant" = auto ]; then unset AS_SIMD_SPARSE_UPDATES; fi
         node_modules/.bin/asc "$source_file" --config none --enable simd -O3 --exportRuntime \
           "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
       )
     done
     for variant in $candidates; do
+      if [ "$variant" = hand ] || { [ "$variant" = auto ] && [ "$arch" != arm64 ]; }; then continue; fi
       width=${variant#sparse}
       label=as-simd-grouped-stores
-      if [ "$variant" = adaptive ] || [ "$variant" = resume ]; then
-        label=as-simd-sparse-$variant
-        if [ "$engine" = wago ]; then width=8; else width=4; fi
-      fi
+      case "$variant" in
+        adaptive|resume|auto)
+          label=as-simd-sparse-$variant
+          if [ "$variant" = auto ]; then label=as-simd-sparse-resume; fi
+          if [ "$engine" = wago ]; then width=8; else width=4; fi ;;
+      esac
       if ! awk -v width="$width" -v label="$label" -v kernels="$kernel_count" '
         /loop / && $0 ~ (label "$") { active = 1; before = 0; stores = 0; tested = 0 }
         active && /v128.any_true/ { tested++ }
@@ -57,7 +66,7 @@ for arch in "$@"; do
         echo "Expected each sparse group to test its delta before storing for $arch-$engine-$variant" >&2
         exit 1
       fi
-      if [ "$variant" = resume ]; then
+      if [ "$variant" = resume ] || [ "$variant" = auto ]; then
         rg -q 'br(_if)? .*as-simd-sparse-resume-dense' "$dir/$variant.wat"
       fi
     done

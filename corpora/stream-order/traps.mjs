@@ -82,6 +82,13 @@ for (const name of Object.keys(variants[0]).filter(
       offsets[index] = windowSize - length + 1;
       cases.push([offsets, 257, true]);
     }
+    if (largeGroups && name.startsWith("parityUpdate")) {
+      cases.push(
+        [[1, 70003, 140005], 4099, "equal-parity"],
+        [[1, 70003, 140005], 4099, "dense-parity-tail"],
+        [[65, 1, 140005], 4099, "equal-parity"],
+      );
+    }
   }
   for (const [offsets, count, sparse] of cases) {
     const result = variants.map((api) => {
@@ -89,7 +96,10 @@ for (const name of Object.keys(variants[0]).filter(
       const start = size - windowSize;
       const region = new Uint8Array(api.memory.buffer, start, windowSize);
       for (let i = 0; i < region.length; i++) region[i] = (i * 11 + 19) & 255;
-      if (sparse === "probes") {
+      if (sparse === "equal-parity" || sparse === "dense-parity-tail") {
+        const equalBlocks = sparse === "equal-parity" ? count : (count >>> 2) * 3;
+        region.copyWithin(offsets[2], offsets[1], offsets[1] + equalBlocks * 16);
+      } else if (sparse === "probes") {
         for (const offset of offsets.slice(1)) {
           for (const quarter of [0, 1, 2, 3]) {
             const sample = offset + quarter * (count >>> 2) * 16;

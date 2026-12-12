@@ -214,6 +214,60 @@ throughout a 64 KiB input, the fixed four-vector group reached
 1.08–1.57× across the engines and the three operations.
 [Ryzen density samples](results/x64-sparse/65536-25).
 
+### Incremental parity updates
+
+`parity-update.ts` applies the XOR of old and new stripes to an
+existing parity buffer. Both XOR associations in the source can use
+the sparse schedule. The scheduler tests the combined change and can
+skip loading and writing parity for an entire group of equal stripes.
+The resumable schedule hands consecutive active groups back to the
+ordinary loop. Span and overlap checks preserve the original access
+order when a call could trap or depend on an earlier write.
+The ARM64 V8, JavaScriptCore, and Wago profiles select this schedule
+automatically at 64 KiB and above. Set `AS_SIMD_SPARSE_UPDATES=0` to
+isolate it.
+
+At 64 KiB on M4 Max with 1% changed chunks, `parityUpdate` measured
+the following in MiB/s per input stream.
+V8 and JavaScriptCore compare against handwritten in separate pairs.
+
+| Runtime | Plain SIMD | Automatic | Speedup | vs handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 30,165 | 62,639 | 2.08× | 1.18× |
+| JavaScriptCore | 30,797 | 72,538 | 2.36× | 1.13× |
+| Wago | 17,532 | 31,908 | 1.82× | 1.04× |
+
+At 1 MiB the same sparse comparisons reached 1.89×, 1.89×, and 1.87×
+plain SIMD. For the 1 MiB input whose four samples matched and whose
+remaining chunks were dense, the default stayed within 1.3% of the
+previous schedule on all three engines for this implementation. With
+the non-resumable schedule, Wago throughput was about 15% lower in
+the initial dense-handoff experiment. The M4 was on AC with background
+VM activity. [Samples and host snapshots](results/arm64-parity-update.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+size=1048576
+export AS_SIMD_BITWISE_SUITE=parity-update
+sh corpora/bitmap/build-sparse.sh "$arch"
+input="build/parity-update/input-$size.bin"
+out="build/parity-update/results-$arch"
+node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$input" "$size" 1 parity
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: incremental parity' -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" "$size"
+node corpora/bitmap/report-bitwise-groups.mjs "$arch" "$input" "$out" "$size"
+```
+
+Set the density to `100` for a dense input. Use `parity-dense-tail`
+with density `1` to make the final quarter dense. The two inputs contain
+the same payload in unchanged regions. Use `parity-probes` with density
+`100` to exercise the dense handoff when the sampled vectors match.
+The archive contains directories named `<size>-1`, `<size>-100`,
+`<size>-tail`, `<size>-probes`, and `<size>-payload`. Extract it and pass
+the matching directory to the report. The payload case uses
+`build/twitter.min.json` directly.
+
 ### In-place PCM mix and residual
 
 The same handoff supports integer vector addition and subtraction

@@ -15,6 +15,7 @@ case "$suite" in
   bitwise-adaptive) variants="plain adaptive";;
   bitwise-resume) variants="plain adaptive resume";;
   neutral-audio) variants="plain resume";;
+  parity-update) variants="plain hand adaptive resume auto plain-auto hand-auto";;
   *) exit 2;;
 esac
 mkdir -p "$output"
@@ -33,11 +34,16 @@ for order in forward reverse; do
         *) exit 2 ;;
       esac
       for variant in $variants; do
-        first="$dir/control.wasm"
-        second="$dir/$variant.wasm"
+        case "$variant" in
+          plain-auto|hand-auto) base=${variant%-*}; candidate=auto ;;
+          *) base=control; candidate=$variant ;;
+        esac
+        first="$dir/$base.wasm"
+        second="$dir/$candidate.wasm"
         if [ "$order" = reverse ]; then
-          first="$dir/$variant.wasm"
-          second="$dir/control.wasm"
+          swap=$first
+          first=$second
+          second=$swap
         fi
         "$runtime" corpora/applications/run.mjs "$first" "$second" "$input" "$length" 16777216 \
           > "$prefix-$runtime-$variant-$order-$length.jsonl"
