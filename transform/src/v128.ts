@@ -31,7 +31,7 @@ import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
-import { lowerBackwardWordLoops } from "./reverse-word-bulk.js";
+import { lowerWordBulkLoops } from "./reverse-word-bulk.js";
 import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
 import {
@@ -68,7 +68,7 @@ export function injectPortableVectors(
   baseDir: string,
   privateSimd: boolean,
   fuseWordStores: boolean,
-  reverseWordBulk = false,
+  wordBulk = { reverse: false, patterns: false },
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean } {
   let rewritten = 0;
   let automaticWordStores = false;
@@ -191,11 +191,11 @@ export function injectPortableVectors(
       importOwner.normalizedPath,
       baseDir,
     );
-    if (reverseWordBulk && needed.includes("v128")) {
+    if ((wordBulk.reverse || wordBulk.patterns) && needed.includes("v128")) {
       let alias = "__as_simd_reverse_bulk";
       while (source.text.includes(alias)) alias += "_";
-      if (lowerBackwardWordLoops(source, alias, text => parseStatement(parser, text, source),
-        needed, parser.options?.globalAliases?.keys())) {
+      if (lowerWordBulkLoops(source, alias, text => parseStatement(parser, text, source),
+        needed, wordBulk, parser.options?.globalAliases?.keys())) {
         source.statements.unshift(parseImport(parser,
           `import * as ${alias} from "${specifier.replace(/index$/, "v128/word-memory")}";`, importOwner));
       }

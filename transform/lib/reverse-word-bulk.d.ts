@@ -1,2 +1,5 @@
 import { Source, Statement } from "assemblyscript/dist/assemblyscript.js";
-export declare function lowerBackwardWordLoops(source: Source, alias: string, parse: (text: string) => Statement, injected: readonly string[], globalAliases?: Iterable<string>): boolean;
+export declare function lowerWordBulkLoops(source: Source, alias: string, parse: (text: string) => Statement, injected: readonly string[], modes: {
+    reverse: boolean;
+    patterns: boolean;
+}, globalAliases?: Iterable<string>): boolean;

@@ -24,7 +24,8 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
     {
       env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1",
         AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1",
-        AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1" },
+        AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1",
+        AS_SIMD_PATTERN_WORD_FILL: reverseWords ? "1" : "0" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
@@ -56,6 +57,8 @@ const patternOptions = ["--use", "HAND=0"];
 compile("pattern-plain", patternOptions, patternFixture);
 assert.equal(compile("pattern-auto", [...patternOptions, ...flags], patternFixture)
   .match(/memory\.copy/g)?.length, 4);
+assert.equal(compile("pattern-words", [...patternOptions, ...flags], patternFixture, false)
+  .match(/memory\.copy/g)?.length, 4);
 for (const [name, extra] of [
   ["pattern-shared", ["--enable", "threads", "--sharedMemory", "--maximumMemory", "8"]],
   ["pattern-no-bulk", ["--disable", "bulk-memory"]],
@@ -66,6 +69,24 @@ execFileSync(process.execPath, [
 ], { stdio: "inherit" });
 const changingWat = compile("pattern-changing", flags, "transform/__tests__/bulk-pattern-fixture.ts");
 assert.doesNotMatch(changingWat, /memory\.(?:copy|fill)/);
+const patternIndex = "transform/__tests__/bulk-pattern-index-fixture.ts";
+compile("pattern-index-native", [], patternIndex);
+assert.match(compile("pattern-index-words", flags, patternIndex, false), /memory\.copy/);
+const patternIndexes = await Promise.all(["native", "words"].map(async mode => {
+  const { instance } = await WebAssembly.instantiate(readFileSync(out + "/pattern-index-" + mode + ".wasm"), {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
+  return instance.exports;
+}));
+for (const [first, end] of [[0, 256], [37, 294], [256, 4], [10, 266]]) {
+  for (const api of patternIndexes) {
+    const start = api.memory.grow(1) * 65536;
+    const view = new DataView(api.memory.buffer, start);
+    assert.equal(api.fillRange(start, first, end), Math.max(first, end));
+    for (let block = 0; block < 300; block++)
+      assert.equal(view.getUint32(block * 16, true), block >= first && block < end ? 0x190475ab : 0);
+  }
+}
 const changing = await WebAssembly.instantiate(readFileSync(out + "/pattern-changing.wasm"));
 const changingApi = changing.instance.exports;
 const changingStart = changingApi.memory.grow(1) * 65536;

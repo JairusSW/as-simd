@@ -83,7 +83,8 @@ func main() {
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
 	bulkMemory := len(os.Args) == 6 &&
-		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill")
+		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
+			os.Args[5] == "word-pattern-fill")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
@@ -304,7 +305,7 @@ func main() {
 		case "reverse-bulk", "reverse-word-bulk":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"copyBack", "copyBackCount", "copyBackEnds", "fillBack"}
-		case "pattern-fill":
+		case "pattern-fill", "word-pattern-fill":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"rgbaFill", "audioPattern", "repeatRecord", "repeatRecordBack"}
 		case "arm64-chacha":

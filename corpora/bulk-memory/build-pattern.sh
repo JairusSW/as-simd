@@ -2,8 +2,13 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
+suite=${2:-pattern-fill}
+case "$suite" in
+  pattern-fill|word-pattern-fill) ;;
+  *) exit 2 ;;
+esac
 for engine in v8 jsc wago; do
-  out="build/pattern-fill/$arch/$engine"
+  out="build/$suite/$arch/$engine"
   mkdir -p "$out"
   for profile in plain control auto hand; do
     hand=0; pattern=0
@@ -13,16 +18,21 @@ for engine in v8 jsc wago; do
       hand) hand=1; set -- ;;
       auto) pattern=1 ;;
     esac
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_PATTERN_FILL="$pattern" \
-      node_modules/.bin/asc corpora/bulk-memory/pattern.ts --config none --enable simd -O3 --use "HAND=$hand" \
-      --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
+    simd=--enable
+    if [ "$suite" = word-pattern-fill ] && [ "$profile" != plain ]; then
+      simd=--disable
+      set -- --transform ./transform
+    fi
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_PATTERN_FILL="$pattern" AS_SIMD_PATTERN_WORD_FILL="$pattern" \
+      node_modules/.bin/asc corpora/bulk-memory/pattern.ts --config none "$simd" simd -O3 \
+      --use "HAND=$hand" --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
   done
   test "$(rg -c 'memory\.copy' "$out/auto.wat")" -eq 4
   if rg -q 'memory\.copy' "$out/control.wat"; then
     echo "Unexpected pattern fill in $arch/$engine control" >&2
     exit 1
   fi
-  if [ "$arch" = arm64 ]; then
+  if [ "$arch" = arm64 ] && [ "$suite" = pattern-fill ]; then
     (
       unset AS_SIMD_PATTERN_FILL
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
@@ -38,5 +48,16 @@ for engine in v8 jsc wago; do
     done
     cmp "$out/auto-back.wat" "$out/default-back.wat"
   fi
-  node corpora/bulk-memory/check-pattern.mjs "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
+  if [ "$suite" = word-pattern-fill ]; then
+    node corpora/bulk-memory/check-pattern.mjs --allocated "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
+    wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
+    for pattern in 0 1; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_PATTERN_WORD_FILL="$pattern" \
+        node_modules/.bin/asc corpora/bulk-memory/pattern-live.ts --config none --disable simd -O3 --use HAND=0 \
+        --exportRuntime --transform ./transform -o "$out/live-$pattern.wasm"
+    done
+    node corpora/bulk-memory/check-pattern.mjs --allocated "$out/live-0.wasm" "$out/live-1.wasm"
+  else
+    node corpora/bulk-memory/check-pattern.mjs "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
+  fi
 done
