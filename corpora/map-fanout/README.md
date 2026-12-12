@@ -511,3 +511,11 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-s
 
 Use `arm64` on Apple Silicon. The Wago suite uses the stream runner
 with support for `map-fingerprint-sources`.
+
+On M4 V8 at 64 KiB, sharing the scalar loads for image preview
+and fingerprint reached **20,907 MiB/s**, **1.65× plain SIMD**.
+Separate paired runs reached **2.02×** the schedule that loaded
+the input separately and **1.07×** handwritten shared loads.
+At 1 MiB it reached **1.40× plain SIMD**. The PCM variant uses
+two inputs and reached **0.93× plain SIMD** at 64 KiB with this
+schedule. [M4 shared-load timings](fingerprint-source-results).

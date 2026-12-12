@@ -204,3 +204,12 @@ The `partial-four` experiment starts with the four-chunk case.
 The JavaScriptCore experiment also caps batching at 8 KiB. Use
 `partial-four` as the build and measurement mode and
 `batch-partial-boundary` with the reporter.
+
+With the four-chunk guard, M4 V8 and Wago stayed within 0.2% of
+their previous transform at exactly 2 KiB. At 4 KiB minus one byte
+they reached **1,827 MiB/s** and **1,462 MiB/s** respectively,
+**1.83×** and **1.70×** the previous transform. At 8 KiB minus
+one byte Wago reached **1,508 MiB/s**, **2.17×** the previous
+transform. JavaScriptCore still measured **0.78×** at 1 MiB
+with the cap, so its experiment stays opt-in.
+[Guarded batch timings](partial-four-results).
