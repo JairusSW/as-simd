@@ -75,6 +75,15 @@ Use the host's handoff interval between engine runs where required.
 Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
 without replacing the modules used for the archived run.
 
+Set `AS_SIMD_BUFFER_PHASE` to an integer from 0 through 63 for
+matched buffer placement. Both runners reserve room to start each
+module's input buffer at the requested address modulo 64 bytes.
+The source and destination offsets within that buffer stay the same.
+The receipts record the actual phase, and the report checks it
+against the requested value. Rebuild the Wago stream runner for this
+mode and use a separate results directory per phase. Unset the phase
+when replaying older captures.
+
 ## Direct polyfill and optimized SWAR
 
 Set `AS_SIMD_COHORT_SWAR=1` for the build and capture to add four SIMD-free

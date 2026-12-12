@@ -6,6 +6,9 @@ import { gunzipSync } from "node:zlib";
 
 const [arch, payload, receipts, engine, ...requestedSize] = process.argv.slice(2);
 assert.ok(["v8", "jsc", "wago"].includes(engine));
+const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
+const phase = phaseText === undefined ? undefined : Number(phaseText);
+assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase < 64 && String(phase) === phaseText));
 const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 assert.equal(manifest.arch, arch);
@@ -56,6 +59,7 @@ for (const sizeText of stocks) {
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.size, size);
         assert.equal(row.calls, calls);
+        assert.equal(row.bufferPhase, phase);
         assert.ok(profiles.includes(row.name) && names.includes(row.kernel));
         assert.equal(row.sha256, manifest.sha256[row.name]);
         assert.equal(row.medianNS, median(row.samplesNS));
@@ -88,6 +92,7 @@ for (const sizeText of stocks) {
           assert.equal(row.inputSha256, inputSha256);
           assert.equal(row.length, size);
           assert.equal(row.callsPerRound, calls);
+          assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);
           assert.deepEqual(row.moduleSha256, i ? hashes.toReversed() : hashes);
           assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
           return [row.name, [0, 1].map(j => median(row.samples.map(sample => sample[i ? 1 - j : j])))];
@@ -113,7 +118,7 @@ for (const sizeText of stocks) {
   const summary = Object.fromEntries(keys
     .map(key => [key, geo(kernels.map(row => row[key]))]));
   console.log(JSON.stringify({
-    arch, engine, size, commit: manifest.commit, inputSha256,
+    arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase,
     summary: { ...summary,
       at130: kernels.filter(row => row.vsPlain >= 1.3).length,
       at150: kernels.filter(row => row.vsPlain >= 1.5).length,

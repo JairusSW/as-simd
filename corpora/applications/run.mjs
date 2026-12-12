@@ -19,6 +19,10 @@ assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
 assert.ok(outputSpans === 1 || outputSpans === 2 || outputSpans === 3);
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
+const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
+const phase = phaseText === undefined ? undefined : Number(phaseText);
+assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase < 64 && String(phase) === phaseText));
+const padding = phase === undefined ? 0 : 63;
 const aliasFirst = outputAlias === "first-input";
 assert.ok(outputAlias === undefined || (aliasFirst && outputSpans === 1) ||
   (outputAlias === "final-input" && outputSpans === 2));
@@ -31,6 +35,7 @@ const provenance = {
   moduleSha256: [],
 };
 if (outputAlias) provenance.outputAlias = outputAlias;
+if (phase !== undefined) provenance.bufferPhases = [];
 const variants = [];
 for (const path of [baseline, candidate]) {
   const wasm = readFileSync(path);
@@ -48,9 +53,12 @@ for (const path of [baseline, candidate]) {
   const inputBytes = threeInputs ? length * 3 + 32 : length * 2 + 16;
   const outputOffset = threeInputs ? inputBytes : length * 3;
   const capacity = outputOffset + outputSpans * length + 65536;
-  const base = exports.__new
-    ? exports.__pin(exports.__new(capacity, 1))
-    : exports.memory.grow(Math.ceil(capacity / 65536)) * 65536;
+  const allocation = capacity + padding;
+  const start = exports.__new
+    ? exports.__pin(exports.__new(allocation, 1))
+    : exports.memory.grow(Math.ceil(allocation / 65536)) * 65536;
+  const base = phase === undefined ? start : start + ((phase - start) & 63);
+  if (phase !== undefined) provenance.bufferPhases.push(base & 63);
   const view = () => new Uint8Array(exports.memory.buffer, base, capacity);
   const bytes = view();
   for (let i = 0; i < inputBytes; i++)

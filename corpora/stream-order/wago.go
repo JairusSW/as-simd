@@ -34,6 +34,14 @@ func main() {
 		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [SUITE]")
 	}
 	order, revision := os.Args[3], os.Args[4]
+	phase := -1
+	if text, ok := os.LookupEnv("AS_SIMD_BUFFER_PHASE"); ok {
+		value, err := strconv.Atoi(text)
+		if err != nil || value < 0 || value > 63 || strconv.Itoa(value) != text {
+			panic("AS_SIMD_BUFFER_PHASE must be an integer from 0 through 63")
+		}
+		phase = value
+	}
 	length := 65536
 	profiles := []string{"native", "x64-wago-0", "x64-wago-4", "x64-wago-8"}
 	kernels := []string{"pcmMix", "pcmResidual", "lumaBlend", "morphologyHorizontalMax",
@@ -465,6 +473,9 @@ func main() {
 		outSize = 3 * length
 		allocation = 6 * length
 	}
+	if phase >= 0 {
+		allocation += 63
+	}
 	for _, name := range profiles {
 		wasm, err := os.ReadFile(filepath.Join(os.Args[1], modulePrefix+name+".wasm"))
 		must(err)
@@ -484,6 +495,9 @@ func main() {
 		pin, err := instance.Invoke("__pin", ptr[0])
 		must(err)
 		base := pin[0]
+		if phase >= 0 {
+			base += (uint64(phase) - base) & 63
+		}
 		if !instance.Write(uint32(base), input) {
 			panic("cannot write input")
 		}
@@ -610,6 +624,9 @@ func main() {
 			}
 			if outputAlias != "" {
 				receipt["outputAlias"] = outputAlias
+			}
+			if phase >= 0 {
+				receipt["bufferPhase"] = v.args[1] & 63
 			}
 			must(out.Encode(receipt))
 		}
