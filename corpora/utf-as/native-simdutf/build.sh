@@ -24,6 +24,7 @@ mkdir -p "$out/node_modules"
 ln -sfn "$utf" "$out/node_modules/utf-as"
 ln -sfn "$root" "$out/node_modules/as-simd"
 cp corpora/utf-as/native-simdutf/batch.ts "$out/batch.ts"
+cp corpora/utf-as/native-simdutf/batch-swar.ts "$out/batch-swar.ts"
 if [ "$mode" = native ]; then
   if [ ! -d "$native/.git" ]; then
     git clone --depth 1 --branch v9.5.1 https://github.com/simdutf/simdutf.git "$native"
@@ -45,7 +46,17 @@ for engine in $engines; do
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
       --exportRuntime --transform as-simd -o "default-$engine.wasm"
   fi
-  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = groups ] || [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = group-split ]; then
+  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = scalar ]; then
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SWAR_TRANSCODE=0 "$asc" \
+      batch-swar.ts --config none -O3 --disable simd --exportRuntime --transform as-simd -o "scalar-control-$engine.wasm"
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SWAR_TRANSCODE=1 "$asc" \
+      batch-swar.ts --config none -O3 --disable simd --exportRuntime --transform as-simd -o "scalar-packed-$engine.wasm"
+    if cmp -s "scalar-control-$engine.wasm" "scalar-packed-$engine.wasm"; then
+      echo "Expected the $target/$engine packed SWAR specialization to change the module" >&2
+      exit 1
+    fi
+    continue
+  elif [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = groups ] || [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = group-split ]; then
     decode=dot
     if [ "$engine" = v8 ] || { [ "$target" = arm64 ] && [ "$engine" = jsc ]; }; then decode=hybrid-dot; fi
     groups="single pair"

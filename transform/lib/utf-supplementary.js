@@ -37,7 +37,7 @@ const packedCodePoints = (dot) => `
     "v128.or(v128.and(pairs, i32x4.splat(0xfff)), v128.and(i32x4.shr_u(pairs, 4), i32x4.splat(0x1ff000)))"};
   return i32x4.sub(code, i32x4.splat(0x10000));
 `;
-const wordCodePoints = `
+export const wordCodePoints = `
 @inline function __asSimdUtfWordPoints(input: u64): u64 {
   const points = ((input & 0x0000000700000007) << 18) | ((input & 0x00003f0000003f00) << 4) |
     ((input >> 10) & 0x00000fc000000fc0) | ((input >> 24) & 0x0000003f0000003f);

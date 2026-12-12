@@ -1,5 +1,6 @@
 import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
+import { scheduleUtfSwarTranscode } from "./utf-swar-transcode.js";
 import { scheduleUtf16Length } from "./utf-length.js";
 import { schedulePackedJsonStrings } from "./packed-json-strings.js";
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
@@ -76,6 +77,10 @@ export default class AsSimdTransform extends Transform {
         !options.sharedMemory && !options.globalAliases?.size;
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
+    if (privateMemory && !canSpecialize && speedProfile && process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] === "1" &&
+        scheduleUtfSwarTranscode(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error("[as-simd] batched strict UTF supplementary points into GP words");
+    }
     const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
     const armWago = simdTarget() === "arm64" && engine === "wago";
     const utfPrefixSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY"];

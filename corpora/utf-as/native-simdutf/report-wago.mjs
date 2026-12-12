@@ -6,13 +6,15 @@ import { gunzipSync } from "node:zlib";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
+const scalar = process.argv.includes("--scalar-transcode");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
-assert.ok(!(gates && groups));
+assert.ok([gates, groups, scalar].filter(Boolean).length <= 1);
 assert.ok(arch === "arm64" || arch === "x64");
-const modules = "build/utf-as-v-simdutf";
+const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
+  scalar ? ["stock", "scalar-control-wago", "scalar-packed-wago"] :
   ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
 if (split) profiles.push("group-pair-mixed-wago", "group-pair-interleave-wago");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -28,7 +30,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, gates || groups ? 8 : 10);
+assert.equal(expected.size, scalar ? 16 : gates || groups ? 8 : 10);
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

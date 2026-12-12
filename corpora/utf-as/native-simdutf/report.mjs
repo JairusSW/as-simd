@@ -8,11 +8,13 @@ const includeEntry = process.argv.includes("--encode-entry");
 const encodeOnly = includeEntry || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
+const scalar = process.argv.includes("--scalar-transcode");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
 const decodeOnly = groups || gates;
-assert.ok([encodeOnly, supplementary, gates, groups].filter(Boolean).length <= 1);
-const names = ["simdutf validated", "simdutf valid input", "stock utf-as", "optimized utf-as"];
+assert.ok([encodeOnly, supplementary, gates, groups, scalar].filter(Boolean).length <= 1);
+const names = ["simdutf validated", "simdutf valid input", "stock utf-as", scalar ? "SWAR utf-as" : "optimized utf-as"];
+if (scalar) names.push("Packed SWAR");
 if (encodeOnly) names.push("SIMD code points", "SIMD direct");
 if (includeEntry) names.push("GP probe + SIMD");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
@@ -21,7 +23,7 @@ if (groups) names.push("Paired windows");
 if (split) names.push("More GP lanes", "Interleaved GP lanes");
 const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
-if (decodeOnly) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
+if (decodeOnly || scalar) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
 const directions = decodeOnly ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
 function read(engine, order) {
   const path = join(directory, `${engine}-${order}.jsonl`);
@@ -31,6 +33,7 @@ function read(engine, order) {
   assert.ok(rows.every(row => row.order === order && ["arm64", "x64"].includes(row.arch ?? row.nativeBackend)));
   if (supplementary) assert.ok(rows.every(row => row.profile === "supplementary"));
   if (gates) assert.ok(rows.every(row => row.profile === "decoder-gates"));
+  if (scalar) assert.ok(rows.every(row => row.profile === "scalar-transcode" && /^[a-f0-9]{64}$/.test(row.packedSwarSha256)));
   if (groups) assert.ok(rows.every(row => row.profile === (split ? "decoder-group-split" : "decoder-groups")));
   return rows;
 }
@@ -57,7 +60,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
         const [row] = matching;
         assert.equal(row.engine, runtime);
         for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256", "halfwordSha256",
-          "groupSha256", "nativeSha256", "nativeBackend", "bytes", "count"])
+          "groupSha256", "packedSwarSha256", "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
         assert.deepEqual(row.gateSha256, reference.gateSha256);
         assert.deepEqual(row.splitSha256, reference.splitSha256);

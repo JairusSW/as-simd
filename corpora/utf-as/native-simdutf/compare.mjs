@@ -12,10 +12,11 @@ const encodeOnly = includeEntry || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
+const scalar = process.argv.includes("--scalar-transcode");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
 const decodeOnly = gates || groups;
-assert.ok([current, encodeOnly, supplementary, gates, groups].filter(Boolean).length <= 1);
+assert.ok([current, encodeOnly, supplementary, gates, groups, scalar].filter(Boolean).length <= 1);
 assert.ok(["forward", "reverse", "check"].includes(order));
 const root = "build/utf-as-v-simdutf";
 const utf = process.env.UTF_AS_DIR ?? "../utf-as";
@@ -27,9 +28,10 @@ const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
-  supplementary ? "supplementary" : current ? "default" : "optimized";
-const baseline = groups ? "group-single" : supplementary || gates ? "default" : profile;
-const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `${baseline}-${engine}.wasm`]];
+  supplementary ? "supplementary" : scalar ? "scalar-transcode" : current ? "default" : "optimized";
+const baseline = groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" : profile;
+const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
+if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
 if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wasm`],
@@ -51,7 +53,8 @@ const metadata = {
   ...hostSnapshot(), arch: process.arch, order, profile, nativeBackend: native.backend,
   nativeSha256: hash(readFileSync(join(root, "simdutf.node"))),
   stockSha256: variants.get("stock utf-as").sha256,
-  optimizedSha256: variants.get("optimized utf-as").sha256,
+  optimizedSha256: variants.get(scalar ? "SWAR utf-as" : "optimized utf-as").sha256,
+  packedSwarSha256: variants.get("Packed SWAR")?.sha256,
   pointsSha256: variants.get("SIMD code points")?.sha256,
   directSha256: variants.get("SIMD direct")?.sha256,
   entrySha256: variants.get("GP probe + SIMD")?.sha256,
@@ -67,7 +70,7 @@ const fixtures = new Map([
   ["Twitter JSON", readFileSync(join(json, "twitter.min.json"))],
   ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
 ]);
-if (decodeOnly) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
+if (decodeOnly || scalar) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 for (const [fixture, utf8] of fixtures) {
   const text = decoder.decode(utf8);
