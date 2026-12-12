@@ -124,6 +124,11 @@ and 1 MiB, separately testing the alias guard changed throughput by
 at most 1.4%.
 [JavaScriptCore forwarding comparison](forward-results/x64-jsc-separate-preset),
 [alias-guard comparison](forward-results/x64-jsc-separate-guard).
+With the final output reusing an input, JavaScriptCore measured
+27,365–33,318 MiB/s in the paired handwritten comparison at 1 MiB.
+Across the three fixtures it reached 0.97–1.03× handwritten and
+1.66–1.90× the prior profile.
+[In-place guard comparison](forward-results/x64-jsc-final-input-guard).
 
 ### Two producers feeding a third output
 

@@ -207,6 +207,13 @@ At 1 MiB with neutral probes and a dense stream, sampling alone reached
 V8 and JavaScriptCore within 1.3% of the existing schedule.
 [Ryzen handoff](results/x64-resume).
 
+With a fully active final quarter and otherwise neutral input, the
+handoff reached 1.22–1.35× on Ryzen/V8, 1.21–1.43× on
+JavaScriptCore, and 1.30–1.57× on Wago. At 25% active chunks
+throughout a 64 KiB input, the fixed four-vector group reached
+1.08–1.57× across the engines and the three operations.
+[Ryzen density samples](results/x64-sparse/65536-25).
+
 ### In-place PCM mix and residual
 
 The same handoff supports integer vector addition and subtraction
