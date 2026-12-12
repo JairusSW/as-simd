@@ -96,13 +96,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const dst = localIndex(store.ptr);
     if (dst === undefined || !strides.has(dst))
         return 0;
-    const neutralPcm = kind === "neutral-pcm";
-    if (neutralPcm) {
+    const neutralUpdate = kind === "neutral-pcm" || kind === "neutral-update";
+    if (neutralUpdate) {
         const value = b.getExpressionInfo(store.value);
-        if (value.id !== b.BinaryId || ![b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op))
+        const pcm = value.id === b.BinaryId && [b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op);
+        if (!pcm && (kind !== "neutral-update" || bitwiseLoads(store.value, true) !== 3))
             return 0;
     }
-    const resumableSparse = kind === "resumable-sparse" || neutralPcm;
+    const resumableSparse = kind === "resumable-sparse" || neutralUpdate;
     const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
     const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
     const update = skipUnchanged ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
@@ -445,15 +446,16 @@ function sparseUpdate(expr, dst, dynamicAlias) {
         return { side: "left", alias: { destination: left, delta: right, either: eitherOperand } };
     return undefined;
 }
-function bitwiseLoads(expr) {
+function bitwiseLoads(expr, xorOnly = false) {
     const info = b.getExpressionInfo(expr);
     if (info.id === b.LoadId)
         return (info.offset >>> 0) <= 0xfffffff7 ? 1 : 0;
     const n = info;
-    if (info.id !== b.BinaryId || ![b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(n.op))
+    if (info.id !== b.BinaryId || (xorOnly ? n.op !== b.XorVec128 :
+        ![b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(n.op)))
         return 0;
-    const left = bitwiseLoads(n.left);
-    const right = bitwiseLoads(n.right);
+    const left = bitwiseLoads(n.left, xorOnly);
+    const right = bitwiseLoads(n.right, xorOnly);
     return left && right ? left + right : 0;
 }
 function bitwiseWord(m, expr, offset) {

@@ -60,7 +60,7 @@ export function groupVectorStores(
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" |
     "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "end-pairs" | "end-pairs-desc" |
     "fold-bitwise" | "fold-end-index" | "fold-pipeline" |
-    "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm",
+    "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm" | "neutral-update",
   copyAt: (
     expression: number,
     offsets: Map<number, number>,
@@ -130,12 +130,13 @@ export function groupVectorStores(
   }
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
-  const neutralPcm = kind === "neutral-pcm";
-  if (neutralPcm) {
+  const neutralUpdate = kind === "neutral-pcm" || kind === "neutral-update";
+  if (neutralUpdate) {
     const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
-    if (value.id !== b.BinaryId || ![b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op)) return 0;
+    const pcm = value.id === b.BinaryId && [b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op);
+    if (!pcm && (kind !== "neutral-update" || bitwiseLoads(store.value, true) !== 3)) return 0;
   }
-  const resumableSparse = kind === "resumable-sparse" || neutralPcm;
+  const resumableSparse = kind === "resumable-sparse" || neutralUpdate;
   const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
   const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
   const update = skipUnchanged ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
@@ -507,14 +508,15 @@ function sparseUpdate(expr: number, dst: number, dynamicAlias: boolean): SparseU
   return undefined;
 }
 
-function bitwiseLoads(expr: number): number {
+function bitwiseLoads(expr: number, xorOnly = false): number {
   const info = b.getExpressionInfo(expr);
   if (info.id === b.LoadId) return ((info as b.LoadInfo).offset >>> 0) <= 0xfffffff7 ? 1 : 0;
   const n = info as b.BinaryInfo;
-  if (info.id !== b.BinaryId || ![b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(n.op))
+  if (info.id !== b.BinaryId || (xorOnly ? n.op !== b.XorVec128 :
+      ![b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128].includes(n.op)))
     return 0;
-  const left = bitwiseLoads(n.left);
-  const right = bitwiseLoads(n.right);
+  const left = bitwiseLoads(n.left, xorOnly);
+  const right = bitwiseLoads(n.right, xorOnly);
   return left && right ? left + right : 0;
 }
 
