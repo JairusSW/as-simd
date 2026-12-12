@@ -75,9 +75,15 @@ raw compressor's writes, traps, alias handling, flags, and counter carry.
 npm run build:transform
 python3 corpora/blake3/scalar-batches/build.py ../blake-as --arm64
 build=build/blake-scalar-arm64
+node corpora/blake3/scalar-batches/check-reference.mjs "$build" ../blake-as \
+  packed-control arm-calls arm-local control-wago arm-calls-wago arm-local-wago
 "$WAGO_RUNNER" "$build" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 scalar-arm64
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 BLAKE3 scalar schedules' -- \
   env AS_SIMD_BLAKE_RUNTIMES=node sh corpora/blake3/columns/measure.sh "$build" "$build/results" arm64 "$WAGO_RUNNER" scalar-arm64
 node corpora/blake3/report.mjs "$build" "$build/results/arm64-blake-scalar-arm64-node"
 node corpora/blake3/report.mjs "$build" "$build/results/arm64-blake-scalar-arm64-wago"
 ```
+
+The first Node command uses `@noble/hashes` from the sibling blake-as
+checkout to verify deterministic random inputs, unaligned pointers,
+and additional lengths around block, chunk, and subtree boundaries.
