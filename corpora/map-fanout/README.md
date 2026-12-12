@@ -623,3 +623,11 @@ In the paired gather comparison, the optimizer beat the handwritten gather
 loop by 13% on the V8 preview and 10% on the V8 PCM mix. On Wago, the
 handwritten `hand-words` loop reached 11,550 MiB/s on the preview and
 9,080 MiB/s on the mix. [M4 schedule sweep](fingerprint-finalizer-results).
+
+To measure the default ARM64 V8 build, pass
+`--fingerprint-sources-default` to the measurement script and keep
+`--fingerprint-sources` for the reporter. At 1 MiB the default preview
+reached 18,246 MiB/s versus 8,652 MiB/s for plain SIMD (2.11×). It ran
+14% faster than handwritten gather in their paired run. The default
+PCM mix retains the native schedule and measured 8,131 MiB/s versus
+8,078 MiB/s for plain SIMD. [M4 default-build samples](fingerprint-finalizer-default-results).
