@@ -11,8 +11,11 @@ case "$suite" in
   stereo-halfword-stores) profiles="plain control hand auto"; outputs=2; stem=stereo16; swap=4294901760 ;;
   native-stereo-shuffles) profiles="plain control hand auto"; outputs=2; stem=native-stereo ;;
   native-channel-interleave) profiles="plain control hand auto"; outputs=1; stem=native-interleave ;;
+  native-quad-channels) profiles="plain control hand auto"; outputs=1; stem=native-quad ;;
   *) exit 2 ;;
 esac
+native=0
+case "$suite" in native-*) native=1 ;; esac
 case "$action" in
   build)
     for engine in v8 jsc wago; do
@@ -25,6 +28,7 @@ case "$action" in
         stereo=0
         narrow=0
         widen=0
+        quad=0
         set -- --disable simd --transform ./transform
         case "$profile" in
           plain) set -- --enable simd ;;
@@ -32,14 +36,20 @@ case "$action" in
           hand) source=corpora/channel-shuffle/hand.ts; set -- --disable simd ;;
           auto) routing=1 ;;
         esac
-        if [ "$suite" = native-stereo-shuffles ] || [ "$suite" = native-channel-interleave ]; then
+        if [ "$native" = 1 ]; then
           source="corpora/channel-shuffle/$stem.ts"
           set -- --enable simd --transform ./transform
           case "$profile" in
             plain) set -- --enable simd ;;
             hand) source="corpora/channel-shuffle/$stem-hand.ts"; set -- --enable simd ;;
-            auto) if [ "$outputs" = 2 ]; then narrow=1; else widen=1; fi ;;
+            auto)
+              case "$suite" in
+                native-stereo-shuffles) narrow=1 ;;
+                native-channel-interleave) widen=1 ;;
+                native-quad-channels) quad=1 ;;
+              esac ;;
           esac
+          if [ "$suite" = native-quad-channels ] && [ "$arch" = arm64 ] && [ "$engine" = wago ]; then narrow=1; fi
         elif [ "$outputs" = 2 ]; then
           source="corpora/channel-shuffle/$stem.ts"
           routing=1
@@ -48,6 +58,7 @@ case "$action" in
         fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
           AS_SIMD_CHANNEL_NARROW="$narrow" AS_SIMD_CHANNEL_WIDEN="$widen" \
+          AS_SIMD_QUAD_CHANNELS="$quad" \
           AS_SIMD_WORD_BYTE_ROUTING="$routing" AS_SIMD_WORD_STEREO_STORES="$stereo" AS_SIMD_WORD_SCRATCH=private \
           node_modules/.bin/asc "$source" --config none -O3 --exportRuntime "$@" \
             -o "$out/$profile.wasm" -t "$out/$profile.wat"
@@ -56,6 +67,19 @@ case "$action" in
         /^ \(func / { kernel = /\$corpora\/channel-shuffle\/index\// }
         kernel && /call / { exit 1 }
       ' "$out/auto.wat"
+      if [ "$suite" = native-quad-channels ]; then
+        rg -q 'i16x8.narrow_i32x4_u' "$out/auto.wat"
+        if rg -q 'i8x16.shuffle' "$out/auto.wat"; then exit 1; fi
+        node corpora/channel-shuffle/quad-check.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
+        (
+          unset AS_SIMD_QUAD_CHANNELS AS_SIMD_CHANNEL_NARROW AS_SIMD_CHANNEL_WIDEN AS_SIMD_WORD_SCRATCH
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
+              --transform ./transform -o "$out/default.wasm"
+        )
+        cmp "$out/control.wasm" "$out/default.wasm"
+        continue
+      fi
       if [ "$suite" = native-stereo-shuffles ]; then
         rg -q 'i8x16.narrow_i16x8_u' "$out/auto.wat"
         rg -q 'i16x8.narrow_i32x4_u' "$out/auto.wat"
@@ -122,7 +146,7 @@ case "$action" in
         cmp "$out/auto.wasm" "$out/default.wasm"
       fi
     done
-    if [ "$suite" = native-stereo-shuffles ] || [ "$suite" = native-channel-interleave ]; then exit 0; fi
+    if [ "$native" = 1 ]; then exit 0; fi
     out="$dir/live"
     mkdir -p "$out"
     for mode in 0 1; do
@@ -149,6 +173,10 @@ case "$action" in
     results="build/$suite/results/$arch"
     mkdir -p "$results"
     for size in ${AS_SIMD_CHANNEL_BYTES:-65536 1048576}; do
+      if [ "$suite" = native-quad-channels ] && [ "$((size % 64))" -ne 0 ]; then
+        echo "RGBA measurements require complete 64-byte input groups" >&2
+        exit 2
+      fi
       for order in forward reverse; do
         for runtime in node bun; do
           engine=v8

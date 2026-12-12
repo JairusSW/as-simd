@@ -20,7 +20,7 @@ import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
 import { composeByteRotations, rotateBytes, preferOneInputSwizzle, preferReverseSwizzle, selectOneInputSwizzle, selectReverseSwizzle, selectRotate8Shifts } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
-import { narrowChannelShuffle } from "./channel-narrow.js";
+import { narrowChannelShuffle, narrowQuadChannel } from "./channel-narrow.js";
 import { widenChannelShuffle } from "./channel-interleave.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
@@ -126,6 +126,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     (simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
       process.env["AS_SIMD_ROTATE_BYTES"] !== "0");
   private readonly byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
+  private readonly quadChannels = process.env["AS_SIMD_QUAD_CHANNELS"] === "1";
   private readonly nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
   private readonly x64 = simdTarget() === "x64";
   private readonly weightedBytes = weightedBytesEnabled();
@@ -209,6 +210,13 @@ export class VectorOptimizer extends ExpressionRewriter {
       if (result) {
         this.rewrites++;
         return super.visit(result);
+      }
+    }
+    if (this.quadChannels && expr && b.getExpressionId(expr) === b.SIMDShuffleId) {
+      const packed = narrowQuadChannel(this.module, expr);
+      if (packed !== expr) {
+        this.rewrites++;
+        return super.visit(packed);
       }
     }
     if (this.composePermutations && expr && b.getExpressionId(expr) === b.BinaryId) {

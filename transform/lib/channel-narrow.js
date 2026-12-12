@@ -1,4 +1,27 @@
 import b from "assemblyscript/binaryen";
+function unpackBytes(expr, start) {
+    if (b.getExpressionId(expr) !== b.SIMDShuffleId)
+        return;
+    const shuffle = b.getExpressionInfo(expr);
+    return shuffle.mask.every((lane, i) => lane === i * 2 + start) ? shuffle : undefined;
+}
+export function narrowQuadChannel(m, expr) {
+    const mask = b.getExpressionInfo(expr).mask;
+    const start = mask[0];
+    if (start !== 0 && start !== 1)
+        return expr;
+    const outer = unpackBytes(expr, start);
+    if (!outer)
+        return expr;
+    const first = unpackBytes(outer.left, start);
+    const second = unpackBytes(outer.right, start);
+    if (!first || !second)
+        return expr;
+    const channel = (input) => start === 0
+        ? m.v128.and(input, m.i32x4.splat(m.i32.const(255)))
+        : m.i32x4.shr_u(input, m.i32.const(24));
+    return m.i8x16.narrow_i16x8_u(m.i16x8.narrow_i32x4_u(channel(first.left), channel(first.right)), m.i16x8.narrow_i32x4_u(channel(second.left), channel(second.right)));
+}
 export function narrowChannelShuffle(m, expr) {
     const shuffle = b.getExpressionInfo(expr);
     const { mask, left, right } = shuffle;

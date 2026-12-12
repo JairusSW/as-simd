@@ -36,6 +36,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly swapHalfwords;
     private readonly byteRotates;
     private readonly byteSwaps;
+    private readonly quadChannels;
     private readonly nibbleTables;
     private readonly x64;
     private readonly weightedBytes;

@@ -122,6 +122,16 @@ generated kernels exceeded their handwritten versions by **18–39%**.
 The Wago default matches the measured Wasm. V8 and JavaScriptCore
 retain their existing schedules. [Native interleave samples](results/native-interleave/arm64)
 
+## Extract red or alpha from RGBA
+
+Two shuffles select alternate bytes from four input vectors. A third
+shuffle selects alternate bytes again to assemble 16 red or alpha
+samples. The transform recognizes this tree and isolates the desired
+byte in each 32-bit pixel before packing the four vectors with unsigned
+narrowing. It retains the original order and width of all four loads.
+The corpus checks the complete output against a byte-at-a-time oracle,
+including block tails, overlapping buffers, and stores before a trap.
+
 ## Reproduce
 
 Use the [pinned benchmark input](../README.md#build-the-24-standalone-programs)
@@ -159,3 +169,7 @@ For native interleave, use `AS_SIMD_CHANNEL_SUITE=native-channel-interleave`
 and `build/native-channel-interleave/results/$arch`. Set
 `AS_SIMD_CHANNEL_WIDEN=0` to disable widening or `1` to enable it
 on another target or runtime.
+
+For RGBA channel extraction, use `AS_SIMD_CHANNEL_SUITE=native-quad-channels`
+and `build/native-quad-channels/results/$arch`. Set
+`AS_SIMD_QUAD_CHANNELS=1` to try the combined narrowing sequence.
