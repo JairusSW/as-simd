@@ -6,7 +6,8 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["wide", "wide-default", "wide-swar", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-gradient"].includes(mode));
+  ["wide", "wide-default", "wide-swar", "rows", "rows-default", "rows-wide", "rows-wide-default",
+    "rows-gradient", "rows-gradient-default", "rows-gradient-stream"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const digest = path => hash(join(dir, path + ".wasm"));
@@ -47,6 +48,8 @@ for (const file of readdirSync(receipts)) {
       "rows-wide": ["plain", "hand", "current", "rows-tree2", "rows-tree4", "rows-tree-load4"],
       "rows-wide-default": ["plain", "hand", "current", "default"],
       "rows-gradient": ["plain", "hand", "current", "rows-gradient2", "rows-gradient4", "rows-gradient8"],
+      "rows-gradient-default": ["plain", "hand", "current", "default"],
+      "rows-gradient-stream": ["plain", "hand", "current", "rows-gradient4", "rows-gradient-stream4", "rows-gradient-stream8"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],

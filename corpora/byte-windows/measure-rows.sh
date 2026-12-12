@@ -21,6 +21,10 @@ if [ "$suite" = rows-gradient ]; then
   output=build/gradient-windows
   profiles="plain hand current rows-gradient2 rows-gradient4 rows-gradient8"
   pairs="plain:rows-gradient4 hand:rows-gradient4 current:rows-gradient2 current:rows-gradient4 current:rows-gradient8"
+  if [ "${AS_SIMD_ROWS_PROFILE:-}" = stream ]; then
+    profiles="plain hand current rows-gradient4 rows-gradient-stream4 rows-gradient-stream8"
+    pairs="plain:rows-gradient-stream4 hand:rows-gradient-stream4 rows-gradient4:rows-gradient-stream4 rows-gradient4:rows-gradient-stream8"
+  fi
 fi
 dir="${AS_SIMD_ROWS_DIR:-$output}/$target"
 if [ "${AS_SIMD_ROWS_PROFILE:-}" = selected ]; then

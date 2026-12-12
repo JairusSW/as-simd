@@ -63,7 +63,8 @@ export function nativeWindowSchedule() {
         "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
         "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
         "rows-tree2", "rows-tree4", "rows-tree-load4",
-        "rows-gradient2", "rows-gradient4", "rows-gradient8"].includes(layout))
+        "rows-gradient2", "rows-gradient4", "rows-gradient8",
+        "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout))
         return;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
     const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ? requested : undefined;
@@ -81,8 +82,10 @@ export function nativeWindowSchedule() {
     if (setting === undefined && (target === "arm64" || target === "x64") &&
         (engine === "v8" || engine === "jsc" || engine === "wago")) {
         rowLayouts.push(target === "arm64" && engine === "wago" ? "rows-roll2" : "rows-roll4");
-        if (target === "arm64" || engine === "v8")
+        if (target === "arm64" || engine === "v8" || engine === "jsc")
             rowLayouts.push("rows-tree4");
+        if (target === "arm64" && engine === "wago")
+            rowLayouts.push("rows-gradient2");
     }
     return {
         layout, minimum: minimumOverride ?? cutoff,
@@ -283,12 +286,20 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             m.local.set(min[i], sourceSlots.map(v).reduce((a, d) => reduce(extrema[1], a, d))),
         ];
         const horizontal = (kind, slots, i) => masks.reduce((value, mask) => reduce(kind, value, m.i8x16.shuffle(v(slots[i]), v(slots[i + 1]), mask)), v(slots[i]));
-        const steps = [];
-        for (let i = 1; i <= width; i++)
-            steps.push(...load(i));
-        for (let i = 0; i < width; i++) {
+        const output = (i) => {
             const value = reduce(outer.op, horizontal(extrema[0], max, i), horizontal(extrema[1], min, i));
-            steps.push(m.v128.store(i * 16, 1, at(dst), value));
+            return m.v128.store(i * 16, 1, at(dst), value);
+        };
+        const steps = [];
+        if (layout.startsWith("gradient-stream")) {
+            for (let i = 0; i < width; i++)
+                steps.push(...load(i + 1), output(i));
+        }
+        else {
+            for (let i = 1; i <= width; i++)
+                steps.push(...load(i));
+            for (let i = 0; i < width; i++)
+                steps.push(output(i));
         }
         steps.push(m.local.set(max[0], v(max[width])), m.local.set(min[0], v(min[width])));
         return finish(steps, load(0), width + 1);
