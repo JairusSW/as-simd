@@ -92,4 +92,15 @@ node corpora/utf-as/native-simdutf/report.mjs corpora/utf-as/native-simdutf/resu
 
 To make a fresh capture, rerun the build and capture commands above with `--encode` appended to each invocation of `compare.mjs` and `report.mjs`.
 
-The experimental `entry` schedule uses one GP word test at function entry and batches only a leading supplementary run. The original encoder handles the rest of the input. Use `--encode-entry` in place of `--encode` to include this schedule in a new capture. The archived encoder samples predate it.
+### GP word test at entry
+
+The opt-in `entry` schedule uses one GP word test at function entry and batches a leading supplementary run. The original encoder handles the rest of the input.
+
+| Engine | Previous profile | GP probe + SIMD | simdutf valid input | GP probe vs simdutf |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1,116 | 9,040 | 3,834 | 2.36× |
+| JavaScriptCore | 1,471 | 12,024 | 3,856 | 3.12× |
+
+Rates are MiB/s of supplementary UTF-16 input from a separate M4 Max batch on AC power with background VM activity. Against the previous V8 profile, this schedule improved the supplementary fixture by **8.10×**. Twitter JSON and Chinese HTML were **1.5%** and **2.6%** slower in that paired batch. On JavaScriptCore, the existing default also accelerates runs that start later in the input.
+
+Use `--encode-entry` in place of `--encode` to include this schedule in a new capture or replay the [entry-probe samples](corpora/utf-as/native-simdutf/results/encode-entry).
