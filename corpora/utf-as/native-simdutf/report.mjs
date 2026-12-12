@@ -17,7 +17,7 @@ function read(engine, order) {
   const contents = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
   const rows = contents.toString().trim().split("\n").map(JSON.parse);
   assert.equal(rows.length, names.length * fixtures.length * directions.length);
-  assert.ok(rows.every(row => row.order === order && (row.arch ?? row.nativeBackend) === "arm64"));
+  assert.ok(rows.every(row => row.order === order && ["arm64", "x64"].includes(row.arch ?? row.nativeBackend)));
   return rows;
 }
 const median = values => {
@@ -36,7 +36,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
         assert.equal(matching.length, 1);
         const [row] = matching;
         assert.equal(row.engine, runtime);
-        for (const key of ["inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256",
+        for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256",
           "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
         return median(row.ms);

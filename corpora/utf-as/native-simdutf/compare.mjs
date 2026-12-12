@@ -8,6 +8,8 @@ import { hostSnapshot } from "../../host-snapshot.mjs";
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
 const encodeOnly = includeEntry || process.argv.includes("--encode");
+const current = process.argv.includes("--current");
+assert.ok(!(current && encodeOnly));
 assert.ok(["forward", "reverse", "check"].includes(order));
 const root = "build/utf-as-v-simdutf";
 const utf = process.env.UTF_AS_DIR ?? "../utf-as";
@@ -18,7 +20,8 @@ const native = require(addonPath);
 const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
-const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `optimized-${engine}.wasm`]];
+const profile = current ? "default" : "optimized";
+const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `${profile}-${engine}.wasm`]];
 if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 for (const [name, file] of files) {
@@ -29,7 +32,7 @@ for (const [name, file] of files) {
   variants.set(name, { api: instance.exports, sha256: hash(module) });
 }
 const metadata = {
-  ...hostSnapshot(), arch: process.arch, order, nativeBackend: native.backend,
+  ...hostSnapshot(), arch: process.arch, order, profile, nativeBackend: native.backend,
   nativeSha256: hash(readFileSync(join(root, "simdutf.node"))),
   stockSha256: variants.get("stock utf-as").sha256,
   optimizedSha256: variants.get("optimized utf-as").sha256,

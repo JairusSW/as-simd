@@ -1,5 +1,42 @@
 # utf-as vs native simdutf
 
+## Current default profiles
+
+On M4 Max, the current as-simd defaults beat simdutf’s valid-input API on ASCII conversion in both directions, supplementary UTF-8 decoding, and Canada JSON encoding. JavaScriptCore also wins on supplementary UTF-16 encoding. Native simdutf leads on Twitter JSON and Chinese HTML in both directions.
+
+- **Supplementary UTF-8 → UTF-16** reaches **11,646 MiB/s on V8** and **15,643 MiB/s on JavaScriptCore**, or **1.89×** and **2.52×** native simdutf. Against stock utf-as, the gains are **3.15×** and **3.81×**.
+- **ASCII UTF-16 → UTF-8** reaches **107,819 MiB/s on V8** and **99,540 MiB/s on JavaScriptCore**, or **1.79×** and **1.69×** native simdutf.
+- **Supplementary UTF-16 → UTF-8** reaches **11,995 MiB/s on JavaScriptCore**, or **3.10×** native simdutf and **7.90×** stock utf-as. The default V8 path reaches **1,106 MiB/s**. The opt-in GP entry probe is covered below.
+
+### Apple M4 Max
+
+Each cell gives stock utf-as / default as-simd / native simdutf valid input in MiB/s of input. The full captures also include simdutf’s validating API.
+
+| Direction | Input | V8 | JavaScriptCore |
+| --- | --- | ---: | ---: |
+| UTF-8 → UTF-16 | ASCII | 47,439 / 46,936 / 39,480 | 46,507 / 46,573 / 39,370 |
+| UTF-8 → UTF-16 | Supplementary | 3,692 / 11,646 / 6,157 | 4,102 / 15,643 / 6,216 |
+| UTF-8 → UTF-16 | Canada JSON | 28,759 / 28,913 / 38,345 | 29,854 / 29,956 / 38,830 |
+| UTF-8 → UTF-16 | Twitter JSON | 10,650 / 10,730 / 14,197 | 10,628 / 11,597 / 14,392 |
+| UTF-8 → UTF-16 | Chinese HTML | 6,298 / 5,987 / 7,563 | 6,086 / 6,751 / 7,760 |
+| UTF-16 → UTF-8 | ASCII | 40,615 / 107,819 / 60,092 | 46,348 / 99,540 / 58,792 |
+| UTF-16 → UTF-8 | Supplementary | 1,160 / 1,106 / 3,793 | 1,519 / 11,995 / 3,868 |
+| UTF-16 → UTF-8 | Canada JSON | 39,042 / 70,446 / 58,674 | 45,804 / 75,413 / 60,307 |
+| UTF-16 → UTF-8 | Twitter JSON | 21,000 / 22,015 / 31,143 | 22,317 / 22,273 / 30,207 |
+| UTF-16 → UTF-8 | Chinese HTML | 21,295 / 22,475 / 30,024 | 23,905 / 24,681 / 30,779 |
+
+Captured December 12, 2026 on AC power with an active background VM. The Wasm builds used the same utf-as v0.4.0 source and AssemblyScript 0.28.20 with the transform at `5f8706b5`. Node 26.4.0 ran V8 and Bun 1.4.0 ran JavaScriptCore. Native simdutf v9.5.1 selected its `arm64` backend. Every implementation matched the expected output bytes and length before timing. Rates are based on the forward and reverse nine-sample medians. The harness and rate calculation are described below. [M4 raw samples](corpora/utf-as/native-simdutf/results/current-arm64)
+
+### Wago
+
+An earlier paired Ryzen run raised Wago’s UTF-8 decoding throughput from **2,044 to 9,365 MiB/s** for an ASCII heading followed by a supplementary run and from **2,483 to 6,575 MiB/s** for alternating runs. That batch measured stock utf-as against the optional fused decoder. The native simdutf comparison uses the batched V8 and JavaScriptCore harness. [Wago decoder measurements](corpora/utf-as/widen-loads/README.md)
+
+### Reproduce the default profiles
+
+Build with `npm run build:transform` and `sh corpora/utf-as/native-simdutf/build.sh`. Add `--current` to each `compare.mjs` invocation in the correctness and capture commands below. Save each host’s captures in its own directory and pass that directory to `report.mjs`. The default capture supports macOS ARM64 and Linux AMD64.
+
+## Earlier ARM64 tuning runs
+
 Optimized `utf-as` beat native simdutf on **supplementary-only UTF-8 decoding** and **ASCII UTF-16 encoding** on M4 Max. Native simdutf's valid-input API led on the mixed-width documents and on encoding supplementary characters.
 
 - **Supplementary UTF-8 → UTF-16** reached **1.72× on V8** and **2.58× on JavaScriptCore** versus native simdutf's valid-input API. Against stock `utf-as`, the same builds reached **3.17×** and **3.81×**.
@@ -67,7 +104,7 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: utf-as 
 node corpora/utf-as/native-simdutf/report.mjs build/utf-as-v-simdutf
 ```
 
-The same report command accepts `corpora/utf-as/native-simdutf/results` to replay the archived captures. Set `UTF_AS_DIR`, `JSON_PAYLOADS`, or `NODE_INCLUDE_DIR` when your source tree or Node headers live elsewhere.
+The same report command accepts `corpora/utf-as/native-simdutf/results` to replay this ARM64 tuning run. Set `UTF_AS_DIR`, `JSON_PAYLOADS`, or `NODE_INCLUDE_DIR` when your source tree or Node headers live elsewhere.
 
 ## Supplementary encoder follow-up
 
