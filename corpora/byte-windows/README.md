@@ -64,6 +64,10 @@ In the M4 default builds at 1 MiB, V8 reached **39,482–40,558 MiB/s**
 Wago beat the handwritten comparison by 3–6%. At the 1 KiB cutoff it
 gained 20–22% over plain SIMD. [M4 default samples](row-default-results).
 
+The Ryzen V8 default reached **24,735–25,622 MiB/s** at 1 MiB,
+**1.93–1.99× plain SIMD** and **1.06–1.07× handwritten**.
+[Ryzen default samples](row-default-results).
+
 ### Wider rectangular windows
 
 The `rows-tree2`, `rows-tree4`, and `rows-tree-load4` experiments
@@ -90,10 +94,19 @@ Ryzen V8 reached **15,587–16,329 MiB/s** at 1 MiB, **3.33–3.49×**
 plain SIMD and **1.16–1.17×** handwritten in direct pairs.
 [Ryzen 5×5 samples](rectangular-results).
 
+On Ryzen JavaScriptCore, four-vector groups reached
+**12,553–12,814 MiB/s** at 1 MiB, **2.68–2.74× plain SIMD** and
+**1.19–1.23× handwritten**. [Ryzen JavaScriptCore samples](rectangular-results).
+
 The ARM64 profiles and Ryzen V8 select four-vector groups for
 these wider windows at 1 KiB and above. Use
 `AS_SIMD_ROWS_PROFILE=selected` with `AS_SIMD_ROWS_SUITE=rows-wide`
 and pass `rows-wide-default` to the reporter to check these builds.
+
+The confirmed M4 defaults reached **23,303–23,734 MiB/s**
+(8.04–8.21× plain SIMD) on the JS engines and
+**12,206–12,450 MiB/s** (4.30–4.37×) on Wago at 1 MiB.
+[M4 default 5×5 samples](rectangular-default-results).
 
 ### Shared loads for morphological gradients
 
@@ -115,6 +128,11 @@ At 1 MiB on M4 Max, four-vector groups reached
 within 2% of handwritten in direct pairs. Wago's two-vector groups
 reached **15,456–15,978 MiB/s**, **2.37–2.44× plain SIMD** and
 **1.26–1.28×** handwritten. [M4 gradient samples](gradient-results).
+
+Ryzen V8 reached **14,320–14,798 MiB/s** at 1 MiB, **1.34–1.38×**
+plain SIMD and **0.97–0.99×** handwritten. This profile still
+uses its existing default for gradients.
+[Ryzen V8 gradient samples](gradient-results).
 
 ## Wider min and max windows
 
