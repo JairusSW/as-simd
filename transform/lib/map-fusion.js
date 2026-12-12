@@ -54,6 +54,10 @@ function vectorInputs(value, closeTemporaries) {
                 const pair = n;
                 return pure(pair.left) && pure(pair.right);
             }
+            case b.SIMDTernaryId: {
+                const ternary = n;
+                return pure(ternary.a) && pure(ternary.b) && pure(ternary.c);
+            }
             default:
                 return false;
         }
@@ -67,35 +71,46 @@ function scale(expr, index) {
     const shift = binary(expr, b.ShlInt32);
     return !!shift && local(shift.left) === index && constant(shift.right, 4);
 }
+function mapAddress(ptr, index, sharedOffset) {
+    const address = binary(ptr, b.AddInt32);
+    if (!address)
+        return;
+    for (const [base, delta] of [[address.left, address.right], [address.right, address.left]]) {
+        const pointer = local(base);
+        if (pointer === undefined)
+            continue;
+        if (scale(delta, index) || (sharedOffset !== undefined && local(delta) === sharedOffset))
+            return { pointer };
+        const offset = node(delta, b.LocalSetId);
+        if (sharedOffset === undefined && offset?.isTee && scale(offset.value, index))
+            return { pointer, offset: offset.index };
+    }
+    return undefined;
+}
 function mapLoop(init, expr, closeTemporaries) {
-    const loop = countedLoop(init, expr);
+    const loop = countedLoop(init, expr, true);
     if (!loop)
         return;
     const { write, index } = loop;
     const store = node(write, b.StoreId);
     if (!store || store.isAtomic || store.bytes !== 16 || store.offset)
         return;
-    const address = binary(store.ptr, b.AddInt32);
+    const address = mapAddress(store.ptr, index);
     if (!address)
         return;
-    const dst = local(address.left);
-    const offset = node(address.right, b.LocalSetId);
-    if (dst === undefined || (offset ? !offset.isTee || !scale(offset.value, index) : !scale(address.right, index)))
-        return;
+    const { pointer: dst, offset } = address;
     const inputs = vectorInputs(store.value, closeTemporaries);
     if (!inputs)
         return;
     const sources = [];
     for (const load of inputs.loads) {
-        const read = binary(load.ptr, b.AddInt32);
-        if (!read)
+        const read = mapAddress(load.ptr, index, offset);
+        if (!read || read.offset !== undefined)
             return;
-        const src = local(read.left);
-        if (src === undefined || (offset ? local(read.right) !== offset.index : !scale(read.right, index)))
-            return;
-        sources.push(src);
+        sources.push(read.pointer);
     }
-    return { ...loop, sources, dst, offset: offset?.index, value: store.value,
+    const dstReads = sources.filter(src => src === dst).length;
+    return { ...loop, sources, dst, dstReads, offset, value: store.value,
         reads: inputs.reads, temporaries: inputs.temporaries };
 }
 function countPredicate(value, accumulator) {
@@ -615,9 +630,9 @@ export class VectorMapFusion extends ExpressionRewriter {
             }
             const stages = [first];
             for (let j = i + 2; !first.temporaries.size && j + 1 < children.length; j += 2) {
-                const stage = mapLoop(children[j], children[j + 1]);
+                const stage = mapLoop(children[j], children[j + 1], this.closeTemporaries);
                 if (!stage || stage.blocks !== first.blocks || stage.dst !== first.dst ||
-                    stage.sources.filter(src => src === first.dst).length !== 1 ||
+                    !stage.dstReads ||
                     !invariantBases([...stages, stage]))
                     break;
                 stages.push(stage);
@@ -1074,16 +1089,23 @@ export class VectorMapFusion extends ExpressionRewriter {
         const substitute = new SubstituteLoad(m);
         const label = first.label + (reductions.length ? "-as-simd-fused-reduction" : "-as-simd-fused-map");
         const mapped = reductions.length ? slot(b.v128) : 0;
+        const repeatedInput = later.some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
         const packed = packedReductionSlots(this.packCounts && this.reductionSchedule === "4" ? reductions : [], slot);
         const emit = (offset, lane) => {
             const load = (source) => m.v128.load(offset, 1, get(inputs.get(source)));
             let value = substitute.replace(first.value, first.sources.map(load));
-            for (const stage of later)
-                value = substitute.replace(stage.value, stage.sources.map(src => src === dst ? value : load(src)));
+            const prepare = [];
+            for (const stage of later) {
+                const share = repeatedInput !== undefined && stage.dstReads > 1;
+                if (share)
+                    prepare.push(m.local.set(repeatedInput, value));
+                value = substitute.replace(stage.value, stage.sources.map(src => src !== dst ? load(src) : share ? m.local.get(repeatedInput, b.v128) : value));
+            }
             if (!reductions.length)
-                return [m.v128.store(offset, 1, get(output), value)];
+                return [...prepare, m.v128.store(offset, 1, get(output), value)];
             const getMapped = () => m.local.get(mapped, b.v128);
             return [
+                ...prepare,
                 m.local.set(mapped, value),
                 m.v128.store(offset, 1, get(output), getMapped()),
                 ...reductions.map(reduction => {

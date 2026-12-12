@@ -55,6 +55,31 @@ the handwritten four-vector schedule. The prior optimizer is pinned to
 [M4 JavaScriptCore](../results/arm64-map-chain-bun-plain-forward-1048576.jsonl),
 [M4 Wago](../results/arm64-map-chain-wago-forward-1048576.jsonl).
 
+## Masked luma and PCM maps
+
+The optimizer fuses pointwise sequences containing `v128.bitselect`.
+When a stage reads the previous output more than once, the fast loop
+keeps that intermediate in a vector local and evaluates its producer
+once. The recognizer accepts either operand order in the loop bound
+and address addition. The memory guards retain the original loops for
+alias-sensitive or potentially trapping spans.
+
+```sh
+npm run build:transform
+dir=build/map-masked-check
+mkdir -p "$dir"
+for mode in 0 1; do
+  AS_SIMD_MAP_FUSION="$mode" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=v8 \
+    node_modules/.bin/asc corpora/map-fusion/masked.ts --config none -O3 \
+      --enable simd --transform ./transform -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
+done
+node corpora/map-fusion/check-masked.mjs "$dir/0.wasm" "$dir/1.wasm" "$dir/1.wat"
+```
+
+The two AssemblyScript kernels each compile to a guarded fused loop.
+The check also includes an intermediate read twice, displaced overlaps,
+unaligned buffers, and partial writes before memory traps.
+
 ## Fusing in-place stages with SIMD disabled
 
 The packed-word optimizer can carry intermediate versions of a destination through a chain. A stage can consume the previous version in the same iteration, and only the final version of each destination is stored. Exact in-place inputs stay on the fused path when all reads of their original contents occur by the first write. Partial overlaps, aliases that expose a write to a subsequent external read, and potentially trapping spans use the original loops.
