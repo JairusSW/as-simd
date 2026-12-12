@@ -8,6 +8,7 @@ mode=${5:-tree}
 dir="build/blake-$mode/$arch-$engine"
 suite="batch-$mode"
 if [ "$mode" = partial-four ]; then suite=batch-partial-boundary; fi
+if [ "$mode" = pair ]; then dir="build/blake-paired/$arch-$engine"; fi
 mkdir -p "$out"
 for order in forward reverse; do
   case "$engine" in

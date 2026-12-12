@@ -250,3 +250,63 @@ boundaries, and traps. Use `AS_SIMD_BLAKE_BATCH=partial-four` on ARM64 V8
 to restore the previous profile. The explicit candidates are
 `partial-three-four` on ARM64 V8 and Wago, `partial-three` on AMD64 V8
 and Wago, and `three` on JavaScriptCore.
+
+## Filling all four lanes in the two-chunk compressor
+
+The stock two-chunk compressor duplicates its two inputs to fill four
+lanes. The transform instead packs two opposite BLAKE3 columns from
+both chunks into each vector. Diagonal rounds switch which vector
+supplies each state row and swap the two 64-bit halves where needed.
+The transform interleaves operations on the two column pairs, keeps
+eight message vectors, and writes the two chaining values in the
+original order. The rewrite checks the pinned compressor and constants.
+
+The ARM64 JavaScriptCore profile at `-O3` uses this layout for the
+two-chunk compressor and sends exact 2 KiB hashes through it before
+forming the root. It also speeds up larger hashes that already use
+that compressor. M4 Max rates below combine both module orders and
+count MiB/s of input.
+
+| Bytes | Plain SIMD | Upstream SWAR | Previous as-simd | Handwritten columns | Automatic |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,048 | 680 | 682 | 678 | 476 | **930** |
+| 2,049 | 503 | 646 | 549 | 477 | **886** |
+| 3,072 | 573 | 690 | 611 | 516 | **835** |
+| 4,096 | 599 | 694 | 627 | 512 | **793** |
+| 1,048,576 | 952 | 653 | 1,256 | 962 | **1,236** |
+
+The automatic 2,049-byte hash reached **1.76× plain SIMD**,
+**1.62× the previous transform**, and **1.86× the handwritten columns**.
+At 2 KiB, exact batching with the stock two-chunk layout reached 521 MiB/s
+on JavaScriptCore. Combining batching with the packed layout reached
+930 MiB/s. At that size the combined candidate reached 957 MiB/s on V8
+and 743 MiB/s on Wago, compared with 1,051 and 865 MiB/s in their
+respective controls. Both runtimes retain their previous profiles.
+The M4 ran on AC power with a background VM and desktop activity.
+[All sizes, both module orders, and host snapshots](pair-results/arm64).
+
+Set `AS_SIMD_BLAKE_PAIR=0` to restore the earlier JavaScriptCore
+profile, or `AS_SIMD_BLAKE_PAIR_HASH=0` to isolate packing from the
+exact-2-KiB dispatch. The suite also measures exact batching on its own.
+The checks cover full hashes, counter rollover, flags, unaligned
+buffers, overlapping output, writes before traps, and source matching.
+The default ARM64 JavaScriptCore build emits the timed binary
+byte for byte.
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/blake-paired/results/$arch
+python3 corpora/blake3/columns/build-paired.py ../blake-as "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 paired columns' -- \
+  sh -ec 'for engine in v8 jsc wago; do
+    sh corpora/blake3/columns/measure-tree.sh "$1" "$engine" "$2" "$3" pair
+  done' sh "$arch" "$out" "$WAGO_RUNNER"
+for engine in v8 jsc wago; do
+  node corpora/blake3/report.mjs "build/blake-paired/$arch-$engine" \
+    "$out/$arch-$engine" batch-pair
+done
+```
+
+Use the pinned Wago runner above. Set `out` to
+`corpora/blake3/columns/pair-results/arm64` when replaying the archive.

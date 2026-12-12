@@ -1,4 +1,4 @@
-import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
+import { scheduleBlakeColumns, scheduleBlakePairedColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { scheduleUtfSwarTranscode } from "./utf-swar-transcode.js";
 import { scheduleUtf16Length } from "./utf-length.js";
@@ -165,14 +165,22 @@ export default class AsSimdTransform extends Transform {
         blakeTarget === "arm64" ? (engine === "v8" ? "partial-three-four" : "partial-four") : "0"
       : "0";
     const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? batchDefault;
+    const armJscPairs = speedProfile && blakeTarget === "arm64" && engine === "jsc";
+    const blakePair = (process.env["AS_SIMD_BLAKE_PAIR"] ?? (armJscPairs ? "1" : "0")) === "1";
+    const blakePairHash = (process.env["AS_SIMD_BLAKE_PAIR_HASH"] ?? (armJscPairs && blakePair ? "1" : "0")) === "1";
     if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial" ||
         blakeBatch === "partial-four" || blakeBatch === "partial-four-short" ||
-        blakeBatch === "partial-three" || blakeBatch === "partial-three-four" || blakeBatch === "three")) {
-      if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch) &&
+        blakeBatch === "partial-three" || blakeBatch === "partial-three-four" || blakeBatch === "three" ||
+        (blakeBatch === "0" && blakePairHash))) {
+      if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch, blakePairHash) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled a BLAKE3 chunk batch");
     }
     const x64Jsc = simdTarget() === "x64" && engine === "jsc";
+    if (canSpecialize && blakePair &&
+        scheduleBlakePairedColumns(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error("[as-simd] packed two BLAKE3 chunks into independent column pairs");
+    }
     const blakeColumns = process.env["AS_SIMD_BLAKE_COLUMNS"] ?? (x64Jsc ? "1" : "0");
     if (canSpecialize && (blakeColumns === "1" || blakeColumns === "block")) {
       if (scheduleBlakeColumns(parser, blakeColumns === "1") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")

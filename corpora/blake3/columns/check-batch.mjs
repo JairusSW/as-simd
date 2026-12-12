@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ASTBuilder, Parser } from "assemblyscript/dist/assemblyscript.js";
-import { scheduleBlakeWholeBatch } from "../../../transform/lib/blake-columns.js";
+import { scheduleBlakePairedColumns, scheduleBlakeWholeBatch } from "../../../transform/lib/blake-columns.js";
 
 const [dir, candidate = "auto-batch", profile] = process.argv.slice(2);
 const mode = candidate === "auto-three" ? profile : candidate === "auto-partial" ? profile ?? "partial" :
@@ -15,6 +15,13 @@ for (const changed of ["", ...sources]) {
     parser.parseFile(file + (name === changed ? "\nconst changed = 1;\n" : ""), "upstream/" + name + ".ts", false);
   }
   const previous = parser.sources.map(source => ASTBuilder.build(source));
+  if (candidate === "auto-pair") {
+    assert.equal(scheduleBlakeWholeBatch(parser, "0", true), changed === "");
+    assert.equal(scheduleBlakePairedColumns(parser), changed !== "compress_simd" && changed !== "constants");
+    if (changed === "compress_simd" || changed === "constants")
+      assert.deepEqual(parser.sources.map(source => ASTBuilder.build(source)), previous);
+    continue;
+  }
   assert.equal(scheduleBlakeWholeBatch(parser, mode), changed === "");
   if (changed) assert.deepEqual(parser.sources.map(source => ASTBuilder.build(source)), previous);
 }

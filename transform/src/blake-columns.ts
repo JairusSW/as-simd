@@ -37,17 +37,94 @@ function generatedRotates(): string[] {
   });
 }
 
-function vectorG(a: string, b: string, c: string, d: string, x: string, y: string): string[] {
+function vectorG(a: string, b: string, c: string, d: string, x: string, y: string,
+                 rotate = (bits: number) => `__asSimdBlakeRot${bits}`): string[] {
   return [
     `${a} = i32x4.add(i32x4.add(${a}, ${b}), ${x});`,
-    `${d} = __asSimdBlakeRot16(v128.xor(${d}, ${a}));`,
+    `${d} = ${rotate(16)}(v128.xor(${d}, ${a}));`,
     `${c} = i32x4.add(${c}, ${d});`,
-    `${b} = __asSimdBlakeRot12(v128.xor(${b}, ${c}));`,
+    `${b} = ${rotate(12)}(v128.xor(${b}, ${c}));`,
     `${a} = i32x4.add(i32x4.add(${a}, ${b}), ${y});`,
-    `${d} = __asSimdBlakeRot8(v128.xor(${d}, ${a}));`,
+    `${d} = ${rotate(8)}(v128.xor(${d}, ${a}));`,
     `${c} = i32x4.add(${c}, ${d});`,
-    `${b} = __asSimdBlakeRot7(v128.xor(${b}, ${c}));`,
+    `${b} = ${rotate(7)}(v128.xor(${b}, ${c}));`,
   ];
+}
+
+function pairedColumns(): string {
+  const groups = [0, 1];
+  const rows = ["a", "b", "c", "d"];
+  const lines = [
+    "function __asSimdBlakePairedColumns(): void {",
+    "const keyA = v128.load(keyPtr);",
+    "const keyB = v128.load(keyPtr, 16);",
+    ...["a", "b"].flatMap((row, r) => groups.map(g => {
+      const src = r ? "keyB" : "keyA";
+      return `let ${row}${g} = i32x4.shuffle(${src}, ${src}, ${g}, ${g}, ${g + 2}, ${g + 2});`;
+    })),
+    "const iv0 = i32x4(<i32>IV0, <i32>IV0, <i32>IV2, <i32>IV2);",
+    "const iv1 = i32x4(<i32>IV1, <i32>IV1, <i32>IV3, <i32>IV3);",
+    "const nextCounter = baseCounter + 1;",
+    "const counterAndLength = i32x4(<i32>baseCounter, <i32>nextCounter, BLOCK_LEN, BLOCK_LEN);",
+    "const hi0 = <i32>(baseCounter >> 32), hi1 = <i32>(nextCounter >> 32);",
+    "for (let block: usize = 0; block < 16; ++block) {",
+    "const src = chunkDataPtr + block * BLOCK_LEN;",
+    "const src2 = src + CHUNK_LEN;",
+    "let c0 = iv0, c1 = iv1;",
+    "let d0 = counterAndLength;",
+    "const flags = modeFlags | (block == 0 ? FLAG_CHUNK_START : 0) | (block == 15 ? FLAG_CHUNK_END : 0);",
+    "let d1 = i32x4(hi0, hi1, <i32>flags, <i32>flags);",
+  ];
+  for (let vec = 0; vec < 4; ++vec) {
+    lines.push(`const left${vec} = v128.load(src, ${vec * 16});`,
+      `const right${vec} = v128.load(src2, ${vec * 16});`);
+    for (const g of groups) {
+      const lane = 2 * g;
+      lines.push(`const m${vec * 2 + g} = i32x4.shuffle(left${vec}, right${vec},
+        ${lane}, ${lane + 4}, ${lane + 1}, ${lane + 5});`);
+    }
+  }
+
+  // Each vector covers the same two columns in two chunks. Pairing opposite
+  // columns keeps every rotated row in a single vector, up to a half swap.
+  const packedMessage = (first: number, second: number) => {
+    if ((first & 1) === 0 && second === first + 1) return `m${first >> 1}`;
+    return `i64x2.shuffle(m${first >> 1}, m${second >> 1}, ${first & 1}, ${2 + (second & 1)})`;
+  };
+  const swap = (name: string) => `${name} = i64x2.shuffle(${name}, ${name}, 1, 0);`;
+  let schedule = permutation.map((_, i) => i);
+  for (let round = 0; round < 7; round++) {
+    for (const half of groups) {
+      const rounds = groups.map(g => {
+        const columns = rows.map((_, row) => (g + half * row) & 3);
+        const names = rows.map((row, i) => row + (columns[i] & 1));
+        const [a, b, c, d] = names;
+        const flips = names.filter((_, i) => columns[i] >= 2).map(swap);
+        const start = half * 8 + 2 * g;
+        const x = packedMessage(schedule[start], schedule[start + 4]);
+        const y = packedMessage(schedule[start + 1], schedule[start + 5]);
+        return { flips, work: vectorG(a, b, c, d, x, y, bits => `rot${bits}v`) };
+      });
+      lines.push(...rounds.flatMap(plan => plan.flips));
+      for (let i = 0; i < rounds[0].work.length; i++)
+        for (const plan of rounds) lines.push(plan.work[i]);
+      lines.push(...rounds.flatMap(plan => plan.flips));
+    }
+    schedule = permutation.map(i => schedule[i]);
+  }
+  for (const g of groups) {
+    lines.push(`a${g} = v128.xor(a${g}, c${g});`, `b${g} = v128.xor(b${g}, d${g});`);
+  }
+  lines.push("}");
+  // All inputs have been read. Keep the original four whole-vector stores
+  // and their order so overlaps and writes before a trap behave identically.
+  for (const lane of groups) {
+    for (const [i, row] of ["a", "b"].entries()) {
+      lines.push(`v128.store(outCvs, i32x4.shuffle(${row}0, ${row}1,
+        ${lane}, ${4 + lane}, ${2 + lane}, ${6 + lane}), ${lane * 32 + i * 16});`);
+    }
+  }
+  return lines.concat("}").join("\n");
 }
 
 function vectorRounds(): string {
@@ -203,6 +280,24 @@ function rewriteTail(parser: Parser, owner: Source): void {
   owner.statements.push(cv, helper);
 }
 
+/** Use both remaining lanes of the pinned two-chunk compressor for a second G update. */
+export function scheduleBlakePairedColumns(parser: Parser): boolean {
+  for (const owner of parser.sources) {
+    if (!owner.internalPath.endsWith("/compress_simd") || fingerprint(owner) !== chunkBatch) continue;
+    const directory = owner.internalPath.slice(0, -"compress_simd".length);
+    const definitions = parser.sources.find(source => source.internalPath === directory + "constants");
+    if (!definitions || fingerprint(definitions) !== constants) continue;
+    const pair = owner.statements.find(node =>
+      node instanceof FunctionDeclaration && node.name.text === "compress2Chunks");
+    if (!(pair instanceof FunctionDeclaration) || !(pair.body instanceof BlockStatement)) continue;
+    const [replacement] = parseGenerated(parser, owner, pairedColumns(), 1);
+    if (!(replacement instanceof FunctionDeclaration) || !(replacement.body instanceof BlockStatement)) return false;
+    pair.body = replacement.body;
+    return true;
+  }
+  return false;
+}
+
 /** Match the pinned scalar compressor and vectorize four independent G updates. */
 export function scheduleBlakeColumns(parser: Parser, includeTail = true): boolean {
   for (const owner of parser.sources) {
@@ -252,6 +347,17 @@ const batchDispatch = `
       }
       const rootBlock = inLen == 2 * CHUNK_LEN ? SIMD_OUT_V : PARENT_BUF_V;
       compressCV(IV_PTR, rootBlock, 0, BLOCK_LEN, FLAG_PARENT | FLAG_ROOT, outPtr);
+      return;
+    }
+  }
+`;
+
+const twoChunkDispatch = `
+  if (inLen == 2 * CHUNK_LEN) {
+    ${batchGuard} {
+      vInit();
+      compress2Chunks(inPtr, KEY_BUF_V, 0, 0, SIMD_OUT_V);
+      compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT | FLAG_ROOT, outPtr);
       return;
     }
   }
@@ -351,7 +457,8 @@ const threeChunkTail = `
 /** A whole-batch tree can hash every leaf before constructing the root. */
 export function scheduleBlakeWholeBatch(
   parser: Parser, mode: "exact" | "tree" | "partial" | "partial-four" | "partial-four-short" |
-    "partial-three" | "partial-three-four" | "three" = "exact",
+    "partial-three" | "partial-three-four" | "three" | "0" = "exact",
+  includePair = false,
 ): boolean {
   for (const source of parser.sources) {
     if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher) continue;
@@ -369,8 +476,9 @@ export function scheduleBlakeWholeBatch(
     const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial" || mode === "partial-three";
     const code = `function __asSimdBlakeWholeBatch(): void {
       ${three ? threeChunkTail : ""}
-      ${separateSmallGroups ? batchDispatch : ""}
-      ${mode === "exact" || mode === "three" ? "" : batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
+      ${separateSmallGroups ? batchDispatch : includePair ? twoChunkDispatch : ""}
+      ${mode === "exact" || mode === "three" || mode === "0" ? "" :
+        batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
     }`;
     const helperSources = partial || three ? generatedRotates() : [];
     if (partial) helperSources.push(partialChunkRounds());

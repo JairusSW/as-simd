@@ -1,0 +1,32 @@
+Sat Dec 12 21:18:18 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	62%; charging; 2:03 remaining present: true
+16:18  up 4 days, 16:55, 20 users, load averages: 5.62 6.06 7.78
+ %CPU COMM
+ 97.3 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 79.9 ./bin/wasmfyi
+ 18.7 /Applications/OpenDisk.app/Contents/MacOS/OpenDisk
+ 17.5 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)
+ 15.5 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  8.9 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  5.7 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  4.4 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper
+  3.6 /usr/libexec/trustd
+  2.2 agy
+  2.1 /usr/sbin/coreaudiod
+Sat Dec 12 21:18:32 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	62%; charging; 1:53 remaining present: true
+16:18  up 4 days, 16:55, 20 users, load averages: 5.91 6.10 7.76
+ %CPU COMM
+ 64.2 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 49.2 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 24.6 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+ 17.2 /System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent
+ 11.2 /usr/libexec/corebrightnessd
+ 11.1 /Applications/Zen.app/Contents/MacOS/zen
+  8.8 /Applications/Zen.app/Contents/MacOS/gpu-helper.app/Contents/MacOS/Zen GPU Helper
+  8.0 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  6.2 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter
+  5.5 /usr/libexec/PerfPowerServices
+  5.2 /Applications/Zen.app/Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 const modules = await Promise.all(process.argv.slice(2).map(async path => {
   const { instance } = await WebAssembly.instantiate(readFileSync(path));
+  if (instance.exports.memory.buffer.byteLength === 0) instance.exports.memory.grow(1);
   return instance.exports;
 }));
 

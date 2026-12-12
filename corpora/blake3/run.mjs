@@ -15,6 +15,7 @@ const nativeSchedules = {
   "batch-tree": ["target-control", "hand-tree", "auto-tree"],
   "batch-partial": ["target-control", "hand-partial", "auto-partial"],
   "batch-partial-boundary": ["target-control", "hand-partial", "auto-partial"],
+  "batch-pair": ["target-control", "hand-pair", "pair-exact", "pair-packed", "auto-pair"],
   "batch-three": ["target-control", "hand-three", "auto-three"],
   columns: ["lane-loads", "message-shuffle", "stationary-b"],
   "columns-auto": ["lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"],
@@ -65,6 +66,8 @@ const handoffSizes = columns || suite === "scalar-batches" || suite === "scalar-
 const treeSizes = suite === "batch-tree" ? [8191, 8192, 8193, 12287, 12288, 12289, 16384, 20480, 24576, 28672, 32768, 65535, 65537, maxSize - 4096] : [];
 const boundary = suite === "batch-partial-boundary";
 const partial = boundary || suite === "batch-partial";
+const pair = suite === "batch-pair";
+const pairSizes = [1024, 1536, 2047, 2048, 2049, 3072, 4096, 5120, 6144, 65536, maxSize];
 const three = suite === "batch-three";
 const threeSizes = [2048, 2049, 2560, 3072, 3073, 6145, 7168, 7169, 15360, 64512, 65536, maxSize];
 const partialSizes = partial ? [
@@ -76,7 +79,7 @@ const threeChecks = three ? [
   2111, 2112, 2113, 6144, 6208, 6209, 10243, 1047552,
 ] : [];
 for (const size of new Set([0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097,
-  ...handoffSizes, ...treeSizes, ...partialSizes, ...threeChecks, 65536, maxSize])) {
+  ...handoffSizes, ...treeSizes, ...partialSizes, ...threeChecks, ...(pair ? pairSizes : []), 65536, maxSize])) {
   for (const variant of variants) variant.run(size);
   const expected = expectedDigests.get(size) ?? variants[1].digest();
   for (const variant of variants) assert.equal(variant.digest(), expected, variant.name + " at " + size);
@@ -87,7 +90,7 @@ if (mode === "check" || checkPolyfill) {
   assert.ok(mode === "forward" || mode === "reverse");
   if (mode === "reverse") variants.reverse();
   const provenance = { ...hostSnapshot(), arch: process.arch, order: mode };
-  const sizes = three ? threeSizes :
+  const sizes = pair ? pairSizes : three ? threeSizes :
     boundary ? [64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, maxSize] :
     partial ? [3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, maxSize - 1] :
     suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize] :
