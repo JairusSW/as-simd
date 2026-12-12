@@ -42,8 +42,7 @@ On the escape-heavy synthetic array, the candidate reached 2.73× on V8,
 array reached 2.49×, 1.04×, and 1.10×, respectively.
 [Raw M4 samples](results/arm64).
 
-The ARM64 V8 and JavaScriptCore profiles select `bits` at `-O3`. Wago keeps
-its previous default because the candidate slowed Twitter by about 4%.
+The ARM64 V8 and JavaScriptCore profiles select `bits` at `-O3`.
 Set `AS_SIMD_JSON_STRUCTURAL=0` to disable the rule or use `escapes` or
 `bits` to force either schedule. The hand and automatic builds match
 byte-for-byte with the same optimizer profile.
@@ -244,3 +243,9 @@ automatically. Build with `auto-sparse` in place of `sparse-events` to
 check byte-for-byte equivalence with the handwritten module. The
 `sparse-qualification` sweep compares it with plain SIMD and the
 transform with structural scheduling disabled.
+
+The ARM64 Wago speed profile selects `sparse`. In the automatic-build
+capture, Wago measured **10,707 → 14,096 MiB/s** from plain SIMD on
+Canada, **8,084 → 9,980** on CITM, and **12,129 → 12,651** on Twitter.
+The escape-heavy array reached **1.51×** plain SIMD.
+[M4 automatic-build samples](results/arm64-sparse-qualification).

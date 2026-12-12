@@ -75,8 +75,9 @@ export default class AsSimdTransform extends Transform {
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
     const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
+    const armWago = simdTarget() === "arm64" && engine === "wago";
     const jsonStructural = jsonStructuralSetting ??
-      (armJs && speedProfile ? "bits" : undefined);
+      (speedProfile ? armJs ? "bits" : armWago ? "sparse" : undefined : undefined);
     if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits" ||
         jsonStructural === "classify" || jsonStructural === "sparse") &&
         scheduleJsonStructural(parser, jsonStructural) &&

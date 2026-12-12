@@ -52,10 +52,13 @@ execFileSync(resolve("node_modules/.bin/asc"), [
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "default-words"] :
   stage === "classify" ? ["classify", "auto-classify"] :
-  stage === "auto-sparse" ? ["plain", "control", "sparse", "auto-sparse"] :
+  stage === "auto-sparse" ? ["plain", "control", "sparse", "auto-sparse", "default"] :
   stage === "sparse-events" ? ["plain", "bits", ...sparseEvents] :
   stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
-if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
+if (stage === "auto") {
+  profiles.push("auto-escapes", "auto-bits", "default");
+  if (arch === "arm64") profiles.push("auto-sparse");
+}
 try {
   for (const mode of profiles) {
     const forceScanner = mode === "polyfill" || mode === "words" || mode === "default-words";
@@ -118,8 +121,8 @@ if (stage === "classify" || stage === "auto" || stage === "auto-sparse") {
       assert.ok(readFileSync(dir + "/auto-" + mode + ".wasm").equals(readFileSync(dir + "/" + mode + ".wasm")),
         arch + "/" + engine + " automatic " + mode + " should match handwritten Wasm");
     }
-    if (stage === "auto") {
-      const selected = arch === "arm64" && engine !== "wago" ? "bits" : "control";
+    if (stage === "auto" || (stage === "auto-sparse" && engine === "wago")) {
+      const selected = arch === "arm64" ? engine === "wago" ? "auto-sparse" : "bits" : "control";
       assert.ok(readFileSync(dir + "/default.wasm").equals(readFileSync(dir + "/" + selected + ".wasm")),
         arch + "/" + engine + " must emit the qualified default");
     }
