@@ -27,7 +27,7 @@ import { optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
 import { StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
 import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
-import { lowerUtfValidatorWords, mergeUtfValidatorChunks, utfWordSchedule } from "./utf-validator.js";
+import { lowerUtfValidatorWords, mergeUtfValidatorChunks, shareUtfValidatorNibbles, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
 import { SignTests } from "./threshold-reduction.js";
@@ -184,6 +184,11 @@ export default class AsSimdTransform extends Transform {
       const merged = mergeUtfValidatorChunks(parser);
       if (merged && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error(`[as-simd] merged ${merged} UTF-8 chunk dispatches`);
+    }
+    if (canSpecialize && (dirtyBlocks === "shared-nibbles" || dirtyBlocks === "shared-lookup")) {
+      const shared = shareUtfValidatorNibbles(parser, dirtyBlocks === "shared-lookup");
+      if (shared && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+        console.error(`[as-simd] shared high nibbles across ${shared} UTF-8 chunk dispatches`);
     }
     const injectV128 =
       process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&

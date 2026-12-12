@@ -174,3 +174,51 @@ done
 ```
 
 [Width and sign-test samples](width-results), [recovery samples](recovery-results).
+
+### Sharing high nibbles across dirty chunks
+
+The fully dirty arm uses three nibble lookups for each 16-byte chunk.
+The current schedule extracts high nibbles after forming the one-byte
+lookback and extracts the current high nibbles separately. The
+`shared-nibbles` schedule extracts high nibbles before the lookback
+shuffle so adjacent chunks can reuse them. The `shared-lookup` schedule
+also moves both leading-byte lookups ahead of the shuffle and combines
+their results there. The sparse arm and length checks use their original
+operations.
+
+In the emitted ARM64 V8 validator, both schedules remove six byte
+shifts across the full-block and tail paths. The first adds eight
+fixed shuffles. The second adds four table lookups. The six-input
+geometric means on M4 Max, in MiB/s, were:
+
+| Runtime | Plain SIMD | Current profile | Shared nibbles | Shared lookup |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 29,270 | 39,193 | 38,985 | 38,874 |
+| JavaScriptCore | 32,952 | 50,653 | 50,491 | 50,857 |
+| Wago | 22,040 | 32,936 | 32,974 | 33,000 |
+
+Wago's shared lookup rose from 7,101 to 7,393 MiB/s on dense Unicode
+(+4.1%). V8 fell from 23,022 to 22,144 MiB/s on Twitter (−3.8%) with
+that schedule. Both schedules remain opt-in through
+`AS_SIMD_UTF8_DIRTY_BLOCKS`. The measurements ran on battery with an
+active VM. [Per-input rates](nibble-results/arm64-summary.jsonl),
+[raw timings](nibble-results).
+
+Use the pinned utf-as source and json-as inputs at
+`05a114f0f7223ee59513ea6c56a856933496fa58` with the same Wago runner
+as above. The build compares exact error masks across all 16 dirty-chunk
+patterns and checks boundary cases and malformed UTF-8 with Node's oracle.
+
+```sh
+npm run build:transform
+arch=arm64
+payloads=../json-as/assembly/__benches__/payloads
+sh corpora/utf-as/native-dirty/build-nibbles.sh "$arch" "$payloads"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 nibble sharing' -- \
+  sh corpora/utf-as/native-dirty/measure-nibbles.sh "$arch" "$payloads" "$UTF_WAGO_RUNNER"
+node corpora/utf-as/packed-words/report.mjs build/utf-nibble-sharing "$payloads" \
+  build/utf-nibble-sharing/results/"$arch" nibbles
+```
+
+Pass `corpora/utf-as/native-dirty/nibble-results` in place of the results
+directory to verify the archived hashes and both sample orders.
