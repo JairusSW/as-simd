@@ -714,3 +714,36 @@ At 1 MiB that comparison improved the PCM mix by 21% on V8 and 24% on
 JavaScriptCore. The M4 ran on AC power with background VM activity.
 [Default-build samples](fingerprint-vector-default-results),
 [pipeline comparison samples](fingerprint-vector-pipeline-results).
+
+#### Floating-point preview with GP fingerprints
+
+`float-fingerprint.ts` mixes two streams of packed converter readings and
+applies a cubic soft clip. It also fingerprints the original packed
+readings with a 64-bit finalizer. The plain AssemblyScript implementation
+uses separate SIMD loops. The direct polyfill compiles the same source
+with Wasm SIMD and the transform's optimizations disabled. The handwritten
+baseline shares vector loads and uses one GP chain per 64-bit lane.
+
+The `words-pipeline-shared` experiment loads each source once and starts
+the independent GP chains across four blocks before the floating-point
+stage. The `words-pipeline-shared-first` control moves the same
+floating-point stage ahead of the GP chains. The WAT check counts the
+eight full-width loads and verifies both kinds of arithmetic in the
+grouped loop. The output check covers exact float rounding, unaligned
+spans, overlaps, tails, and partial writes on traps.
+
+```sh
+arch=arm64
+npm run build:transform
+sh corpora/map-fanout/build-float-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+out=build/map-fanout/float-fingerprint/results-$arch
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: float and GP $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-float 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-float
+```
+
+Install `wasm-tools` to check the SIMD-free binary. Set `WAGO_STREAM_RUNNER`
+to the [pinned Wago stream runner](../stream-order/README.md#reproduce).
+The preview workload treats the deterministic input as packed readings.

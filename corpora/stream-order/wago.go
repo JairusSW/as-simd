@@ -63,7 +63,8 @@ func main() {
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
-		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics")
+		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
+		os.Args[5] == "float-fingerprint")
 	mapJoin := len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	aliasFirst := outputAlias == "first-input"
@@ -173,6 +174,9 @@ func main() {
 		case "map-fingerprint-pipeline":
 			profiles = []string{"plain", "hand-words", "previous", "default", "words", "words-index", "pipeline2", "pipeline4", "pipeline-index"}
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
+		case "float-fingerprint":
+			profiles = []string{"plain", "direct", "hand", "default", "grouped", "extract", "pipeline-index", "pipeline-vector", "pipeline-shared", "pipeline-first"}
+			kernels = []string{"signalFingerprint"}
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
 			kernels = []string{"stereoLevelMix", "frameHighlightChanges"}

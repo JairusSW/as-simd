@@ -7,16 +7,19 @@ import { gunzipSync } from "node:zlib";
 const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
   ["--direct", "--preset", "--join", "--statistics", "--fingerprint", "--fingerprint-sources",
-    "--fingerprint-pipeline"].includes(mode));
+    "--fingerprint-pipeline", "--fingerprint-float"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
 const sharedSources = mode === "--fingerprint-sources";
 const pipeline = mode === "--fingerprint-pipeline";
-const fingerprint = mode === "--fingerprint" || sharedSources || pipeline;
+const floating = mode === "--fingerprint-float";
+const fingerprint = mode === "--fingerprint" || sharedSources || pipeline || floating;
 const joined = mode === "--join";
 const statistics = mode === "--statistics";
 const extended = joined || statistics;
-const profiles = pipeline
+const profiles = floating
+  ? ["plain", "direct", "hand", "default", "grouped", "extract", "pipeline-index", "pipeline-vector", "pipeline-shared", "pipeline-first"]
+  : pipeline
   ? ["plain", "hand-words", "previous", "default", "words", "words-index", "pipeline2", "pipeline4", "pipeline-index"]
   : sharedSources
   ? ["plain", "hand-words", "hand-gather", "grouped", "words", "word-pack", "word-extract", "word-gather"]
@@ -27,7 +30,9 @@ const profiles = pipeline
   : mode === "--preset"
   ? ["plain", "hand4", "default"]
   : ["plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"];
-const kernels = fingerprint
+const kernels = floating
+  ? ["signalFingerprint"]
+  : fingerprint
   ? ["previewFingerprint", "mixFingerprint"]
   : joined
   ? ["stereoLevelMix", "frameHighlightChanges"]
@@ -52,7 +57,7 @@ for (const file of readdirSync(results)) {
   const calls = (mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432) / bytes;
   const inputMiB = calls * bytes / 1048576;
   const modules = fingerprint ? process.env.AS_SIMD_FINGERPRINT_MODULES ??
-    (pipeline ? "build/map-fanout/fingerprint-pipeline" :
+    (floating ? "build/map-fanout/float-fingerprint" : pipeline ? "build/map-fanout/fingerprint-pipeline" :
       sharedSources ? "build/map-fanout/fingerprint-sources" : "build/map-fanout/fingerprint") :
     process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
   const moduleHash = profile => hash(join(modules, arch + "-" + engine, profile + ".wasm"));

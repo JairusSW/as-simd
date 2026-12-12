@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline) shift ;; esac
+case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline|--fingerprint-float) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -27,6 +27,9 @@ elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
 elif [ "$mode" = --fingerprint-pipeline ]; then
   suite=map-fingerprint-pipeline
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint-pipeline}/$arch-$engine
+elif [ "$mode" = --fingerprint-float ]; then
+  suite=float-fingerprint
+  dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/float-fingerprint}/$arch-$engine
 elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ] ||
     [ "$mode" = --fingerprint-shared-compare ]; then
   suite=map-fingerprint-sources
@@ -82,6 +85,10 @@ for size in "$@"; do
       round=33554432
     elif [ "$mode" = --fingerprint-pipeline ]; then
       pairs="pipeline-index:pipeline-vector"
+      round=33554432
+    elif [ "$mode" = --fingerprint-float ]; then
+      pairs="plain:direct plain:default plain:pipeline-shared hand:pipeline-shared extract:pipeline-shared
+        pipeline-index:pipeline-shared pipeline-vector:pipeline-shared pipeline-first:pipeline-shared"
       round=33554432
     elif [ "$mode" = --fingerprint-shared-compare ]; then
       pairs="default:word-extract hand-gather:word-extract word-gather:word-extract"

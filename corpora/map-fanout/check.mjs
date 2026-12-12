@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const modules = await Promise.all(process.argv.slice(2).map(async (path) => ({
+const ownedMemory = process.argv[2] === "--owned-memory";
+const modules = await Promise.all(process.argv.slice(ownedMemory ? 3 : 2).map(async (path) => ({
   path,
   ...await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
@@ -9,8 +10,11 @@ const modules = await Promise.all(process.argv.slice(2).map(async (path) => ({
 })));
 const [plain, ...candidates] = modules;
 assert.ok(plain && candidates.length);
-for (const { instance } of modules) instance.exports.memory.grow(2);
-const base = plain.instance.exports.memory.buffer.byteLength - 131072;
+for (const entry of modules) {
+  const api = entry.instance.exports;
+  entry.base = ownedMemory ? api.__pin(api.__new(131072, 1)) : api.memory.grow(2) * 65536;
+}
+const base = plain.base;
 const limit = base + 131072;
 const seed = new Uint8Array(131072);
 let rng = 0xf3adc9d1;
@@ -18,25 +22,51 @@ for (let i = 0; i < seed.length; i++) {
   rng = Math.imul(rng, 1664525) + 1013904223 | 0;
   seed[i] = rng >>> 24;
 }
-function run({ instance }, name, args) {
-  const bytes = new Uint8Array(instance.exports.memory.buffer, base);
-  bytes.set(seed);
+function run(entry, name, args) {
+  const { instance } = entry;
+  const bytes = () => new Uint8Array(instance.exports.memory.buffer, entry.base, seed.length);
+  bytes().set(seed);
+  const calls = ownedMemory ? args.map((arg, i) => i + 1 === args.length ? arg : arg - base + entry.base) : args;
   try {
-    const value = instance.exports[name](...args);
-    return [false, bytes, value];
+    const value = instance.exports[name](...calls);
+    return [false, bytes(), value];
   } catch (error) {
     assert.ok(error instanceof WebAssembly.RuntimeError);
-    return [true, bytes];
+    return [true, bytes()];
   }
 }
+
+function checkSignal(bytes, left, right, a, b, count) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const sample = offset => (view.getUint32(offset - base, true) & 0x7fffff) / 0x800000 - 0.5;
+  const round = Math.fround;
+  for (let offset = 0; offset < count * 16; offset += 4) {
+    const mix = round(round(sample(a + offset) * 0.75) + round(sample(b + offset) * 0.25));
+    const output = round(mix * round(1.25 - round(mix * mix)));
+    assert.equal(view.getFloat32(left + offset - base, true), output);
+  }
+  for (let offset = 0; offset < count * 16; offset += 8) {
+    let hash = view.getBigUint64(a + offset - base, true) ^ view.getBigUint64(b + offset - base, true);
+    hash = BigInt.asUintN(64, (hash ^ (hash >> 33n)) * 0xff51afd7ed558ccdn);
+    hash = BigInt.asUintN(64, (hash ^ (hash >> 33n)) * 0xc4ceb9fe1a85ec53n);
+    assert.equal(view.getBigUint64(right + offset - base, true), hash ^ (hash >> 33n));
+  }
+}
+
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
-  "previewFingerprint", "mixFingerprint", "stereoLevelMix", "frameHighlightChanges",
+  "previewFingerprint", "mixFingerprint", "signalFingerprint", "stereoLevelMix", "frameHighlightChanges",
   "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
   const left = base + 40011;
   const right = base + 60019;
+  if (name === "signalFingerprint") {
+    const count = 129;
+    const [trap, bytes] = run(plain, name, [left, right, a, b, count]);
+    assert.ok(!trap);
+    checkSignal(bytes, left, right, a, b, count);
+  }
   for (const count of [0, 1, 3, 4, 5, 7, 8, 9, 31, 63, 64, 65, 128, 1027]) {
     const last = limit - count * 16;
     const layouts = [
@@ -67,6 +97,7 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
     ];
     const shapes = plain.instance.exports[name].length === 6 ? joinLayouts : name === "liveThree" ? edgeLayouts : layouts;
     for (const layout of shapes) {
+      if (ownedMemory && layout.some(ptr => ptr < base || ptr + count * 16 > limit)) continue;
       const args = [...layout, count];
       const expected = run(plain, name, args);
       for (const candidate of candidates) {
@@ -79,4 +110,5 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
     }
   }
 }
-console.log(`Checked ${candidates.length} variants against plain SIMD, including overlapping and trapping calls`);
+const cases = ownedMemory ? "owned, overlapping spans" : "overlapping and trapping calls";
+console.log(`Checked ${candidates.length} variants against plain SIMD, including ${cases}`);
