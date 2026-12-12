@@ -34,6 +34,14 @@ Use the pinned compiler, payload and Wago runner described below.
 Set `engine=v8` or `engine=jsc` for Node or Bun. Reported MiB/s counts
 one output span per call.
 
+At 1 MiB on M4 Max, the four-vector schedule reached
+**36,701–39,459 MiB/s** on V8 (2.91–3.02× plain SIMD) and
+**36,234–38,145 MiB/s** on JavaScriptCore (2.76–2.94×). Across
+those six comparisons it stayed within 1.2% of the handwritten version
+in separate paired runs. Wago's two-vector schedule reached
+**21,464–21,835 MiB/s** (2.74–2.81× plain SIMD and 1.04–1.10×
+handwritten). [M4 samples](row-results).
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel
