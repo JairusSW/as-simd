@@ -770,3 +770,42 @@ to verify the archived samples against a matching build.
 Install `wasm-tools` to check the SIMD-free binary. Set `WAGO_STREAM_RUNNER`
 to the [pinned Wago stream runner](../stream-order/README.md#reproduce).
 The preview workload treats the deterministic input as packed readings.
+
+#### Packing the SIMD-free preview
+
+Named 64-bit constants can now feed splats in a portable helper. The
+helper uses the constant from its own scope even if the caller uses
+the same name for a local. The word optimizer also recognizes inferred
+`usize` cursors with constant left shifts in separate loop bodies. With
+both changes, the preview and fingerprint loops have no allocator
+calls in the emitted Wasm. The original source still uses `f32x4` and
+`i64x2` instructions.
+
+| M4 Max at 64 KiB, MiB/s | Direct polyfill | Matched control → Packed words | Handwritten scalar → Fully inlined packed words |
+| --- | ---: | ---: | ---: |
+| V8 | 15 | 15 → 1,445 (95×) | 5,394 → 1,437 |
+| JavaScriptCore | 18 | 18 → 1,569 (85×) | 6,204 → 1,589 |
+
+The matched control disables vector helper lowering. In a separate
+V8 pair, named splats alone raised the prior packed build from 40 to
+87 MiB/s. Inferring separate loop cursors then raised it from 88 to
+1,434 MiB/s on V8 and from 106 to 1,567 MiB/s on JavaScriptCore.
+[Packed fallback samples](float-fallback-results),
+[isolated change samples](float-fallback-attribution).
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/map-fanout/float-fingerprint/results-fallback-$arch
+for engine in v8 jsc wago; do
+  sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine"
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: packed float fallback $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-fallback 65536
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-fallback
+```
+
+Use the same input and `corpora/map-fanout/float-fallback-results` as
+the report directory to check the archived samples. The isolated
+comparisons use `words.wasm` from `d665a0e6`, `399b7a85`, and `31e2f9b7`,
+with an 8 MiB round and two outputs in `corpora/applications/run.mjs`.

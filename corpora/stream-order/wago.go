@@ -61,7 +61,8 @@ func main() {
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
-	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
+	floatFallback := len(os.Args) == 6 && os.Args[5] == "float-fallback"
+	mapOutputs := floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
@@ -176,6 +177,9 @@ func main() {
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
 		case "float-fingerprint":
 			profiles = []string{"plain", "direct", "hand", "default", "grouped", "extract", "pipeline-index", "pipeline-vector", "pipeline-shared", "pipeline-first"}
+			kernels = []string{"signalFingerprint"}
+		case "float-fallback":
+			profiles = []string{"plain", "direct", "hand", "default", "words", "inline"}
 			kernels = []string{"signalFingerprint"}
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
@@ -389,6 +393,9 @@ func main() {
 	}
 	if swarByteCounts {
 		calls = 4194304 / length
+	}
+	if floatFallback {
+		calls = 8388608 / length
 	}
 	if widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle {
 		calls = min(calls, 32768)
