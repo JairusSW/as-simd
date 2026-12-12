@@ -26,7 +26,7 @@ export function constantByteDot(
   return planByteDot(weights, lanes);
 }
 
-function planByteDot(weights: number[], lanes: 2 | 4, unsigned = false): [Half, Half] | undefined {
+function planByteDot(weights: number[], lanes: 2 | 4, unsigned = false, strict = false): [Half, Half] | undefined {
   const half = (start: number): Half => {
     let xor = 0n, bias = 0n;
     const products = new Map<number, Map<number, bigint>>();
@@ -46,9 +46,9 @@ function planByteDot(weights: number[], lanes: 2 | 4, unsigned = false): [Half, 
       products.set(factor, masks);
     }
     const coefficients = weights.slice(start, start + 8);
-    // For narrow signed filters with small mixed weights, a constant sign
+    // For strict filters with small weights, a constant sign
     // mask suffices. There is no sign bit from the product sum to recover.
-    const belowSignBit = lanes === 2 && coefficients.some(weight => weight < 0) &&
+    const belowSignBit = strict && bias !== 0n &&
       coefficients.every((weight, i) => i % 2 !== 0 || Math.abs(weight) + Math.abs(coefficients[i + 1]) <= 128);
     return { xor, bias, belowSignBit, products: [...products].map(([factor, masks]) => ({
       factor, parts: [...masks].map(([shift, mask]) => ({ shift, mask })),
@@ -62,18 +62,19 @@ function planByteDot(weights: number[], lanes: 2 | 4, unsigned = false): [Half, 
 
 export function narrowedByteDot(
   args: readonly Expression[], method: (expr: CallExpression) => string | undefined, halfwordConstructor: boolean,
+  localCoefficients?: (reference: IdentifierExpression) => readonly number[] | undefined,
 ) {
   if (args.length !== 2) return;
   const weights: number[] = [];
   let source: IdentifierExpression | undefined;
   let unsigned = false;
+  let named = false;
   for (const [index, dot] of args.entries()) {
     if (!(dot instanceof CallExpression) || method(dot) !== "dot<i16>" || dot.args.length !== 2) return;
     const [left, right] = dot.args;
     const [extend, coeff] = left instanceof CallExpression && method(left)?.startsWith("extend_")
       ? [left, right] : [right, left];
-    if (!(extend instanceof CallExpression) || extend.args.length !== 1 ||
-        !(coeff instanceof CallExpression) || coeff.typeArguments?.length) return;
+    if (!(extend instanceof CallExpression) || extend.args.length !== 1) return;
     const [input] = extend.args;
     if (!(input instanceof IdentifierExpression)) return;
     const op = method(extend);
@@ -84,20 +85,24 @@ export function narrowedByteDot(
     } else if (source?.text !== input.text ||
         op !== (unsigned ? "extend_high<u8>" : "extend_high<i8>")) return;
 
-    const splat = method(coeff) === "splat<i16>" && coeff.args.length === 1;
-    const values = halfwordCoefficients(coeff, splat, halfwordConstructor);
-    if (!values || values.some(weight => weight < -128 || weight > 127)) return;
+    const values = coeff instanceof CallExpression
+      ? halfwordCoefficients(coeff, method(coeff) === "splat<i16>", halfwordConstructor)
+      : coeff instanceof IdentifierExpression ? localCoefficients?.(coeff) : undefined;
+    if (!values) return;
+    named ||= coeff instanceof IdentifierExpression;
     weights.push(...values);
   }
   for (let i = 0; i < weights.length; i += 2) {
     const a = weights[i], b = weights[i + 1];
-    // The narrowing operation saturates. Prove the mathematical dot fits
-    // in i16 before replacing it with packed arithmetic.
-    if (unsigned ? Math.max(a, 0) + Math.max(b, 0) > 128 ||
-        Math.min(a, 0) + Math.min(b, 0) < -128 : a === -128 && b === -128) return;
+    // Independent bytes attain each extremum. If the signed result fits in
+    // i16, its range also fits in a rebased unsigned slot of the same size.
+    const min = unsigned ? 0 : -128, max = unsigned ? 255 : 127;
+    const low = Math.min(a * min, a * max) + Math.min(b * min, b * max);
+    const high = Math.max(a * min, a * max) + Math.max(b * min, b * max);
+    if (low < -32768 || high > 32767) return;
   }
-  const plan = planByteDot(weights, 2, unsigned);
-  return source && plan ? { source, plan } : undefined;
+  const plan = planByteDot(weights, 2, unsigned, true);
+  return source && plan ? { source, plan, named } : undefined;
 }
 
 export function packedByteDotHalf(
@@ -107,21 +112,26 @@ export function packedByteDotHalf(
   const recentered = half.xor ? name + "biased" : input;
   // Two byte products fit in a 16-bit result slot. All
   // intermediate products are nonnegative and cannot carry across slots.
+  // Factor out a common shift when the weights are all even.
+  const factors = half.products.reduce((bits, term) => bits | term.factor, 0);
+  const scale = half.products.length > 1 ? factors & -factors : 1;
   const terms = half.products.map(({ factor, parts }) => {
     const selected = parts.map(({ shift, mask }) => {
       const value = shift ? `(${recentered} >> ${shift})` : recentered;
       return `(${value} & ${literal(mask)})`;
     });
     const group = selected.length === 1 ? selected[0] : `(${selected.join(" + ")})`;
-    return factor === 1 ? group : `(${group} * ${factor})`;
+    const multiplier = factor / scale;
+    return multiplier === 1 ? group : `(${group} * ${multiplier})`;
   });
   const product = name + "products";
   const base = half.xor ? `const ${recentered} = ${input} ^ ${literal(half.xor)}; ` : "";
   const top = "0x8000800080008000";
   const value = half.belowSignBit ? `(((${product} | ${top}) - ${literal(half.bias)}) ^ ${top})`
     : half.bias ? `${prefix}.unbiasByteDot<${wordType}>(${product}, ${literal(half.bias)})` : product;
+  const sum = terms.join(" + ");
   return {
-    steps: `${base}const ${product} = ${terms.join(" + ")};`,
+    steps: `${base}const ${product} = ${scale === 1 ? sum : `(${sum}) << ${Math.log2(scale)}`};`,
     value,
   };
 }

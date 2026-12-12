@@ -21,7 +21,7 @@ export function constantByteDot(expr, lanes, splat, byteConstructor) {
         weights.push(...new Array(15).fill(weights[0]));
     return planByteDot(weights, lanes);
 }
-function planByteDot(weights, lanes, unsigned = false) {
+function planByteDot(weights, lanes, unsigned = false, strict = false) {
     const half = (start) => {
         let xor = 0n, bias = 0n;
         const products = new Map();
@@ -40,7 +40,7 @@ function planByteDot(weights, lanes, unsigned = false) {
             products.set(factor, masks);
         }
         const coefficients = weights.slice(start, start + 8);
-        const belowSignBit = lanes === 2 && coefficients.some(weight => weight < 0) &&
+        const belowSignBit = strict && bias !== 0n &&
             coefficients.every((weight, i) => i % 2 !== 0 || Math.abs(weight) + Math.abs(coefficients[i + 1]) <= 128);
         return { xor, bias, belowSignBit, products: [...products].map(([factor, masks]) => ({
                 factor, parts: [...masks].map(([shift, mask]) => ({ shift, mask })),
@@ -51,20 +51,20 @@ function planByteDot(weights, lanes, unsigned = false) {
         return;
     return [lo, hi];
 }
-export function narrowedByteDot(args, method, halfwordConstructor) {
+export function narrowedByteDot(args, method, halfwordConstructor, localCoefficients) {
     if (args.length !== 2)
         return;
     const weights = [];
     let source;
     let unsigned = false;
+    let named = false;
     for (const [index, dot] of args.entries()) {
         if (!(dot instanceof CallExpression) || method(dot) !== "dot<i16>" || dot.args.length !== 2)
             return;
         const [left, right] = dot.args;
         const [extend, coeff] = left instanceof CallExpression && method(left)?.startsWith("extend_")
             ? [left, right] : [right, left];
-        if (!(extend instanceof CallExpression) || extend.args.length !== 1 ||
-            !(coeff instanceof CallExpression) || coeff.typeArguments?.length)
+        if (!(extend instanceof CallExpression) || extend.args.length !== 1)
             return;
         const [input] = extend.args;
         if (!(input instanceof IdentifierExpression))
@@ -79,40 +79,48 @@ export function narrowedByteDot(args, method, halfwordConstructor) {
         else if (source?.text !== input.text ||
             op !== (unsigned ? "extend_high<u8>" : "extend_high<i8>"))
             return;
-        const splat = method(coeff) === "splat<i16>" && coeff.args.length === 1;
-        const values = halfwordCoefficients(coeff, splat, halfwordConstructor);
-        if (!values || values.some(weight => weight < -128 || weight > 127))
+        const values = coeff instanceof CallExpression
+            ? halfwordCoefficients(coeff, method(coeff) === "splat<i16>", halfwordConstructor)
+            : coeff instanceof IdentifierExpression ? localCoefficients?.(coeff) : undefined;
+        if (!values)
             return;
+        named ||= coeff instanceof IdentifierExpression;
         weights.push(...values);
     }
     for (let i = 0; i < weights.length; i += 2) {
         const a = weights[i], b = weights[i + 1];
-        if (unsigned ? Math.max(a, 0) + Math.max(b, 0) > 128 ||
-            Math.min(a, 0) + Math.min(b, 0) < -128 : a === -128 && b === -128)
+        const min = unsigned ? 0 : -128, max = unsigned ? 255 : 127;
+        const low = Math.min(a * min, a * max) + Math.min(b * min, b * max);
+        const high = Math.max(a * min, a * max) + Math.max(b * min, b * max);
+        if (low < -32768 || high > 32767)
             return;
     }
-    const plan = planByteDot(weights, 2, unsigned);
-    return source && plan ? { source, plan } : undefined;
+    const plan = planByteDot(weights, 2, unsigned, true);
+    return source && plan ? { source, plan, named } : undefined;
 }
 export function packedByteDotHalf(half, input, name, wordType, prefix) {
     if (!half.products.length)
         return { steps: "", value: "0" };
     const recentered = half.xor ? name + "biased" : input;
+    const factors = half.products.reduce((bits, term) => bits | term.factor, 0);
+    const scale = half.products.length > 1 ? factors & -factors : 1;
     const terms = half.products.map(({ factor, parts }) => {
         const selected = parts.map(({ shift, mask }) => {
             const value = shift ? `(${recentered} >> ${shift})` : recentered;
             return `(${value} & ${literal(mask)})`;
         });
         const group = selected.length === 1 ? selected[0] : `(${selected.join(" + ")})`;
-        return factor === 1 ? group : `(${group} * ${factor})`;
+        const multiplier = factor / scale;
+        return multiplier === 1 ? group : `(${group} * ${multiplier})`;
     });
     const product = name + "products";
     const base = half.xor ? `const ${recentered} = ${input} ^ ${literal(half.xor)}; ` : "";
     const top = "0x8000800080008000";
     const value = half.belowSignBit ? `(((${product} | ${top}) - ${literal(half.bias)}) ^ ${top})`
         : half.bias ? `${prefix}.unbiasByteDot<${wordType}>(${product}, ${literal(half.bias)})` : product;
+    const sum = terms.join(" + ");
     return {
-        steps: `${base}const ${product} = ${terms.join(" + ")};`,
+        steps: `${base}const ${product} = ${scale === 1 ? sum : `(${sum}) << ${Math.log2(scale)}`};`,
         value,
     };
 }

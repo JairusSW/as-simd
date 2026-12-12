@@ -30,10 +30,11 @@ const VECTOR_NAMES = [
     "f32x16",
     "f64x8",
 ];
-export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }) {
+export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false) {
     let rewritten = 0;
     let automaticWordStores = false;
     let fusedWordMaps = false;
+    let privateByteDotScratch = false;
     const sources = parser.sources.filter((source) => !(source.internalPath.startsWith(libraryPrefix) &&
         Object.hasOwn(libraryFiles, source.internalPath.slice(libraryPrefix.length))) && !isAsSimdSource(source.normalizedPath, baseDir));
     const entry = sources.find((source) => source.sourceKind === 1);
@@ -138,10 +139,11 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             const speedProfile = simdTarget() === "x64" && speedBuild;
             const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
             const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
-            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores);
+            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch);
             const { helpers } = lowered;
             automaticWordStores ||= lowered.automaticWordStores;
             fusedWordMaps ||= lowered.fusedWordMaps;
+            privateByteDotScratch ||= lowered.privateByteDotScratch;
             if (helpers.length) {
                 if (process.env["AS_SIMD_REUSE_LOADS"] !== "0")
                     reuseLoopLoads(source, alias, helpers.length, (text) => parseStatement(parser, text, source));
@@ -182,7 +184,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
         source.statements.unshift(parseImport(parser, `import { ${needed.join(", ")} } from "${specifier}";`, importOwner));
         rewritten++;
     }
-    return { rewritten, automaticWordStores, fusedWordMaps };
+    return { rewritten, automaticWordStores, fusedWordMaps, privateByteDotScratch };
 }
 function returnsVectorArray(program, type, defaults) {
     let cls = type?.getClass();

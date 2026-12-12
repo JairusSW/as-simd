@@ -285,6 +285,41 @@ and use `AS_SIMD_CONSTANT_DOT_SUITE=constant-byte-pairs` and
 above. The verification runs all possible byte pairs through each
 filter, including named weights and swapped dot operands.
 
+### Constant weights without Wasm SIMD
+
+The packed arithmetic profile also fuses the same source with Wasm
+SIMD disabled. Each GP word holds four results. The optimizer factors
+out common shifts and uses the exact output bounds to handle signed
+results down to −32,768. It keeps the saturating narrow when any input
+can overflow. It only substitutes named weights when the constant
+stays local and its uses are ordinary vector dots.
+
+At 1 MiB on M4 Max, these are the automatic rates in MiB/s of input.
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Stereo sum | 18,918 | 20,102 | 12,375 |
+| Alternating stereo sum and difference | 17,010 | 20,486 | 11,207 |
+| 3:1 luma interpolation | 19,855 | 22,645 | 12,262 |
+
+The old packed profile ran at 1,771–2,947 MiB/s. The direct
+polyfill ran at 65–99 MiB/s on these examples. It allocates values
+for the intermediate vectors. The new packed results were within
+7% of handwritten SWAR in all nine 1 MiB comparisons. The
+ARM64 JavaScriptCore profile checks whether the scratch words can
+be made private when a named-coefficient dot feeds a store. This
+added **2.20–2.64×** in the JSC paired run. Programs that read the
+scratch words across calls keep those writes. The build checks
+those reads and compares writes before traps.
+[Raw samples](word-constant-pair-results/arm64)
+
+Select the packed profile with `AS_SIMD_WORD_ARITHMETIC=1`.
+Use `sh corpora/dot/build-signed-byte.sh "$arch" word-constant-byte-pairs`
+to build this corpus. Set `AS_SIMD_CONSTANT_DOT_SUITE=word-constant-byte-pairs`
+and write receipts under `build/word-constant-byte-pairs/results/$arch`
+in the timing command above. Set `AS_SIMD_WORD_SCRATCH=1` to
+isolate the JavaScriptCore scratch change.
+
 ## Constant signed halfword dot products without SIMD
 
 The packed-arithmetic profile recognizes a repeated pair of signed

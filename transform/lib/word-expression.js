@@ -429,7 +429,7 @@ function windowStore(window, prefix, result, store, reuseLoads) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -498,7 +498,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 shadowed = true;
         });
     if (shadowed)
-        return { helpers: [], automaticWordStores: false, fusedWordMaps: false };
+        return { helpers: [], automaticWordStores: false, fusedWordMaps: false, privateByteDotScratch: false };
     const wordOffset = (expr) => {
         if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression))
             return undefined;
@@ -509,6 +509,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         ? lowerWordByteCounts(source, prefix, injected, byteCounts)
         : [];
     const mapDefinitions = [];
+    const byteDotStores = new Set();
     const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
     const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
@@ -652,6 +653,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const vectorAliases = new Map();
         const vectorScopes = new Map();
         const boundedLocals = new Map();
+        const byteDotLocals = new Map();
         const declarations = splitLocals || splitCaptures ? new Map() : undefined;
         for (const p of fn.signature.parameters) {
             seen.add(p.name.text);
@@ -707,6 +709,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     if (bound !== undefined)
                         boundedLocals.set(name, { declaration: n, bound });
                 }
+                if (byteDots && scope && n.flags & 8 && n.initializer instanceof CallExpression &&
+                    (!n.type || simpleType(n.type, "v128"))) {
+                    const weights = halfwordCoefficients(n.initializer, laneCall(n.initializer)?.[0] === "splat<i16>", injected.includes("i16x8"));
+                    if (weights)
+                        byteDotLocals.set(name, { declaration: n, scope, weights });
+                }
             }
         });
         if (nested)
@@ -726,7 +734,21 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             scalars.delete(name);
             halfwords.delete(name);
             boundedLocals.delete(name);
+            byteDotLocals.delete(name);
         }
+        if (byteDotLocals.size)
+            walk(fn.body, (node, parent) => {
+                if (!(node instanceof IdentifierExpression))
+                    return;
+                const binding = byteDotLocals.get(node.text);
+                if (!binding || node === binding.declaration.name ||
+                    parent instanceof PropertyAccessExpression && parent.property === node)
+                    return;
+                if (!(parent instanceof CallExpression && parent.args.includes(node) && laneCall(parent)?.[0] === "dot<i16>") ||
+                    node.range.start < binding.declaration.range.end || node.range.start < binding.scope.range.start ||
+                    node.range.end > binding.scope.range.end)
+                    byteDotLocals.delete(node.text);
+            });
         for (const [name, bindings] of inferredPointers) {
             if (!otherBindings.has(name) && bindings.every((binding, i) => bindings.slice(0, i).every(other => binding.range.end <= other.range.start || other.range.end <= binding.range.start))) {
                 pointers.set(name, bindings);
@@ -876,6 +898,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             let expandedVectorHelper = false;
             let priorResult;
             let usedPrior = false;
+            let namedByteDot = false;
             function bindHelper(helper, call, bindings) {
                 const words = new Map(helper.writes.map(({ name }) => [name, ""]));
                 for (const [i, name] of helper.params.entries()) {
@@ -1195,11 +1218,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         }
                     }
                     if (byteDots && method === "narrow<i32>") {
-                        const dot = narrowedByteDot(expr.args, call => laneCall(call)?.[0], injected.includes("i16x8"));
+                        const dot = narrowedByteDot(expr.args, call => laneCall(call)?.[0], injected.includes("i16x8"), bindings ? undefined : reference => byteDotLocals.get(reference.text)?.weights);
                         if (dot) {
                             const input = match(dot.source, bindings);
                             if (!input)
                                 return;
+                            namedByteDot ||= dot.named;
                             floats?.publish();
                             const name = "w" + steps.length;
                             const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix);
@@ -1497,6 +1521,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
                 scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
             const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
+            if (tuneByteDotScratch && store && namedByteDot)
+                byteDotStores.add(key);
             let helper = helpers.get(key);
             if (!helper) {
                 helper = prefix + helpers.size;
@@ -1598,10 +1624,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             for (const slot of slots.values())
                 fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
     }
+    const privateByteDotScratch = [...byteDotStores].some(key => helpers.has(key));
+    const inlineAll = inlineHelpers === "all" ||
+        (privateByteDotScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
     return {
-        helpers: [...(inlineHelpers === "all" ? definitions.map((definition) => "@inline " + definition) : definitions),
+        helpers: [...(inlineAll ? definitions.map((definition) => "@inline " + definition) : definitions),
             ...mapDefinitions],
         automaticWordStores,
         fusedWordMaps: mapDefinitions.length > 0,
+        privateByteDotScratch,
     };
 }

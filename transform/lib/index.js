@@ -207,13 +207,16 @@ export default class AsSimdTransform extends Transform {
             !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
-            forward: scalarBulk && forwardWordBulk });
+            forward: scalarBulk && forwardWordBulk }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
+            process.env["AS_SIMD_WORD_SCRATCH"] === undefined);
         this.fallbackSources = fallback.rewritten;
         if (simdTarget() === "arm64") {
             if (engine === "wago" && fallback.fusedWordMaps)
                 this.wordScratchPreset = "float";
             if (engine === "v8" && fallback.automaticWordStores)
                 this.wordScratchPreset = "1";
+            if (fallback.privateByteDotScratch)
+                this.wordScratchPreset = "private";
         }
     }
     afterInitialize(program) {

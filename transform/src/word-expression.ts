@@ -518,7 +518,8 @@ export function lowerWordExpressions(
   speedBuild: boolean,
   statement?: (text: string) => Statement,
   fuseStores = false,
-): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean } {
+  tuneByteDotScratch = false,
+): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateByteDotScratch: boolean } {
   const reserved = new Set([
     ...injected,
     "usize",
@@ -594,7 +595,7 @@ export function lowerWordExpressions(
       )
         shadowed = true;
     });
-  if (shadowed) return { helpers: [], automaticWordStores: false, fusedWordMaps: false };
+  if (shadowed) return { helpers: [], automaticWordStores: false, fusedWordMaps: false, privateByteDotScratch: false };
   const wordOffset = (expr: Expression): number | undefined => {
     if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression)) return undefined;
     const offset = i64_to_f64(expr.value);
@@ -604,6 +605,7 @@ export function lowerWordExpressions(
     ? lowerWordByteCounts(source, prefix, injected, byteCounts)
     : [];
   const mapDefinitions: string[] = [];
+  const byteDotStores = new Set<string>();
   const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
   const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
   const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
@@ -745,6 +747,7 @@ export function lowerWordExpressions(
     const vectorAliases = new Map<string, IdentifierExpression>();
     const vectorScopes = new Map<string, Node>();
     const boundedLocals = new Map<string, { declaration: VariableDeclaration; bound: number }>();
+    const byteDotLocals = new Map<string, { declaration: VariableDeclaration; scope: Node; weights: number[] }>();
     const declarations = splitLocals || splitCaptures ? new Map<string, VariableDeclaration>() : undefined;
     for (const p of fn.signature.parameters) {
       seen.add(p.name.text);
@@ -792,6 +795,12 @@ export function lowerWordExpressions(
           const bound = unsignedHalfwordBound(n.initializer ?? undefined);
           if (bound !== undefined) boundedLocals.set(name, { declaration: n, bound });
         }
+        if (byteDots && scope && n.flags & CommonFlags.Const && n.initializer instanceof CallExpression &&
+            (!n.type || simpleType(n.type, "v128"))) {
+          const weights = halfwordCoefficients(n.initializer, laneCall(n.initializer)?.[0] === "splat<i16>",
+            injected.includes("i16x8"));
+          if (weights) byteDotLocals.set(name, { declaration: n, scope, weights });
+        }
       }
     });
     if (nested) continue;
@@ -809,7 +818,18 @@ export function lowerWordExpressions(
       scalars.delete(name);
       halfwords.delete(name);
       boundedLocals.delete(name);
+      byteDotLocals.delete(name);
     }
+    if (byteDotLocals.size) walk(fn.body!, (node, parent) => {
+      if (!(node instanceof IdentifierExpression)) return;
+      const binding = byteDotLocals.get(node.text);
+      if (!binding || node === binding.declaration.name ||
+          parent instanceof PropertyAccessExpression && parent.property === node) return;
+      // Only fold vector constants that never leave the ordinary dot API.
+      if (!(parent instanceof CallExpression && parent.args.includes(node) && laneCall(parent)?.[0] === "dot<i16>") ||
+          node.range.start < binding.declaration.range.end || node.range.start < binding.scope.range.start ||
+          node.range.end > binding.scope.range.end) byteDotLocals.delete(node.text);
+    });
     // Independent loops can reuse an inferred cursor name in separate scopes.
     for (const [name, bindings] of inferredPointers) {
       if (!otherBindings.has(name) && bindings.every((binding, i) => bindings.slice(0, i).every(other =>
@@ -972,6 +992,7 @@ export function lowerWordExpressions(
       let expandedVectorHelper = false;
       let priorResult: string | undefined;
       let usedPrior = false;
+      let namedByteDot = false;
       function bindHelper(helper: WordHelper, call: CallExpression, bindings?: ReadonlyMap<string, string>) {
         // A local can shadow a helper name before its initializer.
         const words = new Map(helper.writes.map(({ name }) => [name, ""]));
@@ -1271,10 +1292,12 @@ export function lowerWordExpressions(
             }
           }
           if (byteDots && method === "narrow<i32>") {
-            const dot = narrowedByteDot(expr.args, call => laneCall(call)?.[0], injected.includes("i16x8"));
+            const dot = narrowedByteDot(expr.args, call => laneCall(call)?.[0], injected.includes("i16x8"),
+              bindings ? undefined : reference => byteDotLocals.get(reference.text)?.weights);
             if (dot) {
               const input = match(dot.source, bindings);
               if (!input) return;
+              namedByteDot ||= dot.named;
               floats?.publish();
               const name = "w" + steps.length;
               const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix);
@@ -1575,6 +1598,7 @@ export function lowerWordExpressions(
       const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
         scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
       const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
+      if (tuneByteDotScratch && store && namedByteDot) byteDotStores.add(key);
       let helper = helpers.get(key);
       if (!helper) {
         helper = prefix + helpers.size;
@@ -1678,10 +1702,14 @@ export function lowerWordExpressions(
     if (statement && fn.body instanceof BlockStatement)
       for (const slot of slots.values()) fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
   }
+  const privateByteDotScratch = [...byteDotStores].some(key => helpers.has(key));
+  const inlineAll = inlineHelpers === "all" ||
+    (privateByteDotScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
   return {
-    helpers: [...(inlineHelpers === "all" ? definitions.map((definition) => "@inline " + definition) : definitions),
+    helpers: [...(inlineAll ? definitions.map((definition) => "@inline " + definition) : definitions),
       ...mapDefinitions],
     automaticWordStores,
     fusedWordMaps: mapDefinitions.length > 0,
+    privateByteDotScratch,
   };
 }

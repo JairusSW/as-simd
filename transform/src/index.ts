@@ -61,7 +61,7 @@ function wideIntrinsicsEnabled(): boolean {
 export default class AsSimdTransform extends Transform {
   private fieldAccessors = new FieldAccessors();
   private fallbackSources = 0;
-  private wordScratchPreset: "1" | "float" | undefined;
+  private wordScratchPreset: "1" | "float" | "private" | undefined;
 
   afterParse(parser: Parser): void {
     this.fieldAccessors = new FieldAccessors();
@@ -221,11 +221,14 @@ export default class AsSimdTransform extends Transform {
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything),
       { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
         forward: scalarBulk && forwardWordBulk },
+      injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
+        process.env["AS_SIMD_WORD_SCRATCH"] === undefined,
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {
       if (engine === "wago" && fallback.fusedWordMaps) this.wordScratchPreset = "float";
       if (engine === "v8" && fallback.automaticWordStores) this.wordScratchPreset = "1";
+      if (fallback.privateByteDotScratch) this.wordScratchPreset = "private";
     }
   }
 

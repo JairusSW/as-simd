@@ -95,7 +95,7 @@ export { v128_swar as lane } from "./fallback";
 
 @inline export function unbiasPackedDot<T>(biased: u64, bias: u64): u64 {
   const top = laneTop<T>();
-  // The original dot bias fits below the sign bit in every lane.
+  // The bias is at most the sign bit, which absorbs the lane's borrow.
   return ((biased | top) - bias) ^ (~biased & top);
 }
 

@@ -13,9 +13,10 @@ type Half = {
     products: Product[];
 };
 export declare function constantByteDot(expr: Expression, lanes: 2 | 4, splat: boolean, byteConstructor: boolean): [Half, Half] | undefined;
-export declare function narrowedByteDot(args: readonly Expression[], method: (expr: CallExpression) => string | undefined, halfwordConstructor: boolean): {
+export declare function narrowedByteDot(args: readonly Expression[], method: (expr: CallExpression) => string | undefined, halfwordConstructor: boolean, localCoefficients?: (reference: IdentifierExpression) => readonly number[] | undefined): {
     source: IdentifierExpression;
     plan: [Half, Half];
+    named: boolean;
 } | undefined;
 export declare function packedByteDotHalf(half: Half, input: string, name: string, wordType: "u16" | "u32", prefix: string): {
     steps: string;

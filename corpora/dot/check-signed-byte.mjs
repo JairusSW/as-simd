@@ -9,7 +9,7 @@ for (const file of process.argv.slice(2)) {
   });
   const src = api.__pin(api.__new(span + 1, 1)) + 1;
   const dst = api.__pin(api.__new(span + 3, 1)) + 3;
-  const mem = new DataView(api.memory.buffer);
+  let mem = new DataView(api.memory.buffer);
   for (let i = 0; i < pairs; i++) {
     mem.setUint8(src + i * 2, i);
     mem.setUint8(src + i * 2 + 1, i >>> 8);
@@ -26,6 +26,7 @@ for (const file of process.argv.slice(2)) {
   for (const name of kernels) {
     const [signed, weights] = filters[name];
     api[name](dst, src, 0, span / 16);
+    mem = new DataView(api.memory.buffer);
     for (let i = 0; i < span; i += 2) {
       const a = signed ? mem.getInt8(src + i) : mem.getUint8(src + i);
       const b = signed ? mem.getInt8(src + i + 1) : mem.getUint8(src + i + 1);

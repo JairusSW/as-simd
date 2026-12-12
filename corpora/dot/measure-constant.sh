@@ -13,6 +13,7 @@ case "$suite" in
   signed-byte-dots) profiles="plain direct hand auto" ;;
   native-byte-differences) profiles="plain auto" ;;
   constant-byte-pairs) profiles="plain hand auto" ;;
+  word-constant-byte-pairs) profiles="plain direct hand auto" ;;
   *) exit 2 ;;
 esac
 root=build/$suite/$arch
@@ -22,8 +23,14 @@ for size do
       engine=v8
       if [ "$runtime" = bun ]; then engine=jsc; fi
       dir=$root/$engine
-      for profile in $profiles; do
-        set -- "$dir/dot-control.wasm" "$dir/dot-$profile.wasm"
+      engine_profiles=$profiles
+      if [ "$suite" = word-constant-byte-pairs ] && [ "$arch-$engine" = arm64-jsc ]; then
+        engine_profiles="$profiles private"
+      fi
+      for profile in $engine_profiles; do
+        control=control
+        if [ "$profile" = private ]; then control=auto; fi
+        set -- "$dir/dot-$control.wasm" "$dir/dot-$profile.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
         "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 16777216 \
           > "$out/$arch-$suite-$profile-$runtime-$order-$size.jsonl"

@@ -153,14 +153,17 @@ export function unbounded(src: usize, dst: usize): void {
 }
 ${[
   ["byteMixed", "s", "-128, -127, 127, -128, -1, 14, 0, -1"],
+  ["byteFullRange", "s", "129, -128, 256, 0, 0, -128, 129, -128", true],
+  ["byteUnsignedLimit", "u", "128, -128, 0, -128, 128, 0, -127, 127", true],
   ["byteSaturateSigned", "s", "-128, -128, -128, -128, -128, -128, -128, -128"],
   ["byteSaturateUnsigned", "u", "-127, -2, 127, 2, -128, -1, 127, 127"],
-].map(([name, lane, weights]) => `
+].map(([name, lane, weights, named]) => `
 export function ${name}(src: usize, dst: usize): void {
   const x = v128.load(src);
+  ${named ? `const coefficients = i16x8(${weights});` : ""}
   v128.store(dst, i16x8.narrow_i32x4_s(
-    i32x4.dot_i16x8_s(i16x8.extend_low_i8x16_${lane}(x), i16x8(${weights})),
-    i32x4.dot_i16x8_s(i16x8(${weights}), i16x8.extend_high_i8x16_${lane}(x)),
+    i32x4.dot_i16x8_s(i16x8.extend_low_i8x16_${lane}(x), ${named ? "coefficients" : `i16x8(${weights})`}),
+    i32x4.dot_i16x8_s(${named ? "coefficients" : `i16x8(${weights})`}, i16x8.extend_high_i8x16_${lane}(x)),
   ));
 }`).join("\n")}
 `);
@@ -188,6 +191,8 @@ assert.match(autoText, /i64\.const 8388737\b/);
 assert.doesNotMatch(controlText, /i64\.const 8388737\b/);
 assert.match(autoText, /i64\.const 9187484524924141439\b/);
 assert.doesNotMatch(controlText, /i64\.const 9187484524924141439\b/);
+assert.match(autoText, /i64\.const 9223302215718895616\b/);
+assert.doesNotMatch(controlText, /i64\.const 9223302215718895616\b/);
 let state = 0x4da1fd21;
 for (let trial = 0; trial < 512; trial++) {
   const bytes = Uint8Array.from({ length: 16 }, () => {
@@ -195,7 +200,7 @@ for (let trial = 0; trial < 512; trial++) {
     return trial === 0 ? 255 : trial === 1 ? 0 : trial === 2 ? 128 : state >>> 24;
   });
   for (const kernel of ["exact", "paired", "overflow", "signed", "unbounded", "byteMixed",
-    "byteSaturateSigned", "byteSaturateUnsigned"]) {
+    "byteFullRange", "byteUnsignedLimit", "byteSaturateSigned", "byteSaturateUnsigned"]) {
     const output = [native, control, auto].map(api => {
       const src = api.space(), dst = src + 2;
       const memory = new Uint8Array(api.memory.buffer);

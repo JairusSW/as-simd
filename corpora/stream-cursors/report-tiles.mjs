@@ -46,6 +46,7 @@ const suiteProfiles = {
   "byte-dots": ["plain", "hand", "control", "auto"],
   "strict-byte-dots": ["plain", "hand", "relaxed", "pack", "shuffle", "auto"],
   "guarded-byte-dots": ["relaxed", "guard"],
+  "word-constant-byte-pairs": ["plain", "direct", "control", "hand", "auto"],
   "constant-byte-pairs": ["plain", "control", "hand", "auto"],
   "native-byte-differences": ["plain", "control", "auto"],
   "signed-byte-dots": ["plain", "direct", "control", "hand", "auto"],
@@ -77,14 +78,14 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
   const profiles = suiteProfiles[suite];
   const size = Number(bytes);
   const byteDifferences = suite === "native-byte-differences";
-  const constantPairs = suite === "constant-byte-pairs";
+  const constantPairs = suite.endsWith("constant-byte-pairs");
   const constantDots = suite === "constant-byte-dots" || suite === "signed-byte-dots" || byteDifferences || constantPairs;
   const calls = Math.floor((constantDots ? 16777216 : 33554432) / size);
   const engine = wago || (js === "node" ? "v8" : "jsc");
@@ -152,9 +153,11 @@ for (const file of readdirSync(receipts)) {
     const ternaryPreset = suite === "stream-ternary-preset" ||
       (suite === "stream-ternary" && arch === "arm64" && engine === "v8");
     assert.ok((profiles.includes(profile) && profile !== "control") ||
+      (suite === "word-constant-byte-pairs" && profile === "private") ||
       (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)) ||
       (ternaryPreset && ["auto", "auto-hand"].includes(profile)));
     const comparison = suite === "zlib-forward" ? [profile, "swar-auto"] :
+      profile === "private" ? ["auto", "private"] :
       suite === "affine-counts-preset" ? ["handwide", profile] :
       strictDots ? ["relaxed", profile] : compact ? ["pipeline4", profile] :
       profile === "auto-hand" ? ["hand", "auto"] :
