@@ -116,7 +116,7 @@ depth first. Both are checked against the existing unkeyed hash,
 including published digests, non-power-of-two lengths, overlapping
 outputs and buffer-boundary traps.
 
-The x64 V8 profile selects the longer batch. Use
+The x64 V8 and Wago profiles select the longer batch. Use
 `AS_SIMD_BLAKE_BATCH=tree` to compare it on other profiles, or
 `AS_SIMD_BLAKE_BATCH=1` to keep the 2 KiB and 4 KiB batching alone.
 
@@ -133,6 +133,13 @@ At 8 KiB on M4 Max the same rule reached **1,844 MiB/s on V8**,
 That is **1.32×, 1.26×, and 2.10× plain SIMD**, respectively.
 Each engine was within 1% of the handwritten tree at that size.
 [M4 timings](tree-results).
+
+Ryzen Wago reached **2,075 MiB/s at 8 KiB**, **1.98× plain SIMD**
+and **1.97× the matched control**. At 12 KiB it reached
+**2,108 MiB/s** and **1.39× plain SIMD**. The older column-based
+JavaScriptCore default is separate. Its diagnostic run here used
+the same shorter-batch control as the other engines.
+[Ryzen Wago and JavaScriptCore timings](tree-results).
 
 ```sh
 npm run build:transform
@@ -168,3 +175,11 @@ In the tree commands above, use `partial` in place of `tree` for the
 build mode and pass `partial` after the runner path when measuring.
 The build directory becomes `build/blake-partial`. Pass
 `batch-partial` to the reporter for these runs.
+
+The x64 V8 profile selects the partial batch by default. At 4 KiB
+minus one byte it reached **2,063 MiB/s**, **2.02× plain SIMD**
+and **2.01× handwritten**. At 8 KiB minus one byte it reached
+**2,056 MiB/s**, **1.50× plain SIMD** and **1.51× handwritten**.
+M4 Wago reached **1,465 MiB/s** at the latter size, **2.14× plain
+SIMD** and **1.34× handwritten**.
+[Partial batch timings](partial-results).
