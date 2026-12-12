@@ -787,6 +787,7 @@ Use `AS_SIMD_WORD_HELPERS=0` to isolate the previous default.
 | --- | ---: | ---: | ---: |
 | V8 | 15 | 15 → 1,445 (95×) | 5,365 → 996 |
 | JavaScriptCore | 18 | 18 → 1,569 (85×) | 6,037 → 1,533 |
+| Wago | 13 | 13 → 942 (72×) | 3,463 → 834 |
 
 The matched control disables vector helper lowering. In a separate
 V8 pair, named splats alone raised the prior packed build from 40 to
