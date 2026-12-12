@@ -46,3 +46,37 @@ disabled, set `AS_SIMD_WORD_ARITHMETIC=1` at `-O3` and target
 ARM64 to select the measured profile. Set
 `AS_SIMD_WORD_Q15_CONSTANT=0` to isolate the previous lowering
 or `1` to test the rewrite on another target.
+
+## Alternating gains for interleaved stereo
+
+Ordinary `i16x8.q15mulr_sat_s` calls with a repeating pair of
+literal coefficients now lower to packed integer arithmetic
+in the same profile. One 64-bit multiply handles two left
+samples and another handles two right samples. The packed
+bias correction prevents borrows between lanes. A minimum
+sample at a gain of −32,768 saturates independently in each channel.
+
+The M4 Max run used 1 MiB input buffers. Each cell reports the
+automatic SIMD-free rate in MiB/s and its ratio to the previous
+SIMD-free lowering in the same comparison.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Stereo gain | 8,410 · 2.78× | 8,994 · 2.82× | 6,600 · 3.60× |
+| Pan with one channel muted | 9,167 · 1.24× | 9,302 · 1.06× | 9,057 · 1.78× |
+| Stereo phase reversal | 6,839 · 2.25× | 7,606 · 2.39× | 4,789 · 2.62× |
+| Saturating stereo mix | 4,738 · 1.53× | 5,170 · 1.46× | 4,134 · 1.83× |
+
+The automatic code was within 1% of or faster than the handwritten
+SWAR loops that call the same packed arithmetic directly. Plain
+SIMD remained roughly 3–7× faster than optimized SWAR. Capture
+snapshots on December 12, 2026 recorded AC power, a background VM,
+and Spotlight activity. The build checks every signed halfword
+in both channels, overlap, memory boundary traps, and the live
+fallback scratch values. [Raw samples](word-results/stereo-arm64)
+
+Use the reproduction commands above with
+`AS_SIMD_HALFWORD_SUITE=q15-stereo`, an output directory under
+`build/q15-stereo`, and `1048576` after `"$WAGO_STREAM_RUNNER"`
+to capture the reported buffer size. Rebuild the stream runner
+with the current [runner source](../stream-order/wago.go).
