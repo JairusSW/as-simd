@@ -867,3 +867,48 @@ Set `AS_SIMD_WORD_FLOAT_LANES=0` to restore packed intermediates. The
 builder labels that control `auto.wasm` and the current default
 `lanes.wasm`. Pass `corpora/map-fanout/float-lanes-results` as the report
 directory to replay the archive against those builds.
+
+#### Sharing loads between SIMD-free maps
+
+The ARM64 engine profiles can also join two counted output loops in a
+source that uses floating-point vector arithmetic. The fused loop
+preloads each common input once. It runs only after the compiler's
+generated guard checks every span and rejects overlap involving an
+output. The original loops handle overlapping buffers and potentially
+trapping spans in their original order. Shared-memory builds use
+separate loops.
+
+Rates are MiB/s at 64 KiB on M4 Max. The JavaScript engines use separate
+paired runs for the comparison with handwritten scalar code.
+
+| Runtime | Separate loops → Fused | Handwritten scalar → Fused |
+| --- | ---: | ---: |
+| V8 | 3,702 → 5,660 (1.53×) | 5,341 → 5,596 (1.05×) |
+| JavaScriptCore | 4,184 → 5,693 (1.36×) | 6,150 → 6,103 (0.99×) |
+| Wago | 2,524 → 2,676 (1.06×) | 3,485 → 2,676 (0.77×) |
+
+At 1 MiB, the fused loop reached 1.54× the separate loops on V8, 1.37×
+on JavaScriptCore, and 1.03× on Wago. The Wasm hot loop uses four
+64-bit input loads per block for both results. The rebuilt ARM64
+defaults match the measured modules byte for byte.
+[Raw samples](float-fused-results).
+
+```sh
+npm run build:transform
+node transform/__tests__/word-map-fusion.test.mjs
+arch=arm64
+out=build/map-fanout/float-fingerprint/float-fused/results-$arch
+for engine in v8 jsc wago; do
+  sh corpora/map-fanout/build-float-fallback.sh "$arch" "$engine" fused
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: fused scalar maps $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
+    "$out" --fingerprint-fused 4096 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-fused
+```
+
+Use `AS_SIMD_WORD_MAP_FUSION=0` to build the separate loops. The builder
+labels that control `lanes.wasm` and the fused variant `fused.wasm`.
+On x64 the builder enables fusion explicitly for the fused variant.
+Pass `corpora/map-fanout/float-fused-results` as the report directory to
+verify the archived ARM64 samples against a matching build.

@@ -8,6 +8,7 @@ profiles="default auto words inline"
 case "$mode" in
   fallback) root=build/map-fanout/float-fingerprint/fallback ;;
   lanes) root=build/map-fanout/float-fingerprint/float-lanes; profiles="$profiles lanes" ;;
+  fused) root=build/map-fanout/float-fingerprint/float-fused; profiles="$profiles lanes fused" ;;
   *) exit 2 ;;
 esac
 out="${AS_SIMD_FINGERPRINT_MODULES:-$root}/$arch-$engine"
@@ -22,10 +23,14 @@ AS_SIMD_OPTIMIZE=0 "$asc" "$src" --config none --disable simd -O3 --exportRuntim
 for profile in $profiles; do
   (
     export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
-    if [ "$profile" = lanes ]; then
+    if [ "$profile" = fused ]; then
+      unset AS_SIMD_WORD_FLOAT_LANES AS_SIMD_WORD_MAP_FUSION
+      if [ "$arch" = x64 ]; then export AS_SIMD_WORD_MAP_FUSION=1; fi
+    elif [ "$profile" = lanes ]; then
       unset AS_SIMD_WORD_FLOAT_LANES
+      export AS_SIMD_WORD_MAP_FUSION=0
     else
-      export AS_SIMD_WORD_FLOAT_LANES=0
+      export AS_SIMD_WORD_FLOAT_LANES=0 AS_SIMD_WORD_MAP_FUSION=0
     fi
     if [ "$profile" = default ]; then
       export AS_SIMD_WORD_HELPERS=0
@@ -41,8 +46,19 @@ for variant in hand direct $profiles; do
   wasm-tools validate --features all,-simd,-relaxed-simd "$out/$variant.wasm"
 done
 node corpora/map-fanout/check.mjs "$out/plain.wasm" "$out/hand.wasm" "$out/auto.wasm"
-if [ "$mode" = lanes ]; then
+if [ "$mode" != fallback ]; then
   node corpora/map-fanout/check.mjs "$out/plain.wasm" "$out/lanes.wasm"
+fi
+if [ "$mode" = fused ]; then
+  node corpora/map-fanout/check.mjs "$out/plain.wasm" "$out/fused.wasm"
+  awk '
+    /^ \(func .*\/signalFingerprint / { hot = 1 }
+    /^ \)/ { hot = 0 }
+    hot && $1 == "loop" { loop++ }
+    hot && loop == 1 && $1 == "i64.load" { loads++ }
+    hot && loop == 1 && $1 == "i64.store" { stores++ }
+    END { exit loop != 3 || loads != 4 || stores != 4 }
+  ' "$out/fused.wat"
 fi
 node corpora/map-fanout/check.mjs --owned-memory "$out/plain.wasm" \
   "$out/direct.wasm" "$out/default.wasm" "$out/words.wasm" "$out/inline.wasm"
