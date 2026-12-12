@@ -48,6 +48,43 @@ for (const invalid of [
   m.i8x16.narrow_i16x8_s(lower(), half(w.extend_high_i8x16_u, 1)),
 ])
   assert.equal(fusePackedArithmetic(m, invalid), invalid);
+
+// Signed widening is safe only with the matching arithmetic shift and bias.
+const previousSignedAverage = process.env.AS_SIMD_SIGNED_AVERAGE;
+try {
+  process.env.AS_SIMD_SIGNED_AVERAGE = "1";
+  for (const [wide, narrowSigned, low, high, unsignedHigh, average] of [
+    [m.i16x8, m.i8x16.narrow_i16x8_s, m.i16x8.extend_low_i8x16_s,
+      m.i16x8.extend_high_i8x16_s, m.i16x8.extend_high_i8x16_u, b.AvgrUVecI8x16],
+    [m.i32x4, m.i16x8.narrow_i32x4_s, m.i32x4.extend_low_i16x8_s,
+      m.i32x4.extend_high_i16x8_s, m.i32x4.extend_high_i16x8_u, b.AvgrUVecI16x8],
+  ]) {
+    const half = (extend, { bias = 1, second = get(1), signedShift = true } = {}) =>
+      (signedShift ? wide.shr_s : wide.shr_u)(
+        wide.add(wide.add(extend(get(0)), extend(second)), wide.splat(m.i32.const(bias))),
+        m.i32.const(1),
+      );
+    const expression = () => narrowSigned(half(low), half(high));
+    const fused = b.getExpressionInfo(fusePackedArithmetic(m, expression()));
+    assert.equal(fused.op, b.XorVec128);
+    assert.equal(b.getExpressionInfo(fused.left).op, average);
+    for (const invalid of [
+      narrowSigned(half(low), half(high, { bias: 0 })),
+      narrowSigned(half(low), half(high, { second: get(2) })),
+      narrowSigned(half(low), half(high, { signedShift: false })),
+      narrowSigned(half(low), half(unsignedHigh)),
+      narrowSigned(half(low, { second: tee(1, tee(0, get(2))) }), half(high)),
+    ])
+      assert.equal(fusePackedArithmetic(m, invalid), invalid);
+    process.env.AS_SIMD_SIGNED_AVERAGE = "0";
+    const disabled = expression();
+    assert.equal(fusePackedArithmetic(m, disabled), disabled);
+    process.env.AS_SIMD_SIGNED_AVERAGE = "1";
+  }
+} finally {
+  if (previousSignedAverage === undefined) delete process.env.AS_SIMD_SIGNED_AVERAGE;
+  else process.env.AS_SIMD_SIGNED_AVERAGE = previousSignedAverage;
+}
 // Addition permits reversed high-half operands; subtraction requires the same order.
 function saturated(op, highOp, reverse = false, signedHigh = false) {
   const high = signedHigh ? w.extend_high_i8x16_s : w.extend_high_i8x16_u;
