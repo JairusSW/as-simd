@@ -241,5 +241,22 @@ The automatic build ranged from 2.1% below to 3.3% above handwritten
 scalar. The previous boxed profile ran at 48–86 MiB/s. Plain SIMD
 remained faster. The M4 ran on AC power with background VM activity.
 Use `AS_SIMD_BITMAP_SUITE=word-wide-popcount` with the commands above.
-The 64-bit fusion is automatic on ARM64 and opt-in on AMD64.
+The 64-bit fusion is automatic at `-O3` on ARM64 and AMD64 for V8,
+JavaScriptCore, and Wago.
 [M4 Max samples](wide-results/arm64).
+
+On Ryzen at 1 MiB, the SIMD-free build reached these rates in MiB/s.
+Ratios compare with plain AssemblyScript SIMD using the same input.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Cardinality | 29,158 (2.11×) | 25,787 (2.54×) | 17,783 (2.00×) |
+| Intersection | 19,307 (1.58×) | 17,666 (1.94×) | 12,962 (1.45×) |
+| Hamming distance | 19,418 (1.58×) | 17,964 (1.96×) | 12,874 (1.44×) |
+
+V8 and JavaScriptCore stayed within 1% of handwritten SWAR on
+cardinality and beat it by up to 10% on Hamming distance. Wago matched
+handwritten cardinality and was 7–8% slower on the two-input kernels.
+The AMD64 defaults emit the measured modules exactly. Set
+`AS_SIMD_WORD_PAIRWISE_POPCOUNT=32` to keep only 32-bit fusion.
+[Ryzen raw samples](../results/ryzen-schedules/word-wide-popcount).

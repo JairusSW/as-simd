@@ -539,7 +539,7 @@ export function lowerWordExpressions(
   fuseStores = false,
   tuneByteDotScratch = false,
   countWordMaps: boolean | "private" = false,
-  defaultPairwisePopcount?: 32 | 64,
+  defaultPairwisePopcount = false,
   stereoWordStores: false | "all" | "halfwords" = false,
 ): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean } {
   const reserved = new Set([
@@ -692,7 +692,7 @@ export function lowerWordExpressions(
     shuffleWords(expr, injected, vectors, reverse, byteRouting);
   const { add32, rotate32 } = packedArithmeticSchedule();
   const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
-    (defaultPairwisePopcount === 64 ? "1" : defaultPairwisePopcount === 32 ? "32" : undefined);
+    (defaultPairwisePopcount ? "1" : undefined);
   const pairwisePopcount = speedBuild && (popcountSchedule === "1" || popcountSchedule === "32");
   const splitPopcountLocals = speedBuild && (pairwisePopcount || popcountSchedule === "split") &&
     source.text.includes("extadd_pairwise") && source.text.includes("popcnt");

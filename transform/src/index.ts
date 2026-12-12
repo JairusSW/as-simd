@@ -207,8 +207,8 @@ export default class AsSimdTransform extends Transform {
     const tunedWordBulk = tunedWordEngine && scalarTarget === "arm64";
     const stereoStores = process.env["AS_SIMD_WORD_STEREO_STORES"] ??
       (tunedWordBulk ? "1" : tunedWordEngine && scalarTarget === "x64" ? "16" : "0");
-    const popcountWidth = injectV128 && privateMemory && tunedWordEngine &&
-      (scalarTarget === "arm64" || scalarTarget === "x64") ? (scalarTarget === "arm64" ? 64 : 32) : undefined;
+    const tunedWordPopcount = injectV128 && privateMemory && tunedWordEngine &&
+      (scalarTarget === "arm64" || scalarTarget === "x64");
     const countWordMaps = injectV128 && privateMemory && speedProfile &&
       (process.env["AS_SIMD_WORD_MAP_BIT_COUNTS"] ?? (tunedWordBulk ? "1" : "0")) === "1";
     const privateMapCountScratch = tunedWordBulk && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
@@ -232,7 +232,7 @@ export default class AsSimdTransform extends Transform {
       injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined,
       countWordMaps && (privateMapCountScratch ? "private" : true),
-      popcountWidth,
+      tunedWordPopcount,
       injectV128 && privateMemory && speedProfile &&
         (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"),
     );

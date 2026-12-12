@@ -168,15 +168,13 @@ case "$action" in
         wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
         node corpora/word-popcount/check-grouped.mjs --wide "$out"/plain.wasm "$out"/control.wasm \
           "$out"/hand.wasm "$out"/auto.wasm
-        if [ "$arch" = arm64 ]; then
-          (
-            unset AS_SIMD_WORD_PAIRWISE_POPCOUNT AS_SIMD_WORD_SCRATCH
-            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-              node_modules/.bin/asc corpora/word-popcount/simd.ts --config none -O3 --disable simd --exportRuntime \
-                --transform ./transform -o "$out/default.wasm"
-          )
-          cmp "$out/auto.wasm" "$out/default.wasm"
-        fi
+        (
+          unset AS_SIMD_WORD_PAIRWISE_POPCOUNT AS_SIMD_WORD_SCRATCH
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc corpora/word-popcount/simd.ts --config none -O3 --disable simd --exportRuntime \
+              --transform ./transform -o "$out/default.wasm"
+        )
+        cmp "$out/auto.wasm" "$out/default.wasm"
         continue
       fi
       if ! rg -q 'i64x2.extract_lane' "$out/control.wat" ||

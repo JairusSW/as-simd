@@ -448,7 +448,7 @@ function windowStore(window, prefix, result, store, reuseLoads) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount, stereoWordStores = false) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -590,7 +590,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const packedShuffle = (expr, vectors) => shuffleWords(expr, injected, vectors, reverse, byteRouting);
     const { add32, rotate32 } = packedArithmeticSchedule();
     const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
-        (defaultPairwisePopcount === 64 ? "1" : defaultPairwisePopcount === 32 ? "32" : undefined);
+        (defaultPairwisePopcount ? "1" : undefined);
     const pairwisePopcount = speedBuild && (popcountSchedule === "1" || popcountSchedule === "32");
     const splitPopcountLocals = speedBuild && (pairwisePopcount || popcountSchedule === "split") &&
         source.text.includes("extadd_pairwise") && source.text.includes("popcnt");
