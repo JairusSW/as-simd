@@ -661,6 +661,13 @@ export function lowerWordExpressions(
   const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ?? halfwordDotDefault) === "1";
   const halfwordDotBias = halfwordDots &&
     (process.env["AS_SIMD_WORD_HALFWORD_DOT_BIAS"] ?? halfwordDotDefault) === "1";
+  const narrow32 = process.env["AS_SIMD_WORD_NARROW32"] ?? (halfwordDotDefault === "1" ? "shifts" : undefined);
+  const gatherShifts = narrow32 === "shifts";
+  const shiftedHalfword = (expr: Expression): boolean => {
+    if (!(expr instanceof CallExpression) || wordShift(expr, injected) !== "shr<i32>") return false;
+    const amount = expr.args[1];
+    return amount instanceof IntegerLiteralExpression && (i64_to_f64(amount.value) & 31) >= 16;
+  };
   const halfwordScalars = broadcastMultiply || broadcastMode === "0";
   const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
@@ -1109,30 +1116,74 @@ export function lowerWordExpressions(
           const [method, arity, scalar] = lane;
           if (arity !== expr.args.length) return;
           const floating = floats && floatOperation(method);
+          const dotWeights = (candidate: Expression) => candidate instanceof CallExpression
+            ? halfwordDotWeights(candidate, laneCall(candidate)?.[0] === "splat<i16>",
+              injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings)
+            : undefined;
+          const dotWithBias = (candidate: Expression): { dot: CallExpression; offset: number } | undefined => {
+            if (!(candidate instanceof CallExpression)) return;
+            const operation = laneCall(candidate)?.[0];
+            if (operation === "dot<i16>" && candidate.args.length === 2) return { dot: candidate, offset: 0 };
+            if ((operation !== "add<i32>" && operation !== "sub<i32>") || candidate.args.length !== 2) return;
+            const [dot, bias] = candidate.args;
+            if (!(dot instanceof CallExpression) || laneCall(dot)?.[0] !== "dot<i16>" ||
+                dot.args.length !== 2 || !(bias instanceof CallExpression) ||
+                laneCall(bias)?.[0] !== "splat<i32>" || bias.args.length !== 1) return;
+            const offset = signedDotLiteral(bias.args[0]);
+            if (offset !== undefined) return { dot, offset: operation === "sub<i32>" ? -offset : offset };
+            return undefined;
+          };
+          if (gatherShifts && method === "narrow<i32>") {
+            const provenShift = (candidate: Expression) => {
+              if (!(candidate instanceof CallExpression) || wordShift(candidate, injected) !== "shr<i32>") return;
+              const [input, amount] = candidate.args;
+              if (!(amount instanceof IntegerLiteralExpression)) return;
+              const shift = i64_to_f64(amount.value) & 31;
+              if (shift === 16) return { input, shift };
+              if (shift > 16) return;
+              const plan = dotWithBias(input);
+              if (!plan) return;
+              const weights = dotWeights(plan.dot.args[0]) ?? dotWeights(plan.dot.args[1]);
+              if (!weights) return;
+              let low = plan.offset, high = plan.offset;
+              for (const weight of weights) {
+                low += Math.min(-32768 * weight, 32767 * weight);
+                high += Math.max(-32768 * weight, 32767 * weight);
+              }
+              if (low >= -0x80000000 && high <= 0x7fffffff &&
+                  Math.floor(low / 2 ** shift) >= -32768 && Math.floor(high / 2 ** shift) <= 32767) return { input, shift };
+              return undefined;
+            };
+            const leftShift = provenShift(expr.args[0]);
+            const rightShift = leftShift && provenShift(expr.args[1]);
+            if (leftShift && rightShift) {
+              const left = match(leftShift.input, bindings);
+              if (!left) return;
+              floats?.publish();
+              // The right operand can trap. Preserve the completed left shift.
+              steps.push(`${prefix}.rememberNarrowShift(${left}hi, ${leftShift.shift});`);
+              const right = match(rightShift.input, bindings);
+              if (!right) return;
+              floats?.publish();
+              const name = "w" + steps.length;
+              steps.push(`${prefix}.rememberNarrowShift(${right}hi, ${rightShift.shift}); ` +
+                `const ${name}lo = ${prefix}.gatherShiftedNarrow32(${left}lo, ${left}hi, ${right}lo, ${right}hi, ` +
+                `${leftShift.shift}, ${rightShift.shift}); const ${name}hi = ${prefix}.lane.take_hi();`);
+              return name;
+            }
+          }
           let dot: CallExpression | undefined;
           let dotBias = 0;
           if (halfwordDots && method === "dot<i16>") {
             dot = expr;
           } else if (halfwordDotBias && (method === "add<i32>" || method === "sub<i32>")) {
-            const [candidate, bias] = expr.args;
-            if (candidate instanceof CallExpression && laneCall(candidate)?.[0] === "dot<i16>" &&
-                candidate.args.length === 2 && bias instanceof CallExpression &&
-                laneCall(bias)?.[0] === "splat<i32>" && bias.args.length === 1) {
-              const offset = signedDotLiteral(bias.args[0]);
-              if (offset !== undefined) {
-                // No trap or scratch read can occur between the dot and the final add.
-                dot = candidate;
-                dotBias = method === "sub<i32>" ? -offset : offset;
-              }
-            }
+            const plan = dotWithBias(expr);
+            // No trap or scratch read can occur between the dot and the final add.
+            if (plan) ({ dot, offset: dotBias } = plan);
           }
           if (dot) {
-            const constructor = injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings;
-            const weights = (candidate: Expression) => candidate instanceof CallExpression
-              ? halfwordDotWeights(candidate, laneCall(candidate)?.[0] === "splat<i16>", constructor)
-              : undefined;
-            const leftWeights = weights(dot.args[0]);
-            const plan = leftWeights ?? weights(dot.args[1]);
+            const leftWeights = dotWeights(dot.args[0]);
+            const plan = leftWeights ?? dotWeights(dot.args[1]);
             if (plan) {
               const left = match(dot.args[0], bindings);
               const right = left && match(dot.args[1], bindings);
@@ -1278,6 +1329,10 @@ export function lowerWordExpressions(
             const comparison = packedComparisons && /^(lt|le|gt|ge)<([iu](8|16|32))>$/.exec(method);
             const bound = comparison ? terms.findIndex(term => literalSplat(term, comparison[3])) : -1;
             let helper = "lane." + method;
+            if (narrow32 === "1" && (method === "narrow<i32>" || method === "narrow<u32>")) {
+              helper = method === "narrow<i32>" && terms.every(shiftedHalfword)
+                ? "gatherNarrow32" : `narrowPacked32<${method === "narrow<u32>" ? "bool" : "i32"}>`;
+            }
             if (addSat) helper = method.replace("add_sat", "saturatingAddUnsigned");
             if (subSat)
               helper = method.replace("sub_sat", "saturatingSubtractUnsigned");

@@ -117,6 +117,54 @@ export { v128_swar as lane } from "./fallback";
   return v128_swar(lo, hi);
 }
 
+@inline function narrowedWord32<Unsigned>(value: u64): u32 {
+  const top: u64 = 0x8000000080000000;
+  const halfwords: u64 = 0x0000ffff0000ffff;
+  const signs = (value & top) >> 31;
+  let lanes: u64;
+  if (isBoolean<Unsigned>()) {
+    const overflow = (((value | top) - 0x0001000000010000) & top) >> 31;
+    lanes = (value | (overflow * 0xffff)) & ~(signs * 0xffff);
+  } else {
+    // Reflect negative lanes about -0.5. A single unsigned threshold
+    // detects every lane outside the signed halfword range.
+    const magnitude = value ^ (signs * 0xffffffff);
+    const overflow = (((magnitude | top) - 0x0000800000008000) & top) >> 31;
+    const limit = 0x00007fff00007fff + signs;
+    lanes = value ^ ((value ^ limit) & (overflow * 0xffff));
+  }
+  return gatherWord16(lanes & halfwords);
+}
+
+@inline function gatherWord16(word: u64): u32 {
+  return u32(word | (word >> 16));
+}
+
+@inline export function narrowPacked32<Unsigned>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
+  const lo = u64(narrowedWord32<Unsigned>(aLo)) | (u64(narrowedWord32<Unsigned>(aHi)) << 32);
+  const hi = u64(narrowedWord32<Unsigned>(bLo)) | (u64(narrowedWord32<Unsigned>(bHi)) << 32);
+  return publishLanePair<u16>(lo, hi);
+}
+
+@inline export function gatherNarrow32(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
+  const mask: u64 = 0x0000ffff0000ffff;
+  const lo = u64(gatherWord16(aLo & mask)) | (u64(gatherWord16(aHi & mask)) << 32);
+  const hi = u64(gatherWord16(bLo & mask)) | (u64(gatherWord16(bHi & mask)) << 32);
+  return publishLanePair<u16>(lo, hi);
+}
+
+@inline export function rememberNarrowShift(word: u64, shift: i32): void {
+  const hi = u64(u32(i32(u32(word)) >> shift)) | (u64(u32(i32(u32(word >> 32)) >> shift)) << 32);
+  remember_i32x4_high(hi);
+  remember(hi);
+}
+
+@inline export function gatherShiftedNarrow32(aLo: u64, aHi: u64, bLo: u64, bHi: u64, aShift: i32, bShift: i32): u64 {
+  // With shifts up to 16, the low 16 result bits are entirely inside
+  // the original lane. Neither adjacent lanes nor sign extension can affect them.
+  return gatherNarrow32(aLo >> aShift, aHi >> aShift, bLo >> bShift, bHi >> bShift);
+}
+
 @inline function expandLaneFlags<T>(flags: u64): u64 {
   return flags | (flags - (flags >> (sizeof<T>() * 8 - 1)));
 }
