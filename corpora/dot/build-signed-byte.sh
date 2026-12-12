@@ -59,7 +59,9 @@ for engine in v8 jsc wago; do
     echo "Expected all coefficient pairs to lower on $arch/$engine" >&2
     exit 1
   fi
-  if { [ "$suite" = native-byte-differences ] || [ "$suite" = constant-byte-pairs ]; } && [ "$arch" = arm64 ]; then
+  if { [ "$suite" = native-byte-differences ] || [ "$suite" = constant-byte-pairs ]; } &&
+      { [ "$arch" = arm64 ] || [ "$engine" = wago ] ||
+        { [ "$engine" = v8 ] && [ "$suite" = constant-byte-pairs ]; }; }; then
     fixture=corpora/dot/signed-byte.ts
     if [ "$suite" = constant-byte-pairs ]; then fixture=corpora/dot/constant-pairs.ts; fi
     (

@@ -50,6 +50,13 @@ results varied with the engine. ARM64 selects native SIMD by default.
 The capture ran on AC power with background VM activity.
 [Raw samples at 64 KiB and 1 MiB](load-results/arm64)
 
+On Ryzen at 1 MiB, the direct GP load and count schedule reached
+19,640–30,274 MiB/s on V8, 17,793–23,992 on JavaScriptCore, and
+12,609–17,417 on Wago. All nine comparisons beat plain SIMD, which
+ran at 8,990–13,639 MiB/s. The experiment keeps the direct load
+schedule opt-in through `AS_SIMD_POPCOUNT_LOADS=1`.
+[Ryzen samples at 64 KiB and 1 MiB](load-results/x64)
+
 ## Fuse bitmap writes and counts
 
 The transform detects a vector store loop followed by a population

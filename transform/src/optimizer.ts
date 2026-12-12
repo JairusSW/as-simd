@@ -61,9 +61,12 @@ export class VectorOptimizer extends ExpressionRewriter {
     const engine = process.env["AS_SIMD_ENGINE"];
     const tunedArmArithmetic = speedBuild && target === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
+    const tunedX64Pairs = speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
     this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
-    this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
-    this.constantBytePairs = (process.env["AS_SIMD_CONSTANT_BYTE_PAIRS"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
+    this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ??
+      (tunedArmArithmetic || (tunedX64Pairs && engine === "wago") ? "1" : "0")) === "1";
+    this.constantBytePairs = (process.env["AS_SIMD_CONSTANT_BYTE_PAIRS"] ??
+      (tunedArmArithmetic || tunedX64Pairs ? "1" : "0")) === "1";
   }
   private readonly extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
   private readonly packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";

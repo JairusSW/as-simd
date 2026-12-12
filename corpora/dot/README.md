@@ -207,6 +207,12 @@ MiB/s. The build checks all 65,536 input byte pairs for both filters.
 The M4 ran on AC power with background VM activity.
 [Raw samples](signed-byte-results/arm64)
 
+At 1 MiB on Ryzen, automatic SWAR reached 11,230–12,065 MiB/s
+on V8, 10,673–11,795 on JavaScriptCore, and 8,167–9,111 on Wago.
+It stayed within 5.2% of handwritten SWAR on both filters. Plain
+SIMD reached 14,260–21,796 MiB/s across the three runtimes.
+[Ryzen samples](signed-byte-results/x64)
+
 ```sh
 npm run build:transform
 arch=arm64
@@ -253,6 +259,14 @@ for the results directory. Use `AS_SIMD_BYTE_DIFFERENCES=0` and
 rewrites. The M4 ran on AC power with background VM activity.
 [Raw samples for 64 KiB and 1 MiB](native-difference-results/arm64)
 
+On Ryzen at 1 MiB, Wago reached **26,731 MiB/s** for stereo difference
+and **25,335 MiB/s** for pixel gradient. That is 1.79× and 1.67× plain
+SIMD and 20% and 11% above the preceding as-simd profile. AMD64 Wago
+now selects the rewrite at `-O3`. The V8 gains versus the preceding
+as-simd profile varied by case, and JavaScriptCore slowed by 26–27%.
+The Ryzen receipts record background Zig and desktop activity.
+[Ryzen samples](native-difference-results/x64)
+
 ### Constant-weight stereo sums and luma interpolation
 
 The constant-weight matcher also handles coefficients held in local
@@ -285,6 +299,15 @@ and use `AS_SIMD_CONSTANT_DOT_SUITE=constant-byte-pairs` and
 above. The verification runs all possible byte pairs through each
 filter, including named weights and swapped dot operands.
 
+On Ryzen at 1 MiB, V8 reached **33,292–36,709 MiB/s** and Wago reached
+**25,628–29,599 MiB/s**. This is **1.81–1.94×** and **1.70–1.99×** plain
+SIMD, respectively. The new profile improved V8 by 3–11% and Wago
+by 16–42% over the preceding as-simd control. Both now select this
+rule at `-O3` and reproduce the timed modules byte for byte.
+JavaScriptCore keeps its existing schedule after the new one regressed
+8–25% against its control. The Ryzen batch recorded background Zig
+and desktop activity. [Ryzen samples](constant-pair-results/x64)
+
 ### Constant weights without Wasm SIMD
 
 The packed arithmetic profile also fuses the same source with Wasm
@@ -312,6 +335,11 @@ added **2.20–2.64×** in the JSC paired run. Programs that read the
 scratch words across calls keep those writes. The build checks
 those reads and compares writes before traps.
 [Raw samples](word-constant-pair-results/arm64)
+
+At 1 MiB on Ryzen, automatic SWAR reached 10,508–13,571 MiB/s on V8,
+11,461–12,855 on JavaScriptCore, and 8,151–10,410 on Wago.
+Plain SIMD ranged from 14,665 to 21,575 MiB/s across the three
+runtimes. [Ryzen samples](word-constant-pair-results/x64)
 
 Select the packed profile with `AS_SIMD_WORD_ARITHMETIC=1`.
 Use `sh corpora/dot/build-signed-byte.sh "$arch" word-constant-byte-pairs`
