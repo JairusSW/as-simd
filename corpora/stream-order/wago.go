@@ -322,6 +322,9 @@ func main() {
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
 				profiles = []string{"plain", "hand", "wago"}
+				if os.Getenv("AS_SIMD_COHORT_SWAR") == "1" {
+					profiles = append(profiles, "polyfill", "swar-wago")
+				}
 			}
 			if suite == "native-windows" || suite == "stream-tile-preset" || armStreams {
 				profiles = []string{"plain", "hand", "control", "auto"}

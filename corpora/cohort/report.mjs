@@ -10,6 +10,9 @@ const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 assert.equal(manifest.arch, arch);
 const profiles = ["plain", "hand", engine];
+const swar = "swar-" + engine;
+const includeSwar = manifest.sha256.polyfill !== undefined;
+if (includeSwar) profiles.push("polyfill", swar);
 const orders = ["forward", "reverse"];
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const inputSha256 = hash(readFileSync(payload));
@@ -68,14 +71,17 @@ for (const sizeText of stocks) {
         return [profile, throughput(runs[0].get(key), runs[1].get(key), 1e9)];
       }));
       return { name, plain: rates.plain, hand: rates.hand, automatic: rates.wago,
-        vsPlain: rates.wago / rates.plain, vsHand: rates.wago / rates.hand };
+        vsPlain: rates.wago / rates.plain, vsHand: rates.wago / rates.hand,
+        ...(includeSwar ? { polyfill: rates.polyfill, swar: rates[swar],
+          vsPolyfill: rates.wago / rates.polyfill, swarVsPolyfill: rates[swar] / rates.polyfill } : {}) };
     });
   } else {
-    const comparisons = Object.fromEntries(["plain", "hand"].map(profile => [
+    const comparisons = Object.fromEntries((includeSwar ? ["plain", "hand", "polyfill", "swar"] : ["plain", "hand"]).map(profile => [
       profile, orders.map((order, i) => {
         const rows = read([engine, profile, order, size].join("-"));
         assert.deepEqual(rows.map(row => row.name).sort(), names.toSorted());
-        const hashes = [manifest.sha256[profile], manifest.sha256[engine]];
+        const hashes = profile === "swar" ? [manifest.sha256.polyfill, manifest.sha256[swar]] :
+          [manifest.sha256[profile], manifest.sha256[engine]];
         return new Map(rows.map(row => {
           assert.equal(row.arch, arch);
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
@@ -95,10 +101,16 @@ for (const sizeText of stocks) {
     kernels = names.map(name => {
       const [plain, automatic] = pair("plain", name);
       const [hand, handControl] = pair("hand", name);
-      return { name, plain, hand, automatic, vsPlain: automatic / plain, vsHand: handControl / hand };
+      const fields = { name, plain, hand, automatic, vsPlain: automatic / plain, vsHand: handControl / hand };
+      if (!includeSwar) return fields;
+      const [polyfill, simdControl] = pair("polyfill", name);
+      const [swarControl, tunedSwar] = pair("swar", name);
+      return { ...fields, polyfill, swar: tunedSwar, vsPolyfill: simdControl / polyfill, swarVsPolyfill: tunedSwar / swarControl };
     });
   }
-  const summary = Object.fromEntries(["plain", "hand", "automatic", "vsPlain", "vsHand"]
+  const keys = ["plain", "hand", "automatic", "vsPlain", "vsHand"];
+  if (includeSwar) keys.push("polyfill", "swar", "vsPolyfill", "swarVsPolyfill");
+  const summary = Object.fromEntries(keys
     .map(key => [key, geo(kernels.map(row => row[key]))]));
   console.log(JSON.stringify({
     arch, engine, size, commit: manifest.commit, inputSha256,

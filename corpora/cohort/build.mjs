@@ -9,15 +9,21 @@ const out = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const asc = "node_modules/.bin/asc";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
-const profiles = ["plain", "hand", "v8", "jsc", "wago"];
+const engines = ["v8", "jsc", "wago"];
+const profiles = ["plain", "hand", ...engines];
+if (process.env.AS_SIMD_COHORT_SWAR === "1") profiles.push("polyfill", ...engines.map(engine => "swar-" + engine));
 const paths = Object.fromEntries(profiles.map(profile => [profile, out + "/" + profile + ".wasm"]));
 mkdirSync(out, { recursive: true });
 for (const profile of profiles) {
   const source = profile === "hand" ? "corpora/handwritten/index.ts" : "corpora/applications/index.ts";
   const automatic = profile !== "plain" && profile !== "hand";
-  execFileSync(asc, [source, "--config", "none", "--enable", "simd", "-O3", "--exportRuntime",
+  const polyfill = profile === "polyfill";
+  const scalar = polyfill || profile.startsWith("swar-");
+  const profileEnv = polyfill ? { ...env, AS_SIMD_OPTIMIZE: "0" } :
+    automatic ? { ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: profile.replace(/^swar-/, "") } : env;
+  execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
     ...(automatic ? ["--transform", "./transform"] : []), "-o", paths[profile]], {
-    env: automatic ? { ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: profile } : env,
+    env: profileEnv,
     stdio: "inherit",
   });
 }

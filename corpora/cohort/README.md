@@ -75,6 +75,28 @@ Use the host's handoff interval between engine runs where required.
 Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
 without replacing the modules used for the archived run.
 
+## Direct polyfill and optimized SWAR
+
+Set `AS_SIMD_COHORT_SWAR=1` for the build and capture to add four SIMD-free
+modules. The `polyfill` module uses as-simd's compatibility implementation
+with optimizer rewrites disabled. Each `swar-<engine>` module enables the
+optimizer with SIMD disabled. The ordinary as-simd build uses the engine's
+SIMD-enabled optimizer profile, including mixed GP/SIMD schedules where
+selected. All 24 source programs are shared between these configurations.
+
+The report adds the direct polyfill and optimized SWAR rates, plus
+`vsPolyfill` for the SIMD-enabled profile and `swarVsPolyfill` for the
+SIMD-free profile. Each JavaScript ratio comes from its own paired runs.
+Wago measures all five variants in the same rotating batch. Rebuild the
+Wago stream runner from the current `wago.go` to capture this mode.
+
+```sh
+export AS_SIMD_COHORT_SWAR=1
+export AS_SIMD_COHORT_DIR=build/cohort-three-way/$arch
+node corpora/cohort/build.mjs "$arch"
+# Use the same locked capture and report commands above.
+```
+
 ## M4 Max default profile confirmation
 
 A fresh build at `ffc95315` used each runtime's default as-simd profile.

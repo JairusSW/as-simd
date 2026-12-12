@@ -23,8 +23,13 @@ for size in $sizes; do
       AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root" "$payload" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 current-cohort > "$receipt"
       continue
     fi
-    for profile in plain hand; do
-      set -- "$root/$profile.wasm" "$root/$engine.wasm"
+    profiles="plain hand"
+    if [ "${AS_SIMD_COHORT_SWAR:-0}" = 1 ]; then profiles="$profiles polyfill swar"; fi
+    for profile in $profiles; do
+      case "$profile" in
+        swar) set -- "$root/polyfill.wasm" "$root/swar-$engine.wasm";;
+        *) set -- "$root/$profile.wasm" "$root/$engine.wasm";;
+      esac
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       receipt="$out/$engine-$profile-$order-$size.jsonl"
       "$runtime" corpora/applications/run.mjs "$@" "$payload" "$size" 33554432 > "$receipt"
