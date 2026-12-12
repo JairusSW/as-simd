@@ -22,13 +22,28 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts") {
       path + ".wat",
     ],
     {
-      env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1", AS_SIMD_BYTE_INDEX_BULK: "1" },
+      env: { ...process.env, AS_SIMD_TARGET: "x64", AS_SIMD_BULK_MEMORY: "1",
+        AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
 }
 compile("plain", []);
 const flags = ["--transform", "./transform"];
+const reverseFixture = "corpora/bulk-memory/reverse.ts";
+const reverseOptions = ["--use", "HAND=0"];
+compile("reverse-plain", reverseOptions, reverseFixture);
+const reverseWat = compile("reverse-auto", [...reverseOptions, ...flags], reverseFixture);
+assert.equal(reverseWat.match(/memory\.copy/g)?.length, 3);
+assert.equal(reverseWat.match(/memory\.fill/g)?.length, 1);
+for (const [name, extra] of [
+  ["reverse-shared", ["--enable", "threads", "--sharedMemory", "--maximumMemory", "8"]],
+  ["reverse-no-bulk", ["--disable", "bulk-memory"]],
+])
+  assert.doesNotMatch(compile(name, [...reverseOptions, ...flags, ...extra], reverseFixture), /memory\.(?:copy|fill)/);
+execFileSync(process.execPath, [
+  "corpora/bulk-memory/check-reverse.mjs", out + "/reverse-plain.wasm", out + "/reverse-auto.wasm",
+], { stdio: "inherit" });
 const optimized = compile("auto", flags);
 assert.match(optimized, /memory\.copy/);
 assert.equal(optimized.match(/memory\.fill/g)?.length, 2);

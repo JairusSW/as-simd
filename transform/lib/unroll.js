@@ -8,6 +8,7 @@ import { integerConstantValue } from "./swar.js";
 import { nibbleTableStore } from "./nibble-tables.js";
 import { mixedLaneStore } from "./mixed-lanes.js";
 import { bulkRemainingBytes, bulkVectorMemory } from "./bulk-memory.js";
+import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { groupVectorStores } from "./grouped-stores.js";
 import { nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
@@ -276,6 +277,11 @@ export class VectorLoopUnroller {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)
             return expr;
+        if (!tail && process.env["AS_SIMD_REVERSE_BULK"] === "1" && process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
+            const reverse = bulkReverseVectorMemory(this.module, expr);
+            if (reverse !== expr)
+                return reverse;
+        }
         const header = node(loop.body, b.BlockId);
         const guard = node(header?.children[1] || loop.body, b.IfId);
         if (!guard || guard.ifFalse)
