@@ -519,3 +519,16 @@ the input separately and **1.07×** handwritten shared loads.
 At 1 MiB it reached **1.40× plain SIMD**. The PCM variant uses
 two inputs and reached **0.93× plain SIMD** at 64 KiB with this
 schedule. [M4 shared-load timings](fingerprint-source-results).
+
+ARM64 V8 selects `word-gather` at `-O3` for matching pairs with one
+shared input, an integer-word multiplication in one output, and SIMD
+arithmetic in the other. The entry guard starts at 1 KiB. Replacing
+`--fingerprint-sources` with `--fingerprint-sources-default` in the
+measurement command and selecting `v8` runs the default build. Keep
+`--fingerprint-sources` for the reporter.
+
+In the default-build capture on M4 V8, the 64 KiB preview ran at
+**21,270 MiB/s** versus **12,870 MiB/s** for plain SIMD (**1.65×**).
+A separate pairing measured **1.06×** the handwritten schedule at
+64 KiB and **0.90×** at 1 MiB. The 1 MiB comparison with plain
+SIMD reached **1.46×**. [M4 default-build samples](fingerprint-source-results).

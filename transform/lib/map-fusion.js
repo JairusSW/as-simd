@@ -461,10 +461,17 @@ export class VectorMapFusion extends ExpressionRewriter {
             schedule = engine === "jsc" ? "batch-shared" : "batch";
         this.scanSchedule = process.env["AS_SIMD_SCAN_FUSION"] ?? schedule;
         const outputSetting = process.env["AS_SIMD_MAP_OUTPUTS"];
-        const tuneOutputs = outputSetting === undefined && speedBuild && target === "x64" && knownEngine;
-        this.outputSchedule = tuneOutputs
-            ? { choice: "4", minBlocks: 64, limit: 2, preferWordMultiply: engine === "jsc" }
-            : { choice: outputSetting, minBlocks: 4, limit: 4, preferWordMultiply: false };
+        const tuneOutputs = outputSetting === undefined && speedBuild && knownEngine;
+        if (tuneOutputs && target === "x64") {
+            this.outputSchedule = { choice: "4", minBlocks: 64, limit: 2,
+                wordMultiply: engine === "jsc" ? "words" : undefined };
+        }
+        else if (tuneOutputs && target === "arm64" && engine === "v8") {
+            this.outputSchedule = { choice: undefined, minBlocks: 64, limit: 2, wordMultiply: "word-gather" };
+        }
+        else {
+            this.outputSchedule = { choice: outputSetting, minBlocks: 4, limit: 4 };
+        }
     }
     rewrite(expr) {
         const block = node(expr, b.BlockId);
@@ -526,17 +533,21 @@ export class VectorMapFusion extends ExpressionRewriter {
                         }
                     }
                 }
-                const { choice, limit } = this.outputSchedule;
-                if (choice !== undefined && outputSchedules.has(choice)) {
+                const { choice, limit, wordMultiply } = this.outputSchedule;
+                if (wordMultiply || (choice !== undefined && outputSchedules.has(choice))) {
                     const outputs = outputMaps(children, i, first, limit);
                     if (outputs.length > 1) {
-                        const words = this.outputSchedule.preferWordMultiply &&
+                        const words = wordMultiply &&
+                            (wordMultiply !== "word-gather" || new Set(outputs.flatMap(stage => stage.sources)).size === 1) &&
                             outputs.some(stage => !sharedWordMap(stage.value, true)) &&
                             outputs.some(stage => sharedWordMap(stage.value, true) && containsWordMultiply(stage.value));
-                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), words ? "words" : choice));
-                        this.rewrites++;
-                        i += outputs.length * 2 - 1;
-                        continue;
+                        const selected = words ? wordMultiply : choice;
+                        if (selected) {
+                            merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), selected));
+                            this.rewrites++;
+                            i += outputs.length * 2 - 1;
+                            continue;
+                        }
                     }
                 }
                 merged.push(children[i]);

@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources) shift ;; esac
+case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -24,9 +24,13 @@ elif [ "$mode" = --statistics ]; then
 elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=build/map-fanout/fingerprint/$arch-$engine
-elif [ "$mode" = --fingerprint-sources ]; then
+elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ]; then
   suite=map-fingerprint-sources
   dir=build/map-fanout/fingerprint-sources/$arch-$engine
+fi
+if [ "$mode" = --fingerprint-sources-default ] && [ "$arch-$engine" != arm64-v8 ]; then
+  echo "The default shared-load profile targets arm64-v8" >&2
+  exit 2
 fi
 if [ "$mode" = --fingerprint-default ] && [ "$arch-$engine" != x64-jsc ]; then
   echo "The default packed fingerprint profile targets x64-jsc" >&2
@@ -63,6 +67,9 @@ for size in "$@"; do
     elif [ "$mode" = --fingerprint ]; then
       pairs="plain:grouped plain:words hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
       round=33554432
+    elif [ "$mode" = --fingerprint-sources-default ]; then
+      pairs="plain:default hand-gather:default words:default"
+      round=33554432
     elif [ "$mode" = --fingerprint-sources ]; then
       pairs="plain:word-gather plain:word-extract words:word-gather words:word-extract word-pack:word-extract hand-gather:word-gather"
       round=33554432
@@ -86,9 +93,9 @@ for size in "$@"; do
       second=$dir/${pair#*:}.wasm
       label=${pair#*:}
       case "$mode" in --direct|--preset|--join|--statistics) label=${pair%:*} ;; esac
-      if [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ] || [ "$mode" = --fingerprint-sources ]; then
+      case "$mode" in --fingerprint*)
         label=${pair%:*}-to-${pair#*:}
-      fi
+      ;; esac
       if [ "$order" = reverse ]; then swap=$first; first=$second; second=$swap; fi
       "$program" corpora/applications/run.mjs "$first" "$second" "$input" "$size" "$round" "$outputs" \
         > "$out/$arch-$engine-$label-$order-$size.jsonl"

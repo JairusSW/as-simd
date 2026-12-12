@@ -92,7 +92,9 @@ def main():
             selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine, AS_SIMD_BLAKE_COLUMNS="0",
                             AS_SIMD_BLAKE_BATCH=batch)
         subprocess.run(args, check=True, env=selected)
-        if arch == "x64" and engine in ("v8", "wago") and profile == "auto-partial":
+        selected_default = (arch == "x64" and mode in ("partial", "partial-boundary")) or (
+            arch == "arm64" and mode == "partial-four")
+        if selected_default and engine in ("v8", "wago") and profile == "auto-partial":
             default = out / "default.wasm"
             args[args.index("-o") + 1] = str(default)
             del selected["AS_SIMD_BLAKE_BATCH"]

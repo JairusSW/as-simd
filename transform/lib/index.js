@@ -111,8 +111,11 @@ export default class AsSimdTransform extends Transform {
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled UTF-8 decoding runs");
         }
-        const x64Batch = simdTarget() === "x64" && (engine === "v8" || engine === "wago");
-        const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? (x64Batch ? "partial" : "0");
+        const blakeTarget = simdTarget();
+        const batchDefault = engine === "v8" || engine === "wago"
+            ? blakeTarget === "x64" ? "partial" : blakeTarget === "arm64" ? "partial-four" : "0"
+            : "0";
+        const blakeBatch = process.env["AS_SIMD_BLAKE_BATCH"] ?? batchDefault;
         if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial" ||
             blakeBatch === "partial-four" || blakeBatch === "partial-four-short")) {
             if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch) &&

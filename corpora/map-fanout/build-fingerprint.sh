@@ -58,6 +58,15 @@ for target in "$@"; do
       kernel && $1 == "i64.mul" { multiplies++ }
       END { exit multiplies < 4 }
     ' "$dir/default.wat" ;;
+    arm64-v8) awk '
+      /^ \(func / {
+        kernel = ""
+        if (/\/previewFingerprint /) kernel = "preview"
+        if (/\/mixFingerprint /) kernel = "mix"
+      }
+      kernel != "" && $1 == "i64.mul" { multiplies[kernel]++ }
+      END { exit multiplies["preview"] < 2 || multiplies["mix"] }
+    ' "$dir/default.wat" ;;
     *) awk '
       /^ \(func / { kernel = /\/(previewFingerprint|mixFingerprint) / }
       kernel && $1 == "i64.mul" { exit 1 }

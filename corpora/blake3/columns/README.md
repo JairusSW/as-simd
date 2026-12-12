@@ -200,10 +200,11 @@ and **1.67×** respectively. At 1 MiB the JavaScriptCore result was
 **0.78×** the previous transform.
 [Boundary samples](partial-boundary-results).
 
-The `partial-four` experiment starts with the four-chunk case.
-The JavaScriptCore experiment also caps batching at 8 KiB. Use
-`partial-four` as the build and measurement mode and
-`batch-partial-boundary` with the reporter.
+ARM64 V8 and Wago default to `partial-four`, which starts batching
+when the fourth chunk is available. The builder checks that the default
+and explicit builds produce identical WebAssembly. The JavaScriptCore
+experiment also caps batching at 8 KiB. Use `partial-four` as the build
+and measurement mode and `batch-partial-boundary` with the reporter.
 
 With the four-chunk guard, M4 V8 and Wago stayed within 0.2% of
 their previous transform at exactly 2 KiB. At 4 KiB minus one byte
