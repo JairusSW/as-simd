@@ -118,8 +118,10 @@ export function fusePackedArithmetic(m: b.Module, expr: number): number {
     if (signed) {
       const setting = process.env["AS_SIMD_SIGNED_AVERAGE"];
       const engine = process.env["AS_SIMD_ENGINE"];
-      const armProfile = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
-      if (!(setting === "1" || (setting === undefined && armProfile))) return expr;
+      const target = simdTarget();
+      const javascript = engine === "v8" || engine === "jsc";
+      const tuned = (target === "arm64" && (javascript || engine === "wago")) || (target === "x64" && javascript);
+      if (!(setting === "1" || (setting === undefined && tuned))) return expr;
     }
     if (!signed && lo.id === b.UnaryId && lo.op === (bytesOut ? b.AbsVecI16x8 : b.AbsVecI32x4)) {
       const hi = b.getExpressionInfo(sub.right) as b.UnaryInfo;

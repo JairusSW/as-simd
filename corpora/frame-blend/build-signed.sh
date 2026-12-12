@@ -5,7 +5,7 @@ for target do
   dir=build/frame-blend-signed/$target
   mkdir -p "$dir"
   modes="plain hand shift auto floor"
-  case "$target" in arm64-v8|arm64-jsc|arm64-wago) modes="$modes default" ;; esac
+  case "$target" in arm64-v8|arm64-jsc|arm64-wago|x64-v8|x64-jsc) modes="$modes default" ;; esac
   for mode in $modes; do
     set --
     hand=0
@@ -23,6 +23,6 @@ for target do
         --use "HAND=$hand" --use "ROUND=$round" "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
     )
   done
-  case "$target" in arm64-v8|arm64-jsc|arm64-wago) cmp "$dir/auto.wasm" "$dir/default.wasm" ;; esac
+  case "$target" in arm64-v8|arm64-jsc|arm64-wago|x64-v8|x64-jsc) cmp "$dir/auto.wasm" "$dir/default.wasm" ;; esac
   node corpora/frame-blend/check.mjs "$dir" signed
 done

@@ -3,7 +3,8 @@
 The signed fixture mixes two PCM channels at equal gain. Its original
 SIMD loop widens both operands, adds one before an arithmetic right shift,
 and narrows the result. The ARM64 V8, JavaScriptCore and Wago profiles
-recognize this pattern. Set `AS_SIMD_SIGNED_AVERAGE=1` to force it or
+and the x64 V8 and JavaScriptCore profiles recognize this pattern.
+Set `AS_SIMD_SIGNED_AVERAGE=1` to force it or
 `AS_SIMD_SIGNED_AVERAGE=0` to disable it. The lowering flips the sign bit of each input lane,
 uses one unsigned rounded average, and flips the output sign bit. The
 same integral offset applied to both operands preserves the round toward
@@ -23,6 +24,12 @@ rates were **1.66–1.69×**, **2.05–2.06×**, and **1.42–1.44×** the
 widened loops. The handwritten signed-shift loop stayed within 3% on
 the JS engines, and the automatic Wago loop ran 7–8% faster.
 [M4 raw samples](results/arm64).
+
+At 64 KiB on Ryzen, the automatic loop reached **21,903–23,895 MiB/s**
+on V8 and **23,602–24,386 MiB/s** on JavaScriptCore, **1.77–1.83×**
+and **1.92–1.93×** the widened loops, respectively. In a separate
+pair, the handwritten 16-bit signed-shift loop ran about 8% faster
+than the automatic V8 schedule. [Ryzen raw samples](results/x64).
 
 ```sh
 npm run build:transform
