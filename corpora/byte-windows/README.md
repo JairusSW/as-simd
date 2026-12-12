@@ -54,6 +54,12 @@ ARM64 Wago selects two-vector groups. These schedules start at
 1 KiB. Use `AS_SIMD_ROWS_PROFILE=selected` for the measurements and
 `rows-default` for the reporter to check the default builds.
 
+In the M4 default builds at 1 MiB, V8 reached **39,482–40,558 MiB/s**
+(2.88–3.12× plain SIMD), JavaScriptCore reached **40,000–40,404 MiB/s**
+(2.85–2.98×), and Wago reached **20,815–22,088 MiB/s** (2.60–2.70×).
+Wago beat the handwritten comparison by 3–6%. At the 1 KiB cutoff it
+gained 20–22% over plain SIMD. [M4 default samples](row-default-results).
+
 ### Wider rectangular windows
 
 The `rows-tree2`, `rows-tree4`, and `rows-tree-load4` experiments
