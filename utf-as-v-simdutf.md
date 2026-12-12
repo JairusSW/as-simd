@@ -35,9 +35,15 @@ An earlier paired Ryzen run raised Wago’s UTF-8 decoding throughput from **2,0
 
 The default capture supports macOS ARM64 and Linux AMD64. Use a separate
 output directory on each host if you plan to collect the captures together.
+The Chinese HTML fixture is downloaded separately by utf-as's
+`npm run bench:fetch` command. This capture used the fixture with SHA-256
+`528d8088bdbf2c21eb49f8c2f10c3d87b73c9d848f016eb44d01c7c9843684f2`.
+On Linux the addon binds to its bundled simdutf so Node's own simdutf
+symbols cannot change which implementation the comparison runs.
 
 ```sh
 npm run build:transform
+npm --prefix "${UTF_AS_DIR:-../utf-as}" run bench:fetch
 sh corpora/utf-as/native-simdutf/build.sh
 node corpora/utf-as/native-simdutf/compare.mjs check --current
 bun corpora/utf-as/native-simdutf/compare.mjs check --current

@@ -8,7 +8,8 @@ utf=$(cd "${UTF_AS_DIR:-../utf-as}" && pwd)
 include=${NODE_INCLUDE_DIR:-$(dirname "$(command -v node)")/../include/node}
 case "$(uname -sm)" in
   "Darwin arm64") target=arm64; set -- -bundle -undefined dynamic_lookup ;;
-  "Linux x86_64") target=x64; set -- -shared -fPIC ;;
+  # Linux Node can export its own simdutf symbols with a different C++ ABI.
+  "Linux x86_64") target=x64; set -- -shared -fPIC -fvisibility=hidden -Wl,-Bsymbolic ;;
   *) echo "Unsupported host for native simdutf comparison" >&2; exit 1 ;;
 esac
 revision=9392cd2a86fbf5639facf778f0da6888b19cb90b
