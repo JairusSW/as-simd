@@ -18,11 +18,12 @@ const median = samples => {
 const rate = (size, calls, multiplier, a, b) => size * calls * multiplier / (1048576 * Math.sqrt(a * b));
 let matched = 0;
 for (const path of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-map-(fusion|chain|word-chain|clamp|reduction4?|statistics(?:-packed)?)-(?:(node|bun)-(plain|hand|hand4|control|prior)|(wago4?))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(path);
+  const match = /^(x64|arm64)-map-(fusion|masked|chain|word-chain|word-uniform|clamp|reduction4?|statistics(?:-packed)?)-(?:(node|bun)-(plain|hand|hand4|control|prior|extrema|saturation)|(wago4?))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(path);
   if (!match) continue;
   matched++;
   const [, arch, suite, engine, control, wago, size] = match;
   const kernels = suite === "fusion" ? ["pcmLimit", "lumaThreshold", "floatGainBias"] :
+    suite === "masked" ? ["maskedLuma", "maskedPcm"] :
     suite.startsWith("reduction") ? ["pcmMixPeak", "lumaBlendSum", "floatBlendSum"] :
     suite.startsWith("statistics") ? ["pcmStatistics", "lumaStatistics", "floatStatistics"] :
     ["pcmMixChain", "lumaMaskChain", "floatBlendChain"];
@@ -33,6 +34,7 @@ for (const path of readdirSync(receipts)) {
   const digest = name => hash(`build/map-${suite}/${arch}-${variant}/${name}.wasm`);
   const calls = wago ? Math.min(33554432 / length, 32768) : 16777216 / length;
   const profiles = wago === "wago4" ? ["hand4", "auto"] :
+    suite === "word-uniform" ? ["control", "extrema", "saturation", "auto"] :
     suite === "clamp" ? ["plain", "control", "auto"] : ["plain", "hand", "control", "auto"];
   if (wago !== "wago4" && (suite === "chain" || suite === "word-chain")) profiles.push("prior");
   assert.equal(forward.length, reverse.length);

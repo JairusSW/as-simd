@@ -6,8 +6,10 @@ target=${profile%-*}
 engine=${profile#*-}
 case "$suite" in
   fusion) source=index; modes="plain hand control auto";;
+  masked) source=masked; modes="plain hand control auto";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
   word-chain) source=chains; modes="plain hand control prior auto";;
+  word-uniform) source=chains; modes="control extrema saturation auto";;
   clamp) source=chains; modes="plain hand4 control auto";;
   reduction|reduction4) source=reductions; modes="plain hand control auto";;
   statistics|statistics-packed) source=statistics; modes="plain hand control auto";;
@@ -30,6 +32,7 @@ for mode in $modes; do
   file="$source"
   unset AS_SIMD_MAP_FUSION
   unset AS_SIMD_FLOAT_CLAMP
+  unset AS_SIMD_WORD_UNIFORM_EXTREMA AS_SIMD_WORD_UNIFORM_SATURATION
   export AS_SIMD_MAP_REDUCTION=0
   export AS_SIMD_MAP_EXTRA_REDUCTIONS=0
   if [ "$suite" = reduction ] && [ "$mode" = auto ]; then export AS_SIMD_MAP_REDUCTION=1; fi
@@ -55,7 +58,7 @@ for mode in $modes; do
       set --
       if [ "$suite" = clamp ]; then file=clamp-hand; else hand=4; fi;;
     prior) set -- --transform "./$prior/transform";;
-    control) if [ "$suite" = fusion ] || [ "$suite" = chain ]; then export AS_SIMD_MAP_FUSION=0; fi;;
+    control) case "$suite" in fusion|chain|masked) export AS_SIMD_MAP_FUSION=0;; esac;;
   esac
   if [ "$suite" = word-chain ]; then
     case "$mode" in
@@ -65,6 +68,11 @@ for mode in $modes; do
       hand) set -- --enable simd; hand=4;;
       *) set -- --enable simd;;
     esac
+  elif [ "$suite" = word-uniform ]; then
+    set -- --transform ./transform --disable simd
+    export AS_SIMD_WORD_MAP_FUSION=1
+    case "$mode" in extrema|auto) export AS_SIMD_WORD_UNIFORM_EXTREMA=1;; esac
+    case "$mode" in saturation|auto) export AS_SIMD_WORD_UNIFORM_SATURATION=1;; esac
   else
     set -- --enable simd "$@"
   fi
@@ -72,7 +80,13 @@ for mode in $modes; do
     "$asc" "corpora/map-fusion/$file.ts" --config none -O3 --use HANDWRITTEN="$hand" \
       --exportRuntime "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
 done
-if [ "$suite" = word-chain ]; then exit 0; fi
+case "$suite" in
+  word-chain|word-uniform) exit 0;;
+  masked)
+    node corpora/map-fusion/check-masked.mjs "$dir/control.wasm" "$dir/auto.wasm" "$dir/auto.wat"
+    node corpora/check.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/control.wasm" "$dir/auto.wasm"
+    exit 0;;
+esac
 if [ "$source" = statistics ]; then
   test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/auto.wat")" -eq 3
   countsInGroups() {

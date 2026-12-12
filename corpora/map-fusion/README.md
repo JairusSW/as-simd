@@ -80,6 +80,21 @@ The two AssemblyScript kernels each compile to a guarded fused loop.
 The check also includes an intermediate read twice, displaced overlaps,
 unaligned buffers, and partial writes before memory traps.
 
+At 1 MiB on M4 Max, the geometric mean of the two measurement orders
+gave the following rates in MiB/s of input. The host ran on AC power
+with background VM and desktop activity. [Raw samples](qualification-results/arm64).
+
+| Runtime | Luma, plain → fused | PCM, plain → fused | Fused vs. handwritten |
+| --- | ---: | ---: | ---: |
+| V8 | 15,438 → 37,736 | 15,381 → 36,286 | 1.00× / 1.00× |
+| JavaScriptCore | 15,810 → 37,958 | 16,096 → 37,188 | 0.99× / 1.00× |
+| Wago | 12,253 → 17,648 | 11,990 → 18,277 | 1.00× / 1.03× |
+
+At 64 KiB, the fused rates were 2.13–2.19× plain SIMD on V8,
+2.80–2.92× on JavaScriptCore, and 1.42–1.54× on Wago. The
+JavaScriptCore version also reached 1.14–1.23× the handwritten loop
+at that size. The handwritten implementation uses one-vector iterations.
+
 ## Fusing in-place stages with SIMD disabled
 
 The packed-word optimizer can carry intermediate versions of a destination through a chain. A stage can consume the previous version in the same iteration, and only the final version of each destination is stored. Exact in-place inputs stay on the fused path when all reads of their original contents occur by the first write. Partial overlaps, aliases that expose a write to a subsequent external read, and potentially trapping spans use the original loops.
@@ -110,6 +125,38 @@ The 1 MiB Ryzen 7 7800X3D run used Node 26.10.0, Bun 1.3.14 and Wago. The JavaSc
 | Wago | 1,257 → 1,473 | 2,250 → 2,952 | 1,178 → 1,346 |
 
 On Ryzen, Wago gained **14–31%** at 1 MiB and **15–31%** at 64 KiB. The JavaScript engines gained on luma at both sizes and lost 12–13% on 1 MiB float blending. The fused scalar paths reached 0.12–0.39× plain SIMD at 1 MiB. The captures used prior SWAR at `d012ead9` and fused SWAR at `5b70dd2d`. Build from `1f936802` to verify the archived hashes with the measured transform and harness.
+
+### Constant bounds in fused SWAR
+
+The `word-uniform` suite forces packed map fusion and compares the
+constant min/max and unsigned saturation rules separately and together.
+At 1 MiB on M4, enabling both gave these rates in MiB/s against the
+same fused loops with both rules off:
+
+| Runtime | PCM | Luma | Float |
+| --- | ---: | ---: | ---: |
+| V8 | 2,693 → 2,867 | 6,563 → 6,921 | 3,995 → 3,994 |
+| JavaScriptCore | 2,749 → 2,960 | 6,643 → 7,034 | 3,928 → 3,926 |
+| Wago | 1,990 → 2,224 | 4,640 → 5,167 | 1,954 → 1,949 |
+
+The paired results show 5–12% gains on the integer chains and roughly
+steady float performance. Each rule remains opt-in independently.
+[Component and combined samples](qualification-results/arm64).
+
+```sh
+arch=arm64
+for suite in masked word-uniform; do
+  for engine in v8 jsc wago; do
+    sh corpora/map-fusion/build.sh "$arch-$engine" "$suite"
+  done
+done
+out=build/map-qualification/results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: masked maps and constant SWAR arithmetic' -- \
+  sh -ec 'for suite in masked word-uniform; do
+    AS_SIMD_MAP_SUITE="$suite" sh corpora/map-fusion/measure.sh "$1" "$2" "$3" "$4" 65536 1048576
+  done' sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
+```
 
 ```sh
 npm run build:transform

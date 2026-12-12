@@ -6,7 +6,7 @@ import { VectorMapFusion } from "../../transform/lib/map-fusion.js";
 const [plain, automatic, text] = process.argv.slice(2);
 const compare = async (modules, names) => {
   const instances = await Promise.all(modules.map(async bytes =>
-    (await WebAssembly.instantiate(bytes)).instance.exports));
+    (await WebAssembly.instantiate(bytes, { env: { abort() { throw Error("abort"); } } })).instance.exports));
   for (const name of names) {
     for (const [dst, a, mask, blocks] of [
       [2003, 3, 1001, 0], [2003, 3, 1001, 7], [2003, 3, 1001, 8], [2003, 3, 1001, 33],
@@ -31,8 +31,13 @@ const compare = async (modules, names) => {
 };
 
 const binaries = [plain, automatic].map(path => readFileSync(path));
-assert.equal((readFileSync(text, "utf8").match(/\bloop \$[^\s]+-as-simd-fused-map/g) ?? []).length, 2);
-await compare(binaries, ["maskedLuma", "maskedPcm"]);
+const kernels = ["maskedLuma", "maskedPcm"];
+const wat = readFileSync(text, "utf8");
+for (const kernel of kernels) {
+  const body = new RegExp(`^ \\(func \\$\\S*/${kernel} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
+  assert.match(body, /\bloop \$[^\s]+-as-simd-fused-map/, kernel);
+}
+await compare(binaries, kernels);
 
 // Keep both reads of the previous stage explicit in the IR. Binaryen can
 // otherwise merge them before the transform sees the AssemblyScript code.

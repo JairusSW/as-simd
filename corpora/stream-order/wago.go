@@ -48,6 +48,7 @@ func main() {
 	mapChain := len(os.Args) == 6 && (os.Args[5] == "map-chain" || os.Args[5] == "map-chain-hand4" || os.Args[5] == "map-clamp" || os.Args[5] == "map-clamp-hand4")
 	mapReduction := len(os.Args) == 6 && (os.Args[5] == "map-reduction" || os.Args[5] == "map-reduction4" ||
 		os.Args[5] == "map-statistics" || os.Args[5] == "map-statistics-packed")
+	mapMasks := len(os.Args) == 6 && (os.Args[5] == "map-masked" || os.Args[5] == "map-word-uniform")
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
@@ -254,6 +255,12 @@ func main() {
 		case "map-statistics", "map-statistics-packed":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"pcmStatistics", "lumaStatistics", "floatStatistics"}
+		case "map-masked":
+			profiles = []string{"plain", "hand", "control", "auto"}
+			kernels = []string{"maskedLuma", "maskedPcm"}
+		case "map-word-uniform":
+			profiles = []string{"control", "extrema", "saturation", "auto"}
+			kernels = []string{"pcmMixChain", "lumaMaskChain", "floatBlendChain"}
 		case "map-fusion", "map-fusion-hand4", "map-chain", "map-chain-hand4", "map-clamp", "map-clamp-hand4":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			if suite == "map-fusion-hand4" || suite == "map-chain-hand4" || suite == "map-clamp-hand4" {
@@ -379,7 +386,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
 			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -608,6 +615,6 @@ func main() {
 		}
 	}
 	if order == "check" {
-		fmt.Println("All Wago variants matched plain SIMD.")
+		fmt.Println("All Wago variants matched the reference profile.")
 	}
 }
