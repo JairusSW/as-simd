@@ -6,32 +6,35 @@ const [dir, ...requested] = process.argv.slice(2);
 const choices = requested.length ? requested : ["v8", "wago", "jsc"];
 for (const engine of choices) {
   const profiles = requested.length ? ["control", engine] : [engine + "-control", engine + "-auto"];
-  const pair = await Promise.all(profiles.map(async profile => {
-    const wasm = readFileSync(join(dir, "guards-" + profile + ".wasm"));
-    const { instance } = await WebAssembly.instantiate(wasm, { env: { abort() { throw Error("abort"); } } });
-    instance.exports.memory.grow(2);
-    return instance.exports;
-  }));
+  const pair = profiles.map(profile => new WebAssembly.Module(readFileSync(join(dir, "guards-" + profile + ".wasm"))));
   const bytes = Uint8Array.from({ length: 8192 }, (_, i) => (i * 17 + (i >> 7)) % 251);
   for (const chunks of [2, 4, 5]) {
     for (const counter of [0n, 0xffffffffn, 0xffffffffffffffffn]) {
       for (const mode of [0, 16, 64]) {
-        for (const [src, key, dst] of [
-          [1, 6145, 7007], [1, 6145, 1031], [1, 6145, 6147],
-          [7007, 6145, 5991], [1, 8192 - 17, 7007], [1, 6145, 8192 - 19],
-        ]) {
-          const observed = pair.map(exports => {
-            const base = exports.memory.buffer.byteLength - bytes.length;
-            const view = new Uint8Array(exports.memory.buffer, base);
+        const disjointAndAliased = [[1, 6145, 7007], [1, 6145, 1031], [1, 6145, 6147]];
+        const invalid = requested.length ? [[-1, 6145, 5991], [1, -1, 7007], [1, 6145, -1]] :
+          [[7007, 6145, 5991], [1, 8192 - 17, 7007], [1, 6145, 8192 - 19]];
+        for (const [src, key, dst] of [...disjointAndAliased, ...invalid]) {
+          const observed = pair.map(module => {
+            // A trap can leave the AssemblyScript shadow stack unbalanced.
+            // Start each raw call with fresh runtime state.
+            const { exports: api } = new WebAssembly.Instance(module, { env: { abort() { throw Error("abort"); } } });
+            if (!requested.length) api.memory.grow(2);
+            // Pin boxed fallback inputs and outputs away from allocator growth.
+            const base = requested.length ? api.__pin(api.__new(bytes.length, 1)) : api.memory.buffer.byteLength - bytes.length;
+            const view = new Uint8Array(api.memory.buffer, base, bytes.length);
             view.set(bytes);
+            // An allocation during the compressor cannot make this address valid.
+            const address = offset => offset === -1 ? 0xffff0000 : base + offset;
             let trapped = false;
             try {
-              exports["compress" + chunks + "Chunks"](base + src, base + key, counter, mode, base + dst);
+              api["compress" + chunks + "Chunks"](address(src), address(key), counter, mode, address(dst));
             } catch (error) {
-              assert.ok(error instanceof WebAssembly.RuntimeError);
+              assert.ok(error instanceof WebAssembly.RuntimeError, `${engine}/${chunks} at ${src},${key},${dst}: ${error}`);
               trapped = true;
             }
-            return { trapped, bytes: view.slice() };
+            // The control may grow memory while allocating boxed vectors.
+            return { trapped, bytes: new Uint8Array(api.memory.buffer, base, bytes.length).slice() };
           });
           assert.deepEqual(...observed, engine + " at " + chunks + " chunks");
         }

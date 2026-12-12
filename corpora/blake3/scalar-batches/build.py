@@ -151,7 +151,7 @@ def main():
         for label, mode in guards.items():
             settings = dict(env, AS_SIMD_TARGET=arch, AS_SIMD_ENGINE="v8", AS_SIMD_BLAKE_SCALAR_BATCH=mode)
             subprocess.run(["node_modules/.bin/asc", test, "--config", "none", "--enable", "bulk-memory",
-                            "--disable", "simd", "-O3", "--transform", "./transform",
+                            "--disable", "simd", "-O3", "--exportRuntime", "--transform", "./transform",
                             "-o", out / f"guards-{label}.wasm"], check=True, env=settings)
         subprocess.run(["node", "corpora/blake3/scalar-batches/check-guards.mjs", out, "arm-calls", "arm-local"], check=True)
         subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "scalar-arm64"], check=True)
