@@ -76,7 +76,8 @@ func main() {
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	adlerGroups := len(os.Args) == 6 &&
-		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise")
+		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
+			os.Args[5] == "adler-word-locals")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
@@ -264,6 +265,9 @@ func main() {
 			kernels = []string{"encodeStored"}
 		case "adler-pairwise":
 			profiles = []string{"plain", "control", "auto"}
+			kernels = []string{"encodeStored"}
+		case "adler-word-locals":
+			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodeStored"}
 		case "byte-dots":
 			profiles = []string{"plain", "hand", "control", "auto"}

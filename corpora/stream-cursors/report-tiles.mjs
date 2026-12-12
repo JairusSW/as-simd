@@ -38,6 +38,7 @@ const suiteProfiles = {
   "word-captures": ["plain", "hand", "control", "captures", "lanes", "wide", "full"],
   "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
   "word-lane-algebra": ["plain", "hand", "control", "core", "compare", "all"],
+  "adler-word-locals": ["plain", "control", "auto", "hand"],
   "adler-pairwise": ["plain", "control", "auto"],
   "adler-groups": ["plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"],
   "byte-dots": ["plain", "hand", "control", "auto"],
@@ -67,7 +68,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise)|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words))-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals)|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words))-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;

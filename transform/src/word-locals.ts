@@ -34,6 +34,7 @@ export function separateShadowedVectors(
   parameters: ReadonlySet<string>,
   prefix: string,
   isVector: (declaration: VariableDeclaration) => boolean,
+  distinguishSiblings: boolean,
 ): void {
   const parents = new WeakMap<Node, Node>();
   const bindings = new Map<string, VariableDeclaration[]>();
@@ -60,22 +61,14 @@ export function separateShadowedVectors(
     return undefined;
   };
   let next = 0;
-  for (const [name, group] of bindings) {
-    if (parameters.has(name) || group.length !== 2 || !group.every(isVector))
-      continue;
-    const outer = group.find((node) => scopeOf(node) === body);
-    if (!outer) continue;
-    const inner = group.find((node) => node !== outer)!;
-    const scope = scopeOf(inner);
-    if (!scope || scope === body) continue;
-
-    const occurrences = [inner.name];
+  const rename = (name: string, declaration: VariableDeclaration, scope: BlockStatement): void => {
+    const occurrences = [declaration.name];
     let uncertain = false;
     walk(scope, (node, parent) => {
       if (
         !(node instanceof IdentifierExpression) ||
         node.text !== name ||
-        node === inner.name
+        node === declaration.name
       )
         return;
       if (
@@ -84,7 +77,7 @@ export function separateShadowedVectors(
       )
         return;
       if (
-        node.range.start < inner.range.end ||
+        node.range.start < declaration.range.end ||
         !(
           (parent instanceof CallExpression && parent.args.includes(node)) ||
           (parent instanceof BinaryExpression &&
@@ -101,6 +94,23 @@ export function separateShadowedVectors(
       const replacement = prefix + "Lexical" + next++;
       for (const node of occurrences) node.text = replacement;
     }
+  };
+  for (const [name, group] of bindings) {
+    if (parameters.has(name) || group.length < 2) continue;
+    const scopes = group.map(scopeOf);
+    if (distinguishSiblings && scopes.every(scope => scope instanceof BlockStatement) &&
+        scopes.every((scope, i) => scopes.slice(0, i).every(previous =>
+          previous.range.end <= scope.range.start || scope.range.end <= previous.range.start))) {
+      // No declaration can shadow any of the others. A scalar in a sibling
+      // block should not prevent this vector from living in word locals.
+      for (const [i, declaration] of group.entries())
+        if (isVector(declaration)) rename(name, declaration, scopes[i]);
+      continue;
+    }
+    if (group.length !== 2 || !group.every(isVector) || !scopes.includes(body)) continue;
+    const i = scopes[0] === body ? 1 : 0;
+    const inner = scopes[i];
+    if (inner && inner !== body) rename(name, group[i], inner);
   }
 }
 

@@ -1,0 +1,61 @@
+import { BinaryExpression, CallExpression, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, PropertyAccessExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { genericLaneType } from "./source-tree.js";
+export function wordLaneRead(call, injected) {
+    const member = call.expression;
+    if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
+        !injected.includes(member.expression.text) || call.args.length !== 2)
+        return;
+    const ns = member.expression.text;
+    const operation = member.property.text;
+    let type;
+    if (ns === "v128" && operation === "extract_lane") {
+        type = genericLaneType(call);
+    }
+    else if (!call.typeArguments?.length) {
+        const bits = /^i(8|16|32|64)x\d+$/.exec(ns)?.[1];
+        if ((bits === "8" || bits === "16") && /^extract_lane_[su]$/.test(operation))
+            type = (operation.endsWith("_s") ? "i" : "u") + bits;
+        else if ((bits === "32" || bits === "64") && operation === "extract_lane")
+            type = "i" + bits;
+        else if ((ns === "f32x4" || ns === "f64x2") && operation === "extract_lane")
+            type = ns.slice(0, 3);
+    }
+    if (!type || !/^(?:[iu](?:8|16|32|64)|f(?:32|64))$/.test(type))
+        return;
+    const [input, index] = call.args;
+    if (!(index instanceof IntegerLiteralExpression))
+        return;
+    const width = Number(type.slice(1)), lane = i64_to_f64(index.value);
+    if (!Number.isInteger(lane) || lane < 0 || lane >= 128 / width)
+        return;
+    return { input, type, width, lane };
+}
+export function horizontalWordSum(helper, injected) {
+    if (!helper || helper.params.length !== 1 || helper.writes.length ||
+        (helper.returnType !== "i32" && helper.returnType !== "u32"))
+        return false;
+    const [parameter] = helper.params;
+    let lanes = 0;
+    function visit(expr) {
+        if (expr instanceof ParenthesizedExpression)
+            return visit(expr.expression);
+        if (expr instanceof BinaryExpression)
+            return expr.operator === 81 && visit(expr.left) && visit(expr.right);
+        if (!(expr instanceof CallExpression))
+            return false;
+        if (expr.expression instanceof IdentifierExpression && !expr.typeArguments?.length &&
+            expr.args.length === 1 && /^(i32|u32)$/.test(expr.expression.text) &&
+            expr.expression.text !== parameter)
+            return visit(expr.args[0]);
+        const read = wordLaneRead(expr, injected);
+        if (!read || read.width !== 32 || !/^[iu]/.test(read.type) ||
+            !(read.input instanceof IdentifierExpression) || read.input.text !== parameter)
+            return false;
+        const bit = 1 << read.lane;
+        if (lanes & bit)
+            return false;
+        lanes |= bit;
+        return true;
+    }
+    return visit(helper.result) && lanes === 15;
+}

@@ -205,25 +205,60 @@ export function captureIndexedSplat(src: usize, dst: usize, block: u32): void {
 }
 `);
 
+const scalarFixture = `
+function sumWords(a: v128): u32 {
+  return u32((i32x4.extract_lane(a, 2) + i32x4.extract_lane(a, 0)) +
+    (i32x4.extract_lane(a, 3) + i32x4.extract_lane(a, 1)));
+}
+function repeatedLane(a: v128): i32 {
+  return i32x4.extract_lane(a, 0) + i32x4.extract_lane(a, 1) +
+    i32x4.extract_lane(a, 0) + i32x4.extract_lane(a, 3);
+}
+export function scalarSibling(src: usize, branch: bool): u32 {
+  if (branch) {
+    const value = load<u32>(src);
+    return value ^ 17;
+  } else {
+    const value = v128.load(src);
+    return sumWords(i32x4.add(value, value));
+  }
+}
+export function readLanes(src: usize, dst: usize): void {
+  const value = v128.load(src);
+  store<i8>(dst, i8x16.extract_lane_s(value, 13));
+  store<u16>(dst, v128.extract_lane<u16>(value, 6), 1);
+  store<i32>(dst, i32x4.extract_lane(value, 1), 3);
+  store<i64>(dst, i64x2.extract_lane(value, 1), 7);
+  store<f32>(dst, f32x4.extract_lane(value, 3), 15);
+  store<f64>(dst, v128.extract_lane<f64>(value, 1), 19);
+}
+export function readPartialSum(src: usize): i32 {
+  const value = v128.load(src);
+  return repeatedLane(value);
+}
+`;
+writeFileSync(path, readFileSync(path, "utf8") + scalarFixture);
+
 async function compile(profile) {
   const file = dir + "/" + profile + ".wasm";
   const native = profile === "native";
   const arithmetic = ["fused-add", "lanes", "carry", "rotate"].includes(profile);
-  const locals = arithmetic || ["locals", "scopes", "helpers"].includes(profile);
+  const locals = arithmetic || ["locals", "scopes", "helpers", "scalar-reads"].includes(profile);
   const reuse = locals || profile === "reuse";
   const assignments = reuse || profile === "assignments";
   execFileSync("node_modules/.bin/asc", [path, "--config", "none", "-O3",
     ...(native ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"]),
-    ...(profile === "helpers" ? ["--textFile", dir + "/helpers.wat"] : []),
+    ...(["helpers", "scalar-reads"].includes(profile) ? ["--textFile", dir + "/" + profile + ".wat"] : []),
     "-o", file], {
     env: { ...process.env,
       AS_SIMD_WORD_VALUES: assignments || profile === "fused" ? "1" : "0",
       AS_SIMD_WORD_ASSIGNMENTS: assignments ? "1" : "0",
       AS_SIMD_WORD_REUSE_RESULTS: reuse ? "1" : "0",
       AS_SIMD_WORD_LOCALS: locals ? "1" : "0",
-      AS_SIMD_WORD_LOCAL_SCOPES: profile === "scopes" ? "1" : "0",
+      AS_SIMD_WORD_LOCAL_SCOPES: ["scopes", "scalar-reads"].includes(profile) ? "1" : "0",
+      AS_SIMD_WORD_SCALAR_READS: profile === "scalar-reads" ? "1" : "0",
       AS_SIMD_WORD_HELPERS: profile === "helpers" ? "1" : "0",
-      AS_SIMD_WORD_MASK_HELPERS: profile === "helpers" ? "1" : "0",
+      AS_SIMD_WORD_MASK_HELPERS: ["helpers", "scalar-reads"].includes(profile) ? "1" : "0",
       AS_SIMD_WORD_ADD32: arithmetic ? profile === "fused-add" ? "fused" : profile : "",
       AS_SIMD_WORD_ROTATE32: profile === "rotate" ? "scalar" : "",
     },
@@ -240,6 +275,7 @@ const reuse = await compile("reuse");
 const locals = await compile("locals");
 const scopes = await compile("scopes");
 const helpers = await compile("helpers");
+const scalarReads = await compile("scalar-reads");
 const helpersText = readFileSync(dir + "/helpers.wat", "utf8");
 for (const name of ["captureSplat", "captureIndexedSplat"]) {
   const capture = new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(helpersText)?.[0] ?? "";
@@ -253,6 +289,24 @@ assert.notDeepEqual(reuse.bytes, assignments.bytes);
 assert.notDeepEqual(assignments.bytes, fused.bytes);
 assert.notDeepEqual(fused.bytes, scalar.bytes);
 const input = Uint8Array.from({ length: 32 }, (_, i) => (i * 239 + 133) & 255);
+const scalarReadResults = [native.api, locals.api, scalarReads.api].map(api => {
+  const start = api.space();
+  const bytes = new Uint8Array(api.memory.buffer);
+  bytes.set(input, start);
+  api.readLanes(start, start + 32);
+  assert.throws(() => api.readLanes(bytes.length - 8, start + 32), WebAssembly.RuntimeError);
+  return [
+    api.scalarSibling(start, 0), api.scalarSibling(start, 1),
+    api.readPartialSum(start), bytes.slice(start + 32, start + 59),
+  ];
+});
+for (const result of scalarReadResults.slice(1)) assert.deepEqual(result, scalarReadResults[0]);
+const scalarReadsText = readFileSync(dir + "/scalar-reads.wat", "utf8");
+for (const name of ["scalarSibling", "readLanes"]) {
+  const body = new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(scalarReadsText)?.[0];
+  assert.ok(body);
+  assert.doesNotMatch(body, /call \S*\/__new|call \S*extract_lane/);
+}
 function runHelpers(api) {
   const start = api.space();
   const bytes = new Uint8Array(api.memory.buffer);

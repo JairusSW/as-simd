@@ -12,6 +12,7 @@ import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
+import { horizontalWordSum, wordLaneRead } from "./word-scalar-reads.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const nontrappingMapLane = /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
 const operations = new Map([
@@ -536,6 +537,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
+    const scalarReads = process.env["AS_SIMD_WORD_SCALAR_READS"] === "1";
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
     const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
         (tunedWords ? "1" : "0")) === "1";
@@ -644,7 +646,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 scalars.set(p.name.text, p.type.name.identifier.text);
         }
         if (splitLocals && wordProfileEnabled("AS_SIMD_WORD_LOCAL_SCOPES") && fn.body instanceof BlockStatement)
-            separateShadowedVectors(fn.body, seen, prefix, vectorDeclaration);
+            separateShadowedVectors(fn.body, seen, prefix, vectorDeclaration, scalarReads);
         let nested = false;
         const scopes = new WeakMap();
         walk(fn.body, (n, parent) => {
@@ -787,6 +789,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 : undefined;
             const reductionCall = countType ? node.args[0] : node;
             const maskHelper = !pairInput ? findHelper(reductionCall, maskHelpers) : undefined;
+            const sumHelper = scalarReads && packed && horizontalWordSum(maskHelper, injected) ? maskHelper : undefined;
+            const laneRead = scalarReads && packed && !pairInput ? wordLaneRead(node, injected) : undefined;
             const maskResult = maskHelper?.result;
             const helperReduce = maskResult instanceof CallExpression ? reduction(maskResult, injected) : undefined;
             const reduce = reduction(reductionCall, injected) ?? helperReduce;
@@ -799,7 +803,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     (reuse !== undefined && standaloneShuffles && packedShuffle(node, vectors))));
             if (previous && !value)
                 return;
-            if (!store && !reduce && !value) {
+            if (!store && !reduce && !value && !sumHelper && !laneRead) {
                 if (packed)
                     return;
                 const shuffle = standaloneShuffles && packedShuffle(node);
@@ -1355,7 +1359,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if (countType && !range)
                 return;
             let result;
-            if (range) {
+            if (sumHelper || laneRead) {
+                result = match(sumHelper ? node.args[0] : laneRead.input);
+            }
+            else if (range) {
                 if (helperReduce && (maskHelper?.returnType === "bool") !== (reductionType === "bool"))
                     return;
                 result = match(helperReduce ? reductionCall.args[0] : range.value);
@@ -1408,6 +1415,17 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const window = !wide && windows && store && wordWindow(node.args[1], injected);
             const rangeCall = range &&
                 `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
+            const scalarType = sumHelper?.returnType ?? laneRead?.type;
+            let scalarResult = sumHelper
+                ? `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
+                : undefined;
+            if (laneRead) {
+                const bit = laneRead.width * laneRead.lane;
+                const word = result + (bit < 64 ? "lo" : "hi");
+                const bits = `(${word} >> ${bit % 64})`;
+                scalarResult = laneRead.type === "f32" ? `reinterpret<f32>(u32(${bits}))` :
+                    laneRead.type === "f64" ? `reinterpret<f64>(${bits})` : `${scalarType}(${bits})`;
+            }
             const body = [
                 ...(wide ? [widerWindowStore(wide, prefix, result, storeInstruction, windowMode === "wide-load")] :
                     window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1")] : []),
@@ -1418,12 +1436,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         ? `${prefix}.remember(${result}hi); return ${result}lo;`
                         : value
                             ? `return ${resultExpression};`
-                            : range
-                                ? `return ${countType === "u32" ? `u32(${rangeCall})` : rangeCall};`
-                                : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
+                            : scalarResult
+                                ? `return ${scalarResult};`
+                                : range
+                                    ? `return ${countType === "u32" ? `u32(${rangeCall})` : rangeCall};`
+                                    : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
-                countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
+                scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
             const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
             let helper = helpers.get(key);
             if (!helper) {

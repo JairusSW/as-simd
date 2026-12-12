@@ -1,6 +1,6 @@
 import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, Node, PropertyAccessExpression, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
-export function separateShadowedVectors(body, parameters, prefix, isVector) {
+export function separateShadowedVectors(body, parameters, prefix, isVector, distinguishSiblings) {
     const parents = new WeakMap();
     const bindings = new Map();
     let nested = false;
@@ -28,27 +28,18 @@ export function separateShadowedVectors(body, parameters, prefix, isVector) {
         return undefined;
     };
     let next = 0;
-    for (const [name, group] of bindings) {
-        if (parameters.has(name) || group.length !== 2 || !group.every(isVector))
-            continue;
-        const outer = group.find((node) => scopeOf(node) === body);
-        if (!outer)
-            continue;
-        const inner = group.find((node) => node !== outer);
-        const scope = scopeOf(inner);
-        if (!scope || scope === body)
-            continue;
-        const occurrences = [inner.name];
+    const rename = (name, declaration, scope) => {
+        const occurrences = [declaration.name];
         let uncertain = false;
         walk(scope, (node, parent) => {
             if (!(node instanceof IdentifierExpression) ||
                 node.text !== name ||
-                node === inner.name)
+                node === declaration.name)
                 return;
             if (parent instanceof PropertyAccessExpression &&
                 parent.property === node)
                 return;
-            if (node.range.start < inner.range.end ||
+            if (node.range.start < declaration.range.end ||
                 !((parent instanceof CallExpression && parent.args.includes(node)) ||
                     (parent instanceof BinaryExpression &&
                         parent.operator === 101) ||
@@ -63,6 +54,24 @@ export function separateShadowedVectors(body, parameters, prefix, isVector) {
             for (const node of occurrences)
                 node.text = replacement;
         }
+    };
+    for (const [name, group] of bindings) {
+        if (parameters.has(name) || group.length < 2)
+            continue;
+        const scopes = group.map(scopeOf);
+        if (distinguishSiblings && scopes.every(scope => scope instanceof BlockStatement) &&
+            scopes.every((scope, i) => scopes.slice(0, i).every(previous => previous.range.end <= scope.range.start || scope.range.end <= previous.range.start))) {
+            for (const [i, declaration] of group.entries())
+                if (isVector(declaration))
+                    rename(name, declaration, scopes[i]);
+            continue;
+        }
+        if (group.length !== 2 || !group.every(isVector) || !scopes.includes(body))
+            continue;
+        const i = scopes[0] === body ? 1 : 0;
+        const inner = scopes[i];
+        if (inner && inner !== body)
+            rename(name, group[i], inner);
     }
 }
 export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoint) {
