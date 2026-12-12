@@ -582,7 +582,7 @@ The same pass can fuse a SIMD sum or peak with an integer lane count over the ou
 
 For independent outputs, the x64 V8, JavaScriptCore, and Wago speed profiles fuse two adjacent SIMD loops that share an input. At 1 KiB and above, a group of four vectors feeds both outputs from the same loads. The original loops handle overlapping buffers and accesses that could trap. [Independent-output fixtures and throughput](corpora/map-fanout).
 
-The ARM64 Wago and x64 V8 speed profiles forward intermediate vectors between adjacent passes. The x64 speed profiles and ARM64 Wago can also fuse two producers with a third pass that reads both outputs. Eligible two-pass loops allow exact input and output aliases once the last original read is complete. [Dependent-output fixtures and throughput](corpora/map-fanout#dependent-output-passes).
+The ARM64 Wago, x64 V8, and x64 JavaScriptCore speed profiles forward intermediate vectors between adjacent passes. The x64 speed profiles and ARM64 Wago can also fuse two producers with a third pass that reads both outputs. Eligible two-pass loops allow exact input and output aliases once the last original read is complete. [Dependent-output fixtures and throughput](corpora/map-fanout#dependent-output-passes).
 
 ARM64 and x64 speed profiles also forward two dependent maps into a trailing vector summary and an independent 16-bit lane count. ARM64 packs four lane masks into one scalar popcount. x64 counts each mask directly. [PCM and luminance benchmarks](corpora/map-fanout#forwarding-output-into-statistics).
 

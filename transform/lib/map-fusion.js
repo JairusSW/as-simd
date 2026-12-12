@@ -431,7 +431,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const nativeForward = nativeBuild && knownEngine;
         const armForward = nativeForward && target === "arm64";
         const armOrdinary = armForward && engine !== "jsc";
-        const x64Ordinary = nativeForward && target === "x64" && engine === "v8";
+        const x64Ordinary = nativeForward && target === "x64" && (engine === "v8" || engine === "jsc");
         const tunedJoin = nativeForward && (target === "x64" || engine === "wago") && (join === undefined || join === "1");
         this.tunedForwardReduction = nativeBuild && (knownEngine || engine === undefined) && reduction === undefined;
         this.forwardReduction = reduction === "1" || reduction === "pack" ? reduction :

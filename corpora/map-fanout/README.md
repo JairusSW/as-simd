@@ -107,9 +107,9 @@ The x64 runs use `AS_SIMD_FORWARD_LAYOUT=grouped` and
 `AS_SIMD_FORWARD_HAND=2`.
 [Separate-buffer samples](forward-results/x64-tuned), [in-place samples](forward-results/x64-final-input).
 
-The x64 V8 speed profile groups two dependent passes and permits exact
-runtime aliases for their inputs and outputs once the original reads
-are complete. At 1 MiB, the final-input guard reached **1.62–1.85×** the
+The x64 V8 and JavaScriptCore speed profiles group two dependent passes
+and permit exact runtime aliases for their inputs and outputs once the
+original reads are complete. At 1 MiB in V8, the final-input guard reached **1.62–1.85×** the
 disjoint-only schedule on in-place calls. Separate-buffer calls stayed
 within 2% with the guard enabled across all three sizes. With separate
 buffers, grouped forwarding ran **1.58–1.79×** the previous optimizer
@@ -117,6 +117,13 @@ at 1 MiB.
 [In-place guard](forward-results/x64-v8-final-input-guard),
 [separate-buffer guard](forward-results/x64-v8-separate-guard),
 [previous optimizer comparison](forward-results/x64-v8-separate-preset).
+
+At 1 MiB in JavaScriptCore, grouped forwarding with separate buffers
+reached **1.77–1.80×** the previous optimizer. Across 4 KiB, 64 KiB,
+and 1 MiB, separately testing the alias guard changed throughput by
+at most 1.4%.
+[JavaScriptCore forwarding comparison](forward-results/x64-jsc-separate-preset),
+[alias-guard comparison](forward-results/x64-jsc-separate-guard).
 
 ### Two producers feeding a third output
 
