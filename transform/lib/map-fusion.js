@@ -363,7 +363,8 @@ function mapWord(m, expr, lane, load) {
         default: throw new Error("Unsupported packed map operation");
     }
 }
-const outputSchedules = new Set(["1", "4", "mixed", "extract", "words", "words2", "word-pack"]);
+const outputSchedules = new Set(["1", "4", "mixed", "extract", "words", "words2", "word-pack",
+    "word-extract", "word-gather"]);
 class SubstituteLoad extends ExpressionRewriter {
     replace(value, privateLoads) {
         this.replacements = privateLoads;
@@ -617,16 +618,34 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         const replace = new SubstituteLoad(m);
         const packed = packedReductionSlots(groupForward && this.forwardReduction === "pack" ? reductions : [], slot);
-        const arithmetic = schedule === "words" || schedule === "words2" || schedule === "word-pack";
+        const gatherWords = schedule === "word-gather";
+        const arithmetic = schedule === "words" || schedule === "words2" || schedule === "word-pack" ||
+            schedule === "word-extract" || gatherWords;
         const rawWords = schedule === "mixed" || schedule === "words" || schedule === "words2";
         const packWords = schedule === "word-pack";
         const eligible = stages.map(stage => sharedWordMap(stage.value, arithmetic));
         const useWords = (arithmetic || rawWords || schedule === "extract") && eligible.includes(false);
-        const vectorSources = useWords && rawWords
+        const vectorSources = useWords && (rawWords || gatherWords)
             ? new Set(stages.flatMap((stage, i) => eligible[i] ? [] : stage.sources))
             : new Set(sources);
-        const preload = (offset) => [...vectorSources]
-            .map(src => m.local.set(vectors.get(src), m.v128.load(offset, 1, cursor(src))));
+        const wordSources = new Map();
+        if (gatherWords && useWords) {
+            for (const [i, stage] of stages.entries()) {
+                if (!eligible[i])
+                    continue;
+                for (const src of stage.sources)
+                    if (!wordSources.has(src))
+                        wordSources.set(src, [slot(b.i64), slot(b.i64)]);
+            }
+        }
+        const preload = (offset) => [
+            ...[...wordSources].flatMap(([src, words]) => words.map((word, lane) => m.local.set(word, m.i64.load(offset + lane * 8, 1, cursor(src))))),
+            ...[...vectorSources].map(src => {
+                const words = wordSources.get(src);
+                const value = words ? m.i64x2.replace_lane(m.i64x2.splat(m.local.get(words[0], b.i64)), 1, m.local.get(words[1], b.i64)) : m.v128.load(offset, 1, cursor(src));
+                return m.local.set(vectors.get(src), value);
+            }),
+        ];
         const emit = (offset) => [
             ...preload(offset),
             ...stages.flatMap((stage, i) => {
@@ -639,6 +658,9 @@ export class VectorMapFusion extends ExpressionRewriter {
                     let next = 0;
                     const load = () => {
                         const src = stage.sources[next++];
+                        const words = wordSources.get(src);
+                        if (words)
+                            return m.local.get(words[lane], b.i64);
                         return rawWords ? m.i64.load(offset + lane * 8, 1, cursor(src)) :
                             m.i64x2.extract_lane(vector(src), lane);
                     };

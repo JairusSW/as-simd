@@ -5,14 +5,18 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice(2);
-assert.ok(mode === undefined || ["--direct", "--preset", "--join", "--statistics", "--fingerprint"].includes(mode));
+assert.ok(mode === undefined ||
+  ["--direct", "--preset", "--join", "--statistics", "--fingerprint", "--fingerprint-sources"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
-const fingerprint = mode === "--fingerprint";
+const sharedSources = mode === "--fingerprint-sources";
+const fingerprint = mode === "--fingerprint" || sharedSources;
 const joined = mode === "--join";
 const statistics = mode === "--statistics";
 const extended = joined || statistics;
-const profiles = fingerprint
+const profiles = sharedSources
+  ? ["plain", "hand-words", "hand-gather", "grouped", "words", "word-pack", "word-extract", "word-gather"]
+  : fingerprint
   ? ["plain", "hand4", "hand-words", "grouped", "words2", "words", "word-pack"]
   : extended
   ? ["plain", "control", "hand4", joined ? "interleaved" : "packed", "default"]
@@ -43,7 +47,8 @@ for (const file of readdirSync(results)) {
   const bytes = Number(size);
   const calls = (mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432) / bytes;
   const inputMiB = calls * bytes / 1048576;
-  const modules = fingerprint ? "build/map-fanout/fingerprint" : process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
+  const modules = sharedSources ? "build/map-fanout/fingerprint-sources" :
+    fingerprint ? "build/map-fanout/fingerprint" : process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
   const moduleHash = profile => hash(join(modules, arch + "-" + engine, profile + ".wasm"));
   const orders = [file, file.replace("-forward-", "-reverse-")].map(read);
   pairs++;

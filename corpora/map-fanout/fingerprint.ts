@@ -22,7 +22,21 @@ const SEED: u64 = 0x27d4eb2f165667c5;
     disjoint(dst, b, span) && disjoint(hashes, b, span);
 }
 
+@inline function gatherStep(dst: usize, hashes: usize, a: usize, b: usize, off: usize, audio: bool): void {
+  const lo = load<u64>(a + off), hi = load<u64>(a + off, 8);
+  const otherLo = audio ? load<u64>(b + off) : 0, otherHi = audio ? load<u64>(b + off, 8) : 0;
+  const x = i64x2.replace_lane(i64x2.splat(lo), 1, hi);
+  const y = i64x2.replace_lane(i64x2.splat(otherLo), 1, otherHi);
+  v128.store(dst + off, audio ? i16x8.add_sat_s(x, y) : i8x16.add_sat_u(x, i8x16.splat(24)));
+  store<u64>(hashes + off, audio ? (lo - otherLo) * PRIME : (lo ^ SEED) * PRIME + SEED);
+  store<u64>(hashes + off, audio ? (hi - otherHi) * PRIME : (hi ^ SEED) * PRIME + SEED, 8);
+}
+
 @inline function step(dst: usize, hashes: usize, a: usize, b: usize, off: usize, audio: bool): void {
+  if (HAND == 3) {
+    gatherStep(dst, hashes, a, b, off, audio);
+    return;
+  }
   const x = v128.load(a + off);
   const y = audio ? v128.load(b + off) : x;
   v128.store(dst + off, audio ? i16x8.add_sat_s(x, y) : i8x16.add_sat_u(x, i8x16.splat(24)));

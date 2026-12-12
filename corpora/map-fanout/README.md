@@ -489,3 +489,25 @@ At 64 KiB on Ryzen JavaScriptCore, the default image loop reached
 the default was 1.16× and 1.21× grouped SIMD, and 1.20× and 1.35× the
 handwritten mixed loops. At 512 bytes the default reached 0.96–1.00×
 plain SIMD. [Default-build samples](fingerprint-default-results).
+
+#### Sharing input loads between register classes
+
+`word-extract` loads each shared input as a vector and extracts its
+two GP words for the fingerprint. `word-gather` loads the GP words
+and assembles the vector for the preview or PCM mix. Both store the
+fingerprint as two GP words. The existing `words` schedule loads the
+input separately for each register class, and `word-pack` also
+assembles the fingerprint into a vector before storing it.
+
+```sh
+npm run build:transform
+arch=x64
+AS_SIMD_FINGERPRINT_SUITE=sources sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+out=build/map-fanout/fingerprint-sources/results-x64
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: shared fingerprint inputs' -- \
+  sh corpora/map-fanout/measure.sh "$arch" jsc build/twitter.min.json "$out" --fingerprint-sources
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-sources
+```
+
+Use `arm64` on Apple Silicon. The Wago suite uses the stream runner
+with support for `map-fingerprint-sources`.
