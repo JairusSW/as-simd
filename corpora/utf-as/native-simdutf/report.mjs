@@ -25,10 +25,16 @@ const median = values => {
   assert.ok(values.every(value => Number.isFinite(value) && value > 0));
   return values.toSorted((a, b) => a - b)[4];
 };
+const fixturesByDirection = new Map();
 for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
   const data = orders.map(order => read(engine, order));
   for (const direction of directions) for (const fixture of fixtures) {
     const reference = data[0].find(row => row.fixture === fixture && row.direction === direction);
+    const key = `${direction}/${fixture}`;
+    const footprint = ["arch", "profile", "inputSha256", "stockSha256", "nativeSha256", "nativeBackend", "bytes", "count"]
+      .map(field => reference[field]);
+    if (fixturesByDirection.has(key)) assert.deepEqual(footprint, fixturesByDirection.get(key), key);
+    else fixturesByDirection.set(key, footprint);
     const rates = {};
     for (const name of names) {
       const times = data.map(rows => {
