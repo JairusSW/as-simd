@@ -1,11 +1,14 @@
 import {
   BinaryExpression, BlockStatement, CallExpression, CommonFlags, Expression,
   ExpressionStatement, FloatLiteralExpression, ForStatement, FunctionDeclaration,
-  IdentifierExpression, IfStatement, IntegerLiteralExpression, Node, Statement, Token,
+  IdentifierExpression, IfStatement, IntegerLiteralExpression, Node, ParenthesizedExpression,
+  PropertyAccessExpression, Statement, Token,
   UnaryPostfixExpression, UnaryPrefixExpression, VariableDeclaration, VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType, walk } from "./source-tree.js";
 import { simdTarget } from "./target.js";
+import { wordLaneRead } from "./word-scalar-reads.js";
+import type { WordHelper } from "./word-helpers.js";
 
 export type WordMapLoad = { argument: number; step: number; word: string };
 export type WordMapStore = {
@@ -44,10 +47,8 @@ export function wordMapOffset(expr: Expression | null | undefined, index?: strin
   return cursor !== undefined && (index === undefined || cursor === index);
 }
 
-function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: ReadonlySet<string>,
-  stores: ReadonlyMap<CallExpression, WordMapStore>) {
-  if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement) || loop.body.statements.length !== 2)
-    return;
+function wordFor(loop: Statement) {
+  if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement)) return;
   const index = oneDeclaration(loop.initializer);
   if (!index || !simpleType(index.type ?? undefined, "u32") || !literal(index.initializer, 0)) return;
   const i = index.name.text;
@@ -56,15 +57,22 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
       !((incrementor instanceof UnaryPostfixExpression || incrementor instanceof UnaryPrefixExpression) &&
         incrementor.operator === Token.Plus_Plus && name(incrementor.operand) === i)) return;
   const blocks = name(condition.right);
-  if (blocks === undefined || !bounds.has(blocks)) return;
-  const [offset, statement] = loop.body.statements;
+  if (blocks === undefined) return;
+  return { i, blocks, statements: loop.body.statements };
+}
+
+function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: ReadonlySet<string>,
+  stores: ReadonlyMap<CallExpression, WordMapStore>) {
+  const form = wordFor(loop);
+  if (!form || !bounds.has(form.blocks) || form.blocks === form.i || form.statements.length !== 2) return;
+  const { i, blocks, statements: [offset, statement] } = form;
   const declaration = oneDeclaration(offset);
   if (!declaration || !(declaration.flags & CommonFlags.Const) || !wordMapOffset(declaration.initializer, i)) return;
   const pointer = (expr: Expression) => {
     if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus) return;
     const left = name(expr.left), right = name(expr.right);
     const p = right === declaration.name.text ? left : left === declaration.name.text ? right : undefined;
-    return p !== undefined && pointers.has(p) ? p : undefined;
+    return p !== undefined && p !== i && p !== declaration.name.text && pointers.has(p) ? p : undefined;
   };
   const call = statement instanceof ExpressionStatement ? statement.expression : undefined;
   if (!(call instanceof CallExpression)) return;
@@ -89,10 +97,101 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
   return { blocks, dst, store, sources, scalars };
 }
 
+type MapCount = { blocks: string; pointer: string; total: string; mask?: string };
+
+function wordCall(expr: Expression | null, ns: string, method: string, args: number): CallExpression | undefined {
+  if (expr instanceof CallExpression && !expr.typeArguments?.length && expr.args.length === args &&
+      expr.expression instanceof PropertyAccessExpression && name(expr.expression.expression) === ns &&
+      expr.expression.property.text === method) return expr;
+  return undefined;
+}
+
+function wordPopulation(expr: Expression, parameter: string, injected: readonly string[]): boolean {
+  while (expr instanceof ParenthesizedExpression) expr = expr.expression;
+  if (!(expr instanceof CallExpression) || name(expr.expression) !== "u32" ||
+      expr.typeArguments?.length || expr.args.length !== 1) return false;
+  const sum = expr.args[0];
+  if (!(sum instanceof BinaryExpression) || sum.operator !== Token.Plus) return false;
+  let lanes = 0;
+  for (const term of [sum.left, sum.right]) {
+    if (!(term instanceof CallExpression) || name(term.expression) !== "popcnt" || term.args.length !== 1 ||
+        (term.typeArguments?.length && (term.typeArguments.length !== 1 ||
+          !["i64", "u64"].some(type => simpleType(term.typeArguments![0], type))))) return false;
+    const arg = term.args[0];
+    const lane = arg instanceof CallExpression && wordLaneRead(arg, injected);
+    if (!lane || (lane.type !== "i64" && lane.type !== "u64") || name(lane.input) !== parameter) return false;
+    lanes |= 1 << lane.lane;
+  }
+  return lanes === 3;
+}
+
+/** Capture the original count loop before portable vector lowering changes its calls. */
+export function wordMapCounts(fn: FunctionDeclaration, injected: readonly string[],
+  helpers: ReadonlyMap<string, WordHelper>, bindings: ReadonlySet<string>): Map<Statement, MapCount> {
+  const counts = new Map<Statement, MapCount>();
+  if (!(fn.body instanceof BlockStatement) || !injected.includes("v128")) return counts;
+  for (const loop of fn.body.statements) {
+    const form = wordFor(loop);
+    if (!form || form.blocks === form.i || form.statements.length > 3) continue;
+    const statements = form.statements.slice();
+    const first = oneDeclaration(statements[0] ?? null);
+    let offset: string | undefined;
+    if (first && first.flags & CommonFlags.Const && wordMapOffset(first.initializer, form.i)) {
+      offset = first.name.text;
+      if (offset === form.i) continue;
+      statements.shift();
+    }
+    const value = statements.length === 2 ? oneDeclaration(statements.shift()!) : undefined;
+    const update = statements[0] instanceof ExpressionStatement ? statements[0].expression : undefined;
+    if (statements.length !== 1 || !(update instanceof BinaryExpression) || update.operator !== Token.Plus_Equals) continue;
+    const total = name(update.left);
+    if (!total || total === form.i || total === offset || total === value?.name.text) continue;
+    let input: Expression | null;
+    if (value) {
+      if (!(value.flags & CommonFlags.Const) || !wordPopulation(update.right, value.name.text, injected)) continue;
+      input = value.initializer;
+    } else {
+      const call = update.right;
+      if (!(call instanceof CallExpression) || call.args.length !== 1 || call.typeArguments?.length) continue;
+      const target = name(call.expression);
+      const helper = target && !bindings.has(target) ? helpers.get(target) : undefined;
+      if (!helper || helper.params.length !== 1 || helper.writes.length ||
+          !wordPopulation(helper.result, helper.params[0], injected)) continue;
+      input = call.args[0];
+    }
+    let mask: string | undefined;
+    const and = injected.includes("i8x16") && wordCall(input, "v128", "and", 2);
+    if (and) {
+      const left = wordCall(and.args[0], "i8x16", "splat", 1);
+      const splat = left ?? wordCall(and.args[1], "i8x16", "splat", 1);
+      const maskValue = splat?.args[0];
+      if (!(maskValue instanceof IntegerLiteralExpression)) continue;
+      const byte = i64_to_f64(maskValue.value);
+      if (byte < 0 || byte > 127) continue;
+      mask = `0x${(BigInt(byte) * 0x0101010101010101n).toString(16)}`;
+      input = and.args[left ? 1 : 0];
+    }
+    const load = wordCall(input, "v128", "load", 1);
+    if (!load) continue;
+    const address = load.args[0];
+    if (!(address instanceof BinaryExpression) || address.operator !== Token.Plus) continue;
+    const isOffset = (arg: Expression) => {
+      while (arg instanceof ParenthesizedExpression) arg = arg.expression;
+      return offset !== undefined ? name(arg) === offset : wordMapOffset(arg, form.i);
+    };
+    const pointer = isOffset(address.right) ? name(address.left) :
+      isOffset(address.left) ? name(address.right) : undefined;
+    if (pointer && pointer !== form.i && pointer !== offset && pointer !== value?.name.text)
+      counts.set(loop, { blocks: form.blocks, pointer, total, mask });
+  }
+  return counts;
+}
+
 /** Share loads, forward results and eliminate overwritten stores in guarded map groups. */
 export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallExpression, WordMapStore>,
-  prefix: string, definitions: string[], parse: (text: string) => Statement): void {
-  if (stores.size < 2 || !(fn.body instanceof BlockStatement)) return;
+  prefix: string, definitions: string[], parse: (text: string) => Statement,
+  counts?: ReadonlyMap<Statement, MapCount>, joinMaps = true): boolean {
+  if (!(fn.body instanceof BlockStatement) || (!counts?.size && (!joinMaps || stores.size < 2))) return false;
   const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
   const bounds = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "u32")).map(p => p.name.text));
   const engine = process.env["AS_SIMD_ENGINE"];
@@ -106,6 +205,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     }
   });
   const body = fn.body.statements;
+  let fusedCount = false;
   for (let index = 0; index + 1 < body.length; index++) {
     const first = mapLoop(body[index], pointers, bounds, stores);
     if (!first) continue;
@@ -113,7 +213,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const stages = [first];
     const outputs = new Set([first.dst]);
     const forwarded = new Set<string>();
-    for (let i = index + 1; i < body.length && stages.length < 4; i++) {
+    for (let i = index + 1; joinMaps && i < body.length && stages.length < 4; i++) {
       const next = mapLoop(body[i], pointers, bounds, stores);
       if (!next || next.blocks !== first.blocks || (inputs.has(next.dst) && !outputs.has(next.dst))) break;
       const sources = [...next.sources.values()];
@@ -125,7 +225,14 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       outputs.add(next.dst);
       stages.push(next);
     }
-    if (stages.length < 2) continue;
+    const following = index + stages.length;
+    const candidate = counts?.get(body[following + 1]);
+    const seed = candidate && oneDeclaration(body[following]);
+    const count = candidate && seed?.name.text === candidate.total &&
+      seed.flags & CommonFlags.Let && simpleType(seed.type ?? undefined, "u32") &&
+      seed.initializer instanceof IntegerLiteralExpression && candidate.blocks === first.blocks &&
+      outputs.has(candidate.pointer) ? candidate : undefined;
+    if (stages.length < 2 && !count) continue;
     // Deep in-place saturation chains lost throughput on ARM64 V8 and JSC.
     // Keep these passes separate unless the deployment explicitly requests fusion.
     if (avoidLongSaturation && stages.length === 4 && outputs.size < stages.length &&
@@ -139,10 +246,12 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const disjoint = (a: string, d: string) => `((${end(a)}) <= u64(${d}) || (${end(d)}) <= u64(${a}))`;
     const destinations = [...outputs];
     const checks = [...new Set([...inputs, ...destinations])].map(pointer => `(${end(pointer)}) <= ${limit}`);
+    if (count) checks.unshift(`${first.blocks} >= 8`);
     destinations.forEach((dst, i) => {
       for (const previous of destinations.slice(0, i)) checks.push(disjoint(previous, dst));
     });
     const cached = new Map([...inputs].map((src, n) => [src, `${tag}Input${n}`]));
+    if (count) forwarded.add(count.pointer);
     const externalLoads = new Map([...cached].map(([src, loc]) => [src,
       `const ${loc}Lo = ${prefix}.low(${src} + ${offset});\nconst ${loc}Hi = ${prefix}.high(${src} + ${offset});`]));
     const deferLoads = stages.length > 2 || forwarded.size > 0;
@@ -164,7 +273,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         const separate = disjoint(dst, src);
         // At equal addresses each iteration touches the same block. An external
         // input can alias this output only if no later stage would see its writes.
-        checks.push(lastInputRead.get(src)! <= firstWrite.get(dst)!
+        checks.push(count && stages.length === 1 ? `(${dst} <= ${src} || ${separate})` :
+          lastInputRead.get(src)! <= firstWrite.get(dst)!
           ? `(${dst} == ${src} || ${separate})` : separate);
       }
     }
@@ -216,16 +326,30 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         calls.push(`${helper}(${args.join(", ")});`);
       }
     }
+    let countScratch = "", publish = "";
+    if (count) {
+      const output = produced.get(count.pointer)!;
+      const masked = (word: string) => count.mask ? `${word} & u64(${count.mask})` : word;
+      const last = `${tag}CountHi`, lo = `${tag}PopcountLo`, hi = `${tag}PopcountHi`;
+      countScratch = `let ${last}: u64 = 0; let ${lo}: u32 = 0; let ${hi}: u32 = 0;`;
+      calls.push(`${lo} += u32(popcnt<u64>(${masked(`${output}Lo`)}));
+        ${hi} += u32(popcnt<u64>(${masked(`${output}Hi`)}));
+        ${last} = ${masked(`${output}Hi`)};`);
+      publish = `${count.total} += ${lo} + ${hi};
+        ${prefix}.remember(${last});`;
+    }
     const wrapper = parse(`{
       const ${span} = u64(${first.blocks}) << 4;
       const ${limit} = u64(memory.size()) << 16;
       if (${checks.join(" && ")}) {
+        ${countScratch}
         for (let ${i}: u32 = 0; ${i} < ${first.blocks}; ${i}++) {
           const ${offset} = usize(${i}) << 4;
           ${loads.join("\n")}
           ${results.join("\n")}
           ${calls.join("\n")}
         }
+        ${publish}
       }
     }`) as BlockStatement;
     const branch = wrapper.statements[2] as IfStatement;
@@ -238,7 +362,13 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         if (literal) node.initializer = literal;
       }
     });
-    branch.ifFalse = Node.createBlockStatement(body.slice(index, index + stages.length), body[index].range);
-    body.splice(index, stages.length, wrapper);
+    const original = body.slice(index, following);
+    if (count) original.push(body[following + 1]);
+    branch.ifFalse = Node.createBlockStatement(original, body[index].range);
+    if (count) {
+      body.splice(index, stages.length + 2, body[following], wrapper);
+      fusedCount = true;
+    } else body.splice(index, stages.length, wrapper);
   }
+  return fusedCount;
 }

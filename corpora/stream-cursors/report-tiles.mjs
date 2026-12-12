@@ -46,6 +46,8 @@ const suiteProfiles = {
   "byte-dots": ["plain", "hand", "control", "auto"],
   "strict-byte-dots": ["plain", "hand", "relaxed", "pack", "shuffle", "auto"],
   "guarded-byte-dots": ["relaxed", "guard"],
+  "word-map-scratch": ["auto", "private"],
+  "bitmap-map-count-word": ["plain", "direct", "control", "scalar", "hand", "auto"],
   "bitmap-map-count": ["plain", "control", "hand", "fused", "auto"],
   "word-popcount-loads": ["plain", "prior", "control", "hand", "auto"],
   "word-constant-byte-pairs": ["plain", "direct", "control", "hand", "auto"],
@@ -80,7 +82,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-loads|bitmap-map-count|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-loads|bitmap-map-count(?:-word)?|word-map-scratch|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -120,7 +122,7 @@ for (const file of readdirSync(receipts)) {
     Number.isInteger(phase) && phase >= 0 && phase < 64);
   const outputPhase = anchor ? (phase + skew + size * 3) & 63 : undefined;
   const bufferKernels = suite.startsWith("buffer-addressing") && !bufferPreset;
-  const kernels = adler ? 1 : guardedDots || suite === "signed-byte-dots" || byteDifferences ? 2 : (constantPairs || suite === "word-popcount-loads" || suite === "bitmap-map-count" || suite.startsWith("stream-ternary")) ? 3 : constantDots || bufferKernels ? 5 :
+  const kernels = adler ? 1 : guardedDots || suite === "signed-byte-dots" || byteDifferences ? 2 : (constantPairs || suite === "word-popcount-loads" || suite.startsWith("bitmap-map-count") || suite === "word-map-scratch" || suite.startsWith("stream-ternary")) ? 3 : constantDots || bufferKernels ? 5 :
     inPlace || selected ? 10 : suite === "lane-alignment" || anchor ? 6 :
     byteDots || halfwordDots || unary || suite.startsWith("affine-counts") || suite === "byte-alignment" || suite.startsWith("reverse-") || suite.endsWith("pattern-fill") ? 4 : 24;
   const [forward, reverse] = [file, file.replace(/-forward-(\d+\.jsonl(?:\.gz)?)$/, "-reverse-$1")].map(read);
@@ -155,7 +157,7 @@ for (const file of readdirSync(receipts)) {
     const ternaryPreset = suite === "stream-ternary-preset" ||
       (suite === "stream-ternary" && arch === "arm64" && engine === "v8");
     assert.ok((profiles.includes(profile) && profile !== "control") ||
-      (suite === "word-constant-byte-pairs" && profile === "private") ||
+      ((suite === "word-constant-byte-pairs" || suite === "bitmap-map-count-word") && profile === "private") ||
       (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)) ||
       (ternaryPreset && ["auto", "auto-hand"].includes(profile)));
     const comparison = suite === "zlib-forward" ? [profile, "swar-auto"] :

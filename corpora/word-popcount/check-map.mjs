@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const span = 65536;
-const variants = await Promise.all(process.argv.slice(2).map(async file => {
+const allocated = process.argv.includes("--allocated");
+const variants = await Promise.all(process.argv.slice(2).filter(file => file !== "--allocated").map(async file => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const base = api.memory.grow(1) * span;
+  const base = allocated ? api.__pin(api.__new(span, 1)) : api.memory.grow(1) * span;
   return { api, base };
 }));
 const popcounts = Uint8Array.from({ length: 256 }, (_, byte) =>
@@ -18,6 +19,7 @@ const operations = [
   ["unionCount", (a, b) => a | b, 255],
   ["xorCount", (a, b) => a ^ b, 255],
   ["xorLowNibbleCount", (a, b) => a ^ b, 15],
+  ["intersectionThenUnionCount", a => a, 255],
 ].filter(([name]) => name in variants[0].api);
 assert.ok(operations.length > 0);
 for (const [name, op, mask] of operations) {
@@ -26,9 +28,10 @@ for (const [name, op, mask] of operations) {
     const output = Uint8Array.from({ length: blocks * 16 }, (_, i) => op(data[a+i], data[b+i]));
     const expected = output.reduce((sum, byte) => sum + popcounts[byte & mask], 0);
     for (const { api, base } of variants) {
-      const memory = new Uint8Array(api.memory.buffer, base, span);
+      let memory = new Uint8Array(api.memory.buffer, base, span);
       memory.set(data);
       assert.equal(api[name](base + dst, base + a, base + b, blocks), expected, name);
+      memory = new Uint8Array(api.memory.buffer, base, span);
       assert.deepEqual(memory.slice(dst, dst + output.length), output, name);
       memory.fill(255);
       assert.equal(api[name](base + dst, base + a, base + b, blocks),
@@ -36,11 +39,13 @@ for (const [name, op, mask] of operations) {
     }
   }
   for (const blocks of [0, 1, 7, 8, 9, 129]) {
+    const boundary = allocated ? 0x30000000 : span - 100;
     for (const [dst, a, b] of [[1, 1, 16385], [4, 1, 16385], [1, 4, 16385], [16390, 4, 16385],
-      [span - 100, 1, 16385], [24576, span - 100, 1], [24576, 1, span - 100]]) {
+      [boundary, 1, 16385], [24576, boundary, 1], [24576, 1, boundary]]) {
       const outputs = variants.map(({ api, base }) => {
         const memory = new Uint8Array(api.memory.buffer, base, span);
         memory.set(data);
+        api.seedScratch?.();
         let result;
         try {
           result = api[name](base + dst, base + a, base + b, blocks);
@@ -48,7 +53,8 @@ for (const [name, op, mask] of operations) {
           assert.ok(error instanceof WebAssembly.RuntimeError);
           result = "trap";
         }
-        return [result, memory.slice()];
+        return [result, new Uint8Array(api.memory.buffer, base, span).slice(),
+          api.vectorScratch?.(), api.byteScratch?.(), api.halfwordScratch?.(), api.wordScratch?.()];
       });
       for (const output of outputs.slice(1)) assert.deepEqual(output, outputs[0], name);
     }

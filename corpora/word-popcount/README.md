@@ -81,3 +81,44 @@ as the receipt directory. `fused` forwards the result with scalar
 counts, and `auto` uses the architecture's selected schedule.
 ARM64 V8, JavaScriptCore, and Wago enable the rewrite at `-O3`.
 Set `AS_SIMD_MAP_BIT_COUNTS=0` to isolate the previous optimizer.
+
+## Fuse bitmap writes and counts with SIMD disabled
+
+The scalar transform recognizes the same AssemblyScript source and
+forwards both computed 64-bit words into independent population count
+accumulators. It can also forward a byte mask or count the output of
+a fused chain of maps. Range and alias guards retain the original
+execution order for unsafe inputs. The compiler preserves observable
+vector scratch and omits writes when it proves the scratch value is dead.
+
+At 1 MiB on M4 Max, each cell gives plain SIMD, the direct scalar
+polyfill, handwritten fused scalar, and automatic fused scalar in MiB/s
+of input.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Intersection and count | 14,966 / 144 / 18,447 / **18,023** | 14,981 / 169 / 19,653 / **19,969** | 11,609 / 115 / 12,935 / **9,969** |
+| Union and count | 15,082 / 146 / 18,068 / **17,947** | 14,600 / 171 / 20,030 / **20,698** | 11,022 / 115 / 12,796 / **9,960** |
+| XOR and count | 14,969 / 145 / 18,290 / **17,840** | 15,191 / 170 / 20,153 / **20,721** | 11,539 / 115 / 12,858 / **10,036** |
+
+The existing optimized scalar polyfill ran at 547–556 MiB/s on V8,
+600–644 MiB/s on JavaScriptCore, and 383–389 MiB/s on Wago. The
+automatic fused scalar path came within 2.5% of handwritten scalar
+on V8 and was 1.6–3.3% faster on JavaScriptCore. It trailed handwritten
+scalar by 22–23% on Wago. Native SIMD with automatic fusion remains
+the fastest of the measured versions on all three engines.
+
+The default scalar build matches the timed private-scratch artifact
+byte for byte on ARM64. V8 and Wago used a separate paired scratch
+capture, where removing dead scratch writes improved throughput by
+14–15% and 8–11% at 1 MiB, respectively. JavaScriptCore improved by
+2.20–2.23× in its paired capture.
+[Full profile samples](map-word-results/arm64) and [scratch comparison samples](map-word-scratch-results/arm64).
+
+Export `AS_SIMD_BITMAP_SUITE=bitmap-map-count-word` for the build and
+measurement commands above. Use `word-map-scratch` for the paired V8
+and Wago scratch comparison. Each suite writes receipts in its own
+`build/$AS_SIMD_BITMAP_SUITE/results/$arch` directory. The build
+checks overlap, out-of-bounds traps, masks, and live scratch. Set
+`AS_SIMD_WORD_MAP_BIT_COUNTS=0` to disable scalar count fusion, or
+`AS_SIMD_WORD_SCRATCH=0` to retain scratch writes.

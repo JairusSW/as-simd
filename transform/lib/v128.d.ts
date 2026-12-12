@@ -4,10 +4,10 @@ export declare function injectPortableVectors(parser: Parser, injectV128: boolea
     reverse: boolean;
     patterns: boolean;
     forward: boolean;
-}, tuneByteDotScratch?: boolean): {
+}, tuneByteDotScratch?: boolean, countWordMaps?: boolean | "private"): {
     rewritten: number;
     automaticWordStores: boolean;
     fusedWordMaps: boolean;
-    privateByteDotScratch: boolean;
+    privateWordScratch: boolean;
 };
 export declare function initializeVectorDefaults(program: Program, baseDir: string, accessors: FieldAccessors): void;

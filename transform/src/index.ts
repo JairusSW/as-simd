@@ -205,6 +205,9 @@ export default class AsSimdTransform extends Transform {
       (simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ? "1" : "0");
     const tunedWordBulk = speedProfile && simdTarget() === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
+    const countWordMaps = injectV128 && privateMemory && speedProfile &&
+      (process.env["AS_SIMD_WORD_MAP_BIT_COUNTS"] ?? (tunedWordBulk ? "1" : "0")) === "1";
+    const privateMapCountScratch = tunedWordBulk && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
     const reverseWordBulk = (process.env["AS_SIMD_REVERSE_WORD_BULK"] ?? (tunedWordBulk ? "1" : "0")) === "1";
     const patternWordFill = (process.env["AS_SIMD_PATTERN_WORD_FILL"] ?? (tunedWordBulk ? "1" : "0")) === "1";
     const forwardWordBulk = process.env["AS_SIMD_FORWARD_WORD_BULK"] === "1";
@@ -224,12 +227,13 @@ export default class AsSimdTransform extends Transform {
         forward: scalarBulk && forwardWordBulk },
       injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined,
+      countWordMaps && (privateMapCountScratch ? "private" : true),
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {
       if (engine === "wago" && fallback.fusedWordMaps) this.wordScratchPreset = "float";
       if (engine === "v8" && fallback.automaticWordStores) this.wordScratchPreset = "1";
-      if (fallback.privateByteDotScratch) this.wordScratchPreset = "private";
+      if (fallback.privateWordScratch) this.wordScratchPreset = "private";
     }
   }
 

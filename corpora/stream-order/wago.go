@@ -84,7 +84,7 @@ func main() {
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
-	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count")
+	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" || os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch")
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -299,6 +299,12 @@ func main() {
 		case "constant-byte-pairs":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"stereoSum", "stereoMidSide", "interpolateLuma"}
+		case "word-map-scratch":
+			profiles = []string{"auto", "private"}
+			kernels = []string{"intersectionCount", "unionCount", "xorCount"}
+		case "bitmap-map-count-word":
+			profiles = []string{"plain", "direct", "control", "scalar", "hand", "auto"}
+			kernels = []string{"intersectionCount", "unionCount", "xorCount"}
 		case "bitmap-map-count":
 			profiles = []string{"plain", "control", "hand", "fused", "auto"}
 			kernels = []string{"intersectionCount", "unionCount", "xorCount"}
