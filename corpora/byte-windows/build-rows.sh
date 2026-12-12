@@ -31,7 +31,7 @@ for target in "$@"; do
     fi
   fi
   if [ "$suite" = rows-gradient ]; then
-    if [ "$target" = arm64-wago ]; then default=rows-gradient2; else default=; fi
+    if [ "$engine" = wago ]; then default=rows-gradient2; else default=; fi
   fi
   if [ -n "$default" ]; then profiles="$profiles default"; fi
   for profile in $profiles; do

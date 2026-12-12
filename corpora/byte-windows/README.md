@@ -159,7 +159,7 @@ shortens the lifetime of the loaded values and the two extrema.
 Set `AS_SIMD_ROWS_PROFILE=stream` to measure these schedules and
 use `rows-gradient-stream` with the reporter.
 
-ARM64 Wago selects two-vector gradient groups from 1 KiB.
+ARM64 and x64 Wago select two-vector gradient groups from 1 KiB.
 The confirmed default reached **15,611–15,967 MiB/s** at 1 MiB,
 **2.43–2.52× plain SIMD**. The four-vector earlier-store
 schedule stayed within 3.5% of the grouped schedule across the
