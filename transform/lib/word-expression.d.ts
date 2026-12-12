@@ -1,5 +1,5 @@
 import { Source, Statement } from "assemblyscript/dist/assemblyscript.js";
-export declare function lowerWordExpressions(source: Source, prefix: string, injected: readonly string[], inlineHelpers: false | "masks" | "all", byteCounts: string, speedBuild: boolean, statement?: (text: string) => Statement): {
+export declare function lowerWordExpressions(source: Source, prefix: string, injected: readonly string[], inlineHelpers: false | "masks" | "all", byteCounts: string, speedBuild: boolean, statement?: (text: string) => Statement, fuseStores?: boolean): {
     helpers: string[];
     automaticWordStores: boolean;
 };

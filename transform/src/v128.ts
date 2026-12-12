@@ -66,6 +66,7 @@ export function injectPortableVectors(
   injectV128: boolean,
   baseDir: string,
   privateSimd: boolean,
+  fuseWordStores: boolean,
 ): { rewritten: number; automaticWordStores: boolean } {
   let rewritten = 0;
   let automaticWordStores = false;
@@ -228,7 +229,7 @@ export function injectPortableVectors(
       const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
       const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
       const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild,
-        (text) => parseStatement(parser, text, source));
+        (text) => parseStatement(parser, text, source), fuseWordStores);
       const { helpers } = lowered;
       automaticWordStores ||= lowered.automaticWordStores;
       if (helpers.length) {

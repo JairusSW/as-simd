@@ -29,7 +29,7 @@ const VECTOR_NAMES = [
     "f32x16",
     "f64x8",
 ];
-export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) {
+export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores) {
     let rewritten = 0;
     let automaticWordStores = false;
     const sources = parser.sources.filter((source) => !(source.internalPath.startsWith(libraryPrefix) &&
@@ -128,7 +128,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd) 
             const speedProfile = simdTarget() === "x64" && speedBuild;
             const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
             const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
-            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source));
+            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores);
             const { helpers } = lowered;
             automaticWordStores ||= lowered.automaticWordStores;
             if (helpers.length) {

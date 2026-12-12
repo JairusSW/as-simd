@@ -170,8 +170,12 @@ export default class AsSimdTransform extends Transform {
             if (scheduleBlakeScalarBatches(parser, scalarBatch) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled scalar BLAKE3 chunk compression");
         }
+        const wordMapFusion = process.env["AS_SIMD_WORD_MAP_FUSION"] ??
+            (simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ? "1" : "0");
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
-            !this.program.options.hasFeature(32));
+            !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
+            !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
+            !options.hasFeature(32) && !options.hasFeature(32768));
         this.fallbackSources = fallback.rewritten;
         this.localizeFloatingWordScratch = fallback.automaticWordStores &&
             simdTarget() === "arm64" && engine === "v8";

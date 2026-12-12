@@ -32,6 +32,7 @@ import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation } from "./float-words.js";
+import { fuseWordMaps, type WordMapLoad, type WordMapStore } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
 import {
   lowerWordLocals,
@@ -507,6 +508,7 @@ export function lowerWordExpressions(
   byteCounts: string,
   speedBuild: boolean,
   statement?: (text: string) => Statement,
+  fuseStores = false,
 ): { helpers: string[]; automaticWordStores: boolean } {
   const reserved = new Set([
     ...injected,
@@ -557,6 +559,8 @@ export function lowerWordExpressions(
         shadowed = true;
       if (node instanceof ImportStatement && (node.namespaceName?.text === "usize" ||
           node.declarations?.some(decl => decl.name.text === "usize"))) shadowed = true;
+      if ((node instanceof DeclarationStatement || node instanceof ParameterNode) && node.name.text === "memory" ||
+          (node instanceof ImportStatement && node.namespaceName?.text === "memory")) fuseStores = false;
       if ((windows || immediateOffsets) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           memoryNames.has(node.name.text)) ||
@@ -582,6 +586,7 @@ export function lowerWordExpressions(
   const definitions = byteCounts === "1" || byteCounts === "direct" || byteCounts === "pack"
     ? lowerWordByteCounts(source, prefix, injected, byteCounts)
     : [];
+  const mapDefinitions: string[] = [];
   const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
   const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
   const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
@@ -589,6 +594,7 @@ export function lowerWordExpressions(
   const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
   const hasFloatArithmetic = /\bf(?:32x4|64x2)\.(?:add|sub|mul|div)\s*\(/.test(source.text) ||
     /\bv128\.(?:add|sub|mul|div)\s*<\s*f(?:32|64)\s*>\s*\(/.test(source.text);
+  fuseStores &&= speedBuild && (hasFloatArithmetic || process.env["AS_SIMD_WORD_MAP_FUSION"] === "1");
   const tuneFloat = floatMode === undefined && speedBuild && hasFloatArithmetic;
   const automaticHelpers = helperMode === undefined && speedBuild && hasFloatArithmetic &&
     process.env["AS_SIMD_WORD_VALUES"] !== "0";
@@ -804,6 +810,7 @@ export function lowerWordExpressions(
       privateValues.delete(node.text);
     });
     const slots = new Map<string, string>();
+    const mapStores = fuseStores ? new Map<CallExpression, WordMapStore>() : undefined;
     const useSlot = (local: string, call: CallExpression): Expression =>
       Node.createBinaryExpression(Token.Equals,
         Node.createIdentifierExpression(slots.get(local)!, call.range), call, call.range);
@@ -891,6 +898,7 @@ export function lowerWordExpressions(
       const args = store ? [node.args[0]] : [];
       const argTypes = store ? ["usize"] : [];
       const steps: string[] = [];
+      let mapLoads: WordMapLoad[] | undefined = mapStores && store && !offsetStore && !wide ? [] : undefined;
       const floats = store && scalarFloats ? new FloatWords(steps, prefix) : undefined;
       const products = affineFusion
         ? new Map<Expression, { index: number; operands: string[] }>() : undefined;
@@ -979,6 +987,7 @@ export function lowerWordExpressions(
         ) {
           const ns = expr.expression.text;
           if (injected.includes(ns) && /^i(?:8x16|16x8|32x4|64x2)$/.test(ns)) {
+            mapLoads = undefined;
             const [type, count] = ns.split("x");
             if (expr.args.length !== Number(count)) return;
             const params: string[] = [];
@@ -1020,8 +1029,12 @@ export function lowerWordExpressions(
           packedShuffle(expr, bindings ? undefined : vectors);
         const shift = (standaloneValues || (automaticHelpers && bindings)) && wordShift(expr, injected);
         if (!op && !lane && !shuffle && !shift && !permutation) return;
+        // Only lane arithmetic with no possible traps or hidden reads can move across stores.
+        if (mapLoads && (shuffle || permutation || lane && !/^(splat|add|sub|mul|div)</.test(lane[0])))
+          mapLoads = undefined;
         if (op !== "load") vectorOps++;
         let low: string, high: string;
+        let mapLoad: number | undefined;
         let publishI32 = false;
         let shuffleLaneScratch = false;
         if (
@@ -1040,6 +1053,8 @@ export function lowerWordExpressions(
           low = `${prefix}.low(${base})`;
           high = `${prefix}.high(${base})`;
           if (!wide || args.length === 1) {
+            if (mapLoads && expr.args.length === 1) mapLoad = args.length;
+            else mapLoads = undefined;
             args.push(ptr);
             argTypes.push("usize");
           }
@@ -1264,6 +1279,7 @@ export function lowerWordExpressions(
         // A load can trap and other lane operations use scratch themselves.
         // Publish before entering either kind of operation.
         floats?.publish();
+        if (mapLoad !== undefined) mapLoads?.push({ argument: mapLoad, step: steps.length, word: name });
         steps.push(
           `const ${name}lo = ${low}; const ${name}hi = ${high}; ` +
           (publishI32 ? `${prefix}.remember_i32x4_high(${name}hi); ` : "") +
@@ -1366,6 +1382,7 @@ export function lowerWordExpressions(
       );
       node.args = args;
       node.typeArguments = null;
+      if (mapLoads?.length && !window) mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction });
       if (store && automaticHelpers && expandedVectorHelper) automaticWordStores = true;
     };
     if (declarations && statement && fn.body instanceof BlockStatement) {
@@ -1443,11 +1460,13 @@ export function lowerWordExpressions(
       }
       rewrite(node);
     });
+    if (mapStores && statement) fuseWordMaps(fn, mapStores, prefix, mapDefinitions, statement);
     if (statement && fn.body instanceof BlockStatement)
       for (const slot of slots.values()) fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
   }
   return {
-    helpers: inlineHelpers === "all" ? definitions.map((definition) => "@inline " + definition) : definitions,
+    helpers: [...(inlineHelpers === "all" ? definitions.map((definition) => "@inline " + definition) : definitions),
+      ...mapDefinitions],
     automaticWordStores,
   };
 }
