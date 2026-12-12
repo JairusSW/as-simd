@@ -194,6 +194,15 @@ export function captureSplat(src: usize, dst: usize, FACTOR: i64): i64 {
   v128.store(dst, scaleWords(v128.load(src)));
   return FACTOR;
 }
+export function captureIndexedSplat(src: usize, dst: usize, block: u32): void {
+  if (block) {
+    const offset = usize(block) << 4;
+    v128.store(dst + offset, scaleWords(v128.load(src + offset)));
+  } else {
+    const offset = usize(block);
+    v128.store(dst + offset, scaleWords(v128.load(src + offset)));
+  }
+}
 `);
 
 async function compile(profile) {
@@ -232,9 +241,11 @@ const locals = await compile("locals");
 const scopes = await compile("scopes");
 const helpers = await compile("helpers");
 const helpersText = readFileSync(dir + "/helpers.wat", "utf8");
-const capture = /^ \(func \$\S*\/captureSplat [^]*?\n \)/m.exec(helpersText)?.[0] ?? "";
-assert.match(capture, /i64\.mul|call \$[^\s]*\/__as_simd_words\d+/);
-assert.doesNotMatch(capture, /call \S*\/__new/);
+for (const name of ["captureSplat", "captureIndexedSplat"]) {
+  const capture = new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(helpersText)?.[0] ?? "";
+  assert.match(capture, /i64\.mul|call \$[^\s]*\/__as_simd_words\d+/);
+  assert.doesNotMatch(capture, /call \S*\/__new/);
+}
 assert.notDeepEqual(helpers.bytes, locals.bytes);
 assert.notDeepEqual(scopes.bytes, locals.bytes);
 assert.notDeepEqual(locals.bytes, reuse.bytes);
@@ -263,7 +274,13 @@ function runHelpers(api) {
   const captured = bytes.slice(start + 32, start + 48);
   assert.throws(() => api.captureSplat(bytes.length - 8, start + 32, 456n), WebAssembly.RuntimeError);
   assert.deepEqual(bytes.slice(start + 32, start + 48), captured);
-  return [shadowed, packed, captured];
+  api.captureIndexedSplat(start, start + 32, 1);
+  const indexed = bytes.slice(start + 48, start + 64);
+  assert.throws(() => api.captureIndexedSplat(bytes.length - 24, start + 32, 1), WebAssembly.RuntimeError);
+  assert.deepEqual(bytes.slice(start + 48, start + 64), indexed);
+  api.captureIndexedSplat(start, start + 32, 0);
+  assert.deepEqual(bytes.slice(start + 32, start + 48), captured);
+  return [shadowed, packed, captured, indexed];
 }
 assert.deepEqual(runHelpers(helpers.api), runHelpers(native.api));
 const run = (api, width, n) => {

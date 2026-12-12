@@ -317,14 +317,10 @@ function unaryWordPermutation(
 
 // These address expressions may be evaluated before an earlier load. Restrict
 // them to non-trapping arithmetic on unshadowed primitive locals.
-function pureAddress(expr: Expression, pointers: Map<string, Node>): boolean {
+function pureAddress(expr: Expression, pointers: ReadonlyMap<string, readonly Node[]>): boolean {
   if (expr instanceof IdentifierExpression) {
-    const scope = pointers.get(expr.text);
-    return (
-      !!scope &&
-      expr.range.start >= scope.range.start &&
-      expr.range.end <= scope.range.end
-    );
+    return pointers.get(expr.text)?.some(scope =>
+      expr.range.start >= scope.range.start && expr.range.end <= scope.range.end) ?? false;
   }
   if (expr instanceof IntegerLiteralExpression) return true;
   return (
@@ -333,6 +329,13 @@ function pureAddress(expr: Expression, pointers: Map<string, Node>): boolean {
     pureAddress(expr.left, pointers) &&
     pureAddress(expr.right, pointers)
   );
+}
+
+function pointerInitializer(expr: Expression | null): boolean {
+  if (expr instanceof BinaryExpression && expr.operator === Token.LessThan_LessThan &&
+      expr.right instanceof IntegerLiteralExpression) expr = expr.left;
+  return expr instanceof CallExpression && expr.expression instanceof IdentifierExpression &&
+    expr.expression.text === "usize" && !expr.typeArguments?.length && expr.args.length === 1;
 }
 
 function windowOffsets(loads: readonly Expression[]) {
@@ -551,6 +554,8 @@ export function lowerWordExpressions(
         reserved.has(node.name.text)
       )
         shadowed = true;
+      if (node instanceof ImportStatement && (node.namespaceName?.text === "usize" ||
+          node.declarations?.some(decl => decl.name.text === "usize"))) shadowed = true;
       if ((windows || immediateOffsets) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           memoryNames.has(node.name.text)) ||
@@ -668,11 +673,13 @@ export function lowerWordExpressions(
     ));
   };
   for (const fn of functions) {
-    const pointers = new Map<string, Node>(
+    const pointers = new Map<string, readonly Node[]>(
       fn.signature.parameters
         .filter((p) => addressType(p.type))
-        .map((p) => [p.name.text, fn.body!]),
+        .map((p) => [p.name.text, [fn.body!]]),
     );
+    const inferredPointers = new Map<string, Node[]>();
+    const otherBindings = new Set(fn.signature.parameters.map(param => param.name.text));
     const vectors = new Set<string>();
     const scalars = new Map<string, string>();
     const halfwords = new Map<string, { scope: Node; declared: Node }>();
@@ -710,8 +717,13 @@ export function lowerWordExpressions(
           declarations?.set(name, n);
         if (seen.has(name)) ambiguous.add(name);
         seen.add(name);
-        if (scope && indexed && addressType(n.type ?? undefined))
-          pointers.set(name, scope);
+        if (scope && indexed && addressType(n.type ?? undefined)) pointers.set(name, [scope]);
+        if (scope && indexed && vectorHelpers && !n.type && (n.flags & CommonFlags.Const) &&
+            pointerInitializer(n.initializer)) {
+          const bindings = inferredPointers.get(name);
+          if (bindings) bindings.push(scope);
+          else inferredPointers.set(name, [scope]);
+        } else otherBindings.add(name);
         if (halfwordScalars && scope && n.type && simpleType(n.type, "i16"))
           halfwords.set(name, { scope, declared: n });
         if (standaloneValues && !n.type && n.initializer instanceof IdentifierExpression)
@@ -734,6 +746,13 @@ export function lowerWordExpressions(
       vectors.delete(name);
       scalars.delete(name);
       halfwords.delete(name);
+    }
+    // Independent loops can reuse an inferred cursor name in separate scopes.
+    for (const [name, bindings] of inferredPointers) {
+      if (!otherBindings.has(name) && bindings.every((binding, i) => bindings.slice(0, i).every(other =>
+          binding.range.end <= other.range.start || other.range.end <= binding.range.start))) {
+        pointers.set(name, bindings);
+      }
     }
     for (const [name, original] of vectorAliases) {
       if (ambiguous.has(name) || !vectors.has(original.text)) continue;
