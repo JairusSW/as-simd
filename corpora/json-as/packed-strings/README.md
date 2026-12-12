@@ -114,6 +114,20 @@ the timed hybrid binaries byte for byte and validated with SIMD disabled.
 Pinned ARM64 Wago still exhausted GP registers before running the
 complete Twitter module.
 
+On the Ryzen 7 7800X3D, the complete Twitter model ran with SIMD disabled
+in all three runtimes. The rates are MiB/s of source JSON during
+serialization.
+
+| Runtime | Previous SIMD-free writer | Hybrid packed writer | Speedup |
+| --- | ---: | ---: | ---: |
+| V8 | 114 | 301 | 2.63× |
+| JavaScriptCore | 123 | 324 | 2.63× |
+| Wago | 84 | 217 | 2.58× |
+
+All three runners used the same two Wasm binaries and the same input.
+The paired Wago runs checked exact serialized output against the
+previous writer. [Ryzen measurements](word-ryzen-results).
+
 ### Reproduce the packed-word runs
 
 ```sh
@@ -134,6 +148,18 @@ Set `AS_SIMD_JSON_STRING_WORDS=0` to select the previous SIMD-free
 writer, or use `clean`, `stream`, or `hybrid` for explicit comparisons.
 [Serialization samples](word-results), [parse-only samples](word-parse-results),
 [Twitter schedule sweep](word-screen-results).
+
+To reproduce the Ryzen module hashes use `x64 twitter` with
+`build-words.sh`. The [Wago model runner](../window-scan#reproduce)
+accepts `AS_SIMD_JSON_PHASE=serialize` and the trailing arguments
+`twitter 0 hybrid` after the pinned Wago revision. Run forward and
+reverse under the host lock and save the receipts as
+`wago-forward.jsonl` and `wago-reverse.jsonl`.
+
+```sh
+node corpora/json-as/string-entry/report-guarded.mjs build/json-word-writer/modules \
+  corpora/json-as/packed-strings/word-ryzen-results word-writer twitter
+```
 
 ### Packed escape handling
 

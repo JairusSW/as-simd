@@ -23,8 +23,11 @@ const read = file => {
   const data = readFileSync(join(receipts, file));
   return (file.endsWith(".gz") ? gunzipSync(data) : data).toString().trim().split("\n").map(JSON.parse);
 };
+const files = readdirSync(receipts);
+const wago = files.find(file => /^wago-forward\.jsonl(?:\.gz)?$/.test(file));
+if (wago) assert.equal(comparison, "word-writer");
 let pairs = 0;
-for (const file of readdirSync(receipts)) {
+for (const file of files) {
   const match = /^(node|bun)-([0-4]|swar|swar-packed|clean|stream|hybrid|escape(?:-(?:mask|copy|resume|unicode|tiered))?|default)-forward\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   const [, runtime, profile] = match;
@@ -41,6 +44,7 @@ for (const file of readdirSync(receipts)) {
     [a, b].forEach((row, order) => {
       assert.equal(row.inputSha256, inputHash);
       assert.equal(row.engine, runtime === "node" ? "V8" : "JavaScriptCore");
+      if (wago) assert.equal(row.arch, "x64");
       assert.deepEqual(row.moduleSha256, order ? hashes.toReversed() : hashes);
       assert.equal(row.calls, a.calls);
       assert.equal(row.samples.length, 9);
@@ -52,6 +56,38 @@ for (const file of readdirSync(receipts)) {
         median(b.samples.map(sample => sample[1 - index])))));
     console.log(JSON.stringify({ runtime, phase, base, profile, baseline: rates[0], rate: rates[1] }));
   }
+  pairs++;
+}
+if (wago) {
+  const profiles = ["0", "hybrid"];
+  const orders = ["forward", "reverse"];
+  const rows = orders.map(order => read(wago.replace("forward", order)));
+  assert.deepEqual(rows.map(side => side.map(row => row.profile)), [profiles, profiles.toReversed()]);
+  const rates = profiles.map(profile => {
+    const digest = hash(readFileSync(join(modules, `${model}-${profile}.wasm`)));
+    const paired = rows.map(side => side.find(row => row.profile === profile));
+    const calls = paired[0].calls;
+    assert.ok(Number.isSafeInteger(calls) && calls > 0);
+    for (const [i, row] of paired.entries()) {
+      assert.equal(row.engine, "Wago");
+      assert.equal(row.arch, "amd64");
+      assert.equal(row.model, model);
+      assert.equal(row.phase, "serialize");
+      assert.equal(row.order, orders[i]);
+      assert.equal(row.revision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+      assert.equal(row.moduleSha256, digest);
+      assert.equal(row.inputSha256, inputHash);
+      assert.equal(row.length, input.length);
+      assert.equal(row.calls, calls);
+      assert.equal(row.samplesNS.length, 9);
+      assert.ok(row.samplesNS.every(value => Number.isFinite(value) && value > 0));
+      assert.equal(row.medianNS, median(row.samplesNS));
+    }
+    return input.length * calls * 1e9 / (1048576 * Math.sqrt(paired[0].medianNS * paired[1].medianNS));
+  });
+  console.log(JSON.stringify({
+    runtime: "wago", phase: "serialize", base: profiles[0], profile: profiles[1], baseline: rates[0], rate: rates[1],
+  }));
   pairs++;
 }
 assert.ok(pairs > 0);
