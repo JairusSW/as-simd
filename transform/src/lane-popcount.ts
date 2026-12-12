@@ -2,6 +2,7 @@ import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 import { vectorLoopExpressions } from "./loop-constants.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { simdTarget } from "./target.js";
 
 type PopcountInput = { saved: number; source: number; wordLocal: number };
 
@@ -10,18 +11,32 @@ const raw = b as unknown as {
   _BinaryenUnarySetValue(e: number, value: number): void;
 };
 
+export function popcountLoadSchedule(speedBuild: boolean): "all" | "single" | "expose" | undefined {
+  const setting = process.env["AS_SIMD_POPCOUNT_LOADS"];
+  if (setting !== undefined) return setting === "1" ? "all" : setting === "expose" ? "expose" : undefined;
+  if (!speedBuild || simdTarget() !== "x64") return;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  if (engine === "wago") return "all";
+  if (engine === "v8" || engine === "jsc") return "single";
+  return undefined;
+}
+
 export function exposeLanePopcountInputs(m: b.Module): void {
-  const functions = new Set<number>();
+  const functions = new Map<number, number>();
   class Sites extends ExpressionRewriter {
     protected rewrite(expr: number): number {
-      if (b.getExpressionId(expr) === b.UnaryId &&
-          (b.getExpressionInfo(expr) as b.UnaryInfo).op === b.PopcntVecI8x16)
-        functions.add(this.currentFunction);
+      if (b.getExpressionId(expr) !== b.UnaryId) return expr;
+      const { op } = b.getExpressionInfo(expr) as b.UnaryInfo;
+      const shape = op === b.PopcntVecI8x16 ? 1 :
+        op === b.ExtAddPairwiseUVecI8x16ToI16x8 || op === b.ExtAddPairwiseSVecI8x16ToI16x8 ? 2 :
+        op === b.ExtAddPairwiseUVecI16x8ToI32x4 || op === b.ExtAddPairwiseSVecI16x8ToI32x4 ? 4 : 0;
+      if (shape) functions.set(this.currentFunction, (functions.get(this.currentFunction) ?? 0) | shape);
       return expr;
     }
   }
   new Sites(m).run();
-  for (const func of functions) {
+  for (const [func, shape] of functions) {
+    if (shape !== 7) continue;
     // Constant-propagate mode arguments from inlined bitmap kernels before
     // checking whether the population count has a direct memory input.
     m.runPassesOnFunction(func, ["ssa", "precompute-propagate", "simplify-locals", "dce", "vacuum"]);
@@ -152,18 +167,19 @@ function wordPopcounts(m: b.Module, func: number, store: b.StoreInfo, input: Wor
 // Snapshot the destination before evaluating the source. A high-word store
 // checks the full address range before the first word is changed.
 export function storeLanePopcounts(m: b.Module, func: number, expr: number, inputs: Map<number, PopcountInput>,
-  scalarLoads = false): number {
+  scalarLoads?: "all" | "single" | "expose"): number {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   const input = inputs.get(store.value);
   if (!input || store.bytes !== 16 || store.isAtomic || store.offset < 0 ||
       store.offset > 0xfffffff7 || (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)) ||
       m.getMemoryInfo().shared) return expr;
-  if (scalarLoads && !(m.getFeatures() & b.Features.SharedEverything)) {
+  if ((scalarLoads === "all" || scalarLoads === "single") && !(m.getFeatures() & b.Features.SharedEverything)) {
     const original = b.getExpressionInfo(input.source) as b.LocalSetInfo;
     const tee = original.id === b.LocalSetId && original.isTee;
     const direct = wordInput(tee ? original.value : input.source);
     const removed = tee ? [input.wordLocal, original.index] : [input.wordLocal];
-    if (direct && !new LocalRead(m, removed).exists(b.getFunctionInfo(func).body))
+    if (direct && (scalarLoads === "all" || !("op" in direct)) &&
+        !new LocalRead(m, removed).exists(b.getFunctionInfo(func).body))
       return wordPopcounts(m, func, store, direct);
   }
   const block = b.getExpressionInfo(store.value) as b.BlockInfo;

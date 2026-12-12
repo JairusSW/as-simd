@@ -48,7 +48,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly byteDifferences: boolean;
   private readonly constantBytePairs: boolean;
 
-  constructor(module: b.Module, private readonly speedBuild = false) {
+  constructor(module: b.Module, private readonly speedBuild = false,
+    private readonly popcountLoads?: "all" | "single" | "expose") {
     super(module);
     this.loops = new VectorLoopUnroller(module, speedBuild);
     const target = simdTarget();
@@ -241,7 +242,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       case b.StoreId: {
         if (this.lanePopcounts && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0")
           rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs,
-            process.env["AS_SIMD_POPCOUNT_LOADS"] === "1");
+            this.popcountLoads);
         if (rewritten !== expr) break;
         if (!this.nibbleTables) break;
         const bytes = (b.getExpressionInfo(expr) as b.StoreInfo).bytes;

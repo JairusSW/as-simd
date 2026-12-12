@@ -2,13 +2,14 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly speedBuild;
+    private readonly popcountLoads?;
     rewrites: number;
     private readonly vectorRanges;
     private readonly unsignedRangeWidth;
     private readonly widenedArithmetic;
     private readonly byteDifferences;
     private readonly constantBytePairs;
-    constructor(module: b.Module, speedBuild?: boolean);
+    constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined);
     private readonly extractMasks;
     private readonly packedTags;
     private readonly floatClamps;

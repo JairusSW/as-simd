@@ -53,8 +53,16 @@ The capture ran on AC power with background VM activity.
 On Ryzen at 1 MiB, the direct GP load and count schedule reached
 19,640–30,274 MiB/s on V8, 17,793–23,992 on JavaScriptCore, and
 12,609–17,417 on Wago. All nine comparisons beat plain SIMD, which
-ran at 8,990–13,639 MiB/s. The experiment keeps the direct load
-schedule opt-in through `AS_SIMD_POPCOUNT_LOADS=1`.
+ran at 8,990–13,639 MiB/s. At `-O3`, AMD64 V8 and JavaScriptCore
+use direct loads for single-input cardinality. Wago also uses
+them for intersection and Hamming distance. Against the control
+with constant dispatch already removed, cardinality gained
+**28–34%** on V8, **11–19%** on JavaScriptCore, and **20–22%** on
+Wago across the two sizes. Wago's two-input counters gained
+**3–8%**. The build compares each selected default against the
+corresponding timed function body. Set `AS_SIMD_POPCOUNT_LOADS=0`
+to disable the direct loads or `1` to select them for all matched
+inputs.
 [Ryzen samples at 64 KiB and 1 MiB](load-results/x64)
 
 ## Fuse bitmap writes and counts
@@ -147,6 +155,19 @@ and Wago scratch comparison. Each suite writes receipts in its own
 checks overlap, out-of-bounds traps, masks, and live scratch. Set
 `AS_SIMD_WORD_MAP_BIT_COUNTS=0` to disable scalar count fusion, or
 `AS_SIMD_WORD_SCRATCH=0` to retain scratch writes.
+
+### Ryzen scalar map-and-count
+
+At 1 MiB the automatic fused scalar experiment reached
+12,957–13,002 MiB/s on V8, 15,305–15,348 on JavaScriptCore, and
+5,932–5,940 on Wago. The direct polyfill ran at 92–118 MiB/s.
+Handwritten scalar fusion led the automatic version on all three
+runtimes, reaching 14,912–15,069 MiB/s on V8, 17,827–17,961 on
+JavaScriptCore, and 10,220–10,233 on Wago. Wago's automatic fusion
+also trailed handwritten scalar with separate map and count passes.
+The measured automatic build retains scratch writes. AMD64 keeps
+scalar map fusion opt-in with `AS_SIMD_WORD_MAP_BIT_COUNTS=1`.
+[Ryzen map and count samples](map-word-results/x64)
 
 ## Count bits in 32-bit lanes without Wasm SIMD
 

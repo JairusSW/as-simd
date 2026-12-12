@@ -2,19 +2,40 @@ import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 import { vectorLoopExpressions } from "./loop-constants.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { simdTarget } from "./target.js";
 const raw = b;
+export function popcountLoadSchedule(speedBuild) {
+    const setting = process.env["AS_SIMD_POPCOUNT_LOADS"];
+    if (setting !== undefined)
+        return setting === "1" ? "all" : setting === "expose" ? "expose" : undefined;
+    if (!speedBuild || simdTarget() !== "x64")
+        return;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (engine === "wago")
+        return "all";
+    if (engine === "v8" || engine === "jsc")
+        return "single";
+    return undefined;
+}
 export function exposeLanePopcountInputs(m) {
-    const functions = new Set();
+    const functions = new Map();
     class Sites extends ExpressionRewriter {
         rewrite(expr) {
-            if (b.getExpressionId(expr) === b.UnaryId &&
-                b.getExpressionInfo(expr).op === b.PopcntVecI8x16)
-                functions.add(this.currentFunction);
+            if (b.getExpressionId(expr) !== b.UnaryId)
+                return expr;
+            const { op } = b.getExpressionInfo(expr);
+            const shape = op === b.PopcntVecI8x16 ? 1 :
+                op === b.ExtAddPairwiseUVecI8x16ToI16x8 || op === b.ExtAddPairwiseSVecI8x16ToI16x8 ? 2 :
+                    op === b.ExtAddPairwiseUVecI16x8ToI32x4 || op === b.ExtAddPairwiseSVecI16x8ToI32x4 ? 4 : 0;
+            if (shape)
+                functions.set(this.currentFunction, (functions.get(this.currentFunction) ?? 0) | shape);
             return expr;
         }
     }
     new Sites(m).run();
-    for (const func of functions) {
+    for (const [func, shape] of functions) {
+        if (shape !== 7)
+            continue;
         m.runPassesOnFunction(func, ["ssa", "precompute-propagate", "simplify-locals", "dce", "vacuum"]);
         m.optimizeFunction(func);
     }
@@ -150,19 +171,20 @@ function wordPopcounts(m, func, store, input) {
     }
     return m.block(null, statements);
 }
-export function storeLanePopcounts(m, func, expr, inputs, scalarLoads = false) {
+export function storeLanePopcounts(m, func, expr, inputs, scalarLoads) {
     const store = b.getExpressionInfo(expr);
     const input = inputs.get(store.value);
     if (!input || store.bytes !== 16 || store.isAtomic || store.offset < 0 ||
         store.offset > 0xfffffff7 || (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)) ||
         m.getMemoryInfo().shared)
         return expr;
-    if (scalarLoads && !(m.getFeatures() & b.Features.SharedEverything)) {
+    if ((scalarLoads === "all" || scalarLoads === "single") && !(m.getFeatures() & b.Features.SharedEverything)) {
         const original = b.getExpressionInfo(input.source);
         const tee = original.id === b.LocalSetId && original.isTee;
         const direct = wordInput(tee ? original.value : input.source);
         const removed = tee ? [input.wordLocal, original.index] : [input.wordLocal];
-        if (direct && !new LocalRead(m, removed).exists(b.getFunctionInfo(func).body))
+        if (direct && (scalarLoads === "all" || !("op" in direct)) &&
+            !new LocalRead(m, removed).exists(b.getFunctionInfo(func).body))
             return wordPopcounts(m, func, store, direct);
     }
     const block = b.getExpressionInfo(store.value);

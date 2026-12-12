@@ -189,6 +189,28 @@ case "$action" in
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
       node corpora/word-popcount/check.mjs "$out"/plain.wasm "$out"/prior.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
       node corpora/alu-mix/check-stores.mjs "$out"/plain.wasm "$out"/prior.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
+      if [ "$arch" = x64 ]; then
+        (
+          unset AS_SIMD_LANE_POPCOUNT AS_SIMD_POPCOUNT_STORES AS_SIMD_POPCOUNT_LOADS
+          set -- --config none --enable simd -O3 --transform ./transform
+          if [ "$engine" = wago ]; then set -- "$@" --exportRuntime; fi
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc corpora/word-popcount/simd.ts "$@" -o "$out/default.wasm" -t "$out/default.wat"
+        )
+        if [ "$engine" = wago ]; then
+          cmp "$out/auto.wasm" "$out/default.wasm"
+        else
+          for kernel in bitmapCardinality bitmapIntersection hammingDistance; do
+            expected=control
+            if [ "$kernel" = bitmapCardinality ]; then expected=auto; fi
+            pattern="/^ (func .*\\/$kernel /,/^ )/p"
+            actual=$(sed -n "$pattern" "$out/default.wat")
+            test -n "$actual"
+            test "$actual" = "$(sed -n "$pattern" "$out/$expected.wat")"
+          done
+        fi
+        node corpora/alu-mix/check-stores.mjs "$out"/plain.wasm "$out"/default.wasm
+      fi
     done
     if [ "$suite" = bitmap-map-count ]; then
       out="$directory/masked"

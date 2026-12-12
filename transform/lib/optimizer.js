@@ -35,15 +35,17 @@ import { VectorLoopUnroller } from "./unroll.js";
 import { fuseVectorRange } from "./vector-range.js";
 export class VectorOptimizer extends ExpressionRewriter {
     speedBuild;
+    popcountLoads;
     rewrites = 0;
     vectorRanges;
     unsignedRangeWidth;
     widenedArithmetic;
     byteDifferences;
     constantBytePairs;
-    constructor(module, speedBuild = false) {
+    constructor(module, speedBuild = false, popcountLoads) {
         super(module);
         this.speedBuild = speedBuild;
+        this.popcountLoads = popcountLoads;
         this.loops = new VectorLoopUnroller(module, speedBuild);
         const target = simdTarget();
         const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
@@ -223,7 +225,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 break;
             case b.StoreId: {
                 if (this.lanePopcounts && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0")
-                    rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs, process.env["AS_SIMD_POPCOUNT_LOADS"] === "1");
+                    rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs, this.popcountLoads);
                 if (rewritten !== expr)
                     break;
                 if (!this.nibbleTables)

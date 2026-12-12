@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { lanePopcount, storeLanePopcounts } from "../lib/lane-popcount.js";
 
-for (const [suffix, live] of [["s", true], ["u", true], ["s", false], ["u", false]]) {
-  const source = live ? "(v128.load (local.get $src))" :
+for (const [suffix, live, twoInputs, schedule] of [
+  ["s", true, false, "all"], ["u", true, false, "all"],
+  ["s", false, true, "all"], ["u", false, true, "all"],
+  ["s", false, false, "single"], ["u", false, true, "single"],
+]) {
+  const source = !twoInputs ? "(v128.load (local.get $src))" :
     "(v128.xor (v128.load offset=1 (local.get $src)) (v128.load offset=2 (local.get $other)))";
   const wat = `(module (memory (export "memory") 1)
     (func (export "count") (param $dst i32) (param $src i32) (param $other i32) (local $words v128)
@@ -24,11 +28,11 @@ for (const [suffix, live] of [["s", true], ["u", true], ["s", false], ["u", fals
   const rewritten = lanePopcount(m, func, value, inputs);
   assert.notEqual(rewritten, value);
   b._BinaryenStoreSetValue(store, rewritten);
-  const split = storeLanePopcounts(m, func, store, inputs, true);
+  const split = storeLanePopcounts(m, func, store, inputs, schedule);
   assert.notEqual(split, store);
   b._BinaryenBlockSetChildAt(body, 0, split);
   assert.ok(m.validate());
-  assert.equal(m.emitText().includes("v128.load"), live);
+  assert.equal(m.emitText().includes("v128.load"), live || (twoInputs && schedule === "single"));
   const candidate = await build();
   for (const [dst, other] of [[0, 0], [4, 3], [17, 14], [65519, 65518],
     [65520, 2], [65521, 1], [65528, 0], [-1, 0], [1, 65519], [2, 65518], [3, -1]]) {

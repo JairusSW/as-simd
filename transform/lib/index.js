@@ -17,7 +17,7 @@ import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
-import { exposeLanePopcountInputs } from "./lane-popcount.js";
+import { exposeLanePopcountInputs, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
@@ -264,8 +264,8 @@ export default class AsSimdTransform extends Transform {
         if (debug && decimalFolds)
             console.error(`[as-simd] rewrote ${decimalFolds} decimal digit folds and calls`);
         module.runPasses(EXPOSE_PASSES);
-        const popcountLoads = process.env["AS_SIMD_POPCOUNT_LOADS"];
-        if ((popcountLoads === "1" || popcountLoads === "expose") &&
+        const popcountLoads = popcountLoadSchedule(speedBuild);
+        if (popcountLoads &&
             process.env["AS_SIMD_LANE_POPCOUNT"] !== "0" && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0" &&
             module.hasMemory() && !module.getMemoryInfo().shared &&
             (module.getFeatures() & binaryen.Features.SIMD128) &&
@@ -280,7 +280,7 @@ export default class AsSimdTransform extends Transform {
             copies.run();
             copiesFused = copies.rewrites;
         }
-        const vectors = new VectorOptimizer(module, speedBuild);
+        const vectors = new VectorOptimizer(module, speedBuild, popcountLoads);
         let mapsFused = 0;
         let widenedShuffles = 0;
         if (module.getFeatures() & binaryen.Features.SIMD128) {
