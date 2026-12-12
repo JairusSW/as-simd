@@ -3,7 +3,7 @@ import { foldWeightedBytes, weightedBytesEnabled } from "./weighted-sum.js";
 import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
-import { fuseLaneMagnitude } from "./lane-magnitude.js";
+import { fuseInlineLaneMagnitude, fuseLaneMagnitude } from "./lane-magnitude.js";
 import { packPrefix } from "./pack-prefix.js";
 import { simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
@@ -331,6 +331,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
+        if (this.laneMagnitude) rewritten = fuseInlineLaneMagnitude(this.module, expr);
+        if (rewritten !== expr) break;
         if (this.vectorRanges || this.unsignedRangeWidth)
           rewritten = fuseVectorRange(this.module, expr, this.vectorRanges, this.unsignedRangeWidth);
         if (rewritten !== expr) break;

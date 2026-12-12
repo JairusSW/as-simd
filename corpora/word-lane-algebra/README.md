@@ -20,6 +20,14 @@ The fixtures exercise ordinary lane and generic SIMD calls. An independent
 scalar oracle covers all 65,536 byte pairs, all halfword inputs with varied
 partners, 32-bit extremes, unaligned and overlapping spans, and traps.
 
+With SIMD enabled, the transform also folds branchless magnitudes
+written as `(x ^ sign) + (sign & 1)` into the native lane `abs`.
+The sign mask can come from an arithmetic shift or a signed comparison
+against zero. The [native magnitude fixtures](native-magnitude.ts)
+check signed minima and a trap after the first output store. Run
+`node transform/__tests__/lane-magnitude.test.mjs` after building the
+transform to reproduce the checks.
+
 `AS_SIMD_WORD_UNIFORM_EXTREMA=1` also uses the carry-based comparison for
 integer min/max against a constant splat. The resulting lane mask selects
 the bound or the input. The checks cover signed and unsigned bounds,
