@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { fuseHalfwordFields, fusePairwiseProduct } from "../lib/dot-product.js";
 
@@ -82,3 +84,70 @@ for (const a of samples) for (const c of samples) {
 }
 fields.dispose();
 console.log("Halfword field packing matched the original operations on signed and unsigned boundaries.");
+
+const dir = "build/bounded-dot-test";
+mkdirSync(dir, { recursive: true });
+const fixture = dir + "/input.ts";
+writeFileSync(fixture, `
+const scratch = memory.data(64);
+export function space(): usize { return scratch; }
+export function exact(src: usize, dst: usize): void {
+  const x = i16x8.extend_high_i8x16_u(v128.load(src));
+  v128.store(dst, i32x4.dot_i16x8_s(i16x8(128,129,17,3,0,59,1,125), x));
+}
+export function paired(src: usize, dst: usize): void {
+  const x = i16x8.extadd_pairwise_i8x16_u(v128.load(src));
+  v128.store(dst, i32x4.dot_i16x8_s(x, i16x8(15,13,11,9,7,5,3,1)));
+}
+export function overflow(src: usize, dst: usize): void {
+  const x = i16x8.extadd_pairwise_i8x16_u(v128.load(src));
+  v128.store(dst, i32x4.dot_i16x8_s(x, i16x8(129,0,15,2,4,0,1,30)));
+}
+export function signed(src: usize, dst: usize): void {
+  const x = i16x8.extadd_pairwise_i8x16_u(v128.load(src));
+  v128.store(dst, i32x4.dot_i16x8_s(x, i16x8(-7,33,9,1,6,10,12,6)));
+}
+export function unbounded(src: usize, dst: usize): void {
+  v128.store(dst, i32x4.dot_i16x8_s(v128.load(src), i16x8(15,13,11,9,7,5,3,1)));
+}
+`);
+const run = async (profile) => {
+  const file = dir + "/" + profile;
+  const native = profile === "native";
+  execFileSync("node_modules/.bin/asc", [fixture, "--config", "none", "-O3",
+    ...(native ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"]),
+    "-o", file + ".wasm", "-t", file + ".wat"], {
+    env: {
+      ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_WORD_ARITHMETIC: "1",
+      AS_SIMD_WORD_BOUNDED_DOT: profile === "auto" ? "1" : "0",
+    },
+  });
+  const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
+    env: { abort() { throw Error("abort"); } },
+  });
+  return instance.exports;
+};
+const [native, control, auto] = await Promise.all(["native", "control", "auto"].map(run));
+const autoText = readFileSync(dir + "/auto.wat", "utf8");
+const controlText = readFileSync(dir + "/control.wat", "utf8");
+assert.match(autoText, /i64\.const 8388737\b/);
+assert.doesNotMatch(controlText, /i64\.const 8388737\b/);
+let state = 0x4da1fd21;
+for (let trial = 0; trial < 512; trial++) {
+  const bytes = Uint8Array.from({ length: 16 }, () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return trial === 0 ? 255 : trial === 1 ? 0 : state >>> 24;
+  });
+  for (const kernel of ["exact", "paired", "overflow", "signed", "unbounded"]) {
+    const output = [native, control, auto].map(api => {
+      const src = api.space(), dst = src + 2;
+      const memory = new Uint8Array(api.memory.buffer);
+      memory.set(bytes, src);
+      api[kernel](src, dst);
+      return memory.slice(dst, dst + 16);
+    });
+    assert.deepEqual(output[2], output[0], kernel);
+    assert.deepEqual(output[1], output[0], kernel);
+  }
+}
+console.log("Packed bounded dots match native SIMD, including overflow and signed coefficients.");

@@ -11,9 +11,9 @@ export function signedDotLiteral(expr: Expression): number | undefined {
   return value;
 }
 
-export function halfwordDotWeights(
+export function halfwordCoefficients(
   expr: CallExpression, splat: boolean, constructor: boolean,
-): [number, number] | undefined {
+): number[] | undefined {
   if (expr.typeArguments?.length) return;
   const construct = constructor && expr.expression instanceof IdentifierExpression &&
     expr.expression.text === "i16x8" && expr.args.length === 8;
@@ -24,9 +24,33 @@ export function halfwordDotWeights(
     if (value === undefined || value < -32768 || value > 32767) return;
     values.push(value);
   }
-  const [a, b = a] = values;
+  return splat ? Array<number>(8).fill(values[0]) : values;
+}
+
+export function halfwordDotWeights(
+  expr: CallExpression, splat: boolean, constructor: boolean,
+): [number, number] | undefined {
+  const values = halfwordCoefficients(expr, splat, constructor);
+  if (!values) return;
+  const [a, b] = values;
   if (values.some((weight, lane) => weight !== (lane % 2 === 0 ? a : b))) return;
   return [a, b];
+}
+
+export function boundedHalfwordDot(weights: number[], bound: number): bigint[] | undefined {
+  if (weights.some((weight, i) =>
+    weight < 0 || (i % 2 === 0 && bound * (weight + weights[i + 1]) > 65535))) return;
+  const coefficients: bigint[] = [];
+  for (let i = 0; i < weights.length; i += 2)
+    coefficients.push(BigInt(weights[i + 1]) | (BigInt(weights[i]) << 16n));
+  return coefficients;
+}
+
+export function packedBoundedDot(input: string, even: bigint, odd: bigint): string {
+  // Multiplication puts the two cross products in the middle 16 bits.
+  // The range proof also keeps the bottom product from carrying into them.
+  return `(((${input} * u64(${even})) >> 16) & 0xffff) | ` +
+    `((((${input} >> 32) * u64(${odd})) & 0xffff0000) << 16)`;
 }
 
 export function packedHalfwordDot(

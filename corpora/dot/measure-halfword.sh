@@ -18,6 +18,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   widened-words) suite=widened-words ;;
   adler-pairwise) suite=adler-pairwise ;;
   adler-word-locals) suite=adler-word-locals ;;
+  adler-bounded-dot) suite=adler-bounded-dot ;;
 esac
 root="build/$suite/$arch"
 wagoSuite=$suite
@@ -27,7 +28,7 @@ prefix=
 spans=1
 case "$suite" in
   adler-pairwise) profiles="plain auto"; prefix=app-; spans=2 ;;
-  adler-word-locals) prefix=app-; spans=2 ;;
+  adler-word-locals|adler-bounded-dot) prefix=app-; spans=2 ;;
 esac
 for size do
   for order in forward reverse; do

@@ -9,7 +9,7 @@ export function signedDotLiteral(expr) {
         return;
     return value;
 }
-export function halfwordDotWeights(expr, splat, constructor) {
+export function halfwordCoefficients(expr, splat, constructor) {
     if (expr.typeArguments?.length)
         return;
     const construct = constructor && expr.expression instanceof IdentifierExpression &&
@@ -23,10 +23,28 @@ export function halfwordDotWeights(expr, splat, constructor) {
             return;
         values.push(value);
     }
-    const [a, b = a] = values;
+    return splat ? Array(8).fill(values[0]) : values;
+}
+export function halfwordDotWeights(expr, splat, constructor) {
+    const values = halfwordCoefficients(expr, splat, constructor);
+    if (!values)
+        return;
+    const [a, b] = values;
     if (values.some((weight, lane) => weight !== (lane % 2 === 0 ? a : b)))
         return;
     return [a, b];
+}
+export function boundedHalfwordDot(weights, bound) {
+    if (weights.some((weight, i) => weight < 0 || (i % 2 === 0 && bound * (weight + weights[i + 1]) > 65535)))
+        return;
+    const coefficients = [];
+    for (let i = 0; i < weights.length; i += 2)
+        coefficients.push(BigInt(weights[i + 1]) | (BigInt(weights[i]) << 16n));
+    return coefficients;
+}
+export function packedBoundedDot(input, even, odd) {
+    return `(((${input} * u64(${even})) >> 16) & 0xffff) | ` +
+        `((((${input} >> 32) * u64(${odd})) & 0xffff0000) << 16)`;
 }
 export function packedHalfwordDot(weights, input, name, prefix, offset = 0) {
     const repeat = (word) => "0x" + (word | (word << 32n)).toString(16);

@@ -7,7 +7,7 @@ import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation } from "./float-words.js";
 import { fuseWordMaps, wordMapOffset } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
-import { halfwordDotWeights, packedHalfwordDot, signedDotLiteral } from "./word-halfword-dot.js";
+import { boundedHalfwordDot, halfwordCoefficients, halfwordDotWeights, packedBoundedDot, packedHalfwordDot, signedDotLiteral, } from "./word-halfword-dot.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers } from "./word-helpers.js";
@@ -577,6 +577,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const byteDots = wordProfileEnabled("AS_SIMD_WORD_BYTE_DOT");
     const halfwordDotDefault = speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
     const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ?? halfwordDotDefault) === "1";
+    const boundedDots = process.env["AS_SIMD_WORD_BOUNDED_DOT"] === "1";
     const halfwordDotBias = halfwordDots &&
         (process.env["AS_SIMD_WORD_HALFWORD_DOT_BIAS"] ?? halfwordDotDefault) === "1";
     const narrow32 = process.env["AS_SIMD_WORD_NARROW32"] ?? (halfwordDotDefault === "1" ? "shifts" : undefined);
@@ -627,6 +628,16 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
                 /^i(?:8x16|16x8|32x4|64x2)$/.test(target.text))));
     };
+    const unsignedHalfwordBound = (expr) => {
+        if (!(expr instanceof CallExpression))
+            return;
+        const method = laneCall(expr)?.[0];
+        if (method === "extend_low<u8>" || method === "extend_high<u8>")
+            return 255;
+        if (method === "extadd_pairwise<u8>")
+            return 510;
+        return undefined;
+    };
     for (const fn of functions) {
         const pointers = new Map(fn.signature.parameters
             .filter((p) => addressType(p.type))
@@ -640,6 +651,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const ambiguous = new Set();
         const vectorAliases = new Map();
         const vectorScopes = new Map();
+        const boundedLocals = new Map();
         const declarations = splitLocals || splitCaptures ? new Map() : undefined;
         for (const p of fn.signature.parameters) {
             seen.add(p.name.text);
@@ -690,6 +702,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     vectorScopes.set(name, scope);
                 if (vectorDeclaration(n))
                     vectors.add(name);
+                if (boundedDots && n.flags & 8) {
+                    const bound = unsignedHalfwordBound(n.initializer ?? undefined);
+                    if (bound !== undefined)
+                        boundedLocals.set(name, { declaration: n, bound });
+                }
             }
         });
         if (nested)
@@ -708,6 +725,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             vectors.delete(name);
             scalars.delete(name);
             halfwords.delete(name);
+            boundedLocals.delete(name);
         }
         for (const [name, bindings] of inferredPointers) {
             if (!otherBindings.has(name) && bindings.every((binding, i) => bindings.slice(0, i).every(other => binding.range.end <= other.range.start || other.range.end <= binding.range.start))) {
@@ -1033,8 +1051,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     if (arity !== expr.args.length)
                         return;
                     const floating = floats && floatOperation(method);
+                    const constructors = injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings;
                     const dotWeights = (candidate) => candidate instanceof CallExpression
-                        ? halfwordDotWeights(candidate, laneCall(candidate)?.[0] === "splat<i16>", injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings)
+                        ? halfwordDotWeights(candidate, laneCall(candidate)?.[0] === "splat<i16>", constructors)
                         : undefined;
                     if (q15Constant && method === "q15mulr_sat<i16>") {
                         const leftGains = dotWeights(expr.args[0]);
@@ -1122,6 +1141,33 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     }
                     let dot;
                     let dotBias = 0;
+                    if (boundedDots && method === "dot<i16>" && !bindings) {
+                        for (const [input, coeff] of [expr.args, [expr.args[1], expr.args[0]]]) {
+                            if (!(coeff instanceof CallExpression))
+                                continue;
+                            const local = input instanceof IdentifierExpression ? boundedLocals.get(input.text) : undefined;
+                            const scope = input instanceof IdentifierExpression ? vectorScopes.get(input.text) : undefined;
+                            const bound = local && scope && input.range.start >= local.declaration.range.end &&
+                                input.range.end <= scope.range.end ? local.bound : unsignedHalfwordBound(input);
+                            if (bound === undefined)
+                                continue;
+                            const weights = halfwordCoefficients(coeff, laneCall(coeff)?.[0] === "splat<i16>", constructors);
+                            const plan = weights && boundedHalfwordDot(weights, bound);
+                            if (!plan)
+                                continue;
+                            const left = match(expr.args[0], bindings);
+                            const right = left && match(expr.args[1], bindings);
+                            if (!left || !right)
+                                return;
+                            const word = input === expr.args[0] ? left : right;
+                            floats?.publish();
+                            const name = "w" + steps.length;
+                            steps.push(`const ${name}lo: u64 = ${packedBoundedDot(word + "lo", plan[0], plan[1])}; ` +
+                                `const ${name}hi: u64 = ${packedBoundedDot(word + "hi", plan[2], plan[3])}; ` +
+                                `${prefix}.publishLanePair<u32>(${name}lo, ${name}hi);`);
+                            return name;
+                        }
+                    }
                     if (halfwordDots && method === "dot<i16>") {
                         dot = expr;
                     }
