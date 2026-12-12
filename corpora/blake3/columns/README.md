@@ -116,9 +116,23 @@ depth first. Both are checked against the existing unkeyed hash,
 including published digests, non-power-of-two lengths, overlapping
 outputs and buffer-boundary traps.
 
-Use `AS_SIMD_BLAKE_BATCH=tree` with the pinned source to select the
-experimental transform. The matched control keeps the existing 2 KiB
-and 4 KiB batching.
+The x64 V8 profile selects the longer batch. Use
+`AS_SIMD_BLAKE_BATCH=tree` to compare it on other profiles, or
+`AS_SIMD_BLAKE_BATCH=1` to keep the 2 KiB and 4 KiB batching alone.
+
+On Ryzen V8 at 8 KiB the longer batch reached **2,078 MiB/s**,
+**1.52× plain SIMD**, **1.40× the matched control**, and
+**1.01× handwritten**. At 12 KiB it reached **2,072 MiB/s** and
+**1.35× plain SIMD**. The two modules ran within 5% of each other
+with one byte added or removed at the 8 KiB boundary. By 1 MiB
+the longer batch was within 1% of the matched control.
+[Ryzen V8 timings](tree-results).
+
+At 8 KiB on M4 Max the same rule reached **1,844 MiB/s on V8**,
+**1,014 MiB/s on JavaScriptCore**, and **1,435 MiB/s on Wago**.
+That is **1.32×, 1.26×, and 2.10× plain SIMD**, respectively.
+Each engine was within 1% of the handwritten tree at that size.
+[M4 timings](tree-results).
 
 ```sh
 npm run build:transform

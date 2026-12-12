@@ -73,7 +73,7 @@ if (mode === "check" || checkPolyfill) {
     columns ? [64, 1024, 4096, 65536, maxSize] : [65536, maxSize];
   if (suite === "transpose") sizes.splice(2, 0, 2048);
   for (const size of sizes) {
-    const calls = Math.min(8192, (2 * 1024 * 1024) / size);
+    const calls = Math.min(8192, Math.ceil((2 * 1024 * 1024) / size));
     const samples = variants.map(() => []);
     for (let round = 0; round < 11; round++) {
       for (let i = 0; i < variants.length; i++) {

@@ -18,7 +18,13 @@ function read(order) {
     const { name, size, calls, sha256, samplesNS, samples, median, medianNS } = row;
     assert.equal(row.order, order);
     assert.ok(sizes.includes(size));
-    assert.ok(Number.isInteger(calls) && calls > 0);
+    if (suite === "batch-tree" && !samplesNS) {
+      const quota = Math.min(8192, (2 * 1024 * 1024) / size);
+      // The first JS captures recorded the quota before the loop rounded up.
+      assert.ok(calls === quota || calls === Math.ceil(quota));
+    } else {
+      assert.ok(Number.isInteger(calls) && calls > 0);
+    }
     const observed = createHash("sha256").update(readFileSync(resolve(dir, name + ".wasm"))).digest("hex");
     assert.equal(sha256, observed, name);
     const durations = (samplesNS ?? samples).slice().sort((a, b) => a - b);
@@ -27,7 +33,7 @@ function read(order) {
     assert.equal(medianNS ?? median, durations[4]);
     const key = size + " " + name;
     assert.ok(!byProfile.has(key), key);
-    byProfile.set(key, calls * size / 1048576 * (samplesNS ? 1e9 : 1e3) / durations[4]);
+    byProfile.set(key, Math.ceil(calls) * size / 1048576 * (samplesNS ? 1e9 : 1e3) / durations[4]);
   }
   return byProfile;
 }

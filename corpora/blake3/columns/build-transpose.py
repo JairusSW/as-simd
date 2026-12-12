@@ -81,12 +81,13 @@ def main():
             selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine, AS_SIMD_BLAKE_COLUMNS="0",
                             AS_SIMD_BLAKE_BATCH=batch)
         subprocess.run(args, check=True, env=selected)
-        if profile == "auto-batch":
+        expected_default = {"v8": "auto-tree", "wago": "auto-batch"}.get(engine)
+        if arch == "x64" and profile == expected_default:
             default = out / "default.wasm"
             args[args.index("-o") + 1] = str(default)
             del selected["AS_SIMD_BLAKE_BATCH"]
             subprocess.run(args, check=True, env=selected)
-            assert default.read_bytes() == (out / "auto-batch.wasm").read_bytes()
+            assert default.read_bytes() == (out / (profile + ".wasm")).read_bytes()
     auto = "auto-tree" if tree else "auto-batch"
     assert (out / (auto + ".wasm")).read_bytes() != (out / "target-control.wasm").read_bytes()
     suite = "batch-tree" if tree else "transpose"
