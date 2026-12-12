@@ -86,7 +86,7 @@ func main() {
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
-		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount")
+		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "channel-shuffle")
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -117,6 +117,9 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "channel-shuffle":
+			profiles = []string{"plain", "direct", "control", "hand", "auto"}
+			kernels = []string{"interleaveLow", "interleaveHigh", "extractStereoRight", "splitRedGreen"}
 		case "json-structural":
 			profiles = []string{"plain", "control", "swar", "escapes", "bits"}
 			kernels = []string{"scan"}
@@ -542,6 +545,9 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
+	if len(os.Args) == 6 && os.Args[5] == "channel-shuffle" {
+		calls = 8388608 / length
+	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount") {
 		calls = 16777216 / length
 	}

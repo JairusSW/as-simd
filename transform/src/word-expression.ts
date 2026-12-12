@@ -49,6 +49,7 @@ import { wordHelpers, type WordHelper } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
+import { packedByteRouting } from "./word-byte-routing.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 
@@ -183,7 +184,7 @@ function reduction(
 
 // Group bytes that move the same distance from the same source word.
 // Limit the number of groups so irregular shuffles retain their normal lowering.
-type PackedShuffle = ((words: string[]) => string[]) & { laneScratch?: boolean };
+type PackedShuffle = ((words: string[]) => string[]) & { laneScratch?: boolean; byteRouting?: boolean };
 type ReverseMode = "lanes" | "wide" | "stages";
 
 function shuffleWords(
@@ -191,6 +192,7 @@ function shuffleWords(
   injected: readonly string[],
   vectors?: Set<string>,
   reverse?: { prefix: string; mode: ReverseMode },
+  routing?: string,
 ): PackedShuffle | undefined {
   const member = expr.expression;
   if (
@@ -228,13 +230,22 @@ function shuffleWords(
     for (let j = 0; j < bytes; j++) {
       const from = src * bytes + j,
         to = i * bytes + j;
-      if (reverse) sources.push(from);
+      if (reverse || routing) sources.push(from);
       const key = (from >> 3) * 16 + (to % 8) - (from % 8) + 7;
       const half = groups[to >> 3];
       half.set(key, (half.get(key) ?? 0n) | (255n << BigInt(8 * (from % 8))));
     }
   }
   const complex = groups.some(g => g.size > 4);
+  if (routing && complex) {
+    const routes = packedByteRouting(sources, routing);
+    if (routes) {
+      const result: PackedShuffle = words => routes.map(route => route(words));
+      result.laneScratch = ns === "i8x16";
+      result.byteRouting = true;
+      return result;
+    }
+  }
   if (reverse) {
     const startOfReverse = (at: number, size: number) => {
       const start = sources[at] - (size - 1);
@@ -615,7 +626,7 @@ export function lowerWordExpressions(
     ? lowerWordByteCounts(source, prefix, injected, byteCounts)
     : [];
   const mapDefinitions: string[] = [];
-  const byteDotStores = new Set<string>();
+  const privateScratchHelpers = new Set<string>();
   const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
   const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
   const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
@@ -660,8 +671,14 @@ export function lowerWordExpressions(
   const reverse: { prefix: string; mode: ReverseMode } | undefined =
     reverseMode === "wide" || reverseMode === "lanes" || reverseMode === "stages"
     ? { prefix, mode: reverseMode } : undefined;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const tunedByteRouting = speedBuild && target === "arm64" &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  const byteRouting = speedBuild &&
+    (process.env["AS_SIMD_WORD_BYTE_ROUTING"] ?? (tunedByteRouting ? "1" : "0")) === "1";
+  const tuneRoutingScratch = tunedByteRouting && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
   const packedShuffle = (expr: CallExpression, vectors?: Set<string>) =>
-    shuffleWords(expr, injected, vectors, reverse);
+    shuffleWords(expr, injected, vectors, reverse, byteRouting ? prefix : undefined);
   const { add32, rotate32 } = packedArithmeticSchedule();
   const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
     (defaultPairwisePopcount === 64 ? "1" : defaultPairwisePopcount === 32 ? "32" : undefined);
@@ -985,6 +1002,7 @@ export function lowerWordExpressions(
         const body = `const lo: u64 = ${lo}; const hi: u64 = ${hi};
           ${prefix}.${publish}(hi); return new ${prefix}.Vector(lo, hi);`;
         const key = "shuffle" + body;
+        if (tuneRoutingScratch && shuffle.byteRouting) privateScratchHelpers.add(key);
         let name = helpers.get(key);
         if (!name) {
           name = prefix + helpers.size;
@@ -1024,6 +1042,7 @@ export function lowerWordExpressions(
       let priorResult: string | undefined;
       let usedPrior = false;
       let namedByteDot = false;
+      let routedShuffle = false;
       function bindHelper(helper: WordHelper, call: CallExpression, bindings?: ReadonlyMap<string, string>) {
         // A local can shadow a helper name before its initializer.
         const words = new Map(helper.writes.map(({ name }) => [name, ""]));
@@ -1186,6 +1205,7 @@ export function lowerWordExpressions(
           if (!a || !b) return;
           [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
           shuffleLaneScratch = shuffle.laneScratch === true;
+          routedShuffle ||= shuffle.byteRouting === true;
         } else if (shift) {
           const word = match(expr.args[0], bindings);
           const amount = expr.args[1];
@@ -1641,7 +1661,8 @@ export function lowerWordExpressions(
       const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
         scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
       const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
-      if (tuneByteDotScratch && store && namedByteDot) byteDotStores.add(key);
+      if ((tuneByteDotScratch && store && namedByteDot) || (tuneRoutingScratch && routedShuffle))
+        privateScratchHelpers.add(key);
       let helper = helpers.get(key);
       if (!helper) {
         helper = prefix + helpers.size;
@@ -1752,7 +1773,7 @@ export function lowerWordExpressions(
     process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
     definitions.some(def => def.includes(`${prefix}.pairwisePopcount`));
   const privateWordScratch = privatePopcountScratch || (countWordMaps === "private" && fusedWordMapCount) ||
-    [...byteDotStores].some(key => helpers.has(key));
+    [...privateScratchHelpers].some(key => helpers.has(key));
   const inlineAll = inlineHelpers === "all" ||
     (privateWordScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
   return {

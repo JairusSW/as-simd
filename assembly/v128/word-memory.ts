@@ -30,6 +30,18 @@ export { v128_swar as lane } from "./fallback";
   return rotr(exchangeBytePairs(value), 32);
 }
 
+@inline export function spreadBytes32(value: u32): u64 {
+  let word = u64(value);
+  word = (word | (word << 16)) & 0x0000ffff0000ffff;
+  return (word | (word << 8)) & 0x00ff00ff00ff00ff;
+}
+
+@inline export function gatherEvenBytes(word: u64): u32 {
+  word &= 0x00ff00ff00ff00ff;
+  word = (word | (word >> 8)) & 0x0000ffff0000ffff;
+  return u32(word | (word >> 16));
+}
+
 @inline function broadcastProduct(word: u64, factor: u64, bias: u64): u64 {
   const even: u64 = 0x0000ffff0000ffff;
   // A 16-bit product plus a 16-bit bias still fits one 32-bit slot.

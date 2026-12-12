@@ -14,6 +14,7 @@ import { wordHelpers } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
+import { packedByteRouting } from "./word-byte-routing.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const nontrappingMapLane = /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
 const operations = new Map([
@@ -127,7 +128,7 @@ function reduction(expr, injected) {
     }
     return undefined;
 }
-function shuffleWords(expr, injected, vectors, reverse) {
+function shuffleWords(expr, injected, vectors, reverse, routing) {
     const member = expr.expression;
     if (!(member instanceof PropertyAccessExpression) ||
         member.property.text !== "shuffle" ||
@@ -165,7 +166,7 @@ function shuffleWords(expr, injected, vectors, reverse) {
             src %= count;
         for (let j = 0; j < bytes; j++) {
             const from = src * bytes + j, to = i * bytes + j;
-            if (reverse)
+            if (reverse || routing)
                 sources.push(from);
             const key = (from >> 3) * 16 + (to % 8) - (from % 8) + 7;
             const half = groups[to >> 3];
@@ -173,6 +174,15 @@ function shuffleWords(expr, injected, vectors, reverse) {
         }
     }
     const complex = groups.some(g => g.size > 4);
+    if (routing && complex) {
+        const routes = packedByteRouting(sources, routing);
+        if (routes) {
+            const result = words => routes.map(route => route(words));
+            result.laneScratch = ns === "i8x16";
+            result.byteRouting = true;
+            return result;
+        }
+    }
     if (reverse) {
         const startOfReverse = (at, size) => {
             const start = sources[at] - (size - 1);
@@ -515,7 +525,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         ? lowerWordByteCounts(source, prefix, injected, byteCounts)
         : [];
     const mapDefinitions = [];
-    const byteDotStores = new Set();
+    const privateScratchHelpers = new Set();
     const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
     const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
@@ -560,7 +570,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (target === "x64" && localsMode === undefined && splitCaptures && !splitLocals ? "wide" : undefined);
     const reverse = reverseMode === "wide" || reverseMode === "lanes" || reverseMode === "stages"
         ? { prefix, mode: reverseMode } : undefined;
-    const packedShuffle = (expr, vectors) => shuffleWords(expr, injected, vectors, reverse);
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const tunedByteRouting = speedBuild && target === "arm64" &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+    const byteRouting = speedBuild &&
+        (process.env["AS_SIMD_WORD_BYTE_ROUTING"] ?? (tunedByteRouting ? "1" : "0")) === "1";
+    const tuneRoutingScratch = tunedByteRouting && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+    const packedShuffle = (expr, vectors) => shuffleWords(expr, injected, vectors, reverse, byteRouting ? prefix : undefined);
     const { add32, rotate32 } = packedArithmeticSchedule();
     const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
         (defaultPairwisePopcount === 64 ? "1" : defaultPairwisePopcount === 32 ? "32" : undefined);
@@ -889,6 +905,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const body = `const lo: u64 = ${lo}; const hi: u64 = ${hi};
           ${prefix}.${publish}(hi); return new ${prefix}.Vector(lo, hi);`;
                 const key = "shuffle" + body;
+                if (tuneRoutingScratch && shuffle.byteRouting)
+                    privateScratchHelpers.add(key);
                 let name = helpers.get(key);
                 if (!name) {
                     name = prefix + helpers.size;
@@ -928,6 +946,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             let priorResult;
             let usedPrior = false;
             let namedByteDot = false;
+            let routedShuffle = false;
             function bindHelper(helper, call, bindings) {
                 const words = new Map(helper.writes.map(({ name }) => [name, ""]));
                 for (const [i, name] of helper.params.entries()) {
@@ -1086,6 +1105,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         return;
                     [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
                     shuffleLaneScratch = shuffle.laneScratch === true;
+                    routedShuffle ||= shuffle.byteRouting === true;
                 }
                 else if (shift) {
                     const word = match(expr.args[0], bindings);
@@ -1564,8 +1584,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
                 scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
             const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
-            if (tuneByteDotScratch && store && namedByteDot)
-                byteDotStores.add(key);
+            if ((tuneByteDotScratch && store && namedByteDot) || (tuneRoutingScratch && routedShuffle))
+                privateScratchHelpers.add(key);
             let helper = helpers.get(key);
             if (!helper) {
                 helper = prefix + helpers.size;
@@ -1673,7 +1693,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
         definitions.some(def => def.includes(`${prefix}.pairwisePopcount`));
     const privateWordScratch = privatePopcountScratch || (countWordMaps === "private" && fusedWordMapCount) ||
-        [...byteDotStores].some(key => helpers.has(key));
+        [...privateScratchHelpers].some(key => helpers.has(key));
     const inlineAll = inlineHelpers === "all" ||
         (privateWordScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
     return {
