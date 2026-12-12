@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { fixtures } from "../validator/inputs.mjs";
 
 const [dir, inputDir, receipts, suite = "fallback"] = process.argv.slice(2);
-assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "prefix"].includes(suite));
+assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix"].includes(suite));
 const input = new Map(fixtures(inputDir));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = name => {
@@ -30,6 +30,12 @@ for (const file of readdirSync(receipts)) {
   const hint = { node: "v8", bun: "jsc", wago: "wago" }[engine];
   const flavors = suite === "ascii"
     ? [`${arch}-plain`, ...["current", "offset4", "adjacent2", "adjacent4", "adaptive4"]
+      .map(profile => `${arch}-${hint}-${profile}`)]
+    : suite === "ascii-recovery"
+    ? [`${arch}-plain`, ...["previous", "recover2", "recover4", "recheck4", "adaptive-recovery"]
+      .map(profile => `${arch}-${hint}-${profile}`)]
+    : suite === "ascii-width"
+    ? [`${arch}-plain`, ...["previous", "default", "offset8", "offset16", "boolean4", "boolean8"]
       .map(profile => `${arch}-${hint}-${profile}`)]
     : suite === "native"
     ? [`${arch}-plain`, `${arch}-current-${hint}`, ...[

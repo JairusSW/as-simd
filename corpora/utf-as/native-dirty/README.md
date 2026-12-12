@@ -85,8 +85,9 @@ both orders against rebuilt Wasm.
 
 ### Wago defaults
 
-Wago on x64 and ARM64 now uses 256-byte ASCII groups with relative
-offsets and a fixed 512-byte delay after a failed probe. Each default
+The Wago baselines established at `3611e402` on ARM64 and `600ec20c`
+on x64 use 256-byte ASCII groups with relative offsets and a fixed
+512-byte delay after a failed probe. Each captured default
 build is byte-identical to its timed `offset4` module. Set
 `AS_SIMD_ASCII_RUNS=0` to isolate the previous transform. The standalone
 24-program cohort compiled to identical Wasm with the ASCII rule enabled
@@ -123,3 +124,53 @@ The Ryzen geometric mean reached 1.39× plain SIMD and 1.39× the
 previous transform. The default improved all three complete documents.
 The synthetic mixed-text fixture ran 9% slower than plain SIMD.
 [Paired samples](ascii-results).
+
+### ASCII probe width and sign test
+
+The ARM64 Wago default now masks the sign bit of the combined vector
+and reduces with `v128.any_true`. It keeps the 256-byte probe and the
+512-byte retry delay. Probes of 512 and 1,024 bytes were faster on pure
+ASCII and slower on Twitter and mixed text.
+
+| Complete input on M4 Wago | Plain SIMD | Previous default | Boolean default |
+| --- | ---: | ---: | ---: |
+| ASCII | 39,250 | 88,109 | 92,218 |
+| Dense Unicode | 6,710 | 7,068 | 7,090 |
+| Mixed text | 13,744 | 13,163 | 13,281 |
+| Canada JSON | 45,123 | 95,897 | 95,531 |
+| CITM Catalog JSON | 42,007 | 81,463 | 81,470 |
+| Twitter JSON | 17,284 | 19,169 | 19,383 |
+
+Rates are in MiB/s. The current default reached **1.66× plain SIMD**
+across the three complete documents and **1.49×** across all six inputs,
+using geometric means. The increase over the previous default was
+1.1% across all six.
+
+The recovery experiment keeps the clean first half of a failed probe
+and resumes from its end. At 256 bytes with fixed retry, this improved
+Twitter by 4–5% on M4 V8 and JavaScriptCore. JavaScriptCore mixed text
+fell 17%, and Wago also lost throughput on ASCII-heavy inputs. Recovery
+remains opt-in through `AS_SIMD_ASCII_RUNS=recover2`, `recover4`, or
+`recheck4`. The last form recomputes the first-half check on a miss.
+
+Use the pinned inputs and [Wago validator runner](../validator#reproduce).
+Run these commands from the repository root after building the transform.
+
+```sh
+arch=arm64
+payloads=build/utf-ascii-payloads
+mkdir -p "$payloads"
+for file in canada citm_catalog twitter; do
+  git -C ../json-as show "05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__benches__/payloads/$file.min.json" > "$payloads/$file.min.json"
+done
+for suite in width recovery; do
+  export AS_SIMD_ASCII_SUITE="$suite"
+  out="build/utf-ascii-$suite"
+  sh corpora/utf-as/native-dirty/build-ascii.sh "$arch" "$payloads"
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: UTF-8 ASCII $suite" -- \
+    sh corpora/utf-as/native-dirty/measure-ascii.sh "$arch" "$payloads" "$UTF_WAGO_RUNNER"
+  node corpora/utf-as/packed-words/report.mjs "$out" "$payloads" "$out/results" "ascii-$suite"
+done
+```
+
+[Width and sign-test samples](width-results), [recovery samples](recovery-results).
