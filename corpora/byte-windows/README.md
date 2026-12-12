@@ -2,6 +2,38 @@
 
 Each loop combines three neighboring input bytes for horizontal unsigned maximum, minimum or XOR parity. The plain SIMD and automatic variants compile the same AssemblyScript source. The handwritten version uses three overlapping 64-bit loads to reconstruct the three logical 16-byte vectors. A bounds check guards the fast path, with the ordinary sequence preserving individual load traps.
 
+## Three-row extrema
+
+For a three-tap integer minimum or maximum across several rows, the
+transform first reduces each column. It then assembles the shifted
+horizontal windows from the reduced vectors. The rolling schedules
+load one vector per row for every output vector, down from three. The
+paired schedule uses overlapping loads to reduce the shuffle count.
+Both check every input span and keep the original loop for unsafe
+overlap, short inputs, and the final vectors.
+
+The AssemblyScript fixtures cover grayscale dilation and erosion and a
+signed halfword peak filter with a 256-byte row stride. The handwritten
+version carries the reduced column across groups of four. Use
+`AS_SIMD_NATIVE_WINDOWS=rows-roll2`, `rows-roll4`, `rows-roll8`, or
+`rows-pairs4` to select a schedule for ordinary SIMD source.
+
+```sh
+npm run build:transform
+arch=arm64
+engine=wago
+input=build/twitter.min.json
+out=build/row-windows/results-$arch
+sh corpora/byte-windows/build-rows.sh "$arch-$engine"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-row extrema' -- \
+  sh corpora/byte-windows/measure-rows.sh "$arch" "$engine" "$input" "$out" "$WAGO_WINDOW_RUNNER"
+node corpora/byte-windows/report-native.mjs build/row-windows "$input" "$out" rows
+```
+
+Use the pinned compiler, payload and Wago runner described below.
+Set `engine=v8` or `engine=jsc` for Node or Bun. Reported MiB/s counts
+one output span per call.
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel

@@ -57,6 +57,36 @@ func wideReference(kernel string, input, output []byte) {
 	}
 }
 
+func rowReference(kernel string, input, output []byte) {
+	const pitch = 256
+	if kernel == "signedPeak3x3" {
+		for i := 0; i < len(output); i += 2 {
+			best := int16(-32768)
+			for row := 0; row < 3; row++ {
+				for col := 0; col < 3; col++ {
+					best = max(best, int16(binary.LittleEndian.Uint16(input[i+row*pitch+2*col:])))
+				}
+			}
+			binary.LittleEndian.PutUint16(output[i:], uint16(best))
+		}
+		return
+	}
+	for i := range output {
+		best := input[i]
+		for row := 0; row < 3; row++ {
+			for col := 0; col < 3; col++ {
+				value := input[i+row*pitch+col]
+				if kernel == "dilate3x3" {
+					best = max(best, value)
+				} else {
+					best = min(best, value)
+				}
+			}
+		}
+		output[i] = best
+	}
+}
+
 func main() {
 	if len(os.Args) < 5 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
 		panic("usage: byte-windows-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [PROFILE...]")
@@ -89,6 +119,10 @@ func main() {
 	must(err)
 	if len(payload) == 0 {
 		panic("empty payload")
+	}
+	rows := os.Getenv("AS_SIMD_WINDOW_SUITE") == "rows"
+	if rows && length < 512 {
+		panic("three-row measurements require at least 512 input bytes")
 	}
 	input := make([]byte, 2*length+16)
 	for i := range input {
@@ -132,9 +166,14 @@ func main() {
 	if wide {
 		kernels = []string{"minimum5", "maximum7", "signedMaximum7"}
 	}
+	if rows {
+		kernels = []string{"dilate3x3", "erode3x3", "signedPeak3x3"}
+	}
 	for _, kernel := range kernels {
 		expected := make([]byte, length)
-		if wide {
+		if rows {
+			rowReference(kernel, input, expected)
+		} else if wide {
 			wideReference(kernel, input, expected)
 		} else {
 			for i := range expected {

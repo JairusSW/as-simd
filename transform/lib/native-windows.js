@@ -18,7 +18,8 @@ export function nativeWindowSchedule() {
     const adaptive = setting === "adaptive" || (setting === undefined && target === "arm64" && engine === "jsc");
     const layout = setting === "adaptive" ? "roll4" : setting ?? (profile ? "roll4" : "");
     if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
-        "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4"].includes(layout))
+        "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
+        "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"].includes(layout))
         return;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
     const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ? requested : undefined;
@@ -75,9 +76,10 @@ function separableExtrema(m, slot, combine, src, dst, width, taps, laneBytes, se
     return { seed, steps, needed: width + halo };
 }
 export function reuseNativeWindows(m, func, body, count, saved, loopName, schedule) {
+    const rows = schedule.layout.startsWith("rows-");
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
-        body.length < 2 || body.length > 4)
+        body.length < 2 || body.length > (rows ? 6 : 4))
         return 0;
     const store = as(body[0], b.StoreId);
     if (!store || store.bytes !== 16 || store.offset || store.isAtomic)
@@ -87,7 +89,9 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     if (dst === undefined || !outer)
         return 0;
     let { layout, minimum } = schedule;
-    const maxTaps = layout.startsWith("tree") || schedule.wide ? 9 : 3;
+    if (rows)
+        layout = layout.slice("rows-".length);
+    const maxTaps = rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
     const inputs = [];
     function read(expr, depth) {
         const load = as(expr, b.LoadId);
@@ -111,14 +115,39 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         return 0;
     const paired = layout.startsWith("pairs");
     const tree = layout.startsWith("tree");
-    const laneBytes = paired || tree ? extremaWidth.get(outer.op) : 1;
-    if (!laneBytes || (!tree && inputs.length !== 3) ||
-        (!paired && !tree && ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
+    const laneBytes = paired || tree || rows ? extremaWidth.get(outer.op) : 1;
+    if (!laneBytes || (!rows && !tree && inputs.length !== 3) ||
+        (!rows && !paired && !tree && ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
         return 0;
-    const src = local(inputs[0].ptr);
-    if (src === undefined || inputs.some(x => local(x.ptr) !== src) ||
-        inputs.map(x => x.offset).sort((a, d) => a - d).some((x, i) => x !== i * laneBytes))
+    const offsets = new Map();
+    const rowAliases = new Map();
+    for (const input of inputs) {
+        const tee = rows ? as(input.ptr, b.LocalSetId) : undefined;
+        let source = local(input.ptr);
+        if (tee?.isTee) {
+            source = local(tee.value);
+            if (source === undefined || rowAliases.has(source) || rowAliases.has(tee.index) ||
+                offsets.has(tee.index) || tee.index === source || tee.index === dst ||
+                tee.index === count || tee.index === saved)
+                return 0;
+            rowAliases.set(tee.index, source);
+        }
+        else if (source !== undefined) {
+            source = rowAliases.get(source) ?? source;
+        }
+        if (source === undefined)
+            return 0;
+        if (!offsets.has(source))
+            offsets.set(source, []);
+        offsets.get(source).push(input.offset);
+    }
+    const sources = [...offsets.keys()];
+    const taps = rows ? 3 : inputs.length;
+    if ((rows ? sources.length < 2 || sources.length > 4 : sources.length !== 1) ||
+        [...offsets.values()].some(row => row.length !== taps ||
+            row.sort((a, d) => a - d).some((x, i) => x !== i * laneBytes)))
         return 0;
+    const src = sources[0];
     const cursors = new Set();
     for (const expr of body.slice(1)) {
         const set = as(expr, b.LocalSetId);
@@ -131,7 +160,8 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             return 0;
         cursors.add(set.index);
     }
-    if (!cursors.has(src) || !cursors.has(dst))
+    if (!cursors.has(dst) || sources.some(source => !cursors.has(source)) ||
+        [...rowAliases.keys()].some(alias => cursors.has(alias)))
         return 0;
     if (!tree && schedule.adaptive && outer.op !== b.XorVec128) {
         const withinRange = m.i32.le_u(m.i32.sub(m.local.get(count, b.i32), m.i32.const(256)), m.i32.const(8192 - 256));
@@ -151,9 +181,9 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const limit = slot(b.i64);
     const end = (p, extra) => m.i64.add(m.i64.extend_u(at(p)), m.i64.add(m.local.get(span, b.i64), m.i64.const(extra)));
     const fits = (p, extra) => m.i64.le_u(end(p, extra), m.local.get(limit, b.i64));
-    const preceding = provisionalBytes ? m.i64.le_u(m.i64.add(m.i64.extend_u(at(dst)), m.i64.const(provisionalBytes)), m.i64.extend_u(at(src))) : m.i32.le_u(at(dst), at(src));
-    const tapBytes = laneBytes * (inputs.length - 1);
-    const safe = m.i32.and(m.i32.and(fits(src, tapBytes), fits(dst, 0)), m.i32.or(preceding, m.i64.le_u(end(src, tapBytes), m.i64.extend_u(at(dst)))));
+    const tapBytes = laneBytes * (taps - 1);
+    const nonInterfering = (source) => m.i32.or(provisionalBytes ? m.i64.le_u(m.i64.add(m.i64.extend_u(at(dst)), m.i64.const(provisionalBytes)), m.i64.extend_u(at(source))) : m.i32.le_u(at(dst), at(source)), m.i64.le_u(end(source, tapBytes), m.i64.extend_u(at(dst))));
+    const safe = sources.slice(1).reduce((guard, source) => m.i32.and(guard, m.i32.and(fits(source, tapBytes), nonInterfering(source))), m.i32.and(m.i32.and(fits(src, tapBytes), fits(dst, 0)), nonInterfering(src)));
     const combine = (a, d) => raw._BinaryenBinary(m.ptr, outer.op, a, d);
     const label = loopName + "-as-simd-native-windows";
     const finish = (steps, seed, needed) => {
@@ -175,9 +205,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
     const vectors = Array.from({ length: provisionalBytes ? 1 : width + 1 }, () => slot(b.v128));
     const vector = (i) => m.local.get(vectors[i], b.v128);
+    const column = (offset) => sources.map(source => m.v128.load(offset, 1, at(source))).reduce(combine);
     const inputAt = (offset) => {
-        const first = m.v128.load(offset, 1, at(src));
-        return paired ? combine(first, m.v128.load(offset + laneBytes, 1, at(src))) : first;
+        const first = column(offset);
+        return paired ? combine(first, column(offset + laneBytes)) : first;
     };
     const load = (i) => m.local.set(vectors[i], inputAt(i * 16));
     const output = (offset, first, second) => {

@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 
 const files = process.argv.slice(2);
 const wide = files[0] === "--wide";
-if (wide) files.shift();
+const rows = files[0] === "--rows";
+if (wide || rows) files.shift();
 const lookaheadLimit = wide ? 32 : 8;
+const lookaheads = rows ? [0, 254, 256, 258, 510, 511, 512, 513, 514, 515, 516, 517, 520] :
+  Array.from({ length: lookaheadLimit + 1 }, (_, i) => i);
 assert.ok(files.length > 1);
 const apis = [];
 for (const file of files) {
@@ -21,8 +24,9 @@ for (const count of [0, 1, 7, 8, 9, 14, 15, 16, 17, 30, 31, 37, 257]) {
   const bytes = count * 16;
   cases.push([17, 1027, count], [17, 21, count], [21, 17, count], [17, 17, count]);
   cases.push([17, 18, count], [17, 19, count]);
+  if (rows) cases.push([273, 17, count], [529, 17, count], [531, 17, count], [534, 17, count]);
   if (bytes > 0) {
-    for (let lookahead = 0; lookahead <= lookaheadLimit; lookahead++)
+    for (const lookahead of lookaheads)
       cases.push([0, size - bytes - lookahead, count]);
     cases.push([size - bytes, 1, count], [size - bytes + 1, 1, count]);
   }
