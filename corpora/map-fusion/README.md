@@ -143,6 +143,30 @@ The paired results show 5–12% gains on the integer chains and roughly
 steady float performance. Each rule remains opt-in independently.
 [Component and combined samples](qualification-results/arm64).
 
+### Reusing inputs across fused map stages
+
+The fused loop saves a vector at its first use and reuses it when another
+stage reads the same address. The differential test checks both operand
+orders, overlapping buffers, and memory traps. It also checks that only two
+loads remain in a fused loop whose stages originally loaded the inputs three
+times in total.
+
+Binaryen already emits two vector loads for both masked corpus kernels. Making
+reuse explicit earlier changes which loop schedule as-simd selects on
+JavaScriptCore. With the same Twitter JSON payload on M4 Max, the paired
+throughput ratios against `5f8706b5` were:
+
+| Buffer | Masked luma | Masked PCM |
+| --- | ---: | ---: |
+| 64 KiB | 1.099× | 1.131× |
+| 1 MiB | 1.001× | 1.028× |
+| 4 MiB | 0.999× | 0.982× |
+
+The run used Bun 1.4.0 on AC power with background VM activity. The masked
+JSC build and the application runner below reproduce the comparison by
+passing the old and new `auto.wasm` files in both orders.
+[Paired samples](qualification-results/arm64/load-reuse).
+
 ```sh
 arch=arm64
 for suite in masked word-uniform; do

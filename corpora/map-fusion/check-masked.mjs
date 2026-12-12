@@ -65,13 +65,21 @@ m.addFunction("choose", b.createType([b.i32, b.i32, b.i32, b.i32]), b.none, [b.i
   )),
 ]));
 m.addFunctionExport("choose", "choose");
+m.addFunction("chooseEarly", b.createType([b.i32, b.i32, b.i32, b.i32]), b.none, [b.i32, b.i32], m.block(null, [
+  ...loop("earlyMap", 4, m.i8x16.add(load(1, 4), load(2, 4))),
+  ...loop("earlyChoose", 5, m.i8x16.sub(load(2, 5), load(0, 5))),
+]));
+m.addFunctionExport("chooseEarly", "chooseEarly");
 const before = m.emitBinary();
 const fusion = new VectorMapFusion(m);
 fusion.run();
-assert.equal(fusion.rewrites, 1);
+assert.equal(fusion.rewrites, 2);
 assert.ok(m.validate());
 const fusedLoop = m.emitText().split("(loop $map-as-simd-fused-map")[1].split("(loop $map")[0];
 assert.equal((fusedLoop.match(/\(i8x16\.add/g) ?? []).length, 2);
-await compare([before, m.emitBinary()], ["choose"]);
+assert.equal((fusedLoop.match(/\(v128\.load/g) ?? []).length, 2);
+const earlyLoop = m.emitText().split("(loop $earlyMap-as-simd-fused-map")[1].split("(loop $earlyMap")[0];
+assert.equal((earlyLoop.match(/\(v128\.load/g) ?? []).length, 2);
+await compare([before, m.emitBinary()], ["choose", "chooseEarly"]);
 m.dispose();
-console.log("Masked map fusion preserved bytes and traps and evaluated a reused intermediate once.");
+console.log("Masked map fusion preserved bytes and traps and reused its shared input and intermediate.");

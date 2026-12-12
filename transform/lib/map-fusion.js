@@ -490,6 +490,30 @@ class SubstituteLoad extends ExpressionRewriter {
         return b.getExpressionId(expr) === b.LoadId ? this.replacements[this.index++] : expr;
     }
 }
+class ShareMapLoads extends ExpressionRewriter {
+    slots;
+    loaded = new Set();
+    constructor(module, slots) {
+        super(module);
+        this.slots = slots;
+    }
+    share(expr) {
+        return this.visit(expr);
+    }
+    rewrite(expr) {
+        const load = node(expr, b.LoadId);
+        if (load?.type !== b.v128)
+            return expr;
+        const pointer = local(load.ptr);
+        const saved = pointer === undefined ? undefined : this.slots.get(pointer);
+        if (saved === undefined)
+            return expr;
+        if (this.loaded.has(saved))
+            return this.module.local.get(saved, b.v128);
+        this.loaded.add(saved);
+        return this.module.local.tee(saved, expr, b.v128);
+    }
+}
 function packedMaskCount(m, op, values) {
     const [first, second, third, fourth] = values;
     if (op === b.BitmaskVecI32x4) {
@@ -1067,9 +1091,16 @@ export class VectorMapFusion extends ExpressionRewriter {
         const { indices, offsets } = loopLocals([...stages, ...reductions]);
         const api = b;
         const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
-        const auxiliary = new Set(later.flatMap(stage => stage.sources.filter(src => src !== dst)));
-        const sources = new Set([...first.sources, ...auxiliary]);
-        const inputs = new Map([...sources].map(source => [source, slot(b.i32)]));
+        const laterReads = later.flatMap(stage => stage.sources.filter(src => src !== dst));
+        const auxiliary = new Set(laterReads);
+        const readCounts = new Map();
+        for (const source of [...first.sources, ...laterReads]) {
+            readCounts.set(source, (readCounts.get(source) ?? 0) + 1);
+        }
+        const sources = [...readCounts.keys()];
+        const inputs = new Map(sources.map(source => [source, slot(b.i32)]));
+        const reused = new Map([...readCounts].filter(([, count]) => count > 1)
+            .map(([source]) => [inputs.get(source), slot(b.v128)]));
         const [output, remaining, saved] = Array.from({ length: 3 }, () => slot(b.i32));
         const span = slot(b.i64), capacity = slot(b.i64);
         const c = (n) => m.i32.const(n);
@@ -1093,13 +1124,19 @@ export class VectorMapFusion extends ExpressionRewriter {
         const packed = packedReductionSlots(this.packCounts && this.reductionSchedule === "4" ? reductions : [], slot);
         const emit = (offset, lane) => {
             const load = (source) => m.v128.load(offset, 1, get(inputs.get(source)));
-            let value = substitute.replace(first.value, first.sources.map(load));
             const prepare = [];
+            let value = substitute.replace(first.value, first.sources.map(load));
             for (const stage of later) {
                 const share = repeatedInput !== undefined && stage.dstReads > 1;
                 if (share)
                     prepare.push(m.local.set(repeatedInput, value));
                 value = substitute.replace(stage.value, stage.sources.map(src => src !== dst ? load(src) : share ? m.local.get(repeatedInput, b.v128) : value));
+            }
+            if (reused.size) {
+                const share = new ShareMapLoads(m, reused);
+                for (let i = 0; i < prepare.length; i++)
+                    prepare[i] = share.share(prepare[i]);
+                value = share.share(value);
             }
             if (!reductions.length)
                 return [...prepare, m.v128.store(offset, 1, get(output), value)];
