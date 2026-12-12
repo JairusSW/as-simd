@@ -23,6 +23,16 @@ const wordOps = new Set([
   b.AddVecI32x4, b.SubVecI32x4, b.MulVecI32x4, b.MinSVecI32x4, b.MinUVecI32x4, b.MaxSVecI32x4, b.MaxUVecI32x4,
   b.AddVecF32x4, b.SubVecF32x4, b.MulVecF32x4, b.DivVecF32x4,
 ]);
+const extendedWordOps = new Set([
+  b.MinVecF32x4, b.MaxVecF32x4, b.EqVecF32x4, b.NeVecF32x4,
+  b.LtVecF32x4, b.LeVecF32x4, b.GtVecF32x4, b.GeVecF32x4,
+]);
+const shiftPeriods = new Map([
+  [b.ShlVecI8x16, 1], [b.ShrSVecI8x16, 1], [b.ShrUVecI8x16, 1],
+  [b.ShlVecI16x8, 2], [b.ShrSVecI16x8, 2], [b.ShrUVecI16x8, 2],
+  [b.ShlVecI32x4, 4], [b.ShrSVecI32x4, 4], [b.ShrUVecI32x4, 4],
+  [b.ShlVecI64x2, 8], [b.ShrSVecI64x2, 8], [b.ShrUVecI64x2, 8],
+]);
 
 function constantPeriod(m: b.Module, expr: number): number {
   for (const width of [8, 16, 32] as const) {
@@ -63,8 +73,9 @@ class ByteOffset extends ExpressionRewriter {
 
 /** Align the interior of a lane map while preserving the original edge bytes. */
 export function alignLaneMap(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, { width, minBlocks, maxSources, wideLanes, side, unarySide, aliasMode }: {
+  label: string, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode }: {
     width: number; minBlocks: number; maxSources: number; wideLanes: boolean;
+    unaryOps: boolean;
     side: "shared" | "load" | "store" | "either"; unarySide?: "store" | "either";
     aliasMode: "disjoint" | "allow" | "require";
   },
@@ -88,6 +99,7 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
   }
   if (!cursors.has(dst)) return 0;
   const sources = new Set<number>();
+  let needsUnary = false;
   // Shifting a window must preserve the origin of every lane and repeated constant.
   function lanePeriod(expr: number): number {
     const n = b.getExpressionInfo(expr);
@@ -110,16 +122,26 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
       const input = bytes && lanePeriod(op.value);
       return input ? Math.max(bytes, input) : 0;
     }
+    if (unaryOps && n.id === b.SIMDShiftId) {
+      const shift = n as b.SIMDShiftInfo;
+      const bytes = shiftPeriods.get(shift.op);
+      const input = bytes && (wideLanes || bytes === 1) &&
+        b.getExpressionId(shift.shift) === b.ConstId && lanePeriod(shift.vec);
+      needsUnary = true;
+      return input ? Math.max(bytes, input) : 0;
+    }
     if (n.id !== b.BinaryId) return 0;
     const op = n as b.BinaryInfo;
+    const unaryWord = unaryOps && extendedWordOps.has(op.op);
+    needsUnary ||= unaryWord;
     const bytes = byteOps.has(op.op) ? 1 : wideLanes && halfwordOps.has(op.op) ? 2 :
-      wideLanes && wordOps.has(op.op) ? 4 : 0;
+      wideLanes && (wordOps.has(op.op) || unaryWord) ? 4 : 0;
     const left = bytes && lanePeriod(op.left);
     const right = left && lanePeriod(op.right);
     return right ? Math.max(bytes, left, right) : 0;
   }
   const period = lanePeriod(store.value);
-  if (!period || !sources.size || sources.size > maxSources) return 0;
+  if (!period || !sources.size || sources.size > (needsUnary ? 1 : maxSources)) return 0;
   const first = sources.values().next().value!;
   const selected = period > 1 && sources.size === 1 && unarySide ? unarySide :
     side === "either" && sources.size > 1 ? "shared" : side;

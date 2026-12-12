@@ -333,6 +333,8 @@ export class VectorLoopUnroller {
             const options = { width, minBlocks: alignedPreset ? 4096 : 32,
                 maxSources: alignedPreset && engine === "wago" ? 1 : 2,
                 wideLanes: alignedPreset || laneAlignment !== undefined,
+                unaryOps: alignedPreset && (engine === "v8" || engine === "jsc") &&
+                    process.env["AS_SIMD_ALIGN_UNARY_OPS"] !== "0",
                 side: anchor === "load" || anchor === "store" || anchor === "either" ? anchor : "shared",
                 unarySide: alignedPreset && !nativeInPlace && anchor === undefined ? engine === "wago" ? "either" : "store" : undefined,
                 aliasMode: nativeInPlace || inPlace === "only" ? "require" :
