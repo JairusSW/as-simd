@@ -89,6 +89,38 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused magnitude' -- \
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/native-magnitude/results/arm64
 ```
 
+### Schedule after removing dead sign masks
+
+The ARM64 V8 and Wago profiles simplify the magnitude loop before
+scheduling it. This exposes direct load, magnitude, and store sequences
+to the existing loop and alignment rules. At 1 MiB with disjoint
+buffers, the M4 Max produced the following MiB/s. Percentages compare
+against the same build with magnitude fusion and its original scheduling
+order. Phase is the buffer address modulo 64.
+
+| Runtime and phase | PCM, 16-bit | Residual, 32-bit | Magnitude, 64-bit |
+| --- | ---: | ---: | ---: |
+| V8, 0 | 55,196 (+12%) | 55,180 (+14%) | 54,610 (+12%) |
+| V8, 4 | 54,969 (+40%) | 57,256 (+41%) | 56,835 (+42%) |
+| JavaScriptCore, 0 | 69,800 (+16%) | 68,402 (−4%) | 67,959 (−4%) |
+| JavaScriptCore, 4 | 51,572 (+0.3%) | 51,351 (−0.8%) | 52,110 (+1.4%) |
+| Wago, 0 | 42,408 (+14%) | 42,994 (+15%) | 42,287 (+14%) |
+| Wago, 4 | 45,278 (+21%) | 37,628 (+2%) | 37,840 (+2%) |
+
+JavaScriptCore retains its previous schedule. The V8 and Wago defaults
+emit the measured Wasm. The paired V8 gains at phase 4 appeared in both
+orders. The host ran on AC with a background VM and Go compilation
+recorded in some phase-0 snapshots.
+[Phase 0 samples](results/native-magnitude-compose/phase-0),
+[phase 4 samples](results/native-magnitude-compose/phase-4).
+
+Use `AS_SIMD_MAGNITUDE_SUITE=native-magnitude-compose` in the build and
+measurement commands above. Set `AS_SIMD_BUFFER_PHASE` to 0 or 4 for
+both capture and reporting. Set `AS_SIMD_MAGNITUDE_BYTES=1048576` to
+repeat this capture and `AS_SIMD_MAGNITUDE_RESULTS` to choose the output
+directory. Set `AS_SIMD_MAGNITUDE_CLEANUP=0` to keep the original
+scheduling order or `1` to try cleanup on another profile.
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)

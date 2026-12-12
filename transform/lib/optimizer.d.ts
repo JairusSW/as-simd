@@ -11,6 +11,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly constantBytePairs;
     private readonly narrowChannels;
     private readonly widenChannels;
+    private readonly cleanMagnitude;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined);
     private readonly extractMasks;
     private readonly packedTags;
@@ -27,6 +28,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly inlineExits;
     private readonly unscheduled;
     private readonly scheduled;
+    private readonly deferredMagnitude;
     scheduleInlinedLoops(): number;
     private readonly wholeEquality;
     private readonly reverseSwizzle;
@@ -48,6 +50,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly relaxSwizzles;
     private readonly countMasks;
     private readonly laneMagnitude;
+    private readonly foldedMagnitude;
     private readonly wordRecurrences;
     private readonly armSelect;
     private readonly maskedExtrema;

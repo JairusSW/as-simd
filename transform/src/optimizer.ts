@@ -51,6 +51,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly constantBytePairs: boolean;
   private readonly narrowChannels: boolean;
   private readonly widenChannels: boolean;
+  private readonly cleanMagnitude: boolean;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose") {
@@ -64,6 +65,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
       unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
     const engine = process.env["AS_SIMD_ENGINE"];
+    const tunedMagnitude = speedBuild && target === "arm64" && (engine === "v8" || engine === "wago");
+    this.cleanMagnitude = this.lateLoops &&
+      (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
     const tunedArmArithmetic = speedBuild && target === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     const tunedX64Pairs = speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
@@ -93,6 +97,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly inlineExits = new Set<number>();
   private readonly unscheduled = new Set<number>();
   private readonly scheduled = new Set<number>();
+  private readonly deferredMagnitude = new Set<number>();
 
   scheduleInlinedLoops(): number {
     if (!this.lateLoops || !this.unroll) return 0;
@@ -101,7 +106,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     let probe = "as-simd.inline-loop-probe";
     while (this.module.getFunction(probe)) probe += ".";
     for (const func of this.unscheduled) {
-      if (this.scheduled.has(func) || !this.inlineExits.has(func) || !this.packedLoads.has(func)) continue;
+      if (this.scheduled.has(func) ||
+          (!this.deferredMagnitude.has(func) && (!this.inlineExits.has(func) || !this.packedLoads.has(func))))
+        continue;
       const info = b.getFunctionInfo(func);
       const trial = this.module.addFunction(probe, info.params, info.results, info.vars,
         this.module.copyExpression(info.body));
@@ -150,6 +157,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
   private readonly laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
+  private readonly foldedMagnitude = new Set<number>();
   private readonly wordRecurrences = process.env["AS_SIMD_WORD_RECURRENCES"] !== "0";
   private readonly armSelect = simdTarget() === "arm64" && process.env["AS_SIMD_ARM_BITSELECT"] !== "0";
   private readonly maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
@@ -305,7 +313,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.gpPacking)
           this.rewrites += pairPackedStores(this.module, this.currentFunction, (b.getExpressionInfo(expr) as b.BlockInfo).children);
         if (this.maskedExtrema && fuseMaskedStore(this.module, expr)) this.rewrites++;
-        if (this.laneMagnitude && fuseLaneMagnitude(this.module, expr)) this.rewrites++;
+        if (this.laneMagnitude && fuseLaneMagnitude(this.module, expr)) {
+          this.rewrites++;
+          if (this.cleanMagnitude) this.foldedMagnitude.add(this.currentFunction);
+        }
         if (this.byteSwaps && shuffleByteSwap(this.module, expr))
           this.rewrites++;
         if (this.sharedMasks) {
@@ -331,7 +342,10 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = signThreshold(this.module, expr);
         break;
       case b.BinaryId:
-        if (this.laneMagnitude) rewritten = fuseInlineLaneMagnitude(this.module, expr);
+        if (this.laneMagnitude) {
+          rewritten = fuseInlineLaneMagnitude(this.module, expr);
+          if (rewritten !== expr && this.cleanMagnitude) this.foldedMagnitude.add(this.currentFunction);
+        }
         if (rewritten !== expr) break;
         if (this.vectorRanges || this.unsignedRangeWidth)
           rewritten = fuseVectorRange(this.module, expr, this.vectorRanges, this.unsignedRangeWidth);
@@ -385,8 +399,11 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = groupAsciiRuns(this.module, this.currentFunction, expr);
           if (rewritten !== expr) this.asciiFunctions.add(b.getFunctionInfo(this.currentFunction).name);
         }
-        if (rewritten === expr && this.unroll)
-          rewritten = this.loops.rewrite(expr, this.currentFunction);
+        if (rewritten === expr && this.unroll) {
+          if (this.foldedMagnitude.has(this.currentFunction) && !this.scheduled.has(this.currentFunction))
+            this.deferredMagnitude.add(this.currentFunction);
+          else rewritten = this.loops.rewrite(expr, this.currentFunction);
+        }
         if (this.lateLoops)
           (rewritten === expr ? this.unscheduled : this.scheduled).add(this.currentFunction);
         break;

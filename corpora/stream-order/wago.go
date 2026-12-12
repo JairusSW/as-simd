@@ -92,7 +92,7 @@ func main() {
 	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
 		os.Args[5] == "native-channel-interleave" || os.Args[5] == "native-quad-channels" ||
 		os.Args[5] == "word-stride4-gather")
-	nativeMagnitude := len(os.Args) == 6 && os.Args[5] == "native-magnitude"
+	nativeMagnitude := len(os.Args) == 6 && (os.Args[5] == "native-magnitude" || os.Args[5] == "native-magnitude-compose")
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -126,7 +126,7 @@ func main() {
 		case "channel-shuffle":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"interleaveLow", "interleaveHigh", "extractStereoRight", "splitRedGreen"}
-		case "native-magnitude":
+		case "native-magnitude", "native-magnitude-compose":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"pcmMagnitude", "residualMagnitude", "wideMagnitude"}
 		case "word-stride4-gather":
