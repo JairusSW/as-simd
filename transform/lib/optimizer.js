@@ -220,7 +220,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 break;
             case b.StoreId: {
                 if (this.lanePopcounts && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0")
-                    rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs);
+                    rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs, process.env["AS_SIMD_POPCOUNT_LOADS"] === "1");
                 if (rewritten !== expr)
                     break;
                 if (!this.nibbleTables)

@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { lanePopcount, storeLanePopcounts } from "../lib/lane-popcount.js";
 
-for (const suffix of ["s", "u"]) {
+for (const [suffix, live] of [["s", true], ["u", true], ["s", false], ["u", false]]) {
+  const source = live ? "(v128.load (local.get $src))" :
+    "(v128.xor (v128.load offset=1 (local.get $src)) (v128.load offset=2 (local.get $other)))";
   const wat = `(module (memory (export "memory") 1)
-    (func (export "count") (param $dst i32) (param $src i32) (local $words v128)
+    (func (export "count") (param $dst i32) (param $src i32) (param $other i32) (local $words v128)
       (v128.store (local.tee $src (local.get $dst))
         (v128.and (i64x2.add
           (local.tee $words (i32x4.extadd_pairwise_i16x8_${suffix}
-            (i16x8.extadd_pairwise_i8x16_${suffix} (i8x16.popcnt (v128.load (local.get $src))))))
+            (i16x8.extadd_pairwise_i8x16_${suffix} (i8x16.popcnt ${source}))))
           (i64x2.shr_u (local.get $words) (i32.const 32)))
           (v128.const i64x2 4294967295 4294967295)))
-      (v128.store (i32.const 16) (local.get $words))))`;
+      ${live ? "(v128.store (i32.const 16) (local.get $words))" : "(nop)"}))`;
   const m = b.parseText(wat);
   m.setFeatures(b.Features.SIMD128);
   const build = async () => (await WebAssembly.instantiate(m.emitBinary())).instance.exports;
@@ -22,17 +24,19 @@ for (const suffix of ["s", "u"]) {
   const rewritten = lanePopcount(m, func, value, inputs);
   assert.notEqual(rewritten, value);
   b._BinaryenStoreSetValue(store, rewritten);
-  const split = storeLanePopcounts(m, func, store, inputs);
+  const split = storeLanePopcounts(m, func, store, inputs, true);
   assert.notEqual(split, store);
   b._BinaryenBlockSetChildAt(body, 0, split);
   assert.ok(m.validate());
+  assert.equal(m.emitText().includes("v128.load"), live);
   const candidate = await build();
-  for (const dst of [0, 1, 4, 17, 65519, 65520, 65521, 65528, -1]) {
+  for (const [dst, other] of [[0, 0], [4, 3], [17, 14], [65519, 65518],
+    [65520, 2], [65521, 1], [65528, 0], [-1, 0], [1, 65519], [2, 65518], [3, -1]]) {
     const results = [reference, candidate].map(api => {
       const bytes = new Uint8Array(api.memory.buffer);
       for (let i = 0; i < 64; i++) bytes[i] = bytes[65536-64+i] = (dst + i * 43) & 255;
       let trapped = false;
-      try { api.count(dst, 0); } catch (e) { assert.ok(e instanceof WebAssembly.RuntimeError); trapped = true; }
+      try { api.count(dst, 0, other); } catch (e) { assert.ok(e instanceof WebAssembly.RuntimeError); trapped = true; }
       return [trapped, bytes.slice(0, 64), bytes.slice(-64)];
     });
     assert.deepEqual(...results);

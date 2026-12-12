@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 for (const file of process.argv.slice(2)) {
-  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file));
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
   const base = api.memory.grow(1) * 65536 + 1;
   const view = new DataView(api.memory.buffer);
   const words = 512;

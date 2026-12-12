@@ -68,7 +68,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
   private readonly packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
   private readonly floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
-  private readonly popcountInputs = new Map<number, number>();
+  private readonly popcountInputs: Parameters<typeof lanePopcount>[3] = new Map();
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
   private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
@@ -237,7 +237,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         break;
       case b.StoreId: {
         if (this.lanePopcounts && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0")
-          rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs);
+          rewritten = storeLanePopcounts(this.module, this.currentFunction, expr, this.popcountInputs,
+            process.env["AS_SIMD_POPCOUNT_LOADS"] === "1");
         if (rewritten !== expr) break;
         if (!this.nibbleTables) break;
         const bytes = (b.getExpressionInfo(expr) as b.StoreInfo).bytes;

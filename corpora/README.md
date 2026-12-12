@@ -1260,6 +1260,9 @@ On an M4 Max the identical GP store version fell to **0.66–0.67×** plain SIMD
 
 Run `npm run build:transform && sh corpora/word-popcount/build.sh` to rebuild and verify the programs. Under the host timing lock, run `node corpora/applications/run.mjs build/corpora/word-popcount/simd.wasm build/corpora/word-popcount/split.wasm ../json-as/assembly/__benches__/payloads/twitter.min.json 65536 134217728`, reverse the two modules, and repeat with Bun. For the SWAR comparison choose `plain.wasm` and `auto.wasm`.
 
+The [direct GP load experiment](word-popcount) compares the same three
+bitmap kernels with native SIMD, the existing schedule, and handwritten GP.
+
 ### Relative input addresses in multi-input buffer loops
 
 Six SIMD kernels cover PCM mixing and residuals, luma blending, horizontal maximum filtering, bitmap difference and RAID parity. The portable transform normally advances the input and output pointers separately. With `AS_SIMD_COMPACT_CURSOR=1`, it computes each input's offset from the destination once, advances the destination each iteration, and exits when it reaches the end pointer. The transform keeps the original load and store order and handles address wrap, overlapping buffers, memory traps and pointers used after the loop.

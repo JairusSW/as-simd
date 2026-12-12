@@ -18,6 +18,7 @@ import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
+import { exposeLanePopcountInputs } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
@@ -282,6 +283,13 @@ export default class AsSimdTransform extends Transform {
     const decimalFolds = foldDecimalDigits(module);
     if (debug && decimalFolds) console.error(`[as-simd] rewrote ${decimalFolds} decimal digit folds and calls`);
     module.runPasses(EXPOSE_PASSES);
+    const popcountLoads = process.env["AS_SIMD_POPCOUNT_LOADS"];
+    if ((popcountLoads === "1" || popcountLoads === "expose") &&
+        process.env["AS_SIMD_LANE_POPCOUNT"] !== "0" && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0" &&
+        module.hasMemory() && !module.getMemoryInfo().shared &&
+        (module.getFeatures() & binaryen.Features.SIMD128) &&
+        !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything)))
+      exposeLanePopcountInputs(module);
     (module as binaryen.Module & { updateMaps(): void }).updateMaps();
     let copiesFused = 0;
     if (weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true) && module.hasMemory() &&
