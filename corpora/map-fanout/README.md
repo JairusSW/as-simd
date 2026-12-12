@@ -732,6 +732,23 @@ eight full-width loads and verifies both kinds of arithmetic in the
 grouped loop. The output check covers exact float rounding, unaligned
 spans, overlaps, tails, and partial writes on traps.
 
+At 64 KiB on the M4 Max, the existing default shares the loads and
+XORs the two sources in SIMD before extracting the GP inputs. The
+`pipeline-shared` experiment instead extracts both source lanes and
+performs that XOR in GP registers. Values are MiB/s. Each comparison
+uses its own forward and reverse runs.
+
+| Runtime | Plain SIMD → default | Plain SIMD → pipeline-shared | Handwritten → pipeline-shared | Direct polyfill |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 5,362 → 15,314 (2.86×) | 5,363 → 13,379 (2.49×) | 9,076 → 13,439 (1.48×) | 15 |
+| JavaScriptCore | 7,321 → 15,483 (2.11×) | 7,437 → 14,027 (1.89×) | 13,906 → 14,092 (1.01×) | 18 |
+
+Moving the GP work ahead of the SIMD work changed throughput by about
+1% in these paired runs. The M4 was on AC power with concurrent VM and
+compiler activity. The default output loop uses eight lane extractions
+per four blocks. The shared-input experiment uses sixteen. The new
+schedules stay opt-in. [M4 samples](float-fingerprint-results).
+
 ```sh
 arch=arm64
 npm run build:transform
@@ -743,6 +760,9 @@ for engine in v8 jsc wago; do
 done
 node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-float
 ```
+
+Pass `corpora/map-fanout/float-fingerprint-results` as the report directory
+to verify the archived samples against a matching build.
 
 Install `wasm-tools` to check the SIMD-free binary. Set `WAGO_STREAM_RUNNER`
 to the [pinned Wago stream runner](../stream-order/README.md#reproduce).
