@@ -266,7 +266,10 @@ The experimental schedule on Ryzen reached 62,320–62,452 MiB/s on V8
 (1.30–1.31×), 67,808–67,956 MiB/s on JavaScriptCore (1.33×), and
 54,448–54,776 MiB/s on Wago (1.75–1.83×) at 1 MiB with 1% active
 chunks. The comparison uses the prior optimizer on the same in-place
-buffers. [Ryzen PCM samples](results/x64-audio).
+buffers. At 1 MiB, dense in-place calls and sparse separate-buffer
+calls stayed within 3.5% on both JS engines. Wago measured
+1.01–1.09× the prior optimizer in those controls.
+[Ryzen PCM samples](results/x64-audio).
 
 Set
 `AS_SIMD_AUDIO_PROFILE=selected` when building the ARM64 fixtures to
