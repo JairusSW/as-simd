@@ -10,12 +10,15 @@ const gp = new Map([
     [b.SubVecI64x2, b.SubInt64],
     [b.MulVecI64x2, b.MulInt64],
 ]);
-const shiftOps = new Map([
+export const i64LaneShiftOps = new Map([
     [b.ShlVecI64x2, b.ShlInt64],
     [b.ShrUVecI64x2, b.ShrUInt64],
     [b.ShrSVecI64x2, b.ShrSInt64],
 ]);
 const raw = b;
+export function shiftI64Lane(m, op, word, count) {
+    return raw._BinaryenBinary(m.ptr, i64LaneShiftOps.get(op), word, m.i64.const(count & 63));
+}
 function address(expr) {
     const p = b.getExpressionInfo(expr);
     return (p.id === b.LocalGetId ||
@@ -185,7 +188,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
             case b.SIMDShiftId: {
                 const v = n;
                 shifts++;
-                return (shiftOps.has(v.op) &&
+                return (i64LaneShiftOps.has(v.op) &&
                     b.getExpressionId(v.shift) === b.ConstId &&
                     supported(v.vec));
             }
@@ -270,7 +273,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                 const v = n;
                 const amount = b.getExpressionInfo(v.shift)
                     .value;
-                return binary(shiftOps.get(v.op), lane(v.vec, high), m.i64.const(amount & 63));
+                return shiftI64Lane(m, v.op, lane(v.vec, high), amount);
             }
         }
     }

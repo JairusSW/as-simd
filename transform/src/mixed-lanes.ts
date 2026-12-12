@@ -11,7 +11,7 @@ const gp = new Map([
   [b.SubVecI64x2, b.SubInt64],
   [b.MulVecI64x2, b.MulInt64],
 ]);
-const shiftOps = new Map([
+export const i64LaneShiftOps: ReadonlyMap<number, number> = new Map([
   [b.ShlVecI64x2, b.ShlInt64],
   [b.ShrUVecI64x2, b.ShrUInt64],
   [b.ShrSVecI64x2, b.ShrSInt64],
@@ -25,6 +25,11 @@ const raw = b as unknown as {
     right: number,
   ): number;
 };
+
+export function shiftI64Lane(m: b.Module, op: number, word: number, count: number): number {
+  return raw._BinaryenBinary(m.ptr, i64LaneShiftOps.get(op)!, word, m.i64.const(count & 63));
+}
+
 function address(expr: number): boolean {
   const p = b.getExpressionInfo(expr) as b.BinaryInfo;
   return (
@@ -204,7 +209,7 @@ export function mixedLaneStore(
         const v = n as b.SIMDShiftInfo;
         shifts++;
         return (
-          shiftOps.has(v.op) &&
+          i64LaneShiftOps.has(v.op) &&
           b.getExpressionId(v.shift) === b.ConstId &&
           supported(v.vec)
         );
@@ -302,11 +307,7 @@ export function mixedLaneStore(
         const v = n as b.SIMDShiftInfo;
         const amount = (b.getExpressionInfo(v.shift) as b.ConstInfo)
           .value as number;
-        return binary(
-          shiftOps.get(v.op)!,
-          lane(v.vec, high),
-          m.i64.const(amount & 63),
-        );
+        return shiftI64Lane(m, v.op, lane(v.vec, high), amount);
       }
     }
   }

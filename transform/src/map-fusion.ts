@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, countedLoop, local } from "./byte-loop.js";
+import { i64LaneShiftOps, shiftI64Lane } from "./mixed-lanes.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
@@ -315,6 +316,11 @@ function sharedWordMap(expr: number, arithmetic: boolean): boolean {
     const scalar = b.getExpressionId(splat.value);
     return scalar === b.ConstId || scalar === b.GlobalGetId;
   }
+  if (arithmetic && n.id === b.SIMDShiftId) {
+    const shift = n as b.SIMDShiftInfo;
+    return i64LaneShiftOps.has(shift.op) && b.getExpressionId(shift.shift) === b.ConstId &&
+      sharedWordMap(shift.vec, arithmetic);
+  }
   if (n.id !== b.BinaryId) return false;
   const op = n as b.BinaryInfo;
   return (wordOperations.has(op.op) || (arithmetic && wordArithmetic.has(op.op))) &&
@@ -322,6 +328,8 @@ function sharedWordMap(expr: number, arithmetic: boolean): boolean {
 }
 
 function containsWordMultiply(expr: number): boolean {
+  const shift = node<b.SIMDShiftInfo>(expr, b.SIMDShiftId);
+  if (shift) return containsWordMultiply(shift.vec);
   const op = node<b.BinaryInfo>(expr, b.BinaryId);
   return !!op && (op.op === b.MulVecI64x2 || containsWordMultiply(op.left) || containsWordMultiply(op.right));
 }
@@ -335,6 +343,11 @@ function mapWord(m: b.Module, expr: number, lane: number, load: () => number): n
     let bits = 0n;
     for (let i = 0; i < 8; i++) bits |= BigInt(bytes[lane * 8 + i] & 255) << BigInt(i * 8);
     return m.i64.const(BigInt.asIntN(64, bits));
+  }
+  if (n.id === b.SIMDShiftId) {
+    const shift = n as b.SIMDShiftInfo;
+    const count = b.getExpressionInfo(shift.shift) as b.ConstInfo;
+    return shiftI64Lane(m, shift.op, mapWord(m, shift.vec, lane, load), count.value as number);
   }
   const op = n as b.BinaryInfo;
   const left = mapWord(m, op.left, lane, load);

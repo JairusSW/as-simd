@@ -558,3 +558,25 @@ At 64 KiB on Ryzen Wago, the grouped SIMD build reached **14,037 MiB/s**
 for the preview and **12,601 MiB/s** for the PCM mix. Extracting words
 from vectors reached **11,831** and **10,188 MiB/s**, respectively.
 [Ryzen Wago schedule comparison](fingerprint-source-results).
+
+#### Shared loads for shifted fingerprints
+
+The packed output schedules also lower constant 64-bit lane shifts into
+GP shifts. The fingerprint path can select upper bits after a
+multiplication while the preview or audio mix consumes the same input
+in SIMD. The shift count retains WebAssembly's modulo-64 behavior.
+The test compares the transformed kernels with plain SIMD on block tails,
+overlapping buffers, and memory-boundary traps.
+
+```sh
+npm run build:transform
+arch=arm64
+export AS_SIMD_FINGERPRINT_MODULES=build/map-fanout/fingerprint-shifted
+AS_SIMD_FINGERPRINT_SUITE=shifted sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+out="$AS_SIMD_FINGERPRINT_MODULES/results-$arch"
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: shifted fingerprint $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-sources
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-sources
+```

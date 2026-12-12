@@ -47,8 +47,9 @@ for (const file of readdirSync(results)) {
   const bytes = Number(size);
   const calls = (mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432) / bytes;
   const inputMiB = calls * bytes / 1048576;
-  const modules = sharedSources ? "build/map-fanout/fingerprint-sources" :
-    fingerprint ? "build/map-fanout/fingerprint" : process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
+  const modules = fingerprint ? process.env.AS_SIMD_FINGERPRINT_MODULES ??
+    (sharedSources ? "build/map-fanout/fingerprint-sources" : "build/map-fanout/fingerprint") :
+    process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
   const moduleHash = profile => hash(join(modules, arch + "-" + engine, profile + ".wasm"));
   const orders = [file, file.replace("-forward-", "-reverse-")].map(read);
   pairs++;

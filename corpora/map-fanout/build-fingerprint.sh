@@ -6,14 +6,22 @@ src=corpora/map-fanout/fingerprint.ts
 asc=node_modules/.bin/asc
 hands="plain:0 hand4:1 hand-words:2"
 schedules="grouped:4 words2:words2 words:words word-pack:word-pack"
-if [ "${AS_SIMD_FINGERPRINT_SUITE:-}" = sources ]; then
+suite=${AS_SIMD_FINGERPRINT_SUITE:-}
+shifted=0
+if [ "$suite" = sources ] || [ "$suite" = shifted ]; then
   out=build/map-fanout/fingerprint-sources
   hands="plain:0 hand-words:2 hand-gather:3"
   schedules="grouped:4 words:words word-pack:word-pack word-extract:word-extract word-gather:word-gather"
 fi
+if [ "$suite" = shifted ]; then
+  out=build/map-fanout/fingerprint-shifted
+  shifted=1
+fi
+out=${AS_SIMD_FINGERPRINT_MODULES:-$out}
 mkdir -p "$out"
 for entry in $hands; do
-  "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use "HAND=${entry#*:}" -o "$out/${entry%:*}.wasm"
+  "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use "HAND=${entry#*:}" \
+    --use "SHIFTED=$shifted" -o "$out/${entry%:*}.wasm"
 done
 for target in "$@"; do
   dir="$out/$target"
@@ -21,13 +29,13 @@ for target in "$@"; do
   for entry in $schedules; do
     profile=${entry%:*}
     AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_OUTPUTS="${entry#*:}" \
-      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
+      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --use "SHIFTED=$shifted" --transform ./transform \
       -o "$dir/$profile.wasm" --textFile "$dir/$profile.wat"
   done
   (
     unset AS_SIMD_MAP_OUTPUTS
     AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" \
-      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
+      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --use "SHIFTED=$shifted" --transform ./transform \
       -o "$dir/default.wasm" --textFile "$dir/default.wat"
   )
   for entry in $hands; do
@@ -51,6 +59,10 @@ for target in "$@"; do
       kernel != "" && $1 == "i64.mul" { multiplies[kernel]++ }
       END { exit multiplies["preview"] < 2 || multiplies["mix"] < 2 }
     ' "$dir/$profile.wat"
+    if [ "$shifted" = 1 ]; then
+      rg -q 'i64\.shr_u' "$dir/$profile.wat"
+      rg -q 'i64\.shr_s' "$dir/$profile.wat"
+    fi
   done
   case "$target" in
     x64-jsc) awk '

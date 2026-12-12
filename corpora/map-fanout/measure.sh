@@ -23,11 +23,11 @@ elif [ "$mode" = --statistics ]; then
   suite=map-outputs-statistics
 elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
-  dir=build/map-fanout/fingerprint/$arch-$engine
+  dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint}/$arch-$engine
 elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ] ||
     [ "$mode" = --fingerprint-shared-compare ]; then
   suite=map-fingerprint-sources
-  dir=build/map-fanout/fingerprint-sources/$arch-$engine
+  dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint-sources}/$arch-$engine
 fi
 if [ "$mode" = --fingerprint-sources-default ] && [ "$arch-$engine" != arm64-v8 ]; then
   echo "The default shared-load profile targets arm64-v8" >&2

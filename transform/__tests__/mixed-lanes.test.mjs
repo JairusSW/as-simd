@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { mixedLaneStore } from "../lib/mixed-lanes.js";
+import "./map-lane-shifts.test.mjs";
 
 process.env.AS_SIMD_TARGET = "x64";
 process.env.AS_SIMD_ENGINE = "jsc";
