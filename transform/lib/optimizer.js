@@ -34,12 +34,15 @@ import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter 
 import { VectorLoopUnroller } from "./unroll.js";
 import { fuseVectorRange } from "./vector-range.js";
 export class VectorOptimizer extends ExpressionRewriter {
+    speedBuild;
     rewrites = 0;
     vectorRanges;
     unsignedRangeWidth;
     widenedArithmetic;
     constructor(module, speedBuild = false) {
         super(module);
+        this.speedBuild = speedBuild;
+        this.loops = new VectorLoopUnroller(module, speedBuild);
         const target = simdTarget();
         const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
         const unsigned = process.env["AS_SIMD_UNSIGNED_RANGES"];
@@ -72,7 +75,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (!this.lateLoops || !this.unroll)
             return 0;
         let rewrites = 0;
-        const retry = new InlinedLoopScheduler(this.module);
+        const retry = new InlinedLoopScheduler(this.module, this.speedBuild);
         let probe = "as-simd.inline-loop-probe";
         while (this.module.getFunction(probe))
             probe += ".";
@@ -143,7 +146,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     bytes = new ByteSetRewriter(this.module);
     masks = new SimdMaskRewriter(this.module);
     reduction = new VectorReductionRewriter(this.module);
-    loops = new VectorLoopUnroller(this.module);
+    loops;
     visit(expr) {
         if (this.widenedArithmetic && expr && b.getExpressionId(expr) === b.BinaryId) {
             const fused = fuseWidenedArithmetic(this.module, expr);
@@ -384,6 +387,11 @@ export class VectorOptimizer extends ExpressionRewriter {
 class InlinedLoopScheduler extends ExpressionRewriter {
     matched = false;
     equality = process.env["AS_SIMD_SCHEDULE_EQUALITY"] !== "0";
+    loops;
+    constructor(module, speedBuild) {
+        super(module);
+        this.loops = new VectorLoopUnroller(module, speedBuild);
+    }
     schedule(func) {
         this.module.runPassesOnFunction(func, [
             "ssa", "precompute-propagate", "simplify-locals", "dce",
@@ -394,7 +402,6 @@ class InlinedLoopScheduler extends ExpressionRewriter {
         this.runFunction(func);
         return this.matched;
     }
-    loops = new VectorLoopUnroller(this.module);
     rewrite(expr) {
         if (this.equality && b.getExpressionId(expr) === b.BinaryId)
             return wholeVectorEquality(this.module, expr);

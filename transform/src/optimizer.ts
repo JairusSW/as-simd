@@ -46,8 +46,9 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly unsignedRangeWidth: number;
   private readonly widenedArithmetic: boolean;
 
-  constructor(module: b.Module, speedBuild = false) {
+  constructor(module: b.Module, private readonly speedBuild = false) {
     super(module);
+    this.loops = new VectorLoopUnroller(module, speedBuild);
     const target = simdTarget();
     const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
     const unsigned = process.env["AS_SIMD_UNSIGNED_RANGES"];
@@ -80,7 +81,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   scheduleInlinedLoops(): number {
     if (!this.lateLoops || !this.unroll) return 0;
     let rewrites = 0;
-    const retry = new InlinedLoopScheduler(this.module);
+    const retry = new InlinedLoopScheduler(this.module, this.speedBuild);
     let probe = "as-simd.inline-loop-probe";
     while (this.module.getFunction(probe)) probe += ".";
     for (const func of this.unscheduled) {
@@ -158,7 +159,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly bytes = new ByteSetRewriter(this.module);
   private readonly masks = new SimdMaskRewriter(this.module);
   private readonly reduction = new VectorReductionRewriter(this.module);
-  private readonly loops = new VectorLoopUnroller(this.module);
+  private readonly loops: VectorLoopUnroller;
 
   protected visit(expr: number): number {
     // Match the original lane selections before child shuffles become swizzles.
@@ -382,6 +383,12 @@ export class VectorOptimizer extends ExpressionRewriter {
 class InlinedLoopScheduler extends ExpressionRewriter {
   private matched = false;
   private readonly equality = process.env["AS_SIMD_SCHEDULE_EQUALITY"] !== "0";
+  private readonly loops: VectorLoopUnroller;
+
+  constructor(module: b.Module, speedBuild: boolean) {
+    super(module);
+    this.loops = new VectorLoopUnroller(module, speedBuild);
+  }
 
   schedule(func: number): boolean {
     // A selector may share its original local with an unrelated later value.
@@ -395,7 +402,6 @@ class InlinedLoopScheduler extends ExpressionRewriter {
     this.runFunction(func);
     return this.matched;
   }
-  private readonly loops = new VectorLoopUnroller(this.module);
 
   protected rewrite(expr: number): number {
     if (this.equality && b.getExpressionId(expr) === b.BinaryId)

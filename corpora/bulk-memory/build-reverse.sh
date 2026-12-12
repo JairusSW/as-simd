@@ -20,5 +20,14 @@ for engine in v8 jsc wago; do
   test "$(rg -c 'memory\.copy' "$out/auto.wat")" -eq 3
   controlFills=$(rg -c 'memory\.fill' "$out/control.wat")
   test "$(rg -c 'memory\.fill' "$out/auto.wat")" -eq "$((controlFills + 1))"
+  if [ "$arch" = arm64 ]; then
+    (
+      unset AS_SIMD_REVERSE_BULK
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/bulk-memory/reverse.ts --config none --enable simd -O3 --use HAND=0 \
+        --exportRuntime --transform ./transform -o "$out/default.wasm"
+    )
+    cmp "$out/default.wasm" "$out/auto.wasm"
+  fi
   node corpora/bulk-memory/check-reverse.mjs "$out/plain.wasm" "$out/control.wasm" "$out/hand.wasm" "$out/auto.wasm"
 done

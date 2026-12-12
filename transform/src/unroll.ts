@@ -339,7 +339,15 @@ function pointerTerminatedLoop(
 }
 
 export class VectorLoopUnroller {
-  constructor(private readonly module: b.Module) {}
+  private readonly reverseBulk: boolean;
+
+  constructor(private readonly module: b.Module, speedBuild = false) {
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const tunedReverse = speedBuild && simdTarget() === "arm64" &&
+      (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.reverseBulk = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
+      (process.env["AS_SIMD_REVERSE_BULK"] ?? (tunedReverse ? "1" : "0")) === "1";
+  }
 
   rewrite(
     expr: number, func: number, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true,
@@ -347,7 +355,7 @@ export class VectorLoopUnroller {
   ): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
-    if (!tail && process.env["AS_SIMD_REVERSE_BULK"] === "1" && process.env["AS_SIMD_BULK_MEMORY"] !== "0") {
+    if (!tail && this.reverseBulk) {
       const reverse = bulkReverseVectorMemory(this.module, expr);
       if (reverse !== expr) return reverse;
     }

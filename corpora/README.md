@@ -348,6 +348,9 @@ A handwritten escape counter tried four independent byte-lane accumulators and c
 
 ### Whole-buffer copy and fill
 
+The ARM64 profiles also fold [backward copies and fills](bulk-memory)
+into bulk-memory operations.
+
 Three additional programs copy a span, zero a span and fill it with a byte. The transform recognizes ordinary counted loops using `v128.load`, `v128.store` and `i8x16.splat`. At 1 KiB and above it can use the engine's bulk-memory fast path. It checks both bounds and the direction of overlapping copies so observable writes on a trap still match the source. Shared memories retain their vector access order.
 
 | Ryzen 7 7800X3D | Copy | Clear | Fill |
