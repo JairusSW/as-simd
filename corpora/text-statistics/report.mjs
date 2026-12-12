@@ -23,7 +23,8 @@ const kernels = ["summarizeJson", "summarizeCsv"];
 const wagoProfiles = suite === "words" ? ["plain", "direct", "fused", "batch", "packed", "fused-packed"] :
   suite === "word-hand" ? ["hand-words", "fused", "batch", "fused-packed"] :
     suite === "word-shared" ? ["hand-words", "batch", "fused-packed", "batch-shared", "pack-shared"] :
-    ["plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"];
+    suite === "table" ? ["plain", "hand-batch", "default", "table", "table-mixed"] :
+      ["plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"];
 
 let count = 0;
 for (const file of readdirSync(receipts)) {
@@ -64,7 +65,7 @@ for (const file of readdirSync(receipts)) {
   const shared = /^(plain|hand-batch|batch)-share$/.exec(profile);
   const hashes = shared ? [wasmHash(target, shared[1]), wasmHash(target, "batch-shared")] :
     profile === "batch-hand" ? [wasmHash(target, "hand-batch"), wasmHash(target, "batch")] :
-    [wasmHash(target, suite === "words" ? "direct" : suite?.startsWith("word-") ? "hand-words" : "plain"),
+    [wasmHash(target, suite === "table" ? "default" : suite === "words" ? "direct" : suite?.startsWith("word-") ? "hand-words" : "plain"),
       wasmHash(target, profile)];
   for (const batch of [forward, reverse]) {
     assert.deepEqual(batch.map(row => row.name).sort(), [...kernels].sort());

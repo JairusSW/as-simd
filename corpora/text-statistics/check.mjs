@@ -45,6 +45,7 @@ for (const file of files) {
       for (const [src, dst, fill] of [
         [start + 7, start + 5, i => (i * 19 + (i >>> 3) * 31) & 255],
         [start + 7, start, () => 10],
+        [start + 7, start, i => i & 255],
         [bytes.length - 16 * count, start, i => [0, 9, 10, 13, 32, 34, 44, 92, 128, 191, 192][i % 11]],
       ]) {
         for (let i = 0; i < count * 16; i++) bytes[src + i] = fill(i);

@@ -6,7 +6,7 @@ import { integerSplat } from "./integer-splat.js";
 import { byteThresholdTable } from "./byte-threshold-table.js";
 import { classifyByteRange, classifyFoldedRanges } from "./byte-range.js";
 
-const compare = new Map<number, (a: number, b: number) => boolean>([
+export const compareByte = new Map<number, (a: number, b: number) => boolean>([
   [b.EqVecI8x16, (a, b) => a === b],
   [b.NeVecI8x16, (a, b) => a !== b],
   [b.GeSVecI8x16, (a, b) => (a ^ 128) >= (b ^ 128)],
@@ -83,7 +83,7 @@ export class ByteSetRewriter {
         const c = parse(p.right);
         return c && a.map((v, i) => (intersect ? v && c[i] : v || c[i]));
       }
-      const predicate = compare.get(p.op);
+      const predicate = compareByte.get(p.op);
       if (!predicate) return;
       const k = integerSplat(this.module, p.right, 8);
       if (!predicate || k === undefined) return;

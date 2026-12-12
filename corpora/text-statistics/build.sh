@@ -21,6 +21,18 @@ for target in "$@"; do
         --transform ./transform -o "$dir/${profile%:*}.wasm"
   done
   for profile in plain hand hand-mixed hand-batch; do ln -sf "../$profile.wasm" "$dir/$profile.wasm"; done
+  if [ "${AS_SIMD_TEXT_TABLE:-0}" = 1 ]; then
+    for profile in table table-mixed; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_FUSION="batch-$profile" \
+        "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
+          --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+      rg -q 'loop \$[^ ]*fused-scan-batch-table' "$dir/$profile.wat"
+    done
+    if cmp -s "$dir/table.wasm" "$dir/table-mixed.wasm"; then
+      echo "Expected independent GP counts in the mixed table schedule" >&2
+      exit 1
+    fi
+  fi
   if cmp -s "$dir/fused.wasm" "$dir/control.wasm" || cmp -s "$dir/mixed.wasm" "$dir/fused.wasm" ||
       cmp -s "$dir/batch.wasm" "$dir/fused.wasm"; then
     echo "Expected distinct fused schedules for $target" >&2

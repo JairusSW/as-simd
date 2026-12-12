@@ -3,6 +3,7 @@ import { binary, constant, countedLoop, local } from "./byte-loop.js";
 import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, shiftI64Lane } from "./mixed-lanes.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { scanByteTable } from "./scan-byte-table.js";
 function node(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
@@ -758,6 +759,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
     scanRewrites = 0;
     scanSchedule;
+    scanTable;
     outputSchedule;
     reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
         (targetScheduleEnabled(undefined, true) ? "4" : "0");
@@ -841,6 +843,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         if (speedBuild && (target === "x64" || target === "arm64") && knownEngine)
             schedule = engine === "jsc" ? "batch-shared" : "batch";
         this.scanSchedule = process.env["AS_SIMD_SCAN_FUSION"] ?? schedule;
+        this.scanTable = this.scanSchedule === "batch-table" || this.scanSchedule === "batch-table-mixed";
         const outputSetting = process.env["AS_SIMD_MAP_OUTPUTS"];
         const tuneOutputs = outputSetting === undefined && speedBuild && knownEngine;
         if (tuneOutputs && target === "x64") {
@@ -871,7 +874,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             const first = mapLoop(children[i], children[i + 1], close);
             if (!first || !invariantBases([first])) {
                 if (this.scanSchedule === "1" || this.scanSchedule === "mixed" ||
-                    this.scanSchedule === "batch" || this.scanSchedule === "batch-shared") {
+                    this.scanSchedule === "batch" || this.scanSchedule === "batch-shared" || this.scanTable) {
                     const scans = scanGroup(children, i);
                     if (scans.length > 1) {
                         merged.push(this.fuseScans(scans));
@@ -1276,7 +1279,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         ])));
         const otherIndices = new Set(scans.map(scan => scan.index));
         otherIndices.delete(first.index);
-        const batch = (this.scanSchedule === "batch" || this.scanSchedule === "batch-shared") &&
+        const batch = (this.scanSchedule === "batch" || this.scanSchedule === "batch-shared" || this.scanTable) &&
             scans.every(scan => isLaneMask(scan.mask.value))
             ? this.batchScans(scans, shared, address, substitute, label, slot) : [];
         return m.block(null, [
@@ -1291,24 +1294,38 @@ export class VectorMapFusion extends ExpressionRewriter {
         const vector = (n) => m.local.get(n, b.v128);
         const enough = () => m.i32.ge_u(m.i32.sub(read(blocks), read(index)), m.i32.const(128));
         const end = slot(b.i32);
-        const sums = scans.map(() => slot(b.v128));
         const tmp = slot(b.v128);
         const outer = label + "-batch";
-        const inner = outer + "-group";
-        const differences = this.scanSchedule === "batch-shared" ? sharedScanBytes(scans) : undefined;
+        const table = this.scanTable ? scanByteTable(m, scans.map(scan => scan.mask.value)) : undefined;
+        const inner = outer + (table ? "-table" : "-group");
+        const classified = table ? slot(b.v128) : undefined;
+        const differences = this.scanSchedule === "batch-shared" ||
+            (this.scanTable && !table && process.env["AS_SIMD_ENGINE"] === "jsc")
+            ? sharedScanBytes(scans) : undefined;
+        const gpScan = table && this.scanSchedule === "batch-table-mixed" ? scans.find(isContinuationMask) : undefined;
+        const sums = scans.map(scan => scan === gpScan ? 0 : slot(b.v128));
+        const zero = () => m.v128.const(Array(16).fill(0));
         const steps = [0, 16, 32, 48].flatMap(offset => [
             m.local.set(shared, m.v128.load(0, 1, m.i32.add(m.copyExpression(address), m.i32.const(offset)))),
+            ...(table ? [m.local.set(classified, m.v128.and(m.i8x16.swizzle(m.v128.const(table.low), m.v128.and(vector(shared), m.i8x16.splat(m.i32.const(15)))), m.i8x16.swizzle(m.v128.const(table.high), m.v128.and(m.i16x8.shr_u(vector(shared), m.i32.const(4)), m.i8x16.splat(m.i32.const(15))))))] : []),
             ...scans.flatMap((scan, i) => {
+                if (scan === gpScan) {
+                    const mask = BigInt.asIntN(64, 0x0101010101010101n * BigInt(table.masks[i]));
+                    const count = (lane) => m.i64.popcnt(m.i64.and(m.i64x2.extract_lane(vector(classified), lane), m.i64.const(mask)));
+                    return [m.local.set(scan.accumulator, m.i32.add(read(scan.accumulator), m.i32.wrap(m.i64.add(count(0), count(1)))))];
+                }
                 const residual = differences?.get(i);
-                if (!residual)
+                if (!table && !residual)
                     return [m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), substitute.replace(scan.mask.value, [vector(shared)])))];
-                const predicate = residual.bytes.map(byte => m.i8x16.eq(vector(shared), m.i8x16.splat(m.i32.const(byte))))
+                const predicate = table ? m.i8x16.ne(m.v128.and(vector(classified), m.i8x16.splat(m.i32.const(table.masks[i]))), zero()) : residual.bytes.map(byte => m.i8x16.eq(vector(shared), m.i8x16.splat(m.i32.const(byte))))
                     .reduce((a, b) => m.v128.or(a, b));
                 const step = m.local.set(sums[i], m.i8x16.sub(vector(sums[i]), predicate));
                 return scan.scratch === undefined ? [step] : [m.local.set(scan.scratch, vector(shared)), step];
             }),
         ]);
         const flush = scans.flatMap((scan, i) => {
+            if (scan === gpScan)
+                return [];
             const lane = (n) => m.i32x4.extract_lane(vector(tmp), n);
             const residual = differences?.get(i);
             const total = residual ? m.i8x16.add(vector(sums[i]), vector(sums[residual.from])) : vector(sums[i]);
@@ -1318,7 +1335,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             ];
         });
         return [m.if(enough(), m.loop(outer, m.block(null, [
-                ...sums.map(sum => m.local.set(sum, m.v128.const(Array(16).fill(0)))),
+                ...sums.flatMap((sum, i) => scans[i] === gpScan ? [] : [m.local.set(sum, zero())]),
                 m.local.set(end, m.i32.add(read(index), m.i32.const(128))),
                 m.loop(inner, m.block(null, [...steps,
                     m.local.set(index, m.i32.add(read(index), m.i32.const(4))),

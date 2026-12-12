@@ -29,6 +29,10 @@ elif [ "${5:-}" = word-shared ]; then
   base=hand-words
   candidates="batch fused-packed batch-shared pack-shared"
   suite=word-text-shared
+elif [ "${5:-}" = table ]; then
+  base=default
+  candidates="table table-mixed"
+  suite=text-statistics-table
 fi
 mkdir -p "$out"
 if [ "${5:-}" = shared ]; then
@@ -48,7 +52,7 @@ fi
 for engine in v8 jsc wago; do
   dir="$modules/$arch-$engine"
   if [ "$engine" = wago ] && [ -z "$wago" ]; then continue; fi
-  for size in 1024 65536 1048576; do
+  for size in ${AS_SIMD_TEXT_BYTES:-1024 65536 1048576}; do
     for order in forward reverse; do
       if [ "$engine" = wago ]; then
         AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$dir" "$input" "$order" \

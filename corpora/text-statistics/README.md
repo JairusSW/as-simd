@@ -91,6 +91,43 @@ orders.
 Pass `hand` as the fifth measurement argument for the batched handwritten
 comparison, or `shared` for the nested byte-class sweep on JavaScriptCore.
 
+## Sharing a lookup across the JSON byte classes
+
+`AS_SIMD_SCAN_FUSION=batch-table` builds two nibble tables for the JSON
+escape, whitespace, and continuation predicates. The table assigns one
+bit to each distinct row of permitted low nibbles within a class. A
+single pair of shuffles classifies the input for all three accumulators.
+The `batch-table-mixed` variant counts continuation bits in GP registers
+while SIMD handles the remaining two counts. The CSV fixture keeps its
+existing batch because its predicates are cheaper to evaluate directly.
+
+At 1 MiB on M4 Max, JSON throughput was as follows in MiB/s. Each JavaScript
+candidate used its own paired control. Wago measured all variants in one
+rotating comparison.
+
+| Engine | Current → table | Current → mixed table |
+| --- | ---: | ---: |
+| V8 | 16,890 → 11,333 | 17,146 → 9,630 |
+| JavaScriptCore | 18,506 → 14,175 | 17,828 → 10,982 |
+| Wago | 17,664 → 11,331 | 17,664 → 9,614 |
+
+The current batched accumulators stay the default. The shared lookup
+reduced separate classification work, and its dependent shuffles and
+mask extraction still cost more on these profiles. Both architectures
+passed checks over all byte values, batch tails, overlap, and traps.
+The M4 was on AC power with background activity recorded in the samples.
+[Raw samples](results/table-arm64).
+
+```sh
+arch=arm64
+out=build/text-statistics/results/table-$arch
+AS_SIMD_TEXT_TABLE=1 sh corpora/text-statistics/build.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: shared text-classification tables' -- \
+  env AS_SIMD_TEXT_BYTES='65536 1048576' sh corpora/text-statistics/measure.sh \
+  "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" table
+node corpora/text-statistics/report.mjs build/text-statistics build/twitter.min.json "$out" table
+```
+
 ## SIMD-free scans
 
 The packed-word pass recognizes adjacent read-only reductions after
