@@ -1,5 +1,8 @@
 import { BinaryExpression, CallExpression, IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, PropertyAccessExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType } from "./source-tree.js";
+export const scalarReadBuiltins = new Set([
+    "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64", "reinterpret",
+]);
 export function wordLaneRead(call, injected) {
     const member = call.expression;
     if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||

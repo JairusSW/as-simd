@@ -44,7 +44,7 @@ import {
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers, type WordHelper } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
-import { horizontalWordSum, wordLaneRead } from "./word-scalar-reads.js";
+import { horizontalWordSum, scalarReadBuiltins, wordLaneRead } from "./word-scalar-reads.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 
@@ -548,6 +548,8 @@ export function lowerWordExpressions(
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
   let windows = windowMode === "1" || windowMode === "direct" ||
     windowMode === "wide-tree" || windowMode === "wide-load";
+  const scalarDefault = speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
+  let scalarReads = (process.env["AS_SIMD_WORD_SCALAR_READS"] ?? scalarDefault) === "1";
   for (const statement of source.statements)
     walk(statement, (node) => {
       if (node instanceof FunctionDeclaration && node.body)
@@ -557,6 +559,12 @@ export function lowerWordExpressions(
         (node instanceof ImportStatement && (node.namespaceName?.text === "popcnt" ||
           node.declarations?.some(decl => decl.name.text === "popcnt")))
       )) rangePopcount = false;
+      if (scalarReads && (
+        ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
+          scalarReadBuiltins.has(node.name.text)) ||
+        (node instanceof ImportStatement && (scalarReadBuiltins.has(node.namespaceName?.text ?? "") ||
+          node.declarations?.some(decl => scalarReadBuiltins.has(decl.name.text))))
+      )) scalarReads = false;
       if (
         (node instanceof DeclarationStatement ||
           node instanceof ParameterNode) &&
@@ -627,7 +635,6 @@ export function lowerWordExpressions(
   const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
   const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
-  const scalarReads = process.env["AS_SIMD_WORD_SCALAR_READS"] === "1";
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
   const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
     (tunedWords ? "1" : "0")) === "1";

@@ -307,6 +307,27 @@ for (const name of ["scalarSibling", "readLanes"]) {
   assert.ok(body);
   assert.doesNotMatch(body, /call \S*\/__new|call \S*extract_lane/);
 }
+const shadowedCastSource = dir + "/shadowed-cast.ts";
+const shadowedCastModule = dir + "/shadowed-cast.wasm";
+writeFileSync(shadowedCastSource, `
+function u32(x: i32): i32 { return x ^ 17; }
+function sum(a: v128): i32 {
+  return u32(i32x4.extract_lane(a, 0) + i32x4.extract_lane(a, 1) +
+    i32x4.extract_lane(a, 2) + i32x4.extract_lane(a, 3));
+}
+export function check(): i32 {
+  const a = i32x4.splat(1);
+  return sum(a);
+}
+`);
+execFileSync("node_modules/.bin/asc", [shadowedCastSource, "--config", "none", "-O3", "--disable", "simd",
+  "--transform", "./transform", "-o", shadowedCastModule], {
+  env: { ...process.env, AS_SIMD_WORD_ARITHMETIC: "1", AS_SIMD_WORD_SCALAR_READS: "1" },
+});
+const shadowedCast = await WebAssembly.instantiate(readFileSync(shadowedCastModule), {
+  env: { abort() { throw Error("abort"); } },
+});
+assert.equal(shadowedCast.instance.exports.check(), 21);
 function runHelpers(api) {
   const start = api.space();
   const bytes = new Uint8Array(api.memory.buffer);

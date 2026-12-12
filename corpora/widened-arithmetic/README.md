@@ -109,3 +109,43 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/adler-
 The SIMD-free ARM64 profile selects this rewrite at `-O3` with
 `AS_SIMD_WORD_ARITHMETIC=1`. Use `AS_SIMD_WORD_PAIRWISE_SUMS=0`
 to disable it or `1` to test it on another target.
+
+## Keeping the complete zlib checksum in GP locals
+
+Scalar lane extraction and four-lane wrapping sums can now read
+the two packed words directly. The transform also distinguishes
+locals with the same name in separate blocks, so a scalar in a
+sibling block no longer forces the vector to stay a managed
+object. The SIMD-free Adler loop then runs without allocating
+vectors or calling portable lane-extraction wrappers.
+
+At 1 MiB on M4 Max, complete encoder throughput in MiB/s was:
+
+| Runtime | Previous SIMD fallback | Packed word locals | Handwritten SWAR | Native SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 62.5 | **3,569** | 7,467 | 14,588 |
+| JavaScriptCore | 76.5 | **3,083** | 6,950 | 13,843 |
+| Wago | 49.9 | **2,901** | 5,325 | 11,091 |
+
+Removing the allocations improved the same SIMD-free encoder
+**40–58×** across the three runtimes. The handwritten SWAR
+checksum still ran **1.84–2.25×** as fast as the automatic
+build. All variants passed independent zlib inflation checks
+across checksum chunk and stored-block boundaries.
+
+Captured December 12, 2026 at `cfa56c9e` on AC power with a
+background VM. The ARM64 packed-arithmetic profile selects this
+rewrite at `-O3` with `AS_SIMD_WORD_ARITHMETIC=1`. Its output
+matches the measured Wasm byte for byte. Set
+`AS_SIMD_WORD_SCALAR_READS=0` to disable the rewrite or `1`
+to test it on another target. [Raw samples](results/adler-word-locals-arm64)
+
+```sh
+npm run build:transform
+sh corpora/widened-arithmetic/build-adler.sh arm64 adler-word-locals
+out=build/adler-word-locals/results
+export AS_SIMD_HALFWORD_SUITE=adler-word-locals
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: zlib word locals' -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```

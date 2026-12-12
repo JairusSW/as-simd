@@ -33,10 +33,12 @@ for engine in v8 jsc wago; do
     echo "Expected $suite to change the zlib module for $arch/$engine" >&2
     exit 1
   fi
-  if [ "$arch" = arm64 ] && [ "$suite" = adler-pairwise ]; then
+  if [ "$arch" = arm64 ]; then
     (
       unset AS_SIMD_WORD_PAIRWISE_SUMS
-      AS_SIMD_WORD_SCALAR_READS=0 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 \
+      unset AS_SIMD_WORD_SCALAR_READS
+      if [ "$suite" = adler-pairwise ]; then export AS_SIMD_WORD_SCALAR_READS=0; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 \
         node_modules/.bin/asc corpora/zlib/app.ts --config none -O3 --use HAND=3 --exportRuntime \
         --disable simd --transform ./transform -o "$out/app-default.wasm"
     )
