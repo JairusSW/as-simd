@@ -33,6 +33,10 @@ variation in the size of the loss (0.80× and 0.42×).
 [Per-layout rates in MiB/s](results/arm64-summary.jsonl),
 [raw timings and Wago errors](results/arm64.tar.gz).
 
+The follow-up on Canada paired exact binary64 divisions with SIMD. Full-model
+timing across both layouts showed no repeatable gain, so the experiment stays
+in the corpus. [Coordinate division results](../coordinate-pairs).
+
 ## Method
 
 The runner times complete typed parsing, owned serialization, and
