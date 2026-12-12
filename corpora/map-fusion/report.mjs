@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 const [input, receipts] = process.argv.slice(2);
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputDigest = hash(input);
-const read = path => readFileSync(join(receipts, path), "utf8").trim().split("\n").map(JSON.parse);
+const read = path => {
+  const data = readFileSync(join(receipts, path));
+  return (path.endsWith(".gz") ? gunzipSync(data) : data).toString().trim().split("\n").map(JSON.parse);
+};
 const median = samples => {
   assert.equal(samples.length, 9);
   return [...samples].sort((a, b) => a - b)[4];
@@ -14,7 +18,7 @@ const median = samples => {
 const rate = (size, calls, multiplier, a, b) => size * calls * multiplier / (1048576 * Math.sqrt(a * b));
 let matched = 0;
 for (const path of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-map-(fusion|chain|clamp|reduction4?|statistics(?:-packed)?)-(?:(node|bun)-(plain|hand|hand4|control|prior)|(wago4?))-forward-(\d+)\.jsonl$/.exec(path);
+  const match = /^(x64|arm64)-map-(fusion|chain|word-chain|clamp|reduction4?|statistics(?:-packed)?)-(?:(node|bun)-(plain|hand|hand4|control|prior)|(wago4?))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(path);
   if (!match) continue;
   matched++;
   const [, arch, suite, engine, control, wago, size] = match;
@@ -30,7 +34,7 @@ for (const path of readdirSync(receipts)) {
   const calls = wago ? Math.min(33554432 / length, 32768) : 16777216 / length;
   const profiles = wago === "wago4" ? ["hand4", "auto"] :
     suite === "clamp" ? ["plain", "control", "auto"] : ["plain", "hand", "control", "auto"];
-  if (wago !== "wago4" && suite === "chain") profiles.push("prior");
+  if (wago !== "wago4" && (suite === "chain" || suite === "word-chain")) profiles.push("prior");
   assert.equal(forward.length, reverse.length);
   assert.equal(forward.length, kernels.length * (wago ? profiles.length : 1));
   for (const kernel of kernels) {

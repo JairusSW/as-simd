@@ -61,16 +61,27 @@ The packed-word optimizer can carry intermediate versions of a destination throu
 
 With AssemblyScript 0.28.20 and the ARM64 V8 profile, the fused loop in each of the three chain kernels uses four `i64.load` instructions for its two input vectors and two `i64.store` instructions for its output vector. The differential test also covers a chain that publishes an intermediate version to a second destination.
 
+At 1 MiB on M4 Max, the geometric means of the forward and reverse median rates were as follows. Each cell shows prior SWAR → fused SWAR in MiB/s of input. The benchmarks ran on AC power with background VM activity. [Raw M4 samples](word-chain-results/arm64).
+
+| Engine | PCM mix | Luma mask | Float blend |
+| --- | ---: | ---: | ---: |
+| V8 | 3,017 → 2,667 | 4,550 → 6,415 | 3,853 → 4,031 |
+| JavaScriptCore | 3,040 → 2,782 | 5,182 → 6,780 | 3,671 → 3,967 |
+| Wago | 1,932 → 1,991 | 3,310 → 4,260 | 2,012 → 1,941 |
+
+The luma chain gained 29–41% at 1 MiB and 17–21% at 64 KiB over prior SWAR. The 1 MiB fused SWAR rates were 0.21–0.43× plain SIMD and 0.07–0.18× handwritten SIMD across the three chains. The prior SWAR build uses `d012ead9`.
+
 ```sh
 npm run build:transform
 node transform/__tests__/word-map-fusion.test.mjs
-mkdir -p build/in-place-fusion
-for profile in 0 1; do
-  AS_SIMD_WORD_MAP_FUSION="$profile" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=v8 \
-    node_modules/.bin/asc corpora/map-fusion/chains.ts --config none --disable simd \
-      -O3 --use HANDWRITTEN=0 --transform ./transform \
-      -o "build/in-place-fusion/$profile.wasm" -t "build/in-place-fusion/$profile.wat"
+arch=arm64
+for engine in v8 jsc wago; do
+  sh corpora/map-fusion/build.sh "$arch-$engine" word-chain
 done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: in-place SWAR chains' -- \
+  env AS_SIMD_MAP_SUITE=word-chain sh corpora/map-fusion/measure.sh "$arch" build/twitter.min.json \
+    build/map-word-chain/results "$WAGO_STREAM_RUNNER" 65536 1048576
+node corpora/map-fusion/report.mjs build/twitter.min.json build/map-word-chain/results
 ```
 
 ## Nonnegative float clamps on x64

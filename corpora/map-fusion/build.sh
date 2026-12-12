@@ -7,6 +7,7 @@ engine=${profile#*-}
 case "$suite" in
   fusion) source=index; modes="plain hand control auto";;
   chain) source=chains; modes="plain hand hand4 control prior auto";;
+  word-chain) source=chains; modes="plain hand control prior auto";;
   clamp) source=chains; modes="plain hand4 control auto";;
   reduction|reduction4) source=reductions; modes="plain hand control auto";;
   statistics|statistics-packed) source=statistics; modes="plain hand control auto";;
@@ -15,10 +16,14 @@ esac
 dir="build/map-$suite/$profile"
 asc=node_modules/.bin/asc
 mkdir -p "$dir"
-if [ "$suite" = chain ]; then
+if [ "$suite" = chain ] || [ "$suite" = word-chain ]; then
   prior="$dir/prior-transform"
   mkdir -p "$prior"
-  git archive 50545724465e08c1a59f806867f41a6cb0099418 transform/lib transform/package.json | tar -xf - -C "$prior"
+  if [ "$suite" = word-chain ]; then
+    git archive d012ead9 assembly transform/lib transform/package.json | tar -xf - -C "$prior"
+  else
+    git archive 50545724465e08c1a59f806867f41a6cb0099418 transform/lib transform/package.json | tar -xf - -C "$prior"
+  fi
 fi
 for mode in $modes; do
   hand=0
@@ -52,10 +57,22 @@ for mode in $modes; do
     prior) set -- --transform "./$prior/transform";;
     control) if [ "$suite" = fusion ] || [ "$suite" = chain ]; then export AS_SIMD_MAP_FUSION=0; fi;;
   esac
+  if [ "$suite" = word-chain ]; then
+    case "$mode" in
+      control) set -- --transform ./transform --disable simd; export AS_SIMD_WORD_MAP_FUSION=0;;
+      auto) set -- --transform ./transform --disable simd; export AS_SIMD_WORD_MAP_FUSION=1;;
+      prior) set -- "$@" --disable simd; export AS_SIMD_WORD_MAP_FUSION=1;;
+      hand) set -- --enable simd; hand=4;;
+      *) set -- --enable simd;;
+    esac
+  else
+    set -- --enable simd "$@"
+  fi
   AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
-    "$asc" "corpora/map-fusion/$file.ts" --config none --enable simd -O3 --use HANDWRITTEN="$hand" \
+    "$asc" "corpora/map-fusion/$file.ts" --config none -O3 --use HANDWRITTEN="$hand" \
       --exportRuntime "$@" -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
 done
+if [ "$suite" = word-chain ]; then exit 0; fi
 if [ "$source" = statistics ]; then
   test "$(rg -c 'loop \$[^ ]+-as-simd-fused-reduction-group4$' "$dir/auto.wat")" -eq 3
   countsInGroups() {
