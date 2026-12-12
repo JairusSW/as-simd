@@ -2,14 +2,14 @@
 
 The packed SIMD fallback represents a four-lane vector as two 64-bit words.
 That saves allocations, but BLAKE3 repeatedly splits and repacks its
-32-bit lanes to perform wrapping additions and rotates. On SIMD-free x64
-targets, the transform now recognizes the pinned blake-as chunk compressor
-and evaluates whole chunks directly in GP registers. The two-, four-, and
-five-chunk entry points keep their signatures.
+32-bit lanes to perform wrapping additions and rotates. The SIMD-free
+x64 and ARM64 profiles below recognize the pinned blake-as chunk
+compressor and evaluate whole chunks directly in GP registers. The
+two-, four-, and five-chunk entry points keep their signatures.
 
-The V8 and JavaScriptCore profiles keep one chunk's eight chaining words in
-locals across all sixteen blocks. Wago calls the existing scalar compressor
-per block. The handwritten experiments also tested scheduling two scalar
+The V8 and x64 JavaScriptCore profiles keep one chunk's eight chaining
+words in locals across all sixteen blocks. Wago calls the existing scalar
+compressor per block. The handwritten experiments also tested scheduling two scalar
 chunks instruction by instruction. That widened schedule helped neither V8
 nor JavaScriptCore enough to justify additional live state and was slower
 than reusing the scalar compressor on Wago.
@@ -70,6 +70,20 @@ against the ordinary ARM64 fallback. This comparison uses each engine's
 compile profile without the packed arithmetic override above. The test
 checks the complete hash against independent digests and compares the
 raw compressor's writes, traps, alias handling, flags, and counter carry.
+
+At 1 MiB on M4 Max, the geometric means of the forward and reverse
+median rates were as follows, in MiB/s of input:
+
+| Runtime | Plain SIMD | Upstream SWAR | Prior fallback | Scalar calls | Scalar locals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,800 | 1,049 | 5.68 | 1,043 | **1,068** |
+| Wago | 1,541 | 981 | 4.53 | **952** | 812 |
+
+The ARM64 V8 profile selects scalar locals and the Wago profile selects
+scalar calls when SIMD is disabled. The selected builds reached about
+188× and 210× the ordinary boxed fallback at 1 MiB. They reached
+1,068 and 885 MiB/s at 64 KiB. The M4 ran on AC power with background
+VM activity. [Timing samples and host snapshot](results/arm64).
 
 ```sh
 npm run build:transform

@@ -349,3 +349,6 @@ The pinned v0.2.0 SIMD compressor also has an automatic GP schedule for
 SIMD-free x64 builds. At 1 MiB it reached 1.97×, 2.94× and 3.43× the prior
 packed fallback on V8, JavaScriptCore and Wago respectively. [Sources,
 absolute throughput and reproduction](scalar-batches).
+
+On ARM64 with SIMD disabled, the automatic profiles reached 1,068 MiB/s
+on V8 and 952 MiB/s on Wago at 1 MiB. [ARM64 comparison](scalar-batches#arm64-comparison).

@@ -167,8 +167,11 @@ export default class AsSimdTransform extends Transform {
             if (lowered && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error(`[as-simd] lowered ${lowered} UTF-8 validators to packed words`);
         }
+        const scalarTarget = simdTarget();
+        const scalarBlakeProfile = scalarTarget === "x64" ||
+            (scalarTarget === "arm64" && (engine === "v8" || engine === "wago"));
         const scalarBatch = process.env["AS_SIMD_BLAKE_SCALAR_BATCH"] ??
-            (simdTarget() === "x64" ? (engine === "wago" ? "calls" : "local") : "0");
+            (scalarBlakeProfile ? (engine === "wago" ? "calls" : "local") : "0");
         if (injectV128 && privateMemory && (scalarBatch === "calls" || scalarBatch === "local")) {
             if (scheduleBlakeScalarBatches(parser, scalarBatch) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled scalar BLAKE3 chunk compression");
