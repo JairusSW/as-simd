@@ -14,6 +14,7 @@ if [ "$suite" = rows-wide ]; then
   case "${AS_SIMD_ROWS_PROFILE:-}" in
     single) modes=rows-tree1 ;;
     loop) modes="rows-tree1 rows-tree1-chain rows-tree1-top rows-tree1-chain-top" ;;
+    index) modes="rows-tree1-chain rows-tree1-chain-index rows-tree4 rows-tree4-index" ;;
   esac
 fi
 out=${AS_SIMD_ROWS_DIR:-$output}
@@ -30,13 +31,15 @@ for target in "$@"; do
     arm64-wago) default=rows-roll2 ;;
   esac
   if [ "$suite" = rows-wide ]; then
-    if [ "${AS_SIMD_ROWS_PROFILE:-}" = single ] || [ "${AS_SIMD_ROWS_PROFILE:-}" = loop ]; then
-      default=
-    elif { [ "$arch" = arm64 ] && [ -n "$default" ]; } || [ "$target" = x64-v8 ] || [ "$target" = x64-jsc ]; then
-      default=rows-tree4
-    else
-      default=
-    fi
+    case "${AS_SIMD_ROWS_PROFILE:-}" in
+      single|loop|index) default= ;;
+      *)
+        if { [ "$arch" = arm64 ] && [ -n "$default" ]; } || [ "$target" = x64-v8 ] || [ "$target" = x64-jsc ]; then
+          default=rows-tree4
+        else
+          default=
+        fi ;;
+    esac
   fi
   if [ "$suite" = rows-gradient ]; then
     if [ "$engine" = wago ]; then default=rows-gradient2; else default=; fi

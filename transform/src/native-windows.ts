@@ -64,7 +64,7 @@ export function nativeWindowSchedule() {
     "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
     "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
     "rows-tree1", "rows-tree1-chain", "rows-tree1-top", "rows-tree1-chain-top",
-    "rows-tree2", "rows-tree4", "rows-tree-load4",
+    "rows-tree2", "rows-tree4", "rows-tree-load4", "rows-tree1-chain-index", "rows-tree4-index",
     "rows-gradient2", "rows-gradient4", "rows-gradient8",
     "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout)) return;
   const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
@@ -94,7 +94,7 @@ export function nativeWindowSchedule() {
 /** Double the covered interval at each level, retaining the halo between groups. */
 function separableExtrema(
   m: b.Module, slot: () => number, combine: (a: number, d: number) => number,
-  column: (offset: number) => number, dst: number, width: number, taps: number, laneBytes: number, seeded: boolean,
+  column: (offset: number) => number, destination: () => number, width: number, taps: number, laneBytes: number, seeded: boolean,
 ) {
   const sizes = [taps];
   while (sizes[0] > (seeded ? 2 : 1)) sizes.unshift(Math.ceil(sizes[0] / 2));
@@ -124,7 +124,7 @@ function separableExtrema(
     }
   }
   for (let i = 0; i < width; i++)
-    steps.push(m.v128.store(i * 16, 1, m.local.get(dst, b.i32), reduced(halo - 1, i)));
+    steps.push(m.v128.store(i * 16, 1, destination(), reduced(halo - 1, i)));
   for (const [level, locals] of slots.entries())
     for (let i = 0; i < halo - level; i++)
       steps.push(m.local.set(locals[i], vector(level, width + i)));
@@ -165,6 +165,8 @@ export function reuseNativeWindows(
   if (rows && !extremaWidth.has(operation)) return 0;
   let { layout, minimum } = schedule;
   if (rows) layout = layout.slice("rows-".length);
+  const indexed = rows && layout.endsWith("-index");
+  if (indexed) layout = layout.slice(0, -"-index".length);
 
   const maxTaps = rectangular ? 45 : rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
   const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
@@ -248,6 +250,8 @@ export function reuseNativeWindows(
   const slot = (type: number) => raw._BinaryenFunctionAddVar(func, type);
   const at = (n: number) => m.local.get(n, b.i32);
   const c = (n: number) => m.i32.const(n);
+  const index = indexed ? slot(b.i32) : 0;
+  const address = (cursor: number) => indexed ? m.i32.add(at(cursor), at(index)) : at(cursor);
   const span = slot(b.i64);
   const limit = slot(b.i64);
   const end = (p: number, extra: number) => m.i64.add(
@@ -271,7 +275,7 @@ export function reuseNativeWindows(
   // Integer extrema commute. Reduce each vertical column once before
   // assembling the horizontal windows, including the carried vectors.
   const column = (offset: number) => {
-    let vectors = sources.map(source => m.v128.load(offset, 1, at(source)));
+    let vectors = sources.map(source => m.v128.load(offset, 1, address(source)));
     if (!rectangular || layout.includes("-chain")) return vectors.reduce(combine);
     // Independent pairs shorten the dependency chain for taller windows.
     while (vectors.length > 1) {
@@ -284,10 +288,24 @@ export function reuseNativeWindows(
   };
   const label = loopName + "-as-simd-native-windows";
   const finish = (steps: number[], seed: number[], needed: number) => {
-    for (const cursor of cursors)
-      steps.push(m.local.set(cursor, m.i32.add(at(cursor), c(width * 16))));
-    steps.push(m.local.set(count, m.i32.sub(at(count), c(width))));
-    const hasWork = m.i32.gt_u(at(count), c(needed - 1));
+    const after: number[] = [];
+    let hasWork: number;
+    if (indexed) {
+      // The halo proves the full span fits below 4 GiB and leaves a tail.
+      // Publish the original cursors only when control returns to that tail.
+      const last = slot(b.i32);
+      seed.unshift(m.local.set(index, c(0)),
+        m.local.set(last, m.i32.shl(m.i32.sub(at(count), c(needed)), c(4))));
+      steps.push(m.local.set(index, m.i32.add(at(index), c(width * 16))));
+      hasWork = m.i32.le_u(at(index), at(last));
+      for (const cursor of cursors) after.push(m.local.set(cursor, address(cursor)));
+      after.push(m.local.set(count, m.i32.sub(at(count), m.i32.shr_u(at(index), c(4)))));
+    } else {
+      for (const cursor of cursors)
+        steps.push(m.local.set(cursor, m.i32.add(at(cursor), c(width * 16))));
+      steps.push(m.local.set(count, m.i32.sub(at(count), c(width))));
+      hasWork = m.i32.gt_u(at(count), c(needed - 1));
+    }
     const topTest = layout.endsWith("-top");
     steps.push(topTest ? m.br(label) : m.br(label, hasWork));
     const loopBody = m.block(null, steps);
@@ -295,7 +313,7 @@ export function reuseNativeWindows(
     return m.if(m.i32.ge_u(at(count), c(Math.max(minimum, needed))), m.block(null, [
       m.local.set(span, m.i64.shl(m.i64.extend_u(at(count)), m.i64.const(4))),
       m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
-      m.if(safe, seed.length ? m.block(null, [...seed, loop]) : loop),
+      m.if(safe, seed.length ? m.block(null, [...seed, loop, ...after]) : loop),
     ]));
   };
   if (extrema) {
@@ -329,7 +347,7 @@ export function reuseNativeWindows(
   }
   if (tree) {
     const { steps, seed, needed } = separableExtrema(
-      m, () => slot(b.v128), combine, column, dst, width, taps, laneBytes, layout === "tree-load4",
+      m, () => slot(b.v128), combine, column, () => address(dst), width, taps, laneBytes, layout === "tree-load4",
     );
     return finish(steps, seed, needed);
   }

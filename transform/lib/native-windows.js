@@ -63,7 +63,7 @@ export function nativeWindowSchedule() {
         "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
         "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
         "rows-tree1", "rows-tree1-chain", "rows-tree1-top", "rows-tree1-chain-top",
-        "rows-tree2", "rows-tree4", "rows-tree-load4",
+        "rows-tree2", "rows-tree4", "rows-tree-load4", "rows-tree1-chain-index", "rows-tree4-index",
         "rows-gradient2", "rows-gradient4", "rows-gradient8",
         "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout))
         return;
@@ -93,7 +93,7 @@ export function nativeWindowSchedule() {
         adaptive, wide, rowLayouts, rowMinimum: minimumOverride ?? 64,
     };
 }
-function separableExtrema(m, slot, combine, column, dst, width, taps, laneBytes, seeded) {
+function separableExtrema(m, slot, combine, column, destination, width, taps, laneBytes, seeded) {
     const sizes = [taps];
     while (sizes[0] > (seeded ? 2 : 1))
         sizes.unshift(Math.ceil(sizes[0] / 2));
@@ -124,7 +124,7 @@ function separableExtrema(m, slot, combine, column, dst, width, taps, laneBytes,
         }
     }
     for (let i = 0; i < width; i++)
-        steps.push(m.v128.store(i * 16, 1, m.local.get(dst, b.i32), reduced(halo - 1, i)));
+        steps.push(m.v128.store(i * 16, 1, destination(), reduced(halo - 1, i)));
     for (const [level, locals] of slots.entries())
         for (let i = 0; i < halo - level; i++)
             steps.push(m.local.set(locals[i], vector(level, width + i)));
@@ -160,6 +160,9 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     let { layout, minimum } = schedule;
     if (rows)
         layout = layout.slice("rows-".length);
+    const indexed = rows && layout.endsWith("-index");
+    if (indexed)
+        layout = layout.slice(0, -"-index".length);
     const maxTaps = rectangular ? 45 : rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
     const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
     function read(expr, kind, depth, inputs) {
@@ -241,6 +244,8 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
     const at = (n) => m.local.get(n, b.i32);
     const c = (n) => m.i32.const(n);
+    const index = indexed ? slot(b.i32) : 0;
+    const address = (cursor) => indexed ? m.i32.add(at(cursor), at(index)) : at(cursor);
     const span = slot(b.i64);
     const limit = slot(b.i64);
     const end = (p, extra) => m.i64.add(m.i64.extend_u(at(p)), m.i64.add(m.local.get(span, b.i64), m.i64.const(extra)));
@@ -250,7 +255,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const safe = sources.slice(1).reduce((guard, source) => m.i32.and(guard, m.i32.and(fits(source, tapBytes), nonInterfering(source))), m.i32.and(m.i32.and(fits(src, tapBytes), fits(dst, 0)), nonInterfering(src)));
     const combine = (a, d) => raw._BinaryenBinary(m.ptr, operation, a, d);
     const column = (offset) => {
-        let vectors = sources.map(source => m.v128.load(offset, 1, at(source)));
+        let vectors = sources.map(source => m.v128.load(offset, 1, address(source)));
         if (!rectangular || layout.includes("-chain"))
             return vectors.reduce(combine);
         while (vectors.length > 1) {
@@ -263,10 +268,23 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     };
     const label = loopName + "-as-simd-native-windows";
     const finish = (steps, seed, needed) => {
-        for (const cursor of cursors)
-            steps.push(m.local.set(cursor, m.i32.add(at(cursor), c(width * 16))));
-        steps.push(m.local.set(count, m.i32.sub(at(count), c(width))));
-        const hasWork = m.i32.gt_u(at(count), c(needed - 1));
+        const after = [];
+        let hasWork;
+        if (indexed) {
+            const last = slot(b.i32);
+            seed.unshift(m.local.set(index, c(0)), m.local.set(last, m.i32.shl(m.i32.sub(at(count), c(needed)), c(4))));
+            steps.push(m.local.set(index, m.i32.add(at(index), c(width * 16))));
+            hasWork = m.i32.le_u(at(index), at(last));
+            for (const cursor of cursors)
+                after.push(m.local.set(cursor, address(cursor)));
+            after.push(m.local.set(count, m.i32.sub(at(count), m.i32.shr_u(at(index), c(4)))));
+        }
+        else {
+            for (const cursor of cursors)
+                steps.push(m.local.set(cursor, m.i32.add(at(cursor), c(width * 16))));
+            steps.push(m.local.set(count, m.i32.sub(at(count), c(width))));
+            hasWork = m.i32.gt_u(at(count), c(needed - 1));
+        }
         const topTest = layout.endsWith("-top");
         steps.push(topTest ? m.br(label) : m.br(label, hasWork));
         const loopBody = m.block(null, steps);
@@ -274,7 +292,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         return m.if(m.i32.ge_u(at(count), c(Math.max(minimum, needed))), m.block(null, [
             m.local.set(span, m.i64.shl(m.i64.extend_u(at(count)), m.i64.const(4))),
             m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
-            m.if(safe, seed.length ? m.block(null, [...seed, loop]) : loop),
+            m.if(safe, seed.length ? m.block(null, [...seed, loop, ...after]) : loop),
         ]));
     };
     if (extrema) {
@@ -309,7 +327,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         return finish(steps, load(0), width + 1);
     }
     if (tree) {
-        const { steps, seed, needed } = separableExtrema(m, () => slot(b.v128), combine, column, dst, width, taps, laneBytes, layout === "tree-load4");
+        const { steps, seed, needed } = separableExtrema(m, () => slot(b.v128), combine, column, () => address(dst), width, taps, laneBytes, layout === "tree-load4");
         return finish(steps, seed, needed);
     }
     const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));

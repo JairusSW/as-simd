@@ -24,6 +24,10 @@ if [ "$suite" = rows-wide ]; then
     profiles="plain hand current rows-tree1 rows-tree1-chain rows-tree1-top rows-tree1-chain-top"
     pairs="plain:rows-tree1 hand:rows-tree1 rows-tree1:rows-tree1-chain rows-tree1:rows-tree1-top rows-tree1:rows-tree1-chain-top"
   fi
+  if [ "${AS_SIMD_ROWS_PROFILE:-}" = index ]; then
+    profiles="plain hand current rows-tree1-chain rows-tree1-chain-index rows-tree4 rows-tree4-index"
+    pairs="plain:rows-tree4-index hand:rows-tree4-index rows-tree1-chain:rows-tree1-chain-index rows-tree4:rows-tree4-index"
+  fi
 fi
 if [ "$suite" = rows-gradient ]; then
   output=build/gradient-windows

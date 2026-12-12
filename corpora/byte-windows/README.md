@@ -126,6 +126,28 @@ loop for all three fixtures after accounting for local numbering and
 the load and store alignment hints. The generated guard still checks
 each source span and preserves the original loop for fallback and tails.
 
+The `rows-tree1-chain-index` and `rows-tree4-index` schedules advance
+one shared byte index in the steady-state loop. Each load and store
+combines the index with an invariant row or destination base. The
+original cursors and remaining block count are updated once before the
+ordinary tail. The existing bounds and overlap checks protect both
+the indexed loop and its carried vectors.
+
+On M4 Max, the four-vector indexed loop gained **3.9–5.6%** on Wago
+at 1 MiB, reaching **12,933–13,122 MiB/s** across the three 5×5
+fixtures. It was **26–29%** faster than handwritten SIMD. V8 and
+JavaScriptCore stayed within 1.2% of their four-vector controls at
+both sizes. The AC-powered capture recorded background VM activity.
+Both architecture builds passed overlap and trap checks. Both Wago
+builds also matched an independent pixel-by-pixel oracle. The indexed
+variants remain opt-in. [M4 samples](rectangular-index-results/arm64).
+
+Set `AS_SIMD_ROWS_PROFILE=index`, `AS_SIMD_ROWS_SUITE=rows-wide` and
+`AS_SIMD_ROWS_DIR=build/rectangular-index` to reproduce the comparisons
+with the row build and measurement commands above. Pass `rows-wide-index`
+to the reporter. The one- and four-vector controls keep their own
+cursor for every row.
+
 The ARM64 profiles and Ryzen V8 and JavaScriptCore select four-vector groups for
 these wider windows at 1 KiB and above. Use
 `AS_SIMD_ROWS_PROFILE=selected` with `AS_SIMD_ROWS_SUITE=rows-wide`
