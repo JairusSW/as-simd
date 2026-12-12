@@ -360,14 +360,29 @@ function wordMultiplyCount(expr: number): number {
   return op ? Number(op.op === b.MulVecI64x2) + wordMultiplyCount(op.left) + wordMultiplyCount(op.right) : 0;
 }
 
+function vectorInputPair(expr: number): number {
+  const tee = node<b.LocalSetInfo>(expr, b.LocalSetId);
+  if (tee) return vectorInputPair(tee.value);
+  const shift = node<b.SIMDShiftInfo>(expr, b.SIMDShiftId);
+  if (shift) return vectorInputPair(shift.vec);
+  const op = node<b.BinaryInfo>(expr, b.BinaryId);
+  if (!op) return 0;
+  if ((op.op === b.AddVecI64x2 || op.op === b.SubVecI64x2 || wordOperations.has(op.op)) &&
+      b.getExpressionId(op.left) === b.LoadId && b.getExpressionId(op.right) === b.LoadId) return expr;
+  return vectorInputPair(op.left) || vectorInputPair(op.right);
+}
+
+type WordInput = { expr: number; vector: number };
+
 function mapWord(m: b.Module, expr: number, lane: number, load: () => number,
-  temporary: (index: number, write?: boolean) => number, steps?: number[]): number {
+  temporary: (index: number, write?: boolean) => number, steps?: number[], input?: WordInput): number {
+  if (input?.expr === expr) return m.i64x2.extract_lane(m.local.get(input.vector, b.v128), lane);
   const n = b.getExpressionInfo(expr);
   if (n.id === b.LoadId) return load();
   if (n.id === b.LocalGetId) return m.local.get(temporary((n as b.LocalGetInfo).index), b.i64);
   if (n.id === b.LocalSetId) {
     const set = n as b.LocalSetInfo;
-    const value = mapWord(m, set.value, lane, load, temporary, steps);
+    const value = mapWord(m, set.value, lane, load, temporary, steps, input);
     const local = temporary(set.index, true);
     if (!steps) return m.local.tee(local, value, b.i64);
     steps.push(m.local.set(local, value));
@@ -383,11 +398,11 @@ function mapWord(m: b.Module, expr: number, lane: number, load: () => number,
   if (n.id === b.SIMDShiftId) {
     const shift = n as b.SIMDShiftInfo;
     const count = b.getExpressionInfo(shift.shift) as b.ConstInfo;
-    return shiftI64Lane(m, shift.op, mapWord(m, shift.vec, lane, load, temporary, steps), count.value as number);
+    return shiftI64Lane(m, shift.op, mapWord(m, shift.vec, lane, load, temporary, steps, input), count.value as number);
   }
   const op = n as b.BinaryInfo;
-  const left = mapWord(m, op.left, lane, load, temporary, steps);
-  const right = mapWord(m, op.right, lane, load, temporary, steps);
+  const left = mapWord(m, op.left, lane, load, temporary, steps, input);
+  const right = mapWord(m, op.right, lane, load, temporary, steps, input);
   switch (op.op) {
     case b.AndVec128: return m.i64.and(left, right);
     case b.OrVec128: return m.i64.or(left, right);
@@ -401,7 +416,7 @@ function mapWord(m: b.Module, expr: number, lane: number, load: () => number,
 }
 
 const wordOutputSchedules = new Set(["words", "words2", "word-pack", "word-extract", "word-gather",
-  "words-pipeline2", "words-pipeline4", "words-index", "words-pipeline-index"]);
+  "words-pipeline2", "words-pipeline4", "words-index", "words-pipeline-index", "words-pipeline-vector"]);
 const outputSchedules = new Set(["1", "4", "mixed", "extract", ...wordOutputSchedules]);
 
 class SubstituteLoad extends ExpressionRewriter {
@@ -644,8 +659,12 @@ export class VectorMapFusion extends ExpressionRewriter {
         (wordMultiply !== "word-gather" || new Set(outputs.flatMap(stage => stage.sources)).size === 1))
       return wordMultiply;
     if (wordChain && wordStages.every(stage => stage.sources.every(src => vectorSources.has(src))) &&
-        wordStages.some((stage, i) => stage.temporaries.size && multiplied[i] >= 2))
+        wordStages.some((stage, i) => stage.temporaries.size && multiplied[i] >= 2)) {
+      if (wordChain === "word-extract" && wordStages.some((stage, i) => stage.temporaries.size &&
+          multiplied[i] >= 2 && stage.sources.length === 2 && vectorInputPair(stage.value)))
+        return "words-pipeline-vector";
       return wordChain;
+    }
     return undefined;
   }
 
@@ -695,7 +714,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     }
     const sources = exactAliases ? [...lastReads.keys()] : forward ? inputs.filter(ptr => !outputs.includes(ptr)) : inputs;
     const addresses = [...new Set([...sources, ...outputs])];
-    const indexed = schedule === "words-index" || schedule === "words-pipeline-index";
+    const vectorWordInputs = schedule === "words-pipeline-vector";
+    const indexed = schedule === "words-index" || schedule === "words-pipeline-index" || vectorWordInputs;
     const offset = indexed ? slot(b.i32) : undefined;
     const cursors = new Map(indexed ? [] : addresses.map(ptr => [ptr, slot(b.i32)]));
     const vectors = new Map(inputs.map(src => [src, slot(b.v128)]));
@@ -725,7 +745,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const packed = packedReductionSlots(groupForward && this.forwardReduction === "pack" ? reductions : [], slot);
     const gatherWords = schedule === "word-gather";
     const pipelineWords = schedule === "words-pipeline2" || schedule === "words-pipeline4" ||
-      schedule === "words-pipeline-index";
+      schedule === "words-pipeline-index" || vectorWordInputs;
     const arithmetic = wordOutputSchedules.has(schedule);
     const rawWords = schedule === "mixed" || schedule === "words" || schedule === "words2" ||
       indexed || pipelineWords;
@@ -737,6 +757,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const vectorSources = useWords && (rawWords || gatherWords)
       ? new Set(stages.flatMap((stage, i) => eligible[i] ? [] : stage.sources))
       : new Set(sources);
+    const prefixes = stages.map((stage, i) => vectorWordInputs && eligible[i] && stage.sources.length === 2 &&
+      stage.sources.every(src => vectorSources.has(src)) ? vectorInputPair(stage.value) : 0);
     const wordSources = new Map<number, readonly [number, number]>();
     if (gatherWords && useWords) {
       for (const [i, stage] of stages.entries()) {
@@ -795,6 +817,8 @@ export class VectorMapFusion extends ExpressionRewriter {
             vectorSteps.push(emitVector(stage, offset));
             continue;
           }
+          const input = prefixes[i] ? { expr: prefixes[i], vector: slot(b.v128) } : undefined;
+          if (input) vectorSteps.push(m.local.set(input.vector, replace.replace(input.expr, stage.sources.map(vector))));
           for (const lane of [0, 1]) {
             const steps: number[] = [];
             const locals = new Map<number, number>();
@@ -805,14 +829,16 @@ export class VectorMapFusion extends ExpressionRewriter {
             const result = mapWord(m, stage.value, lane, load, (index, write) => {
               if (write) locals.set(index, slot(b.i64));
               return locals.get(index)!;
-            }, steps);
+            }, steps, input);
             chains.push([...steps, m.i64.store(address, 1, cursor(stage.dst), result)]);
           }
         }
       }
       const phases = Math.max(...chains.map(chain => chain.length));
       const issue = (phase: number) => chains.flatMap(chain => phase < chain.length ? [chain[phase]] : []);
-      return [...issue(0), ...vectorSteps, ...Array.from({ length: phases - 1 }, (_, i) => i + 1).flatMap(issue)];
+      const heads = issue(0);
+      return [...(prefixes.some(Boolean) ? [...vectorSteps, ...heads] : [...heads, ...vectorSteps]),
+        ...Array.from({ length: phases - 1 }, (_, i) => i + 1).flatMap(issue)];
     };
     const emitGroup = (width: number) => {
       const computes: number[] = [];
