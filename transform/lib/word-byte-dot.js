@@ -1,5 +1,5 @@
 import { CallExpression, IdentifierExpression, IntegerLiteralExpression, } from "assemblyscript/dist/assemblyscript.js";
-const byteSigns = "0x8080808080808080";
+import { halfwordCoefficients } from "./word-halfword-dot.js";
 const literal = (value) => "0x" + value.toString(16);
 export function constantByteDot(expr, lanes, splat, byteConstructor) {
     if (!(expr instanceof CallExpression) || expr.typeArguments?.length)
@@ -21,22 +21,28 @@ export function constantByteDot(expr, lanes, splat, byteConstructor) {
         weights.push(...new Array(15).fill(weights[0]));
     return planByteDot(weights, lanes);
 }
-function planByteDot(weights, lanes) {
+function planByteDot(weights, lanes, unsigned = false) {
     const half = (start) => {
-        let bias = 0n;
+        let xor = 0n, bias = 0n;
         const products = new Map();
         for (let i = 0; i < 8; i++) {
             const weight = weights[start + i];
+            const factor = Math.abs(weight);
+            const mask = unsigned ? (weight < 0 ? 255 : 0) : weight < 0 ? 127 : 128;
+            xor |= BigInt(mask) << BigInt(i * 8);
             if (!weight)
                 continue;
             const shift = (i % lanes) * 8;
             const offset = BigInt((i & ~(lanes - 1)) * 8);
-            bias += BigInt(128 * weight) << offset;
-            const masks = products.get(weight) ?? new Map();
+            bias += BigInt(mask * factor) << offset;
+            const masks = products.get(factor) ?? new Map();
             masks.set(shift, (masks.get(shift) ?? 0n) | (255n << offset));
-            products.set(weight, masks);
+            products.set(factor, masks);
         }
-        return { bias, products: [...products].map(([factor, masks]) => ({
+        const coefficients = weights.slice(start, start + 8);
+        const belowSignBit = lanes === 2 && coefficients.some(weight => weight < 0) &&
+            coefficients.every((weight, i) => i % 2 !== 0 || Math.abs(weight) + Math.abs(coefficients[i + 1]) <= 128);
+        return { xor, bias, belowSignBit, products: [...products].map(([factor, masks]) => ({
                 factor, parts: [...masks].map(([shift, mask]) => ({ shift, mask })),
             })) };
     };
@@ -54,7 +60,9 @@ export function narrowedByteDot(args, method, halfwordConstructor) {
     for (const [index, dot] of args.entries()) {
         if (!(dot instanceof CallExpression) || method(dot) !== "dot<i16>" || dot.args.length !== 2)
             return;
-        const [extend, coeff] = dot.args;
+        const [left, right] = dot.args;
+        const [extend, coeff] = left instanceof CallExpression && method(left)?.startsWith("extend_")
+            ? [left, right] : [right, left];
         if (!(extend instanceof CallExpression) || extend.args.length !== 1 ||
             !(coeff instanceof CallExpression) || coeff.typeArguments?.length)
             return;
@@ -72,42 +80,39 @@ export function narrowedByteDot(args, method, halfwordConstructor) {
             op !== (unsigned ? "extend_high<u8>" : "extend_high<i8>"))
             return;
         const splat = method(coeff) === "splat<i16>" && coeff.args.length === 1;
-        const construct = halfwordConstructor && coeff.expression instanceof IdentifierExpression &&
-            coeff.expression.text === "i16x8" && coeff.args.length === 8;
-        if (!splat && !construct)
+        const values = halfwordCoefficients(coeff, splat, halfwordConstructor);
+        if (!values || values.some(weight => weight < -128 || weight > 127))
             return;
-        const values = [];
-        for (const arg of coeff.args) {
-            if (!(arg instanceof IntegerLiteralExpression))
-                return;
-            const value = i64_to_f64(arg.value);
-            if (value < 0 || value > 127)
-                return;
-            values.push(value);
-        }
-        weights.push(...(splat ? new Array(8).fill(values[0]) : values));
+        weights.push(...values);
     }
-    if (unsigned && weights.some((w, i) => i % 2 === 0 && w + weights[i + 1] > 128))
-        return;
-    const plan = planByteDot(weights, 2);
-    return source && plan ? { source, plan, unsigned } : undefined;
+    for (let i = 0; i < weights.length; i += 2) {
+        const a = weights[i], b = weights[i + 1];
+        if (unsigned ? Math.max(a, 0) + Math.max(b, 0) > 128 ||
+            Math.min(a, 0) + Math.min(b, 0) < -128 : a === -128 && b === -128)
+            return;
+    }
+    const plan = planByteDot(weights, 2, unsigned);
+    return source && plan ? { source, plan } : undefined;
 }
-export function packedByteDotHalf(half, input, name, wordType, prefix, unsigned = false) {
+export function packedByteDotHalf(half, input, name, wordType, prefix) {
     if (!half.products.length)
         return { steps: "", value: "0" };
-    const signed = unsigned ? input : name + "biased";
+    const recentered = half.xor ? name + "biased" : input;
     const terms = half.products.map(({ factor, parts }) => {
         const selected = parts.map(({ shift, mask }) => {
-            const value = shift ? `(${signed} >> ${shift})` : signed;
+            const value = shift ? `(${recentered} >> ${shift})` : recentered;
             return `(${value} & ${literal(mask)})`;
         });
         const group = selected.length === 1 ? selected[0] : `(${selected.join(" + ")})`;
         return factor === 1 ? group : `(${group} * ${factor})`;
     });
     const product = name + "products";
-    const base = unsigned ? "" : `const ${signed} = ${input} ^ ${byteSigns}; `;
+    const base = half.xor ? `const ${recentered} = ${input} ^ ${literal(half.xor)}; ` : "";
+    const top = "0x8000800080008000";
+    const value = half.belowSignBit ? `(((${product} | ${top}) - ${literal(half.bias)}) ^ ${top})`
+        : half.bias ? `${prefix}.unbiasByteDot<${wordType}>(${product}, ${literal(half.bias)})` : product;
     return {
         steps: `${base}const ${product} = ${terms.join(" + ")};`,
-        value: unsigned ? product : `${prefix}.unbiasByteDot<${wordType}>(${product}, ${literal(half.bias)})`,
+        value,
     };
 }

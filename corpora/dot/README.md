@@ -182,6 +182,45 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json corpora/dot/
 Use `arm64` on Apple Silicon. The report accepts the output directory to
 verify a fresh capture or the archived directory as shown.
 
+### Signed coefficients in strict byte dots
+
+With SIMD disabled, the packed arithmetic profile combines byte
+widening, dot products, and signed narrowing from ordinary AssemblyScript
+SIMD source. It packs four results in each GP word. Complementing
+the bytes with negative weights lets both signs share the same packed
+multiplication when their magnitudes match. The packed path requires
+each result to fit in `i16`, which preserves saturation for larger
+weights. Negative second operands in relaxed byte dots have
+implementation-dependent semantics. [WebAssembly specification](https://www.w3.org/TR/wasm-core-2/)
+
+At 64 KiB on M4 Max, each cell gives the direct polyfill, handwritten
+SWAR, and automatic SWAR in MiB/s of input.
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Stereo difference | 2,503 / 16,470 / **16,086** | 2,663 / 19,378 / **20,398** | 1,764 / 11,580 / **12,074** |
+| Scaled pixel gradient | 2,745 / 15,180 / **14,893** | 2,913 / 17,876 / **18,307** | 2,067 / 10,076 / **10,468** |
+
+Automatic SWAR reached **5.1–7.7×** the direct polyfill and stayed
+within 5.3% of handwritten SWAR. Plain SIMD reached 18,884–24,174
+MiB/s. The build checks all 65,536 input byte pairs for both filters.
+The M4 ran on AC power with background VM activity.
+[Raw samples](signed-byte-results/arm64)
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/signed-byte-dots/results/$arch
+sh corpora/dot/build-signed-byte.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: signed byte dots' -- \
+  env AS_SIMD_CONSTANT_DOT_SUITE=signed-byte-dots sh corpora/dot/measure-constant.sh \
+    "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+Use `arch=x64` on AMD64. Set `AS_SIMD_WORD_ARITHMETIC=1` to
+select the packed profile in your application.
+
 ## Constant signed halfword dot products without SIMD
 
 The packed-arithmetic profile recognizes a repeated pair of signed

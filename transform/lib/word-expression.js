@@ -1202,8 +1202,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                                 return;
                             floats?.publish();
                             const name = "w" + steps.length;
-                            const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix, dot.unsigned);
-                            const hi = packedByteDotHalf(dot.plan[1], input + "hi", name + "hi", "u16", prefix, dot.unsigned);
+                            const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix);
+                            const hi = packedByteDotHalf(dot.plan[1], input + "hi", name + "hi", "u16", prefix);
                             steps.push(`${lo.steps} ${hi.steps} const ${name}lo = ${lo.value}; const ${name}hi = ${hi.value}; ` +
                                 `${prefix}.remember_i32x4_high(u64(u32(i32(i16(${name}hi >> 32)))) | ` +
                                 `(u64(u32(i32(i16(${name}hi >> 48)))) << 32)); ` +

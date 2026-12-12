@@ -1277,8 +1277,8 @@ export function lowerWordExpressions(
               if (!input) return;
               floats?.publish();
               const name = "w" + steps.length;
-              const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix, dot.unsigned);
-              const hi = packedByteDotHalf(dot.plan[1], input + "hi", name + "hi", "u16", prefix, dot.unsigned);
+              const lo = packedByteDotHalf(dot.plan[0], input + "lo", name + "lo", "u16", prefix);
+              const hi = packedByteDotHalf(dot.plan[1], input + "hi", name + "hi", "u16", prefix);
               steps.push(`${lo.steps} ${hi.steps} const ${name}lo = ${lo.value}; const ${name}hi = ${hi.value}; ` +
                 // The high-half dot also publishes its final two i32 lanes.
                 `${prefix}.remember_i32x4_high(u64(u32(i32(i16(${name}hi >> 32)))) | ` +

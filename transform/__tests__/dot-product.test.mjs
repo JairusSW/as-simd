@@ -110,6 +110,18 @@ export function signed(src: usize, dst: usize): void {
 export function unbounded(src: usize, dst: usize): void {
   v128.store(dst, i32x4.dot_i16x8_s(v128.load(src), i16x8(15,13,11,9,7,5,3,1)));
 }
+${[
+  ["byteMixed", "s", "-128, -127, 127, -128, -1, 14, 0, -1"],
+  ["byteSaturateSigned", "s", "-128, -128, -128, -128, -128, -128, -128, -128"],
+  ["byteSaturateUnsigned", "u", "-127, -2, 127, 2, -128, -1, 127, 127"],
+].map(([name, lane, weights]) => `
+export function ${name}(src: usize, dst: usize): void {
+  const x = v128.load(src);
+  v128.store(dst, i16x8.narrow_i32x4_s(
+    i32x4.dot_i16x8_s(i16x8.extend_low_i8x16_${lane}(x), i16x8(${weights})),
+    i32x4.dot_i16x8_s(i16x8(${weights}), i16x8.extend_high_i8x16_${lane}(x)),
+  ));
+}`).join("\n")}
 `);
 const run = async (profile) => {
   const file = dir + "/" + profile;
@@ -120,6 +132,7 @@ const run = async (profile) => {
     env: {
       ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_WORD_ARITHMETIC: "1",
       AS_SIMD_WORD_BOUNDED_DOT: profile === "auto" ? "1" : "0",
+      AS_SIMD_WORD_BYTE_DOT: profile === "auto" ? "1" : "0",
     },
   });
   const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
@@ -132,13 +145,16 @@ const autoText = readFileSync(dir + "/auto.wat", "utf8");
 const controlText = readFileSync(dir + "/control.wat", "utf8");
 assert.match(autoText, /i64\.const 8388737\b/);
 assert.doesNotMatch(controlText, /i64\.const 8388737\b/);
+assert.match(autoText, /i64\.const 9187484524924141439\b/);
+assert.doesNotMatch(controlText, /i64\.const 9187484524924141439\b/);
 let state = 0x4da1fd21;
 for (let trial = 0; trial < 512; trial++) {
   const bytes = Uint8Array.from({ length: 16 }, () => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return trial === 0 ? 255 : trial === 1 ? 0 : state >>> 24;
+    return trial === 0 ? 255 : trial === 1 ? 0 : trial === 2 ? 128 : state >>> 24;
   });
-  for (const kernel of ["exact", "paired", "overflow", "signed", "unbounded"]) {
+  for (const kernel of ["exact", "paired", "overflow", "signed", "unbounded", "byteMixed",
+    "byteSaturateSigned", "byteSaturateUnsigned"]) {
     const output = [native, control, auto].map(api => {
       const src = api.space(), dst = src + 2;
       const memory = new Uint8Array(api.memory.buffer);
