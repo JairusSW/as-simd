@@ -7,14 +7,17 @@ const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
 const encodeOnly = includeEntry || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
-assert.ok(!(supplementary && encodeOnly));
+const gates = process.argv.includes("--decoder-gates");
+assert.ok(Number(encodeOnly) + Number(supplementary) + Number(gates) <= 1);
 const names = ["simdutf validated", "simdutf valid input", "stock utf-as", "optimized utf-as"];
 if (encodeOnly) names.push("SIMD code points", "SIMD direct");
 if (includeEntry) names.push("GP probe + SIMD");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
+if (gates) names.push("Continuation mask", "GP entry", "GP reentry");
 const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
-const directions = encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
+if (gates) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
+const directions = gates ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
 function read(engine, order) {
   const path = join(directory, `${engine}-${order}.jsonl`);
   const contents = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
@@ -22,6 +25,7 @@ function read(engine, order) {
   assert.equal(rows.length, names.length * fixtures.length * directions.length);
   assert.ok(rows.every(row => row.order === order && ["arm64", "x64"].includes(row.arch ?? row.nativeBackend)));
   if (supplementary) assert.ok(rows.every(row => row.profile === "supplementary"));
+  if (gates) assert.ok(rows.every(row => row.profile === "decoder-gates"));
   return rows;
 }
 const median = values => {
@@ -49,6 +53,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
         for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256", "halfwordSha256",
           "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
+        assert.deepEqual(row.gateSha256, reference.gateSha256);
         return median(row.ms);
       });
       rates[name] = reference.bytes * reference.count * 1000 / (1048576 * Math.sqrt(times[0] * times[1]));

@@ -74,7 +74,8 @@ func main() {
 		variants = append(variants, variant{profile, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance})
 	}
 
-	batched := os.Getenv("UTF_BENCH_NATIVE_BATCH") == "1"
+	batch := os.Getenv("UTF_BENCH_NATIVE_BATCH")
+	batched := batch == "1" || batch == "decode"
 	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
 		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
@@ -119,7 +120,8 @@ func main() {
 		input, err := os.ReadFile(filepath.Join(os.Getenv("UTF_BENCH_WIKIPEDIA"), "chinese.html"))
 		must(err)
 		inputs = append(inputs, fixture{"Chinese HTML", input})
-	} else if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" {
+	}
+	if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" {
 		const heading = "English heading. "
 		const run = "𐐷🎵🚀𠮷𝄞"
 		inputs = append(inputs,
@@ -143,7 +145,7 @@ func main() {
 			decode.direction = "UTF-8 to UTF-16"
 		}
 		measure(out, variants, in.name, decode, order, revision)
-		if batched {
+		if batch == "1" {
 			encode := conversion{littleEndian, in.input, len(units), len(in.input), "encodeBatch", "UTF-16 to UTF-8"}
 			measure(out, variants, in.name, encode, order, revision)
 		}

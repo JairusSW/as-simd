@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [arch, receipts, reference] = process.argv.slice(2);
+const gates = process.argv.includes("--decoder-gates");
 assert.ok(arch === "arm64" || arch === "x64");
 const modules = "build/utf-as-v-simdutf";
-const profiles = ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
+const profiles = gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
+  ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const moduleHashes = new Map(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
 const read = (dir, file) => {
@@ -21,7 +23,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, 10);
+assert.equal(expected.size, gates ? 8 : 10);
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

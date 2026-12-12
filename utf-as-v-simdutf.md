@@ -145,6 +145,24 @@ recognizes the last pattern in ordinary SIMD source when
 positive halfword lanes, and a bitwise merge can use the dot product
 only when the shifted fields do not overlap.
 
+The decoder gate sweep isolates UTF-8 → UTF-16 and adds three fixtures
+with supplementary runs after ASCII or BMP text. Build with
+`AS_SIMD_UTF_NATIVE_CANDIDATES=gates` and use `--decoder-gates`
+for checks, captures, and reporting. The default continuation-mask
+gate enters at later runs. With `AS_SIMD_UTF_SUPPLEMENTARY=dot`
+or `hybrid-dot`, set `AS_SIMD_UTF_SUPPLEMENTARY_GATE=entry` for
+a GP probe at the start of the input, or `probe` to test the first
+eight bytes of each non-ASCII window before gathering its mask.
+The latter follows the decoder’s original malformed-byte check.
+The SIMD helper still validates the whole window before it writes.
+
+For the same sweep on Wago, pass `--wago` to the build, set
+`UTF_BENCH_NATIVE_BATCH=decode` and `UTF_BENCH_LATE_RUNS=1`,
+and pass the modules `stock default-wago gate-mask-wago gate-entry-wago
+gate-probe-wago` to the runner. The Wago report takes
+`--decoder-gates` and uses the paired JavaScript capture to verify
+the exact input bytes.
+
 For Wago, build the [UTF stream runner](corpora/utf-as/threshold#reproduce)
 against the pinned Wago revision and use the same fixtures.
 

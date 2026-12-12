@@ -4,13 +4,15 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { hostSnapshot } from "../../host-snapshot.mjs";
+import { lateRuns } from "../late-runs.mjs";
 
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
 const encodeOnly = includeEntry || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
-assert.ok(Number(current) + Number(encodeOnly) + Number(supplementary) <= 1);
+const gates = process.argv.includes("--decoder-gates");
+assert.ok(Number(current) + Number(encodeOnly) + Number(supplementary) + Number(gates) <= 1);
 assert.ok(["forward", "reverse", "check"].includes(order));
 const root = "build/utf-as-v-simdutf";
 const utf = process.env.UTF_AS_DIR ?? "../utf-as";
@@ -21,14 +23,16 @@ const native = require(addonPath);
 const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
-const profile = supplementary ? "supplementary" : current ? "default" : "optimized";
-const baseline = supplementary ? "default" : profile;
+const profile = gates ? "decoder-gates" : supplementary ? "supplementary" : current ? "default" : "optimized";
+const baseline = supplementary || gates ? "default" : profile;
 const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wasm`],
   ["GP probe + SIMD", `supplementary-entry-${engine}.wasm`],
   ["Halfword dot + SIMD", `supplementary-fields-${engine}.wasm`]);
+if (gates) files.push(["Continuation mask", `gate-mask-${engine}.wasm`],
+  ["GP entry", `gate-entry-${engine}.wasm`], ["GP reentry", `gate-probe-${engine}.wasm`]);
 for (const [name, file] of files) {
   const module = readFileSync(join(root, file));
   const { instance } = await WebAssembly.instantiate(module, {
@@ -45,6 +49,7 @@ const metadata = {
   directSha256: variants.get("SIMD direct")?.sha256,
   entrySha256: variants.get("GP probe + SIMD")?.sha256,
   halfwordSha256: variants.get("Halfword dot + SIMD")?.sha256,
+  gateSha256: gates ? Object.fromEntries(files.slice(2).map(([name]) => [name, variants.get(name).sha256])) : undefined,
 };
 const fixtures = new Map([
   ["ASCII", Buffer.from("The quick brown fox jumps over the lazy dog. ".repeat(456).slice(0, 20480))],
@@ -53,12 +58,13 @@ const fixtures = new Map([
   ["Twitter JSON", readFileSync(join(json, "twitter.min.json"))],
   ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
 ]);
+if (gates) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 for (const [fixture, utf8] of fixtures) {
   const text = decoder.decode(utf8);
   assert.deepEqual(Buffer.from(text), utf8);
   const utf16 = Buffer.from(text, "utf16le");
-  for (const decode of encodeOnly ? [false] : [true, false]) {
+  for (const decode of gates ? [true] : encodeOnly ? [false] : [true, false]) {
     const input = decode ? utf8 : utf16;
     const expected = decode ? utf16 : utf8;
     const units = decode ? text.length : utf8.length;
@@ -114,4 +120,4 @@ for (const [fixture, utf8] of fixtures) {
     for (const [api, src] of allocated) api.__unpin(src);
   }
 }
-if (order === "check") console.log(`Verified ${encodeOnly ? "encoding" : "both directions"} on ${fixtures.size} inputs and ${variants.size + 2} implementations in ${engine}.`);
+if (order === "check") console.log(`Verified ${gates ? "decoding" : encodeOnly ? "encoding" : "both directions"} on ${fixtures.size} inputs and ${variants.size + 2} implementations in ${engine}.`);

@@ -45,7 +45,20 @@ for engine in $engines; do
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
       --exportRuntime --transform as-simd -o "default-$engine.wasm"
   fi
-  if [ "$mode" = --wago ] || [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = 1 ]; then
+  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = gates ]; then
+    decode=dot
+    if [ "$engine" = v8 ]; then decode=hybrid-dot; fi
+    for gate in mask entry probe; do
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY="$decode" \
+        AS_SIMD_UTF_SUPPLEMENTARY_GATE="$gate" AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 "$asc" \
+        batch.ts --config none -O3 --enable simd --exportRuntime --transform as-simd \
+        -o "gate-$gate-$engine.wasm"
+      if cmp -s "default-$engine.wasm" "gate-$gate-$engine.wasm"; then
+        echo "Expected the $target/$engine $gate gate to change the default module" >&2
+        exit 1
+      fi
+    done
+  elif [ "$mode" = --wago ] || [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = 1 ]; then
     decode=dot
     if [ "$engine" = v8 ]; then decode=hybrid-dot; fi
     for encode in 1 entry; do
