@@ -103,6 +103,27 @@ The table shows geometric mean MiB/s at 1 MiB.
 At 64 KiB the respective speedups over plain SIMD were 2.69×, 3.32×,
 and 2.69×. [Build manifest, raw samples, and per-kernel rates](results/deployment/arm64-complement).
 
+### M4 Max at `a4da7f94`
+
+The sweep rebuilt the 24 unchanged programs with each engine's default
+profile. The host was on AC power. The raw samples record background
+browser and VM activity.
+
+| Engine | Input | Plain SIMD | Handwritten SIMD | as-simd | vs. plain | At least 1.5× | At or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 19,598 | 26,708 | 53,394 | 2.72× | 11/24 | 23/24 |
+| V8 | 1 MiB | 19,024 | 25,333 | 47,863 | 2.52× | 11/24 | 24/24 |
+| JavaScriptCore | 64 KiB | 19,329 | 35,457 | 62,882 | 3.25× | 19/24 | 17/24 |
+| JavaScriptCore | 1 MiB | 18,153 | 27,269 | 47,542 | 2.62× | 11/24 | 14/24 |
+| Wago | 64 KiB | 12,429 | 24,211 | 33,471 | 2.69× | 16/24 | 24/24 |
+| Wago | 1 MiB | 13,224 | 27,089 | 39,245 | 2.97× | 23/24 | 24/24 |
+
+The 1 MiB Wago exception was RAID parity at **1.42×** plain SIMD.
+On V8 and JavaScriptCore, the eleven byte scanners account for all
+1 MiB results above 1.5×. The thirteen streaming output kernels
+measured 0.98–1.08× on V8 and 0.98–1.25× on JavaScriptCore.
+[M4 build manifest, raw samples, and all per-kernel rates](results/deployment/a4da7f94/arm64).
+
 ## Ryzen default profile confirmation
 
 The same revision and compiler produced the x64 builds. These are
