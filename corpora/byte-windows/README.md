@@ -66,6 +66,9 @@ gained 20–22% over plain SIMD. [M4 default samples](row-default-results).
 
 The Ryzen V8 default reached **24,735–25,622 MiB/s** at 1 MiB,
 **1.93–1.99× plain SIMD** and **1.06–1.07× handwritten**.
+The JavaScriptCore default reached **19,384–21,213 MiB/s** in the
+plain SIMD pairs (**1.51–1.66×**) and **1.00–1.02× handwritten**
+in separate comparisons.
 [Ryzen default samples](row-default-results).
 
 ### Wider rectangular windows

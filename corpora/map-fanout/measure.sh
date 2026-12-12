@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default) shift ;; esac
+case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -24,12 +24,17 @@ elif [ "$mode" = --statistics ]; then
 elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=build/map-fanout/fingerprint/$arch-$engine
-elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ]; then
+elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ] ||
+    [ "$mode" = --fingerprint-shared-compare ]; then
   suite=map-fingerprint-sources
   dir=build/map-fanout/fingerprint-sources/$arch-$engine
 fi
 if [ "$mode" = --fingerprint-sources-default ] && [ "$arch-$engine" != arm64-v8 ]; then
   echo "The default shared-load profile targets arm64-v8" >&2
+  exit 2
+fi
+if [ "$mode" = --fingerprint-shared-compare ] && [ "$engine" = wago ]; then
+  echo "The shared-load pair comparison uses the V8 or JavaScriptCore runner" >&2
   exit 2
 fi
 if [ "$mode" = --fingerprint-default ] && [ "$arch-$engine" != x64-jsc ]; then
@@ -69,6 +74,9 @@ for size in "$@"; do
       round=33554432
     elif [ "$mode" = --fingerprint-sources-default ]; then
       pairs="plain:default hand-gather:default words:default"
+      round=33554432
+    elif [ "$mode" = --fingerprint-shared-compare ]; then
+      pairs="default:word-extract hand-gather:word-extract word-gather:word-extract"
       round=33554432
     elif [ "$mode" = --fingerprint-sources ]; then
       pairs="plain:word-gather plain:word-extract words:word-gather words:word-extract word-pack:word-extract hand-gather:word-gather"

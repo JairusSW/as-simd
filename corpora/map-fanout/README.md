@@ -532,3 +532,13 @@ In the default-build capture on M4 V8, the 64 KiB preview ran at
 A separate pairing measured **1.06×** the handwritten schedule at
 64 KiB and **0.90×** at 1 MiB. The 1 MiB comparison with plain
 SIMD reached **1.46×**. [M4 default-build samples](fingerprint-source-results).
+
+On Ryzen V8 at 64 KiB, `word-extract` reached **15,980 MiB/s** for
+the preview and **13,322 MiB/s** for the PCM mix. These were **1.84×**
+and **1.24×** plain SIMD in matched comparisons. The corresponding
+`word-gather` rates were **14,086** and **10,852 MiB/s**.
+[Ryzen shared-load samples](fingerprint-source-results).
+
+Use `--fingerprint-shared-compare` to pair `word-extract` with the
+current default, handwritten shared loads, and `word-gather`. The
+reporter continues to use `--fingerprint-sources`.
