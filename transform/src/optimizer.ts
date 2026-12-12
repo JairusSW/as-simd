@@ -30,7 +30,7 @@ import {
 import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
-import { asciiRunMode, groupAsciiRuns } from "./ascii-runs.js";
+import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
@@ -63,7 +63,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
   private readonly byteDots = byteDotsEnabled(this.module);
   readonly asciiFunctions = new Set<string>();
-  private readonly asciiRuns = ["1", "2", "4", "offset2", "offset4", "adjacent2", "adjacent4"].includes(asciiRunMode());
+  private readonly asciiRuns = asciiGroupingEnabled();
   private readonly lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
   private readonly packedLoads = new Set<number>();
   private readonly inlineExits = new Set<number>();

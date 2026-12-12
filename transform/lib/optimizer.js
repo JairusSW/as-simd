@@ -26,7 +26,7 @@ import { firstLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared
 import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
-import { asciiRunMode, groupAsciiRuns } from "./ascii-runs.js";
+import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
 import { fuseMaskCounts } from "./mask-count.js";
 import { SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
@@ -55,7 +55,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
     byteDots = byteDotsEnabled(this.module);
     asciiFunctions = new Set();
-    asciiRuns = ["1", "2", "4", "offset2", "offset4", "adjacent2", "adjacent4"].includes(asciiRunMode());
+    asciiRuns = asciiGroupingEnabled();
     lateLoops = process.env["AS_SIMD_LATE_LOOPS"] !== "0";
     packedLoads = new Set();
     inlineExits = new Set();

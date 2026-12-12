@@ -41,6 +41,8 @@ const args = b.createType([b.i32, b.i32, b.i32]);
 for (const [schedule, retry] of [
   ["plain", "512"], ["2", "512"], ["4", "512"], ["offset2", "512"], ["offset4", "512"],
   ["2", "adaptive"], ["4", "adaptive"], ["offset4", "adaptive"], ["offset4", "4096"],
+  ["recover2", "512"], ["recover4", "512"], ["recheck4", "512"], ["recover4", "adaptive"],
+  ["offset8", "512"], ["offset16", "512"], ["boolean4", "512"], ["boolean8", "512"],
 ]) {
   process.env.AS_SIMD_ASCII_RUNS = schedule;
   process.env.AS_SIMD_ASCII_RETRY = retry;
@@ -57,7 +59,7 @@ const { instance: {exports: api} } = await WebAssembly.instantiate(m.emitBinary(
 const bytes = new Uint8Array(api.memory.buffer);
 const profiles = Object.keys(api).filter(name => name.startsWith("check_"));
 for (const length of [0, 63, 64, 128, 191, 192, 319, 320, 513, 2048]) {
-  for (const dirty of [0, 15, 64, 127, 256, 500, 2200]) {
+  for (const dirty of [0, 15, 64, 127, 128, 191, 192, 255, 256, 319, 500, 2200]) {
     bytes.set(Uint8Array.from({ length: 2048 }, (_, i) => (i * 19 + i % 97) & 127), 1);
     if (dirty < length) bytes[1 + dirty] |= 128;
     api.check_plain(1, length, 4096);

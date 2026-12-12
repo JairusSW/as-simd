@@ -57,9 +57,12 @@ const raw = b as unknown as {
   _BinaryenIfSetIfTrue(expr: number, branch: number): void;
 };
 
+const recoveryModes = new Set(["recover2", "recover4", "recheck4"]);
+
 export function tunedAsciiRuns(): boolean {
   const engine = process.env["AS_SIMD_ENGINE"];
-  return process.env["AS_SIMD_ASCII_RUNS"] === undefined &&
+  const explicit = process.env["AS_SIMD_ASCII_RUNS"];
+  return (explicit === undefined || recoveryModes.has(explicit)) &&
     simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
 }
 
@@ -73,8 +76,15 @@ export function asciiRunMode(): string {
   if (explicit !== undefined) return explicit;
   if (tunedAsciiRuns() || tunedX64Validator()) return "1";
   const target = simdTarget();
-  return (target === "arm64" || target === "x64") && process.env["AS_SIMD_ENGINE"] === "wago"
-    ? "offset4" : "";
+  if (process.env["AS_SIMD_ENGINE"] === "wago")
+    return target === "arm64" ? "boolean4" : target === "x64" ? "offset4" : "";
+  return "";
+}
+
+export function asciiGroupingEnabled(): boolean {
+  const mode = asciiRunMode();
+  return recoveryModes.has(mode) || ["1", "2", "4", "offset2", "offset4", "adjacent2", "adjacent4",
+    "offset8", "offset16", "boolean4", "boolean8"].includes(mode);
 }
 
 function asciiSchedule() {
@@ -125,7 +135,7 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   if (new Set(state).size !== state.length) return expr;
 
   const schedule = asciiSchedule();
-  const group = schedule?.endsWith("4") ? 4 : 2;
+  const group = schedule.endsWith("16") ? 16 : schedule.endsWith("8") ? 8 : schedule.endsWith("4") ? 4 : 2;
   const bytes = 64 * group;
   const retry = process.env["AS_SIMD_ASCII_RETRY"] ??
     (asciiRunMode() === "1" ? "adaptive" : "512");
@@ -135,8 +145,11 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   const addVar = (type: number) => raw._BinaryenFunctionAddVar(func, type);
   const postpone = cooldown ? addVar(b.i32) : undefined;
   const adjacent = schedule.startsWith("adjacent");
+  const boolean = schedule.startsWith("boolean");
+  const recover = recoveryModes.has(schedule);
+  const remember = schedule.startsWith("recover");
   const nextClean = adjacent ? addVar(b.i32) : undefined;
-  const offset = adjacent || schedule.startsWith("offset") ? addVar(b.i32) : undefined;
+  const offset = adjacent || recover || boolean || schedule.startsWith("offset") ? addVar(b.i32) : undefined;
   const delay = adaptive ? addVar(b.i32) : undefined;
   const entry = adaptive && offset === undefined ? addVar(b.i32) : undefined;
   const c = (n: number) => m.i32.const(n);
@@ -153,17 +166,28 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
   );
 
   const saved = loads.slots.map(() => addVar(b.v128));
-  let vectors = Array.from({ length: 4 * group }, (_, i) => {
+  const vectors = Array.from({ length: 4 * group }, (_, i) => {
     const value = m.v128.load(64 + i * 16, 1, at());
     const retain = saved[i - (4 * group - 4)];
     return retain === undefined ? value : m.local.tee(retain, value, b.v128);
   });
-  while (vectors.length > 1) {
-    const nextLevel = [];
-    for (let i = 0; i < vectors.length; i += 2)
-      nextLevel.push(m.v128.or(vectors[i], vectors[i + 1]));
-    vectors = nextLevel;
-  }
+  const mergeSigns = (values: number[]): number => {
+    while (values.length > 1) {
+      const nextLevel: number[] = [];
+      for (let i = 0; i < values.length; i += 2)
+        nextLevel.push(m.v128.or(values[i], values[i + 1]));
+      values = nextLevel;
+    }
+    return values[0];
+  };
+  const prefixSign = remember ? addVar(b.v128) : undefined;
+  const combined = prefixSign === undefined ? mergeSigns(vectors) : m.v128.or(
+    m.local.tee(prefixSign, mergeSigns(vectors.slice(0, 2 * group)), b.v128),
+    mergeSigns(vectors.slice(2 * group)),
+  );
+  const isAscii = (value: number) => m.i32.eqz(boolean
+    ? m.v128.any_true(m.v128.and(value, m.i8x16.splat(c(-128))))
+    : m.i8x16.bitmask(value));
   const label = loop.name + "-ascii-run";
   const fits = offset === undefined ? enough() :
     m.i32.le_u(get(offset), m.i32.sub(remaining(), c(bytes + 64)));
@@ -172,6 +196,17 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
     m.local.set(position, m.i32.add(pos(), c(bytes))),
   ] : [m.local.set(offset, m.i32.add(get(offset), c(bytes)))];
   const failed = [];
+  if (recover && offset !== undefined) {
+    const half = bytes / 2;
+    const prefix = prefixSign === undefined ?
+      mergeSigns(Array.from({ length: 2 * group }, (_, i) => m.v128.load(64 + i * 16, 1, at()))) :
+      m.local.get(prefixSign, b.v128);
+    // The full span check also covers the half we may keep on a miss.
+    failed.push(m.if(isAscii(prefix), m.block(null, [
+      ...loads.slots.map((i, j) => m.local.set(i, m.v128.load(half + j * 16, 1, at()))),
+      m.local.set(offset, m.i32.add(get(offset), c(half))),
+    ])));
+  }
   if (delay !== undefined) {
     // Successful groups reset the delay. A run of misses increases it only
     // on the cold exit; the clean inner loop keeps its original schedule.
@@ -184,7 +219,7 @@ export function groupAsciiRuns(m: b.Module, func: number, expr: number): number 
     failed.push(m.local.set(postpone, m.i32.add(advanced(),
       delay === undefined ? c(cooldown) : get(delay))));
   const scan = m.loop(label, m.if(fits, m.if(
-    m.i32.eqz(m.i8x16.bitmask(vectors[0])),
+    isAscii(combined),
     m.block(null, [
       ...loads.slots.map((i, j) => m.local.set(i, m.local.get(saved[j], b.v128))),
       ...steps,
