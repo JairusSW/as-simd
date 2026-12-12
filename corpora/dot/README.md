@@ -181,3 +181,43 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json corpora/dot/
 
 Use `arm64` on Apple Silicon. The report accepts the output directory to
 verify a fresh capture or the archived directory as shown.
+
+## Constant signed halfword dot products without SIMD
+
+The packed-arithmetic profile recognizes a repeated pair of signed
+constant weights in an ordinary `i32x4.dot_i16x8_s`. It biases
+each halfword so its product is nonnegative. Each result fits in a
+32-bit slot, allowing two dot products in one GP word without carries
+between slots. With equal weight magnitudes, the optimizer adds
+the biased samples before doing one multiplication. It subtracts
+the bias independently in each result lane and preserves the
+fallback scratch words.
+
+On ARM64, `AS_SIMD_WORD_ARITHMETIC=1` selects the rewrite for
+SIMD-free speed builds. Set `AS_SIMD_WORD_HALFWORD_DOT=0` to isolate
+it or `1` to test it on another target. At 1 MiB on M4 Max, rates for
+the two stereo programs were:
+
+| Engine and program | Plain SIMD | Previous SWAR | Handwritten SWAR | Optimized SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| V8, mid | 54,193 | 7,943 | 12,428 | 14,302 |
+| V8, side | 42,857 | 9,342 | 12,485 | 14,248 |
+| JavaScriptCore, mid | 53,802 | 8,304 | 14,448 | 17,361 |
+| JavaScriptCore, side | 53,945 | 9,185 | 14,597 | 17,333 |
+| Wago, mid | 25,245 | 5,548 | 9,504 | 11,304 |
+| Wago, side | 26,486 | 9,795 | 9,594 | 11,396 |
+
+Rates are MiB/s of input. The color-weighted and minimum-coefficient
+programs are also in the raw samples. All four programs passed
+the scalar oracle over the full 16-bit input range, including signed
+overflow, plus overlap, trap and scratch-word checks. [Raw samples](halfword-results/arm64).
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/constant-halfword-dots/results
+sh corpora/dot/build-halfword.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: constant halfword dots' -- \
+  sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
