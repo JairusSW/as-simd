@@ -16,6 +16,7 @@ const routes = {
   packLumaAlpha: lane => lane & 1 ? 32 : lane >> 1,
   extractStereoRight: lane => lane * 2 + 1,
   splitRedGreen: lane => (lane % 8) * 4 + (lane >> 3),
+  splitBlueAlpha: lane => (lane % 8) * 4 + (lane >> 3) + 2,
 };
 const kernels = Object.entries(routes).filter(([name]) => name in variants[0].api);
 assert.ok(kernels.length);

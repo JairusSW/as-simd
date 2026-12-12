@@ -27,6 +27,19 @@ above** handwritten scalar. Plain SIMD led all four operations.
 The captured rounds used AC power and recorded background activity.
 [Raw samples at 64 KiB and 1 MiB](results/arm64)
 
+### Multiply to gather every fourth byte
+
+The `mul` schedule isolates the two selected bytes within each word,
+multiplies by `0x100000100`, then shifts the adjacent result bytes into
+place. The other product terms lie below the result or beyond bit 63.
+The same sequence handles red, green, blue, and alpha byte positions.
+
+Use `AS_SIMD_CHANNEL_SUITE=word-stride4-gather` with the build and measure
+commands below, and report from `build/word-stride4-gather/results/$arch`.
+The control uses the existing packed shifts and masks. The automatic
+variant selects the multiply only for a four-byte stride. Set
+`AS_SIMD_WORD_BYTE_ROUTING=mul` to try it in another SIMD-free build.
+
 ## Share both stereo outputs
 
 When adjacent stores select the even and odd bytes of the same two

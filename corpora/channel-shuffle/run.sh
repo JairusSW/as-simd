@@ -7,6 +7,7 @@ suite=${AS_SIMD_CHANNEL_SUITE:-channel-shuffle}
 dir="build/$suite/$arch"
 case "$suite" in
   channel-shuffle) profiles="plain direct control hand auto"; outputs=1; stem=index ;;
+  word-stride4-gather) profiles="plain control hand auto"; outputs=1; stem=index ;;
   stereo-byte-stores) profiles="plain control hand auto"; outputs=2; stem=stereo; swap=280375465148160 ;;
   stereo-halfword-stores) profiles="plain control hand auto"; outputs=2; stem=stereo16; swap=4294901760 ;;
   native-stereo-shuffles) profiles="plain control hand auto"; outputs=2; stem=native-stereo ;;
@@ -36,6 +37,14 @@ case "$action" in
           hand) source=corpora/channel-shuffle/hand.ts; set -- --disable simd ;;
           auto) routing=1 ;;
         esac
+        if [ "$suite" = word-stride4-gather ]; then
+          source=corpora/channel-shuffle/stride-four.ts
+          case "$profile" in
+            control) routing=1 ;;
+            hand) source=corpora/channel-shuffle/stride-four-hand.ts ;;
+            auto) routing=mul ;;
+          esac
+        fi
         if [ "$native" = 1 ]; then
           source="corpora/channel-shuffle/$stem.ts"
           set -- --enable simd --transform ./transform
@@ -67,6 +76,12 @@ case "$action" in
         /^ \(func / { kernel = /\$corpora\/channel-shuffle\/index\// }
         kernel && /call / { exit 1 }
       ' "$out/auto.wat"
+      if [ "$suite" = word-stride4-gather ]; then
+        rg -q 'i64.const 4294967552' "$out/auto.wat"
+        wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
+        node corpora/channel-shuffle/check.mjs --boundary "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
+        continue
+      fi
       if [ "$suite" = native-quad-channels ]; then
         rg -q 'i16x8.narrow_i32x4_u' "$out/auto.wat"
         if rg -q 'i8x16.shuffle' "$out/auto.wat"; then exit 1; fi
@@ -149,7 +164,9 @@ case "$action" in
     if [ "$native" = 1 ]; then exit 0; fi
     out="$dir/live"
     mkdir -p "$out"
-    for mode in 0 1; do
+    modes="0 1"
+    if [ "$suite" = word-stride4-gather ]; then modes="1 mul"; fi
+    for mode in $modes; do
       source=corpora/channel-shuffle/live.ts
       routing=$mode; stereo=0
       if [ "$outputs" = 2 ]; then
@@ -163,7 +180,8 @@ case "$action" in
     done
     checker=check
     if [ "$outputs" = 2 ]; then checker=stereo-check; fi
-    set -- "$out"/0.wasm "$out"/1.wasm
+    set --
+    for mode in $modes; do set -- "$@" "$out/$mode.wasm"; done
     if [ "$stem" = stereo16 ]; then set -- --halfwords "$@"; fi
     node "corpora/channel-shuffle/$checker.mjs" "$@"
     ;;

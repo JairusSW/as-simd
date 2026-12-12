@@ -46,6 +46,7 @@ const suiteProfiles = {
   "byte-dots": ["plain", "hand", "control", "auto"],
   "strict-byte-dots": ["plain", "hand", "relaxed", "pack", "shuffle", "auto"],
   "guarded-byte-dots": ["relaxed", "guard"],
+  "word-stride4-gather": ["plain", "control", "hand", "auto"],
   "native-quad-channels": ["plain", "control", "hand", "auto"],
   "native-channel-interleave": ["plain", "control", "hand", "auto"],
   "native-stereo-shuffles": ["plain", "control", "hand", "auto"],
@@ -90,7 +91,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-loads|bitmap-map-count(?:-word)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-loads|bitmap-map-count(?:-word)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -101,7 +102,8 @@ for (const file of readdirSync(receipts)) {
   const constantDots = suite === "constant-byte-dots" || suite === "signed-byte-dots" || byteDifferences || constantPairs;
   const groupedPopcounts = suite === "word-grouped-popcount" || suite === "word-wide-popcount";
   const stereoStores = suite === "stereo-byte-stores" || suite === "stereo-halfword-stores";
-  const calls = Math.floor(((suite === "channel-shuffle" || suite === "native-stereo-shuffles" || suite === "native-channel-interleave" || suite === "native-quad-channels" || stereoStores) ? 8388608 : constantDots || groupedPopcounts ? 16777216 : 33554432) / size);
+  const wordRouting = suite === "channel-shuffle" || suite === "word-stride4-gather";
+  const calls = Math.floor(((wordRouting || suite === "native-stereo-shuffles" || suite === "native-channel-interleave" || suite === "native-quad-channels" || stereoStores) ? 8388608 : constantDots || groupedPopcounts ? 16777216 : 33554432) / size);
   const engine = wago || (js === "node" ? "v8" : "jsc");
   const compact = suite === "stream-pipeline-compact";
   const byteDots = suite.endsWith("byte-dots") || byteDifferences || constantPairs;
@@ -132,7 +134,7 @@ for (const file of readdirSync(receipts)) {
     Number.isInteger(phase) && phase >= 0 && phase < 64);
   const outputPhase = anchor ? (phase + skew + size * 3) & 63 : undefined;
   const bufferKernels = suite.startsWith("buffer-addressing") && !bufferPreset;
-  const kernels = adler ? 1 : suite === "native-quad-channels" || stereoStores || guardedDots || suite === "signed-byte-dots" || byteDifferences ? 2 : (constantPairs || suite === "word-popcount-loads" || suite.startsWith("bitmap-map-count") || suite === "word-map-scratch" || groupedPopcounts || suite.startsWith("stream-ternary")) ? 3 : constantDots || bufferKernels || suite === "native-channel-interleave" ? 5 :
+  const kernels = adler ? 1 : suite === "word-stride4-gather" || suite === "native-quad-channels" || stereoStores || guardedDots || suite === "signed-byte-dots" || byteDifferences ? 2 : (constantPairs || suite === "word-popcount-loads" || suite.startsWith("bitmap-map-count") || suite === "word-map-scratch" || groupedPopcounts || suite.startsWith("stream-ternary")) ? 3 : constantDots || bufferKernels || suite === "native-channel-interleave" ? 5 :
     inPlace || selected ? 10 : suite === "lane-alignment" || anchor ? 6 :
     suite === "channel-shuffle" || suite === "native-stereo-shuffles" || byteDots || halfwordDots || unary || suite.startsWith("affine-counts") || suite === "byte-alignment" || suite.startsWith("reverse-") || suite.endsWith("pattern-fill") ? 4 : 24;
   const [forward, reverse] = [file, file.replace(/-forward-(\d+\.jsonl(?:\.gz)?)$/, "-reverse-$1")].map(read);

@@ -1,6 +1,6 @@
 import { BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, IntegerLiteralExpression, PropertyAccessExpression, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
-export function packedByteRouting(bytes, prefix) {
+export function packedByteRouting(bytes, prefix, multiply = false) {
     const halves = [];
     for (let start = 0; start < 16; start += 8) {
         const lanes = bytes.slice(start, start + 8);
@@ -26,9 +26,12 @@ export function packedByteRouting(bytes, prefix) {
             const shift = (from & 7) * 8;
             const word = words[from >> 3];
             const field = shift ? `${word} >> ${shift}` : word;
-            const pack = gathered === 2
-                ? `u64(${prefix}.gatherEvenBytes(${field}))`
-                : `((${field}) & 0xff) | (((${field}) >> 24) & 0xff00)`;
+            const mask = 0x000000ff000000ffn << BigInt(shift);
+            const scale = shift ? "0x1000001" : "0x100000100";
+            const drop = shift ? 24 + shift : 32;
+            const pack = gathered === 2 ? `u64(${prefix}.gatherEvenBytes(${field}))` :
+                multiply ? `(((${word} & u64(0x${mask.toString(16)})) * u64(${scale})) >> ${drop})` :
+                    `((${field}) & 0xff) | (((${field}) >> 24) & 0xff00)`;
             const place = index * lanesPerWord * 8;
             return place ? `((${pack}) << ${place})` : pack;
         }).join(" | "));

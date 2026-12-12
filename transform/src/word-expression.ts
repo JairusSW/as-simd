@@ -194,7 +194,7 @@ function shuffleWords(
   injected: readonly string[],
   vectors?: Set<string>,
   reverse?: { prefix: string; mode: ReverseMode },
-  routing?: string,
+  routing?: { prefix: string; multiply: boolean },
 ): PackedShuffle | undefined {
   const member = expr.expression;
   if (
@@ -240,7 +240,7 @@ function shuffleWords(
   }
   const complex = groups.some(g => g.size > 4);
   if (routing && complex) {
-    const routes = packedByteRouting(sources, routing);
+    const routes = packedByteRouting(sources, routing.prefix, routing.multiply);
     if (routes) {
       const result: PackedShuffle = words => routes.map(route => route(words));
       if (ns === "i8x16") result.laneScratch = 8;
@@ -682,11 +682,12 @@ export function lowerWordExpressions(
   const engine = process.env["AS_SIMD_ENGINE"];
   const tunedByteRouting = speedBuild && target === "arm64" &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
-  const byteRouting = speedBuild &&
-    (process.env["AS_SIMD_WORD_BYTE_ROUTING"] ?? (tunedByteRouting ? "1" : "0")) === "1";
+  const routingMode = process.env["AS_SIMD_WORD_BYTE_ROUTING"] ?? (tunedByteRouting ? "1" : "0");
+  const byteRouting = speedBuild && (routingMode === "1" || routingMode === "mul")
+    ? { prefix, multiply: routingMode === "mul" } : undefined;
   const tuneRoutingScratch = tunedByteRouting && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
   const packedShuffle = (expr: CallExpression, vectors?: Set<string>) =>
-    shuffleWords(expr, injected, vectors, reverse, byteRouting ? prefix : undefined);
+    shuffleWords(expr, injected, vectors, reverse, byteRouting);
   const { add32, rotate32 } = packedArithmeticSchedule();
   const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
     (defaultPairwisePopcount === 64 ? "1" : defaultPairwisePopcount === 32 ? "32" : undefined);
