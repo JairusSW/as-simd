@@ -1,5 +1,14 @@
 # utf-as vs native simdutf
 
+Optimized utf-as beats native simdutf v9.5.1 on several inputs. In the
+paired captures, the default profile won **9 of 20** comparisons on
+M4 Max and **4 of 20** on Ryzen, counting V8 and JavaScriptCore in both
+conversion directions. The best default result was **3.10× native**
+for supplementary UTF-16 → UTF-8 on M4 JavaScriptCore. Native simdutf
+won on Twitter JSON and Chinese HTML in both directions on both hosts.
+The comparison uses simdutf's valid-input API, and each Wasm build
+passed an exact output check before timing.
+
 ## Current default profiles
 
 On M4 Max, the current as-simd defaults beat simdutf’s valid-input API on ASCII conversion in both directions, supplementary UTF-8 decoding, and Canada JSON encoding. JavaScriptCore also wins on supplementary UTF-16 encoding. Native simdutf leads on Twitter JSON and Chinese HTML in both directions.
