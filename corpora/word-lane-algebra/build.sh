@@ -31,9 +31,27 @@ if [ "$suite" = signed-bias ] || [ "$suite" = clamp-levels ]; then
       exit 1
     fi
     case "$suite-$arch-$engine" in
-      signed-bias-arm64-v8|signed-bias-arm64-wago)
+      signed-bias-arm64-v8|signed-bias-arm64-wago|signed-bias-arm64-jsc)
         (
           unset AS_SIMD_WORD_UNIFORM_SATURATION AS_SIMD_WORD_SIGNED_SATURATION
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" "$source" --config none --disable simd \
+            --exportRuntime -O3 --transform ./transform -o "$out/default.wasm" -t "$out/default.wat"
+        )
+        if [ "$engine" = jsc ]; then
+          (
+            unset AS_SIMD_WORD_SIGNED_SATURATION
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNIFORM_SATURATION=0 \
+              "$asc" "$source" --config none --disable simd --exportRuntime -O3 --transform ./transform \
+              -o "$out/prior-default.wasm" -t "$out/prior-default.wat"
+          )
+          node corpora/word-lane-algebra/check-bias-profiles.mjs "$out"
+        else
+          cmp "$out/default.wasm" "$out/auto.wasm"
+        fi
+        node corpora/stream-order/traps.mjs "$out/plain.wasm" "$out/default.wasm" ;;
+      clamp-levels-arm64-v8|clamp-levels-arm64-jsc)
+        (
+          unset AS_SIMD_WORD_UNIFORM_CLAMP AS_SIMD_WORD_UNIFORM_EXTREMA
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" "$source" --config none --disable simd \
             --exportRuntime -O3 --transform ./transform -o "$out/default.wasm"
         )

@@ -59,8 +59,9 @@ in MiB/s. Arrows compare with the general signed packed operation.
 | Wago | 8,346 → 10,048 | 7,437 → 8,487 | 5,097 → 8,627 | 5,111 → 10,067 |
 
 The ARM64 V8 and Wago speed profiles emit their measured builds by
-default. JavaScriptCore keeps the new lowering opt-in because its
-byte cases were flat or slightly slower. Plain SIMD reached
+default. ARM64 JavaScriptCore selects the measured lowering for
+16-bit lanes. Its 8-bit kernels keep their previous code, since those
+results were flat or slightly slower. Plain SIMD reached
 24,817–57,720 MiB/s across the same inputs. The AC-powered capture
 recorded background VM and Docker activity. Both architectures
 passed exhaustive byte and halfword input checks, overlap checks,
@@ -82,13 +83,21 @@ or `1` to test it on another profile.
 
 ### Fusing two constant clamp bounds
 
-`AS_SIMD_WORD_UNIFORM_CLAMP=1` recognizes a nested integer min and max
-over literal splats. It computes the upper and lower masks from the
+The ARM64 V8 and JavaScriptCore speed profiles recognize a nested
+integer min and max over literal splats. The upper and lower masks use the
 same packed word, allowing the two comparisons to proceed independently.
 The guards require the same lane type and ordered bounds before replacing
 the original operations. The test corpus exercises both expression
 orders, signed and unsigned 8-, 16- and 32-bit lanes, equal and reversed
 bounds, and a runtime bound that retains the original operations.
+
+At 1 MiB on M4 Max, the fused SIMD-free loop improved on two individually
+optimized packed extrema by **7–18% on V8** and **4–6% on JavaScriptCore**.
+PCM limiting reached **7,339 MiB/s** on V8 and **8,299 MiB/s** on
+JavaScriptCore. Wago's changes ranged from −7% to +2%, so the profile
+keeps its prior lowering. Set `AS_SIMD_WORD_UNIFORM_CLAMP=0` to disable
+fusion or `1` to test it on another profile. The AC-powered capture
+recorded background VM and Docker activity. [Raw samples](results/uniform-clamp-levels/arm64).
 
 ```sh
 arch=x64

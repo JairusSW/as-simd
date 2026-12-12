@@ -702,11 +702,11 @@ export function lowerWordExpressions(
   const packedPairwiseSums = (process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] ??
     (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
   const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
-  const uniformClamp = process.env["AS_SIMD_WORD_UNIFORM_CLAMP"] === "1";
+  const uniformClamp = (process.env["AS_SIMD_WORD_UNIFORM_CLAMP"] ??
+    (speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc") ? "1" : "0")) === "1";
   const uniformSaturationSetting = process.env["AS_SIMD_WORD_UNIFORM_SATURATION"];
   const uniformSaturation = uniformSaturationSetting === "1";
-  const uniformSignedSaturation = uniformSaturation || (uniformSaturationSetting === undefined &&
-    speedBuild && target === "arm64" && (engine === "v8" || engine === "wago"));
+  const armSignedBias = uniformSaturationSetting === undefined && speedBuild && target === "arm64";
   const laneCall = (call: CallExpression) => laneOperation(call, injected, packedComparisons);
   const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
     (packedCore ? "1" : "0")) === "1";
@@ -1519,7 +1519,9 @@ export function lowerWordExpressions(
               products?.get(terms[1]);
             const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
             const subSat = packedCore && /^sub_sat<u(?:8|16)>$/.test(method);
-            const constantSignedSat = uniformSignedSaturation && /^(add|sub)_sat<i(?:8|16)>$/.test(method);
+            const constantSignedSat = (uniformSaturation || (armSignedBias &&
+              (engine === "v8" || engine === "wago" || (engine === "jsc" && method.endsWith("<i16>"))))) &&
+              /^(add|sub)_sat<i(?:8|16)>$/.test(method);
             const satType = (uniformSaturation && (addSat || subSat)) || constantSignedSat
               ? method.slice(method.indexOf("<") + 1, -1) : "";
             const subtractSat = method.startsWith("sub_sat");
