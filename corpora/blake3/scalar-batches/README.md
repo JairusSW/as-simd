@@ -62,3 +62,22 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 scalar batch schedul
   sh corpora/blake3/columns/measure.sh build/blake-scalar-batches build/blake-scalar-batches/results hub "$WAGO_RUNNER" scalar-batches
 node corpora/blake3/report.mjs build/blake-scalar-batches corpora/results/hub-blake-scalar-batches-wago
 ```
+
+## ARM64 comparison
+
+Pass `--arm64` to the build script to compare both scalar schedules
+against the ordinary ARM64 fallback. This comparison uses each engine's
+compile profile without the packed arithmetic override above. The test
+checks the complete hash against independent digests and compares the
+raw compressor's writes, traps, alias handling, flags, and counter carry.
+
+```sh
+npm run build:transform
+python3 corpora/blake3/scalar-batches/build.py ../blake-as --arm64
+build=build/blake-scalar-arm64
+"$WAGO_RUNNER" "$build" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 scalar-arm64
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 BLAKE3 scalar schedules' -- \
+  env AS_SIMD_BLAKE_RUNTIMES=node sh corpora/blake3/columns/measure.sh "$build" "$build/results" arm64 "$WAGO_RUNNER" scalar-arm64
+node corpora/blake3/report.mjs "$build" "$build/results/arm64-blake-scalar-arm64-node"
+node corpora/blake3/report.mjs "$build" "$build/results/arm64-blake-scalar-arm64-wago"
+```

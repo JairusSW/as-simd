@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|batch-tree|batch-partial|batch-partial-boundary]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|scalar-arm64|batch-tree|batch-partial|batch-partial-boundary]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -115,9 +115,10 @@ func main() {
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
 		case "privacy":
 			profiles = append(profiles, "word-private-base", "word-private-expose", "word-private-inline", "word-private-expose-masks", "word-private-masks")
-		case "scalar-batches", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial", "batch-partial-boundary":
+		case "scalar-batches", "scalar-arm64", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial", "batch-partial-boundary":
 			schedules := map[string][]string{
 				"scalar-batches":         {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
+				"scalar-arm64":           {"control-wago", "arm-calls-wago", "arm-local-wago"},
 				"schedule":               {"stages", "quarters", "swizzle", "shift", "mixed"},
 				"pressure":               {"scratch", "scratch4", "shift8", "shift16"},
 				"rotate":                 {"shift8", "rotate-auto-0", "rotate-auto-1"},
@@ -130,7 +131,7 @@ func main() {
 			}
 			profiles = append(profiles[:2], schedules[os.Args[4]]...)
 			nativeSchedules = true
-			scalarBatches = os.Args[4] == "scalar-batches"
+			scalarBatches = os.Args[4] == "scalar-batches" || os.Args[4] == "scalar-arm64"
 		default:
 			panic(usage)
 		}

@@ -7,6 +7,7 @@ import { hostSnapshot } from "../host-snapshot.mjs";
 const [dir, mode, suite] = process.argv.slice(2);
 const nativeSchedules = {
   "scalar-batches": ["packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"],
+  "scalar-arm64": ["packed-control", "arm-calls", "arm-local"],
   schedule: ["stages", "quarters", "swizzle", "shift", "mixed"],
   pressure: ["scratch", "scratch4", "shift8", "shift16"],
   rotate: ["shift8", "rotate-auto-0", "rotate-auto-1"],
@@ -58,7 +59,8 @@ const expectedDigests = new Map([
   [maxSize, "74cb441fd087764ca9c3694da742ebe30cbeb3060a17009ca81825c7a8d10343"],
 ]);
 const columns = ["columns", "columns-auto", "transpose"].includes(suite);
-const handoffSizes = columns || suite === "scalar-batches" ? [3071, 3072, 3073, 5119, 5120, 5121, 6143, 6144, 6145, 8191, 8192, 8193] : [];
+const handoffSizes = columns || suite === "scalar-batches" || suite === "scalar-arm64" ?
+  [3071, 3072, 3073, 5119, 5120, 5121, 6143, 6144, 6145, 8191, 8192, 8193] : [];
 const treeSizes = suite === "batch-tree" ? [8191, 8192, 8193, 12287, 12288, 12289, 16384, 20480, 24576, 28672, 32768, 65535, 65537, maxSize - 4096] : [];
 const boundary = suite === "batch-partial-boundary";
 const partial = boundary || suite === "batch-partial";

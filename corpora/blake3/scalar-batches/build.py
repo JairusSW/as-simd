@@ -108,8 +108,13 @@ def main():
     entry = Path("corpora/blake3/entry.ts").read_bytes()
     env = {key: value for key, value in os.environ.items() if not key.startswith("AS_SIMD_")}
     guards_only = "--guards-only" in sys.argv[2:]
-    for profile in (() if guards_only else PROFILES):
-        target = OUT / profile
+    arm = "--arm64" in sys.argv[2:]
+    arch = "arm64" if arm else "x64"
+    out = Path("build/blake-scalar-arm64") if arm else OUT
+    arm_modes = {"arm-calls": "calls", "arm-local": "local", "arm-calls-wago": "calls", "arm-local-wago": "local"}
+    profiles = ("plain-simd", "upstream-swar", "packed-control", "control-wago", *arm_modes) if arm else PROFILES
+    for profile in (() if guards_only else profiles):
+        target = out / profile
         upstream = target / "upstream"
         upstream.mkdir(parents=True, exist_ok=True)
         subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"], input=archive, check=True)
@@ -125,15 +130,32 @@ def main():
         flags = ["--transform", "./transform", "--exportRuntime"] if packed else []
         if upstream_swar:
             flags += ["--use", "USE_SWAR=1"]
-        engine = profile.split("-")[-1] if profile.startswith(("control-", "auto-")) else "v8"
-        settings = dict(env, AS_SIMD_TARGET="x64", AS_SIMD_ENGINE=engine, AS_SIMD_WORD_ARITHMETIC="1")
-        if not profile.startswith("auto-"):
+        engine = profile.split("-")[-1] if profile.startswith(("control-", "auto-")) or profile.endswith("-wago") else "v8"
+        settings = dict(env, AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine)
+        if not arm:
+            settings["AS_SIMD_WORD_ARITHMETIC"] = "1"
+        if profile in arm_modes:
+            settings["AS_SIMD_BLAKE_SCALAR_BATCH"] = arm_modes[profile]
+            settings["AS_SIMD_OPTIMIZE_DEBUG"] = "1"
+        elif not profile.startswith("auto-"):
             settings["AS_SIMD_BLAKE_SCALAR_BATCH"] = "0"
         else:
             settings["AS_SIMD_OPTIMIZE_DEBUG"] = "1"
         subprocess.run(["node_modules/.bin/asc", target / "entry.ts", "--config", "none", "--enable", "bulk-memory",
                         "--disable" if use_scalar else "--enable", "simd", "-O3", *flags,
-                        "-o", OUT / (profile + ".wasm")], check=True, env=settings)
+                        "-o", out / (profile + ".wasm")], check=True, env=settings)
+    if arm:
+        test = out / "packed-control/guards.ts"
+        test.write_text('export { compress2Chunks, compress4Chunks, compress5Chunks } from "./upstream/compress_simd";\n')
+        guards = {"control": "0", "arm-calls": "calls", "arm-local": "local"}
+        for label, mode in guards.items():
+            settings = dict(env, AS_SIMD_TARGET=arch, AS_SIMD_ENGINE="v8", AS_SIMD_BLAKE_SCALAR_BATCH=mode)
+            subprocess.run(["node_modules/.bin/asc", test, "--config", "none", "--enable", "bulk-memory",
+                            "--disable", "simd", "-O3", "--transform", "./transform",
+                            "-o", out / f"guards-{label}.wasm"], check=True, env=settings)
+        subprocess.run(["node", "corpora/blake3/scalar-batches/check-guards.mjs", out, "arm-calls", "arm-local"], check=True)
+        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "scalar-arm64"], check=True)
+        return
     for engine in ("v8", "wago", "jsc"):
         target = OUT / f"auto-{engine}"
         test = target / "guards.ts"

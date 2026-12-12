@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [dir] = process.argv.slice(2);
-for (const engine of ["v8", "wago", "jsc"]) {
-  const profiles = ["control", "auto"];
+const [dir, ...requested] = process.argv.slice(2);
+const choices = requested.length ? requested : ["v8", "wago", "jsc"];
+for (const engine of choices) {
+  const profiles = requested.length ? ["control", engine] : [engine + "-control", engine + "-auto"];
   const pair = await Promise.all(profiles.map(async profile => {
-    const wasm = readFileSync(join(dir, "guards-" + engine + "-" + profile + ".wasm"));
+    const wasm = readFileSync(join(dir, "guards-" + profile + ".wasm"));
     const { instance } = await WebAssembly.instantiate(wasm, { env: { abort() { throw Error("abort"); } } });
     instance.exports.memory.grow(2);
     return instance.exports;
