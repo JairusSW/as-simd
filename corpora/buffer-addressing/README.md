@@ -306,8 +306,13 @@ The geometric means for aligned buffers and disjoint buffers stayed
 within 1.4% of the previous profile except for disjoint JavaScriptCore
 at phase 4 and 64 KiB. That group measured 0.972×, with
 `thresholdImage` at 0.752× in both run orders. The same kernel was
-within 1% at 65,520 bytes and 1 MiB. The system ran on AC power
-with an active background VM. [Raw paired samples](alignment-selected-results/arm64).
+within 1% at 65,520 bytes and 1 MiB. In a follow-up batch the shipping
+build reached 94,271 MiB/s, up from 74,431 MiB/s in the original
+batch. Moving both disjoint edge writes before the loop reached
+95,568 MiB/s and gave a 0.979× mean on the ten maps at that size
+and phase. The transform keeps the original edge schedule. Both
+batches ran on AC power with an active background VM.
+[Raw samples from the default-profile sweep](alignment-selected-results/arm64).
 
 Build with `sh corpora/buffer-addressing/build-alignment.sh arm64 selected`
 using the `be187b90` transform and the pinned Wago runner above.
