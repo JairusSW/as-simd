@@ -12,6 +12,7 @@ const nativeSchedules = {
   rotate: ["shift8", "rotate-auto-0", "rotate-auto-1"],
   transpose: ["direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"],
   "batch-tree": ["target-control", "hand-tree", "auto-tree"],
+  "batch-partial": ["target-control", "hand-partial", "auto-partial"],
   columns: ["lane-loads", "message-shuffle", "stationary-b"],
   "columns-auto": ["lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"],
 };
@@ -58,7 +59,12 @@ const expectedDigests = new Map([
 const columns = ["columns", "columns-auto", "transpose"].includes(suite);
 const handoffSizes = columns || suite === "scalar-batches" ? [3071, 3072, 3073, 5119, 5120, 5121, 6143, 6144, 6145, 8191, 8192, 8193] : [];
 const treeSizes = suite === "batch-tree" ? [8191, 8192, 8193, 12287, 12288, 12289, 16384, 20480, 24576, 28672, 32768, 65535, 65537, maxSize - 4096] : [];
-for (const size of [0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097, ...handoffSizes, ...treeSizes, 65536, maxSize]) {
+const partial = suite === "batch-partial";
+const partialSizes = partial ? [
+  ...Array.from({ length: 1023 }, (_, i) => 3073 + i), 7168, 7169, 7231, 7232, 7233, 7679, 7680, 7681,
+  8191, 8192, 8193, 12287, 16383, 65535, maxSize - 1,
+] : [];
+for (const size of [0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097, ...handoffSizes, ...treeSizes, ...partialSizes, 65536, maxSize]) {
   for (const variant of variants) variant.run(size);
   const expected = expectedDigests.get(size) ?? variants[1].digest();
   for (const variant of variants) assert.equal(variant.digest(), expected, variant.name + " at " + size);
@@ -69,7 +75,8 @@ if (mode === "check" || checkPolyfill) {
   assert.ok(mode === "forward" || mode === "reverse");
   if (mode === "reverse") variants.reverse();
   const provenance = { ...hostSnapshot(), arch: process.arch, order: mode };
-  const sizes = suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize] :
+  const sizes = partial ? [3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, maxSize - 1] :
+    suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize] :
     columns ? [64, 1024, 4096, 65536, maxSize] : [65536, maxSize];
   if (suite === "transpose") sizes.splice(2, 0, 2048);
   for (const size of sizes) {

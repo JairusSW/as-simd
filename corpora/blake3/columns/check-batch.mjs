@@ -5,7 +5,7 @@ import { ASTBuilder, Parser } from "assemblyscript/dist/assemblyscript.js";
 import { scheduleBlakeWholeBatch } from "../../../transform/lib/blake-columns.js";
 
 const [dir, candidate = "auto-batch"] = process.argv.slice(2);
-const tree = candidate === "auto-tree";
+const mode = candidate === "auto-partial" ? "partial" : candidate === "auto-tree" ? "tree" : "exact";
 const sources = ["hasher_simd", "compress_simd", "compress", "constants"];
 for (const changed of ["", ...sources]) {
   const parser = new Parser();
@@ -14,7 +14,7 @@ for (const changed of ["", ...sources]) {
     parser.parseFile(file + (name === changed ? "\nconst changed = 1;\n" : ""), "upstream/" + name + ".ts", false);
   }
   const previous = parser.sources.map(source => ASTBuilder.build(source));
-  assert.equal(scheduleBlakeWholeBatch(parser, tree), changed === "");
+  assert.equal(scheduleBlakeWholeBatch(parser, mode), changed === "");
   if (changed) assert.deepEqual(parser.sources.map(source => ASTBuilder.build(source)), previous);
 }
 
@@ -26,12 +26,17 @@ async function load(profile) {
 }
 
 const variants = await Promise.all(["target-control", candidate].map(load));
-const span = tree ? 65536 : 8192;
-for (const e of variants) if (tree) e.memory.grow(1);
+const span = mode === "exact" ? 8192 : 65536;
+for (const e of variants) if (mode !== "exact") e.memory.grow(1);
 const bytes = Uint8Array.from({ length: span }, (_, i) => (i * 11 + (i >> 5)) % 251);
-const sizes = tree ? [8192, 12288, 16384, 20480, 24576, 61440, 65536, 8191, 8193] : [];
+const sizes = mode === "exact" ? [] : [8192, 12288, 16384, 20480, 24576, 61440, 65536, 8191, 8193];
+if (mode === "partial") sizes.push(3073, 3135, 3136, 3137, 4095, 7169, 7232, 12287, 65535);
 for (const len of [4096, 2048, 4097, 2047, 0, ...sizes, 4096]) {
-  for (const [offset, output] of [[0, 5001], [3, 1803], [1, span - 16], [span - 1024, 5600]]) {
+  const addresses = [[0, 5001], [3, 1803], [1, span - 16], [span - 1024, 5600]];
+  if (mode === "partial" && len > 0) {
+    addresses.push([span - len, 671], [span - len + 1, 671]);
+  }
+  for (const [offset, output] of addresses) {
     const results = variants.map(e => {
       const start = e.memory.buffer.byteLength - bytes.length;
       const view = new Uint8Array(e.memory.buffer, start);

@@ -12,6 +12,7 @@ REVISION = "1b4ce1f73a82524a6a8c42975de998621a0eb56d"
 OUT = Path("build/blake-transpose")
 PROFILES = ("plain-simd", "upstream-swar", "direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch")
 TREE_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-tree", "auto-tree")
+PARTIAL_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-partial", "auto-partial")
 
 
 def transpose(source, profile):
@@ -39,35 +40,39 @@ def main():
     os.chdir(ROOT)
     checkout = sys.argv[1] if len(sys.argv) > 1 else "../blake-as"
     engine = sys.argv[2] if len(sys.argv) > 2 else "wago"
-    tree = len(sys.argv) > 3 and sys.argv[3] == "tree"
+    mode = sys.argv[3] if len(sys.argv) > 3 else "transpose"
     arch = sys.argv[4] if len(sys.argv) > 4 else "x64"
-    out = Path("build/blake-tree") / f"{arch}-{engine}" if tree else OUT
+    profiles = {"transpose": PROFILES, "tree": TREE_PROFILES, "partial": PARTIAL_PROFILES}[mode]
+    out = OUT if mode == "transpose" else Path(f"build/blake-{mode}") / f"{arch}-{engine}"
     archive = subprocess.check_output(["git", "-C", checkout, "archive", REVISION, "assembly/blake3"])
     entry = Path("corpora/blake3/entry.ts").read_bytes()
     native_entry = entry.replace(b'  if (USE_SWAR) hashSWAR(input, length, output);\n  else ', b'  ')
     assert native_entry != entry
     env = {key: value for key, value in os.environ.items() if not key.startswith("AS_SIMD_")}
-    for profile in TREE_PROFILES if tree else PROFILES:
+    for profile in profiles:
         path = out / profile
         upstream = path / "upstream"
         upstream.mkdir(parents=True, exist_ok=True)
         subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"], input=archive, check=True)
         scalar = profile == "upstream-swar"
-        automatic = profile in ("target-control", "auto-batch", "auto-tree")
+        automatic = profile in ("target-control", "auto-batch", "auto-tree", "auto-partial")
         (path / "entry.ts").write_bytes(entry if scalar else native_entry)
         if profile in ("direct-shuffle", "load-lanes"):
             chunks = upstream / "compress_simd.ts"
             chunks.write_text(transpose(chunks.read_text(), profile))
-        if profile in ("exact-batch", "hand-tree"):
+        if profile in ("exact-batch", "hand-tree", "hand-partial"):
             hasher = upstream / "hasher_simd.ts"
             code = hasher.read_text()
             key = "  vInit();\n  vUpdate(inPtr, inLen);"
             hook = "  vInit();\n  if (exactBatch(inPtr, inLen, outPtr)) return;\n  vUpdate(inPtr, inLen);"
             assert code.count(key) == 1
             helper = Path("corpora/blake3/columns/exact-batch.ts").read_text()
-            if profile == "hand-tree":
+            if profile in ("hand-tree", "hand-partial"):
                 hook = hook.replace("  vUpdate", "  if (wholeBatchTree(inPtr, inLen, outPtr)) return;\n  vUpdate")
                 helper += "\n" + Path("corpora/blake3/columns/tree-hand.ts").read_text()
+            if profile == "hand-partial":
+                hook = hook.replace("  vUpdate", "  if (partialBatchTree(inPtr, inLen, outPtr)) return;\n  vUpdate")
+                helper += "\n" + Path("corpora/blake3/columns/partial-hand.ts").read_text()
             hasher.write_text(code.replace(key, hook) + "\n" + helper)
         selected = env.copy()
         args = ["node_modules/.bin/asc", str(path / "entry.ts"), "--config", "none",
@@ -77,7 +82,12 @@ def main():
             args += ["--use", "USE_SWAR=1"]
         if automatic:
             args += ["--transform", "./transform"]
-            batch = "tree" if profile == "auto-tree" else "1" if tree or profile == "auto-batch" else "0"
+            if profile == "auto-partial":
+                batch = "partial"
+            elif profile == "auto-tree" or mode == "partial":
+                batch = "tree"
+            else:
+                batch = "1" if mode == "tree" or profile == "auto-batch" else "0"
             selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine, AS_SIMD_BLAKE_COLUMNS="0",
                             AS_SIMD_BLAKE_BATCH=batch)
         subprocess.run(args, check=True, env=selected)
@@ -88,9 +98,9 @@ def main():
             del selected["AS_SIMD_BLAKE_BATCH"]
             subprocess.run(args, check=True, env=selected)
             assert default.read_bytes() == (out / (profile + ".wasm")).read_bytes()
-    auto = "auto-tree" if tree else "auto-batch"
+    auto = {"transpose": "auto-batch", "tree": "auto-tree", "partial": "auto-partial"}[mode]
     assert (out / (auto + ".wasm")).read_bytes() != (out / "target-control.wasm").read_bytes()
-    suite = "batch-tree" if tree else "transpose"
+    suite = mode if mode == "transpose" else "batch-" + mode
     subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", suite], check=True)
     subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, auto], check=True)
 

@@ -147,3 +147,24 @@ node corpora/blake3/report.mjs "build/blake-tree/$arch-$engine" "$out/$arch-$eng
 
 Set `engine=v8` or `engine=jsc` for Node or Bun, or `arch=arm64`
 on Apple Silicon.
+
+## Partial final chunk
+
+The `AS_SIMD_BLAKE_BATCH=partial` experiment also handles a final group
+with three full chunks and any nonempty partial fourth chunk. Each SIMD
+lane keeps its own counter and end flag. The fourth lane reads a padded
+scratch block at the end of its input and saves its chaining value
+while the other three lanes finish. Only the last partial block needs
+copying. The tree still applies the root flag after the relevant
+chaining values have been combined.
+
+The handwritten comparison uses the two-lane kernel for the first two
+chunks of the final group and scalar compression for the remaining
+two. The build checks the automatic and handwritten digests against
+both upstream implementations for every partial fourth-chunk length.
+It also exercises overlaps and exact memory boundaries.
+
+In the tree commands above, use `partial` in place of `tree` for the
+build mode and pass `partial` after the runner path when measuring.
+The build directory becomes `build/blake-partial`. Pass
+`batch-partial` to the reporter for these runs.
