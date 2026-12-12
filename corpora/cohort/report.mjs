@@ -14,7 +14,13 @@ const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 assert.equal(manifest.arch, arch);
 const profiles = ["plain", "hand", engine];
 const swar = "swar-" + engine;
-const includeSwar = manifest.sha256.polyfill !== undefined;
+const swarSetting = process.env.AS_SIMD_COHORT_SWAR;
+assert.ok(swarSetting === undefined || swarSetting === "0" || swarSetting === "1",
+  "AS_SIMD_COHORT_SWAR must be 0 or 1");
+const includeSwar = swarSetting === undefined
+  ? manifest.sha256.polyfill !== undefined : swarSetting === "1";
+if (includeSwar) assert.ok(manifest.sha256.polyfill && manifest.sha256[swar],
+  "rebuild with AS_SIMD_COHORT_SWAR=1 to verify the SIMD-free profiles");
 if (includeSwar) profiles.push("polyfill", swar);
 const orders = ["forward", "reverse"];
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");

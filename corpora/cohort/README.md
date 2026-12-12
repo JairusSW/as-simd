@@ -12,13 +12,12 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
-The 24 programs rebuilt at `072a6eeb` match the timed M4 Max
-modules byte for byte, including plain and handwritten SIMD.
-On Ryzen, the V8 and JavaScriptCore builds match their
-`a4da7f94` timing artifacts. That archive includes the current Wago
-module hash, and its timing receipts cover the two JavaScript engines.
-The separate Ryzen Wago timing below was captured with an earlier
-Wago module. [M4 manifest](results/shipping/arm64/manifest.json),
+The 24 programs rebuilt at `8a8219bc` match every timed M4 Max
+native module byte for byte, including plain and handwritten SIMD.
+The Ryzen build matches all five hashes in the `a4da7f94` manifest,
+whose timing receipts cover V8 and JavaScriptCore. The separate
+Ryzen Wago timing below used an earlier Wago module.
+[M4 manifest](results/shipping/arm64/manifest.json),
 [Ryzen manifest](results/deployment/a4da7f94/x64/manifest.json).
 
 ## M4 Max results
@@ -70,6 +69,20 @@ VM activity. The raw receipts include a process snapshot for each run.
 [raw samples and module manifest](results/arm64).
 
 ## Ryzen 7 7800X3D results
+
+These runs replay against the byte-identical current V8 and JavaScriptCore
+modules. Rates are geometric means in MiB/s across all 24 programs.
+
+| Engine | Input | Plain SIMD | Handwritten SIMD | as-simd | vs. plain | At least 1.5× plain | At or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 20,775 | 26,324 | 42,715 | 2.06× | 16/24 | 22/24 |
+| V8 | 1 MiB | 20,463 | 25,134 | 40,441 | 1.98× | 15/24 | 22/24 |
+| JavaScriptCore | 64 KiB | 19,946 | 36,962 | 41,652 | 2.09× | 17/24 | 15/24 |
+| JavaScriptCore | 1 MiB | 20,271 | 36,143 | 41,021 | 2.02× | 14/24 | 18/24 |
+
+[Per-program rates and raw samples](results/deployment/a4da7f94/x64).
+
+### Earlier Ryzen capture
 
 These are geometric means in MiB/s across the same 24 programs. The runs
 used Node 26.10.0 and Bun 1.3.14. The raw samples record background desktop
@@ -162,6 +175,8 @@ The report adds the direct polyfill and optimized SWAR rates, plus
 SIMD-free profile. Each JavaScript ratio comes from its own paired runs.
 Wago measures all five variants in the same rotating batch. Rebuild the
 Wago stream runner from the current `wago.go` to capture this mode.
+Set `AS_SIMD_COHORT_SWAR=0` when replaying a native-only archive with a
+build directory that also contains the four SIMD-free modules.
 
 At 64 KiB on M4 Max, the geometric mean across the 24 programs was:
 
