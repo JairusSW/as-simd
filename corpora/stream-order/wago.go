@@ -109,7 +109,8 @@ func main() {
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
 	mapDiamond := len(os.Args) == 6 && os.Args[5] == "map-outputs-diamond"
-	hashStripes := len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
+	hashFallback := len(os.Args) == 6 && os.Args[5] == "xxh-fallback"
+	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
 	mapJoin := mapDiamond || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	aliasFirst := outputAlias == "first-input"
@@ -471,6 +472,10 @@ func main() {
 			profiles = []string{"bench-plain", "bench-control", "bench-hand", "bench-auto"}
 			kernels = []string{"stereoSampleTag", "multichannelSampleTag"}
 			scalar = kernels
+		case "xxh-fallback":
+			profiles = []string{"bench-plain", "bench-polyfill", "bench-control", "bench-hand", "bench-auto", "bench-private"}
+			kernels = []string{"xxh64"}
+			scalar = kernels
 		case "rotate-chains":
 			profiles = []string{"plain", "control", "mixed", "gp", "hand", "auto"}
 			kernels = []string{"rotateMix", "hashRounds", "rotateScramble"}
@@ -624,6 +629,9 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
+	if hashFallback {
+		calls = 4194304 / length
+	}
 	if channelShuffles || nativeMagnitude || rotatedFingerprint {
 		calls = 8388608 / length
 	}

@@ -9,6 +9,7 @@ modules=build/xxh-stripe
 jsLengths="256 65536"
 wagoLengths="256 65536 1048576"
 variants="plain hand preload unroll2 unroll4 premultiply gp-vector-load"
+roundBytes=16777216
 if [ "$suite" = pipeline ]; then
   modules=build/xxh-stripe-pipeline
   jsLengths="256 1024 65536 1048576"
@@ -19,6 +20,12 @@ elif [ "$suite" = signal-tags ]; then
   jsLengths="240 1008 65520 1048560"
   wagoLengths=$jsLengths
   variants="plain hand auto hand-auto plain-auto"
+elif [ "$suite" = fallback ]; then
+  modules=build/xxh-stripe-fallback
+  jsLengths="256 1024 65536 1048576"
+  wagoLengths=$jsLengths
+  variants="plain polyfill hand auto private hand-auto plain-auto auto-private"
+  roundBytes=4194304
 fi
 mkdir -p "$results"
 for order in forward reverse; do
@@ -32,9 +39,10 @@ for order in forward reverse; do
         case "$variant" in
           hand-auto) set -- "$dir/bench-hand.wasm" "$dir/bench-auto.wasm" ;;
           plain-auto) set -- "$dir/bench-plain.wasm" "$dir/bench-auto.wasm" ;;
+          auto-private) set -- "$dir/bench-auto.wasm" "$dir/bench-private.wasm" ;;
         esac
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
-        "$engine" corpora/applications/run.mjs "$@" "$payload" "$length" 16777216 \
+        "$engine" corpora/applications/run.mjs "$@" "$payload" "$length" "$roundBytes" \
           > "$results/$engine-$variant-$length-$order.jsonl"
       done
     done

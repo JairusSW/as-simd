@@ -1,0 +1,88 @@
+node 256 plain 229.35 6935.10
+node 256 polyfill 228.82 54.32
+node 256 hand 230.51 9226.67
+node 256 auto 225.66 3923.42
+node 256 private 228.29 9462.31
+node 256 hand-auto 9267.51 3962.31
+node 256 plain-auto 6529.57 3856.13
+node 256 auto-private 3732.81 9281.27
+bun 256 plain 278.53 5131.63
+bun 256 polyfill 283.41 69.42
+bun 256 hand 285.10 9849.97
+bun 256 auto 292.53 10023.42
+bun 256 private 292.76 10256.78
+bun 256 hand-auto 9705.11 9497.97
+bun 256 plain-auto 5001.81 9549.48
+bun 256 auto-private 9264.62 9948.74
+wago 256 control 158.59
+wago 256 plain 733.03
+wago 256 polyfill 44.90
+wago 256 hand 730.25
+wago 256 auto 726.69
+wago 256 private 726.12
+node 1024 plain 255.74 7836.99
+node 1024 polyfill 246.03 58.94
+node 1024 hand 250.08 17174.14
+node 1024 auto 251.47 4935.53
+node 1024 private 251.78 17047.01
+node 1024 hand-auto 17103.12 4850.86
+node 1024 plain-auto 7796.44 4911.67
+node 1024 auto-private 4865.39 17636.44
+bun 1024 plain 316.34 5434.97
+bun 1024 polyfill 314.85 71.25
+bun 1024 hand 319.01 18520.02
+bun 1024 auto 316.70 17972.30
+bun 1024 private 312.01 18724.52
+bun 1024 hand-auto 17905.58 17812.41
+bun 1024 plain-auto 4632.62 17277.25
+bun 1024 auto-private 17387.56 18431.84
+wago 1024 control 223.05
+wago 1024 plain 2330.12
+wago 1024 polyfill 51.21
+wago 1024 hand 2678.43
+wago 1024 auto 2544.93
+wago 1024 private 2587.62
+node 65536 plain 264.86 7021.79
+node 65536 polyfill 264.11 60.53
+node 65536 hand 258.32 22820.44
+node 65536 auto 265.80 5428.13
+node 65536 private 267.36 22645.91
+node 65536 hand-auto 22188.88 5420.32
+node 65536 plain-auto 7049.33 5336.68
+node 65536 auto-private 5400.01 22597.31
+bun 65536 plain 329.02 5083.13
+bun 65536 polyfill 329.08 71.99
+bun 65536 hand 328.93 22292.44
+bun 65536 auto 331.39 22427.24
+bun 65536 private 335.26 22606.92
+bun 65536 hand-auto 22624.31 22607.37
+bun 65536 plain-auto 5067.50 22271.30
+bun 65536 auto-private 22495.65 22540.48
+wago 65536 control 255.29
+wago 65536 plain 7224.57
+wago 65536 polyfill 53.96
+wago 65536 hand 19646.02
+wago 65536 auto 14088.85
+wago 65536 private 15952.16
+node 1048576 plain 273.58 7095.85
+node 1048576 polyfill 275.24 62.00
+node 1048576 hand 278.20 23073.18
+node 1048576 auto 270.38 5300.46
+node 1048576 private 276.57 22249.15
+node 1048576 hand-auto 22691.62 5295.61
+node 1048576 plain-auto 7258.91 5326.10
+node 1048576 auto-private 5357.07 22930.06
+bun 1048576 plain 346.48 5087.57
+bun 1048576 polyfill 345.93 75.15
+bun 1048576 hand 344.75 22048.16
+bun 1048576 auto 341.55 22677.56
+bun 1048576 private 339.57 22585.60
+bun 1048576 hand-auto 22346.38 22084.95
+bun 1048576 plain-auto 5071.19 22385.53
+bun 1048576 auto-private 22580.75 22685.75
+wago 1048576 control 254.53
+wago 1048576 plain 7445.88
+wago 1048576 polyfill 55.37
+wago 1048576 hand 20620.72
+wago 1048576 auto 14923.21
+wago 1048576 private 17136.96

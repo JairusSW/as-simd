@@ -129,3 +129,54 @@ node corpora/xxhash64/stripe/report.mjs arm64 build/twitter.min.json "$out" '' w
 
 Extract the raw archives into the results directories to replay the
 timings against the rebuilt Wasm.
+
+## Keeping the SIMD-free accumulators in integer locals
+
+The fallback suite builds complete XXH64 digests from the same SIMD source
+with native SIMD, the compatibility polyfill, and two optimized packed-word
+profiles. The control enables the same packed passes but disables lane
+replacement lowering. The handwritten GP build preloads four scalar words
+and updates four scalar accumulators.
+
+Replacing a constant lane can now seed two packed local words directly.
+The existing helper lowering keeps the multiply, add, and constant shifts
+in those locals across the stripe loop. This removes four calls per 32-byte
+stripe in the packed control. Privatizing scratch also removes scratch
+global accesses from the loop. The private-scratch pass checks the complete
+module for observable accesses before removing them.
+
+M4 Max throughput in MiB/s at 64 KiB. JavaScript rates combine medians
+from opposite process orders in same-control pairs. Wago rotates all
+variants in each process. The host was on AC with active background VMs.
+
+| Runtime | Plain SIMD | Polyfill | Packed control | Packed with lane lowering | Packed with private scratch | Handwritten GP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 7,022 | 61 | 266 | 5,428 | **22,646** | 22,820 |
+| JavaScriptCore | 5,083 | 72 | 331 | 22,427 | **22,607** | 22,292 |
+| Wago | 7,225 | 54 | 255 | 14,089 | **15,952** | 19,646 |
+
+The private-scratch build reached 3.23×, 4.45×, and 2.21× plain SIMD,
+respectively. V8 needed private scratch to exceed plain SIMD. JavaScriptCore
+was already close to handwritten GP after lane lowering. Wago remained
+19% below handwritten GP. The packed hot loop still implements the four
+rotates as shifts and ORs. All variants match libxxhash on 1,194 seeded and
+unaligned inputs per module. [Raw samples and rates](results/arm64-fallback).
+
+At `-O3` with SIMD disabled, the transform selects this profile for sources
+with 64-bit lane replacement and multiplication. The builder checks that
+the default settings emit the measured private-scratch modules byte for byte.
+`AS_SIMD_WORD_LANE_INSERT=0` disables constant-lane lowering. Use the same
+Wago revision and runner as above to reproduce:
+
+```sh
+npm run build:transform
+export AS_SIMD_XXH_STRIPE_SUITE=fallback
+export WAGO_STREAM_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+out=build/xxh-stripe-fallback/results
+for engine in v8 jsc wago; do
+  python3 corpora/xxhash64/stripe/build.py arm64 "$engine"
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: XXH64 fallback' -- \
+  sh corpora/xxhash64/stripe/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_RUNNER"
+node corpora/xxhash64/stripe/report.mjs arm64 build/twitter.min.json "$out" '' wago
+```

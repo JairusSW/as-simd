@@ -6,7 +6,7 @@ for (const file of process.argv.slice(2)) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const base = api.memory.grow(1) * 65536;
+  const base = api.__new ? api.__pin(api.__new(8192, 1)) : api.memory.grow(1) * 65536;
   const bytes = new Uint8Array(api.memory.buffer, base, 8192);
   for (let i = 0; i < bytes.length; ++i) bytes[i] = (i * 71) ^ (i >>> 3);
   const digest = createHash("sha256"), word = Buffer.alloc(8);

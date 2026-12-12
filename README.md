@@ -628,6 +628,8 @@ Set `AS_SIMD_WORD_HELPERS=1` alongside that profile to retain the two-word repre
 
 At `-O3` with Wasm SIMD disabled, eligible stores in sources that use floating-point SIMD arithmetic automatically keep intermediate vectors in two integer words across private helpers. The ARM64 V8 profile also localizes scratch words in private-memory modules. Set `AS_SIMD_WORD_HELPERS=0` to isolate helper lowering or `AS_SIMD_WORD_SCRATCH=0` to isolate scratch localization. [Floating-point preview and fingerprint benchmarks](corpora/map-fanout#packing-the-simd-free-preview).
 
+SIMD-free `-O3` builds also keep eligible 64-bit vector accumulators in integer locals when the source uses constant lane replacement and multiplication. The transform removes scratch when the module can keep it private. [XXH64 source, controls, and runtime comparisons](corpora/xxhash64/stripe#keeping-the-simd-free-accumulators-in-integer-locals).
+
 When a floating-point arithmetic result feeds another floating-point operation, eligible SIMD-free stores keep the intermediate lanes in `f32` or `f64` locals and pack the final result. Set `AS_SIMD_WORD_FLOAT_LANES=0` to isolate that optimization. [Scalar lane timings and reproduction](corpora/map-fanout#retaining-floating-point-lanes).
 
 The ARM64 V8, JavaScriptCore, and Wago profiles can also fuse adjacent SIMD-free maps in floating-point sources. They share input loads across separate output buffers after checking that the full spans are valid and independent. The Wago profile localizes scratch values through non-trapping arithmetic in fused maps. Set `AS_SIMD_WORD_MAP_FUSION=0` to isolate loop fusion. [Shared-load benchmarks](corpora/map-fanout#sharing-loads-between-simd-free-maps).
