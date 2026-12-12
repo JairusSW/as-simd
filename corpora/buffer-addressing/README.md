@@ -143,3 +143,50 @@ Set `AS_SIMD_END_PAIRS=0` to make a matched control. The standalone
 experiment builds this control by default. Set
 `AS_SIMD_GROUPED_STORES=end4p` for the standalone schedule or
 `end4pr` for descending order within each pair.
+
+## Aligned interiors for byte maps
+
+For a byte-wise map with disjoint source and destination spans, the
+transform can handle the edges with full 16-byte vectors and run the
+interior on aligned addresses. The edge stores can overlap the interior
+stores because they compute the same bytes from unchanged inputs.
+The guard checks bounds and a shared address phase modulo 16. Maps
+with incompatible phases, aliases, or trapping accesses use the
+original schedule. The transform restores the live pointers and block
+count after the fast path.
+
+With all spans one byte off alignment, four-vector groups measured
+these 64 KiB rates on M4 Max, in MiB/s of input.
+
+| Engine | Brightness | Threshold | Luma blend | Bitmap difference |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScriptCore | 72,863 → 100,057 | 72,731 → 101,258 | 54,676 → 61,704 | 54,643 → 61,751 |
+| Wago | 34,104 → 38,732 | 34,051 → 39,084 | 31,916 → 28,482 | 31,486 → 28,182 |
+
+At 1 MiB, the four JavaScriptCore gains ranged from 6% to 9%.
+Wago's unary maps gained about 20%. The ARM64 JavaScriptCore profile
+selects four-vector groups for qualifying maps at 64 KiB and above.
+Wago uses the same schedule for single-input maps. The V8 timings
+varied by size and operation, and those profiles retain their previous
+schedule. The capture used AC power with background VM activity.
+[Both phases and group widths](byte-alignment-results/arm64).
+
+```sh
+npm run build:transform
+sh corpora/buffer-addressing/build-alignment.sh arm64
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: aligned byte maps' -- sh -ec '
+  for phase in 0 1; do
+    out="build/byte-alignment/results/phase-$phase"
+    AS_SIMD_BUFFER_PHASE="$phase" sh corpora/stream-cursors/measure-tiles.sh \
+      arm64 build/twitter.min.json "$out" "$1" --byte-alignment 65536 1048576
+  done
+' sh "$WAGO_STREAM_RUNNER"
+for phase in 0 1; do
+  AS_SIMD_BUFFER_PHASE="$phase" node corpora/stream-cursors/report-tiles.mjs \
+    build/twitter.min.json "build/byte-alignment/results/phase-$phase"
+done
+```
+
+Rebuild the pinned Wago runner to include the alignment suite. The
+experimental profiles set `AS_SIMD_ALIGN_BYTE_MAPS` to `4` or `8` and
+start at 512 bytes. Set it to `0` to disable the rule.

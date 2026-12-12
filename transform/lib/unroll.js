@@ -11,6 +11,7 @@ import { bulkRemainingBytes, bulkVectorMemory } from "./bulk-memory.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { groupVectorStores } from "./grouped-stores.js";
 import { nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
+import { alignByteMap } from "./aligned-byte-maps.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
@@ -271,7 +272,7 @@ export class VectorLoopUnroller {
     constructor(module) {
         this.module = module;
     }
-    rewrite(expr, func, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true) {
+    rewrite(expr, func, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true, align = true) {
         const loop = node(expr, b.LoopId);
         if (!loop || loop.type !== b.none)
             return expr;
@@ -318,11 +319,23 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        const alignment = process.env["AS_SIMD_ALIGN_BYTE_MAPS"];
+        const alignedEngine = process.env["AS_SIMD_ENGINE"];
+        const alignedPreset = alignment === undefined && simdTarget() === "arm64" &&
+            (alignedEngine === "jsc" || alignedEngine === "wago");
+        const width = alignedPreset ? 4 : Number(alignment);
+        if (align && header && !tail && body.length && [4, 8].includes(width)) {
+            const options = { width, minBlocks: alignedPreset ? 4096 : 32,
+                maxSources: alignedPreset && alignedEngine === "wago" ? 1 : 2 };
+            const fast = alignByteMap(this.module, func, body, counterIndex, savedIndex, loop.name, options, () => this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, sparse, false));
+            if (fast)
+                return fast;
+        }
         const windows = header && reuseWindows && !tail && nativeWindowSchedule();
         if (windows) {
             const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, windows);
             if (fast)
-                return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, false)]);
+                return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, false, true, true, align)]);
         }
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
@@ -340,7 +353,7 @@ export class VectorLoopUnroller {
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + (mode === "adaptive-sparse" ? "-as-simd-sparse-adaptive" : "-as-simd-sparse-resume"), engine === "wago" ? 8 : 4, mode, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), undefined, undefined, neutralUpdateBlocks);
             if (fast)
                 return this.module.block(null, [
-                    fast, this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, false),
+                    fast, this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
                 ]);
         }
         if (header && grouped && endIndex && !tail && body.length && target === "arm64" && engine === "wago" &&
@@ -358,14 +371,14 @@ export class VectorLoopUnroller {
             if (folded || paired || fast)
                 return this.module.block(null, [
                     ...[folded, paired, fast].filter(Boolean),
-                    this.rewrite(expr, func, tail, grouped, reuseWindows, false, sparse),
+                    this.rewrite(expr, func, tail, grouped, reuseWindows, false, sparse, align),
                 ]);
         }
         if (header && grouped && !tail && body.length && target === "x64" &&
             process.env["AS_SIMD_BITWISE_LOADS"] === "1" && (engine === "wago" || engine === "jsc")) {
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-bitwise-loads", engine === "wago" ? 4 : 8, "bitwise-loads-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
-                return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
+                return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows, true, true, align)]);
         }
         const shortPairs = target === "arm64" && engine === "v8";
         const x64Preset = target === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
@@ -376,12 +389,12 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-stream-preset", shortPairs ? 4 : 8, shortPairs ? "pairs" : engine === "jsc" ? "loads-desc" : "tiles-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), shortPairs ? "paired-binary" : engine === "wago" ? "bitwise-pair" : "i16-pair", shortPairs ? 2048 : undefined);
             if (fast)
-                return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
+                return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows, true, true, align)]);
             const foldWidth = shortPairs ? 4 : engine === "jsc" || engine === "wago" ? 8 : 0;
             if (foldWidth) {
                 const folded = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", foldWidth, "fold-bitwise", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
                 if (folded)
-                    return this.module.block(null, [folded, this.rewrite(expr, func, tail, false, reuseWindows)]);
+                    return this.module.block(null, [folded, this.rewrite(expr, func, tail, false, reuseWindows, true, true, align)]);
             }
         }
         const group = groupOption ??
@@ -411,7 +424,7 @@ export class VectorLoopUnroller {
             const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", scheduleWidth, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
-                return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows)]);
+                return this.module.block(null, [fast, this.rewrite(expr, func, tail, false, reuseWindows, true, true, align)]);
         }
         if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
             const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewrite(expr, func, tail) : expr, guard.ifTrue, guard.condition, body, counterIndex, savedIndex);
