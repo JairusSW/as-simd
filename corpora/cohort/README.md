@@ -95,14 +95,27 @@ At 64 KiB on M4 Max, the geometric mean across the 24 programs was:
 | Engine | Direct polyfill | Optimized SWAR | Plain SIMD | Handwritten SIMD | SIMD-enabled as-simd |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | V8 | 110 | 11,115 | 20,325 | 27,882 | 55,335 |
+| JavaScriptCore | 133 | 11,733 | 19,204 | 35,468 | 63,380 |
+| Wago | 93 | 8,682 | 12,729 | 24,617 | 34,270 |
 
 Rates are MiB/s. In the separate paired comparisons, optimized SWAR
 reached **101.75×** the direct polyfill, and SIMD-enabled as-simd reached
-**2.72×** plain SIMD. The direct compatibility implementation represents
+**2.72×** plain SIMD on V8. On JavaScriptCore the corresponding gains were
+**88.56×** and **3.30×**. On Wago they were **93.81×** and **2.69×**. The
+SIMD-enabled profile reached 1.5× plain SIMD on 11 V8 programs, 20
+JavaScriptCore programs and 18 Wago programs. The direct compatibility implementation represents
 vectors with objects. The optimized SWAR path keeps supported operations
 in packed integer words, so the polyfill comparison includes the cost of
-those objects. The V8 run used Node 26.4.0 on AC power with background VM
-activity. [V8 samples and build manifest](results/three-way/arm64).
+those objects. The JavaScript runs used Node 26.4.0 and Bun 1.4.0 on AC power
+with background VM activity. [Samples and build manifest](results/three-way/arm64).
+
+Selected V8 kernels from the same capture, in MiB/s:
+
+| Workload | Direct polyfill | Optimized SWAR | Plain SIMD | SIMD-enabled as-simd |
+| --- | ---: | ---: | ---: | ---: |
+| Count UTF-8 code points | 109 | 19,070 | 12,558 | 112,827 |
+| Count JSON whitespace | 59 | 8,806 | 6,870 | 58,401 |
+| Mix PCM | 191 | 7,768 | 49,588 | 49,188 |
 
 ```sh
 export AS_SIMD_COHORT_SWAR=1
