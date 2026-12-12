@@ -69,7 +69,17 @@ At 1 MiB on M4 Max, the geometric means of the forward and reverse median rates 
 | JavaScriptCore | 3,040 → 2,782 | 5,182 → 6,780 | 3,671 → 3,967 |
 | Wago | 1,932 → 1,991 | 3,310 → 4,260 | 2,012 → 1,941 |
 
-The luma chain gained 29–41% at 1 MiB and 17–21% at 64 KiB over prior SWAR. The 1 MiB fused SWAR rates were 0.21–0.43× plain SIMD and 0.07–0.18× handwritten SIMD across the three chains. The prior SWAR build uses `d012ead9`.
+The luma chain gained 29–41% at 1 MiB and 17–21% at 64 KiB over prior SWAR. The 1 MiB fused SWAR rates were 0.21–0.43× plain SIMD and 0.07–0.18× handwritten SIMD across the three chains.
+
+The 1 MiB Ryzen 7 7800X3D run used Node 26.10.0, Bun 1.3.14 and Wago. The JavaScript snapshots recorded light desktop and network activity. [Raw Ryzen samples](word-chain-results/x64).
+
+| Engine | PCM mix | Luma mask | Float blend |
+| --- | ---: | ---: | ---: |
+| V8 | 1,484 → 1,480 | 2,841 → 3,343 | 933 → 824 |
+| JavaScriptCore | 1,512 → 1,689 | 3,242 → 3,537 | 906 → 788 |
+| Wago | 1,257 → 1,473 | 2,250 → 2,952 | 1,178 → 1,346 |
+
+On Ryzen, Wago gained **14–31%** at 1 MiB and **15–31%** at 64 KiB. The JavaScript engines gained on luma at both sizes and lost 12–13% on 1 MiB float blending. The fused scalar paths reached 0.12–0.39× plain SIMD at 1 MiB. The captures used prior SWAR at `d012ead9` and fused SWAR at `5b70dd2d`. To verify the archived hashes, build with the measured transform and the harness from `1f936802`.
 
 ```sh
 npm run build:transform
