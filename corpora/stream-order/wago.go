@@ -61,15 +61,16 @@ func main() {
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
+	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
-	mapOutputs := floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
+	mapOutputs := threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
 	mapJoin := len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	aliasFirst := outputAlias == "first-input"
-	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs) &&
+	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
 		!(aliasFirst && len(os.Args) == 6 && os.Args[5] == "neutral-audio") {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
@@ -193,6 +194,9 @@ func main() {
 		case "float-scratch":
 			profiles = []string{"plain", "hand", "fused", "local", "fp", "private"}
 			kernels = []string{"signalFingerprint"}
+		case "three-channel-fingerprint":
+			profiles = []string{"plain", "hand", "control", "index", "vector", "default"}
+			kernels = []string{"threeChannelFingerprint"}
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
 			kernels = []string{"stereoLevelMix", "frameHighlightChanges"}
@@ -406,7 +410,7 @@ func main() {
 	if swarByteCounts {
 		calls = 4194304 / length
 	}
-	if floatFallback {
+	if floatFallback || threeInputs {
 		calls = 8388608 / length
 	}
 	if widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle {
@@ -415,7 +419,12 @@ func main() {
 	if len(payload) == 0 {
 		panic("empty payload")
 	}
-	input := make([]byte, 2*length+16)
+	inputSize, outputOffset := 2*length+16, 3*length
+	if threeInputs {
+		inputSize = 3*length + 32
+		outputOffset = inputSize
+	}
+	input := make([]byte, inputSize)
 	for i := range input {
 		input[i] = payload[i%len(payload)]
 	}
@@ -435,7 +444,7 @@ func main() {
 	if mapOutputs || erasure {
 		outSize *= 2
 	}
-	allocation := 5 * length
+	allocation := outputOffset + 2*length
 	if mapJoin {
 		outSize = 3 * length
 		allocation = 6 * length
@@ -464,7 +473,7 @@ func main() {
 		}
 		variants = append(variants, variant{
 			name, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance,
-			[4]uint64{base + uint64(3*length), base, base + uint64(length) + 16, uint64(length / 16)},
+			[4]uint64{base + uint64(outputOffset), base, base + uint64(length) + 16, uint64(length / 16)},
 		})
 	}
 	native := variants[0]
@@ -480,6 +489,10 @@ func main() {
 			}
 			if utf16Length {
 				return []uint64{v.args[1], uint64(length / 2)}
+			}
+			if threeInputs {
+				third := v.args[2] + uint64(length) + 16
+				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[1], v.args[2], third, v.args[3]}
 			}
 			if mapOutputs {
 				if outputAlias != "" {

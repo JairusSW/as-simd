@@ -952,3 +952,49 @@ default and `fused.wasm` is the fused control built with
 `AS_SIMD_WORD_SCRATCH=0`. To reproduce the earlier fused-map archive,
 use `fused.wasm` from the `fused` build mode, which preserves the same
 control.
+
+#### Three-channel preview and fingerprint
+
+The three-channel fixture mixes packed converter readings, soft-clips
+the preview and computes a 64-bit fingerprint from the original readings.
+The source uses two ordinary SIMD loops. The transform can combine maps
+with up to four vector loads per result. When the integer seed covers
+every source, the mixed schedule can compute that seed in SIMD from the
+same loads as the preview, then extract two words for the GP hash chains.
+The three-channel fixture uses twelve vector loads and eight lane
+extractions per four blocks in this schedule.
+
+At 64 KiB, the automatic ARM64 profiles measured the following on M4
+Max. The rates are in MiB/s. V8 and JavaScriptCore compare against
+handwritten in a separate pair.
+
+| Runtime | Plain SIMD | Automatic | Speedup | vs handwritten |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 4,581 | 11,659 | 2.55× | 1.56× |
+| JavaScriptCore | 5,608 | 10,404 | 1.86× | 1.00× |
+| Wago | 4,631 | 6,736 | 1.45× | 1.27× |
+
+At 1 MiB the same comparisons against plain SIMD measured 1.28×, 1.33×,
+and 1.32×. Wago's separate word-load schedule reached 6,547 MiB/s at
+64 KiB and 1,545 MiB/s at 1 MiB. The host ran on AC power with an active
+VM. [Raw samples and host snapshots](three-channel-results).
+
+```sh
+npm run build:transform
+arch=arm64
+sh corpora/map-fanout/build-three-channel.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+out=build/map-fanout/three-channel/results-$arch
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: three-channel fingerprint $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json \
+    "$out" --fingerprint-three-channel 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-three-channel
+```
+
+Pass `corpora/map-fanout/three-channel-results` as the report directory
+to verify the archive. The build checks ordinary SIMD against the
+handwritten loop and the transform variants. It covers unaligned inputs,
+aliased outputs, tails, and memory traps after earlier writes. The
+benchmark reports MiB/s per input stream. Set `WAGO_STREAM_RUNNER` to the
+pinned stream runner before measuring Wago.

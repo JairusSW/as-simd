@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline|--fingerprint-float|--fingerprint-fallback|--fingerprint-lanes|--fingerprint-fused|--fingerprint-scratch) shift ;; esac
+case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline|--fingerprint-float|--fingerprint-fallback|--fingerprint-lanes|--fingerprint-fused|--fingerprint-scratch|--fingerprint-three-channel) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -42,6 +42,9 @@ elif [ "$mode" = --fingerprint-fused ]; then
 elif [ "$mode" = --fingerprint-scratch ]; then
   suite=float-scratch
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/float-fingerprint/float-scratch}/$arch-$engine
+elif [ "$mode" = --fingerprint-three-channel ]; then
+  suite=three-channel-fingerprint
+  dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/three-channel}/$arch-$engine
 elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ] ||
     [ "$mode" = --fingerprint-shared-compare ]; then
   suite=map-fingerprint-sources
@@ -113,6 +116,10 @@ for size in "$@"; do
       round=8388608
     elif [ "$mode" = --fingerprint-scratch ]; then
       pairs="fused:local fused:fp fused:private hand:local hand:fp hand:private"
+      round=8388608
+    elif [ "$mode" = --fingerprint-three-channel ]; then
+      pairs="plain:default control:default hand:default index:default"
+      if [ "$arch" = x64 ]; then pairs="$pairs plain:vector hand:vector default:vector"; fi
       round=8388608
     elif [ "$mode" = --fingerprint-shared-compare ]; then
       pairs="default:word-extract hand-gather:word-extract word-gather:word-extract"

@@ -1,0 +1,52 @@
+{
+  "started": "2026-12-12T05:09:04.475Z",
+  "loadAverage": [
+    6.10400390625,
+    5.5322265625,
+    5.63623046875
+  ],
+  "processes": [
+    {
+      "cpu": 74.6,
+      "command": "com.apple.Virtualization.VirtualMachine"
+    },
+    {
+      "cpu": 30.1,
+      "command": "OpenDisk"
+    },
+    {
+      "cpu": 25.6,
+      "command": "agy"
+    },
+    {
+      "cpu": 8.6,
+      "command": "WindowServer"
+    },
+    {
+      "cpu": 8.6,
+      "command": "Antigravity Helper"
+    },
+    {
+      "cpu": 8.2,
+      "command": "syspolicyd"
+    },
+    {
+      "cpu": 7.4,
+      "command": "zed"
+    },
+    {
+      "cpu": 6.1,
+      "command": "Antigravity Helper (Renderer)"
+    }
+  ],
+  "power": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=23527523)\t100%; charged; 0:00 remaining present: true",
+  "cpu": "Apple M4 Max",
+  "engine": "V8",
+  "node": "v26.4.0",
+  "v8": "14.6.202.34-node.21",
+  "runtimeFlags": [
+    "--input-type=module",
+    "-e",
+    "import { hostSnapshot } from \"./corpora/host-snapshot.mjs\"; console.log(JSON.stringify(hostSnapshot(), null, 2))"
+  ]
+}

@@ -43,24 +43,28 @@ for (const path of [baseline, candidate]) {
     },
   });
   const exports = instance.exports;
-  const capacity = (3 + outputSpans) * length + 65536;
+  const threeInputs = outputSpans === 2 &&
+    Object.entries(exports).some(([name, fn]) => !name.startsWith("__") && typeof fn === "function" && fn.length === 6);
+  const inputBytes = threeInputs ? length * 3 + 32 : length * 2 + 16;
+  const outputOffset = threeInputs ? inputBytes : length * 3;
+  const capacity = outputOffset + outputSpans * length + 65536;
   const base = exports.__new
     ? exports.__pin(exports.__new(capacity, 1))
     : exports.memory.grow(Math.ceil(capacity / 65536)) * 65536;
   const view = () => new Uint8Array(exports.memory.buffer, base, capacity);
   const bytes = view();
-  for (let i = 0; i < length * 2 + 16; i++)
+  for (let i = 0; i < inputBytes; i++)
     bytes[i] = corpus[i % corpus.length];
   const originalInput = outputAlias ? bytes.slice(0, length) : undefined;
   const resetInput = () => { if (originalInput) view().set(originalInput); };
-  variants.push({ exports, base, view, resetInput });
+  variants.push({ exports, base, view, resetInput, outputOffset });
 }
 for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
   if (outputAlias) assert.equal(fn.length, aliasFirst ? 4 : 5, name);
-  const calls = variants.map(({ exports, base }) => {
+  const calls = variants.map(({ exports, base, outputOffset }) => {
     const blocks = length / 16;
-    const dst = base + length * 3;
+    const dst = base + outputOffset;
     const secondSource = base + length + 16;
     switch (fn.length) {
       case 2: return () => exports[name](base, blocks);
@@ -70,16 +74,20 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
         assert.equal(outputSpans, 2, name);
         return () => exports[name](outputAlias ? base : dst, dst + length, base, secondSource, blocks);
       case 6:
+        if (outputSpans === 2) {
+          const thirdSource = secondSource + length + 16;
+          return () => exports[name](dst, dst + length, base, secondSource, thirdSource, blocks);
+        }
         assert.equal(outputSpans, 3, name);
         return () => exports[name](dst, dst + length, dst + length * 2, base, secondSource, blocks);
       default: throw new Error(`unsupported benchmark arity for ${name}`);
     }
   });
-  const outputs = variants.map(({ view, resetInput }, i) => {
+  const outputs = variants.map(({ view, resetInput, outputOffset }, i) => {
     resetInput();
-    view().fill(0, length * 3);
+    view().fill(0, outputOffset);
     const value = calls[i]();
-    return [value, view().slice(length * 3, length * (3 + outputSpans)),
+    return [value, view().slice(outputOffset, outputOffset + length * outputSpans),
       outputAlias ? view().slice(0, length) : undefined];
   });
   assert.deepEqual(outputs[0], outputs[1], name);

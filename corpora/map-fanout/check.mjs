@@ -36,17 +36,21 @@ function run(entry, name, args) {
   }
 }
 
-function checkSignal(bytes, left, right, a, b, count) {
+function checkSignal(bytes, left, right, a, b, count, c) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const sample = offset => (view.getUint32(offset - base, true) & 0x7fffff) / 0x800000 - 0.5;
   const round = Math.fround;
   for (let offset = 0; offset < count * 16; offset += 4) {
-    const mix = round(round(sample(a + offset) * 0.75) + round(sample(b + offset) * 0.25));
+    const mix = c === undefined
+      ? round(round(sample(a + offset) * 0.75) + round(sample(b + offset) * 0.25))
+      : round(round(round(sample(a + offset) + sample(c + offset)) * 0.25) + round(sample(b + offset) * 0.5));
     const output = round(mix * round(1.25 - round(mix * mix)));
     assert.equal(view.getFloat32(left + offset - base, true), output);
   }
   for (let offset = 0; offset < count * 16; offset += 8) {
-    let hash = view.getBigUint64(a + offset - base, true) ^ view.getBigUint64(b + offset - base, true);
+    let hash = view.getBigUint64(a + offset - base, true);
+    if (c !== undefined) hash = BigInt.asUintN(64, view.getBigUint64(c + offset - base, true) - hash);
+    hash ^= view.getBigUint64(b + offset - base, true);
     hash = BigInt.asUintN(64, (hash ^ (hash >> 33n)) * 0xff51afd7ed558ccdn);
     hash = BigInt.asUintN(64, (hash ^ (hash >> 33n)) * 0xc4ceb9fe1a85ec53n);
     assert.equal(view.getBigUint64(right + offset - base, true), hash ^ (hash >> 33n));
@@ -55,17 +59,20 @@ function checkSignal(bytes, left, right, a, b, count) {
 
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
   "previewFingerprint", "mixFingerprint", "signalFingerprint", "stereoLevelMix", "frameHighlightChanges",
-  "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive"];
+  "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "threeChannelFingerprint"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
   const left = base + 40011;
   const right = base + 60019;
-  if (name === "signalFingerprint") {
+  const c = base + 80023;
+  const threeInputs = name === "threeChannelFingerprint";
+  if (name === "signalFingerprint" || threeInputs) {
     const count = 129;
-    const [trap, bytes] = run(plain, name, [left, right, a, b, count]);
+    const sources = threeInputs ? [a, b, c] : [a, b];
+    const [trap, bytes] = run(plain, name, [left, right, ...sources, count]);
     assert.ok(!trap);
-    checkSignal(bytes, left, right, a, b, count);
+    checkSignal(bytes, left, right, a, b, count, threeInputs ? c : undefined);
   }
   for (const count of [0, 1, 3, 4, 5, 7, 8, 9, 31, 63, 64, 65, 128, 1027]) {
     const last = limit - count * 16;
@@ -95,7 +102,12 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
       [dst, left, last + 1, a, b], [last + 1, left, right, a, b],
       [dst, left, right, a, 0xfffffff8],
     ];
-    const shapes = plain.instance.exports[name].length === 6 ? joinLayouts : name === "liveThree" ? edgeLayouts : layouts;
+    const threeInputLayouts = [...layouts.map(layout => [...layout, c]),
+      [left, right, a, b, a], [left, right, a, b, b + 3],
+      [c, right, a, b, c], [left, c, a, b, c], [left, c + 3, a, b, c],
+      [left, right, a, b, last], [left, right, a, b, last + 1], [left, right, a, b, 0xfffffff8]];
+    const shapes = threeInputs ? threeInputLayouts : plain.instance.exports[name].length === 6
+      ? joinLayouts : name === "liveThree" ? edgeLayouts : layouts;
     for (const layout of shapes) {
       if (ownedMemory && layout.some(ptr => ptr < base || ptr + count * 16 > limit)) continue;
       const args = [...layout, count];

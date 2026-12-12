@@ -8,7 +8,7 @@ const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice
 assert.ok(mode === undefined ||
   ["--direct", "--preset", "--join", "--statistics", "--fingerprint", "--fingerprint-sources",
     "--fingerprint-pipeline", "--fingerprint-float", "--fingerprint-fallback", "--fingerprint-lanes", "--fingerprint-fused",
-    "--fingerprint-scratch"].includes(mode));
+    "--fingerprint-scratch", "--fingerprint-three-channel"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
 const sharedSources = mode === "--fingerprint-sources";
@@ -17,12 +17,15 @@ const fallback = mode === "--fingerprint-fallback";
 const floatLanes = mode === "--fingerprint-lanes";
 const floatFused = mode === "--fingerprint-fused";
 const floatScratch = mode === "--fingerprint-scratch";
+const threeChannel = mode === "--fingerprint-three-channel";
 const floating = mode === "--fingerprint-float" || fallback || floatLanes || floatFused || floatScratch;
-const fingerprint = mode === "--fingerprint" || sharedSources || pipeline || floating;
+const fingerprint = mode === "--fingerprint" || sharedSources || pipeline || floating || threeChannel;
 const joined = mode === "--join";
 const statistics = mode === "--statistics";
 const extended = joined || statistics;
-const profiles = floatScratch
+const profiles = threeChannel
+  ? ["plain", "hand", "control", "index", "vector", "default"]
+  : floatScratch
   ? ["plain", "hand", "fused", "local", "fp", "private"]
   : floatFused
   ? ["plain", "hand", "lanes", "fused"]
@@ -43,7 +46,9 @@ const profiles = floatScratch
   : mode === "--preset"
   ? ["plain", "hand4", "default"]
   : ["plain", "control", "hand", "hand4", "hand-mixed", "interleaved", "grouped", "mixed", "extract"];
-const kernels = floating
+const kernels = threeChannel
+  ? ["threeChannelFingerprint"]
+  : floating
   ? ["signalFingerprint"]
   : fingerprint
   ? ["previewFingerprint", "mixFingerprint"]
@@ -67,12 +72,13 @@ for (const file of readdirSync(results)) {
   if (!match) continue;
   const [, arch, engine, comparison, size] = match;
   const bytes = Number(size);
-  const roundBytes = fallback || floatLanes || floatFused || floatScratch ? 8388608 :
+  const roundBytes = fallback || floatLanes || floatFused || floatScratch || threeChannel ? 8388608 :
     mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432;
   const calls = roundBytes / bytes;
   const inputMiB = calls * bytes / 1048576;
   const modules = fingerprint ? process.env.AS_SIMD_FINGERPRINT_MODULES ??
-    (floatScratch ? "build/map-fanout/float-fingerprint/float-scratch" :
+    (threeChannel ? "build/map-fanout/three-channel" :
+      floatScratch ? "build/map-fanout/float-fingerprint/float-scratch" :
       floatFused ? "build/map-fanout/float-fingerprint/float-fused" :
       floatLanes ? "build/map-fanout/float-fingerprint/float-lanes" :
       fallback ? "build/map-fanout/float-fingerprint/fallback" :
