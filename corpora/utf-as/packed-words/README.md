@@ -153,3 +153,50 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 prefix pair fusion' -
   sh corpora/utf-as/packed-words/tune.sh "$arch" prefix "$payloads" "${UTF_WAGO_RUNNER:-}"
 node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/prefix prefix
 ```
+
+## Dirty-word lookbacks and ED/F4 fusion
+
+For the ARM64 profiles, V8 loads the two longer lookbacks directly from
+the input (`lookback2`), while JavaScriptCore loads all three (`lookback3`).
+The first word in each block still reconstructs its lookbacks from
+registers. Every extra load is within the span already checked by the
+validator. Wago retains the register lookbacks and combines the ED and F4
+checks into one packed equality (`upper-pair`). ED and F4 differ by
+`0x19`. Bit 4 selects the correction and determines whether bit 4 of
+the next byte contributes to its continuation check.
+
+The table shows prior → selected SIMD-free throughput in MiB/s on M4 Max.
+Each rate combines two opposite process orders. The host was on AC with
+an active background VM. JavaScriptCore's ASCII result varied substantially
+between orders, so it is omitted from the table.
+
+| Runtime | Dense multilingual | Mixed text | Twitter JSON |
+| --- | ---: | ---: | ---: |
+| V8 | 2,988 → 3,222 (+7.8%) | 10,878 → 10,789 (−0.8%) | 11,030 → 11,412 (+3.5%) |
+| JavaScriptCore | 3,157 → 3,386 (+7.2%) | 11,030 → 10,966 (−0.6%) | 11,693 → 12,006 (+2.7%) |
+| Wago | 2,127 → 2,367 (+11.3%) | 6,299 → 7,026 (+11.5%) | 7,797 → 8,261 (+6.0%) |
+
+Plain SIMD still reached 6,018–7,566 MiB/s on dense multilingual input.
+The selected Wago profile reached 74,755 MiB/s on Canada JSON and 58,339
+MiB/s on CITM Catalog, or 1.65× and 1.39× plain SIMD in those pairs.
+The direct-load schedules reduced Wago's dense throughput by 12–17%.
+[All inputs and raw samples](lookback-results/arm64).
+
+The build compares the selected defaults byte for byte with the timed
+variants. It also checks complete lead cases for all 256 possible next
+bytes at twelve positions, alongside the existing scratch and trap checks.
+Use `AS_SIMD_UTF8_SWAR_VALIDATION=adaptive` to compare with the prior
+ARM64 profile while retaining E0/F0 fusion.
+
+```sh
+arch=arm64
+sh corpora/utf-as/packed-words/tune.sh "$arch" lookback-build "$payloads"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 lookback and prefix schedules' -- \
+  sh corpora/utf-as/packed-words/tune.sh "$arch" lookback "$payloads" "$UTF_WAGO_RUNNER"
+node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" \
+  build/utf-word-tuning/lookback lookback
+```
+
+Use the same pinned inputs and Wago revision as above. Extract the raw
+archive into the results directory to replay the timings without running
+the benchmarks again.

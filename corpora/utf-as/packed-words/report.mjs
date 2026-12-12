@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { fixtures } from "../validator/inputs.mjs";
 
 const [dir, inputDir, receipts, suite = "fallback"] = process.argv.slice(2);
-assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles"].includes(suite));
+assert.ok(["fallback", "tuning", "adaptive", "native", "ascii", "ascii-recovery", "ascii-width", "prefix", "nibbles", "lookback"].includes(suite));
 const input = new Map(fixtures(inputDir));
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = name => {
@@ -19,6 +19,7 @@ const profiles = suite === "tuning"
   : suite === "adaptive"
     ? ["plain", "library", "sparse", "wide", "short", "pairs", "adaptive", "adaptive-short"]
     : suite === "prefix" ? ["plain", "library", "prefix-control", "prefix-fused"]
+    : suite === "lookback" ? ["plain", "library", "lookback-control", "lookback2", "lookback3", "upper-pair"]
     : ["plain", "library", "direct", "words", "grouped", "sparse", "wide"];
 const roundBytes = suite === "fallback" ? 1048576 : 16777216;
 let pairs = 0;
