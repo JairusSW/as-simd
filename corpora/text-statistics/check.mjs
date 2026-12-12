@@ -12,7 +12,7 @@ for (const file of files) {
   if (api.observed) {
     const src = start + 19;
     const dst = start;
-    for (const count of [0, 1, 7, 127, 128, 129, 256, 513]) {
+    for (const count of [0, 1, 7, 15, 16, 17, 127, 128, 129, 143, 144, 145, 256, 513]) {
       for (let i = 0; i < count * 16; i++) bytes[src + i] = [10, 128, 0, 13][i & 3];
       api.observed(dst, src, count);
       assert.deepEqual([0, 4, 8].map(i => memory.getUint32(dst + i, true)),
@@ -41,7 +41,7 @@ for (const file of files) {
       }
       return totals;
     }
-    for (const count of [0, 1, 2, 7, 8, 127, 128, 129, 255, 256, 257, 513, 8191]) {
+    for (const count of [0, 1, 2, 7, 8, 15, 16, 17, 18, 19, 20, 127, 128, 129, 143, 144, 145, 255, 256, 257, 513, 8191]) {
       for (const [src, dst, fill] of [
         [start + 7, start + 5, i => (i * 19 + (i >>> 3) * 31) & 255],
         [start + 7, start, () => 10],
@@ -54,7 +54,7 @@ for (const file of files) {
         assert.deepEqual([0, 4, 8].map(i => memory.getUint32(dst + i, true)), want, file + ": " + name);
       }
     }
-    for (const count of [1, 128, 256]) {
+    for (const count of [1, 16, 17, 128, 256]) {
       bytes.fill(0x7e, start, start + 16);
       assert.throws(() => api[name](start, bytes.length - 16 * count + 1, count), WebAssembly.RuntimeError);
       assert.deepEqual([...bytes.subarray(start, start + 16)], Array(16).fill(0x7e));

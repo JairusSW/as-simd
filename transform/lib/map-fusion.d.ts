@@ -5,6 +5,8 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     scanRewrites: number;
     private readonly scanSchedule;
     private readonly scanTable;
+    private readonly scanBanks;
+    private readonly scanShortBatch;
     private readonly outputSchedule;
     private readonly reductionSchedule;
     private readonly batchByteCounts;

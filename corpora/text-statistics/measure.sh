@@ -33,6 +33,10 @@ elif [ "${5:-}" = table ]; then
   base=default
   candidates="table table-mixed"
   suite=text-statistics-table
+elif [ "${5:-}" = banks ]; then
+  base=default
+  candidates="banks2 banks4 short short-banks2"
+  suite=text-statistics-banks
 fi
 mkdir -p "$out"
 if [ "${5:-}" = shared ]; then

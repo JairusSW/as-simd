@@ -47,12 +47,45 @@ for target in "$@"; do
     schedule=batch
     if [ "$engine" = jsc ]; then schedule=batch-shared; fi
     (
-      unset AS_SIMD_SCAN_FUSION
+      unset AS_SIMD_SCAN_FUSION AS_SIMD_SCAN_BANKS
+      # Keep the control binary stable for both archived experiments.
+      if [ "${AS_SIMD_TEXT_BANKS:-0}" = 1 ] || [ "${AS_SIMD_TEXT_TABLE:-0}" = 1 ]; then
+        export AS_SIMD_SCAN_SHORT_BATCH=0
+      else
+        unset AS_SIMD_SCAN_SHORT_BATCH
+      fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
           --transform ./transform -o "$dir/default.wasm"
     )
-    cmp "$dir/$schedule.wasm" "$dir/default.wasm"
+    if [ "${AS_SIMD_TEXT_BANKS:-0}" = 1 ] || [ "${AS_SIMD_TEXT_TABLE:-0}" = 1 ] || \
+        [ "$arch" != arm64 ] || [ "$engine" = wago ]; then
+      cmp "$dir/$schedule.wasm" "$dir/default.wasm"
+    fi
+  fi
+  if [ "${AS_SIMD_TEXT_BANKS:-0}" = 1 ]; then
+    for item in banks2:2:0 banks4:4:0 short:1:1 short-banks2:2:1; do
+      profile=${item%%:*}
+      options=${item#*:}
+      banks=${options%:*}
+      short=${options#*:}
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SCAN_BANKS="$banks" AS_SIMD_SCAN_SHORT_BATCH="$short" \
+        "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
+        --transform ./transform -o "$dir/$profile.wasm"
+      if cmp -s "$dir/default.wasm" "$dir/$profile.wasm"; then
+        echo "Expected $profile to change the scan schedule for $target" >&2
+        exit 1
+      fi
+    done
+    if [ "$arch" = arm64 ] && [ "$engine" != wago ]; then
+      (
+        unset AS_SIMD_SCAN_FUSION AS_SIMD_SCAN_BANKS AS_SIMD_SCAN_SHORT_BATCH
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 \
+            --transform ./transform -o "$dir/selected.wasm"
+      )
+      cmp "$dir/short.wasm" "$dir/selected.wasm"
+    fi
   fi
   node corpora/text-statistics/check.mjs "$dir"/*.wasm
 done
@@ -60,4 +93,9 @@ for mode in 1 mixed batch; do
   AS_SIMD_SCAN_FUSION="$mode" "$asc" corpora/text-statistics/live.ts --config none \
     --enable simd -O3 --transform ./transform -o "$out/live-$mode.wasm"
 done
+if [ "${AS_SIMD_TEXT_BANKS:-0}" = 1 ]; then
+  AS_SIMD_SCAN_FUSION=batch AS_SIMD_SCAN_BANKS=2 AS_SIMD_SCAN_SHORT_BATCH=1 \
+    "$asc" corpora/text-statistics/live.ts --config none --enable simd -O3 --transform ./transform \
+    -o "$out/live-short-banks2.wasm"
+fi
 node corpora/text-statistics/check.mjs "$out"/live-*.wasm

@@ -91,6 +91,37 @@ orders.
 Pass `hand` as the fifth measurement argument for the batched handwritten
 comparison, or `shared` for the nested byte-class sweep on JavaScriptCore.
 
+## Batching short JSON and CSV inputs
+
+The ARM64 V8 and JavaScriptCore profiles now batch from 256 bytes.
+Each batch still handles at most 128 vectors, and the original scalar
+count handles any tail smaller than four vectors. The experiment also
+split the SIMD accumulators into two or four independent sets to test
+whether a shorter dependency chain helps the longer scans.
+
+At 1 KiB on M4 Max, the smaller batch reached these rates in MiB/s of
+input. Arrows compare against the prior schedule in both module orders.
+
+| Engine | Twitter JSON | CSV projection |
+| --- | ---: | ---: |
+| V8 | 6,090 → 16,062 (2.64×) | 6,693 → 21,357 (3.19×) |
+| JavaScriptCore | 5,272 → 17,029 (3.23×) | 5,905 → 27,794 (4.71×) |
+| Wago | 2,610 → 2,780 (1.07×) | 2,613 → 2,835 (1.09×) |
+
+At 64 KiB and 1 MiB, the shorter batches changed JavaScript throughput
+by at most 2.3% with one accumulator set. Two and four sets gave no
+consistent gain across the sizes and inputs. Wago retains the original
+batch. The AC-powered capture recorded background VM and compiler
+activity. [JSON samples](results/banks-arm64/json),
+[CSV samples](results/banks-arm64/csv).
+
+Build with `AS_SIMD_TEXT_BANKS=1` and pass `banks` as the fifth argument
+to the measurement script and the fourth argument to the reporter.
+This build retains the earlier binaries as the benchmark controls and
+checks that the ARM64 JavaScript defaults emit the measured short-batch
+modules. For a direct transform comparison, `AS_SIMD_SCAN_SHORT_BATCH`
+accepts `0` or `1`, and `AS_SIMD_SCAN_BANKS` accepts `1`, `2`, or `4`.
+
 ## Sharing a lookup across the JSON byte classes
 
 `AS_SIMD_SCAN_FUSION=batch-table` builds two nibble tables for the JSON
