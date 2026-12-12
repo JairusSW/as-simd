@@ -4,10 +4,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [modules = "build/json-short-prefix", receipts = join(modules, "results"), comparison = "guarded"] =
+const [modules = "build/json-short-prefix", receipts = join(modules, "results"), comparison = "guarded", model = "twitter"] =
   process.argv.slice(2);
-assert.ok(["guarded", "three-modes", "packed-swar"].includes(comparison));
-const input = readFileSync(join(modules, "upstream/assembly/__benches__/payloads/twitter.min.json"));
+const parseOnly = comparison === "word-parse-only";
+const wordWriter = comparison === "word-writer" || parseOnly;
+assert.ok(wordWriter || ["guarded", "three-modes", "packed-swar"].includes(comparison));
+const stages = wordWriter ? "build/json-packed-strings" : modules;
+const input = readFileSync(join(stages, "upstream/assembly/__benches__/payloads", model + ".min.json"));
 const hash = data => createHash("sha256").update(data).digest("hex");
 const inputHash = hash(input);
 const median = values => values.toSorted((a, b) => a - b)[4];
@@ -17,16 +20,17 @@ const read = file => {
 };
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(node|bun)-([0-4]|swar|swar-packed)-forward\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(node|bun)-([0-4]|swar|swar-packed|clean|stream|hybrid|default)-forward\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   const [, runtime, profile] = match;
-  const base = comparison === "guarded" ? "0" : comparison === "three-modes" ? "plain" : "swar";
-  const hashes = [base, profile].map(name => hash(readFileSync(join(modules, `twitter-${name}.wasm`))));
+  const base = wordWriter || comparison === "guarded" ? "0" : comparison === "three-modes" ? "plain" : "swar";
+  const hashes = [base, profile].map(name => hash(readFileSync(join(modules, `${model}-${name}.wasm`))));
   const forward = read(file);
   const reverse = read(file.replace("-forward.", "-reverse."));
-  assert.equal(forward.length, 2);
-  assert.equal(reverse.length, 2);
-  for (const phase of ["parse", "serialize"]) {
+  const phases = parseOnly ? ["parse"] : ["parse", "serialize"];
+  assert.equal(forward.length, phases.length);
+  assert.equal(reverse.length, phases.length);
+  for (const phase of phases) {
     const [a, b] = [forward, reverse].map(rows => rows.find(row => row.phase === phase));
     [a, b].forEach((row, order) => {
       assert.equal(row.inputSha256, inputHash);

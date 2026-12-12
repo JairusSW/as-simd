@@ -86,3 +86,51 @@ Canada, use `JSON_WAGO_MODELS=canada JSON_WAGO_PROFILES="control gp simd both"`.
 Run `node corpora/json-as/packed-strings/verify.mjs "$arch" v8 simd` to
 compare the automatic writer body with its handwritten counterpart and
 rerun the correctness check.
+
+## Packed words with SIMD disabled
+
+At `-O3`, the ARM64 and untargeted SIMD-free profiles recognize the
+checked json-as string writers and use two packed paths. A clean string
+with disjoint, in-bounds spans is scanned with 64-bit words and copied in
+one operation. On a failed scan the range writer still handles its
+32-byte ASCII loop and tail with packed words. It checks the upper
+eight bytes of each 16-byte store before writing the lower eight to
+preserve partial writes on traps.
+
+Complete typed model serialization on M4, measured in MiB/s of source
+JSON. Each entry pairs the new schedule with the previous SIMD-free
+default. Both engines ran the same Wasm modules.
+
+| Model | V8 | JavaScriptCore |
+| --- | ---: | ---: |
+| Twitter | 128 → 346 (2.70×) | 147 → 403 (2.74×) |
+| CITM Catalog | 695 → 2,013 (2.89×) | 789 → 2,165 (2.75×) |
+| Canada | 577 → 586 (1.01×) | 550 → 607 (1.10×) |
+
+All models passed the independent typed projection and exact serialized
+output checks. Parse-only runs in fresh instances stayed within 3.1%
+of the previous build on both engines. The automatic binaries matched
+the timed hybrid binaries byte for byte and validated with SIMD disabled.
+Pinned ARM64 Wago still exhausted GP registers before running the
+complete Twitter module.
+
+### Reproduce the packed-word runs
+
+```sh
+npm run build:transform
+sh corpora/json-as/packed-strings/build-words.sh arm64 twitter citm_catalog canada
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed JSON writers' -- \
+  sh corpora/json-as/packed-strings/measure-words.sh twitter citm_catalog canada
+AS_SIMD_JSON_PARSE_ONLY=1 python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON parse checks' -- \
+  sh corpora/json-as/packed-strings/measure-words.sh twitter citm_catalog canada
+out=build/json-word-writer
+for model in twitter citm_catalog canada; do
+  node corpora/json-as/string-entry/report-guarded.mjs "$out/modules" "$out/results-$model" word-writer "$model"
+  node corpora/json-as/string-entry/report-guarded.mjs "$out/modules" "$out/parse-only-$model" word-parse-only "$model"
+done
+```
+
+Set `AS_SIMD_JSON_STRING_WORDS=0` to select the previous SIMD-free
+writer, or use `clean`, `stream`, or `hybrid` for explicit comparisons.
+[Serialization samples](word-results), [parse-only samples](word-parse-results),
+[Twitter schedule sweep](word-screen-results).
