@@ -122,7 +122,7 @@ function countPredicate(value: number, accumulator: number): b.UnaryInfo | undef
 }
 
 function reductionLoop(seed: number, init: number, expr: number, allowCount: boolean) {
-  const loop = countedLoop(init, expr);
+  const loop = countedLoop(init, expr, true);
   const initial = node<b.LocalSetInfo>(seed, b.LocalSetId);
   if (!loop || !initial || initial.isTee) return;
   const type = b.getExpressionType(initial.value);
@@ -142,10 +142,10 @@ function reductionLoop(seed: number, init: number, expr: number, allowCount: boo
   const inputs = vectorInputs(expression);
   if (count) inputs?.reads.add(update.index);
   if (!inputs || inputs.loads.length !== 1 || !inputs.reads.has(update.index)) return;
-  const read = binary(inputs.loads[0].ptr, b.AddInt32);
-  const source = read && local(read.left);
-  if (source === undefined || !read || !scale(read.right, loop.index)) return;
-  return { ...loop, source, offset: undefined, accumulator: update.index, value: update.value, seed, reads: inputs.reads, mask };
+  const address = mapAddress(inputs.loads[0].ptr, loop.index);
+  if (!address || address.offset !== undefined) return;
+  return { ...loop, source: address.pointer, offset: undefined, accumulator: update.index,
+    value: update.value, seed, reads: inputs.reads, mask };
 }
 
 type ReductionLoop = NonNullable<ReturnType<typeof reductionLoop>>;
@@ -564,6 +564,22 @@ function sumByteLanes(m: b.Module, vector: number, scratch: number): number {
   return m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3)));
 }
 
+function bytePairSum(tail: ReductionLoop) {
+  const add = binary(tail.value, b.AddVecI32x4);
+  if (!add) return;
+  const readsAccumulator = (expr: number) => node<b.LocalGetInfo>(expr, b.LocalGetId)?.index === tail.accumulator;
+  const widen = node<b.UnaryInfo>(readsAccumulator(add.left) ? add.right :
+    readsAccumulator(add.right) ? add.left : 0, b.UnaryId);
+  const signed = widen?.op === b.ExtAddPairwiseSVecI16x8ToI32x4;
+  if (!widen || (!signed && widen.op !== b.ExtAddPairwiseUVecI16x8ToI32x4)) return;
+  const halves = node<b.UnaryInfo>(widen.value, b.UnaryId);
+  if (halves?.op !== (signed ? b.ExtAddPairwiseSVecI8x16ToI16x8 : b.ExtAddPairwiseUVecI8x16ToI16x8)) return;
+  const inputs = vectorInputs(halves.value);
+  if (inputs?.loads.length === 1 && !inputs.reads.has(tail.accumulator))
+    return { input: halves.value, signed };
+  return undefined;
+}
+
 /** Elide the intermediate traffic for adjacent pointwise passes. */
 export class VectorMapFusion extends ExpressionRewriter {
   rewrites = 0;
@@ -580,6 +596,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
   private readonly batchByteCounts: boolean;
+  private readonly batchByteSums: boolean;
   private readonly packCounts: boolean;
   private readonly extraReductions: boolean;
   private temporaryReadCounts?: LocalReadCounts;
@@ -614,9 +631,10 @@ export class VectorMapFusion extends ExpressionRewriter {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
-    const statisticsPreset = target === "arm64" ? speedBuild && knownEngine ? "batch" : "pack" : "1";
+    const statisticsPreset = target === "arm64" ? speedBuild && knownEngine ? "batch-sum" : "pack" : "1";
     const statistics = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ?? statisticsPreset;
-    this.batchByteCounts = statistics === "batch";
+    this.batchByteSums = statistics === "batch-sum";
+    this.batchByteCounts = statistics === "batch" || this.batchByteSums;
     this.packCounts = statistics === "pack" || this.batchByteCounts;
     this.extraReductions = this.packCounts || statistics === "1";
     const forward = process.env["AS_SIMD_MAP_FORWARD"];
@@ -1174,6 +1192,11 @@ export class VectorMapFusion extends ExpressionRewriter {
       ? reductions.filter(tail => tail.mask?.op === b.BitmaskVecI8x16)
         .map(tail => [tail, { sum: slot(b.v128), fullLaneMask: isByteMask(tail.mask!.value) }] as const)
       : []);
+    const byteSums = new Map(this.batchByteSums && this.reductionSchedule === "4"
+      ? reductions.flatMap(tail => {
+        const sum = bytePairSum(tail);
+        return sum ? [[tail, { ...sum, register: slot(b.v128) }] as const] : [];
+      }) : []);
     const emit = (offset: number, lane?: number): number[] => {
       const load = (source: number) => m.v128.load(offset, 1, get(inputs.get(source)!));
       const prepare: number[] = [];
@@ -1205,6 +1228,13 @@ export class VectorMapFusion extends ExpressionRewriter {
             return m.local.set(bytes.sum, bytes.fullLaneMask ? m.i8x16.sub(sum, mask) :
               m.i8x16.add(sum, m.i8x16.shr_u(mask, c(7))));
           }
+          const words = lane === undefined ? undefined : byteSums.get(reduction);
+          if (words) {
+            const value = substitute.replace(words.input, [getMapped()]);
+            const widened = words.signed ? m.i16x8.extadd_pairwise_i8x16_s(value) :
+              m.i16x8.extadd_pairwise_i8x16_u(value);
+            return m.local.set(words.register, m.i16x8.add(m.local.get(words.register, b.v128), widened));
+          }
           const predicate = lane === undefined ? undefined : packed.get(reduction)?.[lane];
           return reduceVector(m, substitute, reduction, getMapped(), predicate);
         }),
@@ -1221,18 +1251,26 @@ export class VectorMapFusion extends ExpressionRewriter {
       m.br(group, more()),
     ]));
     const grouped: number[] = [];
-    if (byteCounts.size) {
-      const batch = label + "-batch-counts";
-      const stop = slot(b.i32), scratch = slot(b.v128);
-      // Each lane increases by at most one per block. Flush every 128
-      // blocks, or finish the last complete group, before bytes can wrap.
+    if (byteCounts.size || byteSums.size) {
+      const batch = label + (byteSums.size ? "-batch-sums" : "-batch-counts");
+      const stop = slot(b.i32);
+      const scratch = byteCounts.size ? slot(b.v128) : 0;
+      const accumulators = [...byteCounts.values()].map(({ sum }) => sum)
+        .concat([...byteSums.values()].map(({ register }) => register));
+      // In 128 blocks a predicate lane reaches at most 128. Halfword
+      // sums of byte pairs stay in [-32768, 32512] or [0, 65280].
       grouped.push(m.if(fourRemaining(), m.loop(batch, m.block(null, [
-        ...[...byteCounts.values()].map(({ sum }) => m.local.set(sum, m.v128.const(Array(16).fill(0)))),
+        ...accumulators.map(index => m.local.set(index, m.v128.const(Array(16).fill(0)))),
         m.local.set(stop, m.select(m.i32.gt_u(get(remaining), c(128)),
           m.i32.sub(get(remaining), c(128)), m.i32.and(get(remaining), c(3)))),
         makeGroup(() => m.i32.ne(get(remaining), get(stop))),
         ...[...byteCounts].map(([tail, { sum }]) => m.local.set(tail.accumulator,
           m.i32.add(get(tail.accumulator), sumByteLanes(m, m.local.get(sum, b.v128), scratch)))),
+        ...[...byteSums].map(([tail, { signed, register }]) => {
+          const halves = m.local.get(register, b.v128);
+          const words = signed ? m.i32x4.extadd_pairwise_i16x8_s(halves) : m.i32x4.extadd_pairwise_i16x8_u(halves);
+          return m.local.set(tail.accumulator, m.i32x4.add(m.local.get(tail.accumulator, b.v128), words));
+        }),
         m.br(batch, fourRemaining()),
       ]))));
     } else if (reductions.length && this.reductionSchedule === "4") {

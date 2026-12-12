@@ -338,8 +338,7 @@ including fallback paths. [Native V8 instruction counts](../results/x64-map-stat
 
 ### Batching byte predicate counts
 
-The ARM64 V8, JavaScriptCore, and Wago speed profiles use
-`AS_SIMD_MAP_EXTRA_REDUCTIONS=batch` by default. It accumulates byte predicates in
+`AS_SIMD_MAP_EXTRA_REDUCTIONS=batch` accumulates byte predicates in
 SIMD byte lanes for up to 128 vectors at a time. A full-lane comparison
 mask can be subtracted directly. Other byte masks contribute their
 high bits, extracted with a lane shift. Each batch ends with one
@@ -378,6 +377,33 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused byte statistics' -- \
   arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER" 65536 1048576 4194304
 node corpora/map-fusion/report.mjs build/twitter.min.json "$out"
 ```
+
+### Batching byte sums with predicate counts
+
+The ARM64 V8, JavaScriptCore, and Wago speed profiles select
+`AS_SIMD_MAP_EXTRA_REDUCTIONS=batch-sum`. When the original code
+widens pairs of bytes to halfwords and then to words on each
+iteration, the transform accumulates the pairs in halfword lanes
+and widens once per batch. Up to 128 unsigned pairs fit in
+`0..65280`. Signed pairs fit in `-32768..32512`. The flush adds into
+the original wrapping word lanes, and recurrences that read their
+own accumulator still use their original order.
+
+At 1 MiB on M4 Max, luma measured the following in MiB/s of input.
+The baseline is the prior byte count schedule, built from the same
+source. The gains persisted at 64 KiB and 4 MiB.
+
+| Engine | Batched counts | Batched counts and sums | vs counts | vs plain SIMD | vs handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 19,681 | 29,724 | 1.51× | 3.61× | 2.01× |
+| JavaScriptCore | 28,710 | 33,959 | 1.18× | 3.74× | 2.48× |
+| Wago | 21,743 | 22,538 | 1.04× | 2.29× | 1.32× |
+
+The run used AC power with a background VM and concurrent test
+activity. Use the commands above with `statistics-sum` in the build,
+sweep, and output directory. The tests include dense signed and
+unsigned sums across batch boundaries, a recurrence with a live
+accumulator, and trapping memory spans. [Paired samples](statistics-sum-results/arm64).
 
 ## Throughput
 

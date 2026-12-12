@@ -38,3 +38,45 @@ export function rawSignCount(dst: usize, a: usize, b: usize, blocks: u32): u32 {
   }
   return hits;
 }
+
+export function signedByteSum(dst: usize, a: usize, b: usize, blocks: u32): i32 {
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, v128.and(v128.load(a + offset), v128.load(b + offset)));
+  }
+  let sum = i32x4.splat(0x7fffff00);
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const value = v128.load(dst + (usize(i) << 4));
+    const words = i32x4.extadd_pairwise_i16x8_s(i16x8.extadd_pairwise_i8x16_s(value));
+    sum = i32x4.add(sum, words);
+  }
+  return i32x4.extract_lane(sum, 1) + 3 * i32x4.extract_lane(sum, 3);
+}
+
+export function unsignedByteSum(dst: usize, a: usize, b: usize, blocks: u32): i32 {
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, v128.and(v128.load(a + offset), v128.load(b + offset)));
+  }
+  let sum = i32x4.splat(0x7fffff00);
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const value = v128.load(dst + (usize(i) << 4));
+    const words = i32x4.extadd_pairwise_i16x8_u(i16x8.extadd_pairwise_i8x16_u(value));
+    sum = i32x4.add(sum, words);
+  }
+  return i32x4.extract_lane(sum, 1) + 3 * i32x4.extract_lane(sum, 3);
+}
+
+export function recursiveByteSum(dst: usize, a: usize, b: usize, blocks: u32): i32 {
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, v128.and(v128.load(a + offset), v128.load(b + offset)));
+  }
+  let sum = i32x4.splat(0x7fffff00);
+  for (let i: u32 = 0; i < blocks; ++i) {
+    const value = v128.and(sum, v128.load(dst + (usize(i) << 4)));
+    const words = i32x4.extadd_pairwise_i16x8_u(i16x8.extadd_pairwise_i8x16_u(value));
+    sum = i32x4.add(sum, words);
+  }
+  return i32x4.extract_lane(sum, 1);
+}

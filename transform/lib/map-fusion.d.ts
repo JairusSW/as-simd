@@ -7,6 +7,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly outputSchedule;
     private readonly reductionSchedule;
     private readonly batchByteCounts;
+    private readonly batchByteSums;
     private readonly packCounts;
     private readonly extraReductions;
     private temporaryReadCounts?;

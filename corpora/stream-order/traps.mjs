@@ -70,6 +70,10 @@ for (const name of Object.keys(variants[0]).filter(
           return [args, count];
         })),
     );
+    if (name === "signedByteSum" || name === "unsignedByteSum") {
+      const value = name === "signedByteSum" ? 0x80 : 0xff;
+      cases.push(...[128, 129, 256, 257].map(count => [[1, 70003, 140005], count, value]));
+    }
   }
   if (sparseInputs) {
     const length = 16 * 257;
@@ -96,7 +100,9 @@ for (const name of Object.keys(variants[0]).filter(
       const start = size - windowSize;
       const region = new Uint8Array(api.memory.buffer, start, windowSize);
       for (let i = 0; i < region.length; i++) region[i] = (i * 11 + 19) & 255;
-      if (sparse === "equal-parity" || sparse === "dense-parity-tail") {
+      if (typeof sparse === "number") {
+        for (const src of offsets.slice(1)) region.fill(sparse, src, src + count * 16);
+      } else if (sparse === "equal-parity" || sparse === "dense-parity-tail") {
         const equalBlocks = sparse === "equal-parity" ? count : (count >>> 2) * 3;
         region.copyWithin(offsets[2], offsets[1], offsets[1] + equalBlocks * 16);
       } else if (sparse === "probes") {
