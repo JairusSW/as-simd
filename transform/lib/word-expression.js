@@ -7,6 +7,7 @@ import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation } from "./float-words.js";
 import { fuseWordMaps, wordMapOffset } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
+import { halfwordDotWeights, packedHalfwordDot } from "./word-halfword-dot.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers } from "./word-helpers.js";
@@ -564,6 +565,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const affineFusion = residualFusion || broadcastMode === "affine";
     const broadcastMultiply = affineFusion || broadcastMode === "1";
     const byteDots = wordProfileEnabled("AS_SIMD_WORD_BYTE_DOT");
+    const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ??
+        (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
     const halfwordScalars = broadcastMultiply || broadcastMode === "0";
     const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
     const unaryPermutations = new Map();
@@ -1007,6 +1010,28 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     if (arity !== expr.args.length)
                         return;
                     const floating = floats && floatOperation(method);
+                    if (halfwordDots && method === "dot<i16>") {
+                        const constructor = injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings;
+                        const weights = (candidate) => candidate instanceof CallExpression
+                            ? halfwordDotWeights(candidate, laneCall(candidate)?.[0] === "splat<i16>", constructor)
+                            : undefined;
+                        const leftWeights = weights(expr.args[0]);
+                        const plan = leftWeights ?? weights(expr.args[1]);
+                        if (plan) {
+                            const left = match(expr.args[0], bindings);
+                            const right = left && match(expr.args[1], bindings);
+                            if (!left || !right)
+                                return;
+                            const input = leftWeights ? right : left;
+                            floats?.publish();
+                            const name = "w" + steps.length;
+                            const lo = packedHalfwordDot(plan, input + "lo", name + "a", prefix);
+                            const hi = packedHalfwordDot(plan, input + "hi", name + "b", prefix);
+                            steps.push(`${lo.steps} ${hi.steps} const ${name}lo = ${lo.value}; const ${name}hi = ${hi.value}; ` +
+                                `${prefix}.publishLanePair<u32>(${name}lo, ${name}hi);`);
+                            return name;
+                        }
+                    }
                     if (byteDots && method === "narrow<i32>") {
                         const dot = narrowedByteDot(expr.args, call => laneCall(call)?.[0], injected.includes("i16x8"));
                         if (dot) {

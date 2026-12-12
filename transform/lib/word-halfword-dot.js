@@ -1,0 +1,43 @@
+import { IdentifierExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+export function halfwordDotWeights(expr, splat, constructor) {
+    if (expr.typeArguments?.length)
+        return;
+    const construct = constructor && expr.expression instanceof IdentifierExpression &&
+        expr.expression.text === "i16x8" && expr.args.length === 8;
+    if (!construct && (!splat || expr.args.length !== 1))
+        return;
+    const values = [];
+    for (const arg of expr.args) {
+        const negative = arg instanceof UnaryPrefixExpression && arg.operator === 82;
+        const literal = negative ? arg.operand : arg;
+        if (!(literal instanceof IntegerLiteralExpression))
+            return;
+        const value = i64_to_f64(literal.value) * (negative ? -1 : 1);
+        if (value < -32768 || value > 32767)
+            return;
+        values.push(value);
+    }
+    const [a, b = a] = values;
+    if (values.some((weight, lane) => weight !== (lane % 2 === 0 ? a : b)))
+        return;
+    return [a, b];
+}
+export function packedHalfwordDot(weights, input, name, prefix) {
+    if (weights.every(weight => weight === 0))
+        return { steps: "", value: "0" };
+    const repeat = (word) => "0x" + (word | (word << 32n)).toString(16);
+    const sign = (weight) => weight < 0 ? 0x7fffn : 0x8000n;
+    const xor = repeat(sign(weights[0]) | (sign(weights[1]) << 16n));
+    const bias = repeat(BigInt(weights.reduce((sum, weight) => sum + Math.abs(weight) * (weight < 0 ? 32767 : 32768), 0)));
+    const shifted = ["", " >> 16"];
+    const parts = weights.map((weight, lane) => ({
+        factor: Math.abs(weight),
+        select: `((${name}${shifted[lane]}) & 0x0000ffff0000ffff)`,
+    })).filter(part => part.factor !== 0);
+    const multiply = (terms, factor) => factor === 1
+        ? terms.join(" + ") : `((${terms.join(" + ")}) * ${factor})`;
+    const sum = parts.length === 2 && parts[0].factor === parts[1].factor
+        ? multiply(parts.map(part => part.select), parts[0].factor)
+        : parts.map(part => multiply([part.select], part.factor)).join(" + ");
+    return { steps: `const ${name} = ${input} ^ ${xor};`, value: `${prefix}.unbiasPackedDot<u32>(${sum}, ${bias})` };
+}
