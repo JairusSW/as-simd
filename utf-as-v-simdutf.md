@@ -27,6 +27,39 @@ Each cell gives stock utf-as / default as-simd / native simdutf valid input in M
 
 Captured December 12, 2026 on AC power with an active background VM. The Wasm builds used the same utf-as v0.4.0 source and AssemblyScript 0.28.20 with the transform at `5f8706b5`. Node 26.4.0 ran V8 and Bun 1.4.0 ran JavaScriptCore. Native simdutf v9.5.1 selected its `arm64` backend. Every implementation matched the expected output bytes and length before timing. Rates are based on the forward and reverse nine-sample medians. The harness and rate calculation are described below. [M4 raw samples](corpora/utf-as/native-simdutf/results/current-arm64)
 
+### AMD Ryzen 7 7800X3D
+
+The default AMD64 profile beat native simdutf’s valid-input API on
+ASCII and Canada JSON in UTF-16 → UTF-8. V8 reached **1.12×** native
+on ASCII and **1.14×** on Canada JSON. JavaScriptCore reached
+**1.17×** and **1.08×**, respectively. Native led on all five
+decoding inputs and on supplementary characters, Twitter JSON, and
+Chinese HTML encoding.
+
+Each cell gives stock utf-as / default as-simd / native simdutf valid
+input in MiB/s of input.
+
+| Direction | Input | V8 | JavaScriptCore |
+| --- | --- | ---: | ---: |
+| UTF-8 → UTF-16 | ASCII | 31,284 / 31,187 / 37,418 | 27,020 / 32,183 / 37,553 |
+| UTF-8 → UTF-16 | Supplementary | 2,090 / 2,294 / 6,110 | 2,024 / 2,096 / 6,769 |
+| UTF-8 → UTF-16 | Canada JSON | 29,181 / 28,439 / 32,061 | 26,543 / 29,293 / 36,909 |
+| UTF-8 → UTF-16 | Twitter JSON | 9,605 / 10,494 / 16,326 | 10,054 / 11,005 / 16,090 |
+| UTF-8 → UTF-16 | Chinese HTML | 6,507 / 6,954 / 11,543 | 6,832 / 7,084 / 11,602 |
+| UTF-16 → UTF-8 | ASCII | 27,772 / 68,127 / 60,910 | 36,897 / 66,857 / 57,304 |
+| UTF-16 → UTF-8 | Supplementary | 1,043 / 1,061 / 6,120 | 1,091 / 1,063 / 5,271 |
+| UTF-16 → UTF-8 | Canada JSON | 26,960 / 67,175 / 59,064 | 35,476 / 65,814 / 61,179 |
+| UTF-16 → UTF-8 | Twitter JSON | 15,450 / 17,772 / 30,715 | 21,755 / 20,667 / 30,866 |
+| UTF-16 → UTF-8 | Chinese HTML | 14,709 / 16,704 / 23,312 | 19,118 / 18,017 / 24,168 |
+
+Captured December 12, 2026 on Hub with background desktop activity.
+The Wasm builds used the same sources and AssemblyScript revision as
+the M4 capture. Node 26.10.0 ran V8, Bun 1.3.14 ran JavaScriptCore,
+and GCC 13.3 built native simdutf v9.5.1, which selected its
+`icelake` backend. Both engines passed byte and length checks on
+each input before timing. The launch used Hub’s shared lock and the
+persistent SSH socket. [Ryzen raw samples](corpora/utf-as/native-simdutf/results/current-x64)
+
 ### Wago
 
 An earlier paired Ryzen run raised Wago’s UTF-8 decoding throughput from **2,044 to 9,365 MiB/s** for an ASCII heading followed by a supplementary run and from **2,483 to 6,575 MiB/s** for alternating runs. That batch measured stock utf-as against the optional fused decoder. The native simdutf comparison uses the batched V8 and JavaScriptCore harness. [Wago decoder measurements](corpora/utf-as/widen-loads/README.md)
