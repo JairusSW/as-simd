@@ -221,10 +221,10 @@ background activity recorded in the JavaScript receipts.
 
 ARM64 and x64 speed profiles for V8, JavaScriptCore, and Wago forward
 two dependent maps into a vector summary and an independent 16-bit
-lane count over the final output. ARM64 selects packing and x64
-selects direct scalar counts. An architecture target alone, including
-`AS_SIMD_TARGET=native`, selects this schedule with no engine override.
-Set `AS_SIMD_MAP_FORWARD_REDUCE=0` to disable the rule.
+lane count over the final output. The first ARM64 defaults selected
+packing, and x64 selects direct scalar counts. An architecture target
+alone, including `AS_SIMD_TARGET=native`, still selects these schedules.
+Set `AS_SIMD_MAP_FORWARD_REDUCE=0` to disable the trailing-statistics rule.
 
 The selected defaults measured the following at 1 MiB. These rates
 come from the direct plain-SIMD comparison.
@@ -265,10 +265,10 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --statistics
 ```
 
 Use the current Wago stream runner and the host's handoff interval.
-To reproduce the default-profile builds, set
-`AS_SIMD_FORWARD_STATS_PROFILE=selected` and use a separate output
-directory. The control in that comparison disables only the
-trailing-statistics rule.
+To reproduce the archived ARM64 default-profile builds, use revision
+`0dd285ef`, set `AS_SIMD_FORWARD_STATS_PROFILE=selected`, and use a
+separate output directory. The control in that comparison disables
+only the trailing-statistics rule.
 
 Set `AS_SIMD_FORWARD_STATS_PROFILE=portable` to build the same Wasm
 for each runtime with the architecture and engine unset. At 1 MiB on
@@ -283,6 +283,37 @@ At 1 MiB on Ryzen, the same portable scalar-count build reached
 16,481–19,094 MiB/s on JavaScriptCore (2.19–2.28×). Wago reached
 9,795–10,739 MiB/s (2.37–2.51×).
 [Portable Ryzen samples](forward-results/x64-statistics-portable).
+
+#### Halfword counts in forwarded maps
+
+The ARM64 V8, JavaScriptCore, and Wago speed profiles now accumulate
+halfword predicate counts for up to 128 vectors before widening
+and summing the lane totals. Both output stores remain in the fused
+loop. The grouped loop has no scalar population counts, and the
+tail still uses the original per-vector count. Tests cover full-lane
+comparison masks, arbitrary sign bits, overlapping spans, and
+memory traps.
+
+At 1 MiB on M4 Max, the paired packed → batched measurements were as
+follows, in MiB/s per input stream.
+
+| Engine | PCM statistics | Luminance statistics |
+| --- | ---: | ---: |
+| V8 | 23,366 → 25,035 | 24,427 → 25,032 |
+| JavaScriptCore | 21,194 → 24,105 | 23,898 → 26,452 |
+| Wago | 13,119 → 16,156 | 13,682 → 16,966 |
+
+Both workloads improved at 4 KiB, 64 KiB, 1 MiB, and 4 MiB. At
+1 MiB the batched builds reached 2.59–3.25× plain SIMD and
+1.41–1.65× handwritten SIMD across the engines. The M4 ran on
+AC power with background VM and desktop activity.
+[Paired samples](forward-results/arm64-statistics-batched).
+
+Use the statistics commands above with
+`AS_SIMD_FORWARD_STATS_PROFILE=batched` and
+`AS_SIMD_FANOUT_MODULES=build/map-forward-batched`. The `control`
+build uses `pack`, and the candidate uses `batch-sum` for
+`AS_SIMD_MAP_FORWARD_REDUCE`.
 
 ## Independent output passes
 

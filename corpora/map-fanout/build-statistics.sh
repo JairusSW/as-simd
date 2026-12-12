@@ -5,7 +5,7 @@ out=${AS_SIMD_FANOUT_MODULES:-build/map-forward-statistics}
 profile=${AS_SIMD_FORWARD_STATS_PROFILE:-experimental}
 asc=node_modules/.bin/asc
 mkdir -p "$out"
-for reduce in 0 1; do
+for reduce in 0 1 batch-sum; do
   AS_SIMD_MAP_FORWARD=grouped AS_SIMD_MAP_FORWARD_REDUCE="$reduce" \
     "$asc" corpora/map-fanout/statistics-live.ts --config none --enable simd -O3 \
     --transform ./transform -o "$out/live-$reduce.wasm" --textFile "$out/live-$reduce.wat"
@@ -20,7 +20,13 @@ if ! awk '
   echo "Expected only the independent statistic inside the forwarded loop" >&2
   exit 1
 fi
-node corpora/map-fanout/check.mjs "$out/live-0.wasm" "$out/live-1.wasm"
+awk '
+  /loop .*as-simd-outputs-group-batch-counts$/ { batch = 1 }
+  batch && /i16x8.shr_u/ { extracted = 1 }
+  /br_if .*as-simd-outputs-group-batch-counts$/ { batch = 0 }
+  END { exit !extracted }
+' "$out/live-batch-sum.wat"
+node corpora/map-fanout/check.mjs "$out/live-0.wasm" "$out/live-1.wasm" "$out/live-batch-sum.wasm"
 for target in "$@"; do
   dir="$out/$target"
   mkdir -p "$dir"
@@ -42,6 +48,11 @@ for target in "$@"; do
           control|default) unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_ALIASES ;;
         esac
         if [ "$variant" = default ]; then unset AS_SIMD_MAP_FORWARD_REDUCE; fi
+      elif [ "$profile" = batched ]; then
+        case "$variant" in
+          control) export AS_SIMD_MAP_FORWARD_REDUCE=pack ;;
+          default) export AS_SIMD_MAP_FORWARD_REDUCE=batch-sum ;;
+        esac
       elif [ "$profile" = portable ]; then
         unset AS_SIMD_TARGET AS_SIMD_ENGINE AS_SIMD_MAP_FORWARD_JOIN AS_SIMD_MAP_FORWARD_ALIASES
         if [ "$variant" = control ]; then unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_REDUCE; fi
@@ -53,11 +64,11 @@ for target in "$@"; do
   for variant in control packed default; do
     case "$variant" in
       control)
-        if [ "$profile" != experimental ]; then continue; fi
-        expected=0 ;;
+        case "$profile" in experimental) expected=0 ;; batched) expected=1 ;; *) continue ;; esac ;;
       packed) expected=1 ;;
       default)
-        if [ "$profile" = selected ] && [ "${target%-*}" = arm64 ]; then expected=1; else expected=4; fi ;;
+        if [ "$profile" = batched ] || { [ "$profile" = selected ] && [ "${target%-*}" = arm64 ]; }; then expected=0
+        else expected=4; fi ;;
     esac
     if ! awk -v expected="$expected" '
       /loop .*as-simd-outputs-group$/ { active = 1; loads = 0; stores = 0; counts = 0 }

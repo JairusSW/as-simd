@@ -219,14 +219,17 @@ function scanLoop(init, expr) {
 const byteComparisons = new Set([b.EqVecI8x16, b.NeVecI8x16,
     b.LtSVecI8x16, b.LtUVecI8x16, b.LeSVecI8x16, b.LeUVecI8x16,
     b.GtSVecI8x16, b.GtUVecI8x16, b.GeSVecI8x16, b.GeUVecI8x16]);
-function isByteMask(expr) {
+const halfwordComparisons = new Set([b.EqVecI16x8, b.NeVecI16x8,
+    b.LtSVecI16x8, b.LtUVecI16x8, b.LeSVecI16x8, b.LeUVecI16x8,
+    b.GtSVecI16x8, b.GtUVecI16x8, b.GeSVecI16x8, b.GeUVecI16x8]);
+function isLaneMask(expr, comparisons = byteComparisons) {
     const value = node(expr, b.BinaryId);
     if (value)
-        return byteComparisons.has(value.op) ||
+        return comparisons.has(value.op) ||
             ([b.AndVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
-                isByteMask(value.left) && isByteMask(value.right));
+                isLaneMask(value.left, comparisons) && isLaneMask(value.right, comparisons));
     const unary = node(expr, b.UnaryId);
-    return unary?.op === b.NotVec128 && isByteMask(unary.value);
+    return unary?.op === b.NotVec128 && isLaneMask(unary.value, comparisons);
 }
 function splatByte(expr) {
     const splat = node(expr, b.UnaryId);
@@ -567,8 +570,7 @@ function reduceVector(m, replace, tail, value, predicate) {
 function flushPackedReductions(m, packed) {
     return [...packed].map(([tail, masks]) => m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), packedMaskCount(m, tail.mask.op, masks.map(mask => m.local.get(mask, b.v128))))));
 }
-function sumByteLanes(m, vector, scratch) {
-    const words = m.i32x4.extadd_pairwise_i16x8_u(m.i16x8.extadd_pairwise_i8x16_u(vector));
+function sumWordLanes(m, words, scratch) {
     const lane = (i) => m.i32x4.extract_lane(i === 0 ? m.local.tee(scratch, words, b.v128) :
         m.local.get(scratch, b.v128), i);
     return m.i32.add(m.i32.add(lane(0), lane(1)), m.i32.add(lane(2), lane(3)));
@@ -590,6 +592,75 @@ function bytePairSum(tail) {
     if (inputs?.loads.length === 1 && !inputs.reads.has(tail.accumulator))
         return { input: halves.value, signed };
     return undefined;
+}
+function batchReductions(m, replace, reductions, slot, options) {
+    const pending = new Map();
+    let scratch;
+    let hasSums = false;
+    for (const tail of reductions) {
+        const mask = tail.mask;
+        const halfwords = mask?.op === b.BitmaskVecI16x8;
+        if (mask && (mask.op === b.BitmaskVecI8x16 || (options.halfwords && halfwords))) {
+            const register = slot(b.v128);
+            const save = scratch ??= slot(b.v128);
+            const lanes = halfwords ? m.i16x8 : m.i8x16;
+            const fullMask = isLaneMask(mask.value, halfwords ? halfwordComparisons : byteComparisons);
+            pending.set(tail, {
+                register,
+                update(input) {
+                    const flags = replace.replace(mask.value, [input]);
+                    const sum = m.local.get(register, b.v128);
+                    return m.local.set(register, fullMask ? lanes.sub(sum, flags) :
+                        lanes.add(sum, lanes.shr_u(flags, m.i32.const(halfwords ? 15 : 7))));
+                },
+                flush() {
+                    const sum = m.local.get(register, b.v128);
+                    const halves = halfwords ? sum : m.i16x8.extadd_pairwise_i8x16_u(sum);
+                    const words = m.i32x4.extadd_pairwise_i16x8_u(halves);
+                    return m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), sumWordLanes(m, words, save)));
+                },
+            });
+            continue;
+        }
+        const sum = options.sums && bytePairSum(tail);
+        if (!sum)
+            continue;
+        const register = slot(b.v128);
+        hasSums = true;
+        pending.set(tail, {
+            register,
+            update(input) {
+                const value = replace.replace(sum.input, [input]);
+                const pairs = sum.signed ? m.i16x8.extadd_pairwise_i8x16_s(value) :
+                    m.i16x8.extadd_pairwise_i8x16_u(value);
+                return m.local.set(register, m.i16x8.add(m.local.get(register, b.v128), pairs));
+            },
+            flush() {
+                const halves = m.local.get(register, b.v128);
+                const words = sum.signed ? m.i32x4.extadd_pairwise_i16x8_s(halves) :
+                    m.i32x4.extadd_pairwise_i16x8_u(halves);
+                return m.local.set(tail.accumulator, m.i32x4.add(m.local.get(tail.accumulator, b.v128), words));
+            },
+        });
+    }
+    return { pending, hasSums };
+}
+function runBatchedReductions(m, batch, label, remaining, slot, group) {
+    const c = (value) => m.i32.const(value);
+    const count = () => m.local.get(remaining, b.i32);
+    const enough = () => m.i32.ge_u(count(), c(4));
+    if (!batch.pending.size)
+        return m.if(enough(), group(enough));
+    const loop = label + (batch.hasSums ? "-batch-sums" : "-batch-counts");
+    const stop = slot(b.i32);
+    const updates = [...batch.pending.values()];
+    return m.if(enough(), m.loop(loop, m.block(null, [
+        ...updates.map(({ register }) => m.local.set(register, m.v128.const(Array(16).fill(0)))),
+        m.local.set(stop, m.select(m.i32.gt_u(count(), c(128)), m.i32.sub(count(), c(128)), m.i32.and(count(), c(3)))),
+        group(() => m.i32.ne(count(), m.local.get(stop, b.i32))),
+        ...updates.map(update => update.flush()),
+        m.br(loop, enough()),
+    ])));
 }
 export class VectorMapFusion extends ExpressionRewriter {
     rewrites = 0;
@@ -641,8 +712,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const x64Ordinary = nativeForward && target === "x64" && (engine === "v8" || engine === "jsc");
         const tunedJoin = nativeForward && (target === "x64" || engine === "wago") && (join === undefined || join === "1");
         this.tunedForwardReduction = nativeBuild && (knownEngine || engine === undefined) && reduction === undefined;
-        this.forwardReduction = reduction === "1" || reduction === "pack" ? reduction :
-            this.tunedForwardReduction ? (target === "arm64" ? "pack" : "1") : undefined;
+        this.forwardReduction = reduction === "1" || reduction === "pack" || reduction === "batch-sum" ? reduction :
+            this.tunedForwardReduction ? (target === "arm64" ? knownEngine ? "batch-sum" : "pack" : "1") : undefined;
         if (forward === "1" || forward === "grouped") {
             this.forwardSchedule = {
                 mode: forward === "grouped" ? "forward-group" : "forward",
@@ -886,7 +957,9 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         const replace = new SubstituteLoad(m);
         const wordSlot = () => slot(b.i64);
-        const packed = packedReductionSlots(groupForward && this.forwardReduction === "pack" ? reductions : [], slot);
+        const batch = batchReductions(m, replace, groupForward && this.forwardReduction === "batch-sum" ? reductions : [], slot, { halfwords: true, sums: true });
+        const packReductions = groupForward && (this.forwardReduction === "pack" || this.forwardReduction === "batch-sum");
+        const packed = packedReductionSlots(packReductions ? reductions.filter(tail => !batch.pending.has(tail)) : [], slot);
         const gatherWords = schedule === "word-gather";
         const pipelineWords = schedule === "words-pipeline2" || schedule === "words-pipeline4" ||
             schedule === "words-pipeline-index" || vectorWordInputs || sharedPipeline;
@@ -1022,7 +1095,9 @@ export class VectorMapFusion extends ExpressionRewriter {
                 }
                 for (const tail of reductions) {
                     const value = m.local.get(forwarded.get(tail.source), b.v128);
-                    computes.push(reduceVector(m, replace, tail, value, packed.get(tail)?.[offset / 16]));
+                    const batched = batch.pending.get(tail);
+                    computes.push(batched ? batched.update(value) :
+                        reduceVector(m, replace, tail, value, packed.get(tail)?.[offset / 16]));
                 }
             }
             return [...computes, ...flushPackedReductions(m, packed), ...stores.flat()];
@@ -1033,13 +1108,15 @@ export class VectorMapFusion extends ExpressionRewriter {
             const steps = groupForward && width > 1 ? emitGroup(width) :
                 pipelineWords && useWords && width > 1 ? emitWordPipeline(width) :
                     Array.from({ length: width }, (_, i) => i * 16).flatMap(emit);
-            return m.if(enough(), m.loop(loop, m.block(null, [
+            const group = (more) => m.loop(loop, m.block(null, [
                 ...steps,
                 ...(offset === undefined ? [] : [m.local.set(offset, m.i32.add(get(offset), c(16 * width)))]),
                 ...[...cursors.values()].map(ptr => m.local.set(ptr, m.i32.add(get(ptr), c(16 * width)))),
                 m.local.set(remaining, m.i32.sub(get(remaining), c(width))),
-                m.br(loop, enough()),
-            ])));
+                m.br(loop, more()),
+            ]));
+            return batch.pending.size && width === 4
+                ? runBatchedReductions(m, batch, loop, remaining, slot, group) : m.if(enough(), group(enough));
         };
         const fast = m.block(null, [
             ...reductions.map(tail => m.copyExpression(tail.seed)),
@@ -1091,7 +1168,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const otherIndices = new Set(scans.map(scan => scan.index));
         otherIndices.delete(first.index);
         const batch = (this.scanSchedule === "batch" || this.scanSchedule === "batch-shared") &&
-            scans.every(scan => isByteMask(scan.mask.value))
+            scans.every(scan => isLaneMask(scan.mask.value))
             ? this.batchScans(scans, shared, address, substitute, label, slot) : [];
         return m.block(null, [
             m.local.set(first.index, m.i32.const(0)), ...batch,
@@ -1179,15 +1256,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const mapped = reductions.length ? slot(b.v128) : 0;
         const repeatedInput = later.some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
         const packed = packedReductionSlots(this.packCounts && this.reductionSchedule === "4" ? reductions : [], slot);
-        const byteCounts = new Map(this.batchByteCounts && this.reductionSchedule === "4"
-            ? reductions.filter(tail => tail.mask?.op === b.BitmaskVecI8x16)
-                .map(tail => [tail, { sum: slot(b.v128), fullLaneMask: isByteMask(tail.mask.value) }])
-            : []);
-        const byteSums = new Map(this.batchByteSums && this.reductionSchedule === "4"
-            ? reductions.flatMap(tail => {
-                const sum = bytePairSum(tail);
-                return sum ? [[tail, { ...sum, register: slot(b.v128) }]] : [];
-            }) : []);
+        const batch = batchReductions(m, substitute, this.batchByteCounts && this.reductionSchedule === "4" ? reductions : [], slot, { sums: this.batchByteSums });
         const emit = (offset, lane) => {
             const load = (source) => m.v128.load(offset, 1, get(inputs.get(source)));
             const prepare = [];
@@ -1212,20 +1281,9 @@ export class VectorMapFusion extends ExpressionRewriter {
                 m.local.set(mapped, value),
                 m.v128.store(offset, 1, get(output), getMapped()),
                 ...reductions.map(reduction => {
-                    const bytes = lane === undefined ? undefined : byteCounts.get(reduction);
-                    if (bytes) {
-                        const mask = substitute.replace(reduction.mask.value, [getMapped()]);
-                        const sum = m.local.get(bytes.sum, b.v128);
-                        return m.local.set(bytes.sum, bytes.fullLaneMask ? m.i8x16.sub(sum, mask) :
-                            m.i8x16.add(sum, m.i8x16.shr_u(mask, c(7))));
-                    }
-                    const words = lane === undefined ? undefined : byteSums.get(reduction);
-                    if (words) {
-                        const value = substitute.replace(words.input, [getMapped()]);
-                        const widened = words.signed ? m.i16x8.extadd_pairwise_i8x16_s(value) :
-                            m.i16x8.extadd_pairwise_i8x16_u(value);
-                        return m.local.set(words.register, m.i16x8.add(m.local.get(words.register, b.v128), widened));
-                    }
+                    const batched = lane === undefined ? undefined : batch.pending.get(reduction);
+                    if (batched)
+                        return batched.update(getMapped());
                     const predicate = lane === undefined ? undefined : packed.get(reduction)?.[lane];
                     return reduceVector(m, substitute, reduction, getMapped(), predicate);
                 }),
@@ -1233,36 +1291,14 @@ export class VectorMapFusion extends ExpressionRewriter {
         };
         const advance = (size) => [...inputs.values(), output].map(input => m.local.set(input, m.i32.add(get(input), c(size))));
         const group = label + "-group4";
-        const fourRemaining = () => m.i32.ge_u(get(remaining), c(4));
         const makeGroup = (more) => m.loop(group, m.block(null, [
             ...[0, 16, 32, 48].flatMap((offset, lane) => emit(offset, lane)),
             ...flushPackedReductions(m, packed),
             ...advance(64), m.local.set(remaining, m.i32.sub(get(remaining), c(4))),
             m.br(group, more()),
         ]));
-        const grouped = [];
-        if (byteCounts.size || byteSums.size) {
-            const batch = label + (byteSums.size ? "-batch-sums" : "-batch-counts");
-            const stop = slot(b.i32);
-            const scratch = byteCounts.size ? slot(b.v128) : 0;
-            const accumulators = [...byteCounts.values()].map(({ sum }) => sum)
-                .concat([...byteSums.values()].map(({ register }) => register));
-            grouped.push(m.if(fourRemaining(), m.loop(batch, m.block(null, [
-                ...accumulators.map(index => m.local.set(index, m.v128.const(Array(16).fill(0)))),
-                m.local.set(stop, m.select(m.i32.gt_u(get(remaining), c(128)), m.i32.sub(get(remaining), c(128)), m.i32.and(get(remaining), c(3)))),
-                makeGroup(() => m.i32.ne(get(remaining), get(stop))),
-                ...[...byteCounts].map(([tail, { sum }]) => m.local.set(tail.accumulator, m.i32.add(get(tail.accumulator), sumByteLanes(m, m.local.get(sum, b.v128), scratch)))),
-                ...[...byteSums].map(([tail, { signed, register }]) => {
-                    const halves = m.local.get(register, b.v128);
-                    const words = signed ? m.i32x4.extadd_pairwise_i16x8_s(halves) : m.i32x4.extadd_pairwise_i16x8_u(halves);
-                    return m.local.set(tail.accumulator, m.i32x4.add(m.local.get(tail.accumulator, b.v128), words));
-                }),
-                m.br(batch, fourRemaining()),
-            ]))));
-        }
-        else if (reductions.length && this.reductionSchedule === "4") {
-            grouped.push(m.if(fourRemaining(), makeGroup(fourRemaining)));
-        }
+        const grouped = reductions.length && this.reductionSchedule === "4"
+            ? [runBatchedReductions(m, batch, label, remaining, slot, makeGroup)] : [];
         const loop = m.loop(label, m.block(null, [
             m.local.set(remaining, m.i32.sub(m.local.tee(saved, get(remaining), b.i32), c(1))),
             m.if(get(saved), m.block(null, [

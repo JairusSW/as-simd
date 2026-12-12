@@ -66,7 +66,8 @@ function checkSignal(bytes, left, right, a, b, count, c) {
 
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
   "previewFingerprint", "mixFingerprint", "signalFingerprint", "stereoLevelMix", "frameHighlightChanges",
-  "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "threeChannelFingerprint", "mixedBitselect"];
+  "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "forwardRawHalfwordCount",
+  "threeChannelFingerprint", "mixedBitselect"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
@@ -81,7 +82,7 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
     assert.ok(!trap);
     checkSignal(bytes, left, right, a, b, count, threeInputs ? c : undefined);
   }
-  for (const count of [0, 1, 3, 4, 5, 7, 8, 9, 31, 63, 64, 65, 128, 1027]) {
+  for (const count of [0, 1, 3, 4, 5, 7, 8, 9, 31, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1027]) {
     const last = limit - count * 16;
     const layouts = [
       [left, right, a, b], [left, right, a, a],
