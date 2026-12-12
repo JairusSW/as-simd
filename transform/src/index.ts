@@ -70,7 +70,6 @@ export default class AsSimdTransform extends Transform {
     const options = this.program.options;
     const engine = process.env["AS_SIMD_ENGINE"];
     const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
-    const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ?? (armJs ? "hybrid-dot" : "0");
     const privateMemory = process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 &&
         !options.hasFeature(Feature.Memory64) &&
         !options.hasFeature(Feature.Threads) && !options.hasFeature(Feature.SharedEverything) &&
@@ -79,6 +78,8 @@ export default class AsSimdTransform extends Transform {
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
     const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
     const armWago = simdTarget() === "arm64" && engine === "wago";
+    const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ??
+      (armJs ? "hybrid-dot" : armWago && speedProfile ? "dot" : "0");
     const jsonStructural = jsonStructuralSetting ??
       (speedProfile ? armJs ? "bits" : armWago ? "sparse" : undefined : undefined);
     if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits" ||
@@ -117,7 +118,8 @@ export default class AsSimdTransform extends Transform {
     const continuationSchedule = continuation === "words" || continuation === "mixed" || continuation === "loads" ||
       continuation === "mixed-loads" || continuation === "gate" || continuation === "load-gate" || continuation === "adaptive"
       ? continuation : undefined;
-    const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ?? (fastArmJsc ? "1" : "0");
+    const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ??
+      (fastArmJsc || (armWago && speedProfile) ? "1" : "0");
     const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ? encodeSetting
       : encodeSetting === "1" ? "points" : undefined;
     if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary)) {
