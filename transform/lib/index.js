@@ -141,8 +141,10 @@ export default class AsSimdTransform extends Transform {
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
             !this.program.options.hasFeature(16);
         const jsonWordStructural = jsonStructuralSetting ?? (speedProfile ? "words" : "0");
-        const jsonStringWords = process.env["AS_SIMD_JSON_STRING_WORDS"];
-        if (injectV128 && privateMemory && (jsonStringWords === "clean" || jsonStringWords === "stream") &&
+        const jsonWordTarget = simdTarget();
+        const jsonStringWords = process.env["AS_SIMD_JSON_STRING_WORDS"] ??
+            (speedProfile && (jsonWordTarget === undefined || jsonWordTarget === "arm64") ? "hybrid" : "0");
+        if (injectV128 && privateMemory && (jsonStringWords === "clean" || jsonStringWords === "stream" || jsonStringWords === "hybrid") &&
             lowerJsonStringWords(parser, jsonStringWords) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] lowered JSON string copies to packed words");
         if (injectV128 && privateMemory && jsonWordStructural === "words" &&

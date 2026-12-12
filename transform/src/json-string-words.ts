@@ -97,7 +97,7 @@ const rangePrefix = `function __jsonWordRange(): void {
   }
 }`;
 
-export function lowerJsonStringWords(parser: Parser, schedule: "clean" | "stream"): boolean {
+export function lowerJsonStringWords(parser: Parser, schedule: "clean" | "stream" | "hybrid"): boolean {
   for (const source of parser.sources) {
     if (!source.normalizedPath.endsWith(suffix)) continue;
     const declarations = new Map<string, FunctionDeclaration>();
@@ -140,14 +140,12 @@ export function lowerJsonStringWords(parser: Parser, schedule: "clean" | "stream
           ? declaration.body.statements : undefined;
       };
       const mediumStatements = statements(cleanEntry.replace("JSON_WORD_ENTRY", "srcSize >= 16 && srcSize < 32"));
-      const rangeStatements = statements(schedule === "clean" ? cleanEntry.replace("JSON_WORD_ENTRY", "true") : rangePrefix);
-      if (!mediumStatements || !rangeStatements) return false;
+      const entryStatements = schedule === "stream" ? [] : statements(cleanEntry.replace("JSON_WORD_ENTRY", "true"));
+      const loopStatements = schedule === "clean" ? [] : statements(rangePrefix);
+      if (!mediumStatements || !entryStatements || !loopStatements) return false;
       mediumBody.statements.unshift(...mediumStatements);
-      if (schedule === "clean") {
-        rangeBody.statements.unshift(...rangeStatements);
-      } else {
-        loop.body.statements.splice(1, 2, ...rangeStatements);
-      }
+      rangeBody.statements.unshift(...entryStatements);
+      if (loopStatements.length) loop.body.statements.splice(1, 2, ...loopStatements);
       source.statements.push(...parsed);
       return true;
     } finally {

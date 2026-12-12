@@ -139,16 +139,14 @@ export function lowerJsonStringWords(parser, schedule) {
                     ? declaration.body.statements : undefined;
             };
             const mediumStatements = statements(cleanEntry.replace("JSON_WORD_ENTRY", "srcSize >= 16 && srcSize < 32"));
-            const rangeStatements = statements(schedule === "clean" ? cleanEntry.replace("JSON_WORD_ENTRY", "true") : rangePrefix);
-            if (!mediumStatements || !rangeStatements)
+            const entryStatements = schedule === "stream" ? [] : statements(cleanEntry.replace("JSON_WORD_ENTRY", "true"));
+            const loopStatements = schedule === "clean" ? [] : statements(rangePrefix);
+            if (!mediumStatements || !entryStatements || !loopStatements)
                 return false;
             mediumBody.statements.unshift(...mediumStatements);
-            if (schedule === "clean") {
-                rangeBody.statements.unshift(...rangeStatements);
-            }
-            else {
-                loop.body.statements.splice(1, 2, ...rangeStatements);
-            }
+            rangeBody.statements.unshift(...entryStatements);
+            if (loopStatements.length)
+                loop.body.statements.splice(1, 2, ...loopStatements);
             source.statements.push(...parsed);
             return true;
         }
