@@ -38,6 +38,7 @@ const suiteProfiles = {
   "word-captures": ["plain", "hand", "control", "captures", "lanes", "wide", "full"],
   "word-capture-stages": ["plain", "hand", "control", "captures", "stages"],
   "word-lane-algebra": ["plain", "hand", "control", "core", "compare", "all"],
+  "adler-pairwise": ["plain", "control", "auto"],
   "adler-groups": ["plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"],
   "byte-dots": ["plain", "hand", "control", "auto"],
   "strict-byte-dots": ["plain", "hand", "relaxed", "pack", "shuffle", "auto"],
@@ -50,6 +51,7 @@ const suiteProfiles = {
   "q15-words": ["plain", "control", "auto", "hand"],
   "q15-stereo": ["plain", "control", "auto", "hand"],
   "widened-arithmetic": ["plain", "control", "auto", "hand"],
+  "widened-words": ["plain", "control", "auto", "hand"],
   "adler-byte-dots": ["plain", "hand", "control", "weights", "both"],
 };
 const read = name => {
@@ -65,7 +67,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-arithmetic)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise)|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words))-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -76,7 +78,7 @@ for (const file of readdirSync(receipts)) {
   const engine = wago || (js === "node" ? "v8" : "jsc");
   const compact = suite === "stream-pipeline-compact";
   const byteDots = suite.endsWith("byte-dots");
-  const halfwordDots = suite.endsWith("-halfword-dots") || suite.endsWith("narrow-words") || suite.startsWith("q15-") || suite === "widened-arithmetic";
+  const halfwordDots = suite.endsWith("-halfword-dots") || suite.endsWith("narrow-words") || suite.startsWith("q15-") || suite.startsWith("widened-");
   const guardedDots = suite === "guarded-byte-dots";
   const strictDots = suite === "strict-byte-dots" || guardedDots;
   const adler = suite.startsWith("adler-");

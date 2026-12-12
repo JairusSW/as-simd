@@ -15,20 +15,28 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   q15) suite=q15-words ;;
   q15-stereo) suite=q15-stereo ;;
   widened-arithmetic) suite=widened-arithmetic ;;
+  widened-words) suite=widened-words ;;
+  adler-pairwise) suite=adler-pairwise ;;
 esac
 root="build/$suite/$arch"
 wagoSuite=$suite
 if [ "$suite" = shifted-narrow-words ]; then wagoSuite=narrow-words; fi
+profiles="plain hand auto"
+prefix=
+spans=1
+if [ "$suite" = adler-pairwise ]; then
+  profiles="plain auto"; prefix=app-; spans=2
+fi
 for size do
   for order in forward reverse; do
     for runtime in node bun; do
       engine=v8
       if [ "$runtime" = bun ]; then engine=jsc; fi
       dir="$root/$engine"
-      for profile in plain hand auto; do
-        set -- "$dir/control.wasm" "$dir/$profile.wasm"
+      for profile in $profiles; do
+        set -- "$dir/${prefix}control.wasm" "$dir/$prefix$profile.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
-        "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 33554432 \
+        "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 33554432 "$spans" \
           > "$out/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
       done
     done

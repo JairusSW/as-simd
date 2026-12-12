@@ -117,6 +117,25 @@ export { v128_swar as lane } from "./fallback";
   return v128_swar(lo, hi);
 }
 
+@inline function pairwiseSumWord<T>(input: u64): u64 {
+  const byte = sizeof<T>() == 1;
+  const mask: u64 = byte ? 0x00ff00ff00ff00ff : 0x0000ffff0000ffff;
+  const width = byte ? 8 : 16;
+  const centered = isSigned<T>() ? input ^ laneTop<T>() : input;
+  const sum = (centered & mask) + ((centered >> width) & mask);
+  if (!isSigned<T>()) return sum;
+  // Recentering adds 2^width to each pair. The widened sign bit
+  // prevents the correction from borrowing into its neighbor.
+  const correction: u64 = byte ? 0x0100010001000100 : 0x0001000000010000;
+  const top: u64 = byte ? 0x8000800080008000 : 0x8000000080000000;
+  return ((sum | top) - correction) ^ top;
+}
+
+@inline export function pairwiseSum<T>(lo: u64, hi: u64): u64 {
+  const low = pairwiseSumWord<T>(lo), high = pairwiseSumWord<T>(hi);
+  return sizeof<T>() == 1 ? publishLanePair<u16>(low, high) : publishLanePair<u32>(low, high);
+}
+
 @inline function narrowedWord32<Unsigned>(value: u64): u32 {
   const top: u64 = 0x8000000080000000;
   const halfwords: u64 = 0x0000ffff0000ffff;

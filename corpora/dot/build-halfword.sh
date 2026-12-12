@@ -14,6 +14,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   narrow-shifts) bias=1; suite=shifted-narrow-words; fixture=narrow; shifted=1 ;;
   q15) suite=q15-words; fixture=word; sourceDir=corpora/q15 ;;
   q15-stereo) suite=q15-stereo; fixture=stereo-word; sourceDir=corpora/q15 ;;
+  widened-words) suite=widened-words; fixture=packed; sourceDir=corpora/widened-arithmetic ;;
 esac
 root="build/$suite/$arch"
 asc=node_modules/.bin/asc
@@ -35,7 +36,8 @@ for engine in v8 jsc wago; do
     if [ "$fixture" = narrow ]; then dotBias=1; fi
     narrow=$enabled
     if [ "$shifted" = 1 ] && [ "$enabled" = 1 ]; then narrow=shifts; fi
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_HALFWORD_DOT="$dot" \
+    AS_SIMD_WORD_PAIRWISE_SUMS="$enabled" \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_HALFWORD_DOT="$dot" \
       AS_SIMD_WORD_HALFWORD_DOT_BIAS="$dotBias" AS_SIMD_WORD_NARROW32="$narrow" AS_SIMD_WORD_Q15_CONSTANT="$enabled" \
       "$asc" "$source" --config none -O3 --exportRuntime \
       --use "HALFWORD_BIAS=$bias" --use "NARROW_SHIFTS=$shifted" "$@" -o "$out/$profile.wasm"
@@ -64,7 +66,8 @@ for profile in 0 1; do
   if [ "$fixture" = narrow ]; then dotBias=1; fi
   narrow=$profile
   if [ "$shifted" = 1 ] && [ "$profile" = 1 ]; then narrow=shifts; fi
-  AS_SIMD_TARGET="$arch" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_HALFWORD_DOT="$dot" AS_SIMD_WORD_HALFWORD_DOT_BIAS="$dotBias" \
+  AS_SIMD_WORD_PAIRWISE_SUMS="$profile" \
+    AS_SIMD_TARGET="$arch" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_HALFWORD_DOT="$dot" AS_SIMD_WORD_HALFWORD_DOT_BIAS="$dotBias" \
     AS_SIMD_WORD_NARROW32="$narrow" AS_SIMD_WORD_Q15_CONSTANT="$profile" \
     "$asc" "$sourceDir/$fixture-live.ts" --config none --disable simd --transform ./transform \
     --use "HALFWORD_BIAS=$bias" -O3 --exportRuntime -o "$root/live-$profile.wasm"

@@ -640,6 +640,7 @@ export function lowerWordExpressions(
   const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
   const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
   const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
+  const packedPairwiseSums = process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] === "1";
   const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
   const uniformSaturation = process.env["AS_SIMD_WORD_UNIFORM_SATURATION"] === "1";
   const laneCall = (call: CallExpression) => laneOperation(call, injected, packedComparisons);
@@ -1348,6 +1349,8 @@ export function lowerWordExpressions(
             const comparison = packedComparisons && /^(lt|le|gt|ge)<([iu](8|16|32))>$/.exec(method);
             const bound = comparison ? terms.findIndex(term => literalSplat(term, comparison[3])) : -1;
             let helper = "lane." + method;
+            if (packedPairwiseSums && /^extadd_pairwise<[iu](8|16)>$/.test(method))
+              helper = method.replace("extadd_pairwise", "pairwiseSum");
             if (narrow32 === "1" && (method === "narrow<i32>" || method === "narrow<u32>")) {
               helper = method === "narrow<i32>" && terms.every(shiftedHalfword)
                 ? "gatherNarrow32" : `narrowPacked32<${method === "narrow<u32>" ? "bool" : "i32"}>`;
