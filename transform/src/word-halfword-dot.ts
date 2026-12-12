@@ -1,6 +1,15 @@
 import {
-  CallExpression, IdentifierExpression, IntegerLiteralExpression, Token, UnaryPrefixExpression,
+  CallExpression, Expression, IdentifierExpression, IntegerLiteralExpression, Token, UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
+
+export function signedDotLiteral(expr: Expression): number | undefined {
+  const negative = expr instanceof UnaryPrefixExpression && expr.operator === Token.Minus;
+  const literal = negative ? expr.operand : expr;
+  if (!(literal instanceof IntegerLiteralExpression)) return;
+  const value = i64_to_f64(literal.value) * (negative ? -1 : 1);
+  if (value < -0x80000000 || value > 0x7fffffff) return;
+  return value;
+}
 
 export function halfwordDotWeights(
   expr: CallExpression, splat: boolean, constructor: boolean,
@@ -11,11 +20,8 @@ export function halfwordDotWeights(
   if (!construct && (!splat || expr.args.length !== 1)) return;
   const values: number[] = [];
   for (const arg of expr.args) {
-    const negative = arg instanceof UnaryPrefixExpression && arg.operator === Token.Minus;
-    const literal = negative ? arg.operand : arg;
-    if (!(literal instanceof IntegerLiteralExpression)) return;
-    const value = i64_to_f64(literal.value) * (negative ? -1 : 1);
-    if (value < -32768 || value > 32767) return;
+    const value = signedDotLiteral(arg);
+    if (value === undefined || value < -32768 || value > 32767) return;
     values.push(value);
   }
   const [a, b = a] = values;
@@ -24,16 +30,16 @@ export function halfwordDotWeights(
 }
 
 export function packedHalfwordDot(
-  weights: [number, number], input: string, name: string, prefix: string,
+  weights: [number, number], input: string, name: string, prefix: string, offset = 0,
 ): { steps: string; value: string } {
-  if (weights.every(weight => weight === 0)) return { steps: "", value: "0" };
   const repeat = (word: bigint) => "0x" + (word | (word << 32n)).toString(16);
+  if (weights.every(weight => weight === 0)) return { steps: "", value: `u64(${repeat(BigInt(offset >>> 0))})` };
   // Recenter positive products at x + 32768 and negative products at 32767 - x.
   // Two nonnegative products fit in 32 bits even for two minimum coefficients.
   const sign = (weight: number) => weight < 0 ? 0x7fffn : 0x8000n;
   const xor = repeat(sign(weights[0]) | (sign(weights[1]) << 16n));
-  const bias = repeat(BigInt(weights.reduce((sum, weight) =>
-    sum + Math.abs(weight) * (weight < 0 ? 32767 : 32768), 0)));
+  const bias = (weights.reduce((sum, weight) =>
+    sum + Math.abs(weight) * (weight < 0 ? 32767 : 32768), 0) - offset) >>> 0;
   const shifted = ["", " >> 16"];
   const parts = weights.map((weight, lane) => ({
     factor: Math.abs(weight),
@@ -44,5 +50,6 @@ export function packedHalfwordDot(
   const sum = parts.length === 2 && parts[0].factor === parts[1].factor
     ? multiply(parts.map(part => part.select), parts[0].factor)
     : parts.map(part => multiply([part.select], part.factor)).join(" + ");
-  return { steps: `const ${name} = ${input} ^ ${xor};`, value: `${prefix}.unbiasPackedDot<u32>(${sum}, ${bias})` };
+  const unbias = offset ? "unbiasDotOffset" : "unbiasPackedDot<u32>";
+  return { steps: `const ${name} = ${input} ^ ${xor};`, value: `${prefix}.${unbias}(${sum}, ${repeat(BigInt(bias))})` };
 }

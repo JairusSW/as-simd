@@ -7,7 +7,7 @@ import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation } from "./float-words.js";
 import { fuseWordMaps, wordMapOffset } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
-import { halfwordDotWeights, packedHalfwordDot } from "./word-halfword-dot.js";
+import { halfwordDotWeights, packedHalfwordDot, signedDotLiteral } from "./word-halfword-dot.js";
 import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers } from "./word-helpers.js";
@@ -565,8 +565,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const affineFusion = residualFusion || broadcastMode === "affine";
     const broadcastMultiply = affineFusion || broadcastMode === "1";
     const byteDots = wordProfileEnabled("AS_SIMD_WORD_BYTE_DOT");
-    const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ??
-        (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
+    const halfwordDotDefault = speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
+    const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ?? halfwordDotDefault) === "1";
+    const halfwordDotBias = halfwordDots &&
+        (process.env["AS_SIMD_WORD_HALFWORD_DOT_BIAS"] ?? halfwordDotDefault) === "1";
     const halfwordScalars = broadcastMultiply || broadcastMode === "0";
     const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
     const unaryPermutations = new Map();
@@ -1010,23 +1012,40 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     if (arity !== expr.args.length)
                         return;
                     const floating = floats && floatOperation(method);
+                    let dot;
+                    let dotBias = 0;
                     if (halfwordDots && method === "dot<i16>") {
+                        dot = expr;
+                    }
+                    else if (halfwordDotBias && (method === "add<i32>" || method === "sub<i32>")) {
+                        const [candidate, bias] = expr.args;
+                        if (candidate instanceof CallExpression && laneCall(candidate)?.[0] === "dot<i16>" &&
+                            candidate.args.length === 2 && bias instanceof CallExpression &&
+                            laneCall(bias)?.[0] === "splat<i32>" && bias.args.length === 1) {
+                            const offset = signedDotLiteral(bias.args[0]);
+                            if (offset !== undefined) {
+                                dot = candidate;
+                                dotBias = method === "sub<i32>" ? -offset : offset;
+                            }
+                        }
+                    }
+                    if (dot) {
                         const constructor = injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings;
                         const weights = (candidate) => candidate instanceof CallExpression
                             ? halfwordDotWeights(candidate, laneCall(candidate)?.[0] === "splat<i16>", constructor)
                             : undefined;
-                        const leftWeights = weights(expr.args[0]);
-                        const plan = leftWeights ?? weights(expr.args[1]);
+                        const leftWeights = weights(dot.args[0]);
+                        const plan = leftWeights ?? weights(dot.args[1]);
                         if (plan) {
-                            const left = match(expr.args[0], bindings);
-                            const right = left && match(expr.args[1], bindings);
+                            const left = match(dot.args[0], bindings);
+                            const right = left && match(dot.args[1], bindings);
                             if (!left || !right)
                                 return;
                             const input = leftWeights ? right : left;
                             floats?.publish();
                             const name = "w" + steps.length;
-                            const lo = packedHalfwordDot(plan, input + "lo", name + "a", prefix);
-                            const hi = packedHalfwordDot(plan, input + "hi", name + "b", prefix);
+                            const lo = packedHalfwordDot(plan, input + "lo", name + "a", prefix, dotBias);
+                            const hi = packedHalfwordDot(plan, input + "hi", name + "b", prefix, dotBias);
                             steps.push(`${lo.steps} ${hi.steps} const ${name}lo = ${lo.value}; const ${name}hi = ${hi.value}; ` +
                                 `${prefix}.publishLanePair<u32>(${name}lo, ${name}hi);`);
                             return name;
