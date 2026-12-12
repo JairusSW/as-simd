@@ -506,7 +506,7 @@ export function lowerWordExpressions(
   byteCounts: string,
   speedBuild: boolean,
   statement?: (text: string) => Statement,
-): string[] {
+): { helpers: string[]; automaticWordStores: boolean } {
   const reserved = new Set([
     ...injected,
     "usize",
@@ -572,7 +572,7 @@ export function lowerWordExpressions(
       )
         shadowed = true;
     });
-  if (shadowed) return [];
+  if (shadowed) return { helpers: [], automaticWordStores: false };
   const wordOffset = (expr: Expression): number | undefined => {
     if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression)) return undefined;
     const offset = i64_to_f64(expr.value);
@@ -590,6 +590,7 @@ export function lowerWordExpressions(
       /\bv128\.(?:add|sub|mul|div)\s*<\s*f(?:32|64)\s*>\s*\(/.test(source.text));
   const vectorHelpers = (standaloneValues && helperMode === "1") || automaticHelpers
     ? wordHelpers(source, ["v128"]) : undefined;
+  let automaticWordStores = false;
   const wordConstants = new Map<string, IntegerLiteralExpression>();
   if (vectorHelpers) {
     for (const stmt of source.statements) {
@@ -903,6 +904,7 @@ export function lowerWordExpressions(
         `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
       let budget = 32, helperBudget = 96;
       let vectorOps = 0;
+      let expandedVectorHelper = false;
       let priorResult: string | undefined;
       let usedPrior = false;
       function bindHelper(helper: WordHelper, call: CallExpression, bindings?: ReadonlyMap<string, string>) {
@@ -954,6 +956,7 @@ export function lowerWordExpressions(
           const helper = findHelper(expr, vectorHelpers, bindings);
           if (helper) {
             const words = bindHelper(helper, expr, bindings);
+            expandedVectorHelper = true;
             return words && match(helper.result, words);
           }
         }
@@ -1329,6 +1332,7 @@ export function lowerWordExpressions(
       );
       node.args = args;
       node.typeArguments = null;
+      if (store && automaticHelpers && expandedVectorHelper) automaticWordStores = true;
     };
     if (declarations && statement && fn.body instanceof BlockStatement) {
       const candidates = new Map<string, WordLocal>();
@@ -1408,7 +1412,8 @@ export function lowerWordExpressions(
     if (statement && fn.body instanceof BlockStatement)
       for (const slot of slots.values()) fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
   }
-  return inlineHelpers === "all"
-    ? definitions.map((definition) => "@inline " + definition)
-    : definitions;
+  return {
+    helpers: inlineHelpers === "all" ? definitions.map((definition) => "@inline " + definition) : definitions,
+    automaticWordStores,
+  };
 }

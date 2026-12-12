@@ -60,10 +60,12 @@ function wideIntrinsicsEnabled(): boolean {
 export default class AsSimdTransform extends Transform {
   private fieldAccessors = new FieldAccessors();
   private fallbackSources = 0;
+  private localizeFloatingWordScratch = false;
 
   afterParse(parser: Parser): void {
     this.fieldAccessors = new FieldAccessors();
     this.fallbackSources = 0;
+    this.localizeFloatingWordScratch = false;
     if (process.env["AS_SIMD_AUTO_INJECT"] === "0") return;
     const options = this.program.options;
     const engine = process.env["AS_SIMD_ENGINE"];
@@ -175,13 +177,16 @@ export default class AsSimdTransform extends Transform {
       if (scheduleBlakeScalarBatches(parser, scalarBatch) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled scalar BLAKE3 chunk compression");
     }
-    this.fallbackSources = injectPortableVectors(
+    const fallback = injectPortableVectors(
       parser,
       injectV128,
       this.baseDir,
       this.program.options.hasFeature(Feature.Simd) &&
         !this.program.options.hasFeature(Feature.Threads),
     );
+    this.fallbackSources = fallback.rewritten;
+    this.localizeFloatingWordScratch = fallback.automaticWordStores &&
+      simdTarget() === "arm64" && engine === "v8";
   }
 
   afterInitialize(program: Program): void {
@@ -358,8 +363,11 @@ export default class AsSimdTransform extends Transform {
       );
     }
     let scratch = 0;
+    const floatingScratch = this.localizeFloatingWordScratch && module.hasMemory() &&
+      !module.getMemoryInfo().shared && !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory));
     const scratchMode = process.env["AS_SIMD_WORD_SCRATCH"] ??
-      (this.fallbackSources && wordProfileEnabled("AS_SIMD_WORD_SCRATCH") ? "1" : undefined);
+      (this.fallbackSources && (floatingScratch || wordProfileEnabled("AS_SIMD_WORD_SCRATCH")) ?
+        "1" : undefined);
     if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
         (scratchMode === "1" || scratchMode === "expose" || scratchMode === "private")) {
       // The final AssemblyScript optimizer would otherwise inline the pair

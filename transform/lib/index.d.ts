@@ -4,6 +4,7 @@ import binaryen from "assemblyscript/binaryen";
 export default class AsSimdTransform extends Transform {
     private fieldAccessors;
     private fallbackSources;
+    private localizeFloatingWordScratch;
     afterParse(parser: Parser): void;
     afterInitialize(program: Program): void;
     afterCompile(module: binaryen.Module): void;

@@ -624,7 +624,7 @@ For SIMD-free integer workloads, `AS_SIMD_WORD_ARITHMETIC=1` enables the experim
 
 Set `AS_SIMD_WORD_HELPERS=1` alongside that profile to retain the two-word representation across eligible private functions using ordinary `v128` parameters and return values. [Helper benchmarks and reproduction](corpora/README.md#simd-free-vector-helpers).
 
-At `-O3` with Wasm SIMD disabled, eligible stores in sources that use floating-point SIMD arithmetic automatically keep intermediate vectors in two integer words across private helpers. Set `AS_SIMD_WORD_HELPERS=0` to measure the previous default. [Floating-point preview and fingerprint benchmarks](corpora/map-fanout#packing-the-simd-free-preview).
+At `-O3` with Wasm SIMD disabled, eligible stores in sources that use floating-point SIMD arithmetic automatically keep intermediate vectors in two integer words across private helpers. The ARM64 V8 profile also localizes scratch words in private-memory modules. Set `AS_SIMD_WORD_HELPERS=0` to isolate helper lowering or `AS_SIMD_WORD_SCRATCH=0` to isolate scratch localization. [Floating-point preview and fingerprint benchmarks](corpora/map-fanout#packing-the-simd-free-preview).
 
 With Wasm SIMD disabled at `-O3`, eligible private helpers that return lane masks or booleans also keep their inputs in two words. Set `AS_SIMD_WORD_MASK_HELPERS=0` to compare the previous fallback. [JSON, UTF-8, and PCM scan benchmarks](corpora/mask-helpers).
 
