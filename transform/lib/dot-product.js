@@ -279,6 +279,44 @@ function stableWeightOperand(m, first, second) {
         return address === b.LocalGetId || address === b.ConstId;
     });
 }
+function repeatedDifferenceScale(m, low, high) {
+    const first = constantBytes(m, low), second = constantBytes(m, high);
+    if (!first || !second || first.length !== 16 || second.length !== 16)
+        return;
+    const signed = (vector, i) => ((vector[i] | (vector[i + 1] << 8)) << 16) >> 16;
+    const scale = signed(first, 0);
+    if (!scale || Math.abs(scale) > 128)
+        return;
+    for (const vector of [first, second]) {
+        for (let i = 0; i < 16; i += 2) {
+            if (signed(vector, i) !== (i % 4 === 0 ? scale : -scale))
+                return;
+        }
+    }
+    return scale;
+}
+export function fuseByteDifferences(m, expr) {
+    const narrow = b.getExpressionInfo(expr);
+    if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8)
+        return expr;
+    const low = byteOperands(narrow.left), high = byteOperands(narrow.right);
+    if (!low || !high)
+        return expr;
+    let samples = sourcePair(low.left, high.left);
+    let scale = repeatedDifferenceScale(m, low.right, high.right);
+    if (!samples || scale === undefined) {
+        samples = sourcePair(low.right, high.right);
+        scale = repeatedDifferenceScale(m, low.left, high.left);
+    }
+    if (!samples || scale === undefined)
+        return expr;
+    const half = m.i16x8;
+    const input = m.v128.xor(samples.value, half.splat(m.i32.const(0xff00)));
+    const sum = samples.unsigned ? half.extadd_pairwise_i8x16_u(input) : half.extadd_pairwise_i8x16_s(input);
+    const correction = (samples.unsigned ? -255 : 1) * scale;
+    const scaled = scale === 1 ? sum : half.mul(sum, half.splat(m.i32.const(scale)));
+    return half.add(scaled, half.splat(m.i32.const(correction)));
+}
 export function fuseNarrowByteDots(m, expr) {
     const narrow = b.getExpressionInfo(expr);
     if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8)

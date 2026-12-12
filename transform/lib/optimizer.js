@@ -12,7 +12,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
-import { byteDotsEnabled, fuseHalfwordFields, fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
+import { byteDotsEnabled, fuseByteDifferences, fuseHalfwordFields, fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
@@ -39,6 +39,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     vectorRanges;
     unsignedRangeWidth;
     widenedArithmetic;
+    byteDifferences;
     constructor(module, speedBuild = false) {
         super(module);
         this.speedBuild = speedBuild;
@@ -51,9 +52,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
             unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
         const engine = process.env["AS_SIMD_ENGINE"];
-        const tunedWidening = speedBuild && target === "arm64" &&
+        const tunedArmArithmetic = speedBuild && target === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
-        this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedWidening ? "1" : "0")) === "1";
+        this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
+        this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
     }
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
@@ -280,6 +282,10 @@ export class VectorOptimizer extends ExpressionRewriter {
             case b.BinaryId:
                 if (this.vectorRanges || this.unsignedRangeWidth)
                     rewritten = fuseVectorRange(this.module, expr, this.vectorRanges, this.unsignedRangeWidth);
+                if (rewritten !== expr)
+                    break;
+                if (this.byteDifferences)
+                    rewritten = fuseByteDifferences(this.module, expr);
                 if (rewritten !== expr)
                     break;
                 if (this.byteDots)

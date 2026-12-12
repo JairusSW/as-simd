@@ -6,6 +6,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly vectorRanges;
     private readonly unsignedRangeWidth;
     private readonly widenedArithmetic;
+    private readonly byteDifferences;
     constructor(module: b.Module, speedBuild?: boolean);
     private readonly extractMasks;
     private readonly packedTags;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
-import { fuseHalfwordFields, fusePairwiseProduct } from "../lib/dot-product.js";
+import { fuseByteDifferences, fuseHalfwordFields, fusePairwiseProduct } from "../lib/dot-product.js";
 
 const m = new b.Module();
 const input = m.local.get(0, b.v128);
@@ -84,6 +84,28 @@ for (const a of samples) for (const c of samples) {
 }
 fields.dispose();
 console.log("Halfword field packing matched the original operations on signed and unsigned boundaries.");
+
+const differences = new b.Module();
+const half = differences.i16x8;
+const byteInput = () => differences.local.get(0, b.v128);
+for (const [name, unsigned, scale, reversed, eligible] of [
+  ["stereo", false, 1, false, true],
+  ["gradient", true, 64, false, true],
+  ["negative", false, -128, true, true],
+  ["limit", true, 128, false, true],
+  ["saturates", true, 129, false, false],
+]) {
+  const pair = [scale & 255, (scale >> 8) & 255, -scale & 255, (-scale >> 8) & 255];
+  const weights = () => differences.v128.const([...pair, ...pair, ...pair, ...pair]);
+  const extend = unsigned ? [half.extend_low_i8x16_u, half.extend_high_i8x16_u] :
+    [half.extend_low_i8x16_s, half.extend_high_i8x16_s];
+  const dots = extend.map(widen => reversed
+    ? differences.i32x4.dot_i16x8_s(weights(), widen(byteInput()))
+    : differences.i32x4.dot_i16x8_s(widen(byteInput()), weights()));
+  const narrow = half.narrow_i32x4_s(dots[0], dots[1]);
+  assert.equal(fuseByteDifferences(differences, narrow) !== narrow, eligible, name);
+}
+differences.dispose();
 
 const dir = "build/bounded-dot-test";
 mkdirSync(dir, { recursive: true });

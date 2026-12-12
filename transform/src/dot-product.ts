@@ -279,6 +279,43 @@ function stableWeightOperand(m: b.Module, first: number, second: number): boolea
   });
 }
 
+function repeatedDifferenceScale(m: b.Module, low: number, high: number): number | undefined {
+  const first = constantBytes(m, low), second = constantBytes(m, high);
+  if (!first || !second || first.length !== 16 || second.length !== 16) return;
+  const signed = (vector: number[], i: number) => ((vector[i] | (vector[i + 1] << 8)) << 16) >> 16;
+  const scale = signed(first, 0);
+  if (!scale || Math.abs(scale) > 128) return;
+  for (const vector of [first, second]) {
+    for (let i = 0; i < 16; i += 2) {
+      if (signed(vector, i) !== (i % 4 === 0 ? scale : -scale)) return;
+    }
+  }
+  return scale;
+}
+
+/** Convert opposite-weight byte pairs to a vector of scaled differences. */
+export function fuseByteDifferences(m: b.Module, expr: number): number {
+  const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8) return expr;
+  const low = byteOperands(narrow.left), high = byteOperands(narrow.right);
+  if (!low || !high) return expr;
+  let samples = sourcePair(low.left, high.left);
+  let scale = repeatedDifferenceScale(m, low.right, high.right);
+  if (!samples || scale === undefined) {
+    samples = sourcePair(low.right, high.right);
+    scale = repeatedDifferenceScale(m, low.left, high.left);
+  }
+  if (!samples || scale === undefined) return expr;
+  const half = m.i16x8;
+  // Complement the odd byte. The pair sum is a-b-1 for signed bytes
+  // or a-b+255 for unsigned bytes. The exact final magnitude is <=32640.
+  const input = m.v128.xor(samples.value, half.splat(m.i32.const(0xff00)));
+  const sum = samples.unsigned ? half.extadd_pairwise_i8x16_u(input) : half.extadd_pairwise_i8x16_s(input);
+  const correction = (samples.unsigned ? -255 : 1) * scale;
+  const scaled = scale === 1 ? sum : half.mul(sum, half.splat(m.i32.const(scale)));
+  return half.add(scaled, half.splat(m.i32.const(correction)));
+}
+
 /** Fuse the two conventional signed halfword dot products into byte pairs.
  * Coefficients below 128 also guarantee that signed adjacent products fit. */
 export function fuseNarrowByteDots(m: b.Module, expr: number): number {

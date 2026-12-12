@@ -221,6 +221,37 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 Use `arch=x64` on AMD64. Set `AS_SIMD_WORD_ARITHMETIC=1` to
 select the packed profile in your application.
 
+### Opposite weights with SIMD enabled
+
+When neighboring coefficients have equal magnitudes and opposite signs,
+as-simd replaces the two widened dot products with a single byte
+pairwise add, a scale, and a correction. It proves that the scaled
+difference fits in a signed halfword. Larger scales keep the original
+saturating narrow.
+
+At 1 MiB on M4 Max, rates are in MiB/s of input. The middle column
+includes the rest of the optimizer with the difference rewrite disabled.
+For the JavaScript engines the plain and automatic rates come from
+separate pairs sharing that control.
+
+| Filter and engine | Plain SIMD | Previous as-simd | Automatic | vs plain |
+| --- | ---: | ---: | ---: | ---: |
+| Stereo difference, V8 | 20,233 | 24,226 | **50,691** | 2.51× |
+| Pixel gradient, V8 | 20,367 | 24,172 | **50,678** | 2.49× |
+| Stereo difference, JavaScriptCore | 24,151 | 23,839 | **54,885** | 2.27× |
+| Pixel gradient, JavaScriptCore | 24,363 | 24,224 | **57,348** | 2.35× |
+| Stereo difference, Wago | 20,830 | 23,915 | **39,184** | 1.88× |
+| Pixel gradient, Wago | 20,816 | 23,851 | **36,700** | 1.76× |
+
+ARM64 V8, JavaScriptCore, and Wago select the rewrite automatically
+at `-O3`. The default builds match the measured Wasm byte for byte.
+Reproduce with `sh corpora/dot/build-signed-byte.sh "$arch" native-byte-differences`
+and use `AS_SIMD_CONSTANT_DOT_SUITE=native-byte-differences` in the
+measurement command above. Use `build/native-byte-differences/results/$arch`
+for the results directory. Set `AS_SIMD_BYTE_DIFFERENCES=0` to disable
+the rule. The M4 ran on AC power with background VM activity.
+[Raw samples for 64 KiB and 1 MiB](native-difference-results/arm64)
+
 ## Constant signed halfword dot products without SIMD
 
 The packed-arithmetic profile recognizes a repeated pair of signed
