@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|batch-tree]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -115,13 +115,14 @@ func main() {
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
 		case "privacy":
 			profiles = append(profiles, "word-private-base", "word-private-expose", "word-private-inline", "word-private-expose-masks", "word-private-masks")
-		case "scalar-batches", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose":
+		case "scalar-batches", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree":
 			schedules := map[string][]string{
 				"scalar-batches": {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
 				"schedule":       {"stages", "quarters", "swizzle", "shift", "mixed"},
 				"pressure":       {"scratch", "scratch4", "shift8", "shift16"},
 				"rotate":         {"shift8", "rotate-auto-0", "rotate-auto-1"},
 				"transpose":      {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
+				"batch-tree":     {"target-control", "hand-tree", "auto-tree"},
 				"columns":        {"lane-loads", "message-shuffle", "stationary-b"},
 				"columns-auto":   {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
 			}
@@ -170,6 +171,10 @@ func main() {
 	if scalarBatches {
 		checks = append(checks, 5121, 6144, 7169, 8192)
 	}
+	tree := len(os.Args) == 5 && os.Args[4] == "batch-tree"
+	if tree {
+		checks = append(checks, 8191, 8192, 8193, 12288, 16384, 20480, 24576, 28672, 32768, 65535, 65537, maxSize-4096)
+	}
 	for _, size := range checks {
 		for _, v := range variants {
 			v.run(size)
@@ -193,7 +198,9 @@ func main() {
 	}
 	out := json.NewEncoder(os.Stdout)
 	sizes := []int{65536, maxSize}
-	if len(os.Args) == 5 && (os.Args[4] == "columns" || os.Args[4] == "columns-auto" || os.Args[4] == "transpose") {
+	if tree {
+		sizes = []int{4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize}
+	} else if len(os.Args) == 5 && (os.Args[4] == "columns" || os.Args[4] == "columns-auto" || os.Args[4] == "transpose") {
 		sizes = []int{64, 1024, 4096, 65536, maxSize}
 		if os.Args[4] == "transpose" {
 			sizes = slices.Insert(sizes, 2, 2048)

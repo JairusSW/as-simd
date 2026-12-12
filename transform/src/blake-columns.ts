@@ -155,9 +155,7 @@ export function scheduleBlakeColumns(parser: Parser, includeTail = true): boolea
   return false;
 }
 
-const batchDispatch = `
-function __asSimdBlakeWholeBatch(): void {
-  if (inLen == 2 * CHUNK_LEN || inLen == 4 * CHUNK_LEN) {
+const batchGuard = `
     const limit = u64(memory.size()) << 16;
     const scratchEnd = max<usize>(
       max<usize>(CHUNK_CV_V + 32, max<usize>(BLOCK_BUF_V + 64, CV_STACK_V + MAX_DEPTH * 32)),
@@ -165,7 +163,12 @@ function __asSimdBlakeWholeBatch(): void {
         max<usize>(max<usize>(KEY_BUF_V + 32, SIMD_OUT_V + 160), IV_PTR + 32)),
     );
     if (inPtr >= scratchEnd && outPtr >= scratchEnd &&
-        u64(inPtr) + inLen <= limit && u64(outPtr) + 32 <= limit) {
+        u64(inPtr) + inLen <= limit && u64(outPtr) + 32 <= limit)
+`;
+
+const batchDispatch = `
+  if (inLen == 2 * CHUNK_LEN || inLen == 4 * CHUNK_LEN) {
+    ${batchGuard} {
       vInit();
       if (inLen == 2 * CHUNK_LEN) {
         compress2Chunks(inPtr, KEY_BUF_V, 0, 0, SIMD_OUT_V);
@@ -179,11 +182,44 @@ function __asSimdBlakeWholeBatch(): void {
       return;
     }
   }
-}
 `;
 
-/** A complete two- or four-chunk tree can hash every leaf before constructing the root. */
-export function scheduleBlakeWholeBatch(parser: Parser): boolean {
+// Each four-chunk batch is a complete subtree. Count subtrees instead of
+// leaves when merging the stack, and hold back the rightmost root input.
+const batchTree = `
+  if (inLen >= 8 * CHUNK_LEN && (inLen & (4 * CHUNK_LEN - 1)) == 0) {
+    ${batchGuard} {
+      vInit();
+      const groups = <i32>(inLen / (4 * CHUNK_LEN));
+      for (let group = 0; group < groups; group++) {
+        compress4Chunks(inPtr + <usize>group * (4 * CHUNK_LEN), KEY_BUF_V,
+          <u64>group * 4, 0, SIMD_OUT_V);
+        compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
+        compressCV(IV_PTR, SIMD_OUT_V + 64, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V + 32);
+        if (group + 1 < groups) {
+          const node = CV_STACK_V + <usize>vCvStackLen * 32;
+          compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, node);
+          vCvStackLen++;
+          vMergeSubtrees(<u64>group + 1);
+        } else {
+          compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, SIMD_OUT_V);
+        }
+      }
+      while (vCvStackLen > 0) {
+        vCvStackLen--;
+        memory.copy(PARENT_BUF_V, CV_STACK_V + <usize>vCvStackLen * 32, 32);
+        memory.copy(PARENT_BUF_V + 32, SIMD_OUT_V, 32);
+        const root = vCvStackLen == 0;
+        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT | (root ? FLAG_ROOT : 0),
+          root ? outPtr : SIMD_OUT_V);
+      }
+      return;
+    }
+  }
+`;
+
+/** A whole-batch tree can hash every leaf before constructing the root. */
+export function scheduleBlakeWholeBatch(parser: Parser, extendTree = false): boolean {
   for (const source of parser.sources) {
     if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher) continue;
     const folder = source.internalPath.slice(0, -"hasher_simd".length);
@@ -195,7 +231,11 @@ export function scheduleBlakeWholeBatch(parser: Parser): boolean {
         !matches("constants", constants)) continue;
     const hash = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "hashSimdScratch");
     if (!(hash instanceof FunctionDeclaration) || !(hash.body instanceof BlockStatement)) continue;
-    const [dispatch] = parseGenerated(parser, source, batchDispatch, 1);
+    const code = `function __asSimdBlakeWholeBatch(): void {
+      ${batchDispatch}
+      ${extendTree ? batchTree : ""}
+    }`;
+    const [dispatch] = parseGenerated(parser, source, code, 1);
     if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return false;
     hash.body.statements.unshift(...dispatch.body.statements);
     return true;

@@ -4,8 +4,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [dir, stem] = process.argv.slice(2);
-assert.ok(dir && stem, "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER");
+const [dir, stem, suite] = process.argv.slice(2);
+assert.ok(dir && stem && (suite === undefined || suite === "batch-tree"),
+  "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER [batch-tree]");
+const sizes = suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, 1048576] :
+  [64, 1024, 2048, 4096, 65536, 1048576];
 function read(order) {
   const file = stem + "-" + order + ".jsonl";
   const bytes = existsSync(file) ? readFileSync(file) : gunzipSync(readFileSync(file + ".gz"));
@@ -14,7 +17,7 @@ function read(order) {
   for (const row of rows) {
     const { name, size, calls, sha256, samplesNS, samples, median, medianNS } = row;
     assert.equal(row.order, order);
-    assert.ok([64, 1024, 2048, 4096, 65536, 1048576].includes(size));
+    assert.ok(sizes.includes(size));
     assert.ok(Number.isInteger(calls) && calls > 0);
     const observed = createHash("sha256").update(readFileSync(resolve(dir, name + ".wasm"))).digest("hex");
     assert.equal(sha256, observed, name);
@@ -31,5 +34,9 @@ function read(order) {
 const forward = read("forward");
 const reverse = read("reverse");
 assert.deepEqual(new Set(forward.keys()), new Set(reverse.keys()));
+if (suite === "batch-tree") {
+  const profiles = ["plain-simd", "upstream-swar", "target-control", "hand-tree", "auto-tree"];
+  assert.deepEqual(new Set(forward.keys()), new Set(sizes.flatMap(size => profiles.map(profile => size + " " + profile))));
+}
 for (const [key, speed] of forward)
   console.log(key, Math.sqrt(speed * reverse.get(key)).toFixed(2));

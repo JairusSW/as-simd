@@ -105,3 +105,31 @@ node corpora/blake3/report.mjs build/blake-transpose corpora/results/hub-blake-t
 [Ryzen Wago](../../results/hub-blake-transpose-wago-forward.jsonl),
 [Ryzen V8](../../results/hub-blake-transpose-v8-forward.jsonl),
 [Ryzen JavaScriptCore diagnostic](../../results/hub-blake-transpose-bun-forward.jsonl).
+
+## Whole four-chunk subtrees
+
+The longer batch pairs each set of four leaf chaining values and merges
+their subtrees as groups. It holds the final group until the root call,
+which applies the root flag. The experiment covers exact multiples of
+4 KiB starting at 8 KiB. The handwritten comparison walks the same tree
+depth first. Both are checked against the existing unkeyed hash,
+including published digests, non-power-of-two lengths, overlapping
+outputs and buffer-boundary traps.
+
+Use `AS_SIMD_BLAKE_BATCH=tree` with the pinned source to select the
+experimental transform. The matched control keeps the existing 2 KiB
+and 4 KiB batching.
+
+```sh
+npm run build:transform
+arch=x64
+engine=wago
+out=build/blake-tree/results-$arch
+python3 corpora/blake3/columns/build-transpose.py ../blake-as "$engine" tree "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: BLAKE3 whole subtrees' -- \
+  sh corpora/blake3/columns/measure-tree.sh "$arch" "$engine" "$out" "$WAGO_RUNNER"
+node corpora/blake3/report.mjs "build/blake-tree/$arch-$engine" "$out/$arch-$engine" batch-tree
+```
+
+Set `engine=v8` or `engine=jsc` for Node or Bun, or `arch=arm64`
+on Apple Silicon.
