@@ -105,16 +105,14 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const first = mapLoop(body[index], pointers, bounds, stores);
     if (!first) continue;
     const inputs = new Set(first.sources.values());
-    if (inputs.has(first.dst)) continue;
     const stages = [first];
     const outputs = new Set([first.dst]);
     const forwarded = new Set<string>();
     for (let i = index + 1; i < body.length && stages.length < 4; i++) {
       const next = mapLoop(body[i], pointers, bounds, stores);
-      if (!next || next.blocks !== first.blocks || inputs.has(next.dst)) break;
+      if (!next || next.blocks !== first.blocks || (inputs.has(next.dst) && !outputs.has(next.dst))) break;
       const sources = [...next.sources.values()];
-      if ((!outputs.has(next.dst) && sources.includes(next.dst)) ||
-          !sources.some(src => inputs.has(src) || outputs.has(src))) break;
+      if (!sources.some(src => inputs.has(src) || outputs.has(src))) break;
       for (const src of sources) {
         if (outputs.has(src)) forwarded.add(src);
         else inputs.add(src);
@@ -128,7 +126,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const end = (pointer: string) => `u64(${pointer}) + ${span}`;
     const disjoint = (a: string, d: string) => `((${end(a)}) <= u64(${d}) || (${end(d)}) <= u64(${a}))`;
     const destinations = [...outputs];
-    const checks = [...inputs, ...destinations].map(pointer => `(${end(pointer)}) <= ${limit}`);
+    const checks = [...new Set([...inputs, ...destinations])].map(pointer => `(${end(pointer)}) <= ${limit}`);
     destinations.forEach((dst, i) => {
       for (const previous of destinations.slice(0, i)) checks.push(disjoint(previous, dst));
     });
@@ -139,10 +137,25 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const loads = deferLoads ? [] : [...externalLoads.values()];
     const produced = new Map([...forwarded].map((dst, n) => [dst, `${tag}Result${n}`]));
     const results = [...produced.values()].map(loc => `let ${loc}Lo: u64 = 0; let ${loc}Hi: u64 = 0;`);
+    const firstWrite = new Map<string, number>();
+    const lastInputRead = new Map<string, number>();
+    for (const [stage, map] of stages.entries()) {
+      for (const src of map.sources.values())
+        if (!firstWrite.has(src)) lastInputRead.set(src, stage);
+      if (!firstWrite.has(map.dst)) firstWrite.set(map.dst, stage);
+    }
     const lastWrite = new Map(stages.map(({ dst }, stage) => [dst, stage]));
     const calls: string[] = [];
-    for (const dst of destinations)
-      for (const src of inputs) checks.push(disjoint(dst, src));
+    for (const dst of destinations) {
+      for (const src of inputs) {
+        if (dst === src) continue;
+        const separate = disjoint(dst, src);
+        // At equal addresses each iteration touches the same block. An external
+        // input can alias this output only if no later stage would see its writes.
+        checks.push(lastInputRead.get(src)! <= firstWrite.get(dst)!
+          ? `(${dst} == ${src} || ${separate})` : separate);
+      }
+    }
     for (const [stage, map] of stages.entries()) {
       if (deferLoads) {
         for (const src of map.sources.values()) {
@@ -164,7 +177,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
           params.push(`${p}: ${map.store.types[arg]}`);
           args.push(scalar);
         } else {
-          const loc = cached.get(src) ?? produced.get(src)!;
+          const write = firstWrite.get(src);
+          const loc = write !== undefined && write < stage ? produced.get(src)! : cached.get(src)!;
           params.push(`${p}Lo: u64`, `${p}Hi: u64`);
           args.push(`${loc}Lo`, `${loc}Hi`);
         }

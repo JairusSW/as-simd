@@ -57,7 +57,7 @@ the handwritten four-vector schedule. The prior optimizer is pinned to
 
 ## Fusing in-place stages with SIMD disabled
 
-The packed-word optimizer can carry intermediate versions of a destination through a chain. A stage can consume the previous version in the same iteration, and only the final version of each destination is stored. The span checks retain the original loops when buffers alias or an access could trap.
+The packed-word optimizer can carry intermediate versions of a destination through a chain. A stage can consume the previous version in the same iteration, and only the final version of each destination is stored. Exact in-place inputs stay on the fused path when all reads of their original contents occur by the first write. Partial overlaps, aliases that expose a write to a subsequent external read, and potentially trapping spans use the original loops.
 
 With AssemblyScript 0.28.20 and the ARM64 V8 profile, the fused loop in each of the three chain kernels uses four `i64.load` instructions for its two input vectors and two `i64.store` instructions for its output vector. The differential test also covers a chain that publishes an intermediate version to a second destination.
 
@@ -79,7 +79,7 @@ The 1 MiB Ryzen 7 7800X3D run used Node 26.10.0, Bun 1.3.14 and Wago. The JavaSc
 | JavaScriptCore | 1,512 → 1,689 | 3,242 → 3,537 | 906 → 788 |
 | Wago | 1,257 → 1,473 | 2,250 → 2,952 | 1,178 → 1,346 |
 
-On Ryzen, Wago gained **14–31%** at 1 MiB and **15–31%** at 64 KiB. The JavaScript engines gained on luma at both sizes and lost 12–13% on 1 MiB float blending. The fused scalar paths reached 0.12–0.39× plain SIMD at 1 MiB. The captures used prior SWAR at `d012ead9` and fused SWAR at `5b70dd2d`. To verify the archived hashes, build with the measured transform and the harness from `1f936802`.
+On Ryzen, Wago gained **14–31%** at 1 MiB and **15–31%** at 64 KiB. The JavaScript engines gained on luma at both sizes and lost 12–13% on 1 MiB float blending. The fused scalar paths reached 0.12–0.39× plain SIMD at 1 MiB. The captures used prior SWAR at `d012ead9` and fused SWAR at `5b70dd2d`. Build from `1f936802` to verify the archived hashes with the measured transform and harness.
 
 ```sh
 npm run build:transform

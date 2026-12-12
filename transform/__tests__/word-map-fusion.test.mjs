@@ -70,6 +70,21 @@ export function inPlace(dst: usize, side: usize, input: usize, blocks: u32): voi
     v128.store(dst + offset, v128.xor(v128.load(dst + offset), v128.load(side + offset)));
   }
 }
+
+export function self(dst: usize, side: usize, input: usize, blocks: u32): void {
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, v128.xor(v128.load(dst + offset), v128.load(input + offset)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(side + offset, v128.xor(v128.load(dst + offset), v128.load(side + offset)));
+  }
+  for (let i: u32 = 0; i < blocks; i++) {
+    const offset = usize(i) << 4;
+    v128.store(dst + offset, v128.xor(v128.load(dst + offset), v128.load(side + offset)));
+  }
+}
 `;
 
 async function build(mode, integer) {
@@ -112,6 +127,12 @@ for (const integer of [false, true]) {
   const inPlace = automatic.body("inPlace").split(/\n +loop \$/)[1];
   assert.equal((inPlace.match(/\bi64\.load\b/g) ?? []).length, 2);
   assert.equal((inPlace.match(/\bi64\.store\b/g) ?? []).length, 4);
+  assert.equal(control.loops("self"), 3);
+  assert.equal(automatic.loops("self"), 4);
+  assert.equal(shared.loops("self"), 3);
+  const self = automatic.body("self").split(/\n +loop \$/)[1];
+  assert.equal((self.match(/\bi64\.load\b/g) ?? []).length, 6);
+  assert.equal((self.match(/\bi64\.store\b/g) ?? []).length, 4);
 
   const capacity = 65536;
   function run({ api, base }, offsets, blocks, kernel = "pair") {
@@ -130,15 +151,19 @@ for (const integer of [false, true]) {
   for (const blocks of [0, 1, 3, 13, 65, 1023, 0xffffffff]) {
     const end = capacity - Math.min(blocks, 4096) * 16;
     for (const offsets of [[32771, 49011, 3], [3, 49011, 3], [32771, 32772, 3],
+      [32771, 3, 3], [32771, 4, 3],
       [32771, 49011, end], [32771, 49011, end + 1], [end + 1, 49011, 3], [32771, end + 1, 3]]) {
       assert.deepEqual(run(automatic, offsets, blocks), run(control, offsets, blocks), `${blocks} ${offsets}`);
       assert.deepEqual(run(automatic, offsets, blocks, "inPlace"), run(control, offsets, blocks, "inPlace"),
         `in place ${blocks} ${offsets}`);
+      assert.deepEqual(run(automatic, offsets, blocks, "self"), run(control, offsets, blocks, "self"),
+        `self ${blocks} ${offsets}`);
     }
   }
   for (const blocks of [0, 1, 3, 13, 65, 129, 0xffffffff]) {
     const end = capacity - Math.min(blocks, 4096) * 16;
     for (const offsets of [[16003, 25007, 33011, 41015, 3, 48017], [3, 25007, 33011, 41015, 3, 48017],
+      [16003, 3, 33011, 41015, 3, 48017], [16003, 25007, 33011, 48017, 3, 48017],
       [16003, 16004, 33011, 41015, 3, 48017], [16003, 25007, 16003, 41015, 3, 48017],
       [16003, 25007, 33011, 41015, end + 1, 48017], [16003, end + 1, 33011, 41015, 3, 48017],
       [16003, 25007, 33011, end + 1, 3, 48017], [16003, 25007, 33011, 41015, 3, end + 1],
