@@ -1,0 +1,51 @@
+{
+  "started": "2026-12-12T05:27:48.354Z",
+  "loadAverage": [
+    1.88,
+    3.25,
+    5.44
+  ],
+  "processes": [
+    {
+      "cpu": 10.8,
+      "command": "meshd"
+    },
+    {
+      "cpu": 5.4,
+      "command": "steamwebhelper"
+    },
+    {
+      "cpu": 4.2,
+      "command": "resources-proce"
+    },
+    {
+      "cpu": 4,
+      "command": "easyeffects"
+    },
+    {
+      "cpu": 2.4,
+      "command": "steamwebhelper"
+    },
+    {
+      "cpu": 2.1,
+      "command": "tidal-hifi"
+    },
+    {
+      "cpu": 2,
+      "command": "steamwebhelper"
+    },
+    {
+      "cpu": 1.9,
+      "command": "tidal-hifi"
+    }
+  ],
+  "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "engine": "V8",
+  "node": "v26.10.0",
+  "v8": "14.6.202.34-node.34",
+  "runtimeFlags": [
+    "--input-type=module",
+    "-e",
+    "import { hostSnapshot } from \"./corpora/host-snapshot.mjs\"; console.log(JSON.stringify(hostSnapshot(), null, 2))"
+  ]
+}

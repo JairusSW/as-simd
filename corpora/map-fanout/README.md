@@ -752,13 +752,22 @@ Wago's default issues separate GP loads and finishes 8% ahead of the
 shared-input experiment at 64 KiB. The new schedules stay opt-in.
 [M4 samples](float-fingerprint-results).
 
-At 64 KiB on Ryzen, the native defaults reached 5,282 MiB/s on V8,
+At 64 KiB on Ryzen, the earlier native defaults reached 5,282 MiB/s on V8,
 6,302 MiB/s on JavaScriptCore, and 4,777 MiB/s on Wago. They reached
 1.67×, 1.50×, and 1.03× their paired plain-SIMD baselines. Sharing
 the loads and extracting the SIMD-computed seed reached 7,019 MiB/s
 on V8 and 7,316 MiB/s on JavaScriptCore in the schedule sweep.
 Wago peaked at 5,902 MiB/s with the indexed GP chain.
 [Ryzen samples](float-fingerprint-results/x64).
+
+The x64 profiles now select those schedules automatically for adjacent
+maps that share two input streams and compute a SIMD seed for a
+multi-stage 64-bit word chain. V8 and JavaScriptCore share the SIMD
+loads and extract the seed. Wago issues indexed GP loads and
+pipelines the word chains. Set `AS_SIMD_MAP_WORD_PIPELINE=0` to restore
+the earlier x64 selection. The sweep labels the earlier profile
+`default.wasm`. It builds the current profile as `auto.wasm` and checks
+that it matches the measured schedule byte for byte.
 
 ```sh
 arch=arm64
@@ -986,6 +995,14 @@ same loads as the preview, then extract two words for the GP hash chains.
 The three-channel fixture uses twelve vector loads and eight lane
 extractions per four blocks in this schedule.
 
+The Ryzen V8 profile also selects the shared SIMD seed for three
+inputs. The Ryzen Wago profile selects the indexed GP loop. At
+64 KiB, the measured schedules reached 5,593 MiB/s on V8 and 4,579
+MiB/s on Wago against plain SIMD at 2,590 and 3,790 MiB/s,
+respectively. The x64 build uses `default.wasm` for the archived
+control profile and `auto.wasm` for the current selection.
+[Ryzen V8 and Wago samples](three-channel-results/x64).
+
 At 64 KiB, the automatic ARM64 profiles measured the following on M4
 Max. The rates are in MiB/s. V8 and JavaScriptCore compare against
 handwritten in a separate pair.
@@ -1015,7 +1032,8 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-t
 ```
 
 Pass `corpora/map-fanout/three-channel-results` as the report directory
-to verify the archive. The build checks ordinary SIMD against the
+to verify the ARM64 archive. Use `arch=x64` and the `x64` subdirectory
+for the Ryzen archive. The build checks ordinary SIMD against the
 handwritten loop and the transform variants. It covers unaligned inputs,
 aliased outputs, tails, and memory traps after earlier writes. The
 benchmark reports MiB/s per input stream. Set `WAGO_STREAM_RUNNER` to the
