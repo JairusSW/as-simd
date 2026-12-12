@@ -194,6 +194,19 @@ reached 1.01–1.02×. With a dense tail, it reached 1.40–1.46× on V8,
 V8 mask operations ran faster with sampling alone.
 [M4 handoff measurements](results/arm64-resume).
 
+On the Ryzen 7 7800X3D at 64 KiB with 1% active chunks, the eight-vector
+sparse loop reached 1.53–2.04× the existing optimizer on V8,
+1.59–2.13× on JavaScriptCore, and 1.37–1.77× on Wago. The sampling
+variant reached 1.43–1.99×, 1.52–1.78×, and 1.34–1.82× respectively.
+Wago mask clearing reached 48,999 MiB/s with sampling.
+[Ryzen fixed groups](results/x64-sparse),
+[Ryzen sampling](results/x64-adaptive).
+
+At 1 MiB with neutral probes and a dense stream, sampling alone reached
+0.82–0.89× on Ryzen/Wago. The handoff recovered to 0.98–0.99× and kept
+V8 and JavaScriptCore within 1.3% of the existing schedule.
+[Ryzen handoff](results/x64-resume).
+
 ### In-place PCM mix and residual
 
 The same handoff supports integer vector addition and subtraction
