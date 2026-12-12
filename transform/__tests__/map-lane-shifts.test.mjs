@@ -4,13 +4,14 @@ import { VectorMapFusion } from "../lib/map-fusion.js";
 
 const previous = process.env.AS_SIMD_MAP_OUTPUTS;
 const previousForward = process.env.AS_SIMD_MAP_FORWARD;
-process.env.AS_SIMD_MAP_OUTPUTS = "word-gather";
 process.env.AS_SIMD_MAP_FORWARD = "0";
 try {
-  for (const [operation, temporary, liveOut] of [
+  for (const [operation, temporary, liveOut, pipeline] of [
     ["shl", false, false], ["shr_s", false, false], ["shr_u", false, false],
     ["shr_u", true, false], ["shr_u", true, true],
+    ["shr_u", true, false, true],
   ]) {
+    process.env.AS_SIMD_MAP_OUTPUTS = pipeline ? "words-pipeline-index" : "word-gather";
     const m = new b.Module();
     m.setFeatures(b.Features.SIMD128);
     m.setMemory(1, 1, "memory");
@@ -31,8 +32,13 @@ try {
       m.i32.const(-57),
     );
     const scratch = () => m.local.get(6, b.v128);
-    const fingerprint = temporary ?
+    let fingerprint = temporary ?
       m.v128.xor(m.local.tee(6, hash, b.v128), m.i64x2.shr_u(scratch(), m.i32.const(33))) : hash;
+    if (pipeline) {
+      // The left operand keeps the old definition across the right-hand write.
+      fingerprint = m.i64x2.add(fingerprint, m.local.tee(6,
+        m.i64x2.shr_u(scratch(), m.i32.const(29)), b.v128));
+    }
     m.addFunction("run", b.createType([b.i32, b.i32, b.i32, b.i32]), b.none, [b.i32, b.i32, b.v128],
       m.block(null, [
         ...loop("preview", 4, 0, m.i8x16.add_saturate_u(load(4), m.i8x16.splat(m.i32.const(24)))),
@@ -73,4 +79,4 @@ try {
   if (previousForward === undefined) delete process.env.AS_SIMD_MAP_FORWARD;
   else process.env.AS_SIMD_MAP_FORWARD = previousForward;
 }
-console.log("Folded GP shifts matched SIMD shift counts, aliases, partial writes, and live-out temporaries.");
+console.log("GP map schedules preserved shifts, aliases, partial writes and temporary definitions.");
