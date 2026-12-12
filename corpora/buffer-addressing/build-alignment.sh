@@ -8,6 +8,7 @@ case "$suite" in
   anchor) kernels=6; root=build/alignment-anchor; source=lane-alignment; profiles="store4 load4" ;;
   in-place) kernels=10; root=build/alignment-in-place; source=alignment-in-place; profiles="place4" ;;
   selected) kernels=10; root=build/alignment-selected; source=alignment-in-place; profiles="current" ;;
+  unary) kernels=4; root=build/alignment-unary; source=alignment-unary; profiles="current" ;;
   *) exit 2 ;;
 esac
 src="corpora/buffer-addressing/$source.ts"
@@ -21,11 +22,17 @@ if [ "$suite" = selected ]; then
   mkdir -p "$prior"
   git archive 3f3d02b5 assembly transform/lib transform/package.json | tar -xf - -C "$prior"
 fi
-for engine in v8 jsc wago; do
+engines="v8 jsc wago"
+if [ "$suite" = unary ]; then
+  [ "$arch" = arm64 ] || exit 2
+  engines="v8 jsc"
+fi
+for engine in $engines; do
   dir="$root/$arch/$engine"
   mkdir -p "$dir"
   for profile in control $profiles; do
     unset AS_SIMD_ALIGNMENT_ANCHOR AS_SIMD_ALIGN_IN_PLACE AS_SIMD_ALIGN_LANE_MAPS AS_SIMD_ALIGN_BYTE_MAPS
+    unset AS_SIMD_ALIGN_UNARY_OPS
     transform=./transform
     case "$profile" in
       control) width=0; if [ "$suite" = in-place ]; then width=4; fi ;;
@@ -36,6 +43,8 @@ for engine in v8 jsc wago; do
     esac
     if [ "$suite" = selected ]; then
       if [ "$profile" = control ]; then transform="./$prior/transform"; fi
+    elif [ "$suite" = unary ]; then
+      if [ "$profile" = control ]; then export AS_SIMD_ALIGN_UNARY_OPS=0; fi
     elif [ "$suite" != byte ]; then
       export AS_SIMD_ALIGN_LANE_MAPS="$width"
     else
@@ -56,5 +65,7 @@ for engine in v8 jsc wago; do
   if [ "$suite" = in-place ]; then
     test "$(rg -c 'loop \$.*as-simd-aligned-prefix$' "$dir/place4.wat")" -eq "$kernels"
   fi
-  node corpora/stream-order/traps.mjs --large-groups "$@"
+  runner=node
+  if [ "$suite" = unary ] && [ "$engine" = jsc ]; then runner=bun; fi
+  "$runner" corpora/stream-order/traps.mjs --large-groups "$@"
 done

@@ -320,3 +320,43 @@ Pass `--alignment-selected 65520 65536 1048576` to the sweep under the
 shared lock. For both the sweep and report, set `AS_SIMD_BUFFER_PHASE`
 to 0 or 4. Set `AS_SIMD_OUTPUT_ALIAS=first-input` for in-place calls
 and unset it for disjoint calls.
+
+### Unary shifts and floating-point bounds
+
+The ARM64 V8 and JavaScriptCore defaults also align lane-local
+constant shifts and floating-point comparisons, minimums, and maximums
+for single-input maps from 64 KiB upward. A shift by 40 bits within an
+`i64x2` lane needs an eight-byte alignment adjustment, while an
+`i16x8` shift needs a multiple of two bytes. The transform checks
+every operation in the expression before applying the same adjustment.
+The overlap checks include exact aliases, partial overlap, and
+memory traps. The floating-point checks include signed zeros,
+infinities, and NaNs.
+
+At 1 MiB with an exact input/output alias and phase 8, the M4 Max
+measured these rates in MiB/s of input. Each speedup is over the
+same compiler profile with the unary rule disabled.
+
+| Kernel | V8 | JavaScriptCore |
+| --- | ---: | ---: |
+| PCM attenuation | 65,769 (1.31×) | 67,552 (1.35×) |
+| Float upper clamp | 67,225 (1.34×) | 67,698 (1.35×) |
+| Float threshold mask | 66,766 (1.32×) | 67,668 (1.35×) |
+| 64-bit counter shift | 67,008 (1.32×) | 67,092 (1.36×) |
+
+At 64 KiB and phase 8, JavaScriptCore gained 34–44% with disjoint
+buffers and 43–54% in place. With disjoint buffers aligned at phase
+0, some 64 KiB V8 pairs measured 8–9% slower. At 1 MiB those pairs
+were within 0.4%. The capture ran on AC power with an active VM.
+The separate three-input parity experiment gained 12–19% with
+disjoint inputs and destinations at 64 KiB, then lost 27–40%
+when the destination also aliased another input. The default keeps
+that kernel on its prior schedule.
+[Raw unary samples](alignment-unary-results/arm64).
+
+Build with `sh corpora/buffer-addressing/build-alignment.sh arm64 unary`.
+Use `--alignment-unary 65520 65536 1048576` in the sweep under
+the shared lock with phases 0, 2, 4, and 8 in both buffer layouts.
+Pass an empty Wago runner argument. Use the same phase and alias
+environment when replaying each capture. Set `AS_SIMD_ALIGN_UNARY_OPS=0`
+to disable the extra rules in a regular build.

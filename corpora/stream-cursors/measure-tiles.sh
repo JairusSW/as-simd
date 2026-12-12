@@ -16,7 +16,7 @@ if [ "${1:-}" = --preset ]; then
   profiles="plain hand auto"
 elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
     [ "${1:-}" = --alignment-anchor ] || [ "${1:-}" = --alignment-in-place ] ||
-    [ "${1:-}" = --alignment-selected ]; then
+    [ "${1:-}" = --alignment-selected ] || [ "${1:-}" = --alignment-unary ]; then
   suite=${1#--}
   shift
   root="build/$suite"
@@ -27,6 +27,10 @@ elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
     export AS_SIMD_OUTPUT_ALIAS=first-input
   fi
   if [ "$suite" = alignment-selected ]; then profiles=current; fi
+  if [ "$suite" = alignment-unary ]; then
+    profiles=current
+    runWago=false
+  fi
 elif [ "${1:-}" = --pipeline ]; then
   shift
   suite=stream-pipeline

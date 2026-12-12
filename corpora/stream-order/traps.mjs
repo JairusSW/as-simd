@@ -85,6 +85,9 @@ for (const name of Object.keys(variants[0]).filter(
       const value = name === "signedByteSum" ? 0x80 : 0xff;
       cases.push(...[128, 129, 256, 257].map(count => [[1, 70003, 140005], count, value]));
     }
+    if (name === "clipFloatUpper" || name === "gateFloatUpper") {
+      cases.push([[4, 70020, 140036], 4097, "float-edges"], [[4, 4, 140036], 4097, "float-edges"]);
+    }
   }
   if (sparseInputs) {
     const length = 16 * 257;
@@ -113,6 +116,10 @@ for (const name of Object.keys(variants[0]).filter(
       for (let i = 0; i < region.length; i++) region[i] = (i * 11 + 19) & 255;
       if (typeof sparse === "number") {
         for (const src of offsets.slice(1)) region.fill(sparse, src, src + count * 16);
+      } else if (sparse === "float-edges") {
+        const input = new DataView(region.buffer, region.byteOffset + offsets[1], count * 16);
+        const values = [0xff800000, 0x80000000, 0, 0x3f400000, 0x3f400001, 0x7f800000, 0x7f800001, 0xffc00001];
+        for (let i = 0; i < count * 4; i++) input.setUint32(i * 4, values[i % values.length], true);
       } else if (sparse === "equal-parity" || sparse === "dense-parity-tail") {
         const equalBlocks = sparse === "equal-parity" ? count : (count >>> 2) * 3;
         region.copyWithin(offsets[2], offsets[1], offsets[1] + equalBlocks * 16);
