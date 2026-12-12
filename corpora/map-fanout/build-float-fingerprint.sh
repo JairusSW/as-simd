@@ -14,12 +14,15 @@ node corpora/map-fanout/check.mjs --owned-memory "$out/plain.wasm" "$out/direct.
 for target in "$@"; do
   dir="$out/$target"
   mkdir -p "$dir"
-  for entry in default: grouped:4 extract:word-extract pipeline-index:words-pipeline-index \
+  presets="default:"
+  case "$target" in x64-*) presets="$presets auto:" ;; esac
+  for entry in $presets grouped:4 extract:word-extract pipeline-index:words-pipeline-index \
       pipeline-vector:words-pipeline-vector pipeline-shared:words-pipeline-shared \
       pipeline-first:words-pipeline-shared-first; do
     (
-      unset AS_SIMD_MAP_OUTPUTS
+      unset AS_SIMD_MAP_OUTPUTS AS_SIMD_MAP_WORD_PIPELINE
       if [ -n "${entry#*:}" ]; then export AS_SIMD_MAP_OUTPUTS="${entry#*:}"; fi
+      case "$target:${entry%:*}" in x64-*:default) export AS_SIMD_MAP_WORD_PIPELINE=0 ;; esac
       AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" \
         "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
         -o "$dir/${entry%:*}.wasm" --textFile "$dir/${entry%:*}.wat"
@@ -35,6 +38,10 @@ for target in "$@"; do
   node corpora/map-fanout/check.mjs "$dir/plain.wasm" "$dir/default.wasm" "$dir/extract.wasm" \
     "$dir/grouped.wasm" "$dir/hand.wasm" "$dir/pipeline-index.wasm" "$dir/pipeline-vector.wasm" \
     "$dir/pipeline-shared.wasm" "$dir/pipeline-first.wasm"
+  case "$target" in
+    x64-wago) cmp "$dir/auto.wasm" "$dir/pipeline-index.wasm" ;;
+    x64-v8|x64-jsc) cmp "$dir/auto.wasm" "$dir/pipeline-vector.wasm" ;;
+  esac
   awk '
     /loop \$.*as-simd-outputs-group/ { group = 1 }
     /loop \$.*as-simd-outputs-tail/ { group = 0 }

@@ -24,8 +24,12 @@ for target in "$@"; do
   dir="$out/$target"
   mkdir -p "$dir"
   export AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}"
-  "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
-    -o "$dir/default.wasm" --textFile "$dir/default.wat"
+  (
+    unset AS_SIMD_MAP_OUTPUTS AS_SIMD_MAP_WORD_PIPELINE
+    if [ "$AS_SIMD_TARGET" = x64 ]; then export AS_SIMD_MAP_WORD_PIPELINE=0; fi
+    "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
+      -o "$dir/default.wasm" --textFile "$dir/default.wat"
+  )
   for entry in control:0 index:words-pipeline-index vector:words-pipeline-vector; do
     AS_SIMD_MAP_FORWARD=0 AS_SIMD_MAP_FORWARD_REDUCE=0 AS_SIMD_MAP_OUTPUTS="${entry#*:}" \
       "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
@@ -37,4 +41,16 @@ for target in "$@"; do
     "$dir/default.wasm" "$dir/index.wasm" "$dir/vector.wasm"
   check_vector_seed "$dir/vector.wat"
   if [ "$AS_SIMD_TARGET" = arm64 ]; then check_vector_seed "$dir/default.wat"; fi
+  if [ "$AS_SIMD_TARGET" = x64 ]; then
+    (
+      unset AS_SIMD_MAP_OUTPUTS AS_SIMD_MAP_WORD_PIPELINE
+      "$asc" "$src" --config none --enable simd -O3 --exportRuntime --use HAND=0 --transform ./transform \
+        -o "$dir/auto.wasm"
+    )
+    case "$AS_SIMD_ENGINE" in
+      v8) cmp "$dir/auto.wasm" "$dir/vector.wasm" ;;
+      jsc) cmp "$dir/auto.wasm" "$dir/default.wasm" ;;
+      wago) cmp "$dir/auto.wasm" "$dir/index.wasm" ;;
+    esac
+  fi
 done

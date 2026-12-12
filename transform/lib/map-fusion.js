@@ -566,7 +566,11 @@ export class VectorMapFusion extends ExpressionRewriter {
         const tuneOutputs = outputSetting === undefined && speedBuild && knownEngine;
         if (tuneOutputs && target === "x64") {
             this.outputSchedule = { choice: "4", minBlocks: 64, limit: 2,
-                wordMultiply: engine === "jsc" ? "words" : undefined };
+                wordMultiply: engine === "jsc" ? "words" : undefined,
+                x64WordPipeline: process.env["AS_SIMD_MAP_WORD_PIPELINE"] === "0" ? undefined : {
+                    schedule: engine === "wago" ? "words-pipeline-index" : "words-pipeline-vector",
+                    maxSources: engine === "jsc" ? 2 : 3,
+                } };
         }
         else if (tuneOutputs && target === "arm64") {
             this.outputSchedule = { choice: undefined, minBlocks: 64, limit: 2,
@@ -583,8 +587,8 @@ export class VectorMapFusion extends ExpressionRewriter {
             return expr;
         const { children } = block;
         const merged = [];
-        const { choice, limit, wordMultiply, wordChain } = this.outputSchedule;
-        const automaticWords = wordMultiply || wordChain;
+        const { choice, limit, wordMultiply, wordChain, x64WordPipeline } = this.outputSchedule;
+        const automaticWords = wordMultiply || wordChain || x64WordPipeline;
         const close = automaticWords || (choice && wordOutputSchedules.has(choice)) ? this.closeTemporaries : undefined;
         for (let i = 0; i < children.length; ++i) {
             const first = mapLoop(children[i], children[i + 1], close);
@@ -662,7 +666,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
     }
     selectWordSchedule(outputs) {
-        const { wordMultiply, wordChain } = this.outputSchedule;
+        const { wordMultiply, wordChain, x64WordPipeline } = this.outputSchedule;
         const vectorSources = new Set();
         const wordStages = [];
         for (const stage of outputs) {
@@ -675,6 +679,14 @@ export class VectorMapFusion extends ExpressionRewriter {
         if (!vectorSources.size || !wordStages.length)
             return;
         const multiplied = wordStages.map(stage => wordMultiplyCount(stage.value));
+        if (x64WordPipeline && wordStages.length === 1) {
+            const stage = wordStages[0];
+            const sources = new Set(stage.sources);
+            if (stage.temporaries.size && multiplied[0] >= 2 && sources.size === stage.sources.length &&
+                sources.size >= 2 && sources.size <= x64WordPipeline.maxSources &&
+                stage.sources.every(src => vectorSources.has(src)) && vectorInputPrefix(stage.value, sources.size))
+                return x64WordPipeline.schedule;
+        }
         if (wordMultiply && multiplied.some(count => count > 0) &&
             (wordMultiply !== "word-gather" || new Set(outputs.flatMap(stage => stage.sources)).size === 1))
             return wordMultiply;
@@ -920,7 +932,9 @@ export class VectorMapFusion extends ExpressionRewriter {
             ...[...indices].map(index => m.local.set(index, get(blocks))),
             ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
         ]);
-        const guard = m.if(m.i32.ge_u(get(blocks), c(forward ? 8 : this.outputSchedule.minBlocks)), m.block(null, [
+        const minBlocks = forward ? 8 :
+            schedule === this.outputSchedule.x64WordPipeline?.schedule ? 4 : this.outputSchedule.minBlocks;
+        const guard = m.if(m.i32.ge_u(get(blocks), c(minBlocks)), m.block(null, [
             m.local.set(span, m.i64.shl(extend(blocks), m.i64.const(4))),
             m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
             checks.reduce((a, d) => m.i32.and(a, d)),
