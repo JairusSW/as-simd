@@ -7,7 +7,7 @@ import {
   jsonStructuralWordEvents, jsonStructuralWordHelpers, jsonStructuralWordQuotes,
 } from "./json-structural-words.js";
 
-type StructuralSchedule = "escapes" | "bits" | "classify" | "sparse" | "words";
+type StructuralSchedule = "escapes" | "bits" | "classify" | "sparse" | "depth" | "words";
 
 // The SIMD inputs and control flow must match the expected scanner.
 const signature = "a6b81700a16c5b7c9c7b15ebd72196acb22b25354ddaea4f3aa00787fdf3af52";
@@ -43,6 +43,44 @@ function __structuralInside(quotes: u64, previous: bool): u64 {
   quotes ^= quotes << 32;
   return previous ? ~quotes : quotes;
 }
+`;
+
+const depthHelpers = `
+@inline
+function __structuralBytePrefixes(bits: u64): u64 {
+  bits -= (bits >> 1) & 0x5555555555555555;
+  bits = (bits & 0x3333333333333333) + ((bits >> 2) & 0x3333333333333333);
+  return ((bits + (bits >> 4)) & 0x0f0f0f0f0f0f0f0f) * 0x0101010101010101;
+}
+
+@inline
+function __structuralUnsafeDepth(opening: u64, closing: u64, depth: i32): u64 {
+  // Within each byte, assume all closes come before its opens. A zero flag
+  // proves depth stays positive for every actual event order in that byte.
+  const top: u64 = 0x8080808080808080;
+  const opensBefore = __structuralBytePrefixes(opening) << 8;
+  const closesThrough = __structuralBytePrefixes(closing);
+  const available = opensBefore + u64(depth) * 0x0101010101010101;
+  return ~((available | top) - closesThrough - 0x0101010101010101) & top;
+}
+`;
+
+const depthDispatch = `
+        if (count >= 8) {
+          // Here depth <= count, so the packed sums and guard bits fit.
+          const unsafe = __structuralUnsafeDepth(events ^ closing, closing, depth);
+          if (!unsafe) {
+            depth += <i32>popcnt(events) - 2 * count;
+            ptr += 128;
+            continue;
+          }
+          const firstByte = ctz(unsafe) & ~7;
+          if (firstByte != 0) {
+            const skipped = (u64(1) << firstByte) - 1;
+            depth += <i32>popcnt(events & skipped) - 2 * <i32>popcnt(closing & skipped);
+            events &= ~skipped;
+          }
+        }
 `;
 
 const simdQuotes = `    const a = i8x16.narrow_i16x8_u(load<v128>(ptr), load<v128>(ptr, 16));
@@ -172,6 +210,7 @@ ${remainingEvents}      const count = <i32>popcnt(closing);
         // No prefix can close the root when there are fewer closes than depth.
         depth += ${classify ? "<i32>popcnt(opening) - count" : "<i32>popcnt(events) - 2 * count"};
       } else {
+${mode === "depth" ? depthDispatch : ""}
         while (events) {
           const bit = events & -events;
           events &= events - 1;
@@ -225,7 +264,7 @@ export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule)
 
     const words = mode === "words";
     const source = new Source(SourceKind.User, owner.normalizedPath,
-      (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers +
+      (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers + (mode === "depth" ? depthHelpers : "") +
       scannerLoop(mode) + (words ? wordTail : ""));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;

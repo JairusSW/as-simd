@@ -91,6 +91,9 @@ func main() {
 		case "json-structural-sparse-qualification":
 			profiles = []string{"control", "plain", "auto-sparse"}
 			kernels = []string{"scan"}
+		case "json-structural-depth":
+			profiles = []string{"auto-bits", "plain", "auto-depth"}
+			kernels = []string{"scan"}
 		case "signed-blend":
 			profiles = []string{"plain", "hand", "shift", "auto"}
 			kernels = []string{"blend8", "blend16"}

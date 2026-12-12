@@ -51,6 +51,7 @@ execFileSync(resolve("node_modules/.bin/asc"), [
   oracleSource, "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "default-words"] :
+  stage === "depth" ? ["plain", "auto-bits", "auto-depth"] :
   stage === "classify" ? ["classify", "auto-classify"] :
   stage === "auto-sparse" ? ["plain", "control", "sparse", "auto-sparse", "default"] :
   stage === "sparse-events" ? ["plain", "bits", ...sparseEvents] :
@@ -112,6 +113,13 @@ if (stage === "words") {
   const dir = out + "/" + arch + "/v8";
   assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
     arch + " must select the word scanner by default when SIMD is unavailable");
+}
+if (stage === "depth") {
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const dir = out + "/" + arch + "/" + engine;
+    assert.ok(!readFileSync(dir + "/auto-depth.wasm").equals(readFileSync(dir + "/auto-bits.wasm")),
+      arch + "/" + engine + " depth scheduler should change the scanner");
+  }
 }
 if (stage === "classify" || stage === "auto" || stage === "auto-sparse") {
   const modes = stage === "classify" ? ["classify"] : stage === "auto-sparse" ? ["sparse"] : ["escapes", "bits"];

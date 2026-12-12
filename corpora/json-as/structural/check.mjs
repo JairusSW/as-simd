@@ -129,6 +129,18 @@ for (const text of [
   JSON.stringify(Array.from({ length: 1400 }, (_, i) => [i, JSON.stringify(i)])),
 ]) scan(text + "  [0]", { expected: text.length * 2 });
 
+// Dense brackets exercise both the bytes skipped by the bound and the exact
+// first close within a byte. Tail text must not move the returned root end.
+for (let lane = 0; lane < 64; lane++) {
+  const prefix = '"' + "x".repeat(lane) + '",';
+  for (const inner of ["[]".repeat(64), "[".repeat(48) + "]".repeat(48),
+    "[{}],".repeat(24) + "[]", "[0],".repeat(26) + "[]"]) {
+    const text = "[" + prefix + inner + "]";
+    scan(text + "[]".repeat(72), { expected: text.length * 2 });
+    if (!managed) scan(text + "[]".repeat(72), { edge: true, expected: text.length * 2 });
+  }
+}
+
 console.log(managed
   ? "Structural scanners agreed on odd runs, malformed quotes, and root ends in pinned buffers."
   : "Structural scanners agreed on odd runs, malformed quotes, root ends, and memory traps.");

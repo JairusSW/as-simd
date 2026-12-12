@@ -65,6 +65,34 @@ MiB/s on Twitter. The candidate improved on that control for CITM, while
 plain SIMD had the highest rate on those two documents. The x64 defaults
 keep their prior schedules. [Raw Hub samples](results/x64).
 
+## Packed depth bounds
+
+`AS_SIMD_JSON_STRUCTURAL=depth` starts from the SIMD mask scanner. When a
+window has at least eight closing brackets and the current depth could
+reach zero, it counts brackets in groups of eight using packed integer
+operations. For each group it assumes the closes come first. That bound
+lets the scanner skip groups that cannot close the root and resume the
+exact event loop at the first possible close.
+
+On M4 Max, both measurement orders gave the following ratios against the
+existing `bits` schedule. The capture ran on AC power with background VM
+and desktop activity. Small differences near parity should be read in
+that context. [Raw samples](results/depth-arm64).
+
+| UTF-16 input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Canada | 1.00× | 1.00× | 1.01× |
+| CITM Catalog | 1.00× | 1.01× | 0.92× |
+| Twitter | 1.03× | 1.00× | 0.98× |
+| Escaped strings | 1.02× | 0.99× | 1.00× |
+| Dense brackets | 0.77× | 0.99× | 0.99× |
+
+The schedule remains opt-in. Its correctness checks cover dense brackets,
+root ends at every lane offset, malformed quotes, and memory traps. Pass
+`depth` as the build stage and set `JSON_STRUCTURAL_SWEEP=depth` for the
+capture and report commands below. The capture uses the Wago runner
+built from the updated `wago.go`.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and a sibling json-as checkout with dependencies

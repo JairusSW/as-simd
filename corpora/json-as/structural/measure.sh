@@ -28,6 +28,11 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials="plain auto-sparse"
     suite=json-structural-sparse-qualification
     ;;
+  depth)
+    control_mode=auto-bits
+    trials="plain auto-depth"
+    suite=json-structural-depth
+    ;;
   polyfill|words)
     control_mode=plain
     trials=$JSON_STRUCTURAL_SWEEP
