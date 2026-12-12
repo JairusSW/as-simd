@@ -23,10 +23,18 @@ cd "$out"
 asc="$root/node_modules/.bin/asc"
 "$asc" batch.ts --config none -O3 --enable simd --exportRuntime -o stock.wasm
 for engine in v8 jsc; do
-  AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
+  AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
     --exportRuntime --transform as-simd -o "optimized-$engine.wasm"
   if cmp -s stock.wasm "optimized-$engine.wasm"; then
     echo "Expected the ARM64 $engine transform to change the stock module" >&2
     exit 1
   fi
+  for pack in 1 direct; do
+    AS_SIMD_UTF_ENCODE_SUPPLEMENTARY="$pack" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+      "$asc" batch.ts --config none -O3 --enable simd --exportRuntime --transform as-simd -o "encode-$pack-$engine.wasm"
+    if cmp -s "encode-$pack-$engine.wasm" "optimized-$engine.wasm"; then
+      echo "Expected the $pack packing to change the $engine encoder" >&2
+      exit 1
+    fi
+  done
 done

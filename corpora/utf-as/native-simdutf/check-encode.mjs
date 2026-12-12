@@ -14,7 +14,7 @@ try {
 }
 copyFileSync("corpora/utf-as/native-simdutf/batch.ts", dir + "/batch.ts");
 const variants = [];
-for (const enable of ["0", "1"]) {
+for (const enable of ["0", "1", "direct"]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
     "batch.ts", "--config", "none", "--enable", "simd", "-O3",
@@ -23,7 +23,7 @@ for (const enable of ["0", "1"]) {
     cwd: dir,
     env: { ...process.env, AS_SIMD_UTF_ENCODE_SUPPLEMENTARY: enable, AS_SIMD_UTF_SUPPLEMENTARY: "0" },
   });
-  assert.equal(readFileSync(file + ".wat", "utf8").includes("0x808080f0"), enable === "1",
+  assert.equal(readFileSync(file + ".wat", "utf8").includes("0x808080f0"), enable !== "0",
     "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
   const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
@@ -53,7 +53,7 @@ function compare(input, expected, src = page + 35, dst = page + 32001, units = i
     }
     return [result, Buffer.from(memory.subarray(page))];
   });
-  assert.deepEqual(...snapshots);
+  for (const snapshot of snapshots.slice(1)) assert.deepEqual(snapshot, snapshots[0]);
 }
 
 function points(text, src, dst) {

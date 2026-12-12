@@ -69,6 +69,25 @@ node corpora/utf-as/native-simdutf/report.mjs build/utf-as-v-simdutf
 
 The same report command accepts `corpora/utf-as/native-simdutf/results` to replay the archived captures. Set `UTF_AS_DIR`, `JSON_PAYLOADS`, or `NODE_INCLUDE_DIR` when your source tree or Node headers live elsewhere.
 
-## Follow-up encoder experiment
+## Supplementary encoder follow-up
 
-`AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=1` enables a fast path for runs of surrogate pairs in the pinned utf-as encoder. The table above predates this experiment. Run `node corpora/utf-as/native-simdutf/check-encode.mjs` after building the transform to compare it with the existing path across the full supplementary range, malformed inputs, and memory boundaries.
+The new fast path reads two vectors, validates eight surrogate pairs together, and packs their UTF-8 bytes with two exact-width stores. Both schedules passed a differential test over all 1,048,576 supplementary code points, mixed text, malformed input, overlapping buffers, and memory boundaries.
+
+| Engine | Stock utf-as | Previous as-simd | SIMD code points | SIMD direct | simdutf valid input |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,160 | 1,130 | 9,007 | 8,642 | 3,808 |
+| JavaScriptCore | 1,505 | 1,439 | 11,848 | 12,446 | 3,820 |
+
+Rates are MiB/s of UTF-16 input from a separate M4 Max batch with the same fixtures and method. The code-point schedule beat stock utf-as by **7.77× on V8** and **7.87× on JavaScriptCore**, and native simdutf by **2.37×** and **3.10×**. The direct schedule hit **3.26×** versus native simdutf on JavaScriptCore.
+
+The ARM64 JavaScriptCore `-O3` profile selects code-point packing by default. Across the other JavaScriptCore fixtures it ranged from **0.4% slower to 4.4% faster** than the previous profile. The V8 code-point schedule remains opt-in because Twitter JSON and Chinese HTML were **6.5%** and **8.5%** slower. The host was on AC power with background VM activity during the batch.
+
+Set `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY` to `0`, `1`, or `direct` to select the previous path, code-point packing, or direct packing. The following commands check the paths and replay the [archived encoder samples](corpora/utf-as/native-simdutf/results/encode).
+
+```sh
+npm run build:transform
+node corpora/utf-as/native-simdutf/check-encode.mjs
+node corpora/utf-as/native-simdutf/report.mjs corpora/utf-as/native-simdutf/results/encode --encode
+```
+
+To make a fresh capture, rerun the build and capture commands above with `--encode` appended to each invocation of `compare.mjs` and `report.mjs`.

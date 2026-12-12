@@ -357,7 +357,7 @@ export function scheduleSupplementaryUtf(
   fixedWidth?: UtfFixedWidth,
   packing?: SupplementaryPacking,
   continuation?: ContinuationSchedule,
-  encode = false,
+  encode?: "direct" | "points",
 ): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
@@ -368,7 +368,7 @@ export function scheduleSupplementaryUtf(
       return false;
   }
   const owner = files.get("utf8")!;
-  const encoded = encode && scheduleUtfSupplementaryEncode(parser, owner);
+  const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
   if (placement === "off" && !fixedWidth && !continuation) return encoded;
   const decoder = owner.statements.find(
     stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le",

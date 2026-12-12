@@ -317,7 +317,7 @@ function __asSimdUtfTwoDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode = false) {
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode) {
     const files = new Map(parser.sources
         .filter(source => source.internalPath.startsWith(path))
         .map(source => [source.internalPath.slice(path.length), source]));
@@ -327,7 +327,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
             return false;
     }
     const owner = files.get("utf8");
-    const encoded = encode && scheduleUtfSupplementaryEncode(parser, owner);
+    const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
     if (placement === "off" && !fixedWidth && !continuation)
         return encoded;
     const decoder = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le");

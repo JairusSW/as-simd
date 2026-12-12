@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { hostSnapshot } from "../../host-snapshot.mjs";
 
 const [order] = process.argv.slice(2);
+const encodeOnly = process.argv.includes("--encode");
 assert.ok(["forward", "reverse", "check"].includes(order));
 const root = "build/utf-as-v-simdutf";
 const utf = process.env.UTF_AS_DIR ?? "../utf-as";
@@ -16,7 +17,9 @@ const native = require(addonPath);
 const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
-for (const [name, file] of [["stock utf-as", "stock.wasm"], ["optimized utf-as", `optimized-${engine}.wasm`]]) {
+const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `optimized-${engine}.wasm`]];
+if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
+for (const [name, file] of files) {
   const module = readFileSync(join(root, file));
   const { instance } = await WebAssembly.instantiate(module, {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
@@ -28,6 +31,8 @@ const metadata = {
   nativeSha256: hash(readFileSync(join(root, "simdutf.node"))),
   stockSha256: variants.get("stock utf-as").sha256,
   optimizedSha256: variants.get("optimized utf-as").sha256,
+  pointsSha256: variants.get("SIMD code points")?.sha256,
+  directSha256: variants.get("SIMD direct")?.sha256,
 };
 const fixtures = new Map([
   ["ASCII", Buffer.from("The quick brown fox jumps over the lazy dog. ".repeat(456).slice(0, 20480))],
@@ -41,7 +46,7 @@ for (const [fixture, utf8] of fixtures) {
   const text = decoder.decode(utf8);
   assert.deepEqual(Buffer.from(text), utf8);
   const utf16 = Buffer.from(text, "utf16le");
-  for (const decode of [true, false]) {
+  for (const decode of encodeOnly ? [false] : [true, false]) {
     const input = decode ? utf8 : utf16;
     const expected = decode ? utf16 : utf8;
     const units = decode ? text.length : utf8.length;
@@ -97,4 +102,4 @@ for (const [fixture, utf8] of fixtures) {
     for (const [api, src] of allocated) api.__unpin(src);
   }
 }
-if (order === "check") console.log(`Verified both directions on ${fixtures.size} inputs and four implementations in ${engine}.`);
+if (order === "check") console.log(`Verified ${encodeOnly ? "encoding" : "both directions"} on ${fixtures.size} inputs and ${variants.size + 2} implementations in ${engine}.`);

@@ -1,6 +1,5 @@
 import { BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
-const sourceText = `
-@inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
+const points = `
   const hi = v128.and(input, i32x4.splat(0x3ff));
   const lo = v128.and(v128.shr<u32>(input, 16), i32x4.splat(0x3ff));
   const cp = i32x4.add(v128.or(v128.shl<u32>(hi, 10), lo), i32x4.splat(0x10000));
@@ -9,6 +8,24 @@ const sourceText = `
   const third = v128.and(v128.shl<u32>(cp, 10), i32x4.splat(0x003f0000));
   const fourth = v128.and(v128.shl<u32>(cp, 24), i32x4.splat(0x3f000000));
   return v128.or(v128.or(v128.or(first, second), v128.or(third, fourth)), i32x4.splat(0x808080f0));
+`;
+const direct = `
+  // Adding 64 to the high surrogate's payload accounts for the U+10000 bias.
+  // The 0xd800 tag leaves bit 10 clear, so it does not obscure carry into that bit.
+  const biased = i32x4.add(input, i32x4.splat(0x40));
+  const first = v128.and(v128.shr<u32>(biased, 8), i32x4.splat(0x7));
+  const second = v128.and(v128.shl<u32>(biased, 6), i32x4.splat(0x00003f00));
+  // Byte three combines the last two bits of the high surrogate and the first four of the low.
+  const thirdHi = v128.and(v128.shl<u32>(input, 20), i32x4.splat(0x00300000));
+  const thirdLo = v128.and(v128.shr<u32>(input, 6), i32x4.splat(0x000f0000));
+  const fourth = v128.and(v128.shl<u32>(input, 8), i32x4.splat(0x3f000000));
+  return v128.or(v128.or(v128.or(first, second), v128.or(thirdHi, v128.or(thirdLo, fourth))),
+    i32x4.splat(0x808080f0));
+`;
+function sourceText(packing) {
+    return `
+@inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
+${packing === "direct" ? direct : points}
 }
 
 function __asSimdEncodeSurrogateRun(): void {
@@ -40,7 +57,8 @@ function __asSimdEncodeSurrogateRun(): void {
   }
 }
 `;
-export function scheduleUtfSupplementaryEncode(parser, owner) {
+}
+export function scheduleUtfSupplementaryEncode(parser, owner, packing) {
     const encoder = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8");
     if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement))
         return false;
@@ -50,7 +68,7 @@ export function scheduleUtfSupplementaryEncode(parser, owner) {
     const surrogates = loop.body.statements[9];
     if (!(surrogates instanceof IfStatement) || !(surrogates.ifTrue instanceof BlockStatement))
         return false;
-    const source = new Source(0, owner.normalizedPath, sourceText);
+    const source = new Source(0, owner.normalizedPath, sourceText(packing));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
     parser.currentSource = owner;
