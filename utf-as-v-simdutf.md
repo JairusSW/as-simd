@@ -86,6 +86,37 @@ JavaScriptCore. The halfword-dot build cut JavaScriptCore’s Canada
 JSON encoding rate by 8% against the default. These AMD64 schedules
 remain opt-in. [Ryzen supplementary samples](corpora/utf-as/native-simdutf/results/supplementary-x64)
 
+### AMD64 decoder gates
+
+The follow-up compared three ways to enter the supplementary UTF-8
+decoder. The continuation-mask gate finds runs after ASCII or BMP
+text. A GP probe at input entry only finds runs at the beginning.
+A GP reentry probe also finds later runs and incurs a cost on mixed text.
+
+The table gives the previous as-simd rate and the continuation-mask
+rate in MiB/s of input.
+
+| Input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Supplementary | 2,289 / **7,759** | 2,097 / **8,918** | 1,907 / **11,371** |
+| Supplementary after ASCII | 2,506 / **8,263** | 2,296 / **9,531** | 2,092 / **12,157** |
+| Supplementary after BMP text | 2,409 / **7,273** | 2,212 / **8,278** | 2,005 / **10,034** |
+| Alternating runs | 3,019 / **6,952** | 2,752 / **7,444** | 2,519 / **7,425** |
+
+Wago gains **2.95–5.96×** on these four fixtures. Its continuation-mask
+build gained on ASCII and Canada JSON and lost 1.8% on Twitter JSON
+and 2.7% on Chinese HTML. This build is now the Wago AMD64 default
+at `-O3`. It matches the measured Wasm byte for byte. The JS profiles
+keep the gate opt-in because the continuation-mask builds slowed
+Twitter JSON by about 8% on both engines. On pure supplementary text,
+the JS continuation-mask builds were **1.16× on V8** and **1.33× on
+JavaScriptCore** versus native simdutf's valid-input API.
+
+Captured December 12, 2026 using Hub’s persistent SSH socket and shared
+lock. System snapshots recorded background desktop activity and a Zig
+process. Wago uses the same fixture bytes as the native comparison.
+[Raw samples for all eight inputs](corpora/utf-as/native-simdutf/results/gates-x64)
+
 ### Wago
 
 An earlier paired Ryzen run raised Wago’s UTF-8 decoding throughput from **2,044 to 9,365 MiB/s** for an ASCII heading followed by a supplementary run and from **2,483 to 6,575 MiB/s** for alternating runs. That batch measured stock utf-as against the optional fused decoder. The native simdutf comparison uses the batched V8 and JavaScriptCore harness. [Wago decoder measurements](corpora/utf-as/widen-loads/README.md)

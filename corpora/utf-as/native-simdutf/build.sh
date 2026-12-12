@@ -84,6 +84,15 @@ for engine in $engines; do
         exit 1
       fi
     done
+    if [ "$target" = x64 ] && [ "$engine" = wago ]; then
+      (
+        unset AS_SIMD_UTF_SUPPLEMENTARY AS_SIMD_UTF_SUPPLEMENTARY_GATE AS_SIMD_UTF_SUPPLEMENTARY_GROUP
+        unset AS_SIMD_UTF_ENCODE_SUPPLEMENTARY
+        AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
+          --exportRuntime --transform as-simd -o "shipping-gate-$engine.wasm"
+      )
+      cmp "gate-mask-$engine.wasm" "shipping-gate-$engine.wasm"
+    fi
   elif [ "$mode" = --wago ] || [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = 1 ]; then
     decode=dot
     if [ "$engine" = v8 ]; then decode=hybrid-dot; fi

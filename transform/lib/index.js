@@ -75,9 +75,10 @@ export default class AsSimdTransform extends Transform {
         }
         const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
         const armWago = simdTarget() === "arm64" && engine === "wago";
+        const wagoSupplementary = engine === "wago" && (armWago || simdTarget() === "x64") && speedProfile;
         const utfPrefixSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY"];
         const utfPrefix = utfPrefixSetting ??
-            (armJs ? "hybrid-dot" : armWago && speedProfile ? "dot" : "0");
+            (armJs ? "hybrid-dot" : wagoSupplementary ? "dot" : "0");
         const jsonStructural = jsonStructuralSetting ??
             (speedProfile ? armJs ? "bits" : armWago ? "sparse" : undefined : undefined);
         if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits" ||
