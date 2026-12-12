@@ -995,6 +995,13 @@ same loads as the preview, then extract two words for the GP hash chains.
 The three-channel fixture uses twelve vector loads and eight lane
 extractions per four blocks in this schedule.
 
+The shared-load schedule can also keep a partial seed in SIMD. For
+example, an XOR of two preview sources can seed a GP multiply before
+a third source feeds the hash. When that third source is already
+loaded by the preview, the chain extracts its words from the shared
+vector. The focused tests cover partial seeds with shared and
+independent inputs.
+
 The Ryzen V8 profile also selects the shared SIMD seed for three
 inputs. The Ryzen Wago profile selects the indexed GP loop. At
 64 KiB, the measured schedules reached 5,593 MiB/s on V8 and 4,579

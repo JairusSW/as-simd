@@ -2,25 +2,36 @@ import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { VectorMapFusion } from "../lib/map-fusion.js";
 
-const previous = process.env.AS_SIMD_MAP_OUTPUTS;
-const previousForward = process.env.AS_SIMD_MAP_FORWARD;
+const previous = ["AS_SIMD_MAP_OUTPUTS", "AS_SIMD_MAP_FORWARD", "AS_SIMD_TARGET",
+  "AS_SIMD_ENGINE", "AS_SIMD_MAP_WORD_PIPELINE"].map(name => [name, process.env[name]]);
 process.env.AS_SIMD_MAP_FORWARD = "0";
 try {
-  for (const [operation, temporary, liveOut, pipeline, multipleSources] of [
+  for (const [operation, temporary, liveOut, pipeline, multipleSources, partialSeed] of [
     ["shl", false, false], ["shr_s", false, false], ["shr_u", false, false],
     ["shr_u", true, false], ["shr_u", true, true],
     ["shr_u", true, false, true],
     ["shr_u", true, false, true, true],
+    ["shr_u", true, false, true, true, "shared"],
+    ["shr_u", true, false, true, true, "mixed"],
+    ["shr_u", true, false, true, true, "automatic"],
   ]) {
-    process.env.AS_SIMD_MAP_OUTPUTS = multipleSources ? "words-pipeline-vector" :
-      pipeline ? "words-pipeline-index" : "word-gather";
+    const automatic = partialSeed === "automatic";
+    if (automatic) {
+      delete process.env.AS_SIMD_MAP_OUTPUTS;
+      delete process.env.AS_SIMD_MAP_WORD_PIPELINE;
+      process.env.AS_SIMD_TARGET = "x64";
+      process.env.AS_SIMD_ENGINE = "v8";
+    } else {
+      process.env.AS_SIMD_MAP_OUTPUTS = multipleSources ? "words-pipeline-vector" :
+        pipeline ? "words-pipeline-index" : "word-gather";
+    }
     const m = new b.Module();
     m.setFeatures(b.Features.SIMD128);
     m.setMemory(1, 1, "memory");
     const get = index => m.local.get(index, b.i32);
     const address = (pointer, index) =>
       m.i32.add(get(pointer), m.i32.shl(get(index), m.i32.const(4)));
-    const extraSources = multipleSources ? [4, 5, 6] : [];
+    const extraSources = automatic ? [4, 5] : multipleSources ? [4, 5, 6] : [];
     const previewCursor = 4 + extraSources.length;
     const hashCursor = previewCursor + 1;
     const scratchIndex = hashCursor + 1;
@@ -33,11 +44,19 @@ try {
         m.br(label),
       ]))),
     ];
-    const seed = multipleSources
-      ? m.i64x2.sub(m.v128.xor(load(hashCursor, 6), load(hashCursor, 5)),
+    const pair = () => m.v128.xor(load(hashCursor, 6), load(hashCursor, 5));
+    const seed = automatic
+      ? m.i64x2.sub(load(hashCursor), m.i64x2.mul(m.v128.xor(load(hashCursor, 5), load(hashCursor, 4)),
+        m.i64x2.splat(m.i64.const(73))))
+      : partialSeed
+      ? m.i64x2.sub(load(hashCursor, 4), m.i64x2.add(
+        m.i64x2.mul(pair(), m.i64x2.splat(m.i64.const(73))), load(hashCursor)))
+      : multipleSources
+      ? m.i64x2.sub(pair(),
         m.i64x2.add(load(hashCursor, 4), load(hashCursor)))
       : load(hashCursor);
-    const preview = extraSources.reduce((left, source) => m.i8x16.add(left, load(previewCursor, source)),
+    const previewSources = partialSeed === "mixed" ? extraSources.slice(1) : extraSources;
+    const preview = previewSources.reduce((left, source) => m.i8x16.add(left, load(previewCursor, source)),
       load(previewCursor));
     const hash = m.i64x2[operation](
       m.i64x2.mul(seed, m.i64x2.splat(m.i64.const(0x9e3779b185ebca87n))),
@@ -59,7 +78,7 @@ try {
       ]));
     m.addFunctionExport("run", "run");
     const plain = m.emitBinary();
-    const fusion = new VectorMapFusion(m);
+    const fusion = new VectorMapFusion(m, automatic);
     fusion.run();
     assert.equal(fusion.rewrites, liveOut ? 0 : 1, operation);
     assert.ok(m.validate(), operation);
@@ -68,15 +87,17 @@ try {
     if (multipleSources) {
       const group = text.split("(loop $preview-as-simd-outputs-group")[1]
         .split("(loop $preview-as-simd-outputs-tail")[0];
-      assert.equal((group.match(/\(v128\.load/g) ?? []).length, 16);
-      assert.equal((group.match(/\(i64x2\.extract_lane/g) ?? []).length, 8);
-      assert.ok(!group.includes("(i64.load"));
+      const mixed = partialSeed === "mixed";
+      assert.equal((group.match(/\(v128\.load/g) ?? []).length, mixed || automatic ? 12 : 16);
+      assert.equal((group.match(/\(i64x2\.extract_lane/g) ?? []).length, mixed || automatic ? 16 : partialSeed ? 24 : 8);
+      assert.equal((group.match(/\(i64\.load/g) ?? []).length, mixed ? 8 : 0);
     }
     const instances = await Promise.all([plain, m.emitBinary()].map(async bytes =>
       (await WebAssembly.instantiate(bytes)).instance.exports));
     for (const [dst, hash, src, count] of [
       [259, 521, 7, 0], [259, 521, 7, 3], [259, 521, 7, 5],
       [7, 521, 7, 5], [259, 260, 7, 5], [259, 65535, 7, 5],
+      [2049, 521, 7, 7], [259, 521, 65505, 5],
     ]) {
       const results = instances.map(({ memory, run }) => {
         const bytes = new Uint8Array(memory.buffer);
@@ -89,7 +110,7 @@ try {
           }
         }
         try {
-          run(dst, hash, src, count, ...(multipleSources ? [2048, 4096, 8192] : []));
+          run(dst, hash, src, count, ...[2048, 4096, 8192].slice(0, extraSources.length));
           return { bytes: bytes.slice(), trapped: false };
         } catch (error) {
           assert.ok(error instanceof WebAssembly.RuntimeError);
@@ -101,9 +122,9 @@ try {
     m.dispose();
   }
 } finally {
-  if (previous === undefined) delete process.env.AS_SIMD_MAP_OUTPUTS;
-  else process.env.AS_SIMD_MAP_OUTPUTS = previous;
-  if (previousForward === undefined) delete process.env.AS_SIMD_MAP_FORWARD;
-  else process.env.AS_SIMD_MAP_FORWARD = previousForward;
+  for (const [name, value] of previous) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 }
 console.log("GP map schedules preserved shifts, aliases, partial writes and temporary definitions.");
