@@ -8,18 +8,31 @@ wago=$5
 shift 5
 if [ "$#" -eq 0 ]; then set -- 1024 65536 1048576; fi
 target="$arch-$engine"
-dir="build/row-windows/$target"
+suite=${AS_SIMD_ROWS_SUITE:-rows}
+output=build/row-windows
+profiles="plain hand current rows-roll2 rows-roll4 rows-roll8 rows-pairs4"
+pairs="plain:rows-roll4 hand:rows-roll4 hand:rows-pairs4 current:rows-roll2 current:rows-roll4 current:rows-roll8 current:rows-pairs4"
+if [ "$suite" = rows-wide ]; then
+  output=build/rectangular-windows
+  profiles="plain hand current rows-tree2 rows-tree4 rows-tree-load4"
+  pairs="plain:rows-tree4 hand:rows-tree4 current:rows-tree2 current:rows-tree4 current:rows-tree-load4"
+fi
+dir="${AS_SIMD_ROWS_DIR:-$output}/$target"
+if [ "${AS_SIMD_ROWS_PROFILE:-}" = selected ]; then
+  profiles="plain hand current default"
+  pairs="plain:default hand:default current:default"
+fi
 case "$engine" in v8) command=node ;; jsc) command=bun ;; wago) : ;; *) exit 2 ;; esac
 mkdir -p "$out"
 for size in "$@"; do
   for order in forward reverse; do
     if [ "$engine" = wago ]; then
-      AS_SIMD_WINDOW_SUITE=rows AS_SIMD_WINDOW_BYTES="$size" "$wago" "$dir" "$input" "$order" \
-        227dfd64ddb3760ae8547eb69a27da38c6cd8676 plain hand current rows-roll2 rows-roll4 rows-roll8 rows-pairs4 \
+      AS_SIMD_WINDOW_SUITE="$suite" AS_SIMD_WINDOW_BYTES="$size" "$wago" "$dir" "$input" "$order" \
+        227dfd64ddb3760ae8547eb69a27da38c6cd8676 $profiles \
         > "$out/$target-$order-$size.jsonl"
       continue
     fi
-    for pair in plain:rows-roll4 hand:rows-roll4 hand:rows-pairs4 current:rows-roll2 current:rows-roll4 current:rows-roll8 current:rows-pairs4; do
+    for pair in $pairs; do
       base=${pair%:*}
       candidate=${pair#*:}
       first="$dir/$base.wasm"

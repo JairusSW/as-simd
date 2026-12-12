@@ -48,6 +48,27 @@ At 1 MiB on Ryzen, the four-vector schedule reached
 direct comparisons with handwritten code it was 4–7% faster on
 V8 and within 2% on JavaScriptCore. [Ryzen samples](row-results).
 
+The ARM64 V8 and JavaScriptCore profiles and the x64 V8 profile
+select four-vector groups for three-tap windows across multiple rows.
+ARM64 Wago selects two-vector groups. These schedules start at
+1 KiB. Use `AS_SIMD_ROWS_PROFILE=selected` for the measurements and
+`rows-default` for the reporter to check the default builds.
+
+### Wider rectangular windows
+
+The `rows-tree2`, `rows-tree4`, and `rows-tree-load4` experiments
+extend the same transformation to two through five rows and four
+through nine horizontal taps. Each group reduces the input rows
+in pairs, then reuses progressively wider horizontal windows.
+The 5×5 fixtures cover the same byte and halfword operations as
+the three-row build. The handwritten comparison carries one
+column, pair and triple between iterations.
+
+Export `AS_SIMD_ROWS_SUITE=rows-wide` before running the build and
+measurement scripts above. The build directory becomes
+`build/rectangular-windows`, and the reporter takes `rows-wide`
+as its fourth argument. Rebuild the Wago runner to use its 5×5 oracle.
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel

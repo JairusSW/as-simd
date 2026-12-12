@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
-assert.ok(mode === undefined || mode === "wide" || mode === "wide-default" || mode === "wide-swar" || mode === "rows");
+assert.ok(mode === undefined || ["wide", "wide-default", "wide-swar", "rows", "rows-default", "rows-wide"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
 const digest = path => hash(join(dir, path + ".wasm"));
@@ -42,6 +42,8 @@ for (const file of readdirSync(receipts)) {
       "wide-default": ["plain", "hand", "current", "default", "portable"],
       "wide-swar": ["native", "fallback", "packed", "hand", "tree", "seeded"],
       rows: ["plain", "hand", "current", "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"],
+      "rows-default": ["plain", "hand", "current", "default"],
+      "rows-wide": ["plain", "hand", "current", "rows-tree2", "rows-tree4", "rows-tree-load4"],
       size: ["native", ...["control", "min8", "min64", "min256"].map(profile => `${target}-${profile}`)],
       cohort: ["plain", "hand", "control", "auto"],
       streams: ["plain", "hand", "control", "auto"],
@@ -59,7 +61,7 @@ for (const file of readdirSync(receipts)) {
       assert.ok(expected[suite].includes(a.name));
       const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
       for (const [row, order] of [[a, "forward"], [opposite, "reverse"]]) {
-        const module = suite === "pairs" || suite === "rows" || suite.startsWith("wide") ? `${target}/${a.name}` :
+        const module = suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? `${target}/${a.name}` :
           cohort ? `cohort/${arm64 ? "wago-arm64" : "wago"}${streams ? `-${suite}` : ""}/${a.name}` : a.name;
         assert.equal(row.sha256, digest(module));
         assert.equal(row.inputSha256, inputDigest);
@@ -87,7 +89,7 @@ for (const file of readdirSync(receipts)) {
   const pairCohort = suite === "pairs" && /^(current|plain)-cohort$/.exec(profile);
   const modules = pairCohort ? ["cohort/" + pairCohort[1], "cohort/auto"] :
     adaptive ? [target + "/" + adaptive[1], target + "/adaptive"] :
-    suite === "rows" || suite.startsWith("wide") ? profile.split("-to-").map(name => target + "/" + name) :
+    suite.startsWith("rows") || suite.startsWith("wide") ? profile.split("-to-").map(name => target + "/" + name) :
     suite === "pairs" ? [target + "/current", target + "/" + profile] :
     suite === "native" || suite === "overlap" ? ["current", profile] : suite === "size"
     ? [target + "-control", target + "-" + profile]
@@ -103,7 +105,7 @@ for (const file of readdirSync(receipts)) {
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, Number(size));
       const bytes = suite === "wide-swar" ? 4194304 :
-        suite === "pairs" || suite === "rows" || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
+        suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, bytes / row.length);
       assert.equal(row.samples.length, 9);

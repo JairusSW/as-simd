@@ -19,7 +19,8 @@ export function nativeWindowSchedule() {
     const layout = setting === "adaptive" ? "roll4" : setting ?? (profile ? "roll4" : "");
     if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
         "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
-        "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"].includes(layout))
+        "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
+        "rows-tree2", "rows-tree4", "rows-tree-load4"].includes(layout))
         return;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
     const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ? requested : undefined;
@@ -33,12 +34,20 @@ export function nativeWindowSchedule() {
         return;
     const cutoff = setting === undefined || setting === "adaptive"
         ? (target === "x64" && engine === "wago" ? 256 : 64) : 8;
+    let rowLayout;
+    if (setting === undefined) {
+        if ((engine === "v8" && (target === "arm64" || target === "x64")) ||
+            (target === "arm64" && engine === "jsc"))
+            rowLayout = "rows-roll4";
+        if (target === "arm64" && engine === "wago")
+            rowLayout = "rows-roll2";
+    }
     return {
         layout, minimum: minimumOverride ?? cutoff,
-        adaptive, wide,
+        adaptive, wide, rowLayout,
     };
 }
-function separableExtrema(m, slot, combine, src, dst, width, taps, laneBytes, seeded) {
+function separableExtrema(m, slot, combine, column, dst, width, taps, laneBytes, seeded) {
     const sizes = [taps];
     while (sizes[0] > (seeded ? 2 : 1))
         sizes.unshift(Math.ceil(sizes[0] / 2));
@@ -56,8 +65,8 @@ function separableExtrema(m, slot, combine, src, dst, width, taps, laneBytes, se
     const value = (level, i) => {
         if (level)
             return reduced(level - 1, i);
-        const input = (extra) => m.v128.load(i * 16 + extra, 1, m.local.get(src, b.i32));
-        return seeded ? combine(input(0), input(laneBytes)) : input(0);
+        const offset = i * 16;
+        return seeded ? combine(column(offset), column(offset + laneBytes)) : column(offset);
     };
     const seed = [];
     const steps = [];
@@ -76,10 +85,16 @@ function separableExtrema(m, slot, combine, src, dst, width, taps, laneBytes, se
     return { seed, steps, needed: width + halo };
 }
 export function reuseNativeWindows(m, func, body, count, saved, loopName, schedule) {
+    if (schedule.rowLayout) {
+        const fast = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, layout: schedule.rowLayout, rowLayout: undefined, adaptive: false, wide: undefined });
+        if (fast)
+            return fast;
+    }
     const rows = schedule.layout.startsWith("rows-");
+    const rectangular = schedule.layout.startsWith("rows-tree");
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
-        body.length < 2 || body.length > (rows ? 6 : 4))
+        body.length < 2 || body.length > (rectangular ? 7 : rows ? 6 : 4))
         return 0;
     const store = as(body[0], b.StoreId);
     if (!store || store.bytes !== 16 || store.offset || store.isAtomic)
@@ -91,7 +106,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     let { layout, minimum } = schedule;
     if (rows)
         layout = layout.slice("rows-".length);
-    const maxTaps = rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
+    const maxTaps = rectangular ? 45 : rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
     const inputs = [];
     function read(expr, depth) {
         const load = as(expr, b.LoadId);
@@ -142,8 +157,9 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         offsets.get(source).push(input.offset);
     }
     const sources = [...offsets.keys()];
-    const taps = rows ? 3 : inputs.length;
-    if ((rows ? sources.length < 2 || sources.length > 4 : sources.length !== 1) ||
+    const taps = rectangular ? offsets.get(sources[0]).length : rows ? 3 : inputs.length;
+    if ((rectangular && (taps < 4 || taps > 9)) ||
+        (rows ? sources.length < 2 || sources.length > (rectangular ? 5 : 4) : sources.length !== 1) ||
         [...offsets.values()].some(row => row.length !== taps ||
             row.sort((a, d) => a - d).some((x, i) => x !== i * laneBytes)))
         return 0;
@@ -165,7 +181,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         return 0;
     if (!tree && schedule.adaptive && outer.op !== b.XorVec128) {
         const withinRange = m.i32.le_u(m.i32.sub(m.local.get(count, b.i32), m.i32.const(256)), m.i32.const(8192 - 256));
-        const pairs = reuseNativeWindows(m, func, body, count, saved, loopName + "-pairs", { layout: "pairs4", minimum, adaptive: false, wide: undefined });
+        const pairs = reuseNativeWindows(m, func, body, count, saved, loopName + "-pairs", { layout: "pairs4", minimum, adaptive: false, wide: undefined, rowLayout: undefined });
         const rolling = reuseNativeWindows(m, func, body, count, saved, loopName, { ...schedule, adaptive: false, wide: undefined });
         return pairs && rolling ? m.if(withinRange, pairs, rolling) : 0;
     }
@@ -185,6 +201,18 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const nonInterfering = (source) => m.i32.or(provisionalBytes ? m.i64.le_u(m.i64.add(m.i64.extend_u(at(dst)), m.i64.const(provisionalBytes)), m.i64.extend_u(at(source))) : m.i32.le_u(at(dst), at(source)), m.i64.le_u(end(source, tapBytes), m.i64.extend_u(at(dst))));
     const safe = sources.slice(1).reduce((guard, source) => m.i32.and(guard, m.i32.and(fits(source, tapBytes), nonInterfering(source))), m.i32.and(m.i32.and(fits(src, tapBytes), fits(dst, 0)), nonInterfering(src)));
     const combine = (a, d) => raw._BinaryenBinary(m.ptr, outer.op, a, d);
+    const column = (offset) => {
+        let vectors = sources.map(source => m.v128.load(offset, 1, at(source)));
+        if (!rectangular)
+            return vectors.reduce(combine);
+        while (vectors.length > 1) {
+            const next = [];
+            for (let i = 0; i < vectors.length; i += 2)
+                next.push(i + 1 < vectors.length ? combine(vectors[i], vectors[i + 1]) : vectors[i]);
+            vectors = next;
+        }
+        return vectors[0];
+    };
     const label = loopName + "-as-simd-native-windows";
     const finish = (steps, seed, needed) => {
         for (const cursor of cursors)
@@ -199,13 +227,12 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         ]));
     };
     if (tree) {
-        const { steps, seed, needed } = separableExtrema(m, () => slot(b.v128), combine, src, dst, width, inputs.length, laneBytes, layout === "tree-load4");
+        const { steps, seed, needed } = separableExtrema(m, () => slot(b.v128), combine, column, dst, width, taps, laneBytes, layout === "tree-load4");
         return finish(steps, seed, needed);
     }
     const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
     const vectors = Array.from({ length: provisionalBytes ? 1 : width + 1 }, () => slot(b.v128));
     const vector = (i) => m.local.get(vectors[i], b.v128);
-    const column = (offset) => sources.map(source => m.v128.load(offset, 1, at(source))).reduce(combine);
     const inputAt = (offset) => {
         const first = column(offset);
         return paired ? combine(first, column(offset + laneBytes)) : first;

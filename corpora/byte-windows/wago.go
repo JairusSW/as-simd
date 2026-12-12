@@ -57,13 +57,13 @@ func wideReference(kernel string, input, output []byte) {
 	}
 }
 
-func rowReference(kernel string, input, output []byte) {
+func rowReference(kernel string, width int, input, output []byte) {
 	const pitch = 256
-	if kernel == "signedPeak3x3" {
+	if kernel == "signedPeak3x3" || kernel == "signedPeak5x5" {
 		for i := 0; i < len(output); i += 2 {
 			best := int16(-32768)
-			for row := 0; row < 3; row++ {
-				for col := 0; col < 3; col++ {
+			for row := 0; row < width; row++ {
+				for col := 0; col < width; col++ {
 					best = max(best, int16(binary.LittleEndian.Uint16(input[i+row*pitch+2*col:])))
 				}
 			}
@@ -73,10 +73,10 @@ func rowReference(kernel string, input, output []byte) {
 	}
 	for i := range output {
 		best := input[i]
-		for row := 0; row < 3; row++ {
-			for col := 0; col < 3; col++ {
+		for row := 0; row < width; row++ {
+			for col := 0; col < width; col++ {
 				value := input[i+row*pitch+col]
-				if kernel == "dilate3x3" {
+				if kernel == "dilate3x3" || kernel == "dilate5x5" {
 					best = max(best, value)
 				} else {
 					best = min(best, value)
@@ -120,9 +120,14 @@ func main() {
 	if len(payload) == 0 {
 		panic("empty payload")
 	}
-	rows := os.Getenv("AS_SIMD_WINDOW_SUITE") == "rows"
-	if rows && length < 512 {
-		panic("three-row measurements require at least 512 input bytes")
+	windowSuite := os.Getenv("AS_SIMD_WINDOW_SUITE")
+	rows := windowSuite == "rows" || windowSuite == "rows-wide"
+	rowWidth := 3
+	if windowSuite == "rows-wide" {
+		rowWidth = 5
+	}
+	if rows && length < (rowWidth-1)*256 {
+		panic("row-window measurements require enough input for the row halo")
 	}
 	input := make([]byte, 2*length+16)
 	for i := range input {
@@ -161,18 +166,22 @@ func main() {
 		slices.Reverse(variants)
 	}
 	out := json.NewEncoder(os.Stdout)
-	wide := os.Getenv("AS_SIMD_WINDOW_SUITE") == "wide"
+	wide := windowSuite == "wide"
 	kernels := []string{"maximum", "minimum", "parity"}
 	if wide {
 		kernels = []string{"minimum5", "maximum7", "signedMaximum7"}
 	}
 	if rows {
-		kernels = []string{"dilate3x3", "erode3x3", "signedPeak3x3"}
+		kernels = []string{
+			fmt.Sprintf("dilate%dx%d", rowWidth, rowWidth),
+			fmt.Sprintf("erode%dx%d", rowWidth, rowWidth),
+			fmt.Sprintf("signedPeak%dx%d", rowWidth, rowWidth),
+		}
 	}
 	for _, kernel := range kernels {
 		expected := make([]byte, length)
 		if rows {
-			rowReference(kernel, input, expected)
+			rowReference(kernel, rowWidth, input, expected)
 		} else if wide {
 			wideReference(kernel, input, expected)
 		} else {

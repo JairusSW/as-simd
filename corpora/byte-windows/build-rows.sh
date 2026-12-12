@@ -3,25 +3,47 @@ set -eu
 cd "$(dirname "$0")/../.."
 asc=node_modules/.bin/asc
 fixture=corpora/byte-windows
-out=build/row-windows
+suite=${AS_SIMD_ROWS_SUITE:-rows}
+case "$suite" in
+  rows) source=rows.ts; output=build/row-windows; modes="rows-roll2 rows-roll4 rows-roll8 rows-pairs4"; check=--rows ;;
+  rows-wide) source=rectangular.ts; output=build/rectangular-windows; modes="rows-tree2 rows-tree4 rows-tree-load4"; check=--rows-wide ;;
+  *) exit 2 ;;
+esac
+out=${AS_SIMD_ROWS_DIR:-$output}
 mkdir -p "$out"
 for target in "$@"; do
   arch=${target%-*}
   engine=${target#*-}
   dir="$out/$target"
   mkdir -p "$dir"
-  for profile in plain hand current rows-roll2 rows-roll4 rows-roll8 rows-pairs4; do
+  profiles="plain hand current $modes"
+  default=
+  case "$target" in
+    arm64-v8|arm64-jsc|x64-v8) default=rows-roll4 ;;
+    arm64-wago) default=rows-roll2 ;;
+  esac
+  if [ "$suite" = rows-wide ]; then default=; fi
+  if [ -n "$default" ]; then profiles="$profiles default"; fi
+  for profile in $profiles; do
     set --
     hand=0
     mode=$profile
     case "$profile" in
       hand) hand=1 ;;
       current) set -- --transform ./transform; mode=0 ;;
+      default) set -- --transform ./transform; mode= ;;
       rows-*) set -- --transform ./transform ;;
     esac
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$mode" \
-      "$asc" "$fixture/rows.ts" --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" \
-      "$@" -o "$dir/$profile.wasm" --textFile "$dir/$profile.wat"
+    (
+      if [ -n "$mode" ]; then
+        export AS_SIMD_NATIVE_WINDOWS="$mode"
+      else
+        unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS
+      fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" "$fixture/$source" --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" \
+        "$@" -o "$dir/$profile.wasm" --textFile "$dir/$profile.wat"
+    )
     if [ "${profile#rows-}" != "$profile" ]; then
       [ "$(rg --count --include-zero 'i8x16.shuffle' "$dir/$profile.wat")" -ge 6 ]
       if cmp -s "$dir/$profile.wasm" "$dir/current.wasm"; then
@@ -30,6 +52,14 @@ for target in "$@"; do
       fi
     fi
   done
-  node "$fixture/check-native.mjs" --rows "$dir/plain.wasm" "$dir/hand.wasm" "$dir/current.wasm" \
-    "$dir/rows-roll2.wasm" "$dir/rows-roll4.wasm" "$dir/rows-roll8.wasm" "$dir/rows-pairs4.wasm"
+  if [ -n "$default" ]; then
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$default" \
+      AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64 "$asc" "$fixture/$source" --config none --enable simd -O3 \
+      --exportRuntime --use HAND=0 --transform ./transform -o "$dir/checked-default.wasm"
+    cmp "$dir/default.wasm" "$dir/checked-default.wasm"
+    node "$fixture/check-native.mjs" "$check" "$dir/plain.wasm" "$dir/default.wasm"
+  fi
+  set -- "$dir/plain.wasm" "$dir/hand.wasm" "$dir/current.wasm"
+  for mode in $modes; do set -- "$@" "$dir/$mode.wasm"; done
+  node "$fixture/check-native.mjs" "$check" "$@"
 done
