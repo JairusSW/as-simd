@@ -46,6 +46,8 @@ export function emitMany(src: usize, sizes: usize, dst: usize, count: u32): usiz
   return dst;
 }
 `);
+if (process.env.AS_SIMD_MODEL_PREPARE_ONLY === "1") process.exit(0);
+
 function compile(args, env) {
   return new Promise((succeeded, failed) => {
     const child = spawn(resolve("node_modules/.bin/asc"), args, { stdio: "inherit", env });
