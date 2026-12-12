@@ -48,9 +48,13 @@ At 1 MiB on Ryzen, the four-vector schedule reached
 direct comparisons with handwritten code it was 4–7% faster on
 V8 and within 2% on JavaScriptCore. [Ryzen samples](row-results).
 
-The ARM64 V8 and JavaScriptCore profiles and the x64 V8 profile
-select four-vector groups for three-tap windows across multiple rows.
-ARM64 Wago selects two-vector groups. These schedules start at
+At 1 MiB on Ryzen Wago, four-vector groups reached
+**18,191–18,590 MiB/s** (2.20–2.29× plain SIMD and
+1.05–1.08× handwritten). [Ryzen Wago samples](row-results).
+
+The x64 profiles and ARM64 V8 and JavaScriptCore select four-vector
+groups for three-tap windows across multiple rows. ARM64 Wago
+selects two-vector groups. These schedules start at
 1 KiB. Use `AS_SIMD_ROWS_PROFILE=selected` for the measurements and
 `rows-default` for the reporter to check the default builds.
 
@@ -81,6 +85,36 @@ JavaScriptCore (7.95–8.05×). The paired handwritten comparisons
 gave 1.26–1.28× on V8 and 1.32–1.35× on JavaScriptCore.
 Wago reached **12,225–12,374 MiB/s**, **4.32–4.34× plain SIMD** and
 **1.21× handwritten**. [M4 5×5 samples](rectangular-results).
+
+Ryzen V8 reached **15,587–16,329 MiB/s** at 1 MiB, **3.33–3.49×**
+plain SIMD and **1.16–1.17×** handwritten in direct pairs.
+[Ryzen 5×5 samples](rectangular-results).
+
+The ARM64 profiles and Ryzen V8 select four-vector groups for
+these wider windows at 1 KiB and above. Use
+`AS_SIMD_ROWS_PROFILE=selected` with `AS_SIMD_ROWS_SUITE=rows-wide`
+and pass `rows-wide-default` to the reporter to check these builds.
+
+### Shared loads for morphological gradients
+
+A morphological gradient subtracts the local minimum from the local
+maximum. With `rows-gradient2`, `rows-gradient4`, or `rows-gradient8`,
+the transform proves that both use the same rectangle. It feeds each
+loaded row vector into independent minimum and maximum reductions, then
+carries both columns into the next group. The corpus covers unsigned
+8-, 16-, and 32-bit pixels and checks that distinct minimum and maximum
+windows keep their original code.
+
+Export `AS_SIMD_ROWS_SUITE=rows-gradient` to build and measure the
+gradient fixtures in `build/gradient-windows`. Pass `rows-gradient`
+to the reporter and rebuild the Wago runner for its scalar gradient oracle.
+
+At 1 MiB on M4 Max, four-vector groups reached
+**18,440–18,640 MiB/s** on V8 (1.39–1.46× plain SIMD) and
+**18,480–18,558 MiB/s** on JavaScriptCore (1.35–1.41×). Both were
+within 2% of handwritten in direct pairs. Wago's two-vector groups
+reached **15,456–15,978 MiB/s**, **2.37–2.44× plain SIMD** and
+**1.26–1.28×** handwritten. [M4 gradient samples](gradient-results).
 
 ## Wider min and max windows
 

@@ -10,6 +10,46 @@ const extremaWidth = new Map([
   [b.MinSVecI16x8, 2], [b.MinUVecI16x8, 2], [b.MaxSVecI16x8, 2], [b.MaxUVecI16x8, 2],
   [b.MinSVecI32x4, 4], [b.MinUVecI32x4, 4], [b.MaxSVecI32x4, 4], [b.MaxUVecI32x4, 4],
 ]);
+const gradientOps = new Map([
+  [b.SubVecI8x16, [[b.MaxUVecI8x16, b.MinUVecI8x16], [b.MaxSVecI8x16, b.MinSVecI8x16]]],
+  [b.SubVecI16x8, [[b.MaxUVecI16x8, b.MinUVecI16x8], [b.MaxSVecI16x8, b.MinSVecI16x8]]],
+  [b.SubVecI32x4, [[b.MaxUVecI32x4, b.MinUVecI32x4], [b.MaxSVecI32x4, b.MinSVecI32x4]]],
+]);
+
+type WindowLoad = { source: number; offset: number };
+
+function windowReader(rows: boolean, shared: boolean, reserved: Set<number>) {
+  const rowAliases = new Map<number, number>();
+  const usedSources = new Set<number>();
+  const vectors = new Map<number, WindowLoad>();
+  function readLoad(expr: number): WindowLoad | undefined {
+    const ref = local(expr);
+    if (ref !== undefined && vectors.has(ref)) return vectors.get(ref);
+    const teeVector = shared ? as<b.LocalSetInfo>(expr, b.LocalSetId) : undefined;
+    const load = as<b.LoadInfo>(teeVector?.isTee ? teeVector.value : expr, b.LoadId);
+    if (!load || load.isAtomic || load.bytes !== 16 || load.type !== b.v128) return;
+    const tee = rows ? as<b.LocalSetInfo>(load.ptr, b.LocalSetId) : undefined;
+    let source = local(load.ptr);
+    if (tee?.isTee) {
+      source = local(tee.value);
+      if (source === undefined || rowAliases.has(source) || rowAliases.has(tee.index) ||
+          usedSources.has(tee.index) || tee.index === source || reserved.has(tee.index)) return;
+      // The original tail executes at least once and refreshes these scratch locals.
+      rowAliases.set(tee.index, source);
+    } else if (source !== undefined) {
+      source = rowAliases.get(source) ?? source;
+    }
+    if (source === undefined) return;
+    usedSources.add(source);
+    const value = { source, offset: load.offset };
+    if (teeVector?.isTee) {
+      if (vectors.has(teeVector.index)) return;
+      vectors.set(teeVector.index, value);
+    }
+    return value;
+  }
+  return { readLoad, rowAliases };
+}
 
 export function nativeWindowSchedule() {
   const setting = process.env["AS_SIMD_NATIVE_WINDOWS"];
@@ -23,7 +63,8 @@ export function nativeWindowSchedule() {
   if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
     "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
     "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
-    "rows-tree2", "rows-tree4", "rows-tree-load4"].includes(layout)) return;
+    "rows-tree2", "rows-tree4", "rows-tree-load4",
+    "rows-gradient2", "rows-gradient4", "rows-gradient8"].includes(layout)) return;
   const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
   const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ? requested : undefined;
   const wide = setting === undefined && (target === undefined || target === "arm64" || target === "x64")
@@ -35,15 +76,15 @@ export function nativeWindowSchedule() {
   if (!layout && !wide) return;
   const cutoff = setting === undefined || setting === "adaptive"
     ? (target === "x64" && engine === "wago" ? 256 : 64) : 8;
-  let rowLayout: string | undefined;
-  if (setting === undefined) {
-    if ((engine === "v8" && (target === "arm64" || target === "x64")) ||
-        (target === "arm64" && engine === "jsc")) rowLayout = "rows-roll4";
-    if (target === "arm64" && engine === "wago") rowLayout = "rows-roll2";
+  const rowLayouts: string[] = [];
+  if (setting === undefined && (target === "arm64" || target === "x64") &&
+      (engine === "v8" || engine === "jsc" || engine === "wago")) {
+    rowLayouts.push(target === "arm64" && engine === "wago" ? "rows-roll2" : "rows-roll4");
+    if (target === "arm64" || engine === "v8") rowLayouts.push("rows-tree4");
   }
   return {
     layout, minimum: minimumOverride ?? cutoff,
-    adaptive, wide, rowLayout,
+    adaptive, wide, rowLayouts, rowMinimum: minimumOverride ?? 64,
   };
 }
 
@@ -97,13 +138,14 @@ export function reuseNativeWindows(
   loopName: string,
   schedule: NonNullable<ReturnType<typeof nativeWindowSchedule>>,
 ): number {
-  if (schedule.rowLayout) {
+  for (const layout of schedule.rowLayouts) {
     const fast = reuseNativeWindows(m, func, body, count, saved, loopName,
-      { ...schedule, layout: schedule.rowLayout, rowLayout: undefined, adaptive: false, wide: undefined });
+      { ...schedule, layout, minimum: schedule.rowMinimum, rowLayouts: [], adaptive: false, wide: undefined });
     if (fast) return fast;
   }
   const rows = schedule.layout.startsWith("rows-");
   const rectangular = schedule.layout.startsWith("rows-tree");
+  const gradient = schedule.layout.startsWith("rows-gradient");
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
       body.length < 2 || body.length > (rectangular ? 7 : rows ? 6 : 4)) return 0;
@@ -112,23 +154,37 @@ export function reuseNativeWindows(
   const dst = local(store.ptr);
   const outer = as<b.BinaryInfo>(store.value, b.BinaryId);
   if (dst === undefined || !outer) return 0;
+  const extrema = gradient ? gradientOps.get(outer.op)?.find(([maximum, minimum]) =>
+    as<b.BinaryInfo>(outer.left, b.BinaryId)?.op === maximum &&
+    as<b.BinaryInfo>(outer.right, b.BinaryId)?.op === minimum) : undefined;
+  if (gradient && !extrema) return 0;
+  const operation = extrema?.[0] ?? outer.op;
+  if (rows && !extremaWidth.has(operation)) return 0;
   let { layout, minimum } = schedule;
   if (rows) layout = layout.slice("rows-".length);
 
   const maxTaps = rectangular ? 45 : rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
-  const inputs: b.LoadInfo[] = [];
-  function read(expr: number, depth: number): boolean {
-    const load = as<b.LoadInfo>(expr, b.LoadId);
+  const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
+  function read(expr: number, kind: number, depth: number, inputs: WindowLoad[]): boolean {
+    const load = readLoad(expr);
     if (load) {
-      if (load.isAtomic || load.bytes !== 16 || load.type !== b.v128 || inputs.length >= maxTaps) return false;
+      if (inputs.length >= maxTaps) return false;
       inputs.push(load);
       return true;
     }
     const op = as<b.BinaryInfo>(expr, b.BinaryId);
-    return !!op && op.op === outer!.op && depth < maxTaps - 1 &&
-      read(op.left, depth + 1) && read(op.right, depth + 1);
+    return !!op && op.op === kind && depth < maxTaps - 1 &&
+      read(op.left, kind, depth + 1, inputs) && read(op.right, kind, depth + 1, inputs);
   }
-  if (!read(store.value, 0) || inputs.length < 3) return 0;
+  const inputs: WindowLoad[] = [];
+  if (!read(gradient ? outer.left : store.value, operation, 0, inputs) || inputs.length < 3) return 0;
+  if (extrema) {
+    const lower: WindowLoad[] = [];
+    if (!read(outer.right, extrema[1], 0, lower) || lower.length !== inputs.length) return 0;
+    const key = ({ source, offset }: WindowLoad) => source + ":" + offset;
+    const lowerKeys = new Set(lower.map(key));
+    if (lowerKeys.size !== inputs.length || inputs.some(input => !lowerKeys.has(key(input)))) return 0;
+  }
   if (schedule.wide && inputs.length >= schedule.wide.taps) {
     layout = schedule.wide.layout;
     minimum = schedule.wide.minimum;
@@ -136,28 +192,13 @@ export function reuseNativeWindows(
   if (!layout) return 0;
   const paired = layout.startsWith("pairs");
   const tree = layout.startsWith("tree");
-  const laneBytes = paired || tree || rows ? extremaWidth.get(outer.op) : 1;
+  const laneBytes = paired || tree || rows ? extremaWidth.get(operation) : 1;
   if (!laneBytes || (!rows && !tree && inputs.length !== 3) ||
       (!rows && !paired && !tree && ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op))) return 0;
   const offsets = new Map<number, number[]>();
-  const rowAliases = new Map<number, number>();
-  for (const input of inputs) {
-    const tee = rows ? as<b.LocalSetInfo>(input.ptr, b.LocalSetId) : undefined;
-    let source = local(input.ptr);
-    if (tee?.isTee) {
-      source = local(tee.value);
-      if (source === undefined || rowAliases.has(source) || rowAliases.has(tee.index) ||
-          offsets.has(tee.index) || tee.index === source || tee.index === dst ||
-          tee.index === count || tee.index === saved) return 0;
-      // The inliner can cache a row pointer in the first load's address.
-      // The original tail always executes and refreshes these scratch locals.
-      rowAliases.set(tee.index, source);
-    } else if (source !== undefined) {
-      source = rowAliases.get(source) ?? source;
-    }
-    if (source === undefined) return 0;
+  for (const { source, offset } of inputs) {
     if (!offsets.has(source)) offsets.set(source, []);
-    offsets.get(source)!.push(input.offset);
+    offsets.get(source)!.push(offset);
   }
   const sources = [...offsets.keys()];
   const taps = rectangular ? offsets.get(sources[0])!.length : rows ? 3 : inputs.length;
@@ -185,7 +226,7 @@ export function reuseNativeWindows(
       m.i32.sub(m.local.get(count, b.i32), m.i32.const(256)), m.i32.const(8192 - 256),
     );
     const pairs = reuseNativeWindows(m, func, body, count, saved, loopName + "-pairs",
-      { layout: "pairs4", minimum, adaptive: false, wide: undefined, rowLayout: undefined });
+      { ...schedule, layout: "pairs4", minimum, adaptive: false, wide: undefined, rowLayouts: [] });
     const rolling = reuseNativeWindows(m, func, body, count, saved, loopName,
       { ...schedule, adaptive: false, wide: undefined });
     return pairs && rolling ? m.if(withinRange, pairs, rolling) : 0;
@@ -223,7 +264,7 @@ export function reuseNativeWindows(
   m.i32.and(
     m.i32.and(fits(src, tapBytes), fits(dst, 0)), nonInterfering(src),
   ));
-  const combine = (a: number, d: number) => raw._BinaryenBinary(m.ptr, outer.op, a, d);
+  const combine = (a: number, d: number) => raw._BinaryenBinary(m.ptr, operation, a, d);
   // Integer extrema commute. Reduce each vertical column once before
   // assembling the horizontal windows, including the carried vectors.
   const column = (offset: number) => {
@@ -251,6 +292,30 @@ export function reuseNativeWindows(
       m.if(safe, seed.length ? m.block(null, [...seed, loop]) : loop),
     ]));
   };
+  if (extrema) {
+    const sourceSlots = sources.map(() => slot(b.v128));
+    const max = Array.from({ length: width + 1 }, () => slot(b.v128));
+    const min = Array.from({ length: width + 1 }, () => slot(b.v128));
+    const v = (index: number) => m.local.get(index, b.v128);
+    const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
+    const reduce = (kind: number, a: number, d: number) => raw._BinaryenBinary(m.ptr, kind, a, d);
+    const load = (i: number) => [
+      ...sources.map((source, j) => m.local.set(sourceSlots[j], m.v128.load(i * 16, 1, at(source)))),
+      m.local.set(max[i], sourceSlots.map(v).reduce((a, d) => reduce(extrema[0], a, d))),
+      m.local.set(min[i], sourceSlots.map(v).reduce((a, d) => reduce(extrema[1], a, d))),
+    ];
+    const horizontal = (kind: number, slots: number[], i: number) =>
+      masks.reduce((value, mask) =>
+        reduce(kind, value, m.i8x16.shuffle(v(slots[i]), v(slots[i + 1]), mask)), v(slots[i]));
+    const steps: number[] = [];
+    for (let i = 1; i <= width; i++) steps.push(...load(i));
+    for (let i = 0; i < width; i++) {
+      const value = reduce(outer.op, horizontal(extrema[0], max, i), horizontal(extrema[1], min, i));
+      steps.push(m.v128.store(i * 16, 1, at(dst), value));
+    }
+    steps.push(m.local.set(max[0], v(max[width])), m.local.set(min[0], v(min[width])));
+    return finish(steps, load(0), width + 1);
+  }
   if (tree) {
     const { steps, seed, needed } = separableExtrema(
       m, () => slot(b.v128), combine, column, dst, width, taps, laneBytes, layout === "tree-load4",

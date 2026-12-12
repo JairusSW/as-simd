@@ -17,6 +17,11 @@ if [ "$suite" = rows-wide ]; then
   profiles="plain hand current rows-tree2 rows-tree4 rows-tree-load4"
   pairs="plain:rows-tree4 hand:rows-tree4 current:rows-tree2 current:rows-tree4 current:rows-tree-load4"
 fi
+if [ "$suite" = rows-gradient ]; then
+  output=build/gradient-windows
+  profiles="plain hand current rows-gradient2 rows-gradient4 rows-gradient8"
+  pairs="plain:rows-gradient4 hand:rows-gradient4 current:rows-gradient2 current:rows-gradient4 current:rows-gradient8"
+fi
 dir="${AS_SIMD_ROWS_DIR:-$output}/$target"
 if [ "${AS_SIMD_ROWS_PROFILE:-}" = selected ]; then
   profiles="plain hand current default"

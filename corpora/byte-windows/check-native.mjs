@@ -8,7 +8,7 @@ const rows = rectangular || files[0] === "--rows";
 if (wide || rows) files.shift();
 const lookaheadLimit = wide ? 32 : 8;
 const lookaheads = rectangular ? [0, 254, 256, 258, 511, 512, 767, 768, 1023, 1024, 1025, 1028, 1031, 1032, 1033] :
-  rows ? [0, 254, 256, 258, 510, 511, 512, 513, 514, 515, 516, 517, 520] :
+  rows ? [0, 254, 256, 258, 510, 511, 512, 513, 514, 515, 516, 517, 518, 519, 520, 521] :
   Array.from({ length: lookaheadLimit + 1 }, (_, i) => i);
 assert.ok(files.length > 1);
 const apis = [];

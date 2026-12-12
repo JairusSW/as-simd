@@ -7,6 +7,7 @@ suite=${AS_SIMD_ROWS_SUITE:-rows}
 case "$suite" in
   rows) source=rows.ts; output=build/row-windows; modes="rows-roll2 rows-roll4 rows-roll8 rows-pairs4"; check=--rows ;;
   rows-wide) source=rectangular.ts; output=build/rectangular-windows; modes="rows-tree2 rows-tree4 rows-tree-load4"; check=--rows-wide ;;
+  rows-gradient) source=gradient.ts; output=build/gradient-windows; modes="rows-gradient2 rows-gradient4 rows-gradient8"; check=--rows ;;
   *) exit 2 ;;
 esac
 out=${AS_SIMD_ROWS_DIR:-$output}
@@ -19,10 +20,17 @@ for target in "$@"; do
   profiles="plain hand current $modes"
   default=
   case "$target" in
-    arm64-v8|arm64-jsc|x64-v8) default=rows-roll4 ;;
+    arm64-v8|arm64-jsc|x64-v8|x64-jsc|x64-wago) default=rows-roll4 ;;
     arm64-wago) default=rows-roll2 ;;
   esac
-  if [ "$suite" = rows-wide ]; then default=; fi
+  if [ "$suite" = rows-wide ]; then
+    if { [ "$arch" = arm64 ] && [ -n "$default" ]; } || [ "$target" = x64-v8 ]; then
+      default=rows-tree4
+    else
+      default=
+    fi
+  fi
+  if [ "$suite" = rows-gradient ]; then default=; fi
   if [ -n "$default" ]; then profiles="$profiles default"; fi
   for profile in $profiles; do
     set --
@@ -34,6 +42,7 @@ for target in "$@"; do
       default) set -- --transform ./transform; mode= ;;
       rows-*) set -- --transform ./transform ;;
     esac
+    if [ "$suite" = rows-gradient ]; then set -- "$@" --use LOW_EXTRA=0; fi
     (
       if [ -n "$mode" ]; then
         export AS_SIMD_NATIVE_WINDOWS="$mode"
@@ -58,6 +67,14 @@ for target in "$@"; do
       --exportRuntime --use HAND=0 --transform ./transform -o "$dir/checked-default.wasm"
     cmp "$dir/default.wasm" "$dir/checked-default.wasm"
     node "$fixture/check-native.mjs" "$check" "$dir/plain.wasm" "$dir/default.wasm"
+  fi
+  if [ "$suite" = rows-gradient ] && [ "$target" = arm64-v8 ]; then
+    for mode in 0 rows-gradient4; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$mode" \
+        "$asc" "$fixture/$source" --config none --enable simd -O3 --exportRuntime \
+        --use HAND=0 --use LOW_EXTRA=1 --transform ./transform -o "$dir/different-window-$mode.wasm"
+    done
+    cmp "$dir/different-window-0.wasm" "$dir/different-window-rows-gradient4.wasm"
   fi
   set -- "$dir/plain.wasm" "$dir/hand.wasm" "$dir/current.wasm"
   for mode in $modes; do set -- "$@" "$dir/$mode.wasm"; done

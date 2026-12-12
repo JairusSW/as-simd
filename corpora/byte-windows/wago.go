@@ -87,6 +87,44 @@ func rowReference(kernel string, width int, input, output []byte) {
 	}
 }
 
+func gradientReference(kernel string, input, output []byte) {
+	const pitch = 256
+	laneBytes := 1
+	if kernel == "gradient16" {
+		laneBytes = 2
+	} else if kernel == "gradient32" {
+		laneBytes = 4
+	}
+	load := func(index int) uint32 {
+		switch laneBytes {
+		case 2:
+			return uint32(binary.LittleEndian.Uint16(input[index:]))
+		case 4:
+			return binary.LittleEndian.Uint32(input[index:])
+		default:
+			return uint32(input[index])
+		}
+	}
+	for i := 0; i < len(output); i += laneBytes {
+		low, high := load(i), load(i)
+		for row := 0; row < 3; row++ {
+			for col := 0; col < 3; col++ {
+				value := load(i + row*pitch + col*laneBytes)
+				low = min(low, value)
+				high = max(high, value)
+			}
+		}
+		switch laneBytes {
+		case 2:
+			binary.LittleEndian.PutUint16(output[i:], uint16(high-low))
+		case 4:
+			binary.LittleEndian.PutUint32(output[i:], high-low)
+		default:
+			output[i] = byte(high - low)
+		}
+	}
+}
+
 func main() {
 	if len(os.Args) < 5 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
 		panic("usage: byte-windows-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [PROFILE...]")
@@ -121,7 +159,8 @@ func main() {
 		panic("empty payload")
 	}
 	windowSuite := os.Getenv("AS_SIMD_WINDOW_SUITE")
-	rows := windowSuite == "rows" || windowSuite == "rows-wide"
+	gradient := windowSuite == "rows-gradient"
+	rows := windowSuite == "rows" || windowSuite == "rows-wide" || gradient
 	rowWidth := 3
 	if windowSuite == "rows-wide" {
 		rowWidth = 5
@@ -178,9 +217,14 @@ func main() {
 			fmt.Sprintf("signedPeak%dx%d", rowWidth, rowWidth),
 		}
 	}
+	if gradient {
+		kernels = []string{"gradient8", "gradient16", "gradient32"}
+	}
 	for _, kernel := range kernels {
 		expected := make([]byte, length)
-		if rows {
+		if gradient {
+			gradientReference(kernel, input, expected)
+		} else if rows {
 			rowReference(kernel, rowWidth, input, expected)
 		} else if wide {
 			wideReference(kernel, input, expected)
