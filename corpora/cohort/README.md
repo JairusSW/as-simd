@@ -14,6 +14,33 @@ against plain SIMD and handwritten SIMD come from separate pairs.
 
 ## M4 Max results
 
+The matched-buffer capture at `caf76e19` uses the shipping transform
+with the later alignment and parity changes. At 1 MiB the geometric
+means across all 24 programs were:
+
+| Runtime | Phase | Plain SIMD | Handwritten SIMD | as-simd | vs. plain | At least 1.5× plain | At or above hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 0 | 19,284 | 25,586 | 48,314 | 2.51× | 11/24 | 24/24 |
+| V8 | 1 | 18,742 | 23,080 | 47,336 | 2.53× | 11/24 | 24/24 |
+| JavaScriptCore | 0 | 18,713 | 27,879 | 49,291 | 2.63× | 11/24 | 17/24 |
+| JavaScriptCore | 1 | 18,063 | 26,440 | 47,854 | 2.65× | 11/24 | 22/24 |
+| Wago | 0 | 13,647 | 27,770 | 40,187 | 2.94× | 23/24 | 24/24 |
+| Wago | 1 | 13,674 | 27,882 | 39,365 | 2.88× | 19/24 | 24/24 |
+
+Rates are MiB/s of input. At 64 KiB the aggregate speedups versus
+plain SIMD ranged from 2.46× to 3.26×. The same eleven byte scanners
+accounted for the 1 MiB JavaScript results that reached 1.5×. In
+Wago, disjoint RAID parity reached 1.38× at phase 0 and 1.28× at
+phase 1. The separate [exact-alias parity capture](../bitmap#exact-aliases-in-three-input-xor)
+uses a different buffer layout.
+
+All 24 programs agreed on output bytes across the build checks.
+The SIMD-enabled profiles also passed the preceding-write and trap
+checks. The M4 ran on AC power with an active background VM.
+[Both sizes, per-kernel results, and module manifest](results/shipping/arm64).
+
+### Earlier M4 Max results
+
 Throughput is the geometric mean of the 24 individual rates, in MiB/s. The
 64 KiB and 1 MiB sizes refer to the input span for each call. The JavaScript
 runs used Node 26.4.0 and Bun 1.4.0 with the host on AC power and background
