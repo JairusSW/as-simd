@@ -93,6 +93,15 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: default utf-as vs native si
 node corpora/utf-as/native-simdutf/report.mjs "$out"
 ```
 
+To compare supplementary-character schedules on AMD64 within the
+same process, set `AS_SIMD_UTF_NATIVE_CANDIDATES=1` for the build.
+Replace `--current` with `--supplementary` in the checks and
+four timing commands, use a separate output directory, and pass
+`--supplementary` after that directory in the report command.
+The candidates use mixed SIMD and GP decoding on V8, and SIMD dot
+products on JavaScriptCore. The two encoder schedules compare
+code-point packing with and without the GP entry probe.
+
 ## Earlier ARM64 tuning runs
 
 Optimized `utf-as` beat native simdutf on **supplementary-only UTF-8 decoding** and **ASCII UTF-16 encoding** on M4 Max. Native simdutf's valid-input API led on the mixed-width documents and on encoding supplementary characters.

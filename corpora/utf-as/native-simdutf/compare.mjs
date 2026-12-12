@@ -9,7 +9,8 @@ const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
 const encodeOnly = includeEntry || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
-assert.ok(!(current && encodeOnly));
+const supplementary = process.argv.includes("--supplementary");
+assert.ok(Number(current) + Number(encodeOnly) + Number(supplementary) <= 1);
 assert.ok(["forward", "reverse", "check"].includes(order));
 const root = "build/utf-as-v-simdutf";
 const utf = process.env.UTF_AS_DIR ?? "../utf-as";
@@ -20,10 +21,13 @@ const native = require(addonPath);
 const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
-const profile = current ? "default" : "optimized";
-const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `${profile}-${engine}.wasm`]];
+const profile = supplementary ? "supplementary" : current ? "default" : "optimized";
+const baseline = supplementary ? "default" : profile;
+const files = [["stock utf-as", "stock.wasm"], ["optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (encodeOnly) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
+if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wasm`],
+  ["GP probe + SIMD", `supplementary-entry-${engine}.wasm`]);
 for (const [name, file] of files) {
   const module = readFileSync(join(root, file));
   const { instance } = await WebAssembly.instantiate(module, {

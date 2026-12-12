@@ -6,9 +6,12 @@ import { gunzipSync } from "node:zlib";
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
 const encodeOnly = includeEntry || process.argv.includes("--encode");
+const supplementary = process.argv.includes("--supplementary");
+assert.ok(!(supplementary && encodeOnly));
 const names = ["simdutf validated", "simdutf valid input", "stock utf-as", "optimized utf-as"];
 if (encodeOnly) names.push("SIMD code points", "SIMD direct");
 if (includeEntry) names.push("GP probe + SIMD");
+if (supplementary) names.push("SIMD code points", "GP probe + SIMD");
 const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
 const directions = encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
@@ -18,6 +21,7 @@ function read(engine, order) {
   const rows = contents.toString().trim().split("\n").map(JSON.parse);
   assert.equal(rows.length, names.length * fixtures.length * directions.length);
   assert.ok(rows.every(row => row.order === order && ["arm64", "x64"].includes(row.arch ?? row.nativeBackend)));
+  if (supplementary) assert.ok(rows.every(row => row.profile === "supplementary"));
   return rows;
 }
 const median = values => {
