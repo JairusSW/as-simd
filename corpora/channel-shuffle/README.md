@@ -97,6 +97,31 @@ original input already emitted `uzp1` and `uzp2`. V8 and JavaScriptCore
 retain their existing schedules. The M4 capture ran on AC power and
 recorded background processes. [Native SIMD samples at both sizes](results/native-stereo/arm64)
 
+## Native interleave on ARM64 Wago
+
+The inverse rewrite recognizes alternating byte or halfword lanes
+from the low or high halves of two vectors. It widens both inputs,
+shifts the second into the upper position of each lane, and merges
+them. A constant input, such as opaque alpha, can go directly into
+its output positions.
+
+At 1 MiB on M4 Max, Wago measured the following MiB/s per input span.
+
+| Operation | Plain SIMD | Previous as-simd | Handwritten widening | Automatic widening |
+| --- | ---: | ---: | ---: | ---: |
+| Interleave low bytes | 20,654 | 19,372 | 21,015 | **25,968** |
+| Interleave high bytes | 19,784 | 18,297 | 18,768 | **25,427** |
+| Interleave low halfwords | 20,173 | 18,134 | 21,055 | **25,091** |
+| Interleave high halfwords | 19,933 | 18,940 | 20,641 | **25,150** |
+| Pack luma and opaque alpha | 24,834 | 30,575 | 25,575 | **35,486** |
+
+Across both sizes, the four dynamic interleaves gained **22–29%**
+over plain SIMD and **30–39%** over the prior as-simd schedule.
+Luma-plus-alpha packing gained **36–43%** over plain SIMD. All five
+generated kernels exceeded their handwritten versions by **18–39%**.
+The Wago default matches the measured Wasm. V8 and JavaScriptCore
+retain their existing schedules. [Native interleave samples](results/native-interleave/arm64)
+
 ## Reproduce
 
 Use the [pinned benchmark input](../README.md#build-the-24-standalone-programs)
@@ -129,3 +154,8 @@ For the SIMD-enabled experiment, use
 `build/native-stereo-shuffles/results/$arch`. Set
 `AS_SIMD_CHANNEL_NARROW=0` to disable narrowing, or `1` to enable
 it on another target or runtime.
+
+For native interleave, use `AS_SIMD_CHANNEL_SUITE=native-channel-interleave`
+and `build/native-channel-interleave/results/$arch`. Set
+`AS_SIMD_CHANNEL_WIDEN=0` to disable widening or `1` to enable it
+on another target or runtime.

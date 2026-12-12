@@ -89,7 +89,8 @@ func main() {
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount")
 	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
 		os.Args[5] == "stereo-halfword-stores" || os.Args[5] == "native-stereo-shuffles")
-	channelShuffles := stereoStores || len(os.Args) == 6 && os.Args[5] == "channel-shuffle"
+	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
+		os.Args[5] == "native-channel-interleave")
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -129,6 +130,9 @@ func main() {
 		case "native-stereo-shuffles":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"splitByteStereo", "splitByteStereoRightFirst", "splitHalfwordStereo", "splitHalfwordStereoRightFirst"}
+		case "native-channel-interleave":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"interleaveLow", "interleaveHigh", "interleaveHalfwordLow", "interleaveHalfwordHigh", "packLumaAlpha"}
 		case "json-structural":
 			profiles = []string{"plain", "control", "swar", "escapes", "bits"}
 			kernels = []string{"scan"}

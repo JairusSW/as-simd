@@ -10,6 +10,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly byteDifferences;
     private readonly constantBytePairs;
     private readonly narrowChannels;
+    private readonly widenChannels;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined);
     private readonly extractMasks;
     private readonly packedTags;

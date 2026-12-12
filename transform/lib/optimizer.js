@@ -21,6 +21,7 @@ import { pairPackedStores } from "./word-packing.js";
 import { composeByteRotations, rotateBytes, preferOneInputSwizzle, preferReverseSwizzle, selectOneInputSwizzle, selectReverseSwizzle, selectRotate8Shifts } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
 import { narrowChannelShuffle } from "./channel-narrow.js";
+import { widenChannelShuffle } from "./channel-interleave.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
@@ -44,6 +45,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     byteDifferences;
     constantBytePairs;
     narrowChannels;
+    widenChannels;
     constructor(module, speedBuild = false, popcountLoads) {
         super(module);
         this.speedBuild = speedBuild;
@@ -66,6 +68,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.constantBytePairs = (process.env["AS_SIMD_CONSTANT_BYTE_PAIRS"] ??
             (tunedArmArithmetic || tunedX64Pairs ? "1" : "0")) === "1";
         this.narrowChannels = (process.env["AS_SIMD_CHANNEL_NARROW"] ??
+            (tunedArmArithmetic && engine === "wago" ? "1" : "0")) === "1";
+        this.widenChannels = (process.env["AS_SIMD_CHANNEL_WIDEN"] ??
             (tunedArmArithmetic && engine === "wago" ? "1" : "0")) === "1";
     }
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
@@ -218,6 +222,8 @@ export class VectorOptimizer extends ExpressionRewriter {
             case b.SIMDShuffleId:
                 if (this.narrowChannels)
                     rewritten = narrowChannelShuffle(this.module, expr);
+                if (rewritten === expr && this.widenChannels)
+                    rewritten = widenChannelShuffle(this.module, expr);
                 if (rewritten === expr && this.reverseSwizzle)
                     rewritten = selectReverseSwizzle(this.module, expr);
                 if (rewritten === expr && this.rotate8Shifts)
