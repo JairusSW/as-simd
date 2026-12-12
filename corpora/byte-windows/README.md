@@ -112,6 +112,10 @@ for the one-vector variant. Set `AS_SIMD_ROWS_DIR=build/rectangular-single`
 in the build and measurement environments and use `rows-wide-single` in
 the reporter. The schedule carries the same column and extrema values
 between iterations as the handwritten rolling loop.
+On Ryzen Wago at 1 MiB it reached **3,718–3,763 MiB/s**.
+The existing transform reached **3,701–3,742 MiB/s** and the handwritten
+loop reached **8,456–8,651 MiB/s**. The single-vector schedule remains
+opt-in. [Single-vector samples](rectangular-single-results).
 
 The ARM64 profiles and Ryzen V8 and JavaScriptCore select four-vector groups for
 these wider windows at 1 KiB and above. Use
@@ -167,7 +171,9 @@ use `rows-gradient-stream` with the reporter.
 
 ARM64 and x64 Wago select two-vector gradient groups from 1 KiB.
 The confirmed default reached **15,611–15,967 MiB/s** at 1 MiB,
-**2.43–2.52× plain SIMD**. The four-vector earlier-store
+**2.43–2.52× plain SIMD** on M4. On Ryzen it reached
+**11,543–12,269 MiB/s**, **1.82–1.93× plain SIMD** and
+**1.09–1.15× handwritten**. The four-vector earlier-store
 schedule stayed within 3.5% of the grouped schedule across the
 three runtimes at 1 MiB. [Default samples](gradient-default-results),
 [load/store schedule comparison](gradient-stream-results).

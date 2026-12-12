@@ -249,3 +249,9 @@ capture, Wago measured **10,707 → 14,096 MiB/s** from plain SIMD on
 Canada, **8,084 → 9,980** on CITM, and **12,129 → 12,651** on Twitter.
 The escape-heavy array reached **1.51×** plain SIMD.
 [M4 automatic-build samples](results/arm64-sparse-qualification).
+
+The same automatic build on Ryzen Wago measured **13,341 → 18,098 MiB/s**
+from plain SIMD on Canada, **9,208 → 8,842** on CITM, and
+**14,823 → 13,602** on Twitter. The sparse schedule is opt-in on x64.
+[Ryzen automatic-build samples](results/x64-sparse-qualification),
+[Ryzen handwritten schedule samples](results/x64-sparse-events).

@@ -548,3 +548,8 @@ lost 15% on the mix. [JavaScriptCore samples](fingerprint-source-results).
 Use `--fingerprint-shared-compare` to pair `word-extract` with the
 current default, handwritten shared loads, and `word-gather`. The
 reporter continues to use `--fingerprint-sources`.
+At 64 KiB on Ryzen V8, `word-extract` reached **1.35×** the
+handwritten preview and **1.30×** the handwritten PCM mix in paired
+runs. The default grouped schedule was faster in separate pairs:
+`word-extract` reached **0.84×** the default on the preview and
+**0.76×** on the mix. [Direct Ryzen comparisons](fingerprint-shared-compare-results).
