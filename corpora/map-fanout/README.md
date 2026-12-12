@@ -624,10 +624,38 @@ loop by 13% on the V8 preview and 10% on the V8 PCM mix. On Wago, the
 handwritten `hand-words` loop reached 11,550 MiB/s on the preview and
 9,080 MiB/s on the mix. [M4 schedule sweep](fingerprint-finalizer-results).
 
-To measure the default ARM64 V8 build, pass
+For the default ARM64 V8 build at `d579a770`, pass
 `--fingerprint-sources-default` to the measurement script and keep
 `--fingerprint-sources` for the reporter. At 1 MiB the default preview
 reached 18,246 MiB/s versus 8,652 MiB/s for plain SIMD (2.11×). It ran
 14% faster than handwritten gather in their paired run. The default
 PCM mix retains the native schedule and measured 8,131 MiB/s versus
 8,078 MiB/s for plain SIMD. [M4 default-build samples](fingerprint-finalizer-default-results).
+
+The current ARM64 V8 and JavaScriptCore defaults extract GP words from
+the vectors the SIMD path has already loaded when the GP path contains
+at least two wrapping multiplications and reuses local intermediates.
+V8 retains its existing gather schedule for the one-input preview.
+
+Paired default-build results on M4 at 1 MiB, in MiB/s.
+
+| Runtime | Preview, plain SIMD → default | PCM mix, plain SIMD → default |
+| --- | ---: | ---: |
+| V8 | 8,480 → 17,616 (2.08×) | 7,769 → 13,519 (1.74×) |
+| JavaScriptCore | 9,091 → 19,117 (2.10×) | 8,234 → 14,459 (1.76×) |
+
+Against the previous default in a direct paired run, the PCM mix reached
+1.76× on V8 and 1.73× on JavaScriptCore. In a separate paired run at 1 MiB,
+the default PCM mix beat handwritten word loads by 16% on V8 and 20%
+on JavaScriptCore. To reproduce the default pairs, use
+`--fingerprint-sources-default` on ARM64 with `v8` and `jsc`, then verify
+with `--fingerprint-sources`. For the previous-default comparison,
+rebuild commit `d579a770` using the finalizer suite. Copy each older
+`default.wasm` beside its current counterpart as `previous.wasm` and
+run `corpora/applications/run.mjs` in both module orders with a
+33,554,432-byte round and two outputs. Save the samples as
+`arm64-<engine>-previous-to-default-<order>-<bytes>.jsonl`, with
+`forward` putting the previous module first.
+
+The M4 ran on AC power with concurrent VM and desktop activity. The raw
+samples record host activity and runtime versions. [M4 automatic schedule samples](fingerprint-autoselect-results).

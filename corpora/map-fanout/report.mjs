@@ -86,7 +86,7 @@ for (const file of readdirSync(results)) {
   let profile = comparison;
   if (fingerprint) {
     [base, profile] = comparison.split("-to-");
-    assert.ok((profiles.includes(base) || base === "default") &&
+    assert.ok((profiles.includes(base) || base === "default" || (sharedSources && base === "previous")) &&
       (profiles.includes(profile) || profile === "default"));
   } else if (direct) {
     assert.ok(base === comparison || comparison === "hand4" ||

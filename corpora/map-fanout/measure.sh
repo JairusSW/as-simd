@@ -29,9 +29,11 @@ elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-de
   suite=map-fingerprint-sources
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint-sources}/$arch-$engine
 fi
-if [ "$mode" = --fingerprint-sources-default ] && [ "$arch-$engine" != arm64-v8 ]; then
-  echo "The default shared-load profile targets arm64-v8" >&2
-  exit 2
+if [ "$mode" = --fingerprint-sources-default ]; then
+  case "$arch-$engine" in
+    arm64-v8|arm64-jsc) ;;
+    *) echo "The default shared-load profiles target ARM64 V8 and JavaScriptCore" >&2; exit 2 ;;
+  esac
 fi
 if [ "$mode" = --fingerprint-shared-compare ] && [ "$engine" = wago ]; then
   echo "The shared-load pair comparison uses the V8 or JavaScriptCore runner" >&2
@@ -73,7 +75,7 @@ for size in "$@"; do
       pairs="plain:grouped plain:words hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
       round=33554432
     elif [ "$mode" = --fingerprint-sources-default ]; then
-      pairs="plain:default hand-gather:default words:default"
+      pairs="plain:default hand-gather:default hand-words:default words:default"
       round=33554432
     elif [ "$mode" = --fingerprint-shared-compare ]; then
       pairs="default:word-extract hand-gather:word-extract word-gather:word-extract"
