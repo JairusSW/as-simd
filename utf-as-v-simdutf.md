@@ -33,7 +33,26 @@ An earlier paired Ryzen run raised Wago’s UTF-8 decoding throughput from **2,0
 
 ### Reproduce the default profiles
 
-Build with `npm run build:transform` and `sh corpora/utf-as/native-simdutf/build.sh`. Add `--current` to each `compare.mjs` invocation in the correctness and capture commands below. Save each host’s captures in its own directory and pass that directory to `report.mjs`. The default capture supports macOS ARM64 and Linux AMD64.
+The default capture supports macOS ARM64 and Linux AMD64. Use a separate
+output directory on each host if you plan to collect the captures together.
+
+```sh
+npm run build:transform
+sh corpora/utf-as/native-simdutf/build.sh
+node corpora/utf-as/native-simdutf/compare.mjs check --current
+bun corpora/utf-as/native-simdutf/compare.mjs check --current
+
+out="build/utf-as-v-simdutf/current-$(uname -m)"
+mkdir -p "$out"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: default utf-as vs native simdutf' -- sh -ec '
+  runner=corpora/utf-as/native-simdutf/compare.mjs
+  node "$runner" forward --current > "$1/v8-forward.jsonl"
+  bun "$runner" forward --current > "$1/jsc-forward.jsonl"
+  bun "$runner" reverse --current > "$1/jsc-reverse.jsonl"
+  node "$runner" reverse --current > "$1/v8-reverse.jsonl"
+' sh "$out"
+node corpora/utf-as/native-simdutf/report.mjs "$out"
+```
 
 ## Earlier ARM64 tuning runs
 
