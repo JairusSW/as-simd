@@ -17,6 +17,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   widened-arithmetic) suite=widened-arithmetic ;;
   widened-words) suite=widened-words ;;
   adler-pairwise) suite=adler-pairwise ;;
+  adler-pair-weights) suite=adler-pair-weights ;;
   adler-word-locals) suite=adler-word-locals ;;
   adler-bounded-dot) suite=adler-bounded-dot ;;
   reverse-bulk) suite=reverse-bulk ;;
@@ -31,7 +32,7 @@ profiles="plain hand auto"
 prefix=
 spans=1
 case "$suite" in
-  adler-pairwise) profiles="plain auto"; prefix=app-; spans=2 ;;
+  adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;
   adler-word-locals|adler-bounded-dot) prefix=app-; spans=2 ;;
 esac
 for size do

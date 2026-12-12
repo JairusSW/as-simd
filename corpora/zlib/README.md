@@ -46,6 +46,44 @@ The portable profile selects two SIMD slices. With a matching native
 deployment hint, ARM64 V8 and JavaScriptCore select the four-slice mixed
 schedule and x64 Wago selects four SIMD slices.
 
+### Share byte-pair sums in the SIMD slices
+
+For two consecutive bytes with weights `k` and `k - 1`, the weighted
+sum is `(k - 1) × (a + b) + a`. The compiler uses the same pair sum
+for the ordinary checksum and the weighted one. This removes one
+halfword dot product per SIMD slice. The GP slice still processes its
+own bytes alongside the SIMD slices.
+
+Complete zlib encoder throughput on M4 Max in MiB/s of input. Each
+comparison combines median times from both module orders.
+
+| Engine | 64 KiB, prior → paired weights | 1 MiB, prior → paired weights |
+| --- | ---: | ---: |
+| V8 | 17,746 → 21,268 (+20%) | 17,505 → 20,739 (+18%) |
+| JavaScriptCore | 23,668 → 30,240 (+28%) | 23,418 → 30,011 (+28%) |
+| Wago | 13,796 → 14,159 (+3%) | 14,297 → 14,643 (+2%) |
+
+ARM64 V8 and JavaScriptCore now emit the measured paired weights by
+default. Wago keeps its existing schedule. The M4 ran on AC power with
+VM and indexing activity visible in the samples. The build verified
+both architectures against an independent inflater and checked overlap
+and writes before traps. [Raw samples](pair-weight-results/arm64).
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/adler-pair-weights/results/$arch
+sh corpora/zlib/build-pair-weights.sh "$arch"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: Adler byte-pair weights' -- \
+  env AS_SIMD_HALFWORD_SUITE=adler-pair-weights sh corpora/dot/measure-halfword.sh \
+  "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+Set `AS_SIMD_ADLER_PAIR_WEIGHTS=0` to restore the original weights or
+`1` to try the pair sum on another target. A selected Relaxed SIMD byte
+dot schedule still takes precedence.
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)

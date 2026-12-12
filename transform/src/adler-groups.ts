@@ -30,6 +30,8 @@ export function groupAdlerCopy(
   const width = shape.length * 16;
   const shift = Math.log2(width);
   const byteDot = width < 128 ? adlerByteDotSchedule(m) : undefined;
+  const pairWeights = (process.env["AS_SIMD_ADLER_PAIR_WEIGHTS"] ??
+    (target === "arm64" && (engine === "v8" || engine === "jsc") ? "1" : "0")) === "1";
   const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
   const c = i.const, k = w.const;
   const get = (index: number) => m.local.get(index, b.i32);
@@ -57,8 +59,8 @@ export function groupAdlerCopy(
   if (gp) body.push(addGP(gp.prior, get(gp.sum)));
 
   const destination = () => i.add(get(pointer), get(delta));
-  const coeff = (n: number) => m.v128.const(Array.from({ length: 16 }, (_, j) =>
-    j % 2 === 0 ? n - (j >> 1) : 0));
+  const coeff = (n: number, step = 1) => m.v128.const(Array.from({ length: 16 }, (_, j) =>
+    j % 2 === 0 ? n - step * (j >> 1) : 0));
   const top = (value: number) => i.wrap(w.shr_u(value, k(48)));
   const ones = () => k(0x0001000100010001n);
   const mask = () => k(0x00ff00ff00ff00ffn);
@@ -86,13 +88,29 @@ export function groupAdlerCopy(
             : lanes.extadd_pairwise_i16x8_u(halves.extadd_pairwise_i8x16_u(vec(input)))),
           m.local.set(blockWeight, relaxedByteDotAdd(m, vec(signed), m.v128.const(coefficients), vectorZero())),
         );
-      } else body.push(
-        m.local.set(blockSum, lanes.extadd_pairwise_i16x8_u(halves.extadd_pairwise_i8x16_u(vec(input)))),
-        m.local.set(blockWeight, lanes.add(
-          lanes.dot_i16x8_s(halves.extend_low_i8x16_u(vec(input)), coeff(gap + 16)),
-          lanes.dot_i16x8_s(halves.extend_high_i8x16_u(vec(input)), coeff(gap + 8)),
-        )),
-      );
+      } else if (pairWeights) {
+        const pairs = slot(b.v128);
+        const oddWeights = coeff(gap + 15, 2);
+        const evenBytes = m.v128.and(vec(input), halves.splat(c(255)));
+        // For weights k and k-1, the contribution is (k-1)*(a+b)+a.
+        // The pair sum is at most 510, so the signed dot can use it directly.
+        body.push(
+          m.local.set(pairs, halves.extadd_pairwise_i8x16_u(vec(input))),
+          m.local.set(blockSum, lanes.extadd_pairwise_i16x8_u(vec(pairs))),
+          m.local.set(blockWeight, lanes.add(
+            lanes.dot_i16x8_s(vec(pairs), oddWeights),
+            lanes.extadd_pairwise_i16x8_u(evenBytes),
+          )),
+        );
+      } else {
+        body.push(
+          m.local.set(blockSum, lanes.extadd_pairwise_i16x8_u(halves.extadd_pairwise_i8x16_u(vec(input)))),
+          m.local.set(blockWeight, lanes.add(
+            lanes.dot_i16x8_s(halves.extend_low_i8x16_u(vec(input)), coeff(gap + 16)),
+            lanes.dot_i16x8_s(halves.extend_high_i8x16_u(vec(input)), coeff(gap + 8)),
+          )),
+        );
+      }
       vectorSums.push(vec(blockSum));
       vectorWeights.push(vec(blockWeight));
       continue;
