@@ -92,6 +92,7 @@ func main() {
 	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
 		os.Args[5] == "native-channel-interleave" || os.Args[5] == "native-quad-channels" ||
 		os.Args[5] == "word-stride4-gather")
+	nativeMagnitude := len(os.Args) == 6 && os.Args[5] == "native-magnitude"
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -125,6 +126,9 @@ func main() {
 		case "channel-shuffle":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"interleaveLow", "interleaveHigh", "extractStereoRight", "splitRedGreen"}
+		case "native-magnitude":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"pcmMagnitude", "residualMagnitude", "wideMagnitude"}
 		case "word-stride4-gather":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"splitRedGreen", "splitBlueAlpha"}
@@ -532,7 +536,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
-			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || bulkMemory || bitmapCounts || channelShuffles || textStatistics || mapOutputs || mapJoin || erasure) {
+			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -565,7 +569,7 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if channelShuffles {
+	if channelShuffles || nativeMagnitude {
 		calls = 8388608 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount") {

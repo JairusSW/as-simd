@@ -60,6 +60,35 @@ Plain SIMD remains faster for the four kernels. The raw measurements
 include plain SIMD, the handwritten implementations, and the two
 individually enabled profiles. [Raw samples](results).
 
+## Native magnitude fusion
+
+At 64 KiB on M4 Max, the generated loops reached the following MiB/s.
+Each ratio compares with plain AssemblyScript compiled from the same
+source. The control adds as-simd's other passes and disables magnitude
+fusion. The handwritten baseline uses four direct `abs` operations per
+loop group.
+
+| Engine | PCM, 16-bit | Residual, 32-bit | Magnitude, 64-bit |
+| --- | ---: | ---: | ---: |
+| V8 | 69,907 (1.67×) | 72,688 (1.47×) | 72,502 (1.76×) |
+| JavaScriptCore | 98,801 (2.15×) | 104,122 (2.12×) | 100,813 (2.11×) |
+| Wago | 31,859 (1.45×) | 31,817 (1.42×) | 31,744 (4.44×) |
+
+On Wago, fusion alone improved the control by 14–18% across both
+sizes. At 1 MiB, the 64-bit loop reached **36,832 MiB/s**, or **5.01×
+plain SIMD**, and all three generated loops stayed within 1.3% of
+handwritten SIMD. JavaScriptCore's 1 MiB PCM loop reached 59,608 MiB/s,
+about 12% below its handwritten comparison. The host ran on AC power.
+JavaScript snapshots record background Go compilation as well as VM
+and desktop activity. [Raw samples](results/native-magnitude/arm64).
+
+```sh
+sh corpora/word-lane-algebra/native-magnitude.sh arm64 build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused magnitude' -- \
+  sh corpora/word-lane-algebra/native-magnitude.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/native-magnitude/results/arm64
+```
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)
