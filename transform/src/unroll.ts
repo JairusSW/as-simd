@@ -401,16 +401,19 @@ export class VectorLoopUnroller {
     const target = simdTarget();
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
     const sparseOption = process.env["AS_SIMD_SPARSE_UPDATES"];
-    const neutralPcm = sparseOption === undefined && target === "arm64" &&
-      (engine === "v8" || engine === "jsc" || engine === "wago");
+    const neutralPcmBlocks = sparseOption === undefined
+      ? target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ? 4096
+        : target === "x64" && engine === "wago" ? 65536 : undefined
+      : undefined;
     if (header && grouped && !tail && sparse && body.length && groupOption === undefined &&
-        (sparseOption === "1" || sparseOption === "2" || neutralPcm)) {
-      const mode = neutralPcm ? "neutral-pcm" : sparseOption === "2" ? "resumable-sparse" : "adaptive-sparse";
+        (sparseOption === "1" || sparseOption === "2" || neutralPcmBlocks !== undefined)) {
+      const mode = neutralPcmBlocks !== undefined
+        ? "neutral-pcm" : sparseOption === "2" ? "resumable-sparse" : "adaptive-sparse";
       const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
         loop.name + (mode === "adaptive-sparse" ? "-as-simd-sparse-adaptive" : "-as-simd-sparse-resume"),
         engine === "wago" ? 8 : 4, mode,
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
-        undefined, undefined, neutralPcm ? 4096 : undefined);
+        undefined, undefined, neutralPcmBlocks);
       if (fast) return this.module.block(null, [
         fast, this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, false),
       ]);

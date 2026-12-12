@@ -7,6 +7,8 @@ import { gunzipSync } from "node:zlib";
 const [arch, input, receipts, ...sizes] = process.argv.slice(2);
 const suite = process.env.AS_SIMD_BITWISE_SUITE ?? "bitwise-groups";
 const modules = process.env.AS_SIMD_BITWISE_MODULES ?? `build/${suite}`;
+const engines = new Set((process.env.AS_SIMD_BITWISE_ENGINES ?? "v8 jsc wago").trim().split(/\s+/));
+assert.ok([...engines].every(engine => ["v8", "jsc", "wago"].includes(engine)));
 const schedules = new Map([
   ["bitwise-groups", ["mixed2", "mixed4", "mixed8", "gp4", "gp8"]],
   ["native-bitwise", ["loads2", "loads4", "loads4r", "loads8", "loads8r"]],
@@ -39,6 +41,7 @@ for (const size of sizes.map(Number)) {
     return contents.toString("utf8").trim().split("\n").map(JSON.parse);
   };
   for (const [engine, runtime, name] of [["v8", "node", "V8"], ["jsc", "bun", "JavaScriptCore"]]) {
+    if (!engines.has(engine)) continue;
     const calls = 16777216 / size;
     for (const variant of variants) {
       const digests = ["control", variant].map(value => moduleHash(engine, value));
@@ -62,6 +65,7 @@ for (const size of sizes.map(Number)) {
       }
     }
   }
+  if (!engines.has("wago")) continue;
   const profiles = [...variants, "control"];
   const calls = 33554432 / size;
   const data = orders.map(order => rows("wago", order));

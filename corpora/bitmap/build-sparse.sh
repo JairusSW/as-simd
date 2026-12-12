@@ -13,7 +13,7 @@ case "$suite" in
   *) exit 2 ;;
 esac
 for arch in "$@"; do
-  for engine in v8 jsc wago; do
+  for engine in ${AS_SIMD_BITWISE_ENGINES:-v8 jsc wago}; do
     dir="$modules/$arch/$engine"
     mkdir -p "$dir"
     for variant in plain control $candidates; do

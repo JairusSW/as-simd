@@ -21,10 +21,17 @@ mkdir -p "$output"
 for order in forward reverse; do
   for length do
     prefix="$output/$arch-$suite"
-    for runtime in node bun; do
-      engine=v8
-      if [ "$runtime" = bun ]; then engine=jsc; fi
+    for engine in ${AS_SIMD_BITWISE_ENGINES:-v8 jsc wago}; do
       dir="$modules/$arch/$engine"
+      case "$engine" in
+        v8) runtime=node ;;
+        jsc) runtime=bun ;;
+        wago)
+          AS_SIMD_STREAM_SWEEP_BYTES="$length" "$wago" "$dir" "$input" "$order" \
+            227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$prefix-wago-$order-$length.jsonl"
+          continue ;;
+        *) exit 2 ;;
+      esac
       for variant in $variants; do
         first="$dir/control.wasm"
         second="$dir/$variant.wasm"
@@ -36,7 +43,5 @@ for order in forward reverse; do
           > "$prefix-$runtime-$variant-$order-$length.jsonl"
       done
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$length" "$wago" "$modules/$arch/wago" "$input" "$order" \
-      227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$prefix-wago-$order-$length.jsonl"
   done
 done

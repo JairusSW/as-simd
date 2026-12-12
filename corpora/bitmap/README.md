@@ -273,10 +273,15 @@ separate-buffer calls stayed within 1% on V8 and JavaScriptCore
 and reached 1.02–1.03× on Wago.
 [Ryzen PCM samples](results/x64-audio).
 
-Set
-`AS_SIMD_AUDIO_PROFILE=selected` when building the ARM64 fixtures to
-measure that default, or set `AS_SIMD_SPARSE_UPDATES=0` when compiling
-an application to disable this optimization.
+The x64 Wago profile selects the same two PCM loops starting at 1 MiB.
+Their emitted instructions match the experiment with the entry cutoff
+raised from 4 KiB to 1 MiB. The full x64 cohort build changes only
+`pcmMix` and `pcmResidual` in the Wago module.
+
+Set `AS_SIMD_AUDIO_PROFILE=selected` when building the default fixtures.
+For x64 also set `AS_SIMD_BITWISE_ENGINES=wago` in the build, capture,
+and report commands. Set `AS_SIMD_SPARSE_UPDATES=0` when compiling an
+application to disable this optimization.
 
 ## Reproduce
 
