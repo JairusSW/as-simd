@@ -339,6 +339,9 @@ func main() {
 		case "byte-alignment":
 			profiles = []string{"control", "align4", "align8"}
 			kernels = []string{"lumaBrightness", "thresholdImage", "lumaBlend", "bitmapDifference"}
+		case "lane-alignment":
+			profiles = []string{"control", "align4", "align8"}
+			kernels = []string{"pcmMix", "pcmResidual", "pcmMagnitude", "vectorGain", "vectorBias", "complexConjugate"}
 		case "cohort", "current-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
@@ -397,7 +400,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || suite == "byte-alignment" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || suite == "byte-alignment" || suite == "lane-alignment" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
 			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)

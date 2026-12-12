@@ -11,6 +11,37 @@ const byteOps = new Set([
     b.GeSVecI8x16, b.GeUVecI8x16, b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128,
 ]);
 const unaryBytes = new Set([b.AbsVecI8x16, b.NegVecI8x16, b.NotVec128]);
+const halfwordOps = new Set([
+    b.AddVecI16x8, b.SubVecI16x8, b.MulVecI16x8,
+    b.AddSatSVecI16x8, b.AddSatUVecI16x8, b.SubSatSVecI16x8, b.SubSatUVecI16x8,
+    b.MinSVecI16x8, b.MinUVecI16x8, b.MaxSVecI16x8, b.MaxUVecI16x8, b.AvgrUVecI16x8,
+    b.EqVecI16x8, b.NeVecI16x8, b.LtSVecI16x8, b.LtUVecI16x8, b.LeSVecI16x8, b.LeUVecI16x8,
+    b.GtSVecI16x8, b.GtUVecI16x8, b.GeSVecI16x8, b.GeUVecI16x8,
+]);
+const wordOps = new Set([
+    b.AddVecI32x4, b.SubVecI32x4, b.MulVecI32x4, b.MinSVecI32x4, b.MinUVecI32x4, b.MaxSVecI32x4, b.MaxUVecI32x4,
+    b.AddVecF32x4, b.SubVecF32x4, b.MulVecF32x4, b.DivVecF32x4,
+]);
+function constantPeriod(m, expr) {
+    for (const width of [8, 16, 32]) {
+        if (integerSplat(m, expr, width) !== undefined)
+            return width / 8;
+    }
+    let n = b.getExpressionInfo(expr);
+    if (n.id === b.GlobalGetId) {
+        const global = b.getGlobalInfo(m.getGlobal(n.name));
+        if (global.mutable || !global.init)
+            return 0;
+        n = b.getExpressionInfo(global.init);
+    }
+    if (n.id === b.UnaryId) {
+        const splat = n;
+        if (splat.op === b.SplatVecF32x4 && b.getExpressionId(splat.value) === b.ConstId)
+            return 4;
+    }
+    const bytes = n.id === b.ConstId ? n.value : undefined;
+    return Array.isArray(bytes) && bytes.every((byte, i) => byte === bytes[i & 7]) ? 8 : 0;
+}
 class ByteOffset extends ExpressionRewriter {
     cursors;
     position;
@@ -33,7 +64,7 @@ class ByteOffset extends ExpressionRewriter {
         return m.i32.add(expr, this.displacement ? m.i32.add(position, m.i32.const(this.displacement)) : position);
     }
 }
-export function alignByteMap(m, func, body, count, saved, label, { width, minBlocks, maxSources }, fallback) {
+export function alignLaneMap(m, func, body, count, saved, label, { width, minBlocks, maxSources, wideLanes }, fallback) {
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
         return 0;
@@ -58,31 +89,41 @@ export function alignByteMap(m, func, body, count, saved, label, { width, minBlo
     if (!cursors.has(dst))
         return 0;
     const sources = new Set();
-    function readsBytes(expr) {
+    function lanePeriod(expr) {
         const n = b.getExpressionInfo(expr);
         if (n.type !== b.v128)
-            return false;
-        if (integerSplat(m, expr, 8) !== undefined)
-            return true;
+            return 0;
+        const literal = wideLanes ? constantPeriod(m, expr) : Number(integerSplat(m, expr, 8) !== undefined);
+        if (literal)
+            return literal;
         if (n.id === b.LoadId) {
             const load = n;
             const src = local(load.ptr);
             if (load.isAtomic || load.bytes !== 16 || load.offset || src === undefined || src === dst ||
                 !cursors.has(src))
-                return false;
+                return 0;
             sources.add(src);
-            return true;
+            return 1;
         }
         if (n.id === b.UnaryId) {
             const op = n;
-            return unaryBytes.has(op.op) && readsBytes(op.value);
+            const bytes = unaryBytes.has(op.op) ? 1 :
+                wideLanes && (op.op === b.AbsVecI16x8 || op.op === b.NegVecI16x8) ? 2 :
+                    wideLanes && (op.op === b.AbsVecF32x4 || op.op === b.NegVecF32x4 || op.op === b.SqrtVecF32x4) ? 4 : 0;
+            const input = bytes && lanePeriod(op.value);
+            return input ? Math.max(bytes, input) : 0;
         }
         if (n.id !== b.BinaryId)
-            return false;
+            return 0;
         const op = n;
-        return byteOps.has(op.op) && readsBytes(op.left) && readsBytes(op.right);
+        const bytes = byteOps.has(op.op) ? 1 : wideLanes && halfwordOps.has(op.op) ? 2 :
+            wideLanes && wordOps.has(op.op) ? 4 : 0;
+        const left = bytes && lanePeriod(op.left);
+        const right = left && lanePeriod(op.right);
+        return right ? Math.max(bytes, left, right) : 0;
     }
-    if (!readsBytes(store.value) || !sources.size || sources.size > maxSources)
+    const period = lanePeriod(store.value);
+    if (!period || !sources.size || sources.size > maxSources)
         return 0;
     const raw = b;
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);
@@ -96,6 +137,8 @@ export function alignByteMap(m, func, body, count, saved, label, { width, minBlo
     const fits = (index) => m.i64.le_u(end(index), m.local.get(limit, b.i64));
     const phase = () => m.i32.and(get(dst), c(15));
     let safe = m.i32.and(fits(dst), m.i64.lt_u(length(), m.i64.const(0x100000000n)));
+    if (period > 1)
+        safe = m.i32.and(safe, m.i32.eqz(m.i32.and(get(dst), c(period - 1))));
     for (const src of sources) {
         const samePhase = m.i32.eq(m.i32.and(get(src), c(15)), phase());
         const apart = m.i32.or(m.i64.le_u(end(dst), address(src)), m.i64.le_u(end(src), address(dst)));

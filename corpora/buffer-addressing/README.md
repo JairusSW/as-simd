@@ -190,3 +190,40 @@ done
 Rebuild the pinned Wago runner to include the alignment suite. The
 experimental profiles set `AS_SIMD_ALIGN_BYTE_MAPS` to `4` or `8` and
 start at 512 bytes. Set it to `0` to disable the rule.
+
+## Aligned interiors for PCM and floating-point maps
+
+The same schedule recognizes pointwise halfword and word operations.
+It proves the alignment shift preserves every lane boundary and
+repeated vector constant. For example, PCM can shift by a multiple
+of two bytes, an ordinary `f32x4` broadcast needs a multiple of four,
+and the alternating sign mask used for conjugation needs eight.
+The aligned path keeps the original arithmetic and rounding.
+
+At 64 KiB on M4 Max, JavaScriptCore measured the following
+control → aligned rates with four-vector groups, in MiB/s of input.
+Each address phase is measured modulo 64 bytes.
+
+| Kernel | Phase | Control → aligned |
+| --- | ---: | ---: |
+| PCM mix | 2 | 53,754 → 60,609 |
+| PCM residual | 2 | 53,889 → 62,999 |
+| PCM magnitude | 2 | 70,704 → 97,719 |
+| Float gain | 4 | 72,093 → 99,449 |
+| Float bias | 4 | 73,384 → 100,856 |
+| Complex conjugation | 8 | 68,922 → 97,389 |
+
+At 1 MiB JavaScriptCore gained 4–8% on these cases. Wago's
+single-input cases gained 13–14% at 64 KiB and 19–20% at
+1 MiB. Its two-input PCM cases slowed down. V8 results varied
+by size and operation. The ARM64 defaults use four-vector groups
+from 64 KiB for JavaScriptCore and single-input Wago maps.
+The measurements used AC power with a background VM.
+[Matched-phase results](lane-alignment-results/arm64).
+
+For the wider-lane experiment, pass `lane` after the architecture
+in `build-alignment.sh`, use `--lane-alignment` in the sweep, and
+capture phases 2, 4, and 8 under one lock. Save the results under
+`build/lane-alignment/results` and replay them with the same reporter.
+`AS_SIMD_ALIGN_LANE_MAPS=4` or `8` selects an experimental width.
+`AS_SIMD_ALIGN_LANE_MAPS=0` disables the alignment fast path.

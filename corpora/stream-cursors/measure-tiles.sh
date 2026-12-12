@@ -14,10 +14,10 @@ if [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
   profiles="plain hand auto"
-elif [ "${1:-}" = --byte-alignment ]; then
+elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ]; then
+  suite=${1#--}
   shift
-  suite=byte-alignment
-  root=build/byte-alignment
+  root="build/$suite"
   profiles="align4 align8"
 elif [ "${1:-}" = --pipeline ]; then
   shift

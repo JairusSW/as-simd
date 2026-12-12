@@ -55,7 +55,7 @@ for (const name of Object.keys(variants[0]).filter(
   ];
   if (largeGroups) {
     cases.push(
-      ...[1, 2, 7, 15].map(phase => [[phase, 70016 + phase, 140032 + phase], 257]),
+      ...[1, 2, 4, 7, 8, 15].map(phase => [[phase, 70016 + phase, 140032 + phase], 257]),
       ...[4095, 4096, 4097].map(count => [[1, 70017, 140033], count]),
       [[70017, 70001, 140001], 257],
       [[1, 70017, windowSize - 16 * 257 + 1], 257],
