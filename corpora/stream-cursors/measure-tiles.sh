@@ -16,7 +16,7 @@ if [ "${1:-}" = --preset ]; then
   profiles="plain hand auto"
 elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
     [ "${1:-}" = --alignment-anchor ] || [ "${1:-}" = --alignment-in-place ] ||
-    [ "${1:-}" = --alignment-selected ] || [ "${1:-}" = --alignment-unary ]; then
+    [ "${1:-}" = --alignment-selected ] || [ "${1:-}" = --alignment-unary ] || [ "${1:-}" = --alignment-width ]; then
   suite=${1#--}
   shift
   root="build/$suite"
@@ -31,6 +31,7 @@ elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
     profiles=current
     runWago=false
   fi
+  if [ "$suite" = alignment-width ]; then profiles="align1 align2 align4"; fi
 elif [ "${1:-}" = --pipeline ]; then
   shift
   suite=stream-pipeline

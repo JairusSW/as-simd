@@ -90,9 +90,10 @@ func main() {
 	aliasFirst := outputAlias == "first-input"
 	alignmentInPlace := len(os.Args) == 6 && os.Args[5] == "alignment-in-place"
 	alignmentSelected := len(os.Args) == 6 && os.Args[5] == "alignment-selected"
+	alignmentWidth := len(os.Args) == 6 && os.Args[5] == "alignment-width"
 	parityAlias := len(os.Args) == 6 && os.Args[5] == "parity-alias"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || parityAlias || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -363,10 +364,13 @@ func main() {
 		case "alignment-anchor":
 			profiles = []string{"control", "store4", "load4"}
 			kernels = []string{"pcmMix", "pcmResidual", "pcmMagnitude", "vectorGain", "vectorBias", "complexConjugate"}
-		case "alignment-in-place", "alignment-selected":
+		case "alignment-in-place", "alignment-selected", "alignment-width":
 			profiles = []string{"control", "place4"}
 			if alignmentSelected {
 				profiles[1] = "current"
+			}
+			if alignmentWidth {
+				profiles = []string{"control", "align1", "align2", "align4"}
 			}
 			kernels = []string{"bitmapDifference", "complexConjugate", "lumaBlend", "lumaBrightness", "pcmMagnitude",
 				"pcmMix", "pcmResidual", "thresholdImage", "vectorBias", "vectorGain"}
@@ -428,7 +432,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || alignmentInPlace || alignmentSelected || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" ||
 			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || suite == "xxh-stripe" || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)

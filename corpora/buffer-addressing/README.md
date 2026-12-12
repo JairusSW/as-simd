@@ -360,3 +360,34 @@ the shared lock with phases 0, 2, 4, and 8 in both buffer layouts.
 Pass an empty Wago runner argument. Use the same phase and alias
 environment when replaying each capture. Set `AS_SIMD_ALIGN_UNARY_OPS=0`
 to disable the extra rules in a regular build.
+
+### One- and two-vector groups
+
+The M4 Max sweep compared loops consuming one, two, and four vectors
+per aligned group over ten byte, PCM, and floating-point maps.
+Every width passed the overlap and trap checks. At 64 KiB and phase 4,
+the geometric means relative to each runtime’s existing default were:
+
+| Runtime and layout | One vector | Two vectors | Four vectors |
+| --- | ---: | ---: | ---: |
+| V8, disjoint | 1.01× | 0.88× | 0.92× |
+| V8, in place | 0.73× | 0.95× | 1.00× |
+| JavaScriptCore, disjoint | 0.71× | 0.88× | 1.00× |
+| JavaScriptCore, in place | 0.73× | 0.93× | 1.00× |
+| Wago, disjoint | 0.97× | 0.97× | 1.00× |
+| Wago, in place | 0.96× | 0.98× | 1.00× |
+
+V8’s single-vector schedule reached 1.05× at phase 4 and 1 MiB
+with disjoint buffers. The smaller widths lost throughput in place,
+and V8’s wider disjoint schedules were slower at both sizes.
+The default continues to use four-vector groups for eligible layouts.
+[Raw samples across all phases and layouts](alignment-width-results/arm64).
+
+Use `sh corpora/buffer-addressing/build-alignment.sh arm64 width`
+and pass `--alignment-width 65536 1048576` to the locked sweep with
+the pinned Wago runner. Capture disjoint calls at phases 0, 1,
+and 4, and set `AS_SIMD_OUTPUT_ALIAS=first-input` for in-place calls
+at phase 4. Use the same environment for replay.
+`AS_SIMD_ALIGNMENT_WIDTH=1` or `2` overrides the native group width.
+`AS_SIMD_ALIGN_IN_PLACE=1` enables the disjoint schedule alongside
+the exact-alias schedule for this V8 experiment.
