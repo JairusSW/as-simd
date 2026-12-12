@@ -1122,20 +1122,19 @@ export function lowerWordExpressions(
               injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings)
             : undefined;
           if (q15Constant && method === "q15mulr_sat<i16>") {
-            const gainOf = (candidate: Expression) => {
-              const weights = dotWeights(candidate);
-              return weights && weights[0] === weights[1] ? weights[0] : undefined;
-            };
-            const leftGain = gainOf(expr.args[0]);
-            const gain = leftGain ?? gainOf(expr.args[1]);
-            if (gain !== undefined) {
+            const leftGains = dotWeights(expr.args[0]);
+            const gains = leftGains ?? dotWeights(expr.args[1]);
+            if (gains) {
               const left = match(expr.args[0], bindings);
               const right = left && match(expr.args[1], bindings);
               if (!left || !right) return;
-              const input = leftGain === undefined ? left : right;
+              const input = leftGains ? right : left;
+              const [even, odd] = gains;
+              const schedule = even === odd ? "q15Broadcast" : "q15Alternating";
+              const coefficients = even === odd ? String(even) : `${even}, ${odd}`;
               floats?.publish();
               const name = "w" + steps.length;
-              steps.push(`const ${name}lo = ${prefix}.q15Broadcast(${input}lo, ${input}hi, ${gain}); ` +
+              steps.push(`const ${name}lo = ${prefix}.${schedule}(${input}lo, ${input}hi, ${coefficients}); ` +
                 `const ${name}hi = ${prefix}.lane.take_hi();`);
               return name;
             }

@@ -286,6 +286,30 @@ export { v128_swar as lane } from "./fallback";
   return publishLanePair<u16>(q15Word(lo, gain), q15Word(hi, gain));
 }
 
+@inline function q15AlternatingWord(input: u64, even: i32, odd: i32): u64 {
+  const mask: u64 = 0x0000ffff0000ffff;
+  const top: u64 = 0x8000800080008000;
+  const evenGain = u64(even < 0 ? -even : even);
+  const oddGain = u64(odd < 0 ? -odd : odd);
+  const evenSign: u64 = even < 0 ? 0x7fff : 0x8000;
+  const oddSign: u64 = odd < 0 ? 0x7fff : 0x8000;
+  const recentered = input ^ ((evenSign | (oddSign << 16)) * 0x0000000100000001);
+  const evenRound = (16384 + (even < 0 ? evenGain : 0)) * 0x0000000100000001;
+  const oddRound = (16384 + (odd < 0 ? oddGain : 0)) * 0x0000000100000001;
+  const a = ((((recentered & mask) * evenGain) + evenRound) >> 15) & mask;
+  const b = (((((recentered >> 16) & mask) * oddGain) + oddRound) >> 15) & mask;
+  const bias = (evenGain | (oddGain << 16)) * 0x0000000100000001;
+  const product = unbiasPackedDot<u16>(a | (b << 16), bias);
+  if (even != -32768 && odd != -32768) return product;
+  // Only a minimum input scaled by a minimum gain reaches +32768.
+  const saturating = (even == -32768 ? top & mask : 0) | (odd == -32768 ? top & ~mask : 0);
+  return product - ((zeroLaneFlags(input & ~top, top) & input & saturating) >> 15);
+}
+
+@inline export function q15Alternating(lo: u64, hi: u64, even: i32, odd: i32): u64 {
+  return publishLanePair<u16>(q15AlternatingWord(lo, even, odd), q15AlternatingWord(hi, even, odd));
+}
+
 @inline export function rangeAll<T, LastLower>(
   lo: u64, hi: u64, bias: u64, outsideMask: u64, lastLimit: u64,
 ): bool {

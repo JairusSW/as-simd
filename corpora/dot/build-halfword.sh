@@ -13,6 +13,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   narrow) bias=1; suite=narrow-words; fixture=narrow ;;
   narrow-shifts) bias=1; suite=shifted-narrow-words; fixture=narrow; shifted=1 ;;
   q15) suite=q15-words; fixture=word; sourceDir=corpora/q15 ;;
+  q15-stereo) suite=q15-stereo; fixture=stereo-word; sourceDir=corpora/q15 ;;
 esac
 root="build/$suite/$arch"
 asc=node_modules/.bin/asc
@@ -43,7 +44,7 @@ for engine in v8 jsc wago; do
     echo "Expected a packed halfword dot rewrite on $arch/$engine" >&2
     exit 1
   fi
-  if [ "$arch" = arm64 ] && { [ "$fixture" = halfword ] || [ "$shifted" = 1 ] || [ "$suite" = q15-words ]; }; then
+  if [ "$arch" = arm64 ] && { [ "$fixture" = halfword ] || [ "$shifted" = 1 ] || [ "$sourceDir" = corpora/q15 ]; }; then
     (
       unset AS_SIMD_WORD_HALFWORD_DOT AS_SIMD_WORD_HALFWORD_DOT_BIAS AS_SIMD_WORD_NARROW32 AS_SIMD_WORD_Q15_CONSTANT
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 "$asc" \
