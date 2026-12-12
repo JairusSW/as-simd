@@ -115,6 +115,18 @@ const builtinSource = readFileSync(
   "node_modules/assemblyscript/std/assembly/index.d.ts",
   "utf8",
 );
+const portableLanes = readFileSync("assembly/v128/portable-lanes.ts", "utf8");
+for (const name of ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]) {
+  const builtin = namespaceMethods(builtinSource, "declare", name);
+  const fallback = namespaceMethods(portableLanes, "export", name);
+  for (const [method, signature] of builtin) {
+    assert.equal(fallback.get(method)?.arity, signature.arity, `${name}.${method} fallback arity`);
+  }
+}
+for (const [method, signature] of namespaceMethods(builtinSource, "declare", "v128")) {
+  assert.equal(v128.get(method)?.arity, signature.arity, `v128.${method} fallback arity`);
+}
+
 for (const [factor, width, path, maskType, pairs] of [
   [
     2,
