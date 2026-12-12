@@ -246,7 +246,16 @@ stayed within 2%. [M4 PCM timing results](results/arm64-audio).
 The ARM64 V8, JavaScriptCore and Wago profiles select this schedule for
 signed 16-bit saturating addition and wrapping subtraction at 64 KiB
 and above. The generated PCM loops match the measured experiment with
-the entry cutoff raised from 4 KiB to 64 KiB. Set
+the entry cutoff raised from 4 KiB to 64 KiB.
+
+The default reached 67,364–67,977 MiB/s on V8 (1.63–1.64×),
+84,848–86,247 MiB/s on JavaScriptCore (1.92–1.95×), and
+59,521–59,949 MiB/s on Wago (1.67×) at 1 MiB and 1% active chunks.
+At the 64 KiB cutoff it gained 47–48%, 75–77%, and 66% respectively.
+Dense and separate-buffer calls stayed within 2.8% at both sizes.
+[Default ARM64 timings](results/arm64-audio-selected).
+
+Set
 `AS_SIMD_AUDIO_PROFILE=selected` when building the ARM64 fixtures to
 measure that default, or set `AS_SIMD_SPARSE_UPDATES=0` when compiling
 an application to disable this optimization.
