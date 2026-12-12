@@ -109,6 +109,12 @@ for (let prefix = 0; prefix < 140; prefix++) {
     }
   }
 }
+for (let lane = 0; lane < 64; lane++) {
+  const padding = "a".repeat(63 + lane);
+  for (const text of ['["' + padding + '"]', '["' + padding + ']' + "a".repeat(64) + '"]']) {
+    scan(text + " ".repeat(128), { expected: text.length * 2 });
+  }
+}
 let state = 217;
 const alphabet = ['"', "{", "}", "[", "]", "\\", " ", "a", "Ж", "\ud800", "\uffff", "\u0000"];
 for (let j = 0; j < 1600; j++) {

@@ -81,6 +81,9 @@ func main() {
 		case "json-structural-experiments":
 			profiles = []string{"bits", "subtract", "classify", "compact"}
 			kernels = []string{"scan"}
+		case "json-structural-sparse-events":
+			profiles = []string{"bits", "plain", "empty", "sparse", "leading"}
+			kernels = []string{"scan"}
 		case "json-structural-polyfill":
 			profiles = []string{"plain", "polyfill"}
 			kernels = []string{"scan"}

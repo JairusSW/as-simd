@@ -19,6 +19,11 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials="subtract classify compact"
     suite=json-structural-experiments
     ;;
+  sparse-events)
+    control_mode=bits
+    trials="plain empty sparse leading"
+    suite=json-structural-sparse-events
+    ;;
   polyfill|words)
     control_mode=plain
     trials=$JSON_STRUCTURAL_SWEEP

@@ -206,3 +206,28 @@ node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/word-rates
 
 Use `JSON_STRUCTURAL_SWEEP=words-vs-polyfill` with a separate output directory
 to compare the two SIMD-free builds directly.
+
+## Sparse bracket windows
+
+The `empty` experiment computes the final quote parity with one word
+population count when a window has no brackets or escaped quotes.
+`sparse` also handles a single bracket by counting the quotes before
+its bit. It reads the bracket's code unit only when the bracket is
+outside a string. `leading` narrows the cross-window backslash check
+to cases where a carried run could reach the first quote. The build
+compares these handwritten schedules with the existing `bits` schedule
+and plain SIMD.
+
+```sh
+arch=arm64
+out=build/json-structural
+node corpora/json-as/structural/build.mjs "$arch" sparse-events
+node corpora/json-as/structural/fixtures.mjs
+dir="$out/$arch/v8"
+node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
+  "$dir/plain.wasm" "$dir/bits.wasm" "$dir/empty.wasm" "$dir/sparse.wasm" "$dir/leading.wasm"
+export JSON_STRUCTURAL_SWEEP=sparse-events
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: sparse JSON events' -- \
+  sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/sparse-events-results/$arch" "$WAGO_STREAM_RUNNER"
+node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/sparse-events-results/$arch"
+```

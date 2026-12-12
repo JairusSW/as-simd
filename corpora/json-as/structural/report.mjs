@@ -7,6 +7,7 @@ const sweep = process.env.JSON_STRUCTURAL_SWEEP ?? "default";
 const profiles = {
   default: ["plain", "control", "swar", "escapes", "bits"],
   experiments: ["bits", "subtract", "classify", "compact"],
+  "sparse-events": ["bits", "plain", "empty", "sparse", "leading"],
   polyfill: ["plain", "polyfill"],
   words: ["plain", "words"],
   "words-vs-polyfill": ["polyfill", "words"],

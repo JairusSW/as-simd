@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { classifyBrackets } from "./classify.mjs";
+import { scheduleSparseEvents } from "./sparse-events.mjs";
 import { jsonStructuralWordHelpers } from "../../../transform/lib/json-structural-words.js";
 
 const [arch, stage] = process.argv.slice(2);
@@ -35,6 +36,7 @@ assert.equal(originalDispatcher.split(simdDispatch).length, 2);
 const hand = readFileSync(source + "/hand.ts", "utf8");
 const loop = readFileSync(source + "/loop.txt", "utf8");
 const experiments = ["subtract", "classify", "compact"];
+const sparseEvents = ["empty", "sparse", "leading"];
 const subtract = readFileSync(source + "/subtract.ts", "utf8");
 const begin = original.indexOf("  while (ptr <= srcEnd128) {");
 const end = original.indexOf("  while (ptr <= srcEnd16) {", begin);
@@ -50,6 +52,7 @@ execFileSync(resolve("node_modules/.bin/asc"), [
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "default-words"] :
   stage === "classify" ? ["classify", "auto-classify"] :
+  stage === "sparse-events" ? ["plain", "bits", ...sparseEvents] :
   stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
 if (stage === "auto") profiles.push("auto-escapes", "auto-bits", "default");
 try {
@@ -59,11 +62,13 @@ try {
     writeFileSync(dispatcherPath, forceScanner ?
       originalDispatcher.replace(simdDispatch, "if (true) return scanValueEnd_SIMD<T>(ptr, srcEnd);") :
       originalDispatcher);
-    const handMode = mode === "escapes" ? 1 : mode === "bits" || experiments.includes(mode) ? 2 : 0;
+    const handMode = mode === "escapes" ? 1 :
+      mode === "bits" || experiments.includes(mode) || sparseEvents.includes(mode) ? 2 : 0;
     const pairedClasses = mode === "classify" || mode === "compact";
     const oneSubtract = mode === "subtract" || mode === "compact";
     let body = pairedClasses ? classifyBrackets(loop) : loop;
     if (oneSubtract) body = body.replace("__structuralOddFollowers(", "__structuralSubtract(");
+    if (sparseEvents.includes(mode)) body = scheduleSparseEvents(body, mode);
     writeFileSync(path, handMode ?
       original.slice(0, begin) + body + original.slice(end) + "\n" + hand + (oneSubtract ? "\n" + subtract : "") :
       original);
