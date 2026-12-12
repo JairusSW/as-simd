@@ -51,6 +51,28 @@ independent scalar oracle, including overlapping outputs, partially
 completed writes at memory bounds, and scratch reads after a trap.
 [Stereo samples at 64 KiB and 1 MiB](results/stereo/arm64)
 
+### 16-bit PCM
+
+For 16-bit lanes, a single masked swap separates the two channels in
+each word. The same rewrite handles a vector load with a 16-byte
+immediate offset. It uses scalar load immediates and preserves the
+full address check, including when an offset crosses the 4 GiB boundary.
+
+At 1 MiB on M4 Max, each cell gives plain SIMD, separate packed
+shuffles, handwritten scalar, and fused scalar in MiB/s per input span.
+
+| Store order | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Left first | 10,610 / 7,075 / 8,141 / **8,213** | 15,871 / 8,002 / 8,282 / **9,059** | 7,639 / 5,517 / 7,157 / **7,142** |
+| Right first | 10,678 / 6,821 / 8,159 / **8,140** | 16,775 / 7,618 / 9,008 / **8,998** | 7,674 / 5,654 / 7,222 / **7,268** |
+
+At 1 MiB, the fused build gained **16–19% on V8**, **13–18% on
+JavaScriptCore**, and **about 29% on Wago** over the preceding scalar
+schedule. Wago reached **94–95%** of plain SIMD. Across both sizes the
+automatic throughput ranged from 3.6% below to 9.4% above handwritten
+scalar. The ARM64 defaults emit the measured modules byte for byte.
+[16-bit PCM samples at 64 KiB and 1 MiB](results/stereo16/arm64)
+
 ## Reproduce
 
 Use the [pinned benchmark input](../README.md#build-the-24-standalone-programs)
@@ -74,3 +96,6 @@ build and timing commands. Read its receipts from
 `build/stereo-byte-stores/results/$arch`. The ARM64 profiles also select
 the shared stereo schedule at `-O3`. Set `AS_SIMD_WORD_STEREO_STORES=0`
 to retain separate shuffles or `1` to test other architectures.
+
+For 16-bit PCM, set `AS_SIMD_CHANNEL_SUITE=stereo-halfword-stores` and
+use the receipt directory `build/stereo-halfword-stores/results/$arch`.

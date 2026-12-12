@@ -87,7 +87,8 @@ func main() {
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount")
-	channelShuffles := len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" || os.Args[5] == "stereo-byte-stores")
+	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" || os.Args[5] == "stereo-halfword-stores")
+	channelShuffles := stereoStores || len(os.Args) == 6 && os.Args[5] == "channel-shuffle"
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
 			os.Args[5] == "word-pattern-fill")
@@ -95,8 +96,7 @@ func main() {
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
-	mapOutputs := threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
-		os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
+	mapOutputs := stereoStores || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
@@ -122,7 +122,7 @@ func main() {
 		case "channel-shuffle":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"interleaveLow", "interleaveHigh", "extractStereoRight", "splitRedGreen"}
-		case "stereo-byte-stores":
+		case "stereo-byte-stores", "stereo-halfword-stores":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"splitStereo", "splitStereoRightFirst"}
 		case "json-structural":

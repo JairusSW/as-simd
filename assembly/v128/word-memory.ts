@@ -4,6 +4,7 @@ import { i8x8 } from "../v64/lanes";
 import { i64x2_swar, remember_i8x16_high, remember_i16x8_high, remember_i32x4_high } from "./lanes";
 export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 export { remember_i32x4_high } from "./lanes";
+export { remember_i16x8_high } from "./lanes";
 export { remember_i8x16_high } from "./lanes";
 export { v128_swar as lane } from "./fallback";
 
@@ -67,6 +68,35 @@ export { v128_swar as lane } from "./fallback";
   write(first, oddFirst ? oddLo : evenLo, firstHi);
   const secondHi = oddFirst ? evenHi : oddHi;
   if (secondLaneScratch) remember_i8x16_high(secondHi);
+  else remember(secondHi);
+  write(second, oddFirst ? evenLo : oddLo, secondHi);
+}
+
+@inline function separateStereoHalfword(word: u64): u64 {
+  const moved = (word ^ (word >> 16)) & 0x00000000ffff0000;
+  return word ^ moved ^ (moved << 16);
+}
+
+@inline export function splitStereoHalfwords(
+  first: usize, second: usize, a: usize, b: usize,
+  oddFirst: bool, firstLaneScratch: bool, secondLaneScratch: bool, shiftedA: bool, shiftedB: bool,
+): void {
+  const al = shiftedA ? load<u64>(a, 16) : load<u64>(a);
+  const ah = shiftedA ? load<u64>(a, 24) : load<u64>(a, 8);
+  remember(ah);
+  const bl = shiftedB ? load<u64>(b, 16) : load<u64>(b);
+  const bh = shiftedB ? load<u64>(b, 24) : load<u64>(b, 8);
+  remember(bh);
+  const a0 = separateStereoHalfword(al), a1 = separateStereoHalfword(ah);
+  const b0 = separateStereoHalfword(bl), b1 = separateStereoHalfword(bh);
+  const evenLo = u64(u32(a0)) | (a1 << 32), oddLo = (a0 >> 32) | (a1 & 0xffffffff00000000);
+  const evenHi = u64(u32(b0)) | (b1 << 32), oddHi = (b0 >> 32) | (b1 & 0xffffffff00000000);
+  const firstHi = oddFirst ? oddHi : evenHi;
+  if (firstLaneScratch) remember_i16x8_high(firstHi);
+  else remember(firstHi);
+  write(first, oddFirst ? oddLo : evenLo, firstHi);
+  const secondHi = oddFirst ? evenHi : oddHi;
+  if (secondLaneScratch) remember_i16x8_high(secondHi);
   else remember(secondHi);
   write(second, oddFirst ? evenLo : oddLo, secondHi);
 }

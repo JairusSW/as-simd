@@ -35,9 +35,11 @@ export function packedByteRouting(bytes, prefix) {
     }
     return halves;
 }
-export function fuseStereoByteStores(fn, injected, vector, helper, parse) {
+const stereoLaneTypes = new Map([["i8x16", "i8"], ["i16x8", "i16"]]);
+export function fuseStereoStores(fn, injected, vector, helper, parse) {
+    const fused = { bytes: false, halfwords: false };
     if (!(fn.body instanceof BlockStatement))
-        return false;
+        return fused;
     const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
     const uses = new Map();
     let nested = false;
@@ -51,7 +53,7 @@ export function fuseStereoByteStores(fn, injected, vector, helper, parse) {
             uses.set(node.text, (uses.get(node.text) ?? 0) + 1);
     });
     if (nested)
-        return false;
+        return fused;
     const pointer = (expr) => expr instanceof IdentifierExpression && pointers.has(expr.text);
     const single = (stmt) => stmt instanceof VariableStatement && stmt.declarations.length === 1
         ? stmt.declarations[0] : undefined;
@@ -61,9 +63,14 @@ export function fuseStereoByteStores(fn, injected, vector, helper, parse) {
         const load = decl.initializer;
         if (!(decl.flags & 8) || (decl.type && !simpleType(decl.type, "v128")) ||
             uses.get(decl.name.text) !== 3 || !(load instanceof CallExpression) ||
-            vector(load) !== "load" || load.args.length !== 1 || !pointer(load.args[0]))
+            vector(load) !== "load" || load.args.length < 1 || load.args.length > 2 ||
+            !pointer(load.args[0]))
             return;
-        return { name: decl.name.text, ptr: load.args[0] };
+        const immediate = load.args[1];
+        const offset = immediate instanceof IntegerLiteralExpression ? i64_to_f64(immediate.value) : immediate ? -1 : 0;
+        if (offset !== 0 && offset !== 16)
+            return;
+        return { name: decl.name.text, ptr: load.args[0], shifted: offset === 16 };
     };
     const write = (stmt, first, second) => {
         const store = stmt instanceof ExpressionStatement ? stmt.expression : undefined;
@@ -71,14 +78,19 @@ export function fuseStereoByteStores(fn, injected, vector, helper, parse) {
             store.args.length !== 2 || !pointer(store.args[0]))
             return;
         const shuffle = store.args[1];
-        if (!(shuffle instanceof CallExpression) || shuffle.args.length !== 18 ||
+        if (!(shuffle instanceof CallExpression) ||
             !(shuffle.expression instanceof PropertyAccessExpression) || shuffle.expression.property.text !== "shuffle" ||
             !(shuffle.expression.expression instanceof IdentifierExpression))
             return;
         const ns = shuffle.expression.expression.text;
-        const laneScratch = ns === "i8x16" && !shuffle.typeArguments?.length;
-        const laneType = ns === "v128" && genericLaneType(shuffle);
-        if (!injected.includes(ns) || (!laneScratch && laneType !== "i8" && laneType !== "u8"))
+        if (!injected.includes(ns))
+            return;
+        const laneType = ns === "v128" ? genericLaneType(shuffle) :
+            !shuffle.typeArguments?.length ? stereoLaneTypes.get(ns) : undefined;
+        if (laneType !== "i8" && laneType !== "u8" && laneType !== "i16" && laneType !== "u16")
+            return;
+        const halfwords = laneType.endsWith("16");
+        if (shuffle.args.length !== (halfwords ? 10 : 18))
             return;
         const [a, b, ...lanes] = shuffle.args;
         if (!(a instanceof IdentifierExpression) || a.text !== first ||
@@ -90,9 +102,8 @@ export function fuseStereoByteStores(fn, injected, vector, helper, parse) {
             !lanes.every((lane, index) => lane instanceof IntegerLiteralExpression &&
                 i64_to_f64(lane.value) === index * 2 + parity))
             return;
-        return { ptr: store.args[0], parity, laneScratch };
+        return { ptr: store.args[0], parity, halfwords, laneScratch: ns !== "v128" };
     };
-    let changed = false;
     walk(fn.body, node => {
         if (!(node instanceof BlockStatement))
             return;
@@ -109,15 +120,19 @@ export function fuseStereoByteStores(fn, injected, vector, helper, parse) {
                 continue;
             const first = write(statements[store], a.name, b.name);
             const second = write(statements[store + 1], a.name, b.name);
-            if (!first || !second || first.parity === second.parity)
+            if (!first || !second || first.parity === second.parity || first.halfwords !== second.halfwords)
                 continue;
-            const replacement = parse(`${helper}(0, 0, 0, 0, ` +
-                `${first.parity === 1}, ${first.laneScratch}, ${second.laneScratch});`);
+            if (!first.halfwords && (a.shifted || b.shifted))
+                continue;
+            const mode = first.halfwords ? "halfwords" : "bytes";
+            const loads = first.halfwords ? `, ${a.shifted}, ${b.shifted}` : "";
+            const replacement = parse(`${helper}${first.halfwords ? "16" : ""}(0, 0, 0, 0, ` +
+                `${first.parity === 1}, ${first.laneScratch}, ${second.laneScratch}${loads});`);
             const call = replacement.expression;
             call.args.splice(0, 4, first.ptr, second.ptr, a.ptr, b.ptr);
             statements.splice(index, store + 2 - index, replacement);
-            changed = true;
+            fused[mode] = true;
         }
     });
-    return changed;
+    return fused;
 }

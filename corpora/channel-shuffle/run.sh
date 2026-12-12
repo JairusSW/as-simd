@@ -6,8 +6,9 @@ action=$2
 suite=${AS_SIMD_CHANNEL_SUITE:-channel-shuffle}
 dir="build/$suite/$arch"
 case "$suite" in
-  channel-shuffle) profiles="plain direct control hand auto"; outputs=1 ;;
-  stereo-byte-stores) profiles="plain control hand auto"; outputs=2 ;;
+  channel-shuffle) profiles="plain direct control hand auto"; outputs=1; stem=index ;;
+  stereo-byte-stores) profiles="plain control hand auto"; outputs=2; stem=stereo; swap=280375465148160 ;;
+  stereo-halfword-stores) profiles="plain control hand auto"; outputs=2; stem=stereo16; swap=4294901760 ;;
   *) exit 2 ;;
 esac
 case "$action" in
@@ -27,10 +28,10 @@ case "$action" in
           hand) source=corpora/channel-shuffle/hand.ts; set -- --disable simd ;;
           auto) routing=1 ;;
         esac
-        if [ "$suite" = stereo-byte-stores ]; then
-          source=corpora/channel-shuffle/stereo.ts
+        if [ "$outputs" = 2 ]; then
+          source="corpora/channel-shuffle/$stem.ts"
           routing=1
-          if [ "$profile" = hand ]; then source=corpora/channel-shuffle/stereo-hand.ts; fi
+          if [ "$profile" = hand ]; then source="corpora/channel-shuffle/$stem-hand.ts"; fi
           if [ "$profile" = auto ]; then stereo=1; fi
         fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
@@ -43,14 +44,16 @@ case "$action" in
         kernel && /call / { exit 1 }
       ' "$out/auto.wat"
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
-      if [ "$suite" = stereo-byte-stores ]; then
-        test "$(rg -c '^ *i64.const 280375465148160$' "$out/auto.wat")" -eq 8
-        node corpora/channel-shuffle/stereo-check.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
+      if [ "$outputs" = 2 ]; then
+        test "$(rg -c "^ *i64.const $swap\$" "$out/auto.wat")" -eq 8
+        set -- "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
+        if [ "$stem" = stereo16 ]; then set -- --halfwords "$@"; fi
+        node corpora/channel-shuffle/stereo-check.mjs "$@"
         if [ "$arch" = arm64 ]; then
           (
             unset AS_SIMD_WORD_BYTE_ROUTING AS_SIMD_WORD_STEREO_STORES AS_SIMD_WORD_SCRATCH
             AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-              node_modules/.bin/asc corpora/channel-shuffle/stereo.ts --config none -O3 --disable simd \
+              node_modules/.bin/asc "corpora/channel-shuffle/$stem.ts" --config none -O3 --disable simd \
                 --exportRuntime --transform ./transform -o "$out/default.wasm"
           )
           cmp "$out/auto.wasm" "$out/default.wasm"
@@ -75,8 +78,8 @@ case "$action" in
     for mode in 0 1; do
       source=corpora/channel-shuffle/live.ts
       routing=$mode; stereo=0
-      if [ "$suite" = stereo-byte-stores ]; then
-        source=corpora/channel-shuffle/stereo-live.ts
+      if [ "$outputs" = 2 ]; then
+        source="corpora/channel-shuffle/$stem-live.ts"
         routing=1; stereo=$mode
       fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_BYTE_ROUTING="$routing" \
@@ -85,8 +88,10 @@ case "$action" in
           --transform ./transform -o "$out/$mode.wasm"
     done
     checker=check
-    if [ "$suite" = stereo-byte-stores ]; then checker=stereo-check; fi
-    node "corpora/channel-shuffle/$checker.mjs" "$out"/0.wasm "$out"/1.wasm
+    if [ "$outputs" = 2 ]; then checker=stereo-check; fi
+    set -- "$out"/0.wasm "$out"/1.wasm
+    if [ "$stem" = stereo16 ]; then set -- --halfwords "$@"; fi
+    node "corpora/channel-shuffle/$checker.mjs" "$@"
     ;;
   measure)
     input=$3

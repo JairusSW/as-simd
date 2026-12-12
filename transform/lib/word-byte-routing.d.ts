@@ -2,5 +2,8 @@ import { Expression, FunctionDeclaration, Statement } from "assemblyscript/dist/
 type PackedHalf = (words: string[]) => string;
 export declare function packedByteRouting(bytes: readonly number[], prefix: string): PackedHalf[] | undefined;
 type VectorOperation = (expr: Expression) => string | undefined;
-export declare function fuseStereoByteStores(fn: FunctionDeclaration, injected: readonly string[], vector: VectorOperation, helper: string, parse: (text: string) => Statement): boolean;
+export declare function fuseStereoStores(fn: FunctionDeclaration, injected: readonly string[], vector: VectorOperation, helper: string, parse: (text: string) => Statement): {
+    bytes: boolean;
+    halfwords: boolean;
+};
 export {};

@@ -49,7 +49,7 @@ import { wordHelpers, type WordHelper } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
-import { fuseStereoByteStores, packedByteRouting } from "./word-byte-routing.js";
+import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 
@@ -184,7 +184,9 @@ function reduction(
 
 // Group bytes that move the same distance from the same source word.
 // Limit the number of groups so irregular shuffles retain their normal lowering.
-type PackedShuffle = ((words: string[]) => string[]) & { laneScratch?: boolean; byteRouting?: boolean };
+type PackedShuffle = ((words: string[]) => string[]) & { laneScratch?: 8 | 16; byteRouting?: boolean };
+const shuffleScratch = (width?: 8 | 16): string =>
+  width === 8 ? "remember_i8x16_high" : width === 16 ? "remember_i16x8_high" : "remember";
 type ReverseMode = "lanes" | "wide" | "stages";
 
 function shuffleWords(
@@ -241,7 +243,7 @@ function shuffleWords(
     const routes = packedByteRouting(sources, routing);
     if (routes) {
       const result: PackedShuffle = words => routes.map(route => route(words));
-      result.laneScratch = ns === "i8x16";
+      if (ns === "i8x16") result.laneScratch = 8;
       result.byteRouting = true;
       return result;
     }
@@ -270,12 +272,12 @@ function shuffleWords(
       const result: PackedShuffle = words => halves.map(half => half!(words));
       // A lane shuffle that previously used the portable constructor writes
       // its lane scratch. Existing packed shuffles already use the generic slot.
-      if (complex && ns === "i8x16") result.laneScratch = true;
+      if (complex && ns === "i8x16") result.laneScratch = 8;
       return result;
     }
   }
   if (complex) return;
-  return (words: string[]) =>
+  const result: PackedShuffle = words =>
     groups.map((g) =>
       Array.from(g, ([key, mask]) => {
         const word = words[key >> 4],
@@ -289,6 +291,8 @@ function shuffleWords(
           : v;
       }).join(" | "),
     );
+  if (ns === "i16x8") result.laneScratch = 16;
+  return result;
 }
 
 function rotateWord32(right: number) {
@@ -300,7 +304,7 @@ function rotateWord32(right: number) {
 // immediate lane indices or complementary logical shift counts.
 function unaryWordPermutation(
   expr: CallExpression, arg: string, injected: readonly string[], rotate32: boolean,
-) {
+): PackedShuffle | undefined {
   const isArg = (node: Node | undefined) => node instanceof IdentifierExpression && node.text === arg;
   if (isArg(expr.args[0]) && isArg(expr.args[1])) {
     const shuffle = shuffleWords(expr, injected);
@@ -312,8 +316,11 @@ function unaryWordPermutation(
           i64_to_f64((expr.args[lane + 2] as IntegerLiteralExpression).value) % lanes;
         const first = index(0);
         if (first > 0 && first < group && expr.args.slice(2).every((_, lane) =>
-          index(lane) === lane - lane % group + (lane + first) % group))
-          return rotateWord32(first * 128 / lanes);
+          index(lane) === lane - lane % group + (lane + first) % group)) {
+          const rotate: PackedShuffle = rotateWord32(first * 128 / lanes);
+          rotate.laneScratch = shuffle.laneScratch;
+          return rotate;
+        }
       }
       return shuffle;
     }
@@ -770,10 +777,12 @@ export function lowerWordExpressions(
   const stereoHelper = prefix + "StereoPair";
   const recognizeStereo = stereoWordStores && source.text.includes("shuffle");
   let fusedStereoStores = false;
+  let fusedHalfwordStereoStores = false;
   for (const fn of functions) {
     if (recognizeStereo && statement) {
-      const fused = fuseStereoByteStores(fn, injected, operation, stereoHelper, statement);
-      fusedStereoStores ||= fused;
+      const fused = fuseStereoStores(fn, injected, operation, stereoHelper, statement);
+      fusedStereoStores ||= fused.bytes;
+      fusedHalfwordStereoStores ||= fused.halfwords;
     }
     const widePopcounts = pairwisePopcount && splitPopcountLocals
       ? exposeWordPopcountChains(fn, laneMethod, operation, call => wordShift(call, injected), popcountSchedule === "1")
@@ -1006,7 +1015,7 @@ export function lowerWordExpressions(
         const shuffle = standaloneShuffles && packedShuffle(node);
         if (!shuffle) return;
         const [lo, hi] = shuffle(["a.lo", "a.hi", "b.lo", "b.hi"]);
-        const publish = shuffle.laneScratch ? "remember_i8x16_high" : "remember";
+        const publish = shuffleScratch(shuffle.laneScratch);
         const body = `const lo: u64 = ${lo}; const hi: u64 = ${hi};
           ${prefix}.${publish}(hi); return new ${prefix}.Vector(lo, hi);`;
         const key = "shuffle" + body;
@@ -1166,7 +1175,7 @@ export function lowerWordExpressions(
         let low: string, high: string;
         let mapLoad: number | undefined;
         let publishI32 = false;
-        let shuffleLaneScratch = false;
+        let shuffleLaneScratch: PackedShuffle["laneScratch"];
         if (
           op === "load" &&
           (expr.args.length === 1 || expr.args.length === 2)
@@ -1203,16 +1212,18 @@ export function lowerWordExpressions(
             }
           }
         } else if (permutation) {
+          if (pairInput && permutation.laneScratch) return;
           const word = match(expr.args[0], bindings);
           if (!word) return;
           [low, high] = permutation([word + "lo", word + "hi"]);
+          shuffleLaneScratch = permutation.laneScratch;
         } else if (shuffle) {
           if (pairInput && shuffle.laneScratch) return;
           const a = match(expr.args[0], bindings);
           const b = match(expr.args[1], bindings);
           if (!a || !b) return;
           [low, high] = shuffle([a + "lo", a + "hi", b + "lo", b + "hi"]);
-          shuffleLaneScratch = shuffle.laneScratch === true;
+          shuffleLaneScratch = shuffle.laneScratch;
           routedShuffle ||= shuffle.byteRouting === true;
         } else if (shift) {
           const word = match(expr.args[0], bindings);
@@ -1574,7 +1585,7 @@ export function lowerWordExpressions(
         steps.push(
           `const ${name}lo = ${low}; const ${name}hi = ${high}; ` +
           (publishI32 ? `${prefix}.remember_i32x4_high(${name}hi); ` : "") +
-          `${prefix}.${shuffleLaneScratch ? "remember_i8x16_high" : "remember"}(${name}hi);`,
+          `${prefix}.${shuffleScratch(shuffleLaneScratch)}(${name}hi);`,
         );
         return name;
       };
@@ -1780,7 +1791,8 @@ export function lowerWordExpressions(
   const privatePopcountScratch = defaultPairwisePopcount && pairwisePopcount &&
     process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
     definitions.some(def => def.includes(`${prefix}.pairwisePopcount`));
-  const privateStereoScratch = fusedStereoStores && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+  const privateStereoScratch = (fusedStereoStores || fusedHalfwordStereoStores) &&
+    process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
   const privateWordScratch = privatePopcountScratch || privateStereoScratch ||
     (countWordMaps === "private" && fusedWordMapCount) ||
     [...privateScratchHelpers].some(key => helpers.has(key));
@@ -1791,6 +1803,10 @@ export function lowerWordExpressions(
       ...mapDefinitions, ...(fusedStereoStores ? [
         `@inline function ${stereoHelper}(d: usize, e: usize, a: usize, b: usize, oddFirst: bool, ` +
         `laneFirst: bool, laneSecond: bool): void { ${prefix}.splitStereoWords(d, e, a, b, oddFirst, laneFirst, laneSecond); }`,
+      ] : []), ...(fusedHalfwordStereoStores ? [
+        `@inline function ${stereoHelper}16(d: usize, e: usize, a: usize, b: usize, oddFirst: bool, ` +
+        `laneFirst: bool, laneSecond: bool, shiftedA: bool, shiftedB: bool): void { ` +
+        `${prefix}.splitStereoHalfwords(d, e, a, b, oddFirst, laneFirst, laneSecond, shiftedA, shiftedB); }`,
       ] : [])],
     automaticWordStores,
     fusedWordMaps: mapDefinitions.length > 0,
