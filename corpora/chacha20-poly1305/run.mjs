@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { hostSnapshot } from "../host-snapshot.mjs";
 import { profiles, sizes } from "./profiles.mjs";
 
-const [dir, mode, oracleFile] = process.argv.slice(2);
+const [dir, mode, oracleFile, suite = "manual"] = process.argv.slice(2);
+const lengths = sizes(suite);
 assert.ok(["check", "forward", "reverse", "oracle"].includes(mode));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const data = (length, seed) => Buffer.from(Uint8Array.from({ length }, (_, i) => (i * 29 + (i >> 4) + seed) % 251));
@@ -23,7 +24,7 @@ function oracle(size, aadLength = 32, seed = 13) {
 }
 
 if (mode === "oracle") {
-  for (const size of sizes) {
+  for (const size of lengths) {
     const { message, sealed, tag } = oracle(size);
     console.log(JSON.stringify({ size, plain: sha256(message), seal: sha256(sealed),
       ciphertext: sealed.toString("base64"), tag: tag.toString("hex") }));
@@ -32,7 +33,8 @@ if (mode === "oracle") {
 }
 
 const variants = [];
-for (const profile of mode === "reverse" ? profiles.toReversed() : profiles) {
+const names = profiles(suite);
+for (const profile of mode === "reverse" ? names.toReversed() : names) {
   const wasm = readFileSync(join(dir, profile + ".wasm"));
   const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
@@ -86,7 +88,7 @@ function compare(v, test, operation, segmented = false) {
 if (mode === "check") {
   for (const v of variants) {
     const edges = [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 511, 512, 513, 1023, 65535];
-    for (const n of [...edges, ...sizes]) {
+    for (const n of [...edges, ...lengths]) {
       for (const aad of [0, 1, 16, 31, 32]) {
         const test = oracle(n, aad, 13 + n % 211);
         compare(v, test, "seal");
@@ -145,7 +147,7 @@ const fixtures = new Map(readFileSync(oracleFile, "utf8").trim().split("\n").map
   const row = JSON.parse(line);
   return [row.size, row];
 }));
-for (const size of sizes) {
+for (const size of lengths) {
   const row = fixtures.get(size);
   const test = { ...inputFor(size), sealed: Buffer.from(row.ciphertext, "base64"), tag: Buffer.from(row.tag, "hex") };
   assert.equal(sha256(test.message), row.plain);
@@ -155,7 +157,7 @@ for (const size of sizes) {
       compare(v, test, operation);
       v.put("input", operation === "seal" ? test.message : test.sealed);
     }
-    const calls = 2097152 / size;
+    const calls = Math.ceil(2097152 / size);
     const samples = variants.map(() => []);
     for (let round = 0; round < 11; round++) {
       for (let i = 0; i < variants.length; i++) {

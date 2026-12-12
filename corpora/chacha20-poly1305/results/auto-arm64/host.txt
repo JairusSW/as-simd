@@ -1,0 +1,32 @@
+Sat Dec 12 21:58:20 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	82%; charging; 1:17 remaining present: true
+16:58  up 4 days, 17:35, 20 users, load averages: 7.08 7.24 7.66
+ %CPU COMM
+ 61.3 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 33.2 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+ 22.1 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper (Renderer).app/Contents/MacOS/TIDAL Helper (Renderer)
+ 17.2 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 12.9 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+ 10.2 /opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python
+  8.9 /opt/homebrew/Cellar/node/26.4.0/bin/node
+  7.8 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  5.8 /Applications/Zed.app/Contents/MacOS/zed
+  5.5 /Users/work/.codex/packages/app-server-daemon/releases/0.177.3-aarch64-apple-darwin/bin/codex
+  4.6 agy
+Sat Dec 12 21:59:09 UTC 2026
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23527523)	83%; charging; 1:10 remaining present: true
+16:59  up 4 days, 17:36, 20 users, load averages: 6.54 7.02 7.55
+ %CPU COMM
+325.5 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 29.3 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper.app/Contents/MacOS/TIDAL Helper
+ 19.0 /Users/work/Applications/TIDAL Rich Presence.app/Contents/Frameworks/TIDAL Helper (Renderer).app/Contents/MacOS/TIDAL Helper (Renderer)
+ 16.3 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  8.9 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper
+  6.6 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)
+  6.4 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)
+  1.7 /Applications/Zed.app/Contents/MacOS/zed
+  1.6 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/MacOS/Discord
+  1.3 /Users/work/Library/Application Support/discord/app-0.0.425/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper
+  1.0 agy

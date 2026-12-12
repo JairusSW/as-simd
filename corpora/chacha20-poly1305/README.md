@@ -31,8 +31,8 @@ uses `40aa8e2f4d6be40040bc2dca142cf85482c389a0`.
 The stock build uses the upstream scalar cipher and authenticator.
 The four-block SIMD baseline uses the handwritten cipher in
 [`stream4.mjs`](stream4.mjs), with a different ChaCha20 block in each
-SIMD lane, vector XOR, and the upstream authenticator. The fastest
-profile compiles the same source with as-simd and packed authentication.
+SIMD lane, vector XOR, and the upstream authenticator. This comparison
+also compiles the same source with as-simd and packed authentication.
 A single-block SIMD comparison, its matched transform control, and a
 scalar-only packed build are also in the receipts.
 
@@ -78,3 +78,46 @@ overflow and preceding writes, and Poly1305 tags against an independent
 BigInt implementation. It also checks that the selected defaults emit
 the measured modules byte for byte. Pass `results/arm64` under this
 directory to the reporter to replay the archived measurements.
+
+## Automatic four-block encryption
+
+The transform also recognizes the unmodified ChaCha20 source. It takes
+the initial state and round assignments from the scalar core, groups
+register dependencies in each half-round, and interleaves the four
+independent column updates. Each SIMD lane represents a different
+block. It transposes the four keystreams at the end and XORs them
+directly into the output buffer. The pinned buffer layout proves the
+input, output, key and counter are separate. The original scalar loop
+handles the remainder and any group near counter overflow.
+
+The ARM64 V8 and JavaScriptCore speed profiles use both rewrites at
+`-O3` with `--enable simd`. Set `AS_SIMD_CHACHA20_STREAM=0` to isolate
+the packed authenticator. On the measured Wago revision, set both
+`AS_SIMD_CHACHA20_STREAM=1` and `AS_SIMD_POLY1305_WORDS=1`.
+
+At 64 KiB, rates are MiB/s of input. The handwritten column uses the
+previous four-block SIMD port with the packed authenticator. The
+automatic column builds from the original library source.
+
+| Runtime | Operation | Stock | Handwritten + packed GP | Fully automatic | vs stock |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Seal | 227 | 645 | **640** | 2.82× |
+| V8 | Open | 240 | 748 | **744** | 3.10× |
+| JavaScriptCore | Seal | 170 | 620 | **618** | 3.63× |
+| JavaScriptCore | Open | 176 | 699 | **698** | 3.96× |
+| Wago | Seal | 195 | 492 | **477** | 2.44× |
+| Wago | Open | 206 | 523 | **498** | 2.42× |
+
+At 257 bytes, the automatic build beat handwritten plus packed GP by
+23% on V8, 16–19% on JavaScriptCore, and 7–10% on Wago. It keeps the
+scalar path for the last byte and for the short authentication-key
+setup. Across seven lengths and both operations the geometric mean
+speedup over stock was 2.44× on V8, 2.88× on JavaScriptCore, and 1.98×
+on Wago. The M4 ran on AC with background VM activity.
+[All sizes and raw samples](results/auto-arm64).
+
+Pass `auto` as the final argument to the build, measurement, and
+report commands above and use a separate output directory. This
+build also checks that the scalar-round matcher rejects changes to
+any of its source dependencies, and verifies counter-wrap behavior on
+both sides of the four-block boundary.

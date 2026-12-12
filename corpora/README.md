@@ -57,7 +57,7 @@ The rotate-chain corpus compares plain SIMD, handwritten GP, and automatic mixed
 
 The ChaCha20 corpus compares plain SIMD, paired rounds, and two-block interleaving. It checks every schedule against OpenSSL and measures the automatic transform directly against handwritten interleaving. [Throughput and reproduction](chacha20).
 
-The complete ChaCha20-Poly1305 corpus combines a handwritten four-block SIMD cipher with automatic packed GP authentication. It measures sealing and opening on V8, JavaScriptCore, and Wago. [Throughput and reproduction](chacha20-poly1305).
+The complete ChaCha20-Poly1305 corpus compares the handwritten SIMD port with automatic four-block vectorization and packed GP authentication on V8, JavaScriptCore, and Wago. [Throughput and reproduction](chacha20-poly1305).
 
 The bitmap corpus measures grouped SIMD, GP, and interleaved SIMD/GP schedules for RAID parity on all three engines. [Throughput and reproduction](bitmap).
 

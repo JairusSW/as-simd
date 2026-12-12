@@ -1,18 +1,11 @@
-import { createHash } from "node:crypto";
 import {
-  ASTBuilder, BlockStatement, FunctionDeclaration, ImportStatement, Parser, Source,
+  BlockStatement, FunctionDeclaration, Parser, Source,
   SourceKind, Tokenizer,
 } from "assemblyscript/dist/assemblyscript.js";
 
-const sources = new Map([
-  ["poly1305", "2a2f477fa93d8e0067cc539cbcdab70d31b6aa395ffcb4b141e3acec805e9dbf"],
-  ["./util", "543f353ac67ef57b2544d8c319857e9909b44932e3c9bfc4b115b6279d647ea4"],
-  ["../common/const", "bd9e87a7b1bba20591d8214848f70d89bcff50c81dfaf5e83dbc2b85f972106c"],
-]);
+import { matchingChainSafeSources } from "./chainsafe-source.js";
 
-function matches(source: Source | undefined, name: string): boolean {
-  return !!source && createHash("sha256").update(ASTBuilder.build(source)).digest("hex") === sources.get(name);
-}
+const digest = "2a2f477fa93d8e0067cc539cbcdab70d31b6aa395ffcb4b141e3acec805e9dbf";
 
 function packedBlocks(factorWrap: boolean): string {
   const limbs = [0, 1, 2, 3, 4];
@@ -71,15 +64,8 @@ function __asSimdPoly1305Words(): void {
 }
 
 export function packPoly1305Words(parser: Parser, factorWrap: boolean): number {
-  const byPath = new Map(parser.sources.map(source => [source.internalPath, source]));
   let changed = 0;
-  for (const source of parser.sources) {
-    if (!source.internalPath.endsWith("/poly1305") || !matches(source, "poly1305")) continue;
-    const imports = source.statements.filter(node => node instanceof ImportStatement);
-    if (!["./util", "../common/const"].every(name => {
-      const imported = imports.find(node => node instanceof ImportStatement && node.path.value === name);
-      return imported instanceof ImportStatement && matches(byPath.get(imported.internalPath), name);
-    })) continue;
+  for (const source of matchingChainSafeSources(parser, "poly1305", digest)) {
     const fn = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "_blocks");
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
     const synthetic = new Source(SourceKind.User, source.normalizedPath, packedBlocks(factorWrap));

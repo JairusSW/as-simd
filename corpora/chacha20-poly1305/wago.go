@@ -64,11 +64,14 @@ func (v variant) run(method string, length int) {
 }
 
 func main() {
-	if len(os.Args) != 5 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
-		panic("usage: aead-wago WASM_DIR ORACLE forward|reverse|check WAGO_REVISION")
+	if len(os.Args) < 5 || len(os.Args) > 6 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
+		panic("usage: aead-wago WASM_DIR ORACLE forward|reverse|check WAGO_REVISION [manual|auto]")
 	}
 	dir, order, revision := os.Args[1], os.Args[3], os.Args[4]
 	profiles := []string{"stock", "plain-simd", "control", "words", "scalar-words", "simd4", "words4"}
+	if len(os.Args) == 6 && os.Args[5] == "auto" {
+		profiles = []string{"stock", "simd4", "words4", "scalar-words", "auto-stream", "auto-both"}
+	}
 	if order == "reverse" {
 		slices.Reverse(profiles)
 	}
@@ -130,7 +133,7 @@ func main() {
 				continue
 			}
 
-			calls := 2097152 / test.Size
+			calls := (2097152 + test.Size - 1) / test.Size
 			samples := make([][]int64, len(variants))
 			for round := 0; round < 11; round++ {
 				for i := range variants {
