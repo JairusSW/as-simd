@@ -150,20 +150,18 @@ ran on AC with a busy background VM. At 64 KiB both process orders showed a
 gain of 1.38–1.41× on V8, 1.48× on JavaScriptCore, and 1.44–1.48× on Wago.
 [Raw timings, per-size rates, and host snapshots](results/pipeline-arm64).
 
-The ARM64 V8 and JavaScriptCore speed profiles use the interleaved kernel
-automatically at `-O3` with SIMD and both stage optimizations enabled. It
-handles chunk sizes that are multiples of 256 bytes, with bounds on the chunk
-size, Poly1305 state, and ChaCha20 counter. Other chunks use the existing path.
+The measured `interleave` kernel handles chunk sizes that are multiples of
+256 bytes, with bounds on the chunk size, Poly1305 state, and ChaCha20 counter.
+Other chunks use the existing path. The automatic ARM64 JavaScript profiles
+now use the remainder support described below.
 At 255 and 257 bytes, Wago's fallback lost 7–9% against its two-stage build, so
 Wago uses interleaving only when explicitly selected. Use
-`AS_SIMD_AEAD_OPEN=interleave` to select it, `serial` for the matched
+`AS_SIMD_AEAD_OPEN=interleave` to select this kernel, `serial` for the matched
 control, or `0` for the two-stage build. The transform checks the pinned
 AEAD, cipher, authenticator, and dependency sources before installing the
 kernel.
 
-Build and measure with `pipeline` as the suite argument. The build checks
-that the default ARM64 V8 and JavaScriptCore artifacts match the measured
-interleaved artifacts byte for byte. The streaming checks also compare both
+Build and measure with `pipeline` as the suite argument. The streaming checks compare both
 staging buffers and the cipher counter after each call. Wago and
 JavaScriptCore check their measured modules against Node's OpenSSL fixtures.
 
@@ -177,3 +175,37 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: interleaved AEAD open' -- \
   sh corpora/chacha20-poly1305/measure.sh "$arch" "$out" "$WAGO_RUNNER" "$revision" pipeline
 node corpora/chacha20-poly1305/report.mjs "$arch" "$out" "$revision" pipeline
 ```
+
+## Partial groups
+
+The remainder kernel interleaves each full 256-byte group and retains the
+packed authenticator state for every remaining complete 16-byte block. The
+original Poly1305 update buffers up to 15 trailing bytes, and the original
+ChaCha20 stream code decrypts the final partial group into the output
+buffer at the correct counter. The admission check accounts for
+the final partial cipher block before changing either state.
+
+The `tails` suite builds all three profiles from identical source paths.
+These M4 Max measurements compare the original interleaved build to the
+remainder build in MiB/s.
+
+| Runtime | 257 bytes | 511 bytes | 4,097 bytes | 65,535 bytes | 65,536 bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 374 → 492 | 439 → 557 | 712 → 1,415 | 749 → 1,520 | 1,555 → 1,560 |
+| JavaScriptCore | 323 → 436 | 376 → 499 | 620 → 1,386 | 662 → 1,526 | 1,541 → 1,545 |
+| Wago | 179 → 264 | 228 → 331 | 384 → 1,178 | 415 → 1,439 | 1,456 → 1,471 |
+
+At 65,535 bytes the remainder build reached 2.04×, 2.21×, and 2.87× the
+two-stage control on V8, JavaScriptCore, and Wago, respectively. Timing was
+on AC with background VM activity. Wago still lost about 9% against the
+two-stage build at 255 bytes.
+[Raw timings, per-size rates, and host snapshots](results/tails-arm64).
+
+ARM64 V8 and JavaScriptCore select the remainder kernel automatically at
+`-O3` with SIMD and both stage optimizations enabled. On Wago, set
+`AS_SIMD_AEAD_OPEN=interleave-tail` alongside the two stage flags above
+to try it. Checks cover all 256 remainders, segmented messages, staging
+buffers, and counter overflow with matching side effects before the trap.
+Substitute `tails` for `pipeline` in the build, measurement, and report
+commands above. The `tails` build verifies that ARM64 V8 and JavaScriptCore
+defaults match the measured remainder artifacts byte for byte.

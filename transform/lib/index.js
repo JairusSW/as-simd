@@ -78,8 +78,9 @@ export default class AsSimdTransform extends Transform {
         const polyWords = process.env["AS_SIMD_POLY1305_WORDS"] ?? (speedProfile && armJs ? "1" : "0");
         const chachaStream = process.env["AS_SIMD_CHACHA20_STREAM"] ?? (speedProfile && armJs ? "1" : "0");
         const openSchedule = process.env["AS_SIMD_AEAD_OPEN"] ??
-            (speedProfile && armJs && polyWords === "1" && chachaStream === "1" ? "interleave" : undefined);
-        const openPipeline = canSpecialize && (openSchedule === "serial" || openSchedule === "interleave")
+            (speedProfile && armJs && polyWords === "1" && chachaStream === "1" ? "interleave-tail" : undefined);
+        const openPipeline = canSpecialize &&
+            (openSchedule === "serial" || openSchedule === "interleave" || openSchedule === "interleave-tail")
             ? prepareChaChaPolyOpen(parser, openSchedule, polyWords === "factored" || engine === "wago") : undefined;
         if (privateMemory && (polyWords === "1" || polyWords === "factored") &&
             packPoly1305Words(parser, polyWords === "factored" || engine === "wago") &&

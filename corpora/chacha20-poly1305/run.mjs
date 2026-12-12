@@ -138,12 +138,13 @@ if (mode === "check") {
         assert.deepEqual(result, results[0], `counter ${counter} at ${length} bytes`);
     }
   }
-  if (suite === "pipeline") {
+  if (suite === "pipeline" || suite === "tails") {
     const test = oracle(1537, 17);
     const states = variants.map(v => {
       setup(v, test);
       let offset = 0;
-      return [256, 768, 512, 1].map(length => {
+      const spans = suite === "tails" ? [256, 768, 513] : [256, 768, 512, 1];
+      return spans.map(length => {
         v.put("input", test.sealed.subarray(offset, offset + length));
         v.api.openUpdate(offset === 0, offset + length === test.sealed.length,
           length, test.sealed.length, test.aad.length);
@@ -154,6 +155,40 @@ if (mode === "check") {
     });
     for (const state of states.slice(1)) assert.deepEqual(state, states[0]);
     for (const v of variants) assert.deepEqual(v.get("mac", 16), test.tag);
+  }
+  if (suite === "tails") {
+    for (let residue = 0; residue < 256; residue++) {
+      const test = oracle(512 + residue, residue % 33, residue);
+      for (const v of variants) {
+        compare(v, test, "open");
+        compare(v, test, "open", true);
+      }
+    }
+    for (const size of [256, 257, 319, 511, 512, 513]) {
+      const increments = Math.ceil(size / 64);
+      for (const start of [0xffffffff - increments, 0x100000000 - increments]) {
+        const states = variants.map(v => {
+          setup(v, inputFor(size));
+          v.api.openUpdate(true, false, 0, size, 32);
+          const counter = v.get("streamCounter", 16);
+          counter.writeUInt32LE(start);
+          v.put("streamCounter", counter);
+          v.put("input", data(size, 59));
+          v.put("output", Buffer.alloc(size, 0xaa));
+          let status = "ok";
+          try {
+            v.api.openUpdate(false, true, size, size, 32);
+          } catch (error) {
+            assert.match(error.message, /AssemblyScript abort/);
+            status = "overflow";
+          }
+          return [status, v.get("output", size), v.get("mac", 16), v.get("streamCounter", 16),
+            v.get("streamInput", size), v.get("polyInput", size)];
+        });
+        assert.equal(states[0][0], start + increments > 0xffffffff ? "overflow" : "ok");
+        for (const state of states.slice(1)) assert.deepEqual(state, states[0]);
+      }
+    }
   }
   console.log("ChaCha20-Poly1305 matched OpenSSL, including segmented messages. Poly1305 matched the independent BigInt oracle.");
   process.exit(0);

@@ -7,7 +7,7 @@ import { fourBlockStream } from "./stream4.mjs";
 
 const [arch, checkout = "../as-chacha20poly1305", suite = "manual"] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
-assert.ok(["manual", "auto", "pipeline"].includes(suite));
+assert.ok(["manual", "auto", "pipeline", "tails"].includes(suite));
 const fixture = "corpora/chacha20-poly1305";
 const root = `build/chacha20-poly1305/${suite === "manual" ? "" : suite + "-"}${arch}`;
 const revision = "75a7a23255ee3f752988ba1a508672c154163b70";
@@ -15,11 +15,13 @@ const archive = execFileSync("git", ["-C", checkout, "archive", revision, "assem
 const entry = readFileSync(join(fixture, "entry.ts"));
 const core = readFileSync(join(fixture, "core.ts"), "utf8");
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AS_SIMD_")));
+const names = profiles(suite);
+const sharedSource = suite === "tails";
 
 for (const engine of ["v8", "jsc", "wago"]) {
   const dir = join(root, engine);
-  for (const name of profiles(suite)) {
-    const work = join(dir, name);
+  for (const name of names) {
+    const work = join(dir, sharedSource ? "source" : name);
     const upstream = join(work, "upstream");
     mkdirSync(upstream, { recursive: true });
     execFileSync("tar", ["-xf", "-", "-C", upstream], { input: archive });
@@ -50,20 +52,24 @@ for (const engine of ["v8", "jsc", "wago"]) {
       AS_SIMD_AEAD_OPEN: open ?? "0",
     } });
     const armJs = arch === "arm64" && engine !== "wago";
-    const selected = suite === "pipeline" ? armJs && name === "open-interleave" :
+    const selected = suite === "tails" ? armJs && name === "open-interleave-tail" :
+      suite === "pipeline" ? armJs && name === "open-interleave" :
       suite === "auto" ? armJs && name === "auto-both" : armJs ? name.includes("words") : name === "control";
     if (selected) {
       const defaults = join(dir, name + "-default.wasm");
       execFileSync("node_modules/.bin/asc", [...args.slice(0, -1), defaults], { stdio: "inherit", env: {
         ...target, ...(suite === "manual" ? { AS_SIMD_CHACHA20_STREAM: "0" } : {}),
         ...(suite === "auto" ? { AS_SIMD_AEAD_OPEN: "0" } : {}),
+        ...(suite === "pipeline" ? { AS_SIMD_AEAD_OPEN: "interleave" } : {}),
       } });
       assert.deepEqual(readFileSync(defaults), readFileSync(wasm));
     }
   }
   const compare = suite === "auto" ? ["auto-stream", "auto-both"] : ["control", "words"];
-  const pairs = suite === "pipeline" ? [["auto-both", "open-serial"], ["open-serial", "open-interleave"]] : [compare];
+  const pairs = suite === "tails" || suite === "pipeline"
+    ? names.slice(1).map((name, i) => [names[i], name])
+    : [compare];
   for (const pair of pairs) assert.notDeepEqual(...pair.map(name => readFileSync(join(dir, name + ".wasm"))));
   execFileSync("node", [join(fixture, "run.mjs"), dir, "check", "", suite], { stdio: "inherit" });
 }
-execFileSync("node", [join(fixture, "check-source.mjs"), join(root, "v8", profiles(suite)[0], "upstream")], { stdio: "inherit" });
+execFileSync("node", [join(fixture, "check-source.mjs"), join(root, "v8", sharedSource ? "source" : names[0], "upstream")], { stdio: "inherit" });

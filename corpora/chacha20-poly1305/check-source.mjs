@@ -13,6 +13,7 @@ for (const [sources, rewrite] of [
   [[auth], parser => packPoly1305Words(parser, false)],
   [[cipher], packChaChaStream],
   [[cipher, auth, "assembly/chacha20poly1305.ts"], parser => prepareChaChaPolyOpen(parser, "interleave", false)()],
+  [[cipher, auth, "assembly/chacha20poly1305.ts"], parser => prepareChaChaPolyOpen(parser, "interleave-tail", false)()],
 ]) {
   const files = [...sources, "assembly/util.ts", "common/const.ts"];
   for (const changed of ["", ...files]) {
