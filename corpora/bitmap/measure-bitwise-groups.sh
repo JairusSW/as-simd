@@ -13,6 +13,7 @@ case "$suite" in
   bitwise-sparse) variants="plain sparse4 sparse8";;
   bitwise-adaptive) variants="plain adaptive";;
   bitwise-resume) variants="plain adaptive resume";;
+  neutral-audio) variants="plain resume";;
   *) exit 2;;
 esac
 mkdir -p "$output"

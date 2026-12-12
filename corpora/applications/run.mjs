@@ -19,7 +19,9 @@ assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
 assert.ok(outputSpans === 1 || outputSpans === 2 || outputSpans === 3);
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
-assert.ok(outputAlias === undefined || (outputAlias === "final-input" && outputSpans === 2));
+const aliasFirst = outputAlias === "first-input";
+assert.ok(outputAlias === undefined || (aliasFirst && outputSpans === 1) ||
+  (outputAlias === "final-input" && outputSpans === 2));
 const callsPerRound = Math.max(1, Math.floor(roundBytes / length));
 assert.ok(corpus.length, "the benchmark payload is empty");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -55,7 +57,7 @@ for (const path of [baseline, candidate]) {
 }
 for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
-  if (outputAlias) assert.equal(fn.length, 5, name);
+  if (outputAlias) assert.equal(fn.length, aliasFirst ? 4 : 5, name);
   const calls = variants.map(({ exports, base }) => {
     const blocks = length / 16;
     const dst = base + length * 3;
@@ -63,7 +65,7 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
     switch (fn.length) {
       case 2: return () => exports[name](base, blocks);
       case 3: return () => exports[name](dst, base, blocks);
-      case 4: return () => exports[name](dst, base, secondSource, blocks);
+      case 4: return () => exports[name](aliasFirst ? base : dst, base, secondSource, blocks);
       case 5:
         assert.equal(outputSpans, 2, name);
         return () => exports[name](outputAlias ? base : dst, dst + length, base, secondSource, blocks);

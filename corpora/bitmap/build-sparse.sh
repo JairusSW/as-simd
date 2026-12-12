@@ -2,10 +2,13 @@
 set -eu
 cd "$(dirname "$0")/../.."
 suite=${AS_SIMD_BITWISE_SUITE:-bitwise-sparse}
+source_file=corpora/bitmap/sparse.ts
+kernel_count=3
 case "$suite" in
   bitwise-sparse) candidates="sparse4 sparse8" ;;
   bitwise-adaptive) candidates=adaptive ;;
   bitwise-resume) candidates="adaptive resume" ;;
+  neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
   *) exit 2 ;;
 esac
 for arch in "$@"; do
@@ -25,7 +28,7 @@ for arch in "$@"; do
       (
         export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES="$adaptive"
         if [ -n "$group" ]; then export AS_SIMD_GROUPED_STORES="$group"; else unset AS_SIMD_GROUPED_STORES; fi
-        node_modules/.bin/asc corpora/bitmap/sparse.ts --config none --enable simd -O3 --exportRuntime \
+        node_modules/.bin/asc "$source_file" --config none --enable simd -O3 --exportRuntime \
           "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
       )
     done
@@ -36,7 +39,7 @@ for arch in "$@"; do
         label=as-simd-sparse-$variant
         if [ "$engine" = wago ]; then width=8; else width=4; fi
       fi
-      if ! awk -v width="$width" -v label="$label" '
+      if ! awk -v width="$width" -v label="$label" -v kernels="$kernel_count" '
         /loop / && $0 ~ (label "$") { active = 1; before = 0; stores = 0; tested = 0 }
         active && /v128.any_true/ { tested++ }
         active && !tested && /v128.store/ { before++ }
@@ -46,7 +49,7 @@ for arch in "$@"; do
           active = 0
           groups++
         }
-        END { exit bad || groups != 3 }
+        END { exit bad || groups != kernels }
       ' "$dir/$variant.wat"; then
         echo "Expected each sparse group to test its delta before storing for $arch-$engine-$variant" >&2
         exit 1

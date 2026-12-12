@@ -51,7 +51,8 @@ func main() {
 	chachaSwizzle := len(os.Args) == 6 && os.Args[5] == "arm64-chacha"
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
-			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume")
+			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
+			os.Args[5] == "neutral-audio")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
@@ -64,8 +65,10 @@ func main() {
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-outputs-statistics")
 	mapJoin := len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
-	if outputAlias != "" && (!mapOutputs || outputAlias != "final-input") {
-		panic("the final-input layout requires two output spans")
+	aliasFirst := outputAlias == "first-input"
+	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs) &&
+		!(aliasFirst && len(os.Args) == 6 && os.Args[5] == "neutral-audio") {
+		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
 		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared")
@@ -266,6 +269,9 @@ func main() {
 		case "bitwise-resume":
 			profiles = []string{"plain", "control", "adaptive", "resume"}
 			kernels = []string{"raidParity", "clearMask", "setMask"}
+		case "neutral-audio":
+			profiles = []string{"plain", "control", "resume"}
+			kernels = []string{"pcmMix", "pcmResidual"}
 		case "cohort", "current-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
@@ -447,6 +453,9 @@ func main() {
 			}
 			if slices.Contains(scalar, kernel) {
 				return []uint64{v.args[1], v.args[3]}
+			}
+			if aliasFirst {
+				return []uint64{v.args[1], v.args[1], v.args[2], v.args[3]}
 			}
 			return v.args[:]
 		}

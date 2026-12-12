@@ -13,14 +13,17 @@ const schedules = new Map([
   ["bitwise-sparse", ["sparse4", "sparse8"]],
   ["bitwise-adaptive", ["adaptive"]],
   ["bitwise-resume", ["adaptive", "resume"]],
+  ["neutral-audio", ["resume"]],
 ]);
 assert.ok(schedules.has(suite));
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const moduleHash = (engine, variant) => hash(`build/${suite}/${arch}/${engine}/${variant}.wasm`);
 const inputHash = hash(input);
-const sparse = suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
+const audio = suite === "neutral-audio";
+const sparse = audio || suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
 const variants = sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
-const kernels = sparse ? ["raidParity", "clearMask", "setMask"] : ["bitmapDifference", "raidParity", "bitmapSelect"];
+const kernels = audio ? ["pcmMix", "pcmResidual"] : sparse ?
+  ["raidParity", "clearMask", "setMask"] : ["bitmapDifference", "raidParity", "bitmapSelect"];
 const orders = ["forward", "reverse"];
 const median = samples => {
   assert.equal(samples.length, 9);
@@ -46,6 +49,7 @@ for (const size of sizes.map(Number)) {
           assert.equal(row.length, size);
           assert.equal(row.callsPerRound, calls);
           assert.equal(row.inputSha256, inputHash);
+          assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
           assert.equal(row.engine, name);
           assert.equal(row.arch, arch);
           assert.deepEqual(row.moduleSha256, i ? [...digests].reverse() : digests);
@@ -71,6 +75,7 @@ for (const size of sizes.map(Number)) {
         assert.equal(row.order, orders[i]);
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.inputSha256, inputHash);
+        assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
         assert.equal(row.sha256, moduleHash("wago", variant));
         assert.equal(row.medianNS, median(row.samplesNS));
         return row.medianNS;

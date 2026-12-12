@@ -194,6 +194,37 @@ reached 1.01–1.02×. With a dense tail, it reached 1.40–1.46× on V8,
 V8 mask operations ran faster with sampling alone.
 [M4 handoff measurements](results/arm64-resume).
 
+### In-place PCM mix and residual
+
+The same handoff supports integer vector addition and subtraction
+with zero-valued update samples. The transform can check exact
+pointer equality at runtime, so ordinary three-buffer SIMD source
+also works for in-place calls. For two-input addition either source
+may alias the destination. Subtraction requires the left operand to
+alias it. Separate buffers retain the ordinary schedule.
+
+The audio fixtures reuse the corpus PCM mix and residual functions.
+The first channel repeats the existing 16-bit tone. The second plays
+a phase-shifted copy in active chunks and holds zero for the rest.
+
+```sh
+npm run build:transform
+arch=arm64
+size=1048576
+export AS_SIMD_BITWISE_SUITE=neutral-audio
+export AS_SIMD_OUTPUT_ALIAS=first-input
+sh corpora/bitmap/build-sparse.sh "$arch"
+node corpora/saturating-mix/packed/pcm.mjs build/neutral-audio/pcm
+input="build/neutral-audio/input-$size-1.bin"
+out="build/neutral-audio/results-$arch/in-place"
+node corpora/bitmap/sparse-input.mjs build/neutral-audio/pcm/tone.pcm "$input" "$size" 1 audio
+python3 ~/benchmark-lock.py --wait --owner "as-simd: in-place PCM" -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh "$arch" "$input" "$out" "$WAGO_STREAM_RUNNER" "$size"
+node corpora/bitmap/report-bitwise-groups.mjs "$arch" "$input" "$out" "$size"
+```
+
+Unset `AS_SIMD_OUTPUT_ALIAS` for the separate-buffer comparison.
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).

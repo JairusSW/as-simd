@@ -131,7 +131,7 @@ export function groupVectorStores(
   const resumableSparse = kind === "resumable-sparse";
   const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
   const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
-  const update = skipUnchanged ? sparseUpdate(store.value, dst) : undefined;
+  const update = skipUnchanged ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
   if (skipUnchanged && !update) return 0;
 
   const reads = new Map<number, number>();
@@ -186,6 +186,8 @@ export function groupVectorStores(
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const exitSparse = label + "-dense";
   const denseStreak = resumableSparse ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
+  const alias = update?.alias;
+  const deltaPointer = alias ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
   const get = (index: number) => m.local.get(index, b.i32);
   const getCount = () => get(count);
   const bytes = raw._BinaryenFunctionAddVar(func, b.i64);
@@ -217,6 +219,11 @@ export function groupVectorStores(
       );
     }
   }
+  if (alias) {
+    const matches = (src: number) => m.i32.eq(get(dst), get(src));
+    valid = m.i32.and(valid, alias.either
+      ? m.i32.or(matches(alias.destination), matches(alias.delta)) : matches(alias.destination));
+  }
   const compute: number[] = [];
   const stores: number[] = [];
   const iterationLoads: number[][] = [];
@@ -233,11 +240,15 @@ export function groupVectorStores(
     if (update) {
       const { op, left, right } = b.getExpressionInfo(copy.value) as b.BinaryInfo;
       const slot = raw._BinaryenFunctionAddVar(func, b.v128);
-      compute.push(m.local.set(slot, update === "left" ? right : left));
+      const deltaInput = deltaPointer === undefined ? (update.side === "left" ? right : left) :
+        m.v128.load(i * 16, 1, get(deltaPointer));
+      compute.push(m.local.set(slot, deltaInput));
       deltas.push(slot);
       const delta = m.local.get(slot, b.v128);
+      const original = deltaPointer === undefined ? (update.side === "left" ? left : right) :
+        m.v128.load(copy.offset, 1, m.copyExpression(copy.ptr));
       raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op,
-        update === "left" ? left : delta, update === "left" ? delta : right));
+        update.side === "left" ? original : delta, update.side === "left" ? delta : original));
       stores.push(operation);
       continue;
     }
@@ -344,6 +355,8 @@ export function groupVectorStores(
   const advance = [...strides.keys()].map((i) =>
     m.local.set(i, m.i32.add(get(i), m.i32.const(width * 16))),
   );
+  if (deltaPointer !== undefined)
+    advance.push(m.local.set(deltaPointer, m.i32.add(get(deltaPointer), m.i32.const(width * 16))));
   // The prefix fills the first pair's input slots. Each complete backedge
   // refills those slots after their stores, before retiring the last pair.
   // Drain the final group without a speculative read beyond the checked span.
@@ -395,18 +408,30 @@ export function groupVectorStores(
   const inRange = maxBlocks === undefined ? minimum :
     m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
   if (adaptiveSparse) {
-    const position = raw._BinaryenFunctionAddVar(func, b.i32);
-    const indexed = new EndIndexedAddresses(m, strides, position);
     const quarter = () => m.i32.shr_u(getCount(), m.i32.const(2));
     const probes = [m.i32.const(0), ...[16, 32, 48].map(scale => m.i32.mul(quarter(), m.i32.const(scale)))];
-    const active = probes.map(offset => {
-      const sample = b.getExpressionInfo(indexed.rewriteStore(m.copyExpression(body[0]))) as b.StoreInfo;
-      const value = b.getExpressionInfo(sample.value) as b.BinaryInfo;
-      const delta = update === "left" ? value.right : value.left;
-      return m.block(null, [m.local.set(position, offset), m.v128.any_true(delta)], b.i32);
-    }).reduce((a, b) => m.i32.add(a, b));
+    let sampleDelta: (offset: number) => number;
+    if (deltaPointer === undefined) {
+      const position = raw._BinaryenFunctionAddVar(func, b.i32);
+      const indexed = new EndIndexedAddresses(m, strides, position);
+      sampleDelta = offset => {
+        const sample = b.getExpressionInfo(indexed.rewriteStore(m.copyExpression(body[0]))) as b.StoreInfo;
+        const value = b.getExpressionInfo(sample.value) as b.BinaryInfo;
+        const delta = update?.side === "left" ? value.right : value.left;
+        return m.block(null, [m.local.set(position, offset), m.v128.any_true(delta)], b.i32);
+      };
+    } else {
+      sampleDelta = offset => m.v128.any_true(m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset)));
+    }
+    const active = probes.map(sampleDelta).reduce((a, b) => m.i32.add(a, b));
     // Sampling only chooses a schedule. Every group still tests its delta.
-    valid = m.if(valid, m.i32.le_u(active, m.i32.const(1)), m.i32.const(0));
+    let sample = m.i32.le_u(active, m.i32.const(1));
+    if (alias && deltaPointer !== undefined) {
+      const other = alias.either ?
+        m.select(m.i32.eq(get(dst), get(alias.destination)), get(alias.delta), get(alias.destination)) : get(alias.delta);
+      sample = m.block(null, [m.local.set(deltaPointer, other), sample], b.i32);
+    }
+    valid = m.if(valid, sample, m.i32.const(0));
   }
   return m.if(
     inRange,
@@ -425,15 +450,29 @@ export function groupVectorStores(
   );
 }
 
-function sparseUpdate(expr: number, dst: number): "left" | "right" | undefined {
+type SparseUpdate = {
+  side: "left" | "right";
+  alias?: { destination: number; delta: number; either: boolean };
+};
+
+function sparseUpdate(expr: number, dst: number, dynamicAlias: boolean): SparseUpdate | undefined {
   const value = b.getExpressionInfo(expr) as b.BinaryInfo;
-  if (value.id !== b.BinaryId || ![b.OrVec128, b.XorVec128, b.AndNotVec128].includes(value.op)) return;
-  const usesDestination = (expr: number) => {
+  if (value.id !== b.BinaryId) return;
+  const eitherOperand = [b.OrVec128, b.XorVec128, b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
+    b.AddSatSVecI8x16, b.AddSatUVecI8x16, b.AddSatSVecI16x8, b.AddSatUVecI16x8].includes(value.op);
+  const leftOperand = [b.AndNotVec128, b.SubVecI8x16, b.SubVecI16x8, b.SubVecI32x4, b.SubVecI64x2,
+    b.SubSatSVecI8x16, b.SubSatUVecI8x16, b.SubSatSVecI16x8, b.SubSatUVecI16x8].includes(value.op);
+  if (!eitherOperand && !leftOperand) return;
+  const source = (expr: number) => {
     const load = b.getExpressionInfo(expr) as b.LoadInfo;
-    return load.id === b.LoadId && !load.offset && localIndex(load.ptr) === dst;
+    return load.id === b.LoadId && !load.offset ? localIndex(load.ptr) : undefined;
   };
-  if (usesDestination(value.left)) return "left";
-  if (value.op !== b.AndNotVec128 && usesDestination(value.right)) return "right";
+  const left = source(value.left);
+  const right = source(value.right);
+  if (left === dst) return { side: "left" };
+  if (eitherOperand && right === dst) return { side: "right" };
+  if (dynamicAlias && left !== undefined && right !== undefined)
+    return { side: "left", alias: { destination: left, delta: right, either: eitherOperand } };
   return undefined;
 }
 

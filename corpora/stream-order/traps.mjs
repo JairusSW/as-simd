@@ -43,6 +43,7 @@ for (const name of Object.keys(variants[0]).filter(
     [[103, 101, 100], 257],
     [[1, 65, 10005], 257],
     [[1, 1, 97], 257],
+    [[97, 1, 97], 257],
     [[65, 1, 10005], 257],
     ...[0, 1, 2].flatMap((index) =>
       [7, 37, 257, 0xffffffff].map((count) => {
@@ -73,6 +74,7 @@ for (const name of Object.keys(variants[0]).filter(
   if (sparseInputs) {
     const length = 16 * 257;
     cases.push([[7000, 120, 25000], 257, true]);
+    cases.push([[120, 120, 25000], 257, true], [[25000, 120, 25000], 257, true]);
     cases.push([[7000, 120, 25000], 257, "probes"]);
     if (largeGroups) cases.push([[1, 70003, 140005], 1027, "dense-tail"]);
     for (const index of [0, 1, 2]) {
