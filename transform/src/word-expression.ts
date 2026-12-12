@@ -520,6 +520,7 @@ export function lowerWordExpressions(
   fuseStores = false,
   tuneByteDotScratch = false,
   countWordMaps: boolean | "private" = false,
+  defaultPairwisePopcount = false,
 ): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean } {
   const reserved = new Set([
     ...injected,
@@ -661,6 +662,10 @@ export function lowerWordExpressions(
   const packedShuffle = (expr: CallExpression, vectors?: Set<string>) =>
     shuffleWords(expr, injected, vectors, reverse);
   const { add32, rotate32 } = packedArithmeticSchedule();
+  const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ?? (defaultPairwisePopcount ? "1" : undefined);
+  const pairwisePopcount = speedBuild && popcountSchedule === "1";
+  const splitPopcountLocals = speedBuild && (pairwisePopcount || popcountSchedule === "split") &&
+    source.text.includes("extadd_pairwise") && source.text.includes("popcnt");
   const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
   const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
   const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
@@ -741,6 +746,17 @@ export function lowerWordExpressions(
     if (method === "extadd_pairwise<u8>") return 510;
     return undefined;
   };
+  const groupedPopcountInput = (call: CallExpression, method: string | undefined): Expression | undefined => {
+    // Both widening sums see nonnegative counts, regardless of their signedness.
+    if (call.args.length !== 1 || !/^extadd_pairwise<[iu]16>$/.test(method ?? "")) return;
+    const pairs = call.args[0];
+    if (!(pairs instanceof CallExpression) || pairs.args.length !== 1 ||
+        !/^extadd_pairwise<[iu]8>$/.test(laneCall(pairs)?.[0] ?? "")) return;
+    const bytes = pairs.args[0];
+    if (bytes instanceof CallExpression && bytes.args.length === 1 && laneCall(bytes)?.[0] === "popcnt<i8>")
+      return bytes.args[0];
+    return undefined;
+  };
   for (const fn of functions) {
     const pointers = new Map<string, readonly Node[]>(
       fn.signature.parameters
@@ -758,7 +774,15 @@ export function lowerWordExpressions(
     const vectorScopes = new Map<string, Node>();
     const boundedLocals = new Map<string, { declaration: VariableDeclaration; bound: number }>();
     const byteDotLocals = new Map<string, { declaration: VariableDeclaration; scope: Node; weights: number[] }>();
-    const declarations = splitLocals || splitCaptures ? new Map<string, VariableDeclaration>() : undefined;
+    const popcountLocals = new Set<string>();
+    // Keep an input that is updated inside the loop in the usual pair of word locals.
+    if (splitPopcountLocals && localsMode === undefined) walk(fn.body!, node => {
+      if (!(node instanceof CallExpression)) return;
+      const input = groupedPopcountInput(node, laneCall(node)?.[0]);
+      if (input instanceof IdentifierExpression) popcountLocals.add(input.text);
+    });
+    const declarations = splitLocals || splitCaptures || popcountLocals.size
+      ? new Map<string, VariableDeclaration>() : undefined;
     for (const p of fn.signature.parameters) {
       seen.add(p.name.text);
       if (simpleType(p.type, "v128")) {
@@ -784,7 +808,8 @@ export function lowerWordExpressions(
       if (n instanceof FunctionDeclaration) nested = true;
       if (n instanceof VariableDeclaration) {
         const name = n.name.text;
-        if (splitLocals || (n.flags & CommonFlags.Const && n.initializer && operation(n.initializer) === "load"))
+        if (splitLocals || popcountLocals.has(name) ||
+            (n.flags & CommonFlags.Const && n.initializer && operation(n.initializer) === "load"))
           declarations?.set(name, n);
         if (seen.has(name)) ambiguous.add(name);
         seen.add(name);
@@ -1178,6 +1203,16 @@ export function lowerWordExpressions(
         } else if (lane) {
           const [method, arity, scalar] = lane;
           if (arity !== expr.args.length) return;
+          const counted = pairwisePopcount && groupedPopcountInput(expr, method);
+          if (counted) {
+            const input = match(counted, bindings);
+            if (!input) return;
+            floats?.publish();
+            const name = "w" + steps.length;
+            steps.push(`const ${name}lo = ${prefix}.pairwisePopcount32(${input}lo, ${input}hi); ` +
+              `const ${name}hi = ${prefix}.lane.take_hi();`);
+            return name;
+          }
           const floating = floats && floatOperation(method);
           const constructors = injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings;
           const dotWeights = (candidate: Expression) => candidate instanceof CallExpression
@@ -1716,7 +1751,9 @@ export function lowerWordExpressions(
     if (statement && fn.body instanceof BlockStatement)
       for (const slot of slots.values()) fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
   }
-  const privateWordScratch = (countWordMaps === "private" && fusedWordMapCount) ||
+  const privatePopcountScratch = defaultPairwisePopcount && pairwisePopcount &&
+    process.env["AS_SIMD_WORD_SCRATCH"] === undefined && definitions.some(def => def.includes(`${prefix}.pairwisePopcount32(`));
+  const privateWordScratch = privatePopcountScratch || (countWordMaps === "private" && fusedWordMapCount) ||
     [...byteDotStores].some(key => helpers.has(key));
   const inlineAll = inlineHelpers === "all" ||
     (privateWordScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);

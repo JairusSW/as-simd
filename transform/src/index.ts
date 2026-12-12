@@ -228,6 +228,7 @@ export default class AsSimdTransform extends Transform {
       injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined,
       countWordMaps && (privateMapCountScratch ? "private" : true),
+      injectV128 && privateMemory && tunedWordBulk,
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {

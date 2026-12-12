@@ -1,5 +1,6 @@
 import { V128Fallback } from "./value";
 import { v128_swar } from "./fallback";
+import { i8x8 } from "../v64/lanes";
 import { remember_i8x16_high, remember_i16x8_high, remember_i32x4_high } from "./lanes";
 export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 export { remember_i32x4_high } from "./lanes";
@@ -134,6 +135,19 @@ export { v128_swar as lane } from "./fallback";
 @inline export function pairwiseSum<T>(lo: u64, hi: u64): u64 {
   const low = pairwiseSumWord<T>(lo), high = pairwiseSumWord<T>(hi);
   return sizeof<T>() == 1 ? publishLanePair<u16>(low, high) : publishLanePair<u32>(low, high);
+}
+
+@inline function popcountWords(value: u64): u64 {
+  return u64(popcnt(u32(value))) | (u64(popcnt(u32(value >> 32))) << 32);
+}
+
+@inline export function pairwisePopcount32(lo: u64, hi: u64): u64 {
+  // Keep the values published by both intermediate operations available to
+  // explicit scratch readers. Dead scratch writes and their inputs can fold.
+  const bytes = i8x8.popcnt(hi);
+  remember_i8x16_high(bytes);
+  remember_i16x8_high((bytes + (bytes >> 8)) & 0x00ff00ff00ff00ff);
+  return publishLanePair<u32>(popcountWords(lo), popcountWords(hi));
 }
 
 @inline function narrowedWord32<Unsigned>(value: u64): u32 {

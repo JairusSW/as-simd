@@ -122,3 +122,43 @@ and Wago scratch comparison. Each suite writes receipts in its own
 checks overlap, out-of-bounds traps, masks, and live scratch. Set
 `AS_SIMD_WORD_MAP_BIT_COUNTS=0` to disable scalar count fusion, or
 `AS_SIMD_WORD_SCRATCH=0` to retain scratch writes.
+
+## Count bits in 32-bit lanes without Wasm SIMD
+
+Two widening sums after `i8x16.popcnt` count the bits in each four-byte
+group. The transform can use a scalar population count for each group.
+The count and sum values fit equally well in signed and unsigned lanes.
+The rewrite keeps the intermediate values available to explicit scratch
+readers. It also tries to keep the input in two word locals when the
+caller updates the vector before counting.
+
+At 1 MiB on M4 Max, each cell gives plain SIMD, the direct polyfill,
+promoted word locals, handwritten scalar, and automatic fusion in MiB/s
+of input.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Cardinality | 55,814 / 144 / 4,411 / 16,629 / **16,558** | 49,920 / 165 / 3,841 / 16,046 / **16,149** | 18,436 / 113 / 2,273 / 11,367 / **11,404** |
+| Intersection | 36,363 / 96 / 4,043 / 12,976 / **12,945** | 33,843 / 109 / 3,515 / 13,655 / **13,671** | 20,310 / 77 / 2,217 / 9,883 / **9,747** |
+| Hamming distance | 35,686 / 95 / 3,901 / 12,947 / **12,551** | 34,021 / 114 / 3,462 / 13,513 / **13,531** | 20,150 / 79 / 2,225 / 9,864 / **9,730** |
+
+The scalar fusion was **3.20–5.02×** as fast as the same word-local
+control and within **3.1%** of handwritten scalar across the three
+runtimes. Plain SIMD remained fastest. Keeping the input boxed in the
+initial trial masked most of the arithmetic gain.
+The recorded batch ran on AC power with background VM activity.
+[M4 Max samples](grouped-results/arm64).
+
+The build compares plain SIMD, the boxed polyfill, promoted word locals
+with the original arithmetic, handwritten scalar, and automatic fusion.
+It verifies that both promoted versions allocate no vector objects in
+the measured loops and checks output against a scalar reference, including
+overlapping ranges, traps, and live scratch.
+
+Export `AS_SIMD_BITMAP_SUITE=word-grouped-popcount` for the build and
+measurement commands above. Set `AS_SIMD_BITMAP_BYTES=1048576` to capture
+only 1 MiB and pass `build/word-grouped-popcount/results/$arch` to the
+reporter. ARM64 V8, JavaScriptCore, and Wago enable the fusion at `-O3`
+in SIMD-free builds. Set `AS_SIMD_WORD_PAIRWISE_POPCOUNT=0` to turn it
+off, `1` to test it on other targets, or `split` to select just word
+local promotion.
