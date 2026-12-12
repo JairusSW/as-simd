@@ -14,12 +14,17 @@ if [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
   profiles="plain hand auto"
-elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] || [ "${1:-}" = --alignment-anchor ]; then
+elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
+    [ "${1:-}" = --alignment-anchor ] || [ "${1:-}" = --alignment-in-place ]; then
   suite=${1#--}
   shift
   root="build/$suite"
   profiles="align4 align8"
   if [ "$suite" = alignment-anchor ]; then profiles="store4 load4"; fi
+  if [ "$suite" = alignment-in-place ]; then
+    profiles=place4
+    export AS_SIMD_OUTPUT_ALIAS=first-input
+  fi
 elif [ "${1:-}" = --pipeline ]; then
   shift
   suite=stream-pipeline

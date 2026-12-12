@@ -19,6 +19,7 @@ const suiteProfiles = {
   "byte-alignment": ["control", "align4", "align8"],
   "lane-alignment": ["control", "align4", "align8"],
   "alignment-anchor": ["control", "store4", "load4"],
+  "alignment-in-place": ["control", "place4"],
   "buffer-addressing-preset": ["plain", "hand", "control", "auto"],
   "stream-tiles": ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"],
   "stream-pairs": ["plain", "hand", "control", "pairs4", "pairs8", "pairs8r", "pairs4m"],
@@ -54,7 +55,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-anchor|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -82,13 +83,14 @@ for (const file of readdirSync(receipts)) {
           suite === "batch-single-refine" ? "batch-single" : suite, arch, engine);
   const moduleHash = profile => hash(join(dir, (adler ? "app-" : byteDots ? "dot-" : "") + profile + ".wasm"));
   const anchor = suite === "alignment-anchor";
-  const phased = anchor || suite.endsWith("-alignment");
+  const inPlace = suite === "alignment-in-place";
+  const phased = anchor || inPlace || suite.endsWith("-alignment");
   if (anchor) assert.ok(Number.isInteger(skew) && skew >= 0 && skew < 16 &&
     Number.isInteger(phase) && phase >= 0 && phase < 64);
   const outputPhase = anchor ? (phase + skew + size * 3) & 63 : undefined;
   const bufferKernels = suite.startsWith("buffer-addressing") && !bufferPreset;
   const kernels = adler ? 1 : guardedDots ? 2 : suite.startsWith("stream-ternary") ? 3 : constantDots || bufferKernels ? 5 :
-    suite === "lane-alignment" || anchor ? 6 :
+    inPlace ? 10 : suite === "lane-alignment" || anchor ? 6 :
     byteDots || suite.startsWith("affine-counts") || suite === "byte-alignment" ? 4 : 24;
   const [forward, reverse] = [file, file.replace("-forward-", "-reverse-")].map(read);
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
@@ -106,6 +108,7 @@ for (const file of readdirSync(receipts)) {
         assert.equal(row.inputSha256, inputHash);
         if (phased) assert.equal(row.bufferPhase, phase);
         if (anchor) assert.equal(row.outputPhase, outputPhase);
+        if (inPlace) assert.equal(row.outputAlias, "first-input");
         assert.ok(hashes.has(row.name));
         assert.equal(row.sha256, hashes.get(row.name));
         assert.equal(row.size, size);
@@ -138,6 +141,7 @@ for (const file of readdirSync(receipts)) {
         assert.equal(row.inputSha256, inputHash);
         if (phased) assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);
         if (anchor) assert.deepEqual(row.outputPhases, [outputPhase, outputPhase]);
+        if (inPlace) assert.equal(row.outputAlias, "first-input");
         assert.deepEqual(row.moduleSha256, orderHashes);
         assert.equal(row.length, size);
         assert.equal(row.callsPerRound, calls);

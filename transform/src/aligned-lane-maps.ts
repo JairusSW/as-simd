@@ -61,11 +61,12 @@ class ByteOffset extends ExpressionRewriter {
   }
 }
 
-/** For disjoint lane maps, overlapping edge stores can cover the unaligned ends. */
+/** Align the interior of a lane map while preserving the original edge bytes. */
 export function alignLaneMap(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, { width, minBlocks, maxSources, wideLanes, side, unarySide }: {
+  label: string, { width, minBlocks, maxSources, wideLanes, side, unarySide, aliasMode }: {
     width: number; minBlocks: number; maxSources: number; wideLanes: boolean;
     side: "shared" | "load" | "store" | "either"; unarySide?: "store" | "either";
+    aliasMode: "disjoint" | "allow" | "require";
   },
   fallback: () => number): number {
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
@@ -75,6 +76,7 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
       b.getExpressionType(store.value) !== b.v128) return 0;
   const dst = local(store.ptr);
   if (dst === undefined) return 0;
+  const allowInPlace = aliasMode !== "disjoint";
   const cursors = new Set<number>();
   for (const update of body.slice(1)) {
     if (b.getExpressionId(update) !== b.LocalSetId) return 0;
@@ -95,7 +97,7 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
     if (n.id === b.LoadId) {
       const load = n as b.LoadInfo;
       const src = local(load.ptr);
-      if (load.isAtomic || load.bytes !== 16 || load.offset || src === undefined || src === dst ||
+      if (load.isAtomic || load.bytes !== 16 || load.offset || src === undefined || (!allowInPlace && src === dst) ||
           !cursors.has(src)) return 0;
       sources.add(src);
       return 1;
@@ -144,13 +146,17 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
   let safe = m.i32.and(fits(dst), m.i64.lt_u(length(), m.i64.const(0x100000000n)));
   if (period > 1) safe = m.i32.and(safe, phaseSlot === undefined ? laneAligned(anchor) :
     m.i32.eqz(m.i32.and(phase(), c(period - 1))));
+  const exact = (src: number) => m.i32.eq(get(src), get(dst));
+  const hasAliasedInput = () => [...sources].map(exact).reduce((a, b) => m.i32.or(a, b));
   for (const src of sources) {
     const apart = m.i32.or(m.i64.le_u(end(dst), address(src)), m.i64.le_u(end(src), address(dst)));
+    const allowed = allowInPlace ? m.i32.or(exact(src), apart) : apart;
     const compatible = (selected === "shared" || selected === "load") && src !== anchor
-      ? m.i32.and(m.i32.eq(phaseOf(src), phase()), apart) : apart;
+      ? m.i32.and(m.i32.eq(phaseOf(src), phase()), allowed) : allowed;
     safe = m.i32.and(safe, m.i32.and(fits(src), compatible));
   }
-  const guard = m.if(m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), phaseTest()), m.block(null, [
+  const enough = m.i32.and(m.i32.ge_u(get(count), c(minBlocks)), phaseTest());
+  const guard = m.if(aliasMode === "require" ? m.i32.and(enough, hasAliasedInput()) : enough, m.block(null, [
     m.local.set(bytes, m.i64.shl(m.i64.extend_u(get(count)), m.i64.const(4))),
     m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
     safe,
@@ -166,12 +172,50 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
       m.local.set(position, m.i32.add(get(position), c(vectors * 16))), m.br(name, enough()),
     ])));
   };
-  const fast = m.block(null, [
-    m.copyExpression(body[0]),
+  const head = m.copyExpression(body[0]);
+  const tail = new ByteOffset(m, cursors, last).copy(body[0]);
+  const start: number[] = [
     m.local.set(position, m.i32.sub(c(16), phase())),
     m.local.set(last, m.i32.sub(m.i32.wrap(length()), c(16))),
-    run(group, width), run(entry + "-tail", 1),
-    new ByteOffset(m, cursors, last).copy(body[0]),
+  ];
+  const finish: number[] = [];
+  if (allowInPlace) {
+    const result = slot(b.v128);
+    const lo = slot(b.i64), hi = slot(b.i64), byte = slot(b.i32);
+    const clip = (expression: number, prefix: boolean) => {
+      const { ptr, value } = b.getExpressionInfo(expression) as b.StoreInfo;
+      const loop = entry + (prefix ? "-prefix" : "-suffix");
+      const index = () => get(byte);
+      const word = m.select(m.i32.lt_u(index(), c(8)), m.local.get(lo, b.i64), m.local.get(hi, b.i64));
+      const shift = m.i64.shl(m.i64.extend_u(m.i32.and(index(), c(7))), m.i64.const(3));
+      return [
+        m.local.set(result, value),
+        m.local.set(lo, m.i64x2.extract_lane(m.local.get(result, b.v128), 0)),
+        m.local.set(hi, m.i64x2.extract_lane(m.local.get(result, b.v128), 1)),
+        m.local.set(byte, prefix ? c(0) : get(position)),
+        m.loop(loop, m.block(null, [
+          m.i32.store8(0, 1, m.i32.add(ptr, index()), m.i32.wrap(m.i64.shr_u(word, shift))),
+          m.local.set(byte, m.i32.add(index(), c(1))),
+          m.br(loop, m.i32.lt_u(index(), prefix ? get(position) : c(16))),
+        ])),
+      ];
+    };
+    // Exact aliases need each output byte to be written once. Finish both
+    // short edges before the interior and leave no edge vectors live in it.
+    const edges = [...clip(m.copyExpression(head), true), ...clip(m.copyExpression(tail), false)];
+    if (aliasMode === "require") {
+      start.push(...edges);
+    } else {
+      const aliases = slot(b.i32);
+      start.push(m.local.set(aliases, hasAliasedInput()), m.if(get(aliases), m.block(null, edges), head));
+      finish.push(m.if(m.i32.eqz(get(aliases)), tail));
+    }
+  } else {
+    start.unshift(head);
+    finish.push(tail);
+  }
+  const fast = m.block(null, [
+    ...start, run(group, width), run(entry + "-tail", 1), ...finish,
     ...[...cursors].map(index => m.local.set(index, m.i32.add(get(index), m.i32.wrap(length())))),
     m.local.set(saved, c(0)), m.local.set(count, c(-1)),
   ]);

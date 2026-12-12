@@ -151,7 +151,7 @@ transform can handle the edges with full 16-byte vectors and run the
 interior on aligned addresses. The edge stores can overlap the interior
 stores because they compute the same bytes from unchanged inputs.
 The guard checks bounds and a shared address phase modulo 16. Maps
-with incompatible phases, aliases, or trapping accesses use the
+with incompatible phases, partial overlaps, or trapping accesses use the
 original schedule. The transform restores the live pointers and block
 count after the fast path.
 
@@ -168,7 +168,7 @@ Wago's unary maps gained about 20%. The ARM64 JavaScriptCore profile
 selects four-vector groups for qualifying maps at 64 KiB and above.
 Wago uses the same schedule for single-input maps. The V8 timings
 varied by size and operation, and those profiles retain their previous
-schedule. The capture used AC power with background VM activity.
+disjoint-buffer schedule. The capture used AC power with background VM activity.
 [Both phases and group widths](byte-alignment-results/arm64).
 
 ```sh
@@ -256,3 +256,36 @@ Set `AS_SIMD_BUFFER_PHASE` and `AS_SIMD_OUTPUT_SKEW` to 0 and 4,
 4 and 12, 4 and 4, or 8 and 8. The reporter verifies both actual
 address phases. `AS_SIMD_ALIGNMENT_ANCHOR=store` or `load` selects the
 corresponding experimental policy.
+
+### Exact in-place alignment
+
+When the destination is exactly an input span, the short edge writes
+cover only the bytes outside the aligned interior. This keeps the
+interior's inputs intact until the corresponding vector is processed.
+The span guard accepts exact aliases and rejects partial overlaps.
+The scalar edge writes stay outside the SIMD interior loop.
+
+At 64 KiB with the input and destination starting four bytes off a
+64-byte boundary, the in-place comparison measured the following
+control → aligned rates, in MiB/s of input on M4 Max.
+
+| Runtime | PCM mix | Threshold | Float gain |
+| --- | ---: | ---: | ---: |
+| V8 | 44,279 → 58,068 | 69,163 → 88,885 | 69,790 → 89,209 |
+| JavaScriptCore | 47,497 → 55,706 | 63,920 → 93,558 | 63,344 → 89,410 |
+| Wago | 31,358 → 27,993 | 36,292 → 38,235 | 36,404 → 38,338 |
+
+At 1 MiB, qualifying V8 and JavaScriptCore cases improved by 24–36%.
+The ARM64 defaults use the in-place path from 64 KiB. V8 requires an
+exact alias to select alignment. JavaScriptCore also supports disjoint
+maps, and Wago uses in-place alignment for unary maps. The sweep
+restores the first input before each timing round, then invokes the
+kernel repeatedly in place. The M4 ran on AC power with background
+VM activity. [Paired samples for three phases](alignment-in-place-results/arm64).
+
+Build with `sh corpora/buffer-addressing/build-alignment.sh arm64 in-place`
+and rebuild the pinned Wago runner. Use `--alignment-in-place` in the
+sweep under the shared lock with phases 1, 4, and 8. Set the
+same `AS_SIMD_BUFFER_PHASE` when replaying each capture.
+`AS_SIMD_ALIGN_IN_PLACE=0` disables exact-alias alignment,
+`1` permits it alongside disjoint alignment, and `only` requires it.

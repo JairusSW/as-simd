@@ -6,6 +6,7 @@ case "$suite" in
   byte) kernels=4; root=build/byte-alignment; source=byte-alignment; profiles="align4 align8" ;;
   lane) kernels=6; root=build/lane-alignment; source=lane-alignment; profiles="align4 align8" ;;
   anchor) kernels=6; root=build/alignment-anchor; source=lane-alignment; profiles="store4 load4" ;;
+  in-place) kernels=10; root=build/alignment-in-place; source=alignment-in-place; profiles="place4" ;;
   *) exit 2 ;;
 esac
 src="corpora/buffer-addressing/$source.ts"
@@ -14,12 +15,13 @@ for engine in v8 jsc wago; do
   dir="$root/$arch/$engine"
   mkdir -p "$dir"
   for profile in control $profiles; do
-    unset AS_SIMD_ALIGNMENT_ANCHOR
+    unset AS_SIMD_ALIGNMENT_ANCHOR AS_SIMD_ALIGN_IN_PLACE
     case "$profile" in
-      control) width=0 ;;
+      control) width=0; if [ "$suite" = in-place ]; then width=4; fi ;;
       align8) width=8 ;;
       align4) width=4 ;;
       store4|load4) width=4; export AS_SIMD_ALIGNMENT_ANCHOR="${profile%4}" ;;
+      place4) width=4; export AS_SIMD_ALIGN_IN_PLACE=1 ;;
     esac
     if [ "$suite" != byte ]; then
       export AS_SIMD_ALIGN_LANE_MAPS="$width"
@@ -36,5 +38,8 @@ for engine in v8 jsc wago; do
     test "$(rg -c 'loop \$.*as-simd-aligned-group$' "$dir/$profile.wat")" -eq "$kernels"
     set -- "$@" "$dir/$profile.wasm"
   done
+  if [ "$suite" = in-place ]; then
+    test "$(rg -c 'loop \$.*as-simd-aligned-prefix$' "$dir/place4.wat")" -eq "$kernels"
+  fi
   node corpora/stream-order/traps.mjs --large-groups "$@"
 done

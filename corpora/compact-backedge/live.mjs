@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const paths = process.argv.slice(2);
 const large = paths[0] === "--large-groups";
-const aligned = paths[0] === "--byte-alignment";
+const inPlace = paths[0] === "--alignment-in-place";
+const aligned = paths[0] === "--byte-alignment" || inPlace;
 if (large || aligned) paths.shift();
 if (!paths.length) paths.push("build/corpora/compact-backedge/live-off.wasm",
   "build/corpora/compact-backedge/live-auto.wasm");
@@ -13,7 +14,7 @@ const apis = await Promise.all(files.map(async file => (await WebAssembly.instan
 const counts = aligned ? [31, 32, 33, 63, 64, 65, 1023, 1024, 1025] :
   large ? [255, 256, 257, 259, 260, 263, 264, 1024, 1025] :
   [0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 41];
-const layouts = aligned ? [0, 1, 2, 7, 15].map(phase => [phase, 20000 + phase, 40000 + phase, 60000]) :
+const layouts = aligned ? [0, 1, 2, 7, 15].map(phase => [phase, inPlace ? phase : 20000 + phase, 40000 + phase, 60000]) :
   [large ? [5, 517, 19007, 36000] : [5, 2, 750, 2048]];
 for (const [dst, a, b, result] of layouts) for (const n of counts) {
   for (const api of apis) {

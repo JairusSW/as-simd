@@ -394,19 +394,24 @@ export class VectorLoopUnroller {
     if (!jump || jump.name !== loop.name || jump.condition || jump.value)
       return expr;
     const body = work.children.slice(0, -1);
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const target = simdTarget();
     const laneAlignment = process.env["AS_SIMD_ALIGN_LANE_MAPS"];
     const alignment = laneAlignment ?? process.env["AS_SIMD_ALIGN_BYTE_MAPS"];
-    const alignedEngine = process.env["AS_SIMD_ENGINE"];
-    const alignedPreset = alignment === undefined && simdTarget() === "arm64" &&
-      (alignedEngine === "jsc" || alignedEngine === "wago");
+    const inPlace = process.env["AS_SIMD_ALIGN_IN_PLACE"];
+    const nativeAlignment = alignment === undefined && target === "arm64";
+    const nativeInPlace = nativeAlignment && inPlace === undefined && engine === "v8";
+    const alignedPreset = nativeAlignment && (engine === "jsc" || engine === "wago" || nativeInPlace);
     const width = alignedPreset ? 4 : Number(alignment);
     if (align && header && !tail && body.length && [4, 8].includes(width)) {
       const anchor = process.env["AS_SIMD_ALIGNMENT_ANCHOR"];
       const options = { width, minBlocks: alignedPreset ? 4096 : 32,
-        maxSources: alignedPreset && alignedEngine === "wago" ? 1 : 2,
+        maxSources: alignedPreset && engine === "wago" ? 1 : 2,
         wideLanes: alignedPreset || laneAlignment !== undefined,
         side: anchor === "load" || anchor === "store" || anchor === "either" ? anchor : "shared",
-        unarySide: alignedPreset && anchor === undefined ? alignedEngine === "wago" ? "either" : "store" : undefined,
+        unarySide: alignedPreset && !nativeInPlace && anchor === undefined ? engine === "wago" ? "either" : "store" : undefined,
+        aliasMode: nativeInPlace || inPlace === "only" ? "require" :
+          inPlace === "1" || (inPlace === undefined && alignedPreset) ? "allow" : "disjoint",
       } as const;
       const fast = alignLaneMap(this.module, func, body, counterIndex, savedIndex, loop.name, options,
         () => this.rewrite(expr, func, tail, grouped, reuseWindows, endIndex, sparse, false));
@@ -417,8 +422,6 @@ export class VectorLoopUnroller {
       const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, windows);
       if (fast) return this.module.block(null, [fast, this.rewrite(expr, func, tail, grouped, false, true, true, align)]);
     }
-    const engine = process.env["AS_SIMD_ENGINE"];
-    const target = simdTarget();
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
     const sparseOption = process.env["AS_SIMD_SPARSE_UPDATES"];
     const neutralUpdateBlocks = sparseOption === undefined
