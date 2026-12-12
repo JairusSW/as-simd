@@ -15,6 +15,8 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly extraReductions;
     private readonly populationCounts;
     private readonly compactPopulation;
+    private readonly bytePopulation;
+    private readonly shortPopulation;
     private readonly extremaWidth;
     private readonly forwardExtremaWidth;
     private temporaryReadCounts?;

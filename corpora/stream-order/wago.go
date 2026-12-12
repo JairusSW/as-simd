@@ -87,7 +87,7 @@ func main() {
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
 		os.Args[5] == "uniform-clamp-levels")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
-		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
+		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "bitmap-map-count-byte" || os.Args[5] == "word-map-scratch" ||
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule")
 	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
 		os.Args[5] == "stereo-halfword-stores" || os.Args[5] == "native-stereo-shuffles")
@@ -353,6 +353,9 @@ func main() {
 		case "bitmap-map-count":
 			profiles = []string{"plain", "control", "hand", "fused", "auto"}
 			kernels = []string{"intersectionCount", "unionCount", "xorCount"}
+		case "bitmap-map-count-byte":
+			profiles = []string{"plain", "control", "hand", "auto", "short"}
+			kernels = []string{"intersectionCount", "unionCount", "xorCount"}
 		case "word-popcount-loads":
 			profiles = []string{"plain", "prior", "control", "hand", "auto"}
 			kernels = []string{"bitmapCardinality", "bitmapIntersection", "hammingDistance"}
@@ -596,6 +599,9 @@ func main() {
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {
 		calls = 16777216 / length
+	}
+	if len(os.Args) == 6 && os.Args[5] == "bitmap-map-count-byte" && length < 1024 {
+		calls = 2097152 / length
 	}
 	if constantDots || utf16Length || jsonStructural {
 		calls = 16777216 / length

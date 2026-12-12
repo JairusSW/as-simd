@@ -671,21 +671,30 @@ function batchReductions(m, replace, reductions, slot, options) {
     const pending = new Map();
     let scratch;
     let hasSums = false;
+    let blocks = 128;
     for (const tail of reductions) {
         const mask = tail.mask;
         if (tail.population) {
             const value = tail.population;
-            const registers = [slot(b.v128), slot(b.v128)];
+            const bytes = options.bytePopulation;
+            const registers = Array.from({ length: bytes ? 4 : 2 }, () => slot(b.v128));
             const save = scratch ??= slot(b.v128);
+            if (bytes)
+                blocks = 124;
             pending.set(tail, {
                 registers,
                 update(input, lane) {
-                    const register = registers[lane & 1];
-                    const pairs = m.i16x8.extadd_pairwise_i8x16_u(m.i8x16.popcnt(replace.replace(value, [input])));
-                    return m.local.set(register, m.i16x8.add(m.local.get(register, b.v128), pairs));
+                    const register = registers[lane % registers.length];
+                    const bits = m.i8x16.popcnt(replace.replace(value, [input]));
+                    const prior = m.local.get(register, b.v128);
+                    return m.local.set(register, bytes ? m.i8x16.add(prior, bits) :
+                        m.i16x8.add(prior, m.i16x8.extadd_pairwise_i8x16_u(bits)));
                 },
                 flush() {
-                    const halves = m.i16x8.add(m.local.get(registers[0], b.v128), m.local.get(registers[1], b.v128));
+                    const halves = registers.map(register => {
+                        const sum = m.local.get(register, b.v128);
+                        return bytes ? m.i16x8.extadd_pairwise_i8x16_u(sum) : sum;
+                    }).reduce((left, right) => m.i16x8.add(left, right));
                     const words = m.i32x4.extadd_pairwise_i16x8_u(halves);
                     return m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), sumWordLanes(m, words, save)));
                 },
@@ -736,7 +745,7 @@ function batchReductions(m, replace, reductions, slot, options) {
             },
         });
     }
-    return { pending, hasSums };
+    return { pending, hasSums, blocks };
 }
 function runBatchedReductions(m, batch, label, remaining, slot, group) {
     const c = (value) => m.i32.const(value);
@@ -749,7 +758,7 @@ function runBatchedReductions(m, batch, label, remaining, slot, group) {
     const updates = [...batch.pending.values()];
     return m.if(enough(), m.loop(loop, m.block(null, [
         ...updates.flatMap(({ registers }) => registers.map(register => m.local.set(register, m.v128.const(Array(16).fill(0))))),
-        m.local.set(stop, m.select(m.i32.gt_u(count(), c(128)), m.i32.sub(count(), c(128)), m.i32.and(count(), c(3)))),
+        m.local.set(stop, m.select(m.i32.gt_u(count(), c(batch.blocks)), m.i32.sub(count(), c(batch.blocks)), m.i32.and(count(), c(3)))),
         group(() => m.i32.ne(count(), m.local.get(stop, b.i32))),
         ...updates.map(update => update.flush()),
         m.br(loop, enough()),
@@ -771,6 +780,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     extraReductions;
     populationCounts;
     compactPopulation;
+    bytePopulation;
+    shortPopulation = process.env["AS_SIMD_MAP_SHORT_POPCOUNT"] === "1";
     extremaWidth;
     forwardExtremaWidth;
     temporaryReadCounts;
@@ -795,6 +806,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+        const tunedBytePopulation = speedBuild && target === "arm64" && engine === "wago";
+        this.bytePopulation = (process.env["AS_SIMD_MAP_BYTE_POPCOUNT"] ?? (tunedBytePopulation ? "1" : "0")) === "1";
         const tunedPopulation = speedBuild && (target === "arm64" || target === "x64") && knownEngine;
         this.populationCounts = (process.env["AS_SIMD_MAP_BIT_COUNTS"] ?? (tunedPopulation ? "1" : "0")) === "1";
         this.compactPopulation = tunedPopulation && target === "x64" && engine !== "wago" &&
@@ -1401,7 +1414,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         const groupedReductions = this.reductionSchedule === "4" &&
             !(this.compactPopulation && reductions.every(tail => tail.population)) ? reductions : [];
         const packed = packedReductionSlots(this.packCounts ? groupedReductions : [], slot);
-        const batch = batchReductions(m, substitute, this.batchByteCounts ? groupedReductions : [], slot, { sums: this.batchByteSums });
+        const batch = batchReductions(m, substitute, this.batchByteCounts ? groupedReductions : [], slot, { sums: this.batchByteSums, bytePopulation: this.bytePopulation });
         const extrema = splitExtrema(m, substitute, groupedReductions, slot, this.extremaWidth);
         const emit = (offset, lane) => {
             const load = (source) => m.v128.load(offset, 1, get(inputs.get(source)));
@@ -1462,7 +1475,8 @@ export class VectorMapFusion extends ExpressionRewriter {
             ...[...indices].map(n => m.local.set(n, get(blocks))),
             ...[...offsets].map(n => m.local.set(n, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
         ]);
-        const guard = m.if(m.i32.ge_u(get(blocks), c(8)), m.block(null, [
+        const minimum = this.shortPopulation && groupedReductions.some(tail => tail.population) ? 4 : 8;
+        const guard = m.if(m.i32.ge_u(get(blocks), c(minimum)), m.block(null, [
             m.local.set(span, m.i64.shl(extend(blocks), m.i64.const(4))),
             m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
             safe,

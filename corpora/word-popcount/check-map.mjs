@@ -23,7 +23,7 @@ const operations = [
 ].filter(([name]) => name in variants[0].api);
 assert.ok(operations.length > 0);
 for (const [name, op, mask] of operations) {
-  for (const blocks of [0, 1, 3, 7, 8, 9, 124, 127, 128, 129, 132, 255, 256, 257, 513]) {
+  for (const blocks of [0, 1, 3, 4, 5, 7, 8, 9, 123, 124, 125, 127, 128, 129, 132, 248, 249, 255, 256, 257, 513]) {
     const a = 1, b = 12291, dst = 24581;
     const output = Uint8Array.from({ length: blocks * 16 }, (_, i) => op(data[a+i], data[b+i]));
     const expected = output.reduce((sum, byte) => sum + popcounts[byte & mask], 0);
@@ -38,7 +38,7 @@ for (const [name, op, mask] of operations) {
         popcounts[op(255, 255) & mask] * blocks * 16, name);
     }
   }
-  for (const blocks of [0, 1, 7, 8, 9, 129]) {
+  for (const blocks of [0, 1, 4, 7, 8, 9, 125, 129]) {
     const boundary = allocated ? 0x30000000 : span - 100;
     for (const [dst, a, b] of [[1, 1, 16385], [4, 1, 16385], [1, 4, 16385], [16390, 4, 16385],
       [boundary, 1, 16385], [24576, boundary, 1], [24576, 1, boundary]]) {

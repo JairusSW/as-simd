@@ -7,6 +7,7 @@ suite=${AS_SIMD_BITMAP_SUITE:-word-popcount-loads}
 case "$suite" in
   word-popcount-loads) profiles="plain prior control hand auto"; candidates="plain prior hand auto" ;;
   bitmap-map-count) profiles="plain control hand fused auto"; candidates="plain hand fused auto" ;;
+  bitmap-map-count-byte) profiles="plain control hand auto short"; candidates="plain hand auto short" ;;
   bitmap-map-count-word) profiles="plain direct control scalar hand auto"; candidates="plain direct scalar hand auto" ;;
   word-map-scratch) profiles="auto private"; candidates="private" ;;
   word-grouped-popcount) profiles="plain direct control hand auto"; candidates="plain direct hand auto" ;;
@@ -24,7 +25,7 @@ case "$action" in
       mkdir -p "$out"
       for profile in $profiles; do
         source=corpora/word-popcount/simd.ts
-        shape=0; population=0; reduction=; word=0; scratch=
+        shape=0; population=0; reduction=; word=0; scratch=; extra_reductions=; byte_population=0; short_population=0
         set -- --enable simd --transform ./transform
         grouped=0
         early=0
@@ -78,6 +79,16 @@ case "$action" in
               ;;
             auto) word=1; scratch=AS_SIMD_WORD_SCRATCH=0 ;;
           esac
+        elif [ "$suite" = bitmap-map-count-byte ]; then
+          source=corpora/word-popcount/map.ts
+          if [ "$arch" = x64 ]; then extra_reductions=AS_SIMD_MAP_EXTRA_REDUCTIONS=batch; fi
+          case "$profile" in
+            plain) set -- --enable simd ;;
+            hand) source=corpora/word-popcount/map-hand.ts; set -- --enable simd ;;
+            control|auto|short) population=1; reduction=AS_SIMD_MAP_REDUCTION=4 ;;
+          esac
+          case "$profile" in auto|short) byte_population=1 ;; esac
+          if [ "$profile" = short ]; then short_population=1; fi
         elif [ "$suite" = bitmap-map-count ]; then
           source=corpora/word-popcount/map.ts
           case "$profile" in
@@ -100,13 +111,33 @@ case "$action" in
         if [ "$engine" = wago ] || [ "$suite" = bitmap-map-count-word ] || [ "$suite" = word-map-scratch ]; then
           set -- "$@" --exportRuntime
         fi
-        env ${reduction:+$reduction} ${scratch:+$scratch} AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_LANE_POPCOUNT=1 \
+        env ${reduction:+$reduction} ${scratch:+$scratch} ${extra_reductions:+$extra_reductions} \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_LANE_POPCOUNT=1 \
           AS_SIMD_MAP_BIT_COUNTS="$population" \
+          AS_SIMD_MAP_BYTE_POPCOUNT="$byte_population" AS_SIMD_MAP_SHORT_POPCOUNT="$short_population" \
           AS_SIMD_WORD_MAP_BIT_COUNTS="$word" \
           AS_SIMD_WORD_PAIRWISE_POPCOUNT="$grouped" \
           AS_SIMD_POPCOUNT_STORES=1 AS_SIMD_POPCOUNT_LOADS="$shape" AS_SIMD_EARLY_BIT_COUNTS="$early" \
           node_modules/.bin/asc "$source" --config none -O3 "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
       done
+      if [ "$suite" = bitmap-map-count-byte ]; then
+        test "$(rg -c '^ *loop .*as-simd-fused-reduction-batch-counts$' "$out/auto.wat")" -eq 3
+        if cmp -s "$out/control.wasm" "$out/auto.wasm" || cmp -s "$out/short.wasm" "$out/auto.wasm"; then
+          echo "Expected distinct bitmap count schedules for $arch/$engine" >&2
+          exit 1
+        fi
+        if [ "$arch-$engine" = arm64-wago ]; then
+          (
+            unset AS_SIMD_MAP_BIT_COUNTS AS_SIMD_MAP_REDUCTION AS_SIMD_MAP_BYTE_POPCOUNT AS_SIMD_MAP_SHORT_POPCOUNT
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              node_modules/.bin/asc corpora/word-popcount/map.ts --config none -O3 --enable simd \
+                --exportRuntime --transform ./transform -o "$out/selected.wasm"
+          )
+          cmp "$out/auto.wasm" "$out/selected.wasm"
+        fi
+        node corpora/word-popcount/check-map.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm "$out"/short.wasm
+        continue
+      fi
       if [ "$suite" = bitmap-map-count ]; then
         test "$(rg -c '^ *loop .*as-simd-fused-reduction$' "$out/auto.wat")" -eq 3
         if rg -q 'as-simd-fused-reduction' "$out/control.wat"; then exit 1; fi
@@ -117,7 +148,7 @@ case "$action" in
           unset AS_SIMD_MAP_BIT_COUNTS AS_SIMD_MAP_REDUCTION
           set -- --config none --enable simd -O3 --transform ./transform
           if [ "$engine" = wago ]; then set -- "$@" --exportRuntime; fi
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MAP_BYTE_POPCOUNT=0 \
             node_modules/.bin/asc corpora/word-popcount/map.ts "$@" -o "$out/default.wasm"
         )
         default=auto
@@ -225,7 +256,7 @@ case "$action" in
         node corpora/alu-mix/check-stores.mjs "$out"/plain.wasm "$out"/default.wasm
       fi
     done
-    if [ "$suite" = bitmap-map-count ]; then
+    if [ "$suite" = bitmap-map-count ] || [ "$suite" = bitmap-map-count-byte ]; then
       out="$directory/masked"
       mkdir -p "$out"
       node_modules/.bin/asc corpora/word-popcount/map-masked.ts --config none --enable simd -O3 -o "$out/plain.wasm"
@@ -236,6 +267,12 @@ case "$action" in
         rg -q 'as-simd-fused-reduction' "$out/$mode.wat"
       done
       node corpora/word-popcount/check-map.mjs "$out"/plain.wasm "$out"/1.wasm "$out"/4.wasm
+      if [ "$suite" = bitmap-map-count-byte ]; then
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_MAP_BIT_COUNTS=1 AS_SIMD_MAP_REDUCTION=4 AS_SIMD_MAP_EXTRA_REDUCTIONS=batch \
+          AS_SIMD_MAP_BYTE_POPCOUNT=1 node_modules/.bin/asc corpora/word-popcount/map-masked.ts \
+            --config none --enable simd -O3 --transform ./transform -o "$out/byte.wasm"
+        node corpora/word-popcount/check-map.mjs "$out"/plain.wasm "$out"/byte.wasm
+      fi
     fi
     if [ "$suite" = bitmap-map-count-word ]; then
       out="$directory/live"
@@ -284,6 +321,8 @@ case "$action" in
       word-grouped-popcount|word-wide-popcount*) round_bytes=16777216 ;;
     esac
     for size in ${AS_SIMD_BITMAP_BYTES:-65536 1048576}; do
+      bytes=$round_bytes
+      if [ "$suite" = bitmap-map-count-byte ] && [ "$size" -lt 1024 ]; then bytes=2097152; fi
       for order in forward reverse; do
         for runtime in node bun; do
           if [ "$suite-$runtime" = word-map-scratch-bun ]; then continue; fi
@@ -299,7 +338,7 @@ case "$action" in
             if [ "$profile" = private ]; then control=auto; fi
             set -- "$out/$control.wasm" "$out/$profile.wasm"
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
-            "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" "$round_bytes" \
+            "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" "$bytes" \
               > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
           done
         done

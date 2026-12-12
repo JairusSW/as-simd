@@ -97,6 +97,36 @@ counts, and `auto` uses the architecture's selected schedule.
 ARM64 V8, JavaScriptCore, and Wago enable the rewrite at `-O3`.
 Set `AS_SIMD_MAP_BIT_COUNTS=0` to isolate the previous optimizer.
 
+### Defer widening until the bitmap batch is flushed
+
+The ARM64 Wago profile uses four byte accumulators in the fused map
+and count loop. Each accumulator can receive at most 31 vectors
+before the flush, so a lane holds at most 248. The loop widens each
+accumulator once at the end of those 124 vectors.
+
+On M4 Max at 1 MiB, Wago measured the following input rates in MiB/s.
+
+| Kernel | Plain SIMD | Handwritten SIMD | Prior transform | Byte accumulators |
+| --- | ---: | ---: | ---: | ---: |
+| Intersection | 11,830 | 23,329 | 23,586 | **24,938** |
+| Union | 11,062 | 23,600 | 23,448 | **24,604** |
+| XOR | 11,790 | 23,135 | 23,446 | **24,425** |
+
+Wago gained **4.2–5.7%** over the prior transform. The gains held in
+both module orders. A separate variant entered the grouped loop at
+64 bytes and improved the JavaScriptCore kernels by 10–23% at that
+size. V8 lost up to 7% at 1 KiB with that entry threshold. The shorter
+entry and the JavaScript byte accumulators remain opt-in. The
+AC-powered capture recorded Docker and VM activity.
+[Raw samples](map-byte-results/arm64).
+
+Use `AS_SIMD_BITMAP_SUITE=bitmap-map-count-byte` with the build and
+measurement commands above. The archived sizes use
+`AS_SIMD_BITMAP_BYTES='64 1024 1048576'`. Set
+`AS_SIMD_MAP_BYTE_POPCOUNT=0` to restore widening on each vector, or
+`1` to try byte accumulators in an already-batched map-and-count loop.
+`AS_SIMD_MAP_SHORT_POPCOUNT=1` tries the earlier entry.
+
 ### Ryzen 7 7800X3D
 
 At 1 MiB, each cell gives plain SIMD, handwritten SIMD, and the
