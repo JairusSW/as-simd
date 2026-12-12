@@ -12,6 +12,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   bias) suite=biased-halfword-dots ;;
   narrow) suite=narrow-words ;;
   narrow-shifts) suite=shifted-narrow-words ;;
+  q15) suite=q15-words ;;
 esac
 root="build/$suite/$arch"
 wagoSuite=$suite

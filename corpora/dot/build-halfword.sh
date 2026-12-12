@@ -5,12 +5,14 @@ arch=$1
 bias=0
 suite=constant-halfword-dots
 fixture=halfword
+sourceDir=corpora/dot
 oracle=
 shifted=0
 case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   bias) bias=1; suite=biased-halfword-dots; oracle=--bias ;;
   narrow) bias=1; suite=narrow-words; fixture=narrow ;;
   narrow-shifts) bias=1; suite=shifted-narrow-words; fixture=narrow; shifted=1 ;;
+  q15) suite=q15-words; fixture=word; sourceDir=corpora/q15 ;;
 esac
 root="build/$suite/$arch"
 asc=node_modules/.bin/asc
@@ -18,13 +20,13 @@ for engine in v8 jsc wago; do
   out="$root/$engine"
   mkdir -p "$out"
   for profile in plain control auto hand; do
-    source="corpora/dot/$fixture.ts"
+    source="$sourceDir/$fixture.ts"
     enabled=0
     set -- --disable simd --transform ./transform
     case "$profile" in
       plain) set -- --enable simd ;;
       auto) enabled=1 ;;
-      hand) source="corpora/dot/$fixture-hand.ts"; set -- --disable simd ;;
+      hand) source="$sourceDir/$fixture-hand.ts"; set -- --disable simd ;;
     esac
     dot=$enabled
     if [ "$bias" = 1 ]; then dot=1; fi
@@ -33,7 +35,7 @@ for engine in v8 jsc wago; do
     narrow=$enabled
     if [ "$shifted" = 1 ] && [ "$enabled" = 1 ]; then narrow=shifts; fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_HALFWORD_DOT="$dot" \
-      AS_SIMD_WORD_HALFWORD_DOT_BIAS="$dotBias" AS_SIMD_WORD_NARROW32="$narrow" \
+      AS_SIMD_WORD_HALFWORD_DOT_BIAS="$dotBias" AS_SIMD_WORD_NARROW32="$narrow" AS_SIMD_WORD_Q15_CONSTANT="$enabled" \
       "$asc" "$source" --config none -O3 --exportRuntime \
       --use "HALFWORD_BIAS=$bias" --use "NARROW_SHIFTS=$shifted" "$@" -o "$out/$profile.wasm"
   done
@@ -41,17 +43,17 @@ for engine in v8 jsc wago; do
     echo "Expected a packed halfword dot rewrite on $arch/$engine" >&2
     exit 1
   fi
-  if [ "$arch" = arm64 ] && { [ "$fixture" = halfword ] || [ "$shifted" = 1 ]; }; then
+  if [ "$arch" = arm64 ] && { [ "$fixture" = halfword ] || [ "$shifted" = 1 ] || [ "$suite" = q15-words ]; }; then
     (
-      unset AS_SIMD_WORD_HALFWORD_DOT AS_SIMD_WORD_HALFWORD_DOT_BIAS AS_SIMD_WORD_NARROW32
+      unset AS_SIMD_WORD_HALFWORD_DOT AS_SIMD_WORD_HALFWORD_DOT_BIAS AS_SIMD_WORD_NARROW32 AS_SIMD_WORD_Q15_CONSTANT
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 "$asc" \
-        "corpora/dot/$fixture.ts" --config none -O3 --disable simd --exportRuntime \
+        "$sourceDir/$fixture.ts" --config none -O3 --disable simd --exportRuntime \
         --use "HALFWORD_BIAS=$bias" --use "NARROW_SHIFTS=$shifted" --transform ./transform -o "$out/shipping.wasm"
     )
     cmp "$out/auto.wasm" "$out/shipping.wasm"
   fi
   wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
-  node "corpora/dot/check-$fixture.mjs" ${oracle:+"$oracle"} "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
+  node "$sourceDir/check-$fixture.mjs" ${oracle:+"$oracle"} "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
   node corpora/stream-order/traps.mjs --large-groups "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
 done
 for profile in 0 1; do
@@ -62,7 +64,8 @@ for profile in 0 1; do
   narrow=$profile
   if [ "$shifted" = 1 ] && [ "$profile" = 1 ]; then narrow=shifts; fi
   AS_SIMD_TARGET="$arch" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_HALFWORD_DOT="$dot" AS_SIMD_WORD_HALFWORD_DOT_BIAS="$dotBias" \
-    AS_SIMD_WORD_NARROW32="$narrow" "$asc" "corpora/dot/$fixture-live.ts" --config none --disable simd --transform ./transform \
+    AS_SIMD_WORD_NARROW32="$narrow" AS_SIMD_WORD_Q15_CONSTANT="$profile" \
+    "$asc" "$sourceDir/$fixture-live.ts" --config none --disable simd --transform ./transform \
     --use "HALFWORD_BIAS=$bias" -O3 --exportRuntime -o "$root/live-$profile.wasm"
 done
 node corpora/dot/check-constant-live.mjs "$root/live-0.wasm" "$root/live-1.wasm"

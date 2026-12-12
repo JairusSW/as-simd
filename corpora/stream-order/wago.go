@@ -77,7 +77,7 @@ func main() {
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	adlerGroups := len(os.Args) == 6 && (os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots")
 	constantDots := len(os.Args) == 6 && os.Args[5] == "constant-byte-dots"
-	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" || os.Args[5] == "narrow-words")
+	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" || os.Args[5] == "narrow-words" || os.Args[5] == "q15-words")
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
@@ -277,6 +277,9 @@ func main() {
 		case "narrow-words":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"clipPcm", "clipColor", "pcmShift16", "stereoRound"}
+		case "q15-words":
+			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"windowPositive", "windowNegative", "phaseReverse", "mixWindow"}
 		case "arm64-chacha":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"chachaBlocks"}
