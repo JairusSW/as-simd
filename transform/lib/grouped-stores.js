@@ -185,6 +185,33 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         valid = m.i32.and(valid, alias.either
             ? m.i32.or(matches(alias.destination), matches(alias.delta)) : matches(alias.destination));
     }
+    let aliasCopy;
+    if (kind === "neutral-update" && update && reads.size === 3 &&
+        [...reads.values()].every(offset => offset === 0) &&
+        (m.getFeatures() & b.Features.BulkMemory) &&
+        process.env["AS_SIMD_BULK_MEMORY"] !== "0" && process.env["AS_SIMD_BULK_ALIAS_XOR"] !== "0") {
+        const { op, delta } = sparseOperands(m, m.copyExpression(store.value), update);
+        const pair = b.getExpressionInfo(delta);
+        if (op === b.XorVec128 && pair.id === b.BinaryId && pair.op === b.XorVec128) {
+            const a = b.getExpressionInfo(pair.left);
+            const bLoad = b.getExpressionInfo(pair.right);
+            const left = a.id === b.LoadId && localIndex(a.ptr);
+            const right = bLoad.id === b.LoadId && localIndex(bLoad.ptr);
+            if (typeof left === "number" && typeof right === "number") {
+                const equal = (x, y) => m.i32.eq(get(x), get(y));
+                const length = () => m.i32.wrap(m.local.get(bytes, b.i64));
+                const source = m.select(equal(dst, left), get(right), get(left));
+                aliasCopy = {
+                    matches: m.i32.or(equal(left, right), m.i32.or(equal(dst, left), equal(dst, right))),
+                    operation: m.block(null, [
+                        m.if(m.i32.ne(get(left), get(right)), m.memory.copy(get(dst), source, length())),
+                        ...[...strides.keys()].map(index => m.local.set(index, m.i32.add(get(index), length()))),
+                        m.local.set(count, m.i32.const(0)),
+                    ]),
+                };
+            }
+        }
+    }
     const compute = [];
     const stores = [];
     const iterationLoads = [];
@@ -366,6 +393,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
     const inRange = maxBlocks === undefined ? minimum :
         m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
+    const copySafe = aliasCopy && m.i32.and(m.copyExpression(valid), m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
     if (adaptiveSparse && update) {
         const quarter = () => m.i32.shr_u(getCount(), m.i32.const(2));
         const probes = [m.i32.const(0), ...[16, 32, 48].map(scale => m.i32.mul(quarter(), m.i32.const(scale)))];
@@ -391,14 +419,17 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         }
         valid = m.if(valid, sample, m.i32.const(0));
     }
+    const grouped = m.if(valid, counted ? m.block(null, [
+        ...setup,
+        m.local.set(count, m.i32.and(getCount(), m.i32.const(width - 1))),
+        loop,
+    ]) : loop);
     return m.if(inRange, m.block(null, [
         m.local.set(bytes, m.i64.shl(m.i64.extend_u(getCount()), m.i64.const(4))),
         m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
-        m.if(valid, counted ? m.block(null, [
-            ...setup,
-            m.local.set(count, m.i32.and(getCount(), m.i32.const(width - 1))),
-            loop,
-        ]) : loop),
+        aliasCopy && copySafe
+            ? m.if(m.if(aliasCopy.matches, copySafe, m.i32.const(0)), aliasCopy.operation, grouped)
+            : grouped,
     ]));
 }
 function sparseOperands(m, expr, update) {
