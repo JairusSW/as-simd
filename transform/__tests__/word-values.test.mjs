@@ -236,7 +236,26 @@ export function readPartialSum(src: usize): i32 {
   const value = v128.load(src);
   return repeatedLane(value);
 }
+let insertEffects = 0;
+function nextLane(): i64 { return ++insertEffects; }
+export function insertWithEffect(src: usize, dst: usize): void {
+  insertEffects = 0;
+  const vector = i64x2.replace_lane(v128.load(src), 1, nextLane());
+  v128.store(dst, vector);
+}
+export function countInserts(): i32 { return insertEffects; }
+` + ["i8", "i16", "i32", "i64", "f32", "f64"].map((type, i) => {
+  const lanes = 128 / Number(type.slice(1));
+  const ns = type + "x" + lanes;
+  const lane = i % 2 ? 0 : lanes - 1;
+  const replace = i % 2 ? `v128.replace_lane<${type}>` : `${ns}.replace_lane`;
+  return `
+export function insert_${type}(seed: ${type}, replacement: ${type}, dst: usize): void {
+  const vector = ${replace}(${ns}.splat(seed), ${lane}, replacement);
+  v128.store(dst, vector);
+}
 `;
+}).join("");
 writeFileSync(path, readFileSync(path, "utf8") + scalarFixture);
 
 async function compile(profile) {
@@ -306,6 +325,28 @@ for (const name of ["scalarSibling", "readLanes"]) {
   const body = new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(scalarReadsText)?.[0];
   assert.ok(body);
   assert.doesNotMatch(body, /call \S*\/__new|call \S*extract_lane/);
+}
+const inserted = [native.api, locals.api, scalarReads.api].map(api => {
+  const start = api.space();
+  const bytes = new Uint8Array(api.memory.buffer);
+  const outputs = [];
+  for (const type of ["i8", "i16", "i32", "i64", "f32", "f64"]) {
+    if (type === "i64") api.insert_i64(0xfedcba9876543210n, 0x1122334455667788n, start);
+    else api[`insert_${type}`](type.startsWith("f") ? -0 : -0x7e5a3b22, 0x39d1, start);
+    outputs.push(bytes.slice(start, start + 16));
+  }
+  api.insertWithEffect(start, start + 32);
+  assert.equal(api.countInserts(), 1);
+  outputs.push(bytes.slice(start + 32, start + 48));
+  assert.throws(() => api.insertWithEffect(bytes.length - 8, start + 32), WebAssembly.RuntimeError);
+  assert.equal(api.countInserts(), 0);
+  return outputs;
+});
+for (const outputs of inserted.slice(1)) assert.deepEqual(outputs, inserted[0]);
+for (const type of ["i8", "i16", "i32", "i64", "f32", "f64"]) {
+  const body = new RegExp(`^ \\(func \\$\\S*/insert_${type} [^]*?\\n \\)`, "m").exec(scalarReadsText)?.[0];
+  assert.ok(body);
+  assert.doesNotMatch(body, /call \S*\/__new|call \S*replace_lane/);
 }
 const shadowedCastSource = dir + "/shadowed-cast.ts";
 const shadowedCastModule = dir + "/shadowed-cast.wasm";

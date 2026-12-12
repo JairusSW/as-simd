@@ -47,7 +47,7 @@ import {
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordHelpers, type WordHelper } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
-import { horizontalWordSum, scalarReadBuiltins, wordLaneRead } from "./word-scalar-reads.js";
+import { horizontalWordSum, scalarReadBuiltins, wordLaneInsert, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 
@@ -561,6 +561,12 @@ export function lowerWordExpressions(
   let shadowed = false;
   const target = simdTarget();
   const tunedWords = speedBuild && (target === "arm64" || target === "x64");
+  const packedStateDefaults = speedBuild && (tunedWords || target === undefined) &&
+    process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined &&
+    /\b(?:i64x2\.mul\s*\(|v128\.mul\s*<\s*[iu]64\s*>)/.test(source.text) &&
+    /\b(?:i64x2\.replace_lane\s*\(|v128\.replace_lane\s*<\s*[iu]64\s*>)/.test(source.text);
+  const wordStateProfile = (setting: string) => wordProfileEnabled(setting) ||
+    (packedStateDefaults && process.env[setting] === undefined);
   const generalRangeOption = process.env["AS_SIMD_GENERAL_WORD_RANGES"];
   const generalWordRanges = generalRangeOption === undefined ? tunedWords : generalRangeOption === "1";
   const countOption = process.env["AS_SIMD_RANGE_POPCOUNT"];
@@ -568,13 +574,14 @@ export function lowerWordExpressions(
     tunedWords && generalRangeOption !== "0");
   const offsetSetting = process.env["AS_SIMD_WORD_IMMEDIATE_OFFSETS"];
   let immediateOffsets = offsetSetting === undefined
-    ? simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
-      wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS")
+    ? packedStateDefaults || (target === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
+      wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
     : offsetSetting === "1";
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
   let windows = windowMode === "1" || windowMode === "direct" ||
     windowMode === "wide-tree" || windowMode === "wide-load";
-  const scalarDefault = speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
+  const scalarDefault = packedStateDefaults ? "1" :
+    speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
   let scalarReads = (process.env["AS_SIMD_WORD_SCALAR_READS"] ?? scalarDefault) === "1";
   for (const statement of source.statements)
     walk(statement, (node) => {
@@ -636,8 +643,8 @@ export function lowerWordExpressions(
   const mapDefinitions: string[] = [];
   const privateScratchHelpers = new Set<string>();
   const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
-  const reuseSlots = statement && wordProfileEnabled("AS_SIMD_WORD_REUSE_RESULTS");
-  const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
+  const reuseSlots = statement && wordStateProfile("AS_SIMD_WORD_REUSE_RESULTS");
+  const standaloneValues = wordStateProfile("AS_SIMD_WORD_VALUES");
   const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
   const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
   const hasFloatArithmetic = /\bf(?:32x4|64x2)\.(?:add|sub|mul|div)\s*\(/.test(source.text) ||
@@ -648,7 +655,8 @@ export function lowerWordExpressions(
   const tuneFloat = floatMode === undefined && speedBuild && hasFloatArithmetic;
   const automaticHelpers = helperMode === undefined && speedBuild && hasFloatArithmetic &&
     process.env["AS_SIMD_WORD_VALUES"] !== "0";
-  const vectorHelpers = (standaloneValues && helperMode === "1") || automaticHelpers
+  const vectorHelpers = (standaloneValues && (helperMode === "1" ||
+    (packedStateDefaults && helperMode === undefined))) || automaticHelpers
     ? wordHelpers(source, ["v128"]) : undefined;
   let automaticWordStores = false;
   let fusedWordMapCount = false;
@@ -670,7 +678,9 @@ export function lowerWordExpressions(
     ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
   const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
   const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
-  const splitLocals = statement && standaloneValues && wordProfileEnabled("AS_SIMD_WORD_LOCALS");
+  const splitLocals = statement && standaloneValues && wordStateProfile("AS_SIMD_WORD_LOCALS");
+  const insertLanes = splitLocals && scalarReads && process.env["AS_SIMD_WORD_LANE_INSERT"] !== "0";
+  const laneInsert = (call: CallExpression) => insertLanes ? wordLaneInsert(call, injected) : undefined;
   const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
   const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
     (tunedWords ? "1" : "0")) === "1";
@@ -736,7 +746,7 @@ export function lowerWordExpressions(
     return amount instanceof IntegerLiteralExpression && (i64_to_f64(amount.value) & 31) >= 16;
   };
   const halfwordScalars = broadcastMultiply || broadcastMode === "0";
-  const consecutive = standaloneValues && wordProfileEnabled("AS_SIMD_WORD_ASSIGNMENTS");
+  const consecutive = standaloneValues && wordStateProfile("AS_SIMD_WORD_ASSIGNMENTS");
   const unaryPermutations = new Map<string, NonNullable<ReturnType<typeof unaryWordPermutation>>>();
   if ((consecutive || splitLocals) && process.env["AS_SIMD_WORD_SHUFFLES"] !== "0") {
     for (const fn of source.statements) {
@@ -768,6 +778,7 @@ export function lowerWordExpressions(
     const target = initializer.expression;
     return op === "load" || (standaloneValues && Boolean(
       operations.has(op ?? "") || laneCall(initializer) ||
+      laneInsert(initializer) ||
       wordShift(initializer, injected) || packedShuffle(initializer) ||
       (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
         /^i(?:8x16|16x8|32x4|64x2)$/.test(target.text))
@@ -1013,7 +1024,7 @@ export function lowerWordExpressions(
       if (countType && !reduce?.startsWith("bitmask")) return;
       const value = !store && !reduce && (pairInput || standaloneValues &&
         (operations.has(operation(node) ?? "") ||
-          laneCall(node) || wordShift(node, injected) || unaryPermutation(node) ||
+          laneCall(node) || laneInsert(node) || wordShift(node, injected) || unaryPermutation(node) ||
           (packed && packedShuffle(node, vectors)) ||
           (reuse !== undefined && standaloneShuffles && packedShuffle(node, vectors))));
       if (previous && !value) return;
@@ -1084,6 +1095,10 @@ export function lowerWordExpressions(
       let usedPrior = false;
       let namedByteDot = false;
       let routedShuffle = false;
+      const scalarSeed = new Set<CallExpression>();
+      const scalarLocal = (operand: Expression) =>
+        operand instanceof IdentifierExpression && seen.has(operand.text) &&
+        !ambiguous.has(operand.text) && !vectors.has(operand.text);
       function bindHelper(helper: WordHelper, call: CallExpression, bindings?: ReadonlyMap<string, string>) {
         // A local can shadow a helper name before its initializer.
         const words = new Map(helper.writes.map(({ name }) => [name, ""]));
@@ -1187,11 +1202,12 @@ export function lowerWordExpressions(
         }
         const op = operation(expr);
         const lane = laneCall(expr);
+        const insert = !bindings && packed ? laneInsert(expr) : undefined;
         const shuffle =
           process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
           packedShuffle(expr, bindings ? undefined : vectors);
         const shift = (standaloneValues || (automaticHelpers && bindings)) && wordShift(expr, injected);
-        if (!op && !lane && !shuffle && !shift && !permutation) return;
+        if (!op && !lane && !insert && !shuffle && !shift && !permutation) return;
         // Only lane arithmetic with no possible traps or hidden reads can move across stores.
         if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))
           mapLoads = undefined;
@@ -1235,6 +1251,22 @@ export function lowerWordExpressions(
               argTypes.push("usize");
             }
           }
+        } else if (insert) {
+          mapLoads = undefined;
+          // The replacement is evaluated after the vector in the original
+          // call. Capturing a literal or local earlier has no intervening effect.
+          const { input, value } = insert;
+          if (!(value instanceof IntegerLiteralExpression || value instanceof FloatLiteralExpression ||
+              scalarLocal(value))) return;
+          if (input instanceof CallExpression && laneCall(input)?.[0] === `splat<${insert.type}>` &&
+              scalarLocal(input.args[0])) scalarSeed.add(input);
+          const word = match(input);
+          if (!word) return;
+          const scalar = "p" + args.length;
+          args.push(value);
+          argTypes.push(insert.type);
+          low = `${prefix}.lane.replace_lane<${insert.type}>(${word}lo, ${word}hi, ${insert.lane}, ${scalar})`;
+          high = prefix + ".lane.take_hi()";
         } else if (permutation) {
           if (pairInput && permutation.laneScratch) return;
           const word = match(expr.args[0], bindings);
@@ -1472,7 +1504,7 @@ export function lowerWordExpressions(
                   (packedComparisons && /^splat<i(?:8|16|32)>$/.test(method))) &&
                   literal.operand instanceof IntegerLiteralExpression));
             if (
-              expr !== pairInput && !(
+              expr !== pairInput && !scalarSeed.has(expr) && !(
                 literal instanceof IntegerLiteralExpression ||
                 literal instanceof FloatLiteralExpression ||
                 globalWord ||
@@ -1855,8 +1887,11 @@ export function lowerWordExpressions(
     definitions.some(def => def.includes(`${prefix}.pairwisePopcount`));
   const privateStereoScratch = (fusedStereoStores || fusedHalfwordStereoStores) &&
     process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+  const privateStateScratch = packedStateDefaults && process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
+    definitions.some(def => def.includes(`${prefix}.lane.replace_lane<i64>`) ||
+      def.includes(`${prefix}.lane.replace_lane<u64>`));
   const privateWordScratch = privatePopcountScratch || privateStereoScratch ||
-    (countWordMaps === "private" && fusedWordMapCount) ||
+    privateStateScratch || (countWordMaps === "private" && fusedWordMapCount) ||
     [...privateScratchHelpers].some(key => helpers.has(key));
   const inlineAll = inlineHelpers === "all" ||
     (privateWordScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);

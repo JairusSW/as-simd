@@ -7,4 +7,10 @@ export declare function wordLaneRead(call: CallExpression, injected: readonly st
     width: number;
     lane: number;
 } | undefined;
+export declare function wordLaneInsert(call: CallExpression, injected: readonly string[]): {
+    input: Expression;
+    type: string;
+    lane: number;
+    value: Expression;
+} | undefined;
 export declare function horizontalWordSum(helper: WordHelper | undefined, injected: readonly string[]): boolean;

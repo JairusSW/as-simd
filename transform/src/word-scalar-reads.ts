@@ -35,6 +35,22 @@ export function wordLaneRead(call: CallExpression, injected: readonly string[]) 
   return { input, type, width, lane };
 }
 
+export function wordLaneInsert(call: CallExpression, injected: readonly string[]) {
+  const member = call.expression;
+  if (!(member instanceof PropertyAccessExpression) || !(member.expression instanceof IdentifierExpression) ||
+      !injected.includes(member.expression.text) || member.property.text !== "replace_lane" ||
+      call.args.length !== 3) return;
+  const ns = member.expression.text;
+  const type = ns === "v128" ? genericLaneType(call) :
+    !call.typeArguments?.length ? /^([if](?:8|16|32|64))x\d+$/.exec(ns)?.[1] : undefined;
+  const [input, index, value] = call.args;
+  if (!type || !/^(?:[iu](?:8|16|32|64)|f(?:32|64))$/.test(type) ||
+      !(index instanceof IntegerLiteralExpression)) return;
+  const lane = i64_to_f64(index.value);
+  if (!Number.isInteger(lane) || lane < 0 || lane >= 128 / Number(type.slice(1))) return;
+  return { input, type, lane, value };
+}
+
 /** A wrapping sum of every i32 lane, with no effects besides local reads. */
 export function horizontalWordSum(helper: WordHelper | undefined, injected: readonly string[]): boolean {
   if (!helper || helper.params.length !== 1 || helper.writes.length ||
