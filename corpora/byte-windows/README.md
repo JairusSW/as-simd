@@ -98,6 +98,10 @@ On Ryzen JavaScriptCore, four-vector groups reached
 **12,553–12,814 MiB/s** at 1 MiB, **2.68–2.74× plain SIMD** and
 **1.19–1.23× handwritten**. [Ryzen JavaScriptCore samples](rectangular-results).
 
+On Ryzen Wago, the grouped variants reached **3,768–3,867 MiB/s** at
+1 MiB. The handwritten rolling loop reached **8,508–8,577 MiB/s** and
+plain SIMD reached **3,472–3,540 MiB/s**. [Ryzen Wago samples](rectangular-results).
+
 The ARM64 profiles and Ryzen V8 and JavaScriptCore select four-vector groups for
 these wider windows at 1 KiB and above. Use
 `AS_SIMD_ROWS_PROFILE=selected` with `AS_SIMD_ROWS_SUITE=rows-wide`
@@ -133,6 +137,11 @@ Ryzen V8 reached **14,320–14,798 MiB/s** at 1 MiB, **1.34–1.38×**
 plain SIMD and **0.97–0.99×** handwritten. This profile still
 uses its existing default for gradients.
 [Ryzen V8 gradient samples](gradient-results).
+
+On Ryzen JavaScriptCore the two-vector gradient improved on the prior
+optimizer by about **6%** at 1 MiB. The four-vector schedule reached
+**0.87–0.88× plain SIMD**. The JavaScriptCore profile retains the prior
+gradient schedule. [Ryzen JavaScriptCore gradient samples](gradient-results).
 
 The `rows-gradient-stream4` and `rows-gradient-stream8` experiments
 store each output once its next input column is ready. This

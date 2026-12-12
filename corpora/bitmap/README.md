@@ -271,6 +271,8 @@ calls stayed within 3.5% on both JS engines. Wago measured
 1.01–1.09× the prior optimizer in those controls. Dense
 separate-buffer calls stayed within 1% on V8 and JavaScriptCore
 and reached 1.02–1.03× on Wago.
+At 64 KiB and 1% active chunks, the Wago experiment reached
+**45,961–47,771 MiB/s** (**1.61–1.79×** the previous optimizer).
 [Ryzen PCM samples](results/x64-audio).
 
 The x64 Wago profile selects the same two PCM loops starting at 1 MiB.
