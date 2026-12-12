@@ -28,7 +28,7 @@ function address(expr) {
             address(p.left) &&
             address(p.right)));
 }
-function laneRotate(value, temporary) {
+export function matchI64LaneRotate(value, temporary = () => false) {
     if (value.op !== b.OrVec128 && value.op !== b.XorVec128)
         return;
     const first = b.getExpressionInfo(value.left);
@@ -175,7 +175,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
             case b.BinaryId: {
                 const v = n;
                 if (lowerRotates) {
-                    const rotate = laneRotate(v, temporary);
+                    const rotate = matchI64LaneRotate(v, temporary);
                     if (rotate) {
                         rotates.set(expr, rotate);
                         shifts += 2;

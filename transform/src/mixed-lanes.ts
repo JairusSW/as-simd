@@ -43,7 +43,8 @@ function address(expr: number): boolean {
 }
 
 /** Both shifted operands must read the same lane value, in evaluation order. */
-function laneRotate(value: b.BinaryInfo, temporary: (index: number) => boolean): { input: number; distance: number } | undefined {
+export function matchI64LaneRotate(value: b.BinaryInfo, temporary: (index: number) => boolean = () => false):
+  { input: number; distance: number } | undefined {
   if (value.op !== b.OrVec128 && value.op !== b.XorVec128) return;
   const first = b.getExpressionInfo(value.left) as b.SIMDShiftInfo;
   const second = b.getExpressionInfo(value.right) as b.SIMDShiftInfo;
@@ -139,7 +140,7 @@ export function mixedLaneStore(
     (engine === "v8" || engine === "jsc" || engine === "wago");
   const rotateSchedule = requested ?? (defaultSchedule ? (engine === "jsc" ? "gp" : "mixed") : "");
   const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
-  const rotates = new Map<number, NonNullable<ReturnType<typeof laneRotate>>>();
+  const rotates = new Map<number, NonNullable<ReturnType<typeof matchI64LaneRotate>>>();
   let reads: Map<number, number> | undefined;
   const temporary = (index: number): boolean => {
     if (!reads) {
@@ -197,7 +198,7 @@ export function mixedLaneStore(
       case b.BinaryId: {
         const v = n as b.BinaryInfo;
         if (lowerRotates) {
-          const rotate = laneRotate(v, temporary);
+          const rotate = matchI64LaneRotate(v, temporary);
           if (rotate) {
             rotates.set(expr, rotate);
             shifts += 2;

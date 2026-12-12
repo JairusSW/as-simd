@@ -742,6 +742,32 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-p
 
 [M4 Wago word pipeline samples](fingerprint-pipeline-results).
 
+#### Rotates in the GP fingerprint
+
+The fingerprint fixture also combines an XXH64-style word mixer with
+a saturating image preview or PCM mix. The transform recognizes two
+complementary vector shifts on the same lane value and emits a single
+`i64.rotl` for each GP word. The sibling preview or mix remains SIMD.
+
+On M4 Max at 1 MiB, Wago measured **10,675 MiB/s** for the preview and
+**7,144 MiB/s** for the PCM mix. The rotate raised throughput by **10.5%**
+and **7.5%** over the same mixed schedule with separate shifts. That was
+**1.77×** and **1.25×** plain SIMD. The preview beat handwritten GP/SIMD
+by 4%. PCM reached 84% of that handwritten loop. V8 stayed within
+1% of the shift schedule. JavaScriptCore lost 15–18% on the PCM mix.
+Only ARM64 Wago selects the rotate by default. The host ran on AC with
+VM and desktop activity. [Raw samples at both sizes](rotate-results/arm64).
+
+```sh
+sh corpora/map-fanout/rotations.sh arm64 build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: GP fingerprint rotates' -- \
+  env AS_SIMD_BUFFER_PHASE=0 sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/map-fingerprint-rotations/results/arm64
+```
+
+Set `AS_SIMD_MAP_ROTATES=0` for separate shifts or `1` to try GP rotates
+on another target.
+
 #### SIMD input arithmetic before GP extraction
 
 ARM64 V8 and JavaScriptCore now keep the PCM fingerprint's input

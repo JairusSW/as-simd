@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, countedLoop, local } from "./byte-loop.js";
-import { i64LaneShiftOps, LocalReadCounts, shiftI64Lane } from "./mixed-lanes.js";
+import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, shiftI64Lane } from "./mixed-lanes.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 function node(expr, id) {
@@ -470,6 +470,8 @@ function vectorSeed(expr, sources, vectors) {
 }
 function mapWord(m, expr, lane, load, temporary, slot, steps, input) {
     let next = 0;
+    const tunedRotates = simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago";
+    const lowerRotates = (process.env["AS_SIMD_MAP_ROTATES"] ?? (tunedRotates ? "1" : "0")) === "1";
     function emit(expr) {
         if (input?.expr === expr && next === input.first) {
             next += input.count;
@@ -511,6 +513,9 @@ function mapWord(m, expr, lane, load, temporary, slot, steps, input) {
             return m.i64.xor(m.i64.and(difference, mask), m.local.get(saved, b.i64));
         }
         const op = n;
+        const rotate = lowerRotates && matchI64LaneRotate(op);
+        if (rotate)
+            return m.i64.rotl(emit(rotate.input), m.i64.const(rotate.distance));
         const left = emit(op.left);
         const right = emit(op.right);
         switch (op.op) {

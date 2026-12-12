@@ -92,6 +92,7 @@ func main() {
 	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
 		os.Args[5] == "native-channel-interleave" || os.Args[5] == "native-quad-channels" ||
 		os.Args[5] == "word-stride4-gather")
+	rotatedFingerprint := len(os.Args) == 6 && os.Args[5] == "map-fingerprint-rotations"
 	nativeMagnitude := len(os.Args) == 6 && (os.Args[5] == "native-magnitude" || os.Args[5] == "native-magnitude-compose")
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
@@ -100,7 +101,7 @@ func main() {
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
-	mapOutputs := stereoStores || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
+	mapOutputs := stereoStores || rotatedFingerprint || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
@@ -238,6 +239,9 @@ func main() {
 		case "word-affine":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"recoverTwo"}
+		case "map-fingerprint-rotations":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"previewFingerprint", "mixFingerprint"}
 		case "map-fingerprint":
 			profiles = []string{"plain", "hand4", "hand-words", "grouped", "words2", "words", "word-pack"}
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
@@ -569,7 +573,7 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if channelShuffles || nativeMagnitude {
+	if channelShuffles || nativeMagnitude || rotatedFingerprint {
 		calls = 8388608 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount") {

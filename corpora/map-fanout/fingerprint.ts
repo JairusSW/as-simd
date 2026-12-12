@@ -2,6 +2,16 @@ const PRIME: u64 = 0x9e3779b185ebca87;
 const SEED: u64 = 0x27d4eb2f165667c5;
 const MIX1: u64 = 0xff51afd7ed558ccd;
 const MIX2: u64 = 0xc4ceb9fe1a85ec53;
+const ROUND: u64 = 0xc2b2ae3d27d4eb4f;
+const MERGE: u64 = 0x85ebca77c2b2ae63;
+
+@inline function rotateVector(x: v128): v128 {
+  const product = i64x2.mul(x, i64x2.splat(i64(ROUND)));
+  const first = i64x2.mul(v128.or(i64x2.shl(product, 31), i64x2.shr_u(product, 33)),
+    i64x2.splat(i64(PRIME)));
+  const second = v128.or(i64x2.shr_u(first, 37), i64x2.shl(first, 27));
+  return i64x2.add(i64x2.mul(second, i64x2.splat(i64(PRIME))), i64x2.splat(i64(MERGE)));
+}
 
 @inline function mixVector(x: v128): v128 {
   let h = v128.xor(x, i64x2.shr_u(x, 33));
@@ -12,18 +22,24 @@ const MIX2: u64 = 0xc4ceb9fe1a85ec53;
 }
 
 @inline function imageHash(x: v128): v128 {
+  if (SHIFTED == 3) return rotateVector(x);
   if (SHIFTED == 2) return mixVector(x);
   const hash = i64x2.add(i64x2.mul(v128.xor(x, i64x2.splat(SEED)), i64x2.splat(i64(PRIME))), i64x2.splat(SEED));
   return SHIFTED ? i64x2.shr_u(hash, 17) : hash;
 }
 
 @inline function audioHash(x: v128, y: v128): v128 {
+  if (SHIFTED == 3) return rotateVector(i64x2.sub(x, y));
   if (SHIFTED == 2) return mixVector(i64x2.sub(x, y));
   const hash = i64x2.mul(i64x2.sub(x, y), i64x2.splat(i64(PRIME)));
   return SHIFTED ? i64x2.shr_s(hash, -57) : hash;
 }
 
 @inline function wordHash(x: u64, y: u64, audio: bool): u64 {
+  if (SHIFTED == 3) {
+    const first = rotl<u64>((audio ? x - y : x) * ROUND, 31) * PRIME;
+    return rotl<u64>(first, 27) * PRIME + MERGE;
+  }
   if (SHIFTED == 2) {
     let h = audio ? x - y : x;
     h = (h ^ (h >> 33)) * MIX1;
