@@ -90,6 +90,20 @@ SIMD-free profile. Each JavaScript ratio comes from its own paired runs.
 Wago measures all five variants in the same rotating batch. Rebuild the
 Wago stream runner from the current `wago.go` to capture this mode.
 
+At 64 KiB on M4 Max, the geometric mean across the 24 programs was:
+
+| Engine | Direct polyfill | Optimized SWAR | Plain SIMD | Handwritten SIMD | SIMD-enabled as-simd |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 110 | 11,115 | 20,325 | 27,882 | 55,335 |
+
+Rates are MiB/s. In the separate paired comparisons, optimized SWAR
+reached **101.75×** the direct polyfill, and SIMD-enabled as-simd reached
+**2.72×** plain SIMD. The direct compatibility implementation represents
+vectors with objects. The optimized SWAR path keeps supported operations
+in packed integer words, so the polyfill comparison includes the cost of
+those objects. The V8 run used Node 26.4.0 on AC power with background VM
+activity. [V8 samples and build manifest](results/three-way/arm64).
+
 ```sh
 export AS_SIMD_COHORT_SWAR=1
 export AS_SIMD_COHORT_DIR=build/cohort-three-way/$arch
