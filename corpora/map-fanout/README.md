@@ -1087,3 +1087,23 @@ sh corpora/map-fanout/build-three-channel.sh arm64-v8 arm64-jsc arm64-wago
 
 Use the three-channel capture and report commands above with these
 environment variables set.
+
+On M4 Max, the default profile used the shared SIMD select and GP
+hash chains. Rates are MiB/s per input stream. Ratios against plain
+and handwritten code each use their own paired medians.
+
+| Runtime | Input | Plain SIMD | as-simd | vs plain | vs handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 4,695 | 12,337 | 2.63× | 1.60× |
+| V8 | 1 MiB | 1,213 | 1,738 | 1.43× | 1.17× |
+| JavaScriptCore | 64 KiB | 6,535 | 12,447 | 1.90× | 1.00× |
+| JavaScriptCore | 1 MiB | 1,515 | 2,143 | 1.41× | 1.12× |
+| Wago | 64 KiB | 4,815 | 6,628 | 1.38× | 1.25× |
+| Wago | 1 MiB | 1,194 | 1,535 | 1.29× | 1.05× |
+
+At 64 KiB the shared loads and SIMD select also improved throughput
+over separately loading the GP words and computing the select on the
+GP side by 23% on V8 and 21% on JavaScriptCore. The host was on AC power
+with an active background VM and Spotlight indexing. Wago measured its
+six profiles in one rotating batch.
+[Paired samples](masked-three-channel-results).
