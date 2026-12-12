@@ -36,6 +36,12 @@ the module directory, payload directory, `check`, revision
 `227dfd64ddb3760ae8547eb69a27da38c6cd8676`, `twitter`, and a module
 profile.
 
+Enabling `AS_SIMD_WORD_ARITHMETIC=1` and `AS_SIMD_INLINE_WORDS=1` together
+increased SIMD-free serialization throughput from 140 to 165 MiB/s on
+V8 and 158 to 186 MiB/s on JavaScriptCore in separate paired runs.
+The corresponding parse rates went from 944 to 1,006 MiB/s and from
+917 to 1,003 MiB/s. [Packed fallback samples](packed-swar-results).
+
 ## Reproduce
 
 Use a sibling json-as checkout with dependencies installed, or set
@@ -50,6 +56,7 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: complete Twitter probes' --
   sh corpora/json-as/string-entry/measure-guarded.sh
 node corpora/json-as/string-entry/report-guarded.mjs "$out" "$out/results"
 node corpora/json-as/string-entry/report-guarded.mjs "$out" "$out/three-modes" three-modes
+node corpora/json-as/string-entry/report-guarded.mjs "$out" "$out/packed-swar" packed-swar
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD-free Twitter profile' -- \
   node corpora/json-as/profile-model.mjs "$out/twitter-swar.wasm" \
   "$out/upstream/assembly/__benches__/payloads/twitter.min.json" serialize "$out/twitter-swar.wat" 2400

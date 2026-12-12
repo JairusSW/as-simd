@@ -36,3 +36,7 @@ AS_SIMD_ENGINE=wago "$asc" "$existing/models/twitter.ts" --config none -O3 --exp
   --transform "./$existing/upstream/transform" --transform ./transform \
   -o "$out/twitter-swar.wasm" -t "$out/twitter-swar.wat"
 wasm-tools validate --features=-simd,-relaxed-simd "$out/twitter-swar.wasm"
+AS_SIMD_ENGINE=wago AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_INLINE_WORDS=1 \
+  "$asc" "$existing/models/twitter.ts" --config none -O3 --exportRuntime \
+  --transform "./$existing/upstream/transform" --transform ./transform -o "$out/twitter-swar-packed.wasm"
+wasm-tools validate --features=-simd,-relaxed-simd "$out/twitter-swar-packed.wasm"

@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [modules = "build/json-short-prefix", receipts = join(modules, "results"), comparison = "guarded"] =
   process.argv.slice(2);
-assert.ok(comparison === "guarded" || comparison === "three-modes");
+assert.ok(["guarded", "three-modes", "packed-swar"].includes(comparison));
 const input = readFileSync(join(modules, "upstream/assembly/__benches__/payloads/twitter.min.json"));
 const hash = data => createHash("sha256").update(data).digest("hex");
 const inputHash = hash(input);
@@ -17,10 +17,10 @@ const read = file => {
 };
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(node|bun)-([0-4]|swar)-forward\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(node|bun)-([0-4]|swar|swar-packed)-forward\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   const [, runtime, profile] = match;
-  const base = comparison === "guarded" ? "0" : "plain";
+  const base = comparison === "guarded" ? "0" : comparison === "three-modes" ? "plain" : "swar";
   const hashes = [base, profile].map(name => hash(readFileSync(join(modules, `twitter-${name}.wasm`))));
   const forward = read(file);
   const reverse = read(file.replace("-forward.", "-reverse."));
