@@ -143,11 +143,11 @@ function escapeLoop(loop: string): string | undefined {
   }`;
 }
 
-function copyPrefix(unicode: boolean): string {
+function copyPrefix(unicode: boolean, shortLoop?: string): string {
   const events = unicode
     ? "__jsonWordUnicodeEvents(a) | __jsonWordUnicodeEvents(b) | __jsonWordUnicodeEvents(c) | __jsonWordUnicodeEvents(d)"
     : "__jsonWordPairEvents(a, b, c, d)";
-  return `function __jsonWordCopy(): void {
+  const loop = `
     while (src <= end32) {
       const a = load<u64>(src);
       const b = load<u64>(src, 8);
@@ -157,11 +157,14 @@ function copyPrefix(unicode: boolean): string {
       __jsonStoreWordPair(dst, a, b, c, d);
       src += 32;
       dst += 32;
-    }
-  }`;
+    }`;
+  const body = shortLoop === undefined ? loop :
+    `if (src <= end && end - src >= 64) { ${loop} } else { ${shortLoop} }`;
+  return `function __jsonWordCopy(): void { ${body} }`;
 }
 
-const schedules = ["clean", "stream", "hybrid", "escape", "escape-mask", "escape-copy"] as const;
+const schedules = ["clean", "stream", "hybrid", "escape", "escape-mask", "escape-copy",
+  "escape-resume", "escape-unicode", "escape-tiered"] as const;
 type JsonStringWordSchedule = typeof schedules[number];
 
 export function isJsonStringWordSchedule(schedule: string): schedule is JsonStringWordSchedule {
@@ -169,8 +172,12 @@ export function isJsonStringWordSchedule(schedule: string): schedule is JsonStri
 }
 
 export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSchedule): boolean {
-  const packedMask = schedule === "escape" || schedule === "escape-mask";
-  const packedCopy = schedule === "escape" || schedule === "escape-copy";
+  const packedMask = schedule === "escape" || schedule === "escape-mask" ||
+    schedule === "escape-resume" || schedule === "escape-unicode" || schedule === "escape-tiered";
+  const packedUnicode = schedule === "escape" || schedule === "escape-copy" ||
+    schedule === "escape-unicode" || schedule === "escape-tiered";
+  const packedResume = schedule === "escape" || schedule === "escape-copy" ||
+    schedule === "escape-resume" || schedule === "escape-tiered";
   for (const source of parser.sources) {
     if (!source.normalizedPath.endsWith(suffix)) continue;
     const declarations = new Map<string, FunctionDeclaration>();
@@ -216,14 +223,15 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
       const entryStatements = schedule === "stream" ? [] : statements(cleanEntry.replace("JSON_WORD_ENTRY", "true"));
       const loopStatements = schedule === "clean" ? [] : statements(rangePrefix);
       if (!mediumStatements || !entryStatements || !loopStatements) return false;
-      if (packedMask || packedCopy) {
+      if (packedMask || packedUnicode || packedResume) {
         const unicode = declarations.get("copyCleanUnicode")?.body;
         const afterEscape = declarations.get("copyCleanAfterEscape")?.body;
         if (!(unicode instanceof BlockStatement) || !(afterEscape instanceof BlockStatement)) return false;
         const escape = escapeLoop(ASTBuilder.build(rangeBody.statements[6]));
         const replacement = escape && statements(escape);
         const unicodeLoop = statements(copyPrefix(true));
-        const escapedLoop = statements(copyPrefix(false));
+        const shortLoop = schedule === "escape-tiered" ? ASTBuilder.build(afterEscape.statements[1]) : undefined;
+        const escapedLoop = statements(copyPrefix(false, shortLoop));
         if (!replacement || !unicodeLoop || !escapedLoop) return false;
         const tokenizer = parse(escapeHelpers);
         for (let i = 0; i < 5; i++) {
@@ -232,10 +240,8 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
           parsed.push(node);
         }
         if (packedMask) rangeBody.statements.splice(6, 1, ...replacement);
-        if (packedCopy) {
-          unicode.statements.splice(1, 1, ...unicodeLoop);
-          afterEscape.statements.splice(1, 1, ...escapedLoop);
-        }
+        if (packedUnicode) unicode.statements.splice(1, 1, ...unicodeLoop);
+        if (packedResume) afterEscape.statements.splice(1, 1, ...escapedLoop);
       }
       mediumBody.statements.unshift(...mediumStatements);
       rangeBody.statements.unshift(...entryStatements);

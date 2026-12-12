@@ -134,11 +134,11 @@ function escapeLoop(loop) {
       ${packed}
   }`;
 }
-function copyPrefix(unicode) {
+function copyPrefix(unicode, shortLoop) {
     const events = unicode
         ? "__jsonWordUnicodeEvents(a) | __jsonWordUnicodeEvents(b) | __jsonWordUnicodeEvents(c) | __jsonWordUnicodeEvents(d)"
         : "__jsonWordPairEvents(a, b, c, d)";
-    return `function __jsonWordCopy(): void {
+    const loop = `
     while (src <= end32) {
       const a = load<u64>(src);
       const b = load<u64>(src, 8);
@@ -148,16 +148,23 @@ function copyPrefix(unicode) {
       __jsonStoreWordPair(dst, a, b, c, d);
       src += 32;
       dst += 32;
-    }
-  }`;
+    }`;
+    const body = shortLoop === undefined ? loop :
+        `if (src <= end && end - src >= 64) { ${loop} } else { ${shortLoop} }`;
+    return `function __jsonWordCopy(): void { ${body} }`;
 }
-const schedules = ["clean", "stream", "hybrid", "escape", "escape-mask", "escape-copy"];
+const schedules = ["clean", "stream", "hybrid", "escape", "escape-mask", "escape-copy",
+    "escape-resume", "escape-unicode", "escape-tiered"];
 export function isJsonStringWordSchedule(schedule) {
     return schedules.some(candidate => candidate === schedule);
 }
 export function lowerJsonStringWords(parser, schedule) {
-    const packedMask = schedule === "escape" || schedule === "escape-mask";
-    const packedCopy = schedule === "escape" || schedule === "escape-copy";
+    const packedMask = schedule === "escape" || schedule === "escape-mask" ||
+        schedule === "escape-resume" || schedule === "escape-unicode" || schedule === "escape-tiered";
+    const packedUnicode = schedule === "escape" || schedule === "escape-copy" ||
+        schedule === "escape-unicode" || schedule === "escape-tiered";
+    const packedResume = schedule === "escape" || schedule === "escape-copy" ||
+        schedule === "escape-resume" || schedule === "escape-tiered";
     for (const source of parser.sources) {
         if (!source.normalizedPath.endsWith(suffix))
             continue;
@@ -211,7 +218,7 @@ export function lowerJsonStringWords(parser, schedule) {
             const loopStatements = schedule === "clean" ? [] : statements(rangePrefix);
             if (!mediumStatements || !entryStatements || !loopStatements)
                 return false;
-            if (packedMask || packedCopy) {
+            if (packedMask || packedUnicode || packedResume) {
                 const unicode = declarations.get("copyCleanUnicode")?.body;
                 const afterEscape = declarations.get("copyCleanAfterEscape")?.body;
                 if (!(unicode instanceof BlockStatement) || !(afterEscape instanceof BlockStatement))
@@ -219,7 +226,8 @@ export function lowerJsonStringWords(parser, schedule) {
                 const escape = escapeLoop(ASTBuilder.build(rangeBody.statements[6]));
                 const replacement = escape && statements(escape);
                 const unicodeLoop = statements(copyPrefix(true));
-                const escapedLoop = statements(copyPrefix(false));
+                const shortLoop = schedule === "escape-tiered" ? ASTBuilder.build(afterEscape.statements[1]) : undefined;
+                const escapedLoop = statements(copyPrefix(false, shortLoop));
                 if (!replacement || !unicodeLoop || !escapedLoop)
                     return false;
                 const tokenizer = parse(escapeHelpers);
@@ -231,10 +239,10 @@ export function lowerJsonStringWords(parser, schedule) {
                 }
                 if (packedMask)
                     rangeBody.statements.splice(6, 1, ...replacement);
-                if (packedCopy) {
+                if (packedUnicode)
                     unicode.statements.splice(1, 1, ...unicodeLoop);
+                if (packedResume)
                     afterEscape.statements.splice(1, 1, ...escapedLoop);
-                }
             }
             mediumBody.statements.unshift(...mediumStatements);
             rangeBody.statements.unshift(...entryStatements);
