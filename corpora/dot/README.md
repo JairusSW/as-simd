@@ -253,3 +253,41 @@ Rates are MiB/s of input. The final ARM64 packed-arithmetic
 modules matched the measured automatic builds byte for byte.
 The tests include overflow, trap, overlap, and live scratch
 checks. [Raw samples](halfword-bias-results/arm64).
+
+### Packing a range-proven shifted result
+
+For a signed shift by 16, narrowing to i16 can take the selected
+bits directly. For smaller shifts of a constant halfword dot,
+the ARM64 packed-arithmetic profile bounds both signed products,
+applies the bias, and checks whether the result fits before the
+i32 shift and after it in i16. The transform still publishes the
+high word of each original shift before evaluating the next input,
+so a trap sees the same fallback scratch state.
+
+At 1 MiB on M4 Max, these rates are MiB/s of input. Each arrow
+compares the previous SWAR profile with the range-proven fusion.
+
+| Runtime | PCM shift and pack | Rounded stereo mix |
+| --- | ---: | ---: |
+| V8 | 4,630 → 9,969 | 3,055 → 4,774 |
+| JavaScriptCore | 5,295 → 11,728 | 3,437 → 5,244 |
+| Wago | 2,654 → 8,009 | 2,118 → 4,283 |
+
+The automatic shift-and-pack loop beat the handwritten SWAR
+loop on V8 and JavaScriptCore and reached 99% of its Wago rate.
+The rounded stereo loop reached 89–103% of handwritten SWAR.
+Plain SIMD remained faster. The shipping modules matched the
+measured automatic binaries, and the differential tests
+included an audio dot whose range still requires saturation.
+[Raw samples](shifted-narrow-results/arm64).
+
+The separate branchless clamp experiment helped unsigned Wago
+clipping by 68% at 1 MiB and lost 7–30% on the rounded stereo
+mix across the three runtimes. General branchless narrowing
+remains opt-in. [Branchless clamp samples](narrow-results/arm64).
+
+Set `AS_SIMD_WORD_NARROW32=0` to disable these rewrites,
+`shifts` for the range-proven path, or `1` for general branchless
+narrowing. Reuse the halfword build and measure commands above
+with `AS_SIMD_HALFWORD_SUITE=narrow-shifts` or `narrow` and a
+separate results directory.

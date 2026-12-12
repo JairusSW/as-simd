@@ -8,8 +8,14 @@ shift 4
 if [ "$#" -eq 0 ]; then set -- 65536 1048576; fi
 mkdir -p "$out"
 suite=constant-halfword-dots
-if [ "${AS_SIMD_HALFWORD_SUITE:-0}" = bias ]; then suite=biased-halfword-dots; fi
+case "${AS_SIMD_HALFWORD_SUITE:-0}" in
+  bias) suite=biased-halfword-dots ;;
+  narrow) suite=narrow-words ;;
+  narrow-shifts) suite=shifted-narrow-words ;;
+esac
 root="build/$suite/$arch"
+wagoSuite=$suite
+if [ "$suite" = shifted-narrow-words ]; then wagoSuite=narrow-words; fi
 for size do
   for order in forward reverse; do
     for runtime in node bun; do
@@ -24,7 +30,7 @@ for size do
       done
     done
     AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago" "$input" "$order" \
-      227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" \
+      227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$wagoSuite" \
       > "$out/$arch-$suite-wago-$order-$size.jsonl"
   done
 done
