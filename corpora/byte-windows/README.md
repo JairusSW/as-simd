@@ -75,6 +75,13 @@ measurement scripts above. The build directory becomes
 `build/rectangular-windows`, and the reporter takes `rows-wide`
 as its fourth argument. Rebuild the Wago runner to use its 5×5 oracle.
 
+At 1 MiB on M4 Max, four-vector groups reached **23,036–23,512 MiB/s**
+on V8 (8.17–8.27× plain SIMD) and **22,300–22,852 MiB/s** on
+JavaScriptCore (7.95–8.05×). The paired handwritten comparisons
+gave 1.26–1.28× on V8 and 1.32–1.35× on JavaScriptCore.
+Wago reached **12,225–12,374 MiB/s**, **4.32–4.34× plain SIMD** and
+**1.21× handwritten**. [M4 5×5 samples](rectangular-results).
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel
