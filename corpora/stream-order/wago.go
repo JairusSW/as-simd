@@ -108,7 +108,8 @@ func main() {
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
-	mapJoin := len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
+	mapDiamond := len(os.Args) == 6 && os.Args[5] == "map-outputs-diamond"
+	mapJoin := mapDiamond || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	aliasFirst := outputAlias == "first-input"
 	alignmentInPlace := len(os.Args) == 6 && os.Args[5] == "alignment-in-place"
@@ -282,6 +283,9 @@ func main() {
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
 			kernels = []string{"stereoLevelMix", "frameHighlightChanges"}
+		case "map-outputs-diamond":
+			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}
+			kernels = []string{"stereoClippingBands", "frameExposureBand"}
 		case "map-outputs-statistics":
 			profiles = []string{"plain", "control", "hand4", "packed", "default"}
 			kernels = []string{"pcmMixStatistics", "lumaBlendStatistics"}
@@ -667,6 +671,10 @@ func main() {
 		outSize = 3 * length
 		allocation = 6 * length
 	}
+	if mapDiamond {
+		outSize = 4 * length
+		allocation = 7 * length
+	}
 	if phase >= 0 {
 		allocation += 63
 	}
@@ -723,6 +731,10 @@ func main() {
 					return []uint64{v.args[1], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
 				}
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[1], v.args[2], v.args[3]}
+			}
+			if mapDiamond {
+				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[0] + uint64(2*length),
+					v.args[0] + uint64(3*length), v.args[1], v.args[2], v.args[3]}
 			}
 			if mapJoin {
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[0] + uint64(2*length), v.args[1], v.args[2], v.args[3]}

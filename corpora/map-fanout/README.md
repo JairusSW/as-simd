@@ -225,6 +225,53 @@ unset to the timed modules byte for byte. For `staged`, time all three engines a
 `WAGO_STREAM_REVISION` for both the timing script and reporter.
 Extract the raw archive into the results directory to replay a capture.
 
+### Four-pass fork and join
+
+The four-pass matcher follows an intermediate through two branches to a
+final join. The join must read at least two earlier outputs and transitively
+depend on all four passes. The fused loop forwards the intermediate and
+both branches through vector locals while storing every output. The
+four-vector group reads eight source vectors and writes sixteen outputs.
+The source compares stereo clipping bands and a luma exposure band against
+plain SIMD, handwritten four-vector fusion, and the previous optimizer.
+
+The first version fused all eligible sizes. At 4 KiB, it beat the previous
+JavaScript profiles by 30–33%, then lost 9–11% at 1 MiB. The ARM64 speed
+profiles now select four-pass fusion from 1 to 4 KiB, inclusive. They
+retain the previous optimizer's partial fusion outside that range and
+when the complete-span guard rejects a call.
+[Unbounded comparison](forward-results/arm64-diamond).
+
+The following are paired 4 KiB throughput rates in MiB/s on M4 Max.
+Each arrow compares the prior optimizer with the adaptive build.
+
+| Runtime | Stereo clipping bands | Frame exposure band |
+| --- | ---: | ---: |
+| V8 | 18,573 → 24,660 | 18,667 → 24,359 |
+| JavaScriptCore | 19,761 → 26,276 | 20,044 → 26,656 |
+| Wago | 7,272 → 7,769 | 7,311 → 7,654 |
+
+At 4 KiB, the adaptive builds reached 2.12–2.32× plain SIMD on V8 and
+JavaScriptCore and 1.30–1.34× on Wago. The direct handwritten comparisons
+reached 0.99–1.02× on V8 and JavaScriptCore and 0.96× on Wago. At 1 MiB
+all six results stayed within 3% of the prior optimizer. At 128 bytes the
+frame workload lost 8.8% on V8 and 5.2% on JavaScriptCore. JavaScriptCore's
+4,112-byte frame rate lost 11.8%, with one order down 21.8% and the other
+down 0.6%. Timing ran on AC with background processes recorded in the
+receipts.
+[Adaptive comparison and raw timings](forward-results/arm64-diamond-adaptive).
+
+Use the three-pass commands above with `AS_SIMD_FORWARD_JOIN_PROFILE`
+set to `diamond` or `diamond-adaptive`, and substitute `--diamond` in
+the measurement and report commands. Use Wago revision
+`40aa8e2f4d6be40040bc2dca142cf85482c389a0` and export it as
+`WAGO_STREAM_REVISION`. The adaptive capture uses 128, 1008, 1024, 4096,
+4112, 65536, and 1048576 bytes. The build verifies the ARM64 default Wasm
+against the measured adaptive artifacts and checks every output with scalar
+oracles, tails, aliases, and partial writes before traps. Set
+`AS_SIMD_MAP_FORWARD_JOIN=1` to preserve the previous three-pass limit,
+`4` for the unbounded four-pass schedule, or `0` to disable joining.
+
 ### Forwarding output into statistics
 
 The statistics experiment keeps the same output stores and feeds peak

@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["--direct", "--preset", "--join", "--statistics", "--fingerprint", "--fingerprint-sources",
+  ["--direct", "--preset", "--join", "--diamond", "--statistics", "--fingerprint", "--fingerprint-sources",
     "--fingerprint-pipeline", "--fingerprint-float", "--fingerprint-fallback", "--fingerprint-lanes", "--fingerprint-fused",
     "--fingerprint-scratch", "--fingerprint-three-channel"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -20,7 +20,8 @@ const floatScratch = mode === "--fingerprint-scratch";
 const threeChannel = mode === "--fingerprint-three-channel";
 const floating = mode === "--fingerprint-float" || fallback || floatLanes || floatFused || floatScratch;
 const fingerprint = mode === "--fingerprint" || sharedSources || pipeline || floating || threeChannel;
-const joined = mode === "--join";
+const diamond = mode === "--diamond";
+const joined = mode === "--join" || diamond;
 const statistics = mode === "--statistics";
 const extended = joined || statistics;
 const profiles = threeChannel
@@ -52,6 +53,8 @@ const kernels = threeChannel
   ? ["signalFingerprint"]
   : fingerprint
   ? ["previewFingerprint", "mixFingerprint"]
+  : diamond
+  ? ["stereoClippingBands", "frameExposureBand"]
   : joined
   ? ["stereoLevelMix", "frameHighlightChanges"]
   : statistics
@@ -74,7 +77,7 @@ for (const file of readdirSync(results)) {
   const bytes = Number(size);
   const roundBytes = fallback || floatLanes || floatFused || floatScratch || threeChannel ? 8388608 :
     mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432;
-  const calls = roundBytes / bytes;
+  const calls = Math.max(1, Math.floor(roundBytes / bytes));
   const inputMiB = calls * bytes / 1048576;
   const modules = fingerprint ? process.env.AS_SIMD_FINGERPRINT_MODULES ??
     (threeChannel ? "build/map-fanout/three-channel" :

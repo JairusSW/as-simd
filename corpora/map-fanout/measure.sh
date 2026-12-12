@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline|--fingerprint-float|--fingerprint-fallback|--fingerprint-lanes|--fingerprint-fused|--fingerprint-scratch|--fingerprint-three-channel) shift ;; esac
+case "$mode" in --direct|--preset|--join|--diamond|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline|--fingerprint-float|--fingerprint-fallback|--fingerprint-lanes|--fingerprint-fused|--fingerprint-scratch|--fingerprint-three-channel) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -18,6 +18,10 @@ elif [ "$mode" = --join ]; then
   candidate=default
   suite=map-outputs-join
   outputs=3
+elif [ "$mode" = --diamond ]; then
+  candidate=default
+  suite=map-outputs-diamond
+  outputs=4
 elif [ "$mode" = --statistics ]; then
   candidate=default
   suite=map-outputs-statistics
@@ -127,7 +131,7 @@ for size in "$@"; do
     elif [ "$mode" = --fingerprint-sources ]; then
       pairs="plain:word-gather plain:word-extract words:word-gather words:word-extract word-pack:word-extract hand-gather:word-gather"
       round=33554432
-    elif [ "$mode" = --join ]; then
+    elif [ "$mode" = --join ] || [ "$mode" = --diamond ]; then
       pairs="plain:default control:default hand4:default interleaved:default"
       round=33554432
     elif [ "$mode" = --statistics ]; then
@@ -146,7 +150,7 @@ for size in "$@"; do
       first=$dir/${pair%:*}.wasm
       second=$dir/${pair#*:}.wasm
       label=${pair#*:}
-      case "$mode" in --direct|--preset|--join|--statistics) label=${pair%:*} ;; esac
+      case "$mode" in --direct|--preset|--join|--diamond|--statistics) label=${pair%:*} ;; esac
       case "$mode" in --fingerprint*)
         label=${pair%:*}-to-${pair#*:}
       ;; esac

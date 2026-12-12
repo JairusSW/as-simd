@@ -64,8 +64,28 @@ function checkSignal(bytes, left, right, a, b, count, c) {
   }
 }
 
+function checkDiamond(name, bytes, dst, mid, lo, hi, a, b, count) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const clamp16 = value => Math.max(-32768, Math.min(32767, value));
+  const audio = name === "stereoClippingBands";
+  const load = (ptr, offset) => audio
+    ? view.getInt16(ptr + offset - base, true)
+    : view.getUint8(ptr + offset - base);
+  for (let offset = 0; offset < count * 16; offset += audio ? 2 : 1) {
+    const x = load(a, offset), y = load(b, offset);
+    const seed = audio ? clamp16(x + y) : (x + y + 1) >> 1;
+    const low = audio ? Math.min(seed, 8192) : seed > 96 ? 255 : 0;
+    const high = audio ? Math.max(seed, -8192) : seed > 159 ? 255 : 0;
+    assert.equal(load(mid, offset), seed);
+    assert.equal(load(lo, offset), low);
+    assert.equal(load(hi, offset), high);
+    assert.equal(load(dst, offset), audio ? clamp16(high - low) : low & ~high);
+  }
+}
+
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
   "previewFingerprint", "mixFingerprint", "signalFingerprint", "stereoLevelMix", "frameHighlightChanges",
+  "stereoClippingBands", "frameExposureBand",
   "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "forwardRawHalfwordCount",
   "threeChannelFingerprint", "mixedBitselect"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
@@ -74,7 +94,14 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
   const left = base + 40011;
   const right = base + 60019;
   const c = base + 80023;
+  const diamond = plain.instance.exports[name].length === 7;
   const threeInputs = name === "threeChannelFingerprint" || name === "mixedBitselect";
+  if (diamond) {
+    const args = [base + 100031, c, left, right, a, b, 129];
+    const [trap, bytes] = run(plain, name, args);
+    assert.ok(!trap);
+    checkDiamond(name, bytes, ...args);
+  }
   if (name === "signalFingerprint" || name === "threeChannelFingerprint") {
     const count = 129;
     const sources = threeInputs ? [a, b, c] : [a, b];
@@ -110,11 +137,19 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
       [dst, left, last + 1, a, b], [last + 1, left, right, a, b],
       [dst, left, right, a, 0xfffffff8],
     ];
+    const scratch = base + 100031;
+    const diamondLayouts = [
+      ...joinLayouts.map(([d, lo, hi, x, y]) => [d, scratch, lo, hi, x, y]),
+      [dst, a, left, right, a, b], [dst, a + 1, left, right, a, b],
+      [dst, left, left, right, a, b], [dst, left + 2, left, right, a, b],
+      [dst, last, left, right, a, b], [dst, last + 1, left, right, a, b],
+      [dst, 0xfffffff8, left, right, a, b],
+    ];
     const threeInputLayouts = [...layouts.map(layout => [...layout, c]),
       [left, right, a, b, a], [left, right, a, b, b + 3],
       [c, right, a, b, c], [left, c, a, b, c], [left, c + 3, a, b, c],
       [left, right, a, b, last], [left, right, a, b, last + 1], [left, right, a, b, 0xfffffff8]];
-    const shapes = threeInputs ? threeInputLayouts : plain.instance.exports[name].length === 6
+    const shapes = diamond ? diamondLayouts : threeInputs ? threeInputLayouts : plain.instance.exports[name].length === 6
       ? joinLayouts : name === "liveThree" ? edgeLayouts : layouts;
     for (const layout of shapes) {
       if (ownedMemory && layout.some(ptr => ptr < base || ptr + count * 16 > limit)) continue;

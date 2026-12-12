@@ -17,7 +17,7 @@ assert.ok(
 const roundBytes = Number(process.argv[6] ?? 33554432);
 assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
-assert.ok(outputSpans === 1 || outputSpans === 2 || outputSpans === 3);
+assert.ok([1, 2, 3, 4].includes(outputSpans));
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
 const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
 const phase = phaseText === undefined ? undefined : Number(phaseText);
@@ -94,6 +94,9 @@ for (const [name, fn] of Object.entries(variants[0].exports)) {
         }
         assert.equal(outputSpans, 3, name);
         return () => exports[name](dst, dst + length, dst + length * 2, base, secondSource, blocks);
+      case 7:
+        assert.equal(outputSpans, 4, name);
+        return () => exports[name](dst, dst + length, dst + length * 2, dst + length * 3, base, secondSource, blocks);
       default: throw new Error(`unsupported benchmark arity for ${name}`);
     }
   });

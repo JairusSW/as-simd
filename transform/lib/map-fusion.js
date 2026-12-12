@@ -361,13 +361,17 @@ function outputMaps(children, start, first, limit, forward, closeTemporaries) {
         if (forward ? !previous && !forward.joinLimit : previous || !next.sources.some(src => sources.has(src)))
             break;
         const ancestry = previous | (1 << stages.length);
+        const complete = ancestry === (1 << (stages.length + 1)) - 1;
+        const fourPassJoin = forward?.joinLimit === 4 && stages.length === 3 && complete &&
+            new Set(next.sources.filter(src => outputs.has(src))).size >= 2;
         stages.push(next);
         outputs.set(next.dst, ancestry);
         for (const src of next.sources)
             sources.add(src);
         chain &&= previous !== 0;
-        const stageLimit = chain || !forward ? limit : forward.joinLimit;
-        if (stages.length <= stageLimit && (!forward || chain || ancestry === (1 << stages.length) - 1))
+        const stageLimit = chain || !forward ? limit :
+            forward.fourClosedOnly ? Math.min(forward.joinLimit, 3) : forward.joinLimit;
+        if (fourPassJoin || (stages.length <= stageLimit && (!forward || chain || complete)))
             matched = stages.length;
     }
     return stages.slice(0, matched);
@@ -829,7 +833,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const armForward = nativeForward && target === "arm64";
         const armOrdinary = armForward && engine !== "jsc";
         const x64Ordinary = nativeForward && target === "x64" && (engine === "v8" || engine === "jsc");
-        const tunedJoin = nativeForward && (join === undefined || join === "1");
+        const adaptiveFour = nativeForward && (join === "adaptive" || (join === undefined && armForward));
+        const tunedJoin = nativeForward && (join === undefined || join === "1" || join === "4" || adaptiveFour);
         this.tunedForwardReduction = nativeBuild && (knownEngine || engine === undefined) && reduction === undefined;
         this.forwardReduction = reduction === "1" || reduction === "pack" || reduction === "batch-sum" ? reduction :
             this.tunedForwardReduction ? (target === "arm64" ? knownEngine ? "batch-sum" : "pack" : "1") : undefined;
@@ -838,12 +843,14 @@ export class VectorMapFusion extends ExpressionRewriter {
         if (forward === "1" || forward === "grouped" || forward === "staged") {
             this.forwardSchedule = {
                 mode: forward === "staged" ? "forward-staged" : forward === "grouped" ? "forward-group" : "forward",
-                limit: 4, joinLimit: join === "1" ? 4 : 0, ordinary: "always",
+                limit: 4, joinLimit: join === "1" || join === "4" ? 4 : 0, ordinary: "always",
             };
         }
         else if (armOrdinary || x64Ordinary || tunedJoin || this.tunedForwardReduction) {
             this.forwardSchedule = {
-                mode: "forward-group", limit: 2, joinLimit: tunedJoin ? 3 : 0,
+                mode: "forward-group", limit: 2, joinLimit: tunedJoin ? join === "4" || adaptiveFour ? 4 : 3 : 0,
+                fourClosedOnly: true,
+                adaptiveFour,
                 interleaveJoin: target === "x64" && engine === "wago",
                 aliasOrdinary: x64Ordinary && aliases === undefined,
                 ordinary: x64Ordinary || (armForward && engine === "wago") ? "always" :
@@ -882,7 +889,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             this.outputSchedule = { choice: outputSetting, minBlocks: 4, limit: 4 };
         }
     }
-    rewrite(expr) {
+    rewrite(expr, maximumJoin) {
         const block = node(expr, b.BlockId);
         if (!block || block.children.length < 4)
             return expr;
@@ -921,12 +928,14 @@ export class VectorMapFusion extends ExpressionRewriter {
             const end = mappedEnd + 3 * reductions.length;
             if (stages.length === 1 && !reductions.length) {
                 if (this.forwardSchedule && !first.temporaries.size) {
-                    const { mode, limit, joinLimit, interleaveJoin, aliasOrdinary, ordinary } = this.forwardSchedule;
+                    const { mode, limit, joinLimit, fourClosedOnly, adaptiveFour, interleaveJoin, aliasOrdinary, ordinary } = this.forwardSchedule;
                     const next = ordinary === "shared-input" || this.forwardAliases === "shared-input"
                         ? mapLoop(children[i + 2], children[i + 3]) : undefined;
                     const sharedInput = next?.sources.some(src => src !== first.dst && first.sources.includes(src)) ?? false;
                     const exactAliases = this.forwardAliases === "always" || (this.forwardAliases === "shared-input" && sharedInput);
-                    const outputs = outputMaps(children, i, first, limit, { exactAliases, joinLimit });
+                    const outputs = outputMaps(children, i, first, limit, {
+                        exactAliases, joinLimit: Math.min(joinLimit, maximumJoin ?? joinLimit), fourClosedOnly,
+                    });
                     if (outputs.length > 1) {
                         const outputEnd = i + outputs.length * 2;
                         let tail = this.forwardReduction
@@ -939,7 +948,10 @@ export class VectorMapFusion extends ExpressionRewriter {
                             const schedule = joined && interleaveJoin ? "forward" :
                                 mode === "forward-staged" && (outputs.length < 3 || tail.length) ? "forward-group" : mode;
                             const allowAliases = exactAliases || (aliasOrdinary === true && !joined && !tail.length);
-                            merged.push(this.fuseOutputs(outputs, children.slice(i, forwardEnd), schedule, allowAliases, tail));
+                            const original = children.slice(i, forwardEnd);
+                            const adaptive = adaptiveFour && outputs.length === 4;
+                            const fallback = adaptive ? [this.rewrite(this.module.block(null, original), 3)] : original;
+                            merged.push(this.fuseOutputs(outputs, fallback, schedule, allowAliases, tail, adaptive));
                             this.rewrites++;
                             i = forwardEnd - 1;
                             continue;
@@ -1033,7 +1045,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         return reductions;
     }
-    fuseOutputs(stages, original, schedule, exactAliases = false, reductions = []) {
+    fuseOutputs(stages, original, schedule, exactAliases = false, reductions = [], adaptive = false) {
         const m = this.module;
         const { blocks, label } = stages[0];
         const { indices, offsets } = loopLocals([...stages, ...reductions]);
@@ -1261,7 +1273,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             return steps;
         };
         const run = (width, suffix) => {
-            const loop = label + "-as-simd-outputs-" + suffix;
+            const loop = label + (adaptive ? "-four" : "") + "-as-simd-outputs-" + suffix;
             const enough = () => m.i32.ge_u(get(remaining), c(width));
             const steps = groupForward && width > 1 ? (stagedForward ? emitStages(width) : emitGroup(width)) :
                 pipelineWords && useWords && width > 1 ? emitWordPipeline(width) :
@@ -1290,7 +1302,9 @@ export class VectorMapFusion extends ExpressionRewriter {
         ]);
         const minBlocks = forward ? 8 :
             schedule === this.outputSchedule.x64WordPipeline ? 4 : this.outputSchedule.minBlocks;
-        const guard = m.if(m.i32.ge_u(get(blocks), c(minBlocks)), m.block(null, [
+        const size = adaptive ? m.i32.le_u(m.i32.sub(get(blocks), c(64)), c(256 - 64)) :
+            m.i32.ge_u(get(blocks), c(minBlocks));
+        const guard = m.if(size, m.block(null, [
             m.local.set(span, m.i64.shl(extend(blocks), m.i64.const(4))),
             m.local.set(capacity, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
             checks.reduce((a, d) => m.i32.and(a, d)),
