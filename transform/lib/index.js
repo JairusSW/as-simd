@@ -70,7 +70,8 @@ export default class AsSimdTransform extends Transform {
         const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
         const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
         const armWago = simdTarget() === "arm64" && engine === "wago";
-        const utfPrefix = process.env["AS_SIMD_UTF_SUPPLEMENTARY"] ??
+        const utfPrefixSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY"];
+        const utfPrefix = utfPrefixSetting ??
             (armJs ? "hybrid-dot" : armWago && speedProfile ? "dot" : "0");
         const jsonStructural = jsonStructuralSetting ??
             (speedProfile ? armJs ? "bits" : armWago ? "sparse" : undefined : undefined);
@@ -117,8 +118,11 @@ export default class AsSimdTransform extends Transform {
             (fastArmJsc || (armWago && speedProfile) ? "1" : "0");
         const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ? encodeSetting
             : encodeSetting === "1" ? "points" : undefined;
+        const groupSetting = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GROUP"] ??
+            (armWago && speedProfile && utfPrefixSetting === undefined ? "pair" : "single");
+        const pairedUtf = packing !== undefined && groupSetting === "pair";
         if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary)) {
-            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary) &&
+            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary, pairedUtf) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled UTF transcoding runs");
         }

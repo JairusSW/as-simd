@@ -109,7 +109,34 @@ function mixedGroup(simdCount: number): string {
   `;
 }
 
-const helpers = (biased: boolean, packing?: SupplementaryPacking) => `
+function pairedGroup(): string {
+  const offsets = Array.from({ length: 7 }, (_, index) => index * 16);
+  const points = offsets.map(offset => "p" + offset);
+  return `
+  // Preserve two original 60-byte checkpoints. The last point is only
+  // lookahead, and a failed probe lets the single-window loop restart here.
+  while (len - pos >= 140) {
+    const ptr = src + <usize>pos;
+    ${offsets.map(offset => `const v${offset} = v128.load(ptr, ${offset});`).join("\n    ")}
+    const tail = load<u64>(ptr, 112);
+    const lookahead = load<u32>(ptr, 120);
+    const wordTags = (tail ^ 0x808080f0808080f0) | <u64>(lookahead ^ 0x808080f0);
+    if ((wordTags & 0xc0c0c0f8c0c0c0f8) != 0) break;
+    if (v128.any_true(${orTree(offsets.map(offset => `__asSimdUtfShape(v${offset})`))})) break;
+    ${offsets.map(offset => `const p${offset} = __asSimdUtfCodePoints(v${offset});`).join("\n    ")}
+    const tailPoints = __asSimdUtfWordPoints(tail);
+    const lastPoint = <u32>__asSimdUtfWordPoints(<u64>lookahead);
+    if (((tailPoints | <u64>lastPoint) & 0xfff00000fff00000) != 0 ||
+        v128.any_true(v128.and(${orTree(points)}, i32x4.splat(0xfff00000)))) break;
+    const out = dst + <usize>pos;
+    ${offsets.map(offset => `v128.store(out, __asSimdUtfPair(p${offset}), ${offset});`).join("\n    ")}
+    store<u64>(out, __asSimdUtfWordPairs(tailPoints), 112);
+    pos += 120;
+  }
+`;
+}
+
+const helpers = (biased: boolean, packing: SupplementaryPacking | undefined, paired: boolean) => `
 @inline function __asSimdUtfShape(input: v128): v128 {
   return v128.xor(v128.and(input, i32x4.splat(0xc0c0c0f8)), i32x4.splat(0x808080f0));
 }
@@ -151,6 +178,7 @@ function __asSimdUtfPrefix(src: usize, len: i32, dst: usize): i32 {
       load<u64>(shuffle, 8) != 0x0000000008090a0b) return 0;
 
   let pos = 0;
+  ${paired ? pairedGroup() : ""}
   while (len - pos >= 80) {
     const ptr = src + <usize>pos;
     ${wordGroupStart(packing) < 4 ? mixedGroup(wordGroupStart(packing)) : `
@@ -178,7 +206,7 @@ function __asSimdUtfPrefix(src: usize, len: i32, dst: usize): i32 {
   }
   return pos;
 }
-${wordGroupStart(packing) < 4 ? wordCodePoints : ""}
+${paired || wordGroupStart(packing) < 4 ? wordCodePoints : ""}
 `;
 
 const dispatch = `
@@ -360,6 +388,7 @@ export function scheduleSupplementaryUtf(
   packing?: SupplementaryPacking,
   continuation?: ContinuationSchedule,
   encode?: UtfEncodeSchedule,
+  paired = false,
 ): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
@@ -406,14 +435,14 @@ export function scheduleSupplementaryUtf(
   const entry = placement === "entry" || placement === "adaptive";
   const reentry = placement !== "entry" && placement !== "off";
   const supplementary = entry || reentry;
-  const helperCount = wordGroupStart(packing) < 4 ? 6 : 4;
+  const helperCount = paired || wordGroupStart(packing) < 4 ? 6 : 4;
   const supplementaryCount = supplementary ? helperCount + Number(entry) + Number(reentry) : 0;
   const fixedHelpers = fixedWidth ? (two ? 3 : 1) : 0;
   const fixedSource = !fixedWidth ? "" : two
     ? fixedTwoDispatch(wholeWindow, fixedWidth.endsWith("-mixed"), fixedWidth.endsWith("-probe"))
     : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
   const source = new Source(SourceKind.User, owner.normalizedPath,
-    (supplementary ? helpers(placement === "fused" || packing !== undefined, packing) : "") +
+    (supplementary ? helpers(placement === "fused" || packing !== undefined, packing, paired) : "") +
     (entry ? dispatch : "") + (reentry ? resume(earlyResume) : "") +
     fixedSource + (words ? wordContinuation(continuation) : "") + (gate ? sharedUtfGate : ""));
   const tokenizer = new Tokenizer(source);
