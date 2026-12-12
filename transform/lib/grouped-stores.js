@@ -199,14 +199,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             operation = addresses.rewriteStore(operation);
         const copy = b.getExpressionInfo(operation);
         if (update) {
-            const { op, left, right } = b.getExpressionInfo(copy.value);
+            const { op, original: input, delta: change } = sparseOperands(m, copy.value, update);
             const slot = raw._BinaryenFunctionAddVar(func, b.v128);
-            const deltaInput = deltaPointer === undefined ? (update.side === "left" ? right : left) :
+            const deltaInput = deltaPointer === undefined ? change :
                 m.v128.load(i * 16, 1, get(deltaPointer));
             compute.push(m.local.set(slot, deltaInput));
             deltas.push(slot);
             const delta = m.local.get(slot, b.v128);
-            const original = deltaPointer === undefined ? (update.side === "left" ? left : right) :
+            const original = deltaPointer === undefined ? input :
                 m.v128.load(copy.offset, 1, m.copyExpression(copy.ptr));
             raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op, update.side === "left" ? original : delta, update.side === "left" ? delta : original));
             stores.push(operation);
@@ -365,7 +365,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
     const inRange = maxBlocks === undefined ? minimum :
         m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
-    if (adaptiveSparse) {
+    if (adaptiveSparse && update) {
         const quarter = () => m.i32.shr_u(getCount(), m.i32.const(2));
         const probes = [m.i32.const(0), ...[16, 32, 48].map(scale => m.i32.mul(quarter(), m.i32.const(scale)))];
         let sampleDelta;
@@ -374,8 +374,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             const indexed = new EndIndexedAddresses(m, strides, position);
             sampleDelta = offset => {
                 const sample = b.getExpressionInfo(indexed.rewriteStore(m.copyExpression(body[0])));
-                const value = b.getExpressionInfo(sample.value);
-                const delta = update?.side === "left" ? value.right : value.left;
+                const { delta } = sparseOperands(m, sample.value, update);
                 return m.block(null, [m.local.set(position, offset), m.v128.any_true(delta)], b.i32);
             };
         }
@@ -401,6 +400,16 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         ]) : loop),
     ]));
 }
+function sparseOperands(m, expr, update) {
+    const value = b.getExpressionInfo(expr);
+    const original = value[update.side];
+    const delta = update.side === "left" ? value.right : value.left;
+    if (!update.nested)
+        return { op: value.op, original, delta };
+    const inner = b.getExpressionInfo(original);
+    const other = update.nested === "left" ? inner.right : inner.left;
+    return { op: value.op, original: inner[update.nested], delta: m.v128.xor(other, delta) };
+}
 function sparseUpdate(expr, dst, dynamicAlias) {
     const value = b.getExpressionInfo(expr);
     if (value.id !== b.BinaryId)
@@ -421,6 +430,17 @@ function sparseUpdate(expr, dst, dynamicAlias) {
         return { side: "left" };
     if (eitherOperand && right === dst)
         return { side: "right" };
+    if (value.op === b.XorVec128) {
+        for (const side of ["left", "right"]) {
+            const inner = b.getExpressionInfo(value[side]);
+            if (inner.id !== b.BinaryId || inner.op !== b.XorVec128)
+                continue;
+            if (source(inner.left) === dst)
+                return { side, nested: "left" };
+            if (source(inner.right) === dst)
+                return { side, nested: "right" };
+        }
+    }
     if (dynamicAlias && left !== undefined && right !== undefined)
         return { side: "left", alias: { destination: left, delta: right, either: eitherOperand } };
     return undefined;
