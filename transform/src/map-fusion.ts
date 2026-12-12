@@ -351,13 +351,13 @@ function sharedWordMap(expr: number, arithmetic: boolean, locals = new Set<numbe
     sharedWordMap(op.left, arithmetic, locals) && sharedWordMap(op.right, arithmetic, locals);
 }
 
-function containsWordMultiply(expr: number): boolean {
+function wordMultiplyCount(expr: number): number {
   const tee = node<b.LocalSetInfo>(expr, b.LocalSetId);
-  if (tee) return containsWordMultiply(tee.value);
+  if (tee) return wordMultiplyCount(tee.value);
   const shift = node<b.SIMDShiftInfo>(expr, b.SIMDShiftId);
-  if (shift) return containsWordMultiply(shift.vec);
+  if (shift) return wordMultiplyCount(shift.vec);
   const op = node<b.BinaryInfo>(expr, b.BinaryId);
-  return !!op && (op.op === b.MulVecI64x2 || containsWordMultiply(op.left) || containsWordMultiply(op.right));
+  return op ? Number(op.op === b.MulVecI64x2) + wordMultiplyCount(op.left) + wordMultiplyCount(op.right) : 0;
 }
 
 function mapWord(m: b.Module, expr: number, lane: number, load: () => number,
@@ -457,6 +457,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     minBlocks: number;
     limit: number;
     wordMultiply?: "words" | "word-gather";
+    extractWordChains?: boolean;
   };
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
@@ -534,8 +535,9 @@ export class VectorMapFusion extends ExpressionRewriter {
     if (tuneOutputs && target === "x64") {
       this.outputSchedule = { choice: "4", minBlocks: 64, limit: 2,
         wordMultiply: engine === "jsc" ? "words" : undefined };
-    } else if (tuneOutputs && target === "arm64" && engine === "v8") {
-      this.outputSchedule = { choice: undefined, minBlocks: 64, limit: 2, wordMultiply: "word-gather" };
+    } else if (tuneOutputs && target === "arm64" && (engine === "v8" || engine === "jsc")) {
+      this.outputSchedule = { choice: undefined, minBlocks: 64, limit: 2,
+        wordMultiply: engine === "v8" ? "word-gather" : undefined, extractWordChains: true };
     } else {
       this.outputSchedule = { choice: outputSetting, minBlocks: 4, limit: 4 };
     }
@@ -546,8 +548,9 @@ export class VectorMapFusion extends ExpressionRewriter {
     if (!block || block.children.length < 4) return expr;
     const { children } = block;
     const merged: number[] = [];
-    const { choice, limit, wordMultiply } = this.outputSchedule;
-    const close = wordMultiply || (choice && wordOutputSchedules.has(choice)) ? this.closeTemporaries : undefined;
+    const { choice, limit, wordMultiply, extractWordChains } = this.outputSchedule;
+    const automaticWords = wordMultiply || extractWordChains;
+    const close = automaticWords || (choice && wordOutputSchedules.has(choice)) ? this.closeTemporaries : undefined;
     for (let i = 0; i < children.length; ++i) {
       const first = mapLoop(children[i], children[i + 1], close);
       if (!first || !invariantBases([first])) {
@@ -600,14 +603,10 @@ export class VectorMapFusion extends ExpressionRewriter {
             }
           }
         }
-        if (wordMultiply || (choice !== undefined && outputSchedules.has(choice))) {
+        if (automaticWords || (choice !== undefined && outputSchedules.has(choice))) {
           const outputs = outputMaps(children, i, first, limit, undefined, close);
           if (outputs.length > 1) {
-            const words = wordMultiply &&
-              (wordMultiply !== "word-gather" || new Set(outputs.flatMap(stage => stage.sources)).size === 1) &&
-              outputs.some(stage => !sharedWordMap(stage.value, true)) &&
-              outputs.some(stage => sharedWordMap(stage.value, true) && containsWordMultiply(stage.value));
-            const selected = words ? wordMultiply : choice;
+            const selected = automaticWords ? this.selectWordSchedule(outputs) ?? choice : choice;
             if (selected && (!outputs.some(stage => stage.temporaries.size) || wordOutputSchedules.has(selected))) {
               merged.push(this.fuseOutputs(outputs, children.slice(i, i + outputs.length * 2), selected));
               this.rewrites++;
@@ -624,6 +623,26 @@ export class VectorMapFusion extends ExpressionRewriter {
       i = end - 1;
     }
     return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
+  }
+
+  private selectWordSchedule(outputs: readonly MapLoop[]): string | undefined {
+    const { wordMultiply, extractWordChains } = this.outputSchedule;
+    const vectorSources = new Set<number>();
+    const wordStages: MapLoop[] = [];
+    for (const stage of outputs) {
+      if (sharedWordMap(stage.value, true)) wordStages.push(stage);
+      else for (const src of stage.sources) vectorSources.add(src);
+    }
+    if (!vectorSources.size || !wordStages.length) return;
+    const multiplied = wordStages.map(stage => wordMultiplyCount(stage.value));
+    if (wordMultiply && multiplied.some(count => count > 0) &&
+        (wordMultiply !== "word-gather" || new Set(outputs.flatMap(stage => stage.sources)).size === 1))
+      return wordMultiply;
+    // Extract from the vector loads already needed by the SIMD path.
+    if (extractWordChains && wordStages.every(stage => stage.sources.every(src => vectorSources.has(src))) &&
+        wordStages.some((stage, i) => stage.temporaries.size && multiplied[i] >= 2))
+      return "word-extract";
+    return undefined;
   }
 
   private forwardedStatistics(outputs: readonly MapLoop[], reductions: readonly ReductionLoop[]): boolean {

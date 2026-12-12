@@ -69,13 +69,23 @@ for target in "$@"; do
       rg -q 'i64\.shr_u' "$dir/$profile.wat"
     fi
   done
-  case "$target" in
-    x64-jsc) awk '
+  case "$target-$shifted" in
+    arm64-v8-2|arm64-jsc-2) awk '
+      /^ \(func / {
+        kernel = ""
+        if (/\/previewFingerprint /) kernel = "preview"
+        if (/\/mixFingerprint /) kernel = "mix"
+      }
+      kernel != "" && $1 == "i64.mul" { multiplies[kernel]++ }
+      kernel == "mix" && $1 == "i64x2.extract_lane" { extracts++ }
+      END { exit multiplies["preview"] < 4 || multiplies["mix"] < 4 || extracts < 4 }
+    ' "$dir/default.wat" ;;
+    x64-jsc-*) awk '
       /^ \(func / { kernel = /\/(previewFingerprint|mixFingerprint) / }
       kernel && $1 == "i64.mul" { multiplies++ }
       END { exit multiplies < 4 }
     ' "$dir/default.wat" ;;
-    arm64-v8) awk '
+    arm64-v8-*) awk '
       /^ \(func / {
         kernel = ""
         if (/\/previewFingerprint /) kernel = "preview"
