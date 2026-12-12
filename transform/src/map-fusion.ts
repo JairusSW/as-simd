@@ -814,7 +814,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     return complete && [...definitions].every(index => (counts.get(index) ?? 0) === (reads.get(index) ?? 0));
   };
   private readonly forwardSchedule?: {
-    mode: "forward" | "forward-group";
+    mode: "forward" | "forward-group" | "forward-staged";
     limit: number;
     joinLimit: number;
     interleaveJoin?: boolean;
@@ -853,15 +853,15 @@ export class VectorMapFusion extends ExpressionRewriter {
     const armForward = nativeForward && target === "arm64";
     const armOrdinary = armForward && engine !== "jsc";
     const x64Ordinary = nativeForward && target === "x64" && (engine === "v8" || engine === "jsc");
-    const tunedJoin = nativeForward && (target === "x64" || engine === "wago") && (join === undefined || join === "1");
+    const tunedJoin = nativeForward && (join === undefined || join === "1");
     this.tunedForwardReduction = nativeBuild && (knownEngine || engine === undefined) && reduction === undefined;
     this.forwardReduction = reduction === "1" || reduction === "pack" || reduction === "batch-sum" ? reduction :
       this.tunedForwardReduction ? (target === "arm64" ? knownEngine ? "batch-sum" : "pack" : "1") : undefined;
     this.forwardExtremaWidth = extrema === undefined && this.tunedForwardReduction &&
       target === "arm64" && engine === "wago" ? 2 : this.extremaWidth;
-    if (forward === "1" || forward === "grouped") {
+    if (forward === "1" || forward === "grouped" || forward === "staged") {
       this.forwardSchedule = {
-        mode: forward === "grouped" ? "forward-group" : "forward",
+        mode: forward === "staged" ? "forward-staged" : forward === "grouped" ? "forward-group" : "forward",
         limit: 4, joinLimit: join === "1" ? 4 : 0, ordinary: "always",
       };
     } else if (armOrdinary || x64Ordinary || tunedJoin || this.tunedForwardReduction) {
@@ -953,7 +953,8 @@ export class VectorMapFusion extends ExpressionRewriter {
             const joined = outputs.length > limit;
             if (joined || tail.length || ordinary === "always" || (ordinary === "shared-input" && sharedInput)) {
               const forwardEnd = outputEnd + 3 * tail.length;
-              const schedule = joined && interleaveJoin ? "forward" : mode;
+              const schedule = joined && interleaveJoin ? "forward" :
+                mode === "forward-staged" && (outputs.length < 3 || tail.length) ? "forward-group" : mode;
               const allowAliases = exactAliases || (aliasOrdinary === true && !joined && !tail.length);
               merged.push(this.fuseOutputs(outputs, children.slice(i, forwardEnd), schedule, allowAliases, tail));
               this.rewrites++;
@@ -1055,7 +1056,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const { indices, offsets } = loopLocals([...stages, ...reductions]);
     const api = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
     const slot = (type: number) => api._BinaryenFunctionAddVar(this.currentFunction, type);
-    const groupForward = schedule === "forward-group";
+    const stagedForward = schedule === "forward-staged";
+    const groupForward = schedule === "forward-group" || stagedForward;
     const forward = schedule === "forward" || groupForward;
     const outputs = stages.map(stage => stage.dst);
     const inputs = [...new Set([...stages.flatMap(stage => stage.sources), ...reductions.map(tail => tail.source)])];
@@ -1250,10 +1252,37 @@ export class VectorMapFusion extends ExpressionRewriter {
       }
       return [...computes, ...flushPackedReductions(m, packed), ...stores.flat()];
     };
+    const emitStages = (width: number) => {
+      const values = Array.from({ length: width }, () => new Map<number, number>());
+      const steps: number[] = [];
+      // Publish one stage at a time. Later stages reuse its values in
+      // registers, and the span guard prevents a store from changing a later read.
+      for (const stage of stages) {
+        const stores: number[] = [];
+        for (const [block, saved] of values.entries()) {
+          const offset = block * 16;
+          const operands = stage.sources.map(src => {
+            let value = saved.get(src);
+            if (value === undefined) {
+              value = slot(b.v128);
+              saved.set(src, value);
+              steps.push(m.local.set(value, m.v128.load(offset, 1, cursor(src))));
+            }
+            return m.local.get(value, b.v128);
+          });
+          const value = slot(b.v128);
+          steps.push(m.local.set(value, replace.replace(stage.value, operands)));
+          stores.push(m.v128.store(offset, 1, cursor(stage.dst), m.local.get(value, b.v128)));
+          saved.set(stage.dst, value);
+        }
+        steps.push(...stores);
+      }
+      return steps;
+    };
     const run = (width: number, suffix: string) => {
       const loop = label + "-as-simd-outputs-" + suffix;
       const enough = () => m.i32.ge_u(get(remaining), c(width));
-      const steps = groupForward && width > 1 ? emitGroup(width) :
+      const steps = groupForward && width > 1 ? (stagedForward ? emitStages(width) : emitGroup(width)) :
         pipelineWords && useWords && width > 1 ? emitWordPipeline(width) :
         Array.from({ length: width }, (_, i) => i * 16).flatMap(emit);
       const group = (more: () => number) => m.loop(loop, m.block(null, [

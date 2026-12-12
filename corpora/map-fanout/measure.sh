@@ -84,7 +84,7 @@ for size in "$@"; do
   for order in forward reverse; do
     if [ "$engine" = wago ]; then
       AS_SIMD_STREAM_SWEEP_BYTES="$size" "$program" "$dir" "$input" "$order" \
-        227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" \
+        "${WAGO_STREAM_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}" "$suite" \
         > "$out/$arch-wago-$order-$size.jsonl"
       continue
     fi

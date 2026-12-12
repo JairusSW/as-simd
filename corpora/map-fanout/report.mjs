@@ -99,7 +99,8 @@ for (const file of readdirSync(results)) {
           const [row, ...duplicates] = rows.filter(r => r.kernel === name && r.name === profile);
           assert.equal(duplicates.length, 0);
           assert.equal(row.sha256, moduleHash(profile));
-          assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+          assert.equal(row.wagoRevision,
+            process.env.WAGO_STREAM_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
           assert.equal(row.inputSha256, inputHash);
           assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
           assert.equal(row.order, orderNames[i]);

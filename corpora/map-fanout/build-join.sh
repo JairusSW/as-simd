@@ -21,26 +21,43 @@ for target in "$@"; do
     (
       export AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD="$forward"
       export AS_SIMD_MAP_FORWARD_JOIN="$join" AS_SIMD_MAP_FORWARD_ALIASES=0
-      if [ "$profile" = selected ]; then
+      if [ "$profile" = staged ]; then
+        case "$variant" in
+          control) export AS_SIMD_MAP_FORWARD_JOIN=1 ;;
+          default) export AS_SIMD_MAP_FORWARD=staged ;;
+        esac
+      fi
+      if [ "$profile" = selected ] || [ "$profile" = arm-join ]; then
         case "$variant" in
           control|default) unset AS_SIMD_MAP_FORWARD AS_SIMD_MAP_FORWARD_ALIASES ;;
         esac
-        if [ "$variant" = default ]; then unset AS_SIMD_MAP_FORWARD_JOIN; fi
+        if [ "$variant" = default ] && [ "$profile" = selected ]; then unset AS_SIMD_MAP_FORWARD_JOIN; fi
       fi
       "$asc" corpora/map-fanout/join.ts --config none --enable simd -O3 --exportRuntime \
         --use "HAND=$hand" "$@" -o "$dir/$variant.wasm" --textFile "$dir/$variant.wat"
+      if [ "$profile" = arm-join ] && [ "$variant" = default ]; then
+        unset AS_SIMD_MAP_FORWARD_JOIN
+        "$asc" corpora/map-fanout/join.ts --config none --enable simd -O3 --exportRuntime \
+          --use "HAND=$hand" "$@" -o "$dir/selected.wasm"
+        cmp "$dir/default.wasm" "$dir/selected.wasm"
+      fi
     )
   done
   for variant in control interleaved default; do
     expected=12
     if [ "$variant" = control ]; then
-      if [ "$profile" = selected ]; then continue; fi
-      expected=8
+      if [ "$profile" = selected ] || [ "$profile" = arm-join ]; then continue; fi
+      if [ "$profile" != staged ]; then expected=8; fi
     fi
-    if ! awk -v expected="$expected" '
+    staged=0
+    if [ "$profile" = staged ] && [ "$variant" = default ]; then staged=1; fi
+    if ! awk -v expected="$expected" -v staged="$staged" '
       /loop .*as-simd-outputs-group$/ { active = 1; loads = 0; stores = 0 }
       active && /v128.load/ { loads++ }
-      active && /v128.store/ { stores++ }
+      active && /v128.store/ {
+        if (staged && !stores && loads != 4) bad = 1
+        stores++
+      }
       /br_if .*as-simd-outputs-group$/ {
         if (loads != 8 || stores != expected) bad = 1
         active = 0
@@ -54,4 +71,11 @@ for target in "$@"; do
   done
   node corpora/map-fanout/check.mjs "$dir/plain.wasm" "$dir/hand4.wasm" "$dir/control.wasm" \
     "$dir/interleaved.wasm" "$dir/default.wasm"
+  if [ "$profile" = staged ]; then
+    AS_SIMD_TARGET="${target%-*}" AS_SIMD_ENGINE="${target#*-}" AS_SIMD_MAP_FORWARD=staged \
+      AS_SIMD_MAP_FORWARD_JOIN=1 AS_SIMD_MAP_FORWARD_ALIASES=1 \
+      "$asc" corpora/map-fanout/join.ts --config none --enable simd -O3 --exportRuntime \
+        --use HAND=0 --transform ./transform -o "$dir/staged-aliases.wasm"
+    node corpora/map-fanout/check.mjs "$dir/plain.wasm" "$dir/staged-aliases.wasm"
+  fi
 done

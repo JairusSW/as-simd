@@ -157,10 +157,10 @@ two-pass forwarding control. At 1 MiB, the JavaScript engines reached
 The M4 ran on AC with background activity recorded in the JavaScript
 receipts. [Raw samples and per-engine comparisons](forward-results/arm64-join).
 
-The ARM64 Wago, x64 V8, and x64 JavaScriptCore speed profiles select
-grouped forwarding for a three-pass join. The x64 Wago speed profile
-interleaves the stores. Set `AS_SIMD_MAP_FORWARD_JOIN=0` to disable the
-selection.
+The ARM64 V8, JavaScriptCore, and Wago speed profiles and the x64 V8 and
+JavaScriptCore speed profiles select grouped forwarding for a three-pass
+join. The x64 Wago speed profile interleaves the stores. Set
+`AS_SIMD_MAP_FORWARD_JOIN=0` to disable the selection.
 
 On Ryzen at 1 MiB, grouped forwarding reached **1.74–1.90× plain SIMD**
 on V8 and **1.78–1.87×** on JavaScriptCore. It beat the two-pass control
@@ -186,6 +186,44 @@ The experiment uses `AS_SIMD_MAP_FORWARD_JOIN=1` with
 `AS_SIMD_MAP_FORWARD=grouped` or `AS_SIMD_MAP_FORWARD=1`.
 Set `AS_SIMD_FORWARD_JOIN_PROFILE=selected` to build the runtime defaults
 for the targets that select this rule.
+
+### ARM64 JavaScript defaults
+
+The grouped schedule forwards both producer vectors to the third pass
+while preserving the two independently visible output buffers. At 4 KiB
+on the M4 Max, the automatic profile now reaches the following rates in
+MiB/s. The previous profile disables only three-pass joining.
+
+| Runtime | Stereo level mix | Frame highlight changes |
+| --- | ---: | ---: |
+| V8 | 18,443 → 32,907 | 18,734 → 32,626 |
+| JavaScriptCore | 18,706 → 35,135 | 19,143 → 35,901 |
+
+In the separate 4 KiB plain-SIMD comparisons the gains were 1.99–2.30×.
+The paired handwritten comparisons reached 0.99–1.11×. At 1 MiB the gains
+over the previous profile were 11–18%. At the 128-byte entry threshold
+JavaScriptCore stereo mixing lost 4.2%, while the other three comparisons
+gained 3.9–12.1%. Both orders showed the same direction for those four
+128-byte comparisons. Timing ran on AC with background VM activity.
+[Results and receipts](forward-results/arm64-arm-join).
+
+The staged alternative retires one output stream at a time, then forwards
+the same vectors to the next stage. Its Wasm issues four loads before
+the first output store in each fixture, compared with eight loads in
+the grouped control. Across engines and sizes it reached 0.98–1.05× the
+grouped control, so the default uses grouped stores. Set
+`AS_SIMD_MAP_FORWARD=staged` with `AS_SIMD_MAP_FORWARD_JOIN=1` to select it.
+[Staged results and receipts](forward-results/arm64-staged).
+
+For direct reproduction, use `AS_SIMD_FORWARD_JOIN_PROFILE=arm-join` or
+`staged` with the join commands above and separate module directories.
+For `arm-join`, time V8 and JavaScriptCore at 128, 1024, 4096, 65536, and
+1048576 bytes. The build compares the ARM64 defaults with the join switch
+unset to the timed modules byte for byte. For `staged`, time all three engines at
+4096, 65536, and 1048576 bytes. The staged Wago runner uses revision
+`40aa8e2f4d6be40040bc2dca142cf85482c389a0`. Export that value as
+`WAGO_STREAM_REVISION` for both the timing script and reporter.
+Extract the raw archive into the results directory to replay a capture.
 
 ### Forwarding output into statistics
 
