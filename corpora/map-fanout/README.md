@@ -273,6 +273,11 @@ The portable packed schedule reached **23,166–25,814 MiB/s** in V8,
 in Wago across the two fixtures.
 [Portable M4 samples](forward-results/arm64-statistics-portable).
 
+At 1 MiB on Ryzen, the same portable scalar-count build reached
+15,036–15,876 MiB/s on V8 (2.09–2.12× plain SIMD) and
+16,481–19,094 MiB/s on JavaScriptCore (2.19–2.28×).
+[Portable Ryzen samples](forward-results/x64-statistics-portable).
+
 ## Independent output passes
 
 These fixtures perform two operations over the same input in separate loops.
