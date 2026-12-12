@@ -158,13 +158,12 @@ export namespace i8x8_scalar {
     return out;
   }
 
-  export function abs(a: u64): u64 {
-    let out: u64 = 0;
-    for (let i = 0; i < 8; i++) {
-      const ai = get8s(a, i);
-      out = set8(out, i, <u8>(ai < 0 ? -ai : ai));
-    }
-    return out;
+  // @ts-expect-error: decorator
+  @inline export function abs(a: u64): u64 {
+    const sign = (a & 0x8080808080808080) >> 7;
+    // After complementing negatives, each lane is at most 127.
+    // Adding one cannot carry into the next byte, even for -128.
+    return (a ^ (sign * 0xff)) + sign;
   }
 
   export function neg(a: u64): u64 {

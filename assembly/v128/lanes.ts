@@ -1,5 +1,7 @@
-import { i16x4, i32x2 } from "../v64/lanes";
+import { i8x8_scalar } from "../scalar/i8x8";
+import { i16x4_scalar } from "../scalar/i16x4";
 import { i32x2_scalar } from "../scalar/i32x2";
+import { i16x4, i32x2 } from "../v64/lanes";
 
 let __as_simd_i8x16_hi: u64 = 0;
 
@@ -265,27 +267,7 @@ export namespace i8x16_swar {
   }
   // @ts-expect-error: decorator
   @inline export function abs(aLo: u64, aHi: u64): u64 {
-    const mLo = ((aLo & 0x8080808080808080) >> 7) * 0xff;
-    const xLo = aLo ^ mLo;
-    const bLo = mLo & 0x0101010101010101;
-    let lo = (xLo & 0x0f0f0f0f0f0f0f0f) + (bLo & 0x0f0f0f0f0f0f0f0f);
-    let hi =
-      (xLo & 0xf0f0f0f0f0f0f0f0) +
-      (bLo & 0xf0f0f0f0f0f0f0f0) +
-      (lo & 0x1010101010101010);
-    const outLo = (lo & 0x0f0f0f0f0f0f0f0f) | (hi & 0xf0f0f0f0f0f0f0f0);
-    const mHi = ((aHi & 0x8080808080808080) >> 7) * 0xff;
-    const xHi = aHi ^ mHi;
-    const bHi = mHi & 0x0101010101010101;
-    lo = (xHi & 0x0f0f0f0f0f0f0f0f) + (bHi & 0x0f0f0f0f0f0f0f0f);
-    hi =
-      (xHi & 0xf0f0f0f0f0f0f0f0) +
-      (bHi & 0xf0f0f0f0f0f0f0f0) +
-      (lo & 0x1010101010101010);
-    return set_pair(
-      outLo,
-      (lo & 0x0f0f0f0f0f0f0f0f) | (hi & 0xf0f0f0f0f0f0f0f0),
-    );
+    return set_pair(i8x8_scalar.abs(aLo), i8x8_scalar.abs(aHi));
   }
   // @ts-expect-error: decorator
   @inline export function neg(aLo: u64, aHi: u64): u64 {
@@ -1729,16 +1711,7 @@ export namespace i16x8_swar {
   }
   // @ts-expect-error: decorator
   @inline export function abs(aLo: u64, aHi: u64): u64 {
-    const mLo = ((aLo & 0x8000800080008000) >> 15) * 0xffff;
-    const xLo = aLo ^ mLo;
-    const mHi = ((aHi & 0x8000800080008000) >> 15) * 0xffff;
-    const xHi = aHi ^ mHi;
-    return set_pair(
-      ((xLo | 0x8000800080008000) - (mLo & 0x7fff7fff7fff7fff)) ^
-        ((xLo ^ ~mLo) & 0x8000800080008000),
-      ((xHi | 0x8000800080008000) - (mHi & 0x7fff7fff7fff7fff)) ^
-        ((xHi ^ ~mHi) & 0x8000800080008000),
-    );
+    return set_pair(i16x4_scalar.abs(aLo), i16x4_scalar.abs(aHi));
   }
   // @ts-expect-error: decorator
   @inline export function neg(aLo: u64, aHi: u64): u64 {

@@ -6,7 +6,10 @@ SIMD-free `-O3` builds at shrink level zero.
 
 - Magnitude complements negative lanes and adds one to those lanes. The
   complemented input leaves enough room for the add, including at the
-  minimum signed value.
+  minimum signed value. The same operation is used by the direct SWAR
+  fallback for 8-, 16-, and 32-bit lanes. With the transform optimizer
+  disabled, the PCM magnitude loop emits ten i64 arithmetic and
+  bitwise instructions down from twenty-two.
 - Saturated subtraction uses a guard bit to keep the borrow local to each
   lane. It clears the wrapped result where the subtrahend was larger.
 - Min/max selects by the same borrow. A comparison against a constant

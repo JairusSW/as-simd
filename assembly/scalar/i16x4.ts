@@ -139,13 +139,10 @@ export namespace i16x4_scalar {
     );
   }
 
-  export function abs(a: u64): u64 {
-    return pack4(
-      (get16s(a, 0) < 0 ? -get16s(a, 0) : get16s(a, 0)) as u16,
-      (get16s(a, 1) < 0 ? -get16s(a, 1) : get16s(a, 1)) as u16,
-      (get16s(a, 2) < 0 ? -get16s(a, 2) : get16s(a, 2)) as u16,
-      (get16s(a, 3) < 0 ? -get16s(a, 3) : get16s(a, 3)) as u16,
-    );
+  // @ts-expect-error: decorator
+  @inline export function abs(a: u64): u64 {
+    const sign = (a & 0x8000800080008000) >> 15;
+    return (a ^ (sign * 0xffff)) + sign;
   }
 
   export function neg(a: u64): u64 {

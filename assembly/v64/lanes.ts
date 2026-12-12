@@ -1,3 +1,6 @@
+import { i8x8_scalar } from "../scalar/i8x8";
+import { i16x4_scalar } from "../scalar/i16x4";
+import { i32x2_scalar } from "../scalar/i32x2";
 import { v64 } from "./value";
 
 /** Initializes a 64-bit SWAR vector from eight 8-bit integer values. Arguments do not need to be compile-time constants. */
@@ -274,15 +277,7 @@ export namespace i8x8 {
   /** Computes the absolute value of each 8-bit integer lane. */
   // @ts-expect-error: decorator
   @inline export function abs(a: v64): v64 {
-    const mask = ((a & 0x8080808080808080) >> 7) * 0xff;
-    const x = a ^ mask;
-    const b = mask & 0x0101010101010101;
-    const lo = (x & 0x0f0f0f0f0f0f0f0f) + (b & 0x0f0f0f0f0f0f0f0f);
-    const hi =
-      (x & 0xf0f0f0f0f0f0f0f0) +
-      (b & 0xf0f0f0f0f0f0f0f0) +
-      (lo & 0x1010101010101010);
-    return (lo & 0x0f0f0f0f0f0f0f0f) | (hi & 0xf0f0f0f0f0f0f0f0);
+    return i8x8_scalar.abs(a);
   }
 
   /** Negates each 8-bit integer lane. */
@@ -855,12 +850,7 @@ export namespace i16x4 {
     if (ASC_FEATURE_SIMD) {
       return i64x2.extract_lane(i16x8.abs(i64x2(a as i64, 0)), 0) as v64;
     }
-    const mask = ((a & 0x8000800080008000) >> 15) * 0xffff;
-    const x = a ^ mask;
-    return (
-      ((x | 0x8000800080008000) - (mask & 0x7fff7fff7fff7fff)) ^
-      ((x ^ ~mask) & 0x8000800080008000)
-    );
+    return i16x4_scalar.abs(a);
   }
   /** Negates each 16-bit integer lane. */
   // @ts-expect-error: decorator
@@ -1561,12 +1551,7 @@ export namespace i32x2 {
   /** Computes the absolute value of each 32-bit integer lane. */
   // @ts-expect-error: decorator
   @inline export function abs(a: v64): v64 {
-    const mask = ((a & 0x8000000080000000) >> 31) * 0xffffffff;
-    const x = a ^ mask;
-    return (
-      ((x | 0x8000000080000000) - (mask & 0x7fffffff7fffffff)) ^
-      ((x ^ ~mask) & 0x8000000080000000)
-    );
+    return i32x2_scalar.abs(a);
   }
   /** Negates each 32-bit integer lane. */
   // @ts-expect-error: decorator

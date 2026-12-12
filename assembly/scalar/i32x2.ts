@@ -94,11 +94,10 @@ export namespace i32x2_scalar {
         (get16s(a, 3) as i32) * (get16s(b, 3) as i32)) as u32,
     );
   }
-  export function abs(a: u64): u64 {
-    return pack2(
-      (get32s(a, 0) < 0 ? -get32s(a, 0) : get32s(a, 0)) as u32,
-      (get32s(a, 1) < 0 ? -get32s(a, 1) : get32s(a, 1)) as u32,
-    );
+  // @ts-expect-error: decorator
+  @inline export function abs(a: u64): u64 {
+    const sign = (a & 0x8000000080000000) >> 31;
+    return (a ^ (sign * 0xffffffff)) + sign;
   }
   export function neg(a: u64): u64 {
     return pack2(-get32s(a, 0) as u32, -get32s(a, 1) as u32);
