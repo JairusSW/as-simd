@@ -34,11 +34,28 @@ multiplies by `0x100000100`, then shifts the adjacent result bytes into
 place. The other product terms lie below the result or beyond bit 63.
 The same sequence handles red, green, blue, and alpha byte positions.
 
+At 1 MiB on M4 Max, the packed multiply reached these MiB/s per input
+span. Percentages compare against the packed shift-and-mask control.
+
+| Engine | Red and green | Blue and alpha |
+| --- | ---: | ---: |
+| V8 | 8,772 (+8.6%) | 8,159 (+0.8%) |
+| JavaScriptCore | 10,340 (+19.0%) | 10,204 (+17.8%) |
+| Wago | 7,943 (+17.5%) | 7,818 (+14.1%) |
+
+JavaScriptCore and Wago select the multiply at `-O3` on ARM64. They
+gained 11–19% against the control across both sizes. V8 keeps the
+shift-and-mask schedule because the blue-and-alpha result stayed
+within 1% of the control. Plain SIMD led all three runtimes. The
+host ran on AC power with an active VM and desktop processes.
+[Raw samples for both sizes](results/stride-four/arm64).
+
 Use `AS_SIMD_CHANNEL_SUITE=word-stride4-gather` with the build and measure
 commands below, and report from `build/word-stride4-gather/results/$arch`.
 The control uses the existing packed shifts and masks. The automatic
 variant selects the multiply only for a four-byte stride. Set
-`AS_SIMD_WORD_BYTE_ROUTING=mul` to try it in another SIMD-free build.
+`AS_SIMD_WORD_BYTE_ROUTING=mul` to try it in another SIMD-free build or
+`AS_SIMD_WORD_BYTE_ROUTING=1` to use the shift-and-mask schedule.
 
 ## Share both stereo outputs
 

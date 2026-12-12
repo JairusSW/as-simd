@@ -682,7 +682,9 @@ export function lowerWordExpressions(
   const engine = process.env["AS_SIMD_ENGINE"];
   const tunedByteRouting = speedBuild && target === "arm64" &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
-  const routingMode = process.env["AS_SIMD_WORD_BYTE_ROUTING"] ?? (tunedByteRouting ? "1" : "0");
+  const tunedMultiplyRouting = tunedByteRouting && (engine === "jsc" || engine === "wago");
+  const routingMode = process.env["AS_SIMD_WORD_BYTE_ROUTING"] ??
+    (tunedMultiplyRouting ? "mul" : tunedByteRouting ? "1" : "0");
   const byteRouting = speedBuild && (routingMode === "1" || routingMode === "mul")
     ? { prefix, multiply: routingMode === "mul" } : undefined;
   const tuneRoutingScratch = tunedByteRouting && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
