@@ -7,7 +7,9 @@ if [ "$#" -eq 0 ]; then set -- twitter; fi
 out=build/json-word-writer
 input=build/json-packed-strings
 profiles="0 clean stream hybrid escape default"
-if [ "${AS_SIMD_JSON_ESCAPE_SPLIT:-0}" = 1 ]; then profiles="$profiles escape-mask escape-copy"; fi
+if [ "${AS_SIMD_JSON_ESCAPE_SPLIT:-0}" = 1 ]; then
+  profiles="$profiles escape-mask escape-copy escape-resume escape-unicode escape-tiered"
+fi
 AS_SIMD_MODEL_PREPARE_ONLY=1 node corpora/json-as/packed-strings/build.mjs "$arch"
 mkdir -p "$out/modules"
 cat > "$out/raw.ts" <<'AS'
@@ -37,8 +39,10 @@ for model in "$@"; do
         default) ;;
         *) export AS_SIMD_JSON_STRING_WORDS="$profile" ;;
       esac
+      set --
+      if [ "${AS_SIMD_JSON_WORD_WAT:-0}" = 1 ]; then set -- -t "$out/modules/$model-$profile.wat"; fi
       node_modules/.bin/asc "$input/models/$model.ts" --config none -O3 --exportRuntime \
-        --transform "./$input/upstream/transform" --transform ./transform \
+        --transform "./$input/upstream/transform" --transform ./transform "$@" \
         -o "$out/modules/$model-$profile.wasm" 2> "$out/$model-$profile.log"
       case "$profile" in clean|stream|hybrid|escape*) rg -q 'lowered JSON string copies' "$out/$model-$profile.log" ;; esac
       wasm-tools validate --features=-simd,-relaxed-simd "$out/modules/$model-$profile.wasm"

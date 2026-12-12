@@ -26,6 +26,13 @@ if [ "${AS_SIMD_JSON_WORD_BASE:-0}" = hybrid ]; then
   if [ "$roundtrip" = 1 ]; then stage=escape-roundtrip; fi
   if [ "$parse_only" = 1 ]; then stage=escape-parse; fi
 fi
+if [ "${AS_SIMD_JSON_WORD_BASE:-0}" = escape-mask ]; then
+  profiles="escape-unicode escape-tiered"
+  base=escape-mask
+  stage=unicode
+  if [ "$roundtrip" = 1 ]; then stage=unicode-roundtrip; fi
+  if [ "$parse_only" = 1 ]; then stage=unicode-parse; fi
+fi
 for model in "$@"; do
   results="$out/$stage-$model"
   mkdir -p "$results"

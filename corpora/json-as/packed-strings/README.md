@@ -165,10 +165,10 @@ the isolated parse comparison.
 [Hybrid comparisons](escape-results), [original fallback comparisons](escape-full-results),
 [isolated parse samples](escape-parse-results), [V8 profiles](escape-profiles).
 
-### Default packed escape mask
+### Packed escape mask baseline
 
-At `-O3`, the ARM64 and untargeted SIMD-free builds select
-`escape-mask` for the recognized json-as writers. Compared with
+The ARM64 and untargeted SIMD-free builds at `d7c8f026` select
+`escape-mask` at `-O3` for the recognized json-as writers. Compared with
 `hybrid`, it packs the exceptional block mask and suffix copies while
 retaining the existing Unicode and post-escape prefix loops.
 
@@ -194,3 +194,38 @@ and report the `escape-roundtrip-<model>` results with
 
 [Serialization samples](mask-results), [fresh parse samples](mask-parse-results),
 [round-trip samples](mask-roundtrip-results), [split schedule samples](escape-split-results).
+
+### Tiered Unicode suffix copying
+
+The current ARM64 and untargeted SIMD-free builds select
+`escape-tiered` at `-O3`. It packs the Unicode prefix loop and
+uses packed words for post-escape spans of at least 64 bytes. Shorter
+post-escape spans retain the original loop.
+
+| Complete Twitter model | V8, mask → tiered | JavaScriptCore, mask → tiered |
+| --- | ---: | ---: |
+| Serialization | 565 → 887 MiB/s (1.57×) | 665 → 1,026 MiB/s (1.54×) |
+| Parse-and-serialize rounds | 398 → 540 MiB/s (1.36×) | 411 → 587 MiB/s (1.43×) |
+
+Fresh parse, serialization, and round trips on the complete Canada and
+CITM Catalog documents stayed within 2% of the packed mask build on both
+engines. Fresh Twitter parse also stayed within 2%. The automatic
+binaries matched the timed tiered binaries byte for byte.
+
+In the normalized CITM WAT, the fully packed `escape` build changed
+the GC root walk among the 164 function bodies reached by direct calls
+from `parse`. The tiered build preserved all 164 relative to
+`hybrid`. The comparison uses direct call bodies and canonicalizes
+generated inline labels.
+
+Build with `AS_SIMD_JSON_ESCAPE_SPLIT=1 AS_SIMD_JSON_WORD_WAT=1` to
+include the suffix variants and their WAT. Run the measurement script with
+`AS_SIMD_JSON_WORD_BASE=escape-mask` to compare against the mask
+baseline. Use `AS_SIMD_JSON_PARSE_ONLY=1` or
+`AS_SIMD_JSON_ROUNDTRIP=1` for the corresponding measurements.
+Pass `escape-mask` as the baseline argument after the model name in
+`report-guarded.mjs`.
+
+[Model samples](tiered-results), [fresh parse samples](tiered-parse-results),
+[round-trip samples](tiered-roundtrip-results), [split prefix samples](suffix-split-results),
+[CITM parser profiles and call comparison](tiered-profiles).

@@ -4,13 +4,16 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [modules = "build/json-short-prefix", receipts = join(modules, "results"), comparison = "guarded", model = "twitter"] =
-  process.argv.slice(2);
+const [
+  modules = "build/json-short-prefix", receipts = join(modules, "results"), comparison = "guarded",
+  model = "twitter", baseline,
+] = process.argv.slice(2);
 const parseOnly = comparison === "word-parse-only" || comparison === "word-escape-parse-only";
 const roundtrip = comparison === "word-escape-roundtrip";
 const wordEscape = comparison === "word-escape" || comparison === "word-escape-parse-only" || roundtrip;
 const wordWriter = comparison === "word-writer" || wordEscape || parseOnly;
 assert.ok(wordWriter || ["guarded", "three-modes", "packed-swar"].includes(comparison));
+assert.ok(baseline === undefined || (wordEscape && baseline === "escape-mask"));
 const stages = wordWriter ? "build/json-packed-strings" : modules;
 const input = readFileSync(join(stages, "upstream/assembly/__benches__/payloads", model + ".min.json"));
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -22,10 +25,10 @@ const read = file => {
 };
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(node|bun)-([0-4]|swar|swar-packed|clean|stream|hybrid|escape|escape-mask|escape-copy|default)-forward\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(node|bun)-([0-4]|swar|swar-packed|clean|stream|hybrid|escape(?:-(?:mask|copy|resume|unicode|tiered))?|default)-forward\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   const [, runtime, profile] = match;
-  const base = wordEscape ? "hybrid" : wordWriter || comparison === "guarded" ? "0" :
+  const base = wordEscape ? baseline ?? "hybrid" : wordWriter || comparison === "guarded" ? "0" :
     comparison === "three-modes" ? "plain" : "swar";
   const hashes = [base, profile].map(name => hash(readFileSync(join(modules, `${model}-${name}.wasm`))));
   const forward = read(file);
