@@ -43,12 +43,14 @@ for engine in v8 jsc wago; do
       --use "HALFWORD_BIAS=$bias" --use "NARROW_SHIFTS=$shifted" "$@" -o "$out/$profile.wasm"
   done
   if cmp -s "$out/control.wasm" "$out/auto.wasm"; then
-    echo "Expected a packed halfword dot rewrite on $arch/$engine" >&2
+    echo "Expected a packed arithmetic rewrite on $arch/$engine" >&2
     exit 1
   fi
-  if [ "$arch" = arm64 ] && { [ "$fixture" = halfword ] || [ "$shifted" = 1 ] || [ "$sourceDir" = corpora/q15 ]; }; then
+  if [ "$arch" = arm64 ] && { [ "$fixture" = halfword ] || [ "$shifted" = 1 ] ||
+      [ "$sourceDir" = corpora/q15 ] || [ "$suite" = widened-words ]; }; then
     (
       unset AS_SIMD_WORD_HALFWORD_DOT AS_SIMD_WORD_HALFWORD_DOT_BIAS AS_SIMD_WORD_NARROW32 AS_SIMD_WORD_Q15_CONSTANT
+      unset AS_SIMD_WORD_PAIRWISE_SUMS
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_ARITHMETIC=1 "$asc" \
         "$sourceDir/$fixture.ts" --config none -O3 --disable simd --exportRuntime \
         --use "HALFWORD_BIAS=$bias" --use "NARROW_SHIFTS=$shifted" --transform ./transform -o "$out/shipping.wasm"

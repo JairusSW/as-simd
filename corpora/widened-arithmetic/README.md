@@ -55,3 +55,57 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 
 Set `AS_SIMD_WIDENED_ARITHMETIC=0` to disable the pass.
 Set `AS_SIMD_WIDENED_ARITHMETIC=1` to test it on other targets.
+
+## Widening sums without Wasm SIMD
+
+The ARM64 packed-arithmetic profile replaces lane-by-lane sums with
+two masked 64-bit additions per vector. For signed inputs, it
+recenters both operands and subtracts the bias with guard bits
+between the widened lanes.
+
+Each cell gives the previous and current SWAR rates in MiB/s
+for 1 MiB on M4 Max.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Unsigned byte pairs | 9,208 / **28,044** | 8,690 / **29,221** | 5,249 / **16,201** |
+| Signed byte pairs | 6,240 / **18,401** | 7,018 / **19,177** | 4,861 / **12,959** |
+| Unsigned halfword pairs | 9,227 / **28,095** | 8,454 / **27,521** | 8,925 / **17,783** |
+| Signed halfword pairs | 9,301 / **18,987** | 9,201 / **20,346** | 8,797 / **13,801** |
+
+The automatic pass reached **1.57–3.36×** the previous SWAR
+lowering. The automatic loops also exceeded the handwritten
+SWAR loops using the same packed arithmetic. Native SIMD remained
+faster on all four inputs.
+
+In the complete zlib stored-block encoder, the same substitution
+changed throughput by less than 1% on each runtime. This comparison
+uses the same handwritten SIMD Adler implementation in both
+SIMD-free builds. It reached 62.6 MiB/s on V8, 76.4 on JavaScriptCore,
+and 50.7 on Wago. Independent zlib inflation verified the full
+outputs across Adler chunk and DEFLATE stored-block boundaries.
+For complete encoder timings with the grouped SIMD/GP schedules,
+see the [zlib results](../zlib).
+
+The standalone capture at `58ed3ca2` checked both buffer orders,
+unaligned and overlapping accesses, writes before traps, and
+fallback scratch values. V8, JavaScriptCore, and Wago measured the
+same profile on AC power with an active background VM.
+[Standalone samples](results/packed-arm64), [zlib samples](results/adler-arm64).
+
+```sh
+npm run build:transform
+AS_SIMD_HALFWORD_SUITE=widened-words sh corpora/dot/build-halfword.sh arm64
+sh corpora/widened-arithmetic/build-adler.sh arm64
+out=build/widened-words/results
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed sums and zlib' -- sh -ec '
+  AS_SIMD_HALFWORD_SUITE=widened-words sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$1" "$2" 1048576
+  AS_SIMD_HALFWORD_SUITE=adler-pairwise sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json build/adler-pairwise/results "$2" 1048576
+' sh "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/adler-pairwise/results
+```
+
+The SIMD-free ARM64 profile selects this rewrite at `-O3` with
+`AS_SIMD_WORD_ARITHMETIC=1`. Use `AS_SIMD_WORD_PAIRWISE_SUMS=0`
+to disable it or `1` to test it on another target.

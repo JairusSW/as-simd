@@ -548,7 +548,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
     const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
     const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
-    const packedPairwiseSums = process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] === "1";
+    const packedPairwiseSums = (process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] ??
+        (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
     const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
     const uniformSaturation = process.env["AS_SIMD_WORD_UNIFORM_SATURATION"] === "1";
     const laneCall = (call) => laneOperation(call, injected, packedComparisons);
