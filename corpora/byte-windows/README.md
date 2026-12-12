@@ -42,6 +42,12 @@ in separate paired runs. Wago's two-vector schedule reached
 **21,464–21,835 MiB/s** (2.74–2.81× plain SIMD and 1.04–1.10×
 handwritten). [M4 samples](row-results).
 
+At 1 MiB on Ryzen, the four-vector schedule reached
+**24,431–24,929 MiB/s** on V8 (1.91–1.93× plain SIMD) and
+**18,703–21,472 MiB/s** on JavaScriptCore (1.49–1.66×). In the
+direct comparisons with handwritten code it was 4–7% faster on
+V8 and within 2% on JavaScriptCore. [Ryzen samples](row-results).
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel
