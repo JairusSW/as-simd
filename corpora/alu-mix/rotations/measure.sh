@@ -4,25 +4,43 @@ arch=$1
 payload=$2
 out=$3
 wago=${4:-}
+revision=${WAGO_STREAM_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
+lengths=65536
+suite=rotate-chains
+if [ "${AS_SIMD_ROTATE_MEMORY_SWEEP:-0}" = 1 ]; then
+  lengths="1024 65536 1048576"
+  suite=rotate-memory
+fi
 mkdir -p "$out"
-for order in forward reverse; do
-  for engine in node bun; do
-    profile=v8
-    if [ "$engine" = bun ]; then profile=jsc; fi
-    dir="build/rotate-chains/$arch-$profile"
-    comparisons="plain:mixed control:mixed control:gp hand:gp"
-    if [ "$arch" = x64 ]; then comparisons="$comparisons plain:auto control:auto hand:auto"; fi
-    for comparison in $comparisons; do
-      before=${comparison%:*}
-      after=${comparison#*:}
-      set -- "$dir/$before.wasm" "$dir/$after.wasm"
-      if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
-      "$engine" corpora/applications/run.mjs "$@" "$payload" 65536 16777216 \
-        > "$out/$engine-$before-$after-$order.jsonl"
+for length in $lengths; do
+  suffix=
+  if [ "$suite" = rotate-memory ]; then suffix="-$length"; fi
+  for order in forward reverse; do
+    for engine in node bun; do
+      profile=v8
+      if [ "$engine" = bun ]; then profile=jsc; fi
+      dir="build/rotate-chains/$arch-$profile"
+      comparisons="plain:mixed control:mixed control:gp hand:gp"
+      if [ "$suite" = rotate-memory ]; then
+        comparisons="$comparisons plain:gp gp:gp-load gp:gp-store gp:gp-both plain:auto hand:auto control:auto"
+        if [ "${AS_SIMD_ROTATE_DEFAULTS_ONLY:-0}" = 1 ]; then
+          comparisons="plain:auto hand:auto control:auto"
+        fi
+      elif [ "$arch" = x64 ]; then
+        comparisons="$comparisons plain:auto control:auto hand:auto"
+      fi
+      for comparison in $comparisons; do
+        before=${comparison%:*}
+        after=${comparison#*:}
+        set -- "$dir/$before.wasm" "$dir/$after.wasm"
+        if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+        "$engine" corpora/applications/run.mjs "$@" "$payload" "$length" 16777216 \
+          > "$out/$engine-$before-$after-$order$suffix.jsonl"
+      done
     done
+    if [ -n "$wago" ]; then
+      AS_SIMD_STREAM_SWEEP_BYTES="$length" "$wago" "build/rotate-chains/$arch-wago" "$payload" "$order" "$revision" "$suite" \
+        > "$out/wago-$order$suffix.jsonl"
+    fi
   done
-  if [ -n "$wago" ]; then
-    "$wago" "build/rotate-chains/$arch-wago" "$payload" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 rotate-chains \
-      > "$out/wago-$order.jsonl"
-  fi
 done

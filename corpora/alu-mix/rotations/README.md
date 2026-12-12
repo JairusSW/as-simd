@@ -43,16 +43,49 @@ leaves the prior x64 V8 and Wago schedule for the rotate/XOR permutation
 in place. The existing 24-program application module was byte-identical
 with the rotate rule enabled and disabled across the three x64 profiles.
 
-In the exploratory M4 runs, forcing the mixed schedule for hash rounds
-increased throughput from 3,276 to 7,330 MiB/s on V8 and from 1,787 to
-2,475 MiB/s on JavaScriptCore. The ARM64 schedules remain explicit options.
-The M4 was on AC power with other applications active and results varied more
-between process orders.
+An earlier M4 capture explored forced mixed schedules. The ARM64 defaults
+below use a larger sweep that also compares pure GP arithmetic, SIMD loads,
+and SIMD stores.
 [V8 samples](../../results/hub-rotate-chains-node-plain-auto-forward.jsonl),
 [JavaScriptCore samples](../../results/hub-rotate-chains-bun-plain-auto-forward.jsonl),
 [Wago samples](../../results/hub-rotate-chains-wago-forward.jsonl),
 [M4 V8 samples](../../results/arm64-rotate-chains-node-plain-mixed-forward.jsonl),
 [M4 JavaScriptCore samples](../../results/arm64-rotate-chains-bun-plain-mixed-forward.jsonl).
+
+## ARM64 defaults and memory scheduling
+
+The ARM64 V8 profile alternates SIMD and GP iterations for the rotate mixer
+and rotate/XOR permutation. JavaScriptCore runs rotating multiply chains in
+GP registers and packs the finished pair for one SIMD store. V8 and Wago use
+that same store schedule for the multiply-heavy rounds. Wago alternates
+SIMD and GP iterations for the mixer. JavaScriptCore and Wago retain their
+prior schedules for the permutation without multiplies.
+
+The single SIMD store snapshots both source words before writing and checks
+the full output span. A second experiment reads the two GP words from one
+SIMD load. Use `AS_SIMD_MIXED_WORD_MEMORY=load|store|both` to force these
+memory schedules, or `AS_SIMD_MIXED_WORD_MEMORY=0` to keep separate GP loads
+and stores within the chosen loop schedule. `AS_SIMD_MIXED_ROTATES=0`
+isolates the entire rotation rule. The input may be unaligned or overlap
+the destination. Shared memories keep their original order.
+
+Paired plain SIMD → default throughput in MiB/s at 64 KiB on an M4 Max.
+Both timing batches ran on AC with a background VM. Wago uses separately
+rotated variant order and checks each requested input length.
+
+| Runtime | Rotate mixer | Hash rounds | Rotate/XOR permutation |
+| --- | ---: | ---: | ---: |
+| V8 | 8,455 → 18,014 (2.13×) | 6,902 → 19,329 (2.80×) | 21,628 → 37,209 (1.72×) |
+| JavaScriptCore | 10,049 → 16,933 (1.68×) | 7,858 → 19,120 (2.43×) | 33,925 → 33,790 (1.00×) |
+| Wago | 8,157 → 15,580 (1.91×) | 6,899 → 15,352 (2.23×) | 24,581 → 25,321 (1.03×) |
+
+Compared with the same GP arithmetic and two GP stores, one SIMD store
+improved hash rounds by 9% in V8, 7% in JavaScriptCore, and 19% in Wago.
+Using SIMD for both loads and stores was slower than using SIMD only for
+stores in all three hash-round comparisons. The default hash rounds were
+7–21% faster than the handwritten four-way GP loop. At 1 KiB, Wago's
+throughput includes a larger share of runner call overhead, and the mixer
+and hash rounds gained 16% and 19%. [Raw timings and all sizes](results/arm64-memory).
 
 ## Reproduce
 
@@ -77,3 +110,22 @@ the reporter with `corpora/results hub-rotate-chains- wago`. For M4, select
 `arm64` when building the V8 and JavaScriptCore profiles and when running
 the measurement and reporting scripts. Use `corpora/results arm64-rotate-chains-`
 to verify the archived M4 samples.
+
+For the ARM64 memory sweep at 1 KiB, 64 KiB, and 1 MiB, rebuild the Wago
+runner at `40aa8e2f4d6be40040bc2dca142cf85482c389a0` and run:
+
+```sh
+export AS_SIMD_ROTATE_MEMORY_SWEEP=1
+export WAGO_STREAM_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+out=build/rotate-chains/memory-results
+for engine in v8 jsc wago; do
+  sh corpora/alu-mix/rotations/build.sh arm64 "$engine"
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: rotate memory sweep' -- \
+  sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_RUNNER"
+node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" '' wago
+```
+
+Extract the ARM64 memory archive into the results directory to replay
+the measurements against the rebuilt Wasm. The reporter verifies every
+input length, module hash, payload hash, and Wago revision.
