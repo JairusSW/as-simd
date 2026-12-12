@@ -111,10 +111,11 @@ export default class AsSimdTransform extends Transform {
         const continuationSchedule = continuation === "words" || continuation === "mixed" || continuation === "loads" ||
             continuation === "mixed-loads" || continuation === "gate" || continuation === "load-gate" || continuation === "adaptive"
             ? continuation : undefined;
-        if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule)) {
-            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule) &&
+        const encodeSupplementary = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] === "1";
+        if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary)) {
+            if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-                console.error("[as-simd] scheduled UTF-8 decoding runs");
+                console.error("[as-simd] scheduled UTF transcoding runs");
         }
         const blakeTarget = simdTarget();
         const batchDefault = engine === "v8" || engine === "wago"

@@ -68,3 +68,7 @@ node corpora/utf-as/native-simdutf/report.mjs build/utf-as-v-simdutf
 ```
 
 The same report command accepts `corpora/utf-as/native-simdutf/results` to replay the archived captures. Set `UTF_AS_DIR`, `JSON_PAYLOADS`, or `NODE_INCLUDE_DIR` when your source tree or Node headers live elsewhere.
+
+## Follow-up encoder experiment
+
+`AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=1` enables a fast path for runs of surrogate pairs in the pinned utf-as encoder. The table above predates this experiment. Run `node corpora/utf-as/native-simdutf/check-encode.mjs` after building the transform to compare it with the existing path across the full supplementary range, malformed inputs, and memory boundaries.

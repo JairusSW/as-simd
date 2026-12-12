@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { scheduleUtfSupplementaryEncode } from "./utf-supplementary-encode.js";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
@@ -349,15 +350,15 @@ function __asSimdUtfTwoDispatch(): void {
 `;
 }
 
-/** Specialize the recognized decoder at entry or at an existing loop boundary. */
+/** Specialize recognized UTF conversions at entry or at an existing loop boundary. */
 export function scheduleSupplementaryUtf(
   parser: Parser,
   placement: "entry" | "reentry" | "adaptive" | "fused" | "off" = "entry",
   fixedWidth?: UtfFixedWidth,
   packing?: SupplementaryPacking,
   continuation?: ContinuationSchedule,
+  encode = false,
 ): boolean {
-  if (placement === "off" && !fixedWidth && !continuation) return false;
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
     .map(source => [source.internalPath.slice(path.length), source]));
@@ -367,6 +368,8 @@ export function scheduleSupplementaryUtf(
       return false;
   }
   const owner = files.get("utf8")!;
+  const encoded = encode && scheduleUtfSupplementaryEncode(parser, owner);
+  if (placement === "off" && !fixedWidth && !continuation) return encoded;
   const decoder = owner.statements.find(
     stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le",
   );

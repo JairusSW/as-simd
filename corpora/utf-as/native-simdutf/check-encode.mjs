@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { resolve } from "node:path";
+
+const dir = resolve("build/utf-supplementary-encode");
+const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
+mkdirSync(dir + "/node_modules", { recursive: true });
+try {
+  symlinkSync(utf, dir + "/node_modules/utf-as", "dir");
+} catch (error) {
+  if (error.code !== "EEXIST") throw error;
+  assert.equal(realpathSync(dir + "/node_modules/utf-as"), realpathSync(utf));
+}
+copyFileSync("corpora/utf-as/native-simdutf/batch.ts", dir + "/batch.ts");
+const variants = [];
+for (const enable of ["0", "1"]) {
+  const file = dir + "/" + enable;
+  execFileSync(resolve("node_modules/.bin/asc"), [
+    "batch.ts", "--config", "none", "--enable", "simd", "-O3",
+    "--transform", resolve("transform/lib/index.js"), "-o", file + ".wasm", "-t", file + ".wat",
+  ], {
+    cwd: dir,
+    env: { ...process.env, AS_SIMD_UTF_ENCODE_SUPPLEMENTARY: enable, AS_SIMD_UTF_SUPPLEMENTARY: "0" },
+  });
+  assert.equal(readFileSync(file + ".wat", "utf8").includes("0x808080f0"), enable === "1",
+    "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
+  const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
+    env: { abort() { throw new Error("AssemblyScript abort"); } },
+  });
+  variants.push(instance.exports);
+}
+
+for (const { memory } of variants) memory.grow(2);
+const page = variants[0].memory.buffer.byteLength - 65536;
+function compare(input, expected, src = page + 35, dst = page + 32001, units = input.length / 2) {
+  const snapshots = variants.map(api => {
+    const memory = Buffer.from(api.memory.buffer);
+    memory.fill(0xa5, page);
+    memory.set(input, src);
+    let result;
+    try {
+      result = api.encodeBatch(src, units, dst, 1);
+    } catch (error) {
+      assert.ok(error instanceof WebAssembly.RuntimeError);
+      result = "trap";
+    }
+    if (Buffer.isBuffer(expected)) {
+      assert.equal(result, expected.length);
+      assert.deepEqual(memory.subarray(dst, dst + result), expected);
+    } else if (expected !== undefined) {
+      assert.equal(result, expected);
+    }
+    return [result, Buffer.from(memory.subarray(page))];
+  });
+  assert.deepEqual(...snapshots);
+}
+
+function points(text, src, dst) {
+  compare(Buffer.from(text, "utf16le"), Buffer.from(text), src, dst);
+}
+
+// Exhaust all supplementary payloads in batches sized for the scratch page.
+for (let base = 0x10000; base <= 0x10ffff; base += 2048) {
+  points(String.fromCodePoint(...Array.from({ length: 2048 }, (_, lane) => base + lane)));
+}
+const run = "𐀀𐐷🎵🚀𠮷𝄞\u{10ffff}".repeat(16);
+for (const prefix of ["", "A", "A".repeat(8), "A".repeat(17), "µ雪", "雪".repeat(21)]) {
+  for (let count = 1; count <= 44; ++count) {
+    points(prefix + run.slice(0, count * 2) + "雪" + run + "x");
+  }
+  for (const bad of ["\ud800", "\udc00", "\udbffx"]) {
+    for (let pair = 0; pair < 56; ++pair) {
+      compare(Buffer.from(prefix + run.slice(0, pair * 2) + bad + run, "utf16le"), -1);
+    }
+  }
+}
+const input = Buffer.from(run, "utf16le");
+const end = page + 65536;
+compare(input, "trap", page, end - input.length + 1);
+compare(input, "trap", end - input.length, page, input.length / 2 + 1);
+points(run, end - input.length, page);
+points(run, page, end - input.length);
+points(run, page, page);
+compare(input, undefined, page, page + 1);
+points(run, page + 1, page);
+compare(Buffer.alloc(0), -1, page, page + 1, -1);
+compare(Buffer.alloc(0), 0, page, page + 1, 0);
+console.log("Verified every supplementary code point, mixed runs, malformed input, overlap, and memory boundaries.");
