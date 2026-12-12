@@ -589,3 +589,37 @@ SIMD in the default comparison. Forcing shared GP loads on that mix
 reached **0.84×** plain SIMD at 1 MiB.
 [M4 default-build samples](fingerprint-shifted-default-results),
 [M4 schedule sweep](fingerprint-shifted-results).
+
+#### Full fingerprint finalizer
+
+This variant uses the MurmurHash3 64-bit finalizer on each input word.
+Three xor-shifts and two wrapping multiplications share intermediate
+values. The optimizer lowers those intermediates to GP registers when
+all their reads are contained in the same output expression. The preview
+or PCM mix still uses SIMD.
+
+```sh
+arch=arm64
+export AS_SIMD_FINGERPRINT_MODULES=build/map-fanout/fingerprint-finalizer
+AS_SIMD_FINGERPRINT_SUITE=finalizer sh corpora/map-fanout/build-fingerprint.sh "$arch-v8" "$arch-jsc" "$arch-wago"
+out="$AS_SIMD_FINGERPRINT_MODULES/results-$arch"
+for engine in v8 jsc wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: full fingerprint $engine" -- \
+    sh corpora/map-fanout/measure.sh "$arch" "$engine" build/twitter.min.json "$out" --fingerprint-sources 65536 1048576
+done
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-sources
+```
+
+M4 results for 1 MiB, in MiB/s. V8 and JavaScriptCore use the
+`word-extract` profile. Wago uses `words`.
+
+| Runtime | Preview, plain SIMD → mixed | PCM mix, plain SIMD → mixed |
+| --- | ---: | ---: |
+| V8 | 9,084 → 19,197 (2.11×) | 8,309 → 14,593 (1.76×) |
+| JavaScriptCore | 9,570 → 19,766 (2.07×) | 8,425 → 14,608 (1.73×) |
+| Wago | 7,558 → 11,243 (1.49×) | 7,026 → 8,211 (1.17×) |
+
+In the paired gather comparison, the optimizer beat the handwritten gather
+loop by 13% on the V8 preview and 10% on the V8 PCM mix. On Wago, the
+handwritten `hand-words` loop reached 11,550 MiB/s on the preview and
+9,080 MiB/s on the mix. [M4 schedule sweep](fingerprint-finalizer-results).

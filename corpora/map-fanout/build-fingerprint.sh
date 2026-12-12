@@ -8,7 +8,7 @@ hands="plain:0 hand4:1 hand-words:2"
 schedules="grouped:4 words2:words2 words:words word-pack:word-pack"
 suite=${AS_SIMD_FINGERPRINT_SUITE:-}
 shifted=0
-if [ "$suite" = sources ] || [ "$suite" = shifted ]; then
+if [ "$suite" = sources ] || [ "$suite" = shifted ] || [ "$suite" = finalizer ]; then
   out=build/map-fanout/fingerprint-sources
   hands="plain:0 hand-words:2 hand-gather:3"
   schedules="grouped:4 words:words word-pack:word-pack word-extract:word-extract word-gather:word-gather"
@@ -16,6 +16,9 @@ fi
 if [ "$suite" = shifted ]; then
   out=build/map-fanout/fingerprint-shifted
   shifted=1
+elif [ "$suite" = finalizer ]; then
+  out=build/map-fanout/fingerprint-finalizer
+  shifted=2
 fi
 out=${AS_SIMD_FINGERPRINT_MODULES:-$out}
 mkdir -p "$out"
@@ -62,6 +65,8 @@ for target in "$@"; do
     if [ "$shifted" = 1 ]; then
       rg -q 'i64\.shr_u' "$dir/$profile.wat"
       rg -q 'i64\.shr_s' "$dir/$profile.wat"
+    elif [ "$shifted" = 2 ]; then
+      rg -q 'i64\.shr_u' "$dir/$profile.wat"
     fi
   done
   case "$target" in
