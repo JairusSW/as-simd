@@ -60,6 +60,16 @@ const cases = [
   [16, a => clampSigned(signed(a, 16) - 65, 16)],
   [16, a => clampSigned(signed(a, 16) + 32768, 16)],
   [16, a => clampSigned(-32768 - signed(a, 16), 16)],
+  [8, a => Math.min(91, Math.max(-56, signed(a, 8)))],
+  [8, a => Math.max(16, Math.min(235, a))],
+  [16, a => Math.max(-17000, Math.min(14000, signed(a, 16)))],
+  [16, a => Math.min(61000, Math.max(260, a))],
+  [32, a => Math.min(123456789, Math.max(-123456789, a | 0))],
+  [32, a => Math.min(4294966296, Math.max(2147483648, a))],
+  [16, () => 42],
+  [8, () => 28],
+  [8, () => 25],
+  [16, (a, b) => Math.max(-17000, Math.min(signed(a, 16), signed(b, 16)))],
 ];
 for (const [op, [bits, oracle]] of cases.entries()) {
   const bytes = bits / 8;

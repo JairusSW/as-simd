@@ -50,6 +50,16 @@ export function apply(op: i32, dst: usize, left: usize, right: usize): void {
     case 45: v128.store(dst, i16x8.sub_sat_s(a, i16x8.splat(65))); return;
     case 46: v128.store(dst, i16x8.sub_sat_s(a, i16x8.splat(-32768))); return;
     case 47: v128.store(dst, i16x8.sub_sat_s(i16x8.splat(-32768), a)); return;
+    case 48: v128.store(dst, i8x16.min_s(i8x16.max_s(a, i8x16.splat(-56)), i8x16.splat(91))); return;
+    case 49: v128.store(dst, i8x16.max_u(i8x16.splat(16), i8x16.min_u(i8x16.splat(-21), a))); return;
+    case 50: v128.store(dst, i16x8.max_s(i16x8.min_s(a, i16x8.splat(14000)), i16x8.splat(-17000))); return;
+    case 51: v128.store(dst, v128.min<u16>(v128.splat<u16>(61000), v128.max<u16>(a, v128.splat<u16>(260)))); return;
+    case 52: v128.store(dst, i32x4.min_s(i32x4.max_s(a, i32x4.splat(-123456789)), i32x4.splat(123456789))); return;
+    case 53: v128.store(dst, i32x4.min_u(i32x4.max_u(a, i32x4.splat(-2147483648)), i32x4.splat(-1000))); return;
+    case 54: v128.store(dst, i16x8.min_s(i16x8.max_s(a, i16x8.splat(42)), i16x8.splat(42))); return;
+    case 55: v128.store(dst, i8x16.min_s(i8x16.max_s(a, i8x16.splat(71)), i8x16.splat(28))); return;
+    case 56: v128.store(dst, i8x16.max_s(i8x16.min_s(a, i8x16.splat(-41)), i8x16.splat(25))); return;
+    case 57: v128.store(dst, i16x8.max_s(i16x8.min_s(a, b), i16x8.splat(-17000))); return;
   }
   unreachable();
 }

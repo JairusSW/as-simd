@@ -350,6 +350,22 @@ export { v128_swar as lane } from "./fallback";
   return publishLanePair<T>(uniformExtremumWord<T, Max>(xLo, bound), uniformExtremumWord<T, Max>(xHi, bound));
 }
 
+@inline function uniformClampWord<T>(x: u64, lower: u64, upper: u64): u64 {
+  const top = laneTop<T>();
+  const bias = isSigned<T>() ? top : 0;
+  const biased = x ^ bias;
+  const difference = (x | top) - (lower & ~top);
+  const underflow = ~(((lower ^ bias) & top) == 0 ? biased | difference : biased & difference) & top;
+  const below = expandLaneFlags<T>(underflow);
+  const above = expandLaneFlags<T>(unsignedGreaterFlags(biased, upper ^ bias, top));
+  // Ordered bounds make the correction masks disjoint.
+  return x ^ (((x ^ lower) & below) | ((x ^ upper) & above));
+}
+
+@inline export function uniformClamp<T>(lo: u64, hi: u64, lower: u64, upper: u64): u64 {
+  return publishLanePair<T>(uniformClampWord<T>(lo, lower, upper), uniformClampWord<T>(hi, lower, upper));
+}
+
 @inline export function uniformThreshold<T, Reverse, Invert>(
   xLo: u64, xHi: u64, boundLo: u64, boundHi: u64,
 ): u64 {

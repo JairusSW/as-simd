@@ -80,6 +80,30 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 Use `AS_SIMD_WORD_UNIFORM_SATURATION=0` to disable the new lowering
 or `1` to test it on another profile.
 
+### Fusing two constant clamp bounds
+
+`AS_SIMD_WORD_UNIFORM_CLAMP=1` recognizes a nested integer min and max
+over literal splats. It computes the upper and lower masks from the
+same packed word, allowing the two comparisons to proceed independently.
+The guards require the same lane type and ordered bounds before replacing
+the original operations. The test corpus exercises both expression
+orders, signed and unsigned 8-, 16- and 32-bit lanes, equal and reversed
+bounds, and a runtime bound that retains the original operations.
+
+```sh
+arch=x64
+out=build/uniform-clamp-levels/results/$arch
+sh corpora/word-lane-algebra/build.sh "$arch" clamp-levels
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed clip levels' -- \
+  env AS_SIMD_HALFWORD_SUITE=uniform-clamp-levels sh corpora/dot/measure-halfword.sh \
+  "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+The benchmark compares the fused schedule with two individually
+optimized packed extrema and conventional SIMD on video luma, signed
+pixels, PCM, and unsigned sensor levels.
+
 ## Throughput
 
 MiB/s at 1 MiB per call. Each arrow compares the previous SIMD-free

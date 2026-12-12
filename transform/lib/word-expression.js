@@ -600,6 +600,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const packedPairwiseSums = (process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] ??
         (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
     const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
+    const uniformClamp = process.env["AS_SIMD_WORD_UNIFORM_CLAMP"] === "1";
     const uniformSaturationSetting = process.env["AS_SIMD_WORD_UNIFORM_SATURATION"];
     const uniformSaturation = uniformSaturationSetting === "1";
     const uniformSignedSaturation = uniformSaturation || (uniformSaturationSetting === undefined &&
@@ -949,6 +950,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const floats = store && scalarFloats ? new FloatWords(steps, prefix) : undefined;
             const products = affineFusion
                 ? new Map() : undefined;
+            const clampSteps = uniformClamp ? new Map() : undefined;
             const halfwordSplat = (term) => term instanceof CallExpression && term.args.length === 1 &&
                 laneCall(term)?.[0] === "splat<i16>";
             const literalSplat = (term, width) => {
@@ -973,6 +975,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     return;
                 const shift = 32 - Number(width);
                 return ((negative ? -amount : amount) << shift) >> shift;
+            };
+            const packedLiteral = (value, width) => {
+                const repeat = 0xffffffffffffffffn / ((1n << BigInt(width)) - 1n);
+                return `u64(0x${(BigInt.asUintN(width, BigInt(value)) * repeat).toString(16)})`;
             };
             const multiply = (operands) => `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
             let budget = 32, helperBudget = 96;
@@ -1444,7 +1450,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
                         const minMax = packedComparisons && !(byteExtremaSetting === "0" && method.endsWith("<u8>")) &&
                             /^(max|min)<([iu](?:8|16|32))>$/.exec(method);
-                        const uniform = uniformExtrema && minMax
+                        const uniform = (uniformExtrema || uniformClamp) && minMax
                             ? terms.findIndex(term => literalSplat(term, minMax[2].slice(1))) : -1;
                         const comparison = packedComparisons && /^(lt|le|gt|ge)<([iu](8|16|32))>$/.exec(method);
                         const bound = comparison ? terms.findIndex(term => literalSplat(term, comparison[3])) : -1;
@@ -1493,16 +1499,37 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             if (constantSignedSat) {
                                 const signed = signedSplatValue(terms[satBound], satType.slice(1));
                                 subtract = subtract !== (signed < 0);
-                                const repeat = satType === "i8" ? 0x0101010101010101n : 0x0001000100010001n;
-                                bound = `u64(0x${(BigInt(Math.abs(signed)) * repeat).toString(16)})`;
+                                bound = packedLiteral(Math.abs(signed), Number(satType.slice(1)));
                             }
                             low = `${prefix}.${uniform}<${satType}, ${subtract ? "bool" : "i32"}>(` +
                                 `${operands[value]}, ${operands[value + 1]}, ${bound})`;
                         }
                         else if (minMax && uniform >= 0) {
                             const value = uniform === 0 ? 2 : 0;
-                            low = `${prefix}.uniformExtrema<${minMax[2]}, ${minMax[1] === "max" ? "bool" : "i32"}>(` +
-                                `${operands[value]}, ${operands[value + 1]}, ${operands[uniform * 2]})`;
+                            const type = minMax[2];
+                            const max = minMax[1] === "max";
+                            const packedBound = operands[uniform * 2];
+                            const input = [operands[value], operands[value + 1]];
+                            const width = type.slice(1);
+                            const signed = clampSteps && signedSplatValue(terms[uniform], width);
+                            const numeric = signed === undefined || signed >= 0 || type.startsWith("i")
+                                ? signed : signed + 2 ** Number(width);
+                            const inner = numeric === undefined ? undefined : clampSteps?.get(terms[1 - uniform]);
+                            if (inner && numeric !== undefined && inner.type === type && inner.max !== max &&
+                                (max ? numeric <= inner.bound : inner.bound <= numeric)) {
+                                steps[inner.index] = "";
+                                const bounds = (max ? [numeric, inner.bound] : [inner.bound, numeric])
+                                    .map(bound => packedLiteral(bound, Number(width)));
+                                low = `${prefix}.uniformClamp<${type}>(${[...inner.input, ...bounds].join(", ")})`;
+                            }
+                            else {
+                                if (numeric !== undefined) {
+                                    clampSteps?.set(expr, { index: steps.length, type, max, bound: numeric, input });
+                                }
+                                low = uniformExtrema
+                                    ? `${prefix}.uniformExtrema<${type}, ${max ? "bool" : "i32"}>(${input.join(", ")}, ${packedBound})`
+                                    : `${prefix}.${helper}(${operands.join(", ")})`;
+                            }
                         }
                         else if (comparison && bound >= 0) {
                             const op = comparison[1];

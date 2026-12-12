@@ -84,7 +84,8 @@ func main() {
 			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs" || os.Args[5] == "word-constant-byte-pairs")
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
-		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation")
+		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
+		os.Args[5] == "uniform-clamp-levels")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule")
@@ -378,6 +379,9 @@ func main() {
 		case "signed-uniform-saturation":
 			profiles = []string{"plain", "control", "auto"}
 			kernels = []string{"raiseBlackLevel", "lowerBlackLevel", "removePcmBias", "restorePcmBias"}
+		case "uniform-clamp-levels":
+			profiles = []string{"plain", "control", "auto"}
+			kernels = []string{"clipLuma", "clipSignedPixels", "limitPcm", "clipSensorLevels"}
 		case "reverse-bulk", "reverse-word-bulk":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"copyBack", "copyBackCount", "copyBackEnds", "fillBack"}
