@@ -289,3 +289,29 @@ sweep under the shared lock with phases 1, 4, and 8. Set the
 same `AS_SIMD_BUFFER_PHASE` when replaying each capture.
 `AS_SIMD_ALIGN_IN_PLACE=0` disables exact-alias alignment,
 `1` permits it alongside disjoint alignment, and `only` requires it.
+
+### Default profile across buffer layouts
+
+On M4 Max, the geometric mean across ten byte, PCM, and floating-point
+maps improved by the following ratios when writing in place at phase 4.
+The comparison uses the default profiles at `3f3d02b5` and `be187b90`.
+
+| Input size | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 65,520 bytes | 1.001× | 1.000× | 1.004× |
+| 64 KiB | 1.257× | 1.283× | 1.024× |
+| 1 MiB | 1.266× | 1.276× | 1.042× |
+
+The geometric means for aligned buffers and disjoint buffers stayed
+within 1.4% of the previous profile except for disjoint JavaScriptCore
+at phase 4 and 64 KiB. That group measured 0.972×, with
+`thresholdImage` at 0.752× in both run orders. The same kernel was
+within 1% at 65,520 bytes and 1 MiB. The system ran on AC power
+with an active background VM. [Raw paired samples](alignment-selected-results/arm64).
+
+Build with `sh corpora/buffer-addressing/build-alignment.sh arm64 selected`
+using the `be187b90` transform and the pinned Wago runner above.
+Pass `--alignment-selected 65520 65536 1048576` to the sweep under the
+shared lock. For both the sweep and report, set `AS_SIMD_BUFFER_PHASE`
+to 0 or 4. Set `AS_SIMD_OUTPUT_ALIAS=first-input` for in-place calls
+and unset it for disjoint calls.

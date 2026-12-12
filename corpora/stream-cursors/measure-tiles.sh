@@ -15,7 +15,8 @@ if [ "${1:-}" = --preset ]; then
   suite=stream-tile-preset
   profiles="plain hand auto"
 elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
-    [ "${1:-}" = --alignment-anchor ] || [ "${1:-}" = --alignment-in-place ]; then
+    [ "${1:-}" = --alignment-anchor ] || [ "${1:-}" = --alignment-in-place ] ||
+    [ "${1:-}" = --alignment-selected ]; then
   suite=${1#--}
   shift
   root="build/$suite"
@@ -25,6 +26,7 @@ elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
     profiles=place4
     export AS_SIMD_OUTPUT_ALIAS=first-input
   fi
+  if [ "$suite" = alignment-selected ]; then profiles=current; fi
 elif [ "${1:-}" = --pipeline ]; then
   shift
   suite=stream-pipeline
