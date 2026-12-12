@@ -212,6 +212,10 @@ CITM Catalog documents stayed within 2% of the packed mask build on both
 engines. Fresh Twitter parse also stayed within 2%. The automatic
 binaries matched the timed tiered binaries byte for byte.
 
+The pinned ARM64 Wago runner exhausted GP registers while compiling
+the automatic Twitter module, so this run has V8 and JavaScriptCore
+throughput only.
+
 In the normalized CITM WAT, the fully packed `escape` build changed
 the GC root walk among the 164 function bodies reached by direct calls
 from `parse`. The tiered build preserved all 164 relative to
