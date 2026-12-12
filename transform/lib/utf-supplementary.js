@@ -170,9 +170,11 @@ function __asSimdUtfDispatch(): void {
   }
 }
 `;
-const resume = `
+const resume = (probe) => `
 function __asSimdUtfResume(): void {
-  if (continuationMask == 0xeeeeeeeeeeeeeeee && len <= 0x3fffffff && len - pos >= 128) {
+  if (${probe
+    ? "((<u64>i64x2.extract_lane(b0, 0) ^ 0x808080f0808080f0) & 0xc0c0c0f8c0c0c0f8) == 0"
+    : "continuationMask == 0xeeeeeeeeeeeeeeee"} && len <= 0x3fffffff && len - pos >= 128) {
     const run = __asSimdUtfPrefix(src + <usize>pos, len - pos, out);
     if (run) {
       pos += run;
@@ -343,8 +345,9 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         return false;
     const words = continuation !== undefined && continuation !== "gate";
     const gate = continuation === "gate" || continuation === "load-gate";
-    const firstComparison = continuation ? loopStatements.findIndex(stmt => stmt instanceof VariableStatement && stmt.declarations.some(declaration => declaration.name.text === "cont0")) : -1;
-    if (continuation && firstComparison < 0)
+    const earlyResume = placement === "probe";
+    const firstComparison = continuation || earlyResume ? loopStatements.findIndex(stmt => stmt instanceof VariableStatement && stmt.declarations.some(declaration => declaration.name.text === "cont0")) : -1;
+    if ((continuation || earlyResume) && firstComparison < 0)
         return false;
     const ascii = loopStatements[5];
     const firstGuard = loopStatements[6];
@@ -367,7 +370,8 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const fixedSource = !fixedWidth ? "" : two
         ? fixedTwoDispatch(wholeWindow, fixedWidth.endsWith("-mixed"), fixedWidth.endsWith("-probe"))
         : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
-    const source = new Source(0, owner.normalizedPath, (supplementary ? helpers(placement === "fused", packing) : "") + (entry ? dispatch : "") + (reentry ? resume : "") +
+    const source = new Source(0, owner.normalizedPath, (supplementary ? helpers(placement === "fused" || packing !== undefined, packing) : "") +
+        (entry ? dispatch : "") + (reentry ? resume(earlyResume) : "") +
         fixedSource + (words ? wordContinuation(continuation) : "") + (gate ? sharedUtfGate : ""));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
@@ -406,10 +410,13 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         maskDelta = continuationBody.statements.length - count;
         owner.statements.push(declarations[declarations.length - 2 - Number(gate)]);
     }
-    if (resumeBody instanceof BlockStatement)
-        loopStatements.splice(mask + maskDelta + 1, 0, ...resumeBody.statements);
+    if (resumeBody instanceof BlockStatement) {
+        const resumeAt = earlyResume ? firstComparison : mask + maskDelta + 1;
+        loopStatements.splice(resumeAt, 0, ...resumeBody.statements);
+    }
     if (fixedBody instanceof BlockStatement) {
-        const inserted = two && !wholeWindow && resumeBody instanceof BlockStatement ? resumeBody.statements.length : 0;
+        const afterResume = earlyResume ? fixedAt >= firstComparison : two && !wholeWindow;
+        const inserted = afterResume && resumeBody instanceof BlockStatement ? resumeBody.statements.length : 0;
         const delta = fixedAt >= firstComparison ? maskDelta : 0;
         loopStatements.splice(fixedAt + delta + inserted, 0, ...fixedBody.statements);
         owner.statements.push(...declarations.slice(supplementaryCount, supplementaryCount + fixedHelpers));

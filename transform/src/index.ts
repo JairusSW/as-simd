@@ -107,7 +107,8 @@ export default class AsSimdTransform extends Transform {
     }
     const packing = utfPrefix === "packed" || utfPrefix === "dot" || utfPrefix === "hybrid" ||
       utfPrefix === "hybrid-dot" || utfPrefix === "half" || utfPrefix === "words" ? utfPrefix : undefined;
-    const supplementary = packing ? "fused" : utfPrefix === "1" ? "entry" :
+    const utfGate = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GATE"];
+    const supplementary = packing ? utfGate === "entry" || utfGate === "probe" ? utfGate : "fused" : utfPrefix === "1" ? "entry" :
       utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused" ? utfPrefix : "off";
     const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"];
     const fixedWidth = fixed === "reload" || fixed === "reuse" || fixed === "two" ||
