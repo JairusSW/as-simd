@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { binary, constant } from "./byte-loop.js";
 import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
@@ -8,6 +9,53 @@ const raw = b as unknown as {
   _BinaryenSIMDTernary(module: number, op: number, a: number, b: number, c: number): number;
   _BinaryenFunctionAddVar(func: number, type: number): number;
 };
+
+type HalfwordField = { input: number; local: number; half: number; mask: number; factor: number };
+
+function halfwordField(m: b.Module, expr: number): HalfwordField | undefined {
+  let factor = 1;
+  if (b.getExpressionId(expr) === b.SIMDShiftId) {
+    const shift = b.getExpressionInfo(expr) as b.SIMDShiftInfo;
+    if (shift.op !== b.ShlVecI32x4 || b.getExpressionId(shift.shift) !== b.ConstId) return;
+    const count = (b.getExpressionInfo(shift.shift) as b.ConstInfo).value;
+    if (typeof count !== "number" || count < 0 || count > 14) return;
+    factor = 2 ** count;
+    expr = shift.vec;
+  }
+  const masked = binary(expr, b.AndVec128);
+  if (!masked) return;
+  let mask = integerSplat(m, masked.right, 32);
+  let input = masked.left;
+  if (mask === undefined) {
+    mask = integerSplat(m, masked.left, 32);
+    input = masked.right;
+  }
+  if (mask === undefined || !mask || mask > 0x7fff) return;
+  let half = 0;
+  if (b.getExpressionId(input) === b.SIMDShiftId) {
+    const shift = b.getExpressionInfo(input) as b.SIMDShiftInfo;
+    if (shift.op !== b.ShrUVecI32x4 || !constant(shift.shift, 16)) return;
+    input = shift.vec;
+    half = 1;
+  }
+  if (b.getExpressionId(input) !== b.LocalGetId) return;
+  return { input, local: (b.getExpressionInfo(input) as b.LocalGetInfo).index, half, mask, factor };
+}
+
+/** Pack fields from the two unsigned halves of each word with a signed dot. */
+export function fuseHalfwordFields(m: b.Module, expr: number): number {
+  const combine = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (combine.op !== b.OrVec128 && combine.op !== b.XorVec128 && combine.op !== b.AddVecI32x4) return expr;
+  const a = halfwordField(m, combine.left);
+  const bField = a && halfwordField(m, combine.right);
+  if (!a || !bField || a.local !== bField.local || a.half === bField.half) return expr;
+  if (combine.op !== b.AddVecI32x4 && ((a.mask * a.factor) & (bField.mask * bField.factor))) return expr;
+  const [low, high] = a.half ? [bField, a] : [a, bField];
+  // The sign bit of each halfword is masked off, and both factors fit i16.
+  const input = m.v128.and(low.input, m.i32x4.splat(m.i32.const(low.mask | (high.mask << 16))));
+  const pair = [low.factor & 255, low.factor >>> 8, high.factor & 255, high.factor >>> 8];
+  return m.i32x4.dot_i16x8_s(input, m.v128.const([...pair, ...pair, ...pair, ...pair]));
+}
 
 export function relaxedByteDotAdd(m: b.Module, input: number, weights: number, accumulator: number): number {
   return raw._BinaryenSIMDTernary(m.ptr, b.RelaxedDotI8x16I7x16AddSToVecI32x4, input, weights, accumulator);

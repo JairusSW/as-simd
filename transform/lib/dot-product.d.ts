@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+export declare function fuseHalfwordFields(m: b.Module, expr: number): number;
 export declare function relaxedByteDotAdd(m: b.Module, input: number, weights: number, accumulator: number): number;
 export declare function signedByteBias(m: b.Module, input: number): number;
 export declare function byteDotsEnabled(m: b.Module): boolean;
