@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+const [arch, receipts, reference] = process.argv.slice(2);
+assert.ok(arch === "arm64" || arch === "x64");
+const modules = "build/utf-as-v-simdutf";
+const profiles = ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const moduleHashes = new Map(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
+const read = (dir, file) => {
+  const path = join(dir, file + ".jsonl");
+  const bytes = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
+  return bytes.toString().trim().split("\n").map(JSON.parse);
+};
+const key = (direction, fixture) => JSON.stringify([direction, fixture]);
+const expected = new Map();
+for (const row of read(reference, "v8-forward")) {
+  assert.equal(row.arch, arch);
+  if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
+}
+assert.equal(expected.size, 10);
+
+const samples = new Map();
+for (const order of ["forward", "reverse"]) {
+  const rows = read(receipts, "wago-" + order);
+  assert.equal(rows.length, expected.size * profiles.length);
+  for (const row of rows) {
+    const fixture = key(row.direction, row.input);
+    const source = expected.get(fixture);
+    assert.ok(source, fixture);
+    assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
+    assert.equal(row.revision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+    assert.equal(row.order, order);
+    assert.equal(row.inputSha256, source.inputSha256);
+    assert.equal(row.inputBytes, source.bytes);
+    assert.equal(row.calls, source.count);
+    assert.ok(moduleHashes.has(row.variant));
+    assert.equal(row.moduleSha256, moduleHashes.get(row.variant));
+    assert.equal(row.samplesNS.length, 9);
+    assert.ok(row.samplesNS.every(ns => Number.isFinite(ns) && ns > 0));
+    assert.equal(row.medianNS, row.samplesNS.toSorted((a, b) => a - b)[4]);
+    const sampleKey = JSON.stringify([fixture, row.variant, order]);
+    assert.ok(!samples.has(sampleKey), sampleKey);
+    samples.set(sampleKey, row.medianNS);
+  }
+}
+for (const [fixture, source] of expected) {
+  const rates = Object.fromEntries(profiles.map(profile => {
+    const forward = samples.get(JSON.stringify([fixture, profile, "forward"]));
+    const reverse = samples.get(JSON.stringify([fixture, profile, "reverse"]));
+    assert.ok(forward && reverse, fixture);
+    return [profile, source.bytes * source.count * 1e9 / (1048576 * Math.sqrt(forward * reverse))];
+  }));
+  console.log(JSON.stringify({ arch, direction: source.direction, fixture: source.fixture, rates }));
+}

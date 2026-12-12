@@ -24,6 +24,17 @@ type variant struct {
 	instance   *wago.Instance
 }
 
+type fixture struct {
+	name  string
+	input []byte
+}
+
+type conversion struct {
+	input, expected   []byte
+	units, length     int
+	method, direction string
+}
+
 func must(err error) {
 	if err != nil {
 		panic(err)
@@ -63,10 +74,7 @@ func main() {
 		variants = append(variants, variant{profile, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance})
 	}
 
-	type fixture struct {
-		name  string
-		input []byte
-	}
+	batched := os.Getenv("UTF_BENCH_NATIVE_BATCH") == "1"
 	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
 		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
@@ -83,7 +91,13 @@ func main() {
 	}
 	fixtureDir := os.Args[2]
 	names, extension := []string{"canada", "citm_catalog", "twitter"}, ".min.json"
-	if wikipedia := os.Getenv("UTF_BENCH_WIKIPEDIA"); wikipedia != "" {
+	if batched {
+		inputs = []fixture{
+			{"ASCII", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 456)[:20480])},
+			{"Supplementary", []byte(strings.Repeat("𐐷🎵🚀𠮷𝄞", 1024))},
+		}
+		names = []string{"canada", "twitter"}
+	} else if wikipedia := os.Getenv("UTF_BENCH_WIKIPEDIA"); wikipedia != "" {
 		inputs = nil
 		fixtureDir = wikipedia
 		names, extension = []string{"chinese", "english", "japanese", "russian"}, ".html"
@@ -91,9 +105,21 @@ func main() {
 	for _, name := range names {
 		input, err := os.ReadFile(filepath.Join(fixtureDir, name+extension))
 		must(err)
-		inputs = append(inputs, fixture{name, input})
+		label := name
+		if batched {
+			if name == "canada" {
+				label = "Canada JSON"
+			} else {
+				label = "Twitter JSON"
+			}
+		}
+		inputs = append(inputs, fixture{label, input})
 	}
-	if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" {
+	if batched {
+		input, err := os.ReadFile(filepath.Join(os.Getenv("UTF_BENCH_WIKIPEDIA"), "chinese.html"))
+		must(err)
+		inputs = append(inputs, fixture{"Chinese HTML", input})
+	} else if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" {
 		const heading = "English heading. "
 		const run = "𐐷🎵🚀𠮷𝄞"
 		inputs = append(inputs,
@@ -107,64 +133,97 @@ func main() {
 			panic("invalid UTF-8 fixture " + in.name)
 		}
 		units := utf16.Encode([]rune(string(in.input)))
-		expected := make([]byte, 0, len(units)*2)
+		littleEndian := make([]byte, 0, len(units)*2)
 		for _, unit := range units {
-			expected = binary.LittleEndian.AppendUint16(expected, unit)
+			littleEndian = binary.LittleEndian.AppendUint16(littleEndian, unit)
 		}
-		const roundBytes = 16 * 1024 * 1024
-		calls := (roundBytes + len(in.input) - 1) / len(in.input)
-		stride := uint64((len(in.input) + 31) &^ 15)
-		addresses := make([][3]uint64, len(variants))
-		for i, v := range variants {
-			ptr, err := v.instance.Invoke("__new", stride+uint64(len(expected))+64, 1)
-			must(err)
-			pin, err := v.instance.Invoke("__pin", ptr[0])
-			must(err)
-			base := pin[0]
-			addresses[i] = [3]uint64{base, uint64(len(in.input)), base + stride}
-			if !v.instance.Write(uint32(base), in.input) {
-				panic("cannot store input")
-			}
-			n, err := v.instance.Invoke("utf8_to_utf16le", addresses[i][:]...)
-			must(err)
-			data, ok := v.instance.Read(uint32(base+stride), uint32(len(expected)))
-			if !ok || n[0] != uint64(len(units)) || !bytes.Equal(data, expected) {
-				panic(v.name + " output disagrees with Go UTF-16 on " + in.name)
-			}
+		decode := conversion{in.input, littleEndian, len(in.input), len(units), "utf8_to_utf16le", ""}
+		if batched {
+			decode.method = "decodeBatch"
+			decode.direction = "UTF-8 to UTF-16"
 		}
-		if order != "check" {
-			samples := make([][]int64, len(variants))
-			for round := 0; round < 11; round++ {
-				for i := range variants {
-					slot := (i + round) % len(variants)
-					v := variants[slot]
-					start := time.Now()
-					for j := 0; j < calls; j++ {
-						_, err := v.instance.Invoke("utf8_to_utf16le", addresses[slot][:]...)
-						must(err)
-					}
-					if round >= 2 {
-						samples[slot] = append(samples[slot], time.Since(start).Nanoseconds())
-					}
-				}
-			}
-			for i, v := range variants {
-				sorted := slices.Clone(samples[i])
-				slices.Sort(sorted)
-				must(out.Encode(map[string]any{
-					"input": in.name, "inputBytes": len(in.input), "calls": calls,
-					"variant": v.name, "samplesNS": samples[i], "medianNS": sorted[4],
-					"inputSha256": fmt.Sprintf("%x", sha256.Sum256(in.input)), "moduleSha256": v.hash,
-					"revision": revision, "arch": runtime.GOARCH, "go": runtime.Version(), "order": order,
-				}))
-			}
-		}
-		for i, v := range variants {
-			_, err := v.instance.Invoke("__unpin", addresses[i][0])
-			must(err)
+		measure(out, variants, in.name, decode, order, revision)
+		if batched {
+			encode := conversion{littleEndian, in.input, len(units), len(in.input), "encodeBatch", "UTF-16 to UTF-8"}
+			measure(out, variants, in.name, encode, order, revision)
 		}
 	}
 	if order == "check" {
-		fmt.Println("All Wago decoder variants matched Go UTF-16.")
+		fmt.Println("All Wago UTF variants matched Go.")
+	}
+}
+
+func measure(out *json.Encoder, variants []variant, fixture string, cv conversion, order, revision string) {
+	const roundBytes = 16 * 1024 * 1024
+	calls := (roundBytes + len(cv.input) - 1) / len(cv.input)
+	stride := uint64((len(cv.input) + 31) &^ 15)
+	capacity := len(cv.expected)
+	if cv.direction != "" {
+		capacity = max(capacity, 2*len(cv.input))
+	}
+	addresses := make([][]uint64, len(variants))
+	for i, v := range variants {
+		ptr, err := v.instance.Invoke("__new", stride+uint64(capacity)+64, 1)
+		must(err)
+		pin, err := v.instance.Invoke("__pin", ptr[0])
+		must(err)
+		base := pin[0]
+		addresses[i] = []uint64{base, uint64(cv.units), base + stride}
+		if cv.direction != "" {
+			addresses[i] = append(addresses[i], 1)
+		}
+		if !v.instance.Write(uint32(base), cv.input) {
+			panic("cannot store input")
+		}
+		n, err := v.instance.Invoke(cv.method, addresses[i]...)
+		must(err)
+		data, ok := v.instance.Read(uint32(base+stride), uint32(len(cv.expected)))
+		if !ok || n[0] != uint64(cv.length) || !bytes.Equal(data, cv.expected) {
+			panic(v.name + " output disagrees with Go on " + fixture)
+		}
+	}
+	if order != "check" {
+		samples := make([][]int64, len(variants))
+		for round := 0; round < 11; round++ {
+			for i := range variants {
+				slot := (i + round) % len(variants)
+				v := variants[slot]
+				start := time.Now()
+				if cv.direction != "" {
+					addresses[slot][3] = uint64(calls)
+					total, err := v.instance.Invoke(cv.method, addresses[slot]...)
+					must(err)
+					if total[0] != uint64(calls*cv.length) {
+						panic("incorrect batch total")
+					}
+				} else {
+					for j := 0; j < calls; j++ {
+						_, err := v.instance.Invoke(cv.method, addresses[slot]...)
+						must(err)
+					}
+				}
+				if round >= 2 {
+					samples[slot] = append(samples[slot], time.Since(start).Nanoseconds())
+				}
+			}
+		}
+		for i, v := range variants {
+			sorted := slices.Clone(samples[i])
+			slices.Sort(sorted)
+			row := map[string]any{
+				"input": fixture, "inputBytes": len(cv.input), "calls": calls,
+				"variant": v.name, "samplesNS": samples[i], "medianNS": sorted[4],
+				"inputSha256": fmt.Sprintf("%x", sha256.Sum256(cv.input)), "moduleSha256": v.hash,
+				"revision": revision, "arch": runtime.GOARCH, "go": runtime.Version(), "order": order,
+			}
+			if cv.direction != "" {
+				row["direction"] = cv.direction
+			}
+			must(out.Encode(row))
+		}
+	}
+	for i, v := range variants {
+		_, err := v.instance.Invoke("__unpin", addresses[i][0])
+		must(err)
 	}
 }

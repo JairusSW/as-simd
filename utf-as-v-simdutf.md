@@ -60,9 +60,47 @@ and GCC 13.3 built native simdutf v9.5.1, which selected its
 each input before timing. The launch used Hub’s shared lock and the
 persistent SSH socket. [Ryzen raw samples](corpora/utf-as/native-simdutf/results/current-x64)
 
+### AMD64 supplementary schedules
+
+The later paired Ryzen run compared all seven implementations in the
+same process. For the supplementary-only input, rates in MiB/s were:
+
+| Direction | Runtime | Default as-simd | SIMD code points | GP probe + SIMD | Halfword dot + SIMD | Native valid input |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| UTF-8 → UTF-16 | V8 | 2,301 | 7,627 | 7,602 | 7,636 | 6,836 |
+| UTF-8 → UTF-16 | JavaScriptCore | 2,106 | 8,956 | 8,991 | 9,048 | 6,774 |
+| UTF-16 → UTF-8 | V8 | 1,064 | 5,960 | 6,005 | 5,460 | 6,699 |
+| UTF-16 → UTF-8 | JavaScriptCore | 1,066 | 5,289 | 5,299 | 6,335 | 5,032 |
+
+The halfword dot improved JavaScriptCore’s supplementary encoding by
+20% over code-point packing and reached 1.26× native. The same
+rewrite lost 8% against code-point packing on V8. The candidates
+also slowed Twitter JSON decoding by 8% on V8 and about 9% on
+JavaScriptCore. The halfword-dot build cut JavaScriptCore’s Canada
+JSON encoding rate by 8% against the default. These AMD64 schedules
+remain opt-in. [Ryzen supplementary samples](corpora/utf-as/native-simdutf/results/supplementary-x64)
+
 ### Wago
 
 An earlier paired Ryzen run raised Wago’s UTF-8 decoding throughput from **2,044 to 9,365 MiB/s** for an ASCII heading followed by a supplementary run and from **2,483 to 6,575 MiB/s** for alternating runs. That batch measured stock utf-as against the optional fused decoder. The native simdutf comparison uses the batched V8 and JavaScriptCore harness. [Wago decoder measurements](corpora/utf-as/widen-loads/README.md)
+
+On M4 Max, Wago’s new default packs supplementary runs with the SIMD
+dot decoder and the code-point encoder. Its Wasm matched the measured
+candidate byte for byte. Both directions matched an independent Go
+reference for all five inputs.
+
+| Conversion | Stock utf-as | Previous as-simd | New default |
+| --- | ---: | ---: | ---: |
+| Supplementary UTF-8 → UTF-16 | 2,227 | 2,252 | 9,576 |
+| Supplementary UTF-16 → UTF-8 | 861 | 809 | 9,235 |
+| Canada JSON UTF-16 → UTF-8 | 28,166 | 43,394 | 43,460 |
+| Chinese HTML UTF-8 → UTF-16 | 4,506 | 4,830 | 5,056 |
+
+Rates are MiB/s of input. The default reached **4.25×** and **11.42×**
+the previous as-simd profile on supplementary decoding and encoding.
+On the four other inputs, changes ranged from −1.2% to +4.7%. The
+halfword-dot encoder measured 8,917 MiB/s on supplementary input,
+3% below the default candidate. [Wago samples](corpora/utf-as/native-simdutf/results/wago-arm64)
 
 ### Reproduce the default profiles
 
@@ -106,6 +144,30 @@ recognizes the last pattern in ordinary SIMD source when
 `AS_SIMD_HALFWORD_FIELDS=1`. Both masked fields must fit in signed
 positive halfword lanes, and a bitwise merge can use the dot product
 only when the shifted fields do not overlap.
+
+For Wago, build the [UTF stream runner](corpora/utf-as/threshold#reproduce)
+against the pinned Wago revision and use the same fixtures.
+
+```sh
+sh corpora/utf-as/native-simdutf/build.sh --wago
+export UTF_BENCH_NATIVE_BATCH=1
+export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
+out=build/utf-as-v-simdutf/wago-arm64
+mkdir -p "$out"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago UTF supplementary' -- sh -ec '
+  for order in check forward reverse; do
+    "$1" build/utf-as-v-simdutf "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" \
+      "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
+      stock default-wago supplementary-1-wago supplementary-entry-wago supplementary-fields-wago \
+      > "$2/wago-$order.jsonl"
+  done
+' sh "$WAGO_RUNNER" "$out"
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" corpora/utf-as/native-simdutf/results/current-arm64
+```
+
+In the Wago receipts, `default-wago` identifies the control with
+both supplementary optimizations disabled. The `supplementary-1-wago`
+module represents the shipping ARM64 profile.
 
 ## Earlier ARM64 tuning runs
 

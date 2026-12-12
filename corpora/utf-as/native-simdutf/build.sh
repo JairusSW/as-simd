@@ -6,6 +6,12 @@ out="$root/build/utf-as-v-simdutf"
 native="$out/upstream"
 utf=$(cd "${UTF_AS_DIR:-../utf-as}" && pwd)
 include=${NODE_INCLUDE_DIR:-$(dirname "$(command -v node)")/../include/node}
+mode=${1:-native}
+case "$mode" in
+  native) engines="v8 jsc" ;;
+  --wago) engines=wago ;;
+  *) exit 2 ;;
+esac
 case "$(uname -sm)" in
   "Darwin arm64") target=arm64; set -- -bundle -undefined dynamic_lookup ;;
   # Linux Node can export its own simdutf symbols with a different C++ ABI.
@@ -13,25 +19,33 @@ case "$(uname -sm)" in
   *) echo "Unsupported host for native simdutf comparison" >&2; exit 1 ;;
 esac
 revision=9392cd2a86fbf5639facf778f0da6888b19cb90b
-if [ ! -d "$native/.git" ]; then
-  git clone --depth 1 --branch v9.5.1 https://github.com/simdutf/simdutf.git "$native"
-fi
-test "$(git -C "$native" rev-parse HEAD)" = "$revision"
 test "$(git -C "$utf" rev-parse HEAD)" = ed2a0b277ac90850c644b6d5f99c4f6c139a0345
 mkdir -p "$out/node_modules"
 ln -sfn "$utf" "$out/node_modules/utf-as"
 ln -sfn "$root" "$out/node_modules/as-simd"
 cp corpora/utf-as/native-simdutf/batch.ts "$out/batch.ts"
-c++ -std=c++17 -O3 "$@" -I"$include" \
-  -I"$native/include" -I"$native/src" "$native/src/simdutf.cpp" \
-  corpora/utf-as/native-simdutf/addon.cpp -o "$out/simdutf.node"
+if [ "$mode" = native ]; then
+  if [ ! -d "$native/.git" ]; then
+    git clone --depth 1 --branch v9.5.1 https://github.com/simdutf/simdutf.git "$native"
+  fi
+  test "$(git -C "$native" rev-parse HEAD)" = "$revision"
+  c++ -std=c++17 -O3 "$@" -I"$include" \
+    -I"$native/include" -I"$native/src" "$native/src/simdutf.cpp" \
+    corpora/utf-as/native-simdutf/addon.cpp -o "$out/simdutf.node"
+fi
 cd "$out"
 asc="$root/node_modules/.bin/asc"
 "$asc" batch.ts --config none -O3 --enable simd --exportRuntime -o stock.wasm
-for engine in v8 jsc; do
-  AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
-    --exportRuntime --transform as-simd -o "default-$engine.wasm"
-  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = 1 ]; then
+for engine in $engines; do
+  if [ "$mode" = --wago ]; then
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_SUPPLEMENTARY=0 \
+      AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 "$asc" batch.ts --config none -O3 --enable simd \
+      --exportRuntime --transform as-simd -o "default-$engine.wasm"
+  else
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
+      --exportRuntime --transform as-simd -o "default-$engine.wasm"
+  fi
+  if [ "$mode" = --wago ] || [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = 1 ]; then
     decode=dot
     if [ "$engine" = v8 ]; then decode=hybrid-dot; fi
     for encode in 1 entry; do
@@ -53,7 +67,7 @@ for engine in v8 jsc; do
       exit 1
     fi
   fi
-  if [ "$target" != arm64 ]; then continue; fi
+  if [ "$target" != arm64 ] || [ "$mode" = --wago ]; then continue; fi
   AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
     --exportRuntime --transform as-simd -o "optimized-$engine.wasm"
   if cmp -s stock.wasm "optimized-$engine.wasm"; then
