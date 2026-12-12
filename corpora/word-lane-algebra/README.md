@@ -22,6 +22,13 @@ integer min/max against a constant splat. The resulting lane mask selects
 the bound or the input. The checks cover signed and unsigned bounds,
 both operand orders, overlap and trapping spans.
 
+`AS_SIMD_WORD_UNIFORM_SATURATION=1` specializes unsigned byte and halfword
+saturating add/subtract against a constant splat. The bound's top bit
+selects the carry or borrow formula for the whole word. The edge fixture
+checks both halves of each unsigned range and includes the luma
+brightening constant. For the ARM64 V8 luma-brightening build, the
+function's packed integer arithmetic fell from 26 to 22 Wasm instructions.
+
 ## Throughput
 
 MiB/s at 1 MiB per call. Each arrow compares the previous SIMD-free

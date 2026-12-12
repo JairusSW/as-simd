@@ -29,6 +29,13 @@ if cmp -s "$dir/edge-all.wasm" "$dir/edge-uniform-extrema.wasm"; then
   echo "Expected uniform extrema to change the packed lane code" >&2
   exit 1
 fi
+AS_SIMD_TARGET="$arch" AS_SIMD_WORD_UNIFORM_SATURATION=1 "$asc" corpora/word-lane-algebra/edges.ts \
+  --config none --runtime stub --exportRuntime --disable simd -O3 --transform ./transform \
+  -o "$dir/edge-uniform-saturation.wasm"
+if cmp -s "$dir/edge-all.wasm" "$dir/edge-uniform-saturation.wasm"; then
+  echo "Expected uniform saturation to change the packed lane code" >&2
+  exit 1
+fi
 (
   unset AS_SIMD_WORD_LANE_ALGEBRA
   AS_SIMD_TARGET="$arch" "$asc" corpora/applications/index.ts --config none \

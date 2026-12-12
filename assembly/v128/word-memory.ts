@@ -262,6 +262,27 @@ export { v128_swar as lane } from "./fallback";
   return v128_swar(lo, hi);
 }
 
+@inline function uniformSaturationWord<T, Subtract>(x: u64, bound: u64): u64 {
+  const top = laneTop<T>();
+  // The bound's top bit is the same in every lane. Selecting the carry or
+  // borrow formula at compile time avoids a general two-input comparison.
+  if (isBoolean<Subtract>()) {
+    const difference = (x | top) - (bound & ~top);
+    const below = ~((bound & top) == 0 ? x | difference : x & difference) & top;
+    return (difference ^ ((x ^ ~bound) & top)) & ~expandLaneFlags<T>(below);
+  }
+  const sum = (x & ~top) + (bound & ~top);
+  const above = ((bound & top) == 0 ? x & sum : x | sum) & top;
+  return (sum ^ ((x ^ bound) & top)) | expandLaneFlags<T>(above);
+}
+
+@inline export function uniformSaturation<T, Subtract>(xLo: u64, xHi: u64, bound: u64): u64 {
+  return publishLanePair<T>(
+    uniformSaturationWord<T, Subtract>(xLo, bound),
+    uniformSaturationWord<T, Subtract>(xHi, bound),
+  );
+}
+
 @inline function clampSignedWord(
   wrapped: u64, sign: u64, overflow: u64, shift: i32,
 ): u64 {

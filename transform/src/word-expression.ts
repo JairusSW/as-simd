@@ -640,6 +640,7 @@ export function lowerWordExpressions(
   const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
   const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
   const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
+  const uniformSaturation = process.env["AS_SIMD_WORD_UNIFORM_SATURATION"] === "1";
   const laneCall = (call: CallExpression) => laneOperation(call, injected, packedComparisons);
   const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
     (packedCore ? "1" : "0")) === "1";
@@ -1222,6 +1223,10 @@ export function lowerWordExpressions(
             const residual = residualFusion && (method === "add<i16>" || method === "sub<i16>") &&
               products?.get(terms[1]);
             const addSat = saturatingAdds && /^add_sat<u(?:8|16)>$/.test(method);
+            const subSat = packedCore && /^sub_sat<u(?:8|16)>$/.test(method);
+            const satType = uniformSaturation && (addSat || subSat) ? method.slice(method.indexOf("<") + 1, -1) : "";
+            const satBound = satType ? terms.findIndex((term, i) =>
+              (!subSat || i === 1) && literalSplat(term, satType.slice(1))) : -1;
             const byteExtremum = byteExtrema && /^m(?:ax|in)<u8>$/.test(method);
             const minMax = packedComparisons && !(byteExtremaSetting === "0" && method.endsWith("<u8>")) &&
               /^(max|min)<([iu](?:8|16|32))>$/.exec(method);
@@ -1231,7 +1236,7 @@ export function lowerWordExpressions(
             const bound = comparison ? terms.findIndex(term => literalSplat(term, comparison[3])) : -1;
             let helper = "lane." + method;
             if (addSat) helper = method.replace("add_sat", "saturatingAddUnsigned");
-            if (packedCore && /^sub_sat<u(?:8|16)>$/.test(method))
+            if (subSat)
               helper = method.replace("sub_sat", "saturatingSubtractUnsigned");
             if (packedCore && /^abs<i(?:8|16|32)>$/.test(method))
               helper = method.replace("abs", "absolute");
@@ -1259,6 +1264,10 @@ export function lowerWordExpressions(
               // Keep both operand evaluations and their original load order.
               steps[residual.index] = "";
               low = `${prefix}.affineBroadcast(${[...residual.operands, ...operands.slice(0, 2), String(method === "sub<i16>")].join(", ")})`;
+            } else if (satBound >= 0) {
+              const value = satBound === 0 ? 2 : 0;
+              low = `${prefix}.uniformSaturation<${satType}, ${subSat ? "bool" : "i32"}>(` +
+                `${operands[value]}, ${operands[value + 1]}, ${operands[satBound * 2]})`;
             } else if (minMax && uniform >= 0) {
               // All lanes of the bound are equal, including across the two words.
               const value = uniform === 0 ? 2 : 0;
