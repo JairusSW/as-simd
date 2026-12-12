@@ -10,6 +10,9 @@ case "$suite" in
   rows-gradient) source=gradient.ts; output=build/gradient-windows; modes="rows-gradient2 rows-gradient4 rows-gradient8 rows-gradient-stream4 rows-gradient-stream8"; check=--rows ;;
   *) exit 2 ;;
 esac
+if [ "$suite" = rows-wide ] && [ "${AS_SIMD_ROWS_PROFILE:-}" = single ]; then
+  modes=rows-tree1
+fi
 out=${AS_SIMD_ROWS_DIR:-$output}
 mkdir -p "$out"
 for target in "$@"; do
@@ -24,7 +27,9 @@ for target in "$@"; do
     arm64-wago) default=rows-roll2 ;;
   esac
   if [ "$suite" = rows-wide ]; then
-    if { [ "$arch" = arm64 ] && [ -n "$default" ]; } || [ "$target" = x64-v8 ] || [ "$target" = x64-jsc ]; then
+    if [ "${AS_SIMD_ROWS_PROFILE:-}" = single ]; then
+      default=
+    elif { [ "$arch" = arm64 ] && [ -n "$default" ]; } || [ "$target" = x64-v8 ] || [ "$target" = x64-jsc ]; then
       default=rows-tree4
     else
       default=

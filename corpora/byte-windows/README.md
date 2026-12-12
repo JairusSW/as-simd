@@ -107,6 +107,12 @@ On Ryzen Wago, the grouped variants reached **3,768–3,867 MiB/s** at
 1 MiB. The handwritten rolling loop reached **8,508–8,577 MiB/s** and
 plain SIMD reached **3,472–3,540 MiB/s**. [Ryzen Wago samples](rectangular-results).
 
+Use `AS_SIMD_ROWS_PROFILE=single` with `AS_SIMD_ROWS_SUITE=rows-wide`
+for the one-vector variant. Set `AS_SIMD_ROWS_DIR=build/rectangular-single`
+in the build and measurement environments and use `rows-wide-single` in
+the reporter. The schedule carries the same column and extrema values
+between iterations as the handwritten rolling loop.
+
 The ARM64 profiles and Ryzen V8 and JavaScriptCore select four-vector groups for
 these wider windows at 1 KiB and above. Use
 `AS_SIMD_ROWS_PROFILE=selected` with `AS_SIMD_ROWS_SUITE=rows-wide`

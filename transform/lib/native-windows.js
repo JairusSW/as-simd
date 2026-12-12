@@ -62,7 +62,7 @@ export function nativeWindowSchedule() {
     if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
         "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
         "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
-        "rows-tree2", "rows-tree4", "rows-tree-load4",
+        "rows-tree1", "rows-tree2", "rows-tree4", "rows-tree-load4",
         "rows-gradient2", "rows-gradient4", "rows-gradient8",
         "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout))
         return;
@@ -234,7 +234,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     }
     const provisionalBytes = layout === "pairs-overlap" ? laneBytes : layout === "overlap" || layout === "zero" ? 2 : 0;
     const width = provisionalBytes ? 16 / provisionalBytes - 1 :
-        layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;
+        layout === "tree1" ? 1 : layout.endsWith("8") ? 8 : layout.endsWith("4") ? 4 : 2;
     const rolling = layout.startsWith("roll") || (paired && !provisionalBytes);
     const raw = b;
     const slot = (type) => raw._BinaryenFunctionAddVar(func, type);

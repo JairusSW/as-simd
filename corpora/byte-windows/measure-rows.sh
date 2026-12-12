@@ -16,6 +16,10 @@ if [ "$suite" = rows-wide ]; then
   output=build/rectangular-windows
   profiles="plain hand current rows-tree2 rows-tree4 rows-tree-load4"
   pairs="plain:rows-tree4 hand:rows-tree4 current:rows-tree2 current:rows-tree4 current:rows-tree-load4"
+  if [ "${AS_SIMD_ROWS_PROFILE:-}" = single ]; then
+    profiles="plain hand current rows-tree1"
+    pairs="plain:rows-tree1 hand:rows-tree1 current:rows-tree1"
+  fi
 fi
 if [ "$suite" = rows-gradient ]; then
   output=build/gradient-windows
