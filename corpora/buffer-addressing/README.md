@@ -99,3 +99,47 @@ run `sh corpora/buffer-addressing/measure-preset.sh build/twitter.min.json
 build/buffer-addressing/preset-results "$WAGO_STREAM_RUNNER"` and pass the
 result directory to the same reporter. `AS_SIMD_END_INDEX=0` builds the
 previous profile for comparison.
+
+## Two-vector groups with end-relative addressing
+
+The transform can combine end-relative addresses with two-vector load and
+store groups. It loads both vectors from each input before writing the
+pair. The complete-span guard preserves forward-safe overlap, and calls
+whose memory access can trap keep the original order. The ARM64 Wago
+default uses this schedule for eligible two-input PCM and byte operations
+from 64 to 256 KiB. The three-input RAID loop keeps its existing schedule.
+
+The full 24-program Wago build changed exactly four exported functions.
+At 64 KiB on M4 Max, their geometric mean reached **31,775 MiB/s**, up from
+**29,775 MiB/s** with the previous default, **20,455 MiB/s** with plain
+SIMD, and **24,538 MiB/s** with the cohort's handwritten SIMD. Those are
+gains of **6.7%**, **55%**, and **29%**, respectively. The full cohort
+rose from 32,494 to 32,849 MiB/s. The affected programs stayed within 1%
+of the previous default at the other measured sizes from 16 KiB to 1 MiB.
+
+The isolated five-program sweep also varied the group width and the
+load order within pairs. At 64 KiB, the forward four-vector experiment
+reached 1.05× the Wago control, 1.00× on JavaScriptCore, and 0.67× on V8.
+Groups of eight reached at most 0.88× the Wago control at the same size.
+[Isolated sweep](pair-results), [complete Wago cohort](pair-preset-results).
+
+```sh
+npm run build:transform
+arch=arm64
+dir=build/buffer-addressing-pairs
+sh corpora/buffer-addressing/build.sh "$arch" pairs
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired buffer schedules' -- \
+  sh corpora/buffer-addressing/measure.sh "$arch" "$dir" build/twitter.min.json \
+  "$dir/results" "$WAGO_RUNNER" pairs
+sh corpora/buffer-addressing/build-preset.sh pairs
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired buffer cohort' -- \
+  sh corpora/buffer-addressing/measure-preset.sh build/twitter.min.json "$dir/preset-results" \
+  "$WAGO_RUNNER" pairs 16384 65520 65536 131072 262144 262160 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$dir/results"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$dir/preset-results"
+```
+
+Set `AS_SIMD_END_PAIRS=0` to make a matched control. The standalone
+experiment builds this control by default. Set
+`AS_SIMD_GROUPED_STORES=end4p` for the standalone schedule or
+`end4pr` for descending order within each pair.

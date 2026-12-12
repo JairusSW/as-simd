@@ -11,6 +11,8 @@ const suiteProfiles = {
   "affine-counts": ["plain", "control", "hand", "auto2", "auto4", "auto8", "wide4"],
   "affine-counts-preset": ["plain", "control", "handwide", "selected"],
   "buffer-addressing-auto": ["plain", "control", "end", "auto4", "auto8"],
+  "buffer-addressing-pairs": ["plain", "control", "hand-pair", "hand-reverse", "pairs4", "pairs4r", "end4p", "end4pr", "end8p", "end8pr"],
+  "buffer-addressing-pairs-preset": ["plain", "hand", "control", "auto"],
   "buffer-addressing": ["plain", "control", "cursor", "index", "end", "aligned"],
   "buffer-addressing-preset": ["plain", "hand", "control", "auto"],
   "stream-tiles": ["plain", "hand", "control", "loads8r", "tiles4", "tiles8", "tiles8r"],
@@ -47,7 +49,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset)?|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-groups|(?:(?:adler|strict|guarded|constant)-)?byte-dots)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -61,15 +63,15 @@ for (const file of readdirSync(receipts)) {
   const guardedDots = suite === "guarded-byte-dots";
   const strictDots = suite === "strict-byte-dots" || guardedDots;
   const adler = suite.startsWith("adler-");
-  const bufferPreset = suite === "buffer-addressing-preset";
+  const bufferPreset = suite.startsWith("buffer-addressing") && suite.endsWith("-preset");
   const ternaryRoot = suite.startsWith("stream-ternary") ? process.env.AS_SIMD_TERNARY_MODULES : undefined;
   const dir = ternaryRoot ? join(ternaryRoot, arch, engine) :
     byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
-    bufferPreset ? join("build/buffer-addressing", "preset") :
+    bufferPreset ? join("build", suite.slice(0, -"-preset".length), "preset") :
     suite.startsWith("word-capture") ? join("build/word-captures", arch) :
     suite === "word-lane-algebra" || suite === "adler-groups"
       ? join("build", suite, arch) : join("build",
-        suite.startsWith("buffer-addressing") ? "buffer-addressing" :
+        suite.startsWith("buffer-addressing") && suite !== "buffer-addressing-pairs" ? "buffer-addressing" :
           suite === "stream-tile-preset" ? "stream-tiles" : compact ? "stream-pipeline" :
           suite === "stream-ternary-preset" ? "stream-ternary" :
           suite === "batch-single-refine" ? "batch-single" : suite, arch, engine);

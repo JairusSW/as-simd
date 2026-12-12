@@ -115,6 +115,11 @@ loops. Across all 24 programs at 64 KiB, it measured 33,066 MiB/s, up from
 Nineteen programs reached 1.5× plain SIMD in that paired run.
 [Full follow-up](buffer-addressing#automatic-schedules).
 
+Pairing the end-relative loads and stores raised throughput by another
+6.7% across four two-input buffers at 64 KiB on ARM64 Wago. These four
+programs averaged 1.55× plain SIMD and 1.29× the handwritten builds.
+[Paired schedules and complete cohort](buffer-addressing#two-vector-groups-with-end-relative-addressing).
+
 The Ryzen 7 7800X3D gave the following geometric means across all 24 programs. The last two columns count programs meeting each throughput threshold against plain SIMD. System snapshots recorded concurrent Helldivers 2 activity. Small differences near parity can be sensitive to this background load.
 
 | Profile | Engine | vs plain SIMD | vs handwritten | ≥1.30× | ≥1.50× |

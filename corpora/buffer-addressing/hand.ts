@@ -28,6 +28,22 @@ function group<Operation>(dst: usize, a: usize, b: usize): void {
 }
 
 @inline
+function pair<Operation>(dst: usize, a: usize, b: usize, offset: usize): void {
+  const descending = BUFFER_SCHEDULE == 5;
+  const first: usize = offset + (descending ? 16 : 0);
+  const second: usize = offset + (descending ? 0 : 16);
+  const firstA = v128.load(a + first);
+  const secondA = v128.load(a + second);
+  const firstB = v128.load(b + first);
+  const secondB = v128.load(b + second);
+  const parity = idof<Operation>() == idof<Parity>();
+  const oldFirst = parity ? v128.load(dst + first) : i32x4.splat(0);
+  const oldSecond = parity ? v128.load(dst + second) : i32x4.splat(0);
+  v128.store(dst + first, vector<Operation>(firstA, firstB, oldFirst));
+  v128.store(dst + second, vector<Operation>(secondA, secondB, oldSecond));
+}
+
+@inline
 function independent(dst: usize, src: usize, bytes: u64): bool {
   return dst <= src || <u64>src + bytes <= dst;
 }
@@ -57,13 +73,18 @@ function run<Operation>(dst: usize, a: usize, b: usize, blocks: u32): void {
       dst += grouped;
       a += grouped;
       b += grouped;
-    } else if (BUFFER_SCHEDULE == 2) {
+    } else if (BUFFER_SCHEDULE == 2 || BUFFER_SCHEDULE >= 4) {
       dst += grouped;
       a += grouped;
       b += grouped;
       let i = -grouped;
       do {
-        group<Operation>(dst + i, a + i, b + i);
+        if (BUFFER_SCHEDULE == 2) {
+          group<Operation>(dst + i, a + i, b + i);
+        } else {
+          pair<Operation>(dst + i, a + i, b + i, 0);
+          pair<Operation>(dst + i, a + i, b + i, 32);
+        }
         i += 64;
       } while (i);
     } else {
