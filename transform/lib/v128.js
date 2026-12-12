@@ -30,7 +30,7 @@ const VECTOR_NAMES = [
     "f32x16",
     "f64x8",
 ];
-export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false) {
+export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount) {
     let rewritten = 0;
     let automaticWordStores = false;
     let fusedWordMaps = false;

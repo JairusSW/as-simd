@@ -4,7 +4,7 @@ export declare function injectPortableVectors(parser: Parser, injectV128: boolea
     reverse: boolean;
     patterns: boolean;
     forward: boolean;
-}, tuneByteDotScratch?: boolean, countWordMaps?: boolean | "private", defaultPairwisePopcount?: boolean): {
+}, tuneByteDotScratch?: boolean, countWordMaps?: boolean | "private", defaultPairwisePopcount?: 32 | 64): {
     rewritten: number;
     automaticWordStores: boolean;
     fusedWordMaps: boolean;

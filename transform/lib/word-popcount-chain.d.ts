@@ -7,5 +7,5 @@ export declare function groupedWordPopcount(expr: Expression, lane: Operation, r
     input: Expression;
     bytes: CallExpression;
 } | undefined;
-export declare function exposeWordPopcountChains(fn: FunctionDeclaration, lane: Operation, vector: Operation, shift: Operation): Map<CallExpression, Expression>;
+export declare function exposeWordPopcountChains(fn: FunctionDeclaration, lane: Operation, vector: Operation, shift: Operation, wideCounts: boolean): Map<CallExpression, Expression>;
 export {};

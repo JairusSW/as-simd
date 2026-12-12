@@ -521,7 +521,7 @@ export function lowerWordExpressions(
   fuseStores = false,
   tuneByteDotScratch = false,
   countWordMaps: boolean | "private" = false,
-  defaultPairwisePopcount = false,
+  defaultPairwisePopcount?: 32 | 64,
 ): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean } {
   const reserved = new Set([
     ...injected,
@@ -663,8 +663,9 @@ export function lowerWordExpressions(
   const packedShuffle = (expr: CallExpression, vectors?: Set<string>) =>
     shuffleWords(expr, injected, vectors, reverse);
   const { add32, rotate32 } = packedArithmeticSchedule();
-  const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ?? (defaultPairwisePopcount ? "1" : undefined);
-  const pairwisePopcount = speedBuild && popcountSchedule === "1";
+  const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
+    (defaultPairwisePopcount === 64 ? "1" : defaultPairwisePopcount === 32 ? "32" : undefined);
+  const pairwisePopcount = speedBuild && (popcountSchedule === "1" || popcountSchedule === "32");
   const splitPopcountLocals = speedBuild && (pairwisePopcount || popcountSchedule === "split") &&
     source.text.includes("extadd_pairwise") && source.text.includes("popcnt");
   const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
@@ -750,7 +751,7 @@ export function lowerWordExpressions(
   const laneMethod = (call: CallExpression) => laneCall(call)?.[0];
   for (const fn of functions) {
     const widePopcounts = pairwisePopcount && splitPopcountLocals
-      ? exposeWordPopcountChains(fn, laneMethod, operation, call => wordShift(call, injected))
+      ? exposeWordPopcountChains(fn, laneMethod, operation, call => wordShift(call, injected), popcountSchedule === "1")
       : undefined;
     const pointers = new Map<string, readonly Node[]>(
       fn.signature.parameters

@@ -22,7 +22,7 @@ export function groupedWordPopcount(expr: Expression, lane: Operation, resolve: 
 
 /** Sink adjacent, fully consumed intermediate values into a bitmap store. */
 export function exposeWordPopcountChains(fn: FunctionDeclaration, lane: Operation, vector: Operation,
-  shift: Operation): Map<CallExpression, Expression> {
+  shift: Operation, wideCounts: boolean): Map<CallExpression, Expression> {
   const wide = new Map<CallExpression, Expression>();
   if (!(fn.body instanceof BlockStatement)) return wide;
   const references = new Map<string, number>();
@@ -69,6 +69,7 @@ export function exposeWordPopcountChains(fn: FunctionDeclaration, lane: Operatio
         count.pairs.args[0] = count.bytes;
       } else {
         start = index;
+        if (!wideCounts) continue;
         if (!(result instanceof CallExpression) || vector(result) !== "and" || result.args.length !== 2) continue;
         const add = resolve(result.args[0]), mask = result.args[1];
         if (!(add instanceof CallExpression) || lane(add) !== "add<i64>" || add.args.length !== 2 ||

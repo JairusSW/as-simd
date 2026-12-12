@@ -204,10 +204,19 @@ overlapping ranges, traps, and live scratch.
 Export `AS_SIMD_BITMAP_SUITE=word-grouped-popcount` for the build and
 measurement commands above. Set `AS_SIMD_BITMAP_BYTES=1048576` to capture
 only 1 MiB and pass `build/word-grouped-popcount/results/$arch` to the
-reporter. ARM64 V8, JavaScriptCore, and Wago enable the fusion at `-O3`
-in SIMD-free builds. Set `AS_SIMD_WORD_PAIRWISE_POPCOUNT=0` to turn it
-off, `1` to test it on other targets, or `split` to select just word
-local promotion.
+reporter. V8, JavaScriptCore, and Wago enable the 32-bit fusion at
+`-O3` in SIMD-free ARM64 and AMD64 builds. Set
+`AS_SIMD_WORD_PAIRWISE_POPCOUNT=0` to turn it off, `1` to enable
+both widths, or `split` to select just word local promotion.
+
+On Ryzen at 1 MiB, automatic 32-bit fusion reached **12,575–15,874 MiB/s**
+on V8, **12,298–15,645** on JavaScriptCore, and **8,947–10,337** on Wago.
+Across both sizes it was **5.0–5.9×** as fast as the allocation-free
+control and within **1.1%** of handwritten scalar. At 1 MiB it beat
+plain SIMD on JavaScriptCore by 11–24%, tracked plain SIMD on Wago,
+and trailed plain SIMD on V8. The selected defaults reproduce the timed
+modules.
+[Ryzen samples at 64 KiB and 1 MiB](grouped-results/x64)
 
 ## Count bits in 64-bit lanes without Wasm SIMD
 
@@ -232,4 +241,5 @@ The automatic build ranged from 2.1% below to 3.3% above handwritten
 scalar. The previous boxed profile ran at 48–86 MiB/s. Plain SIMD
 remained faster. The M4 ran on AC power with background VM activity.
 Use `AS_SIMD_BITMAP_SUITE=word-wide-popcount` with the commands above.
+The 64-bit fusion is automatic on ARM64 and opt-in on AMD64.
 [M4 Max samples](wide-results/arm64).

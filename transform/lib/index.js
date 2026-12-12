@@ -196,8 +196,10 @@ export default class AsSimdTransform extends Transform {
         }
         const wordMapFusion = process.env["AS_SIMD_WORD_MAP_FUSION"] ??
             (simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ? "1" : "0");
-        const tunedWordBulk = speedProfile && simdTarget() === "arm64" &&
-            (engine === "v8" || engine === "jsc" || engine === "wago");
+        const tunedWordEngine = speedProfile && (engine === "v8" || engine === "jsc" || engine === "wago");
+        const tunedWordBulk = tunedWordEngine && scalarTarget === "arm64";
+        const popcountWidth = injectV128 && privateMemory && tunedWordEngine &&
+            (scalarTarget === "arm64" || scalarTarget === "x64") ? (scalarTarget === "arm64" ? 64 : 32) : undefined;
         const countWordMaps = injectV128 && privateMemory && speedProfile &&
             (process.env["AS_SIMD_WORD_MAP_BIT_COUNTS"] ?? (tunedWordBulk ? "1" : "0")) === "1";
         const privateMapCountScratch = tunedWordBulk && process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
@@ -212,16 +214,16 @@ export default class AsSimdTransform extends Transform {
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
             forward: scalarBulk && forwardWordBulk }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
-            process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), injectV128 && privateMemory && tunedWordBulk);
+            process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), popcountWidth);
         this.fallbackSources = fallback.rewritten;
         if (simdTarget() === "arm64") {
             if (engine === "wago" && fallback.fusedWordMaps)
                 this.wordScratchPreset = "float";
             if (engine === "v8" && fallback.automaticWordStores)
                 this.wordScratchPreset = "1";
-            if (fallback.privateWordScratch)
-                this.wordScratchPreset = "private";
         }
+        if (fallback.privateWordScratch)
+            this.wordScratchPreset = "private";
     }
     afterInitialize(program) {
         if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))

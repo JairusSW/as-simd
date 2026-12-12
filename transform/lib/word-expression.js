@@ -430,7 +430,7 @@ function windowStore(window, prefix, result, store, reuseLoads) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -562,8 +562,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         ? { prefix, mode: reverseMode } : undefined;
     const packedShuffle = (expr, vectors) => shuffleWords(expr, injected, vectors, reverse);
     const { add32, rotate32 } = packedArithmeticSchedule();
-    const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ?? (defaultPairwisePopcount ? "1" : undefined);
-    const pairwisePopcount = speedBuild && popcountSchedule === "1";
+    const popcountSchedule = process.env["AS_SIMD_WORD_PAIRWISE_POPCOUNT"] ??
+        (defaultPairwisePopcount === 64 ? "1" : defaultPairwisePopcount === 32 ? "32" : undefined);
+    const pairwisePopcount = speedBuild && (popcountSchedule === "1" || popcountSchedule === "32");
     const splitPopcountLocals = speedBuild && (pairwisePopcount || popcountSchedule === "split") &&
         source.text.includes("extadd_pairwise") && source.text.includes("popcnt");
     const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
@@ -654,7 +655,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneMethod = (call) => laneCall(call)?.[0];
     for (const fn of functions) {
         const widePopcounts = pairwisePopcount && splitPopcountLocals
-            ? exposeWordPopcountChains(fn, laneMethod, operation, call => wordShift(call, injected))
+            ? exposeWordPopcountChains(fn, laneMethod, operation, call => wordShift(call, injected), popcountSchedule === "1")
             : undefined;
         const pointers = new Map(fn.signature.parameters
             .filter((p) => addressType(p.type))

@@ -14,7 +14,7 @@ export function groupedWordPopcount(expr, lane, resolve = input => input) {
         return { words, pairs, input: bytes.args[0], bytes };
     return undefined;
 }
-export function exposeWordPopcountChains(fn, lane, vector, shift) {
+export function exposeWordPopcountChains(fn, lane, vector, shift, wideCounts) {
     const wide = new Map();
     if (!(fn.body instanceof BlockStatement))
         return wide;
@@ -69,6 +69,8 @@ export function exposeWordPopcountChains(fn, lane, vector, shift) {
             }
             else {
                 start = index;
+                if (!wideCounts)
+                    continue;
                 if (!(result instanceof CallExpression) || vector(result) !== "and" || result.args.length !== 2)
                     continue;
                 const add = resolve(result.args[0]), mask = result.args[1];
