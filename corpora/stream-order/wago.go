@@ -62,7 +62,8 @@ func main() {
 	byteDots := constantDots || (len(os.Args) == 6 && (os.Args[5] == "byte-dots" || os.Args[5] == "strict-byte-dots" || os.Args[5] == "guarded-byte-dots"))
 	erasure := len(os.Args) == 6 && os.Args[5] == "word-affine"
 	mapOutputs := len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
-		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" || os.Args[5] == "map-outputs-statistics")
+		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
+		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics")
 	mapJoin := len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
 	aliasFirst := outputAlias == "first-input"
@@ -168,6 +169,9 @@ func main() {
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
 		case "map-fingerprint-sources":
 			profiles = []string{"plain", "hand-words", "hand-gather", "grouped", "words", "word-pack", "word-extract", "word-gather"}
+			kernels = []string{"previewFingerprint", "mixFingerprint"}
+		case "map-fingerprint-pipeline":
+			profiles = []string{"plain", "hand-words", "previous", "default", "words", "words-index", "pipeline2", "pipeline4", "pipeline-index"}
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
 		case "map-outputs-join":
 			profiles = []string{"plain", "control", "hand4", "interleaved", "default"}

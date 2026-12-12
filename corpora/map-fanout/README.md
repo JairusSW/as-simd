@@ -659,3 +659,32 @@ run `corpora/applications/run.mjs` in both module orders with a
 
 The M4 ran on AC power with concurrent VM and desktop activity. The raw
 samples record host activity and runtime versions. [M4 automatic schedule samples](fingerprint-autoselect-results).
+
+#### Wago word pipeline
+
+The ARM64 Wago default starts independent 64-bit lane chains across four
+blocks before issuing the SIMD work. It then finishes those chains and
+stores the hashes. One byte offset advances every input and output.
+The fast path requires disjoint, in-bounds spans.
+
+At 1 MiB on M4 with Wago `227dfd64`, the default preview reached
+**13,548 MiB/s (1.73× plain SIMD)** and beat handwritten word loads by
+13%. The PCM mix reached **8,967 MiB/s (1.21× plain SIMD)**. The
+handwritten PCM loop reached 9,488 MiB/s. The separate pipelines and
+offset controls use the same input and output layouts.
+
+Build the runner from [the pinned Wago checkout](../stream-order/README.md#reproduce).
+Rebuild the finalizer suite at `9d91a25f` and copy each older
+`default.wasm` beside the current build as `previous.wasm`.
+
+```sh
+arch=arm64
+export WAGO_STREAM_RUNNER=/path/to/stream-order-wago
+AS_SIMD_FINGERPRINT_SUITE=pipeline sh corpora/map-fanout/build-fingerprint.sh "$arch-wago"
+out=build/map-fanout/fingerprint-pipeline/results-$arch
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago word pipeline' -- \
+  sh corpora/map-fanout/measure.sh "$arch" wago build/twitter.min.json "$out" --fingerprint-pipeline 4096 65536 1048576
+node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-pipeline
+```
+
+[M4 Wago word pipeline samples](fingerprint-pipeline-results).

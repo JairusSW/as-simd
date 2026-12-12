@@ -8,7 +8,7 @@ hands="plain:0 hand4:1 hand-words:2"
 schedules="grouped:4 words2:words2 words:words word-pack:word-pack"
 suite=${AS_SIMD_FINGERPRINT_SUITE:-}
 shifted=0
-if [ "$suite" = sources ] || [ "$suite" = shifted ] || [ "$suite" = finalizer ]; then
+if [ "$suite" = sources ] || [ "$suite" = shifted ] || [ "$suite" = finalizer ] || [ "$suite" = pipeline ]; then
   out=build/map-fanout/fingerprint-sources
   hands="plain:0 hand-words:2 hand-gather:3"
   schedules="grouped:4 words:words word-pack:word-pack word-extract:word-extract word-gather:word-gather"
@@ -19,6 +19,10 @@ if [ "$suite" = shifted ]; then
 elif [ "$suite" = finalizer ]; then
   out=build/map-fanout/fingerprint-finalizer
   shifted=2
+elif [ "$suite" = pipeline ]; then
+  out=build/map-fanout/fingerprint-pipeline
+  shifted=2
+  schedules="$schedules words-index:words-index pipeline2:words-pipeline2 pipeline4:words-pipeline4 pipeline-index:words-pipeline-index"
 fi
 out=${AS_SIMD_FINGERPRINT_MODULES:-$out}
 mkdir -p "$out"
@@ -70,7 +74,7 @@ for target in "$@"; do
     fi
   done
   case "$target-$shifted" in
-    arm64-v8-2|arm64-jsc-2) awk '
+    arm64-v8-2|arm64-jsc-2|arm64-wago-2) awk -v target="$target" '
       /^ \(func / {
         kernel = ""
         if (/\/previewFingerprint /) kernel = "preview"
@@ -78,7 +82,7 @@ for target in "$@"; do
       }
       kernel != "" && $1 == "i64.mul" { multiplies[kernel]++ }
       kernel == "mix" && $1 == "i64x2.extract_lane" { extracts++ }
-      END { exit multiplies["preview"] < 4 || multiplies["mix"] < 4 || extracts < 4 }
+      END { exit multiplies["preview"] < 4 || multiplies["mix"] < 4 || (target != "arm64-wago" && extracts < 4) }
     ' "$dir/default.wat" ;;
     x64-jsc-*) awk '
       /^ \(func / { kernel = /\/(previewFingerprint|mixFingerprint) / }

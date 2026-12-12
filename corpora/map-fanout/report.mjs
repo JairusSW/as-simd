@@ -6,15 +6,19 @@ import { gunzipSync } from "node:zlib";
 
 const [input, results = "corpora/map-fanout/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["--direct", "--preset", "--join", "--statistics", "--fingerprint", "--fingerprint-sources"].includes(mode));
+  ["--direct", "--preset", "--join", "--statistics", "--fingerprint", "--fingerprint-sources",
+    "--fingerprint-pipeline"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
 const sharedSources = mode === "--fingerprint-sources";
-const fingerprint = mode === "--fingerprint" || sharedSources;
+const pipeline = mode === "--fingerprint-pipeline";
+const fingerprint = mode === "--fingerprint" || sharedSources || pipeline;
 const joined = mode === "--join";
 const statistics = mode === "--statistics";
 const extended = joined || statistics;
-const profiles = sharedSources
+const profiles = pipeline
+  ? ["plain", "hand-words", "previous", "default", "words", "words-index", "pipeline2", "pipeline4", "pipeline-index"]
+  : sharedSources
   ? ["plain", "hand-words", "hand-gather", "grouped", "words", "word-pack", "word-extract", "word-gather"]
   : fingerprint
   ? ["plain", "hand4", "hand-words", "grouped", "words2", "words", "word-pack"]
@@ -48,7 +52,8 @@ for (const file of readdirSync(results)) {
   const calls = (mode && !extended && !fingerprint && engine !== "wago" && bytes < 1024 ? 4194304 : 33554432) / bytes;
   const inputMiB = calls * bytes / 1048576;
   const modules = fingerprint ? process.env.AS_SIMD_FINGERPRINT_MODULES ??
-    (sharedSources ? "build/map-fanout/fingerprint-sources" : "build/map-fanout/fingerprint") :
+    (pipeline ? "build/map-fanout/fingerprint-pipeline" :
+      sharedSources ? "build/map-fanout/fingerprint-sources" : "build/map-fanout/fingerprint") :
     process.env.AS_SIMD_FANOUT_MODULES ?? "build/map-fanout";
   const moduleHash = profile => hash(join(modules, arch + "-" + engine, profile + ".wasm"));
   const orders = [file, file.replace("-forward-", "-reverse-")].map(read);

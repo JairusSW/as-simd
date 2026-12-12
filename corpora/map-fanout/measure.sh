@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare) shift ;; esac
+case "$mode" in --direct|--preset|--join|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -24,6 +24,13 @@ elif [ "$mode" = --statistics ]; then
 elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint}/$arch-$engine
+elif [ "$mode" = --fingerprint-pipeline ]; then
+  if [ "$engine" != wago ]; then
+    echo "The word pipeline comparison uses the Wago runner" >&2
+    exit 2
+  fi
+  suite=map-fingerprint-pipeline
+  dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint-pipeline}/$arch-$engine
 elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ] ||
     [ "$mode" = --fingerprint-shared-compare ]; then
   suite=map-fingerprint-sources
