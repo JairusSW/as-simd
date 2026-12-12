@@ -33,6 +33,13 @@ if [ "${AS_SIMD_JSON_WORD_BASE:-0}" = escape-mask ]; then
   if [ "$roundtrip" = 1 ]; then stage=unicode-roundtrip; fi
   if [ "$parse_only" = 1 ]; then stage=unicode-parse; fi
 fi
+if [ "${AS_SIMD_JSON_WORD_BASE:-0}" = escape-tiered ]; then
+  profiles=escape-prefix
+  base=escape-tiered
+  stage=prefix
+  if [ "$roundtrip" = 1 ]; then stage=prefix-roundtrip; fi
+  if [ "$parse_only" = 1 ]; then stage=prefix-parse; fi
+fi
 for model in "$@"; do
   results="$out/$stage-$model"
   mkdir -p "$results"

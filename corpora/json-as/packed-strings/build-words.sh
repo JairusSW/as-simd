@@ -10,6 +10,11 @@ profiles="0 clean stream hybrid escape default"
 if [ "${AS_SIMD_JSON_ESCAPE_SPLIT:-0}" = 1 ]; then
   profiles="$profiles escape-mask escape-copy escape-resume escape-unicode escape-tiered"
 fi
+raw_profiles="0 clean stream hybrid escape default"
+if [ "${AS_SIMD_JSON_ESCAPE_PREFIX:-0}" = 1 ]; then
+  profiles="escape-tiered escape-prefix"
+  raw_profiles="escape-tiered escape-prefix"
+fi
 AS_SIMD_MODEL_PREPARE_ONLY=1 node corpora/json-as/packed-strings/build.mjs "$arch"
 mkdir -p "$out/modules"
 cat > "$out/raw.ts" <<'AS'
@@ -19,17 +24,18 @@ export { serializeStringRangeReservedAt_SIMD as emit };
 export function stringify(text: string): string { return JSON.stringify<string>(text); }
 AS
 export JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=wago AS_SIMD_OPTIMIZE_DEBUG=1
-for profile in 0 clean stream hybrid escape default; do
+raw_modules=""
+for profile in $raw_profiles; do
   (
     unset AS_SIMD_JSON_STRING_WORDS
     if [ "$profile" != default ]; then export AS_SIMD_JSON_STRING_WORDS="$profile"; fi
     node_modules/.bin/asc "$out/raw.ts" --config none -O3 --exportRuntime \
       --transform "./$input/upstream/transform" --transform ./transform -o "$out/modules/raw-$profile.wasm" 2> "$out/raw-$profile.log"
   )
-  case "$profile" in clean|stream|hybrid|escape) rg -q 'lowered JSON string copies' "$out/raw-$profile.log" ;; esac
+  case "$profile" in clean|stream|hybrid|escape*) rg -q 'lowered JSON string copies' "$out/raw-$profile.log" ;; esac
+  raw_modules="$raw_modules $out/modules/raw-$profile.wasm"
 done
-node corpora/json-as/packed-strings/check.mjs --range "$out/modules/raw-0.wasm" "$out/modules/raw-clean.wasm" \
-  "$out/modules/raw-stream.wasm" "$out/modules/raw-hybrid.wasm" "$out/modules/raw-escape.wasm" "$out/modules/raw-default.wasm"
+node corpora/json-as/packed-strings/check.mjs --range $raw_modules
 jobs=""
 for model in "$@"; do
   for profile in $profiles; do

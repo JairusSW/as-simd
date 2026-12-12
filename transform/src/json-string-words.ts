@@ -71,6 +71,50 @@ const cleanEntry = `function __jsonWordEntry(): void {
   if (cleanEnd) return cleanEnd;
 }`;
 
+const prefixCopy = `
+function __jsonWordCopyPrefix(src: usize, size: u32, dst: usize): u32 {
+  if (size < 32 || (size & 1)) return 0;
+  const end = <u64>src + size;
+  const finish = <u64>dst + size + 4;
+  const limit = <u64>memory.size() << 16;
+  if (end > limit || end > u32.MAX_VALUE || finish > limit ||
+      finish > u32.MAX_VALUE || !(end <= dst || finish <= src)) return 0;
+  let copied: u32 = 0;
+  while (size - copied >= 32) {
+    const a = load<u64>(src + copied);
+    const b = load<u64>(src + copied, 8);
+    const c = load<u64>(src + copied, 16);
+    const d = load<u64>(src + copied, 24);
+    if (__jsonWordPairEvents(a, b, c, d)) return copied;
+    __jsonStoreWordPair(dst + 2 + copied, a, b, c, d);
+    copied += 32;
+  }
+  if (copied != size) {
+    let tail = copied;
+    while (size - tail >= 8) {
+      if (!__jsonWordClean(load<u64>(src + tail))) return copied;
+      tail += 8;
+    }
+    if (tail < size && !__jsonWordClean(load<u64>(src + size - 8))) return copied;
+    memory.copy(dst + 2 + copied, src + copied, size - copied);
+  }
+  return size;
+}
+`;
+
+const prefixEntry = `function __jsonWordPrefixEntry(): void {
+  const copied = __jsonWordCopyPrefix(srcStart, srcSize, dstStart);
+  if (copied != 0) {
+    srcStart += copied;
+    dst += copied;
+    if (srcStart == srcEnd) {
+      store<u16>(dstStart, 34);
+      store<u16>(dst, 34);
+      return dst + 2;
+    }
+  }
+}`;
+
 const rangePrefix = `function __jsonWordRange(): void {
   while (srcStart <= srcEnd32Fast) {
     const a = load<u64>(srcStart);
@@ -164,7 +208,7 @@ function copyPrefix(unicode: boolean, shortLoop?: string): string {
 }
 
 const schedules = ["clean", "stream", "hybrid", "escape", "escape-mask", "escape-copy",
-  "escape-resume", "escape-unicode", "escape-tiered"] as const;
+  "escape-resume", "escape-unicode", "escape-tiered", "escape-prefix"] as const;
 type JsonStringWordSchedule = typeof schedules[number];
 
 export function isJsonStringWordSchedule(schedule: string): schedule is JsonStringWordSchedule {
@@ -172,12 +216,14 @@ export function isJsonStringWordSchedule(schedule: string): schedule is JsonStri
 }
 
 export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSchedule): boolean {
+  const prefix = schedule === "escape-prefix";
+  const tiered = schedule === "escape-tiered" || prefix;
   const packedMask = schedule === "escape" || schedule === "escape-mask" ||
-    schedule === "escape-resume" || schedule === "escape-unicode" || schedule === "escape-tiered";
+    schedule === "escape-resume" || schedule === "escape-unicode" || tiered;
   const packedUnicode = schedule === "escape" || schedule === "escape-copy" ||
-    schedule === "escape-unicode" || schedule === "escape-tiered";
+    schedule === "escape-unicode" || tiered;
   const packedResume = schedule === "escape" || schedule === "escape-copy" ||
-    schedule === "escape-resume" || schedule === "escape-tiered";
+    schedule === "escape-resume" || tiered;
   for (const source of parser.sources) {
     if (!source.normalizedPath.endsWith(suffix)) continue;
     const declarations = new Map<string, FunctionDeclaration>();
@@ -214,15 +260,22 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
         if (!(node instanceof FunctionDeclaration)) return false;
         parsed.push(node);
       }
+      if (prefix) {
+        const helper = parser.parseTopLevelStatement(parse(prefixCopy));
+        if (!(helper instanceof FunctionDeclaration)) return false;
+        parsed.push(helper);
+      }
       const statements = (text: string) => {
         const declaration = parser.parseTopLevelStatement(parse(text));
         return declaration instanceof FunctionDeclaration && declaration.body instanceof BlockStatement
           ? declaration.body.statements : undefined;
       };
       const mediumStatements = statements(cleanEntry.replace("JSON_WORD_ENTRY", "srcSize >= 16 && srcSize < 32"));
-      const entryStatements = schedule === "stream" ? [] : statements(cleanEntry.replace("JSON_WORD_ENTRY", "true"));
+      const entryStatements = schedule === "stream" ? [] :
+        statements(cleanEntry.replace("JSON_WORD_ENTRY", prefix ? "srcSize < 32" : "true"));
+      const prefixStatements = prefix ? statements(prefixEntry) : [];
       const loopStatements = schedule === "clean" ? [] : statements(rangePrefix);
-      if (!mediumStatements || !entryStatements || !loopStatements) return false;
+      if (!mediumStatements || !entryStatements || !prefixStatements || !loopStatements) return false;
       if (packedMask || packedUnicode || packedResume) {
         const unicode = declarations.get("copyCleanUnicode")?.body;
         const afterEscape = declarations.get("copyCleanAfterEscape")?.body;
@@ -230,7 +283,7 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
         const escape = escapeLoop(ASTBuilder.build(rangeBody.statements[6]));
         const replacement = escape && statements(escape);
         const unicodeLoop = statements(copyPrefix(true));
-        const shortLoop = schedule === "escape-tiered" ? ASTBuilder.build(afterEscape.statements[1]) : undefined;
+        const shortLoop = tiered ? ASTBuilder.build(afterEscape.statements[1]) : undefined;
         const escapedLoop = statements(copyPrefix(false, shortLoop));
         if (!replacement || !unicodeLoop || !escapedLoop) return false;
         const tokenizer = parse(escapeHelpers);
@@ -244,6 +297,7 @@ export function lowerJsonStringWords(parser: Parser, schedule: JsonStringWordSch
         if (packedResume) afterEscape.statements.splice(1, 1, ...escapedLoop);
       }
       mediumBody.statements.unshift(...mediumStatements);
+      rangeBody.statements.splice(2, 0, ...prefixStatements);
       rangeBody.statements.unshift(...entryStatements);
       if (loopStatements.length) loop.body.statements.splice(1, 2, ...loopStatements);
       source.statements.push(...parsed);

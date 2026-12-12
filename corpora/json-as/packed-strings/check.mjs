@@ -44,7 +44,7 @@ for (let units = 0; units <= 34; units++) {
   }
 }
 
-function emit(srcOffset, size, dstOffset) {
+function emit(srcOffset, size, dstOffset, text) {
   const outcomes = variants.map(variant => {
     // Raw addresses at the current limit must not overlap allocations made by
     // the managed-string checks or an earlier trapping call.
@@ -54,6 +54,7 @@ function emit(srcOffset, size, dstOffset) {
     tail.fill(0x41);
     const head = new Uint8Array(api.memory.buffer, end - 131200, 256);
     head.fill(0x41);
+    if (text !== undefined) new Uint8Array(api.memory.buffer).set(Buffer.from(text, "utf16le"), end + srcOffset);
     let next;
     try {
       next = api.emit(end + srcOffset, size, end + dstOffset) - end;
@@ -61,7 +62,12 @@ function emit(srcOffset, size, dstOffset) {
       assert.ok(error instanceof WebAssembly.RuntimeError);
       next = "trap";
     }
-    return { next, head: head.slice(), tail: tail.slice() };
+    const memory = api.memory.buffer;
+    return {
+      next, capacity: memory.byteLength,
+      head: new Uint8Array(memory, end - 131200, 256).slice(),
+      tail: new Uint8Array(memory, end - 144, 144).slice(),
+    };
   });
   for (let i = 1; i < outcomes.length; i++)
     assert.deepEqual(outcomes[i], outcomes[0], `${variants[i].file}: src ${srcOffset}, size ${size}, dst ${dstOffset}`);
@@ -83,6 +89,18 @@ if (range) {
   for (const available of [7, 8, 15, 16, 23, 24, 31, 32]) {
     emit(-96, 32, -2 - available);
     emit(-available, 32, -96);
+  }
+  for (const length of [16, 17, 31, 32, 33, 47, 48, 49, 65, 97]) {
+    const clean = "Q".repeat(length);
+    output(clean);
+    output("雪".repeat(length));
+    for (const lane of [0, 15, 16, 31, 32, length - 1]) {
+      if (lane >= length) continue;
+      const text = clean.slice(0, lane) + "\\" + clean.slice(lane + 1);
+      output(text);
+      emit(-65536, text.length * 2, -text.length * 2 - 6, text);
+      emit(-65536, text.length * 2, -65535, text);
+    }
   }
 }
 console.log("Packed strings matched all escape positions, overlap, and writes through memory traps.");

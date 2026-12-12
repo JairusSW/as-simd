@@ -221,6 +221,33 @@ and report the `escape-roundtrip-<model>` results with
 [Serialization samples](mask-results), [fresh parse samples](mask-parse-results),
 [round-trip samples](mask-roundtrip-results), [split schedule samples](escape-split-results).
 
+### One-pass clean-prefix copying
+
+The opt-in `escape-prefix` schedule classifies and copies complete
+32-byte clean blocks in one pass, then resumes the existing writer at
+the first dirty block. It checks memory bounds and disjointness before
+writing the prefix. Short strings retain the tiered schedule's checks.
+
+At complete-model serialization on M4 Max, the rates in MiB/s of input
+JSON were:
+
+| Model | V8, tiered → one pass | JavaScriptCore, tiered → one pass |
+| --- | ---: | ---: |
+| Twitter | 907 → 768 | 1,002 → 847 |
+| Canada | 659 → 665 | 653 → 653 |
+| CITM Catalog | 2,266 → 2,321 | 1,730 → 1,722 |
+
+Twitter serialization fell 15–16%, so `escape-tiered` remains the default.
+All three models produced identical serialized bytes on Node. The pinned
+ARM64 Wago runner matched Canada and CITM Catalog in correctness mode.
+It exhausted GP registers compiling xjb-as's `dtoa_buffered` in both
+Twitter builds. The timing capture ran on AC power with background VM
+and desktop activity. [Raw samples](prefix-results).
+
+Build with `AS_SIMD_JSON_ESCAPE_PREFIX=1` and run the measurement script
+with `AS_SIMD_JSON_WORD_BASE=escape-tiered`. Use `word-escape <model> escape-tiered`
+after the modules and results directories in `report-guarded.mjs`.
+
 ### Tiered Unicode suffix copying
 
 The current ARM64 and untargeted SIMD-free builds select
