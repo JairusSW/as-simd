@@ -46,6 +46,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     constantBytePairs;
     narrowChannels;
     widenChannels;
+    quadChannels;
     cleanMagnitude;
     constructor(module, speedBuild = false, popcountLoads) {
         super(module);
@@ -72,7 +73,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.constantBytePairs = (process.env["AS_SIMD_CONSTANT_BYTE_PAIRS"] ??
             (tunedArmArithmetic || tunedX64Pairs ? "1" : "0")) === "1";
         this.narrowChannels = (process.env["AS_SIMD_CHANNEL_NARROW"] ??
-            (tunedArmArithmetic && engine === "wago" ? "1" : "0")) === "1";
+            (tunedX64Pairs || (tunedArmArithmetic && engine === "wago") ? "1" : "0")) === "1";
+        this.quadChannels = (process.env["AS_SIMD_QUAD_CHANNELS"] ?? (tunedX64Pairs ? "1" : "0")) === "1";
         this.widenChannels = (process.env["AS_SIMD_CHANNEL_WIDEN"] ??
             (tunedArmArithmetic && engine === "wago" ? "1" : "0")) === "1";
     }
@@ -129,7 +131,6 @@ export class VectorOptimizer extends ExpressionRewriter {
         (simdTarget() === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
             process.env["AS_SIMD_ROTATE_BYTES"] !== "0");
     byteSwaps = process.env["AS_SIMD_BYTE_SWAPS"] !== "0";
-    quadChannels = process.env["AS_SIMD_QUAD_CHANNELS"] === "1";
     nibbleTables = process.env["AS_SIMD_NIBBLE_TABLES"] !== "0";
     x64 = simdTarget() === "x64";
     weightedBytes = weightedBytesEnabled();

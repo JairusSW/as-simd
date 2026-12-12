@@ -80,17 +80,15 @@ case "$action" in
         rg -q 'i64.const 4294967552' "$out/auto.wat"
         wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
         node corpora/channel-shuffle/check.mjs --boundary "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
-        if [ "$arch" = arm64 ]; then
-          (
-            unset AS_SIMD_WORD_BYTE_ROUTING AS_SIMD_WORD_SCRATCH
-            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-              node_modules/.bin/asc "$source" --config none -O3 --disable simd --exportRuntime \
-                --transform ./transform -o "$out/default.wasm"
-          )
-          selected=auto
-          if [ "$engine" = v8 ]; then selected=control; fi
-          cmp "$out/$selected.wasm" "$out/default.wasm"
-        fi
+        (
+          unset AS_SIMD_WORD_BYTE_ROUTING AS_SIMD_WORD_SCRATCH
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc "$source" --config none -O3 --disable simd --exportRuntime \
+              --transform ./transform -o "$out/default.wasm"
+        )
+        selected=control
+        case "$arch-$engine" in arm64-jsc|arm64-wago|x64-wago) selected=auto ;; esac
+        cmp "$out/$selected.wasm" "$out/default.wasm"
         continue
       fi
       if [ "$suite" = native-quad-channels ]; then
@@ -103,7 +101,9 @@ case "$action" in
             node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
               --transform ./transform -o "$out/default.wasm"
         )
-        cmp "$out/control.wasm" "$out/default.wasm"
+        selected=control
+        case "$arch-$engine" in x64-v8|x64-wago) selected=auto ;; esac
+        cmp "$out/$selected.wasm" "$out/default.wasm"
         continue
       fi
       if [ "$suite" = native-stereo-shuffles ]; then
@@ -111,17 +111,15 @@ case "$action" in
         rg -q 'i16x8.narrow_i32x4_u' "$out/auto.wat"
         if rg -q 'i8x16.shuffle' "$out/auto.wat"; then exit 1; fi
         node corpora/channel-shuffle/stereo-check.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
-        if [ "$arch" = arm64 ]; then
-          (
-            unset AS_SIMD_CHANNEL_NARROW AS_SIMD_WORD_SCRATCH
-            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-              node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
-                --transform ./transform -o "$out/default.wasm"
-          )
-          selected=control
-          if [ "$engine" = wago ]; then selected=auto; fi
-          cmp "$out/$selected.wasm" "$out/default.wasm"
-        fi
+        (
+          unset AS_SIMD_CHANNEL_NARROW AS_SIMD_WORD_SCRATCH
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
+              --transform ./transform -o "$out/default.wasm"
+        )
+        selected=control
+        case "$arch-$engine" in arm64-wago|x64-v8|x64-wago) selected=auto ;; esac
+        cmp "$out/$selected.wasm" "$out/default.wasm"
         continue
       fi
       if [ "$suite" = native-channel-interleave ]; then
@@ -148,29 +146,27 @@ case "$action" in
         set -- "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
         if [ "$stem" = stereo16 ]; then set -- --halfwords "$@"; fi
         node corpora/channel-shuffle/stereo-check.mjs "$@"
-        if [ "$arch" = arm64 ]; then
-          (
-            unset AS_SIMD_WORD_BYTE_ROUTING AS_SIMD_WORD_STEREO_STORES AS_SIMD_WORD_SCRATCH
-            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-              node_modules/.bin/asc "corpora/channel-shuffle/$stem.ts" --config none -O3 --disable simd \
-                --exportRuntime --transform ./transform -o "$out/default.wasm"
-          )
-          cmp "$out/auto.wasm" "$out/default.wasm"
-        fi
+        (
+          unset AS_SIMD_WORD_BYTE_ROUTING AS_SIMD_WORD_STEREO_STORES AS_SIMD_WORD_SCRATCH
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            node_modules/.bin/asc "corpora/channel-shuffle/$stem.ts" --config none -O3 --disable simd \
+              --exportRuntime --transform ./transform -o "$out/default.wasm"
+        )
+        selected=auto
+        if [ "$arch" = x64 ] && [ "$stem" = stereo ]; then selected=control; fi
+        cmp "$out/$selected.wasm" "$out/default.wasm"
         continue
       fi
       node corpora/channel-shuffle/check.mjs "$out"/plain.wasm "$out"/direct.wasm \
         "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
       node corpora/channel-shuffle/check.mjs --boundary "$out"/plain.wasm "$out"/hand.wasm "$out"/auto.wasm
-      if [ "$arch" = arm64 ]; then
-        (
-          unset AS_SIMD_WORD_SCRATCH
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_ROUTING=1 \
-            node_modules/.bin/asc corpora/channel-shuffle/index.ts --config none -O3 --disable simd \
-              --exportRuntime --transform ./transform -o "$out/shift-profile.wasm"
-        )
-        cmp "$out/auto.wasm" "$out/shift-profile.wasm"
-      fi
+      (
+        unset AS_SIMD_WORD_SCRATCH
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_ROUTING=1 \
+          node_modules/.bin/asc corpora/channel-shuffle/index.ts --config none -O3 --disable simd \
+            --exportRuntime --transform ./transform -o "$out/shift-profile.wasm"
+      )
+      cmp "$out/auto.wasm" "$out/shift-profile.wasm"
     done
     if [ "$native" = 1 ]; then exit 0; fi
     out="$dir/live"

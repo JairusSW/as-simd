@@ -11,6 +11,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly constantBytePairs;
     private readonly narrowChannels;
     private readonly widenChannels;
+    private readonly quadChannels;
     private readonly cleanMagnitude;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined);
     private readonly extractMasks;
@@ -38,7 +39,6 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly swapHalfwords;
     private readonly byteRotates;
     private readonly byteSwaps;
-    private readonly quadChannels;
     private readonly nibbleTables;
     private readonly x64;
     private readonly weightedBytes;

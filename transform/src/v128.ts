@@ -72,7 +72,7 @@ export function injectPortableVectors(
   tuneByteDotScratch = false,
   countWordMaps: boolean | "private" = false,
   defaultPairwisePopcount?: 32 | 64,
-  stereoWordStores = false,
+  stereoWordStores: false | "all" | "halfwords" = false,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean } {
   let rewritten = 0;
   let automaticWordStores = false;

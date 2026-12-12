@@ -579,9 +579,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const reverse = reverseMode === "wide" || reverseMode === "lanes" || reverseMode === "stages"
         ? { prefix, mode: reverseMode } : undefined;
     const engine = process.env["AS_SIMD_ENGINE"];
-    const tunedByteRouting = speedBuild && target === "arm64" &&
+    const tunedByteRouting = speedBuild && (target === "arm64" || target === "x64") &&
         (engine === "v8" || engine === "jsc" || engine === "wago");
-    const tunedMultiplyRouting = tunedByteRouting && (engine === "jsc" || engine === "wago");
+    const tunedMultiplyRouting = tunedByteRouting && (engine === "wago" || (target === "arm64" && engine === "jsc"));
     const routingMode = process.env["AS_SIMD_WORD_BYTE_ROUTING"] ??
         (tunedMultiplyRouting ? "mul" : tunedByteRouting ? "1" : "0");
     const byteRouting = speedBuild && (routingMode === "1" || routingMode === "mul")
@@ -686,7 +686,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let fusedHalfwordStereoStores = false;
     for (const fn of functions) {
         if (recognizeStereo && statement) {
-            const fused = fuseStereoStores(fn, injected, operation, stereoHelper, statement);
+            const fused = fuseStereoStores(fn, injected, operation, stereoHelper, statement, stereoWordStores === "halfwords");
             fusedStereoStores ||= fused.bytes;
             fusedHalfwordStereoStores ||= fused.halfwords;
         }

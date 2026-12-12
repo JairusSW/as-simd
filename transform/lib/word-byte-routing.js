@@ -39,7 +39,7 @@ export function packedByteRouting(bytes, prefix, multiply = false) {
     return halves;
 }
 const stereoLaneTypes = new Map([["i8x16", "i8"], ["i16x8", "i16"]]);
-export function fuseStereoStores(fn, injected, vector, helper, parse) {
+export function fuseStereoStores(fn, injected, vector, helper, parse, halfwordsOnly = false) {
     const fused = { bytes: false, halfwords: false };
     if (!(fn.body instanceof BlockStatement))
         return fused;
@@ -124,6 +124,8 @@ export function fuseStereoStores(fn, injected, vector, helper, parse) {
             const first = write(statements[store], a.name, b.name);
             const second = write(statements[store + 1], a.name, b.name);
             if (!first || !second || first.parity === second.parity || first.halfwords !== second.halfwords)
+                continue;
+            if (halfwordsOnly && !first.halfwords)
                 continue;
             if (!first.halfwords && (a.shifted || b.shifted))
                 continue;

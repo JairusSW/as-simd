@@ -50,6 +50,12 @@ within 1% of the control. Plain SIMD led all three runtimes. The
 host ran on AC power with an active VM and desktop processes.
 [Raw samples for both sizes](results/stride-four/arm64).
 
+On Ryzen Wago, the multiply reached **4,583 MiB/s** for red and green
+and **4,577 MiB/s** for blue and alpha at 1 MiB. That was **6–12%** above
+packed shifts and **19–21%** above handwritten SWAR. The AMD64 Wago
+preset selects the multiply. V8 and JavaScriptCore use packed shifts.
+[Ryzen samples](../results/ryzen-schedules/word-stride4-gather).
+
 Use `AS_SIMD_CHANNEL_SUITE=word-stride4-gather` with the build and measure
 commands below, and report from `build/word-stride4-gather/results/$arch`.
 The control uses the existing packed shifts and masks. The automatic
@@ -103,7 +109,12 @@ automatic throughput ranged from 3.6% below to 9.4% above handwritten
 scalar. The ARM64 defaults emit the measured modules byte for byte.
 [16-bit PCM samples at 64 KiB and 1 MiB](results/stereo16/arm64)
 
-## Native SIMD stereo on ARM64 Wago
+On Ryzen at 1 MiB, the shared halfword schedule gained **49–54%** on V8
+and JavaScriptCore and **30–38%** on Wago over separate packed shuffles.
+Each default emits the measured fused build. AMD64 byte stereo uses
+separate packed shuffles. [Ryzen halfword samples](../results/ryzen-schedules/stereo-halfword-stores).
+
+## Native SIMD stereo
 
 The SIMD-enabled optimizer recognizes shuffles that select the same
 half from every wider lane. It masks or shifts each input to put that
@@ -126,6 +137,11 @@ default now emits the measured module at `-O3`. On this V8 build, the
 original input already emitted `uzp1` and `uzp2`. V8 and JavaScriptCore
 retain their existing schedules. The M4 capture ran on AC power and
 recorded background processes. [Native SIMD samples at both sizes](results/native-stereo/arm64)
+
+AMD64 V8 and Wago also select native narrowing. At 1 MiB on Ryzen,
+the four extraction loops gained **4–21%** on V8 and **9–15%** on
+Wago against their previous schedules. JavaScriptCore keeps its previous
+schedule. [Ryzen native stereo samples](../results/ryzen-schedules/native-stereo-shuffles).
 
 ## Native interleave on ARM64 Wago
 
@@ -174,8 +190,15 @@ schedule in the same run.
 
 At 64 KiB, V8 and JavaScriptCore ran 38–39% slower than their existing
 schedules. Wago stayed within 2% at both sizes. The rewrite remains
-opt-in. The M4 was on AC power with VM and desktop activity recorded
+opt-in on ARM64. The M4 was on AC power with VM and desktop activity recorded
 in the samples. [Raw samples for both sizes](results/native-quad/arm64).
+
+On Ryzen at 1 MiB, V8 reached **67,586 MiB/s** for red and
+**67,761 MiB/s** for alpha, up **51%** and **13%** from its earlier
+schedule. Wago reached **54,020 MiB/s** and **54,783 MiB/s**, up **14%**
+and **39%**. The AMD64 V8 and Wago defaults emit the measured fusion.
+JavaScriptCore keeps the previous path.
+[Ryzen RGBA samples](../results/ryzen-schedules/native-quad-channels).
 
 ## Reproduce
 
@@ -191,15 +214,16 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed channel shuffles' --
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "build/channel-shuffle/results/$arch"
 ```
 
-At `-O3` the ARM64 V8, JavaScriptCore, and Wago profiles take this
-path in SIMD-free builds. Set `AS_SIMD_WORD_BYTE_ROUTING=0` to disable it
-or `1` to test it on another target.
+At `-O3` the ARM64 and AMD64 V8, JavaScriptCore, and Wago profiles
+select packed byte routing in SIMD-free builds. Set
+`AS_SIMD_WORD_BYTE_ROUTING=0` to disable it or `1` to select packed shifts.
 
 Export `AS_SIMD_CHANNEL_SUITE=stereo-byte-stores` for the stereo
 build and timing commands. Read its receipts from
 `build/stereo-byte-stores/results/$arch`. The ARM64 profiles also select
 the shared stereo schedule at `-O3`. Set `AS_SIMD_WORD_STEREO_STORES=0`
-to retain separate shuffles or `1` to test other architectures.
+to retain separate shuffles, `1` to share byte and halfword shuffles,
+or `16` to share halfword shuffles only.
 
 For 16-bit PCM, set `AS_SIMD_CHANNEL_SUITE=stereo-halfword-stores` and
 use the receipt directory `build/stereo-halfword-stores/results/$arch`.
@@ -217,4 +241,5 @@ on another target or runtime.
 
 For RGBA channel extraction, use `AS_SIMD_CHANNEL_SUITE=native-quad-channels`
 and `build/native-quad-channels/results/$arch`. Set
-`AS_SIMD_QUAD_CHANNELS=1` to try the combined narrowing sequence.
+`AS_SIMD_QUAD_CHANNELS=1` to try the combined narrowing sequence or
+`0` to keep separate shuffles.

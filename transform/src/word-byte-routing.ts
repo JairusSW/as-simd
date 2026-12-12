@@ -52,7 +52,7 @@ type VectorOperation = (expr: Expression) => string | undefined;
 const stereoLaneTypes = new Map([["i8x16", "i8"], ["i16x8", "i16"]]);
 
 export function fuseStereoStores(fn: FunctionDeclaration, injected: readonly string[], vector: VectorOperation,
-  helper: string, parse: (text: string) => Statement) {
+  helper: string, parse: (text: string) => Statement, halfwordsOnly = false) {
   const fused = { bytes: false, halfwords: false };
   if (!(fn.body instanceof BlockStatement)) return fused;
   const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
@@ -118,6 +118,7 @@ export function fuseStereoStores(fn: FunctionDeclaration, injected: readonly str
       const first = write(statements[store], a.name, b.name);
       const second = write(statements[store + 1], a.name, b.name);
       if (!first || !second || first.parity === second.parity || first.halfwords !== second.halfwords) continue;
+      if (halfwordsOnly && !first.halfwords) continue;
       if (!first.halfwords && (a.shifted || b.shifted)) continue;
       const mode = first.halfwords ? "halfwords" : "bytes";
       const loads = first.halfwords ? `, ${a.shifted}, ${b.shifted}` : "";
