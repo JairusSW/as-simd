@@ -28,6 +28,25 @@ for (const at of near) {
   bytes.fill(65);
 }
 
+// Complete three- and four-byte sequences expose prefix-case mistakes
+// independently of the invalid-length result for an isolated byte pair.
+for (const at of near) {
+  for (let lead = 0xc0; lead <= 0xff; lead++) {
+    const width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+    for (let next = 0; next < 256; next++) {
+      bytes[at] = lead;
+      bytes[at + 1] = next;
+      bytes.fill(0x80, at + 2, at + width);
+      const valid = isUtf8(bytes);
+      for (const { api, ptr, memory } of optimized) {
+        memory().set(bytes, ptr);
+        assert.equal(!!api.validateUtf8(ptr, bytes.length), valid, `${at}/${lead}/${next}`);
+      }
+    }
+    bytes.fill(65, at, at + width);
+  }
+}
+
 for (let first = 0; first < 0x110000; first += 4096) {
   const points = [];
   for (let code = first; code < Math.min(first + 4096, 0x110000); code++)
@@ -88,10 +107,21 @@ for (const len of [1025, 2049, 4159]) {
     }
   }
 }
+for (const len of [64, 65, 128, 191]) {
+  const input = Buffer.alloc(len, 65);
+  input.set([0xf0, 0x90, 0x80, 0x80]);
+  input.set([0xe0, 0xa0, 0x80], 7);
+  for (const { api, memory } of optimized) {
+    memory().set(input, 0);
+    assert.equal(!!api.validateUtf8(0, len), true);
+    memory()[8] = 0x9f;
+    assert.equal(!!api.validateUtf8(0, len), false);
+  }
+}
 checkScratch(Buffer.alloc(0), 0);
 checkScratch(Buffer.alloc(0), -1);
 for (const accessible of [0, 7, 63, 64, 65, 127, 128, 129]) {
   checkScratch(Buffer.alloc(accessible, 65), accessible + 1, true);
   checkScratch(Buffer.alloc(accessible, 255), accessible + 20, true);
 }
-console.log("Packed validation matched Node on every adjacent byte pair and valid code point, preserving scratch writes and traps.");
+console.log("Packed validation matched Node on every adjacent byte pair, complete lead cases and code points, preserving scratch writes and traps.");

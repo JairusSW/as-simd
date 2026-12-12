@@ -19,13 +19,22 @@ function asciiPrefix() {
   }
 `;
 }
-export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short"];
-export function utfWordSchedule(requested, arch, engine) {
+export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair"];
+export function utfWordSchedule(requested, arch, engine, tuneDirty) {
     const mode = requested;
     if (utfWordSchedules.includes(mode))
         return mode;
-    if (arch === "arm64")
+    if (arch === "arm64") {
+        if (tuneDirty) {
+            if (engine === "v8")
+                return "lookback2";
+            if (engine === "jsc")
+                return "lookback3";
+            if (engine === "wago")
+                return "upper-pair";
+        }
         return "adaptive";
+    }
     if (arch !== "x64")
         return "sparse";
     if (engine === "jsc")
@@ -73,26 +82,33 @@ function shortScan(mode) {
   return ${carry ? "(state & 0x0101010101010101)" : "bad"} != 0;
 `;
 }
-const pairChecks = (mode) => mode === "pairs" || mode === "adaptive" || mode === "adaptive-short";
-const words = (mode, foldPrefixPair) => `
+const pairChecks = (mode) => mode === "pairs" || mode === "adaptive" || mode === "adaptive-short" ||
+    mode === "lookback2" || mode === "lookback3" || mode === "upper-pair";
+function words(mode, foldPrefixPair) {
+    const lookback = mode === "lookback2" || mode === "lookback3";
+    const combineUpper = mode === "upper-pair";
+    const adaptive = mode === "adaptive" || combineUpper || lookback;
+    const error = (word, preceding, offset) => `__asSimdUtfWordError(${word}, ${preceding}${lookback && offset !== undefined ? `, ptr + ${offset}, true` : ""})`;
+    return `
 @inline function __asSimdUtfWordEq(a: u64, b: u64): u64 {
   ${pairChecks(mode) ? `const delta = a ^ b;
   // A borrow can mark the following lane as well. This result is consumed
   // only by the whole-word error reduction, which ignores extra lanes.
   return (delta - 0x0101010101010101) & ~delta & 0x8080808080808080;` :
-    `const low: u64 = 0x7f7f7f7f7f7f7f7f;
+        `const low: u64 = 0x7f7f7f7f7f7f7f7f;
   const delta = a ^ b;
   return ~(((delta & low) + low) | delta) & 0x8080808080808080;`}
 }
 
-@inline function __asSimdUtfWordError(current: u64, preceding: u64${mode === "carry" ? ", state: u64" : ""}): u64 {
+@inline function __asSimdUtfWordError(current: u64, preceding: u64${mode === "carry" ? ", state: u64" :
+        lookback ? ", ptr: usize = 0, fromMemory: bool = false" : ""}): u64 {
   const top: u64 = 0x8080808080808080;
   ${mode === "carry" ? "if ((current & top) == 0) return (state & 0x0101010101010101) | <u64>((state & 0x808080) != 0);" :
-    mode === "edge" || mode === "short" || mode === "resume" || pairChecks(mode)
-        ? "if (((current & top) | (preceding & 0x8080800000000000)) == 0) return 0;"
-        : mode !== "grouped" ? "if (((current | preceding) & top) == 0) return 0;" : ""}
+        mode === "edge" || mode === "short" || mode === "resume" || pairChecks(mode)
+            ? "if (((current & top) | (preceding & 0x8080800000000000)) == 0) return 0;"
+            : mode !== "grouped" ? "if (((current | preceding) & top) == 0) return 0;" : ""}
   // The previous word provides the lead for the first lane.
-  const p1 = (preceding >> 56) | (current << 8);
+  const p1 = ${mode === "lookback3" ? "fromMemory ? load<u64>(ptr - 1) : " : ""}((preceding >> 56) | (current << 8));
   ${mode === "carry" ? `const lead = current & (current << 1) & top;
   const lead3 = lead & (current << 2);
   const lead4 = lead3 & (current << 3);
@@ -100,8 +116,8 @@ const words = (mode, foldPrefixPair) => `
   const required = (state & 0x808080) | (lead << 8) | (lead3 << 16) | (lead4 << 24);
   const continuation = current & ~(current << 1);
   const misplaced = (continuation ^ required) & top;` :
-    `const p2 = (preceding >> 48) | (current << 16);
-  const p3 = (preceding >> 40) | (current << 24);
+        `const p2 = ${lookback ? "fromMemory ? load<u64>(ptr - 2) : " : ""}((preceding >> 48) | (current << 16));
+  const p3 = ${lookback ? "fromMemory ? load<u64>(ptr - 3) : " : ""}((preceding >> 40) | (current << 24));
   const lead = p1 & (p1 << 1);
   const lead3 = p2 & (p2 << 1) & (p2 << 2);
   const lead4 = p3 & (p3 << 1) & (p3 << 2) & (p3 << 3);
@@ -120,17 +136,24 @@ const words = (mode, foldPrefixPair) => `
   const commonPrefix = p1 & ~bit4;
   const continuationBits = bit5 | (p1 & bit4);
   const special = __asSimdUtfWordEq((commonPrefix ^ 0xe0e0e0e0e0e0e0e0) | (current & continuationBits), 0)` :
-    "const special = __asSimdUtfWordEq((p1 ^ 0xe0e0e0e0e0e0e0e0) | (current & bit5), 0)"}
-    | __asSimdUtfWordEq((p1 ^ 0xedededededededed) | (~current & bit5), 0)
+        "const special = __asSimdUtfWordEq((p1 ^ 0xe0e0e0e0e0e0e0e0) | (current & bit5), 0)"}
+    ${combineUpper ? "" : "| __asSimdUtfWordEq((p1 ^ 0xedededededededed) | (~current & bit5), 0)"}
     ${foldPrefixPair ? "" : "| __asSimdUtfWordEq((p1 ^ 0xf0f0f0f0f0f0f0f0) | (current & bits45), 0)"}
-    | __asSimdUtfWordEq((p1 ^ 0xf4f4f4f4f4f4f4f4) | (~(current | (current << 1)) & bit5), 0);` :
-    `const bit5 = current << 2;
+    ${combineUpper ? `;
+  // Bit 4 marks the F4 case. Normalize F4 to ED with one replicated
+  // correction, and make continuation bit 4 participate only for F4.
+  const upperTag = p1 & 0x1010101010101010;
+  const upperPrefix = p1 ^ ((upperTag >> 4) * 0x19);
+  const upperMismatch = ~(current | ((current & upperTag) << 1)) & bit5;
+  const upperError = __asSimdUtfWordEq((upperPrefix ^ 0xedededededededed) | upperMismatch, 0);` : `
+    | __asSimdUtfWordEq((p1 ^ 0xf4f4f4f4f4f4f4f4) | (~(current | (current << 1)) & bit5), 0);`}` :
+        `const bit5 = current << 2;
   const bits45 = bit5 | (current << 3);
   const special = (__asSimdUtfWordEq(p1, 0xe0e0e0e0e0e0e0e0) & ~bit5)
     | (__asSimdUtfWordEq(p1, 0xedededededededed) & bit5)
     | (__asSimdUtfWordEq(p1, 0xf0f0f0f0f0f0f0f0) & ~bits45)
     | (__asSimdUtfWordEq(p1, 0xf4f4f4f4f4f4f4f4) & bits45);`}
-  const errors = misplaced | illegalShort | illegalLong | special;
+  const errors = misplaced | illegalShort | illegalLong | special${combineUpper ? " | upperError" : ""};
   return ${mode === "carry" ? "next | (state & 0x0101010101010101) | (errors >> 7)" : "errors"};
 }
 
@@ -140,7 +163,7 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
   let previous: u64 = 0;
   ${mode === "short" || mode === "resume" || mode === "carry" || mode === "adaptive-short" ? shortScan(mode) : `let bad: u64 = 0;
   ${mode === "wide" || mode === "edge" || pairChecks(mode) ? asciiPrefix() : ""}
-  ${mode === "adaptive" ? "let lastProbe = pos;" : ""}
+  ${adaptive ? "let lastProbe = pos;" : ""}
   while (len - pos >= 64) {
     const ptr = buf + <usize>pos;
     const a = load<u64>(ptr);
@@ -153,13 +176,13 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
     const h = load<u64>(ptr, 56);
     if (((a | b | c | d | e | f | g | h) & top) == 0) {
       if (previous & 0x8080800000000000) bad |= __asSimdUtfWordError(0, previous);
-      ${mode === "adaptive" ? `previous = 0;
+      ${adaptive ? `previous = 0;
       pos += 64;
       ${resumeAscii()}
       continue;` : ""}
     } else {
-      const first = (__asSimdUtfWordError(a, previous) | __asSimdUtfWordError(b, a)) | (__asSimdUtfWordError(c, b) | __asSimdUtfWordError(d, c));
-      const second = (__asSimdUtfWordError(e, d) | __asSimdUtfWordError(f, e)) | (__asSimdUtfWordError(g, f) | __asSimdUtfWordError(h, g));
+      const first = (${error("a", "previous")} | ${error("b", "a", 8)}) | (${error("c", "b", 16)} | ${error("d", "c", 24)});
+      const second = (${error("e", "d", 32)} | ${error("f", "e", 40)}) | (${error("g", "f", 48)} | ${error("h", "g", 56)});
       bad |= first | second;
     }
     previous = h;
@@ -181,6 +204,7 @@ function __asSimdUtfDispatchWords(): void {
   }
 }
 `;
+}
 function* matchedValidators(parser) {
     const sources = new Map(parser.sources.map(source => [source.internalPath, source]));
     for (const owner of parser.sources) {
