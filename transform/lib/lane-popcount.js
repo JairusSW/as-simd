@@ -2,8 +2,93 @@ import b from "assemblyscript/binaryen";
 import { integerConstantValue } from "./swar.js";
 import { vectorLoopExpressions } from "./loop-constants.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { LocalReadCounts } from "./mixed-lanes.js";
 import { simdTarget } from "./target.js";
 const raw = b;
+function node(expr, kind) {
+    return b.getExpressionId(expr) === kind ? b.getExpressionInfo(expr) : undefined;
+}
+export class PackedPopcountSchedule extends ExpressionRewriter {
+    rewrites = 0;
+    run() {
+        const sites = new Map();
+        class Stores extends ExpressionRewriter {
+            rewrite(expr) {
+                const store = node(expr, b.StoreId);
+                if (store?.bytes === 8 && node(store.value, b.UnaryId)?.op === b.PopcntInt64)
+                    sites.set(this.currentFunction, (sites.get(this.currentFunction) ?? 0) + 1);
+                return expr;
+            }
+        }
+        new Stores(this.module).run();
+        for (const [func, count] of sites) {
+            if (count < 2)
+                continue;
+            this.module.runPassesOnFunction(func, ["simplify-locals", "merge-blocks", "vacuum"]);
+            this.runFunction(func);
+        }
+    }
+    rewrite(expr) {
+        const block = node(expr, b.BlockId);
+        if (!block)
+            return expr;
+        const m = this.module;
+        const { children } = block;
+        for (let i = 0; i + 3 < children.length; i++) {
+            const a = node(children[i], b.LocalSetId);
+            const c = node(children[i + 1], b.LocalSetId);
+            if (!a || !c || a.isTee || c.isTee || a.index === c.index)
+                continue;
+            const upper = node(children[i + 2], b.StoreId);
+            const lower = node(children[i + 3], b.StoreId);
+            if (!upper || !lower || upper.isAtomic || lower.isAtomic ||
+                upper.bytes !== 8 || lower.bytes !== 8 || upper.offset !== lower.offset + 8 ||
+                !sameAddress(upper.ptr, lower.ptr))
+                continue;
+            const high = node(upper.value, b.UnaryId);
+            const low = node(lower.value, b.UnaryId);
+            if (high?.op !== b.PopcntInt64 || low?.op !== b.PopcntInt64)
+                continue;
+            const operation = node(low.value, b.BinaryId);
+            const highPair = node(high.value, b.BinaryId);
+            if (!operation || highPair?.op !== operation.op ||
+                ![b.AndInt64, b.OrInt64, b.XorInt64].includes(operation.op))
+                continue;
+            const first = node(operation.left, b.LocalGetId)?.index;
+            const second = node(operation.right, b.LocalGetId)?.index;
+            if (first !== a.index || second !== c.index) {
+                if (first !== c.index || second !== a.index)
+                    continue;
+            }
+            if (!highWord(highPair.left, a.value) || !highWord(highPair.right, c.value)) {
+                if (!highWord(highPair.right, a.value) || !highWord(highPair.left, c.value))
+                    continue;
+            }
+            const reads = new LocalReadCounts(m);
+            reads.scan(this.currentFunction);
+            if (!reads.complete || reads.counts.get(a.index) !== 1 || reads.counts.get(c.index) !== 1)
+                continue;
+            const combine = operation.op === b.AndInt64 ? m.i64.and : operation.op === b.OrInt64 ? m.i64.or : m.i64.xor;
+            raw._BinaryenBlockSetChildAt(expr, i, m.local.set(a.index, combine(a.value, c.value)));
+            raw._BinaryenBlockSetChildAt(expr, i + 1, m.nop());
+            raw._BinaryenUnarySetValue(lower.value, m.local.get(a.index, b.i64));
+            this.rewrites++;
+            i += 3;
+        }
+        return expr;
+    }
+}
+function sameAddress(a, c) {
+    const first = node(a, b.LocalGetId);
+    return first?.type === b.i32 && first.index === node(c, b.LocalGetId)?.index;
+}
+function highWord(upper, lower) {
+    const high = node(upper, b.LoadId);
+    const low = node(lower, b.LoadId);
+    return Boolean(high && low && high.type === b.i64 && low.type === b.i64 &&
+        high.bytes === 8 && low.bytes === 8 && !high.isAtomic && !low.isAtomic &&
+        high.offset === low.offset + 8 && sameAddress(high.ptr, low.ptr));
+}
 export function popcountLoadSchedule(speedBuild) {
     const setting = process.env["AS_SIMD_POPCOUNT_LOADS"];
     if (setting !== undefined)

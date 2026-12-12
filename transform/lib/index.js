@@ -17,7 +17,7 @@ import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
-import { exposeLanePopcountInputs, popcountLoadSchedule } from "./lane-popcount.js";
+import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
@@ -435,7 +435,15 @@ export default class AsSimdTransform extends Transform {
                     console.error(`[as-simd] privatized ${scratch} word scratch accesses`);
             }
         }
+        let packedCounts = 0;
+        if (speedBuild && process.env["AS_SIMD_EARLY_BIT_COUNTS"] === "1" && module.hasMemory() &&
+            !module.getMemoryInfo().shared &&
+            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything))) {
+            const schedule = new PackedPopcountSchedule(module);
+            schedule.run();
+            packedCounts = schedule.rewrites;
+        }
         return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
-            wideKernels + scratch + signRewrites + transitions + decimalFolds > 0;
+            wideKernels + scratch + signRewrites + transitions + decimalFolds + packedCounts > 0;
     }
 }

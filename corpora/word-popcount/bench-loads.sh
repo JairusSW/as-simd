@@ -10,10 +10,12 @@ case "$suite" in
   bitmap-map-count-word) profiles="plain direct control scalar hand auto"; candidates="plain direct scalar hand auto" ;;
   word-map-scratch) profiles="auto private"; candidates="private" ;;
   word-grouped-popcount) profiles="plain direct control hand auto"; candidates="plain direct hand auto" ;;
-  word-wide-popcount) profiles="plain control hand auto"; candidates="plain hand auto" ;;
+  word-wide-popcount|word-wide-popcount-schedule) profiles="plain control hand auto"; candidates="plain hand auto" ;;
   *) exit 2 ;;
 esac
 directory="build/$suite/$arch"
+wide=0
+case "$suite" in word-wide-popcount*) wide=1 ;; esac
 case "$action" in
   build)
     for engine in v8 jsc wago; do
@@ -25,7 +27,8 @@ case "$action" in
         shape=0; population=0; reduction=; word=0; scratch=
         set -- --enable simd --transform ./transform
         grouped=0
-        if [ "$suite" = word-wide-popcount ]; then
+        early=0
+        if [ "$wide" = 1 ]; then
           scratch=AS_SIMD_WORD_SCRATCH=private
           set -- --disable simd --transform ./transform --exportRuntime
           case "$profile" in
@@ -36,6 +39,12 @@ case "$action" in
               ;;
             auto) grouped=1 ;;
           esac
+          if [ "$suite" = word-wide-popcount-schedule ]; then
+            case "$profile" in
+              control) grouped=1 ;;
+              auto) early=1 ;;
+            esac
+          fi
         elif [ "$suite" = word-grouped-popcount ]; then
           source=corpora/word-popcount/grouped.ts
           scratch=AS_SIMD_WORD_SCRATCH=private
@@ -95,7 +104,7 @@ case "$action" in
           AS_SIMD_MAP_BIT_COUNTS="$population" \
           AS_SIMD_WORD_MAP_BIT_COUNTS="$word" \
           AS_SIMD_WORD_PAIRWISE_POPCOUNT="$grouped" \
-          AS_SIMD_POPCOUNT_STORES=1 AS_SIMD_POPCOUNT_LOADS="$shape" \
+          AS_SIMD_POPCOUNT_STORES=1 AS_SIMD_POPCOUNT_LOADS="$shape" AS_SIMD_EARLY_BIT_COUNTS="$early" \
           node_modules/.bin/asc "$source" --config none -O3 "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
       done
       if [ "$suite" = bitmap-map-count ]; then
@@ -159,7 +168,7 @@ case "$action" in
         cmp "$out/auto.wasm" "$out/default.wasm"
         continue
       fi
-      if [ "$suite" = word-wide-popcount ]; then
+      if [ "$wide" = 1 ]; then
         test "$(rg -c '^ *i64.popcnt' "$out/auto.wat")" -eq 6
         awk '
           /^ \(func / { kernel = /\$corpora\/word-popcount\/simd\// }
@@ -174,7 +183,15 @@ case "$action" in
             node_modules/.bin/asc corpora/word-popcount/simd.ts --config none -O3 --disable simd --exportRuntime \
               --transform ./transform -o "$out/default.wasm"
         )
-        cmp "$out/auto.wasm" "$out/default.wasm"
+        selected=auto
+        if [ "$suite" = word-wide-popcount-schedule ]; then
+          selected=control
+          if cmp -s "$out/auto.wasm" "$out/control.wasm"; then
+            echo "Expected the early word schedule to change $arch/$engine" >&2
+            exit 1
+          fi
+        fi
+        cmp "$out/$selected.wasm" "$out/default.wasm"
         continue
       fi
       if ! rg -q 'i64x2.extract_lane' "$out/control.wat" ||
@@ -242,11 +259,14 @@ case "$action" in
       rg -q '^ \(export "namedCounts" \(func .*genericSignedCounts\)\)$' "$out/1.wat"
       node corpora/word-popcount/check-grouped.mjs "$out"/0.wasm "$out"/1.wasm
     fi
-    if [ "$suite" = word-wide-popcount ]; then
+    if [ "$wide" = 1 ]; then
       out="$directory/live"
       mkdir -p "$out"
       for mode in 0 1; do
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_PAIRWISE_POPCOUNT="$mode" AS_SIMD_WORD_SCRATCH=private \
+        grouped=$mode
+        early=0
+        if [ "$suite" = word-wide-popcount-schedule ]; then grouped=1; early=$mode; fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_PAIRWISE_POPCOUNT="$grouped" AS_SIMD_WORD_SCRATCH=private AS_SIMD_EARLY_BIT_COUNTS="$early" \
           node_modules/.bin/asc corpora/word-popcount/wide-live.ts --config none --disable simd -O3 \
             --exportRuntime --transform ./transform -o "$out/$mode.wasm" -t "$out/$mode.wat"
       done
@@ -261,7 +281,7 @@ case "$action" in
     mkdir -p "$results"
     round_bytes=33554432
     case "$suite" in
-      word-grouped-popcount|word-wide-popcount) round_bytes=16777216 ;;
+      word-grouped-popcount|word-wide-popcount*) round_bytes=16777216 ;;
     esac
     for size in ${AS_SIMD_BITMAP_BYTES:-65536 1048576}; do
       for order in forward reverse; do

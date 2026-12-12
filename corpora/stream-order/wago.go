@@ -86,7 +86,7 @@ func main() {
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
-		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount")
+		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule")
 	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
 		os.Args[5] == "stereo-halfword-stores" || os.Args[5] == "native-stereo-shuffles")
 	channelShuffles := stereoStores || len(os.Args) == 6 && (os.Args[5] == "channel-shuffle" ||
@@ -347,7 +347,7 @@ func main() {
 		case "word-grouped-popcount":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"bitmapCardinality", "bitmapIntersection", "hammingDistance"}
-		case "word-wide-popcount":
+		case "word-wide-popcount", "word-wide-popcount-schedule":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"bitmapCardinality", "bitmapIntersection", "hammingDistance"}
 		case "word-constant-byte-pairs":
@@ -576,7 +576,7 @@ func main() {
 	if channelShuffles || nativeMagnitude || rotatedFingerprint {
 		calls = 8388608 / length
 	}
-	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount") {
+	if len(os.Args) == 6 && (os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule") {
 		calls = 16777216 / length
 	}
 	if constantDots || utf16Length || jsonStructural {

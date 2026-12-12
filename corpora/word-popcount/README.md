@@ -260,3 +260,16 @@ handwritten cardinality and was 7–8% slower on the two-input kernels.
 The AMD64 defaults emit the measured modules exactly. Set
 `AS_SIMD_WORD_PAIRWISE_POPCOUNT=32` to keep only 32-bit fusion.
 [Ryzen raw samples](../results/ryzen-schedules/word-wide-popcount).
+
+### Shorter lifetimes for two-input counts
+
+The experimental `AS_SIMD_EARLY_BIT_COUNTS=1` schedule combines the two
+low source words before the high-word load and store. The compiler can
+keep one combined word live across the store. The schedule applies only
+when the original low-word locals have no other readers. It keeps the
+order of loads and stores, including the high-first destination check.
+
+Set `AS_SIMD_BITMAP_SUITE=word-wide-popcount-schedule` for the build and
+measurement commands above. The control is the existing allocation-free
+wide SWAR path. The build checks overlap, writes before traps, and live
+scratch, and the report reads `build/word-wide-popcount-schedule/results/$arch`.
