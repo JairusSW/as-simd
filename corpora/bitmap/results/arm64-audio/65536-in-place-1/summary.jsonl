@@ -1,0 +1,12 @@
+{"arch":"arm64","size":65536,"engine":"v8","kernel":"pcmMix","variant":"plain","baseline":44382.92273035447,"rate":44021.16638557131}
+{"arch":"arm64","size":65536,"engine":"v8","kernel":"pcmResidual","variant":"plain","baseline":45811.901754984996,"rate":47902.91683197559}
+{"arch":"arm64","size":65536,"engine":"v8","kernel":"pcmMix","variant":"resume","baseline":46857.2167079998,"rate":69315.20266316363}
+{"arch":"arm64","size":65536,"engine":"v8","kernel":"pcmResidual","variant":"resume","baseline":47018.83307155164,"rate":68494.7661418413}
+{"arch":"arm64","size":65536,"engine":"jsc","kernel":"pcmMix","variant":"plain","baseline":58742.736592321715,"rate":50122.04451717465}
+{"arch":"arm64","size":65536,"engine":"jsc","kernel":"pcmResidual","variant":"plain","baseline":58520.259661574586,"rate":47644.99786343744}
+{"arch":"arm64","size":65536,"engine":"jsc","kernel":"pcmMix","variant":"resume","baseline":57336.704703942545,"rate":101255.97563732388}
+{"arch":"arm64","size":65536,"engine":"jsc","kernel":"pcmResidual","variant":"resume","baseline":60440.39148990813,"rate":105103.0776733186}
+{"arch":"arm64","size":65536,"engine":"wago","kernel":"pcmMix","variant":"plain","baseline":31365.609322847737,"rate":20702.80648412625}
+{"arch":"arm64","size":65536,"engine":"wago","kernel":"pcmMix","variant":"resume","baseline":31365.609322847737,"rate":51770.00784486141}
+{"arch":"arm64","size":65536,"engine":"wago","kernel":"pcmResidual","variant":"plain","baseline":30928.889276841343,"rate":20415.549751117596}
+{"arch":"arm64","size":65536,"engine":"wago","kernel":"pcmResidual","variant":"resume","baseline":30928.889276841343,"rate":51138.631859276014}

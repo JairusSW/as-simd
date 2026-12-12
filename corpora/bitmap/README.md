@@ -225,6 +225,11 @@ node corpora/bitmap/report-bitwise-groups.mjs "$arch" "$input" "$out" "$size"
 
 Unset `AS_SIMD_OUTPUT_ALIAS` for the separate-buffer comparison.
 
+At 1 MiB with 1% active chunks, the in-place schedules reached
+1.61–1.63× the existing optimizer on V8, 1.95–1.96× on JavaScriptCore,
+and 1.67× on Wago. Dense and separate-buffer results at the same size
+stayed within 2%. [M4 PCM timing results](results/arm64-audio).
+
 ## Reproduce
 
 Use [the pinned compiler and payload](../README.md#build-the-24-standalone-programs).
