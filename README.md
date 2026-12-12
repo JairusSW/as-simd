@@ -628,7 +628,7 @@ At `-O3` with Wasm SIMD disabled, eligible stores in sources that use floating-p
 
 When a floating-point arithmetic result feeds another floating-point operation, eligible SIMD-free stores keep the intermediate lanes in `f32` or `f64` locals and pack the final result. Set `AS_SIMD_WORD_FLOAT_LANES=0` to isolate that optimization. [Scalar lane timings and reproduction](corpora/map-fanout#retaining-floating-point-lanes).
 
-The ARM64 V8, JavaScriptCore, and Wago profiles can also fuse adjacent SIMD-free maps in floating-point sources. They share input loads across separate output buffers after checking that the full spans are valid and independent. Set `AS_SIMD_WORD_MAP_FUSION=0` to isolate loop fusion. [Shared-load benchmarks](corpora/map-fanout#sharing-loads-between-simd-free-maps).
+The ARM64 V8, JavaScriptCore, and Wago profiles can also fuse adjacent SIMD-free maps in floating-point sources. They share input loads across separate output buffers after checking that the full spans are valid and independent. The Wago profile localizes scratch values through non-trapping arithmetic in fused maps. Set `AS_SIMD_WORD_MAP_FUSION=0` to isolate loop fusion. [Shared-load benchmarks](corpora/map-fanout#sharing-loads-between-simd-free-maps).
 
 With Wasm SIMD disabled at `-O3`, eligible private helpers that return lane masks or booleans also keep their inputs in two words. Set `AS_SIMD_WORD_MASK_HELPERS=0` to compare the previous fallback. [JSON, UTF-8, and PCM scan benchmarks](corpora/mask-helpers).
 

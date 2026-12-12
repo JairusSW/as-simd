@@ -509,7 +509,7 @@ export function lowerWordExpressions(
   speedBuild: boolean,
   statement?: (text: string) => Statement,
   fuseStores = false,
-): { helpers: string[]; automaticWordStores: boolean } {
+): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean } {
   const reserved = new Set([
     ...injected,
     "usize",
@@ -577,7 +577,7 @@ export function lowerWordExpressions(
       )
         shadowed = true;
     });
-  if (shadowed) return { helpers: [], automaticWordStores: false };
+  if (shadowed) return { helpers: [], automaticWordStores: false, fusedWordMaps: false };
   const wordOffset = (expr: Expression): number | undefined => {
     if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression)) return undefined;
     const offset = i64_to_f64(expr.value);
@@ -1468,5 +1468,6 @@ export function lowerWordExpressions(
     helpers: [...(inlineHelpers === "all" ? definitions.map((definition) => "@inline " + definition) : definitions),
       ...mapDefinitions],
     automaticWordStores,
+    fusedWordMaps: mapDefinitions.length > 0,
   };
 }

@@ -488,7 +488,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 shadowed = true;
         });
     if (shadowed)
-        return { helpers: [], automaticWordStores: false };
+        return { helpers: [], automaticWordStores: false, fusedWordMaps: false };
     const wordOffset = (expr) => {
         if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression))
             return undefined;
@@ -1370,5 +1370,6 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         helpers: [...(inlineHelpers === "all" ? definitions.map((definition) => "@inline " + definition) : definitions),
             ...mapDefinitions],
         automaticWordStores,
+        fusedWordMaps: mapDefinitions.length > 0,
     };
 }

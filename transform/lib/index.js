@@ -52,11 +52,11 @@ function wideIntrinsicsEnabled() {
 export default class AsSimdTransform extends Transform {
     fieldAccessors = new FieldAccessors();
     fallbackSources = 0;
-    localizeFloatingWordScratch = false;
+    wordScratchPreset;
     afterParse(parser) {
         this.fieldAccessors = new FieldAccessors();
         this.fallbackSources = 0;
-        this.localizeFloatingWordScratch = false;
+        this.wordScratchPreset = undefined;
         if (process.env["AS_SIMD_AUTO_INJECT"] === "0")
             return;
         const options = this.program.options;
@@ -177,8 +177,12 @@ export default class AsSimdTransform extends Transform {
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768));
         this.fallbackSources = fallback.rewritten;
-        this.localizeFloatingWordScratch = fallback.automaticWordStores &&
-            simdTarget() === "arm64" && engine === "v8";
+        if (simdTarget() === "arm64") {
+            if (engine === "wago" && fallback.fusedWordMaps)
+                this.wordScratchPreset = "float";
+            if (engine === "v8" && fallback.automaticWordStores)
+                this.wordScratchPreset = "1";
+        }
     }
     afterInitialize(program) {
         if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))
@@ -347,11 +351,11 @@ export default class AsSimdTransform extends Transform {
                 `visited ${stats.expressions} expressions; fused ${stats.rewrites} SWAR patterns; optimized ${vectors.rewrites + widenedShuffles} vector expressions and loops; emitted ${wideKernels} wide custom-instruction call(s)`);
         }
         let scratch = 0;
-        const floatingScratch = this.localizeFloatingWordScratch && module.hasMemory() &&
-            !module.getMemoryInfo().shared && !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory));
+        const localScratch = this.wordScratchPreset !== undefined && module.hasMemory() && !module.getMemoryInfo().shared &&
+            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory));
         const scratchMode = process.env["AS_SIMD_WORD_SCRATCH"] ??
-            (this.fallbackSources && (floatingScratch || wordProfileEnabled("AS_SIMD_WORD_SCRATCH")) ?
-                "1" : undefined);
+            (localScratch ? this.wordScratchPreset : undefined) ??
+            (this.fallbackSources && wordProfileEnabled("AS_SIMD_WORD_SCRATCH") ? "1" : undefined);
         if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
             (scratchMode === "1" || scratchMode === "float" || scratchMode === "expose" || scratchMode === "private")) {
             const level = binaryen.getOptimizeLevel();
