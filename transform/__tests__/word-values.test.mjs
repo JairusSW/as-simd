@@ -184,6 +184,16 @@ export function applyShadowedMask(src: usize, second: usize): u32 {
   const maskFirst = maskSecond;
   return maskFirst(v128.load(src), v128.load(second));
 }
+const FACTOR: u64 = 0xff51afd7ed558ccd;
+const SALT: i64 = 0x1122334455667788;
+function scaleWords(a: v128): v128 {
+  const scaled = i64x2.mul(a, i64x2.splat(FACTOR));
+  return i64x2.add(scaled, i64x2.splat(SALT));
+}
+export function captureSplat(src: usize, dst: usize, FACTOR: i64): i64 {
+  v128.store(dst, scaleWords(v128.load(src)));
+  return FACTOR;
+}
 `);
 
 async function compile(profile) {
@@ -195,6 +205,7 @@ async function compile(profile) {
   const assignments = reuse || profile === "assignments";
   execFileSync("node_modules/.bin/asc", [path, "--config", "none", "-O3",
     ...(native ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"]),
+    ...(profile === "helpers" ? ["--textFile", dir + "/helpers.wat"] : []),
     "-o", file], {
     env: { ...process.env,
       AS_SIMD_WORD_VALUES: assignments || profile === "fused" ? "1" : "0",
@@ -220,6 +231,10 @@ const reuse = await compile("reuse");
 const locals = await compile("locals");
 const scopes = await compile("scopes");
 const helpers = await compile("helpers");
+const helpersText = readFileSync(dir + "/helpers.wat", "utf8");
+const capture = /^ \(func \$\S*\/captureSplat [^]*?\n \)/m.exec(helpersText)?.[0] ?? "";
+assert.match(capture, /i64\.mul|call \$[^\s]*\/__as_simd_words\d+/);
+assert.doesNotMatch(capture, /call \S*\/__new/);
 assert.notDeepEqual(helpers.bytes, locals.bytes);
 assert.notDeepEqual(scopes.bytes, locals.bytes);
 assert.notDeepEqual(locals.bytes, reuse.bytes);
@@ -244,7 +259,11 @@ function runHelpers(api) {
   assert.equal(api.applyMask(start, start + 16), 65535);
   assert.equal(api.applyShadowedMask(start, start + 16), 0);
   assert.throws(() => api.applyMask(start, bytes.length - 8), WebAssembly.RuntimeError);
-  return [shadowed, packed];
+  assert.equal(api.captureSplat(start, start + 32, 123n), 123n);
+  const captured = bytes.slice(start + 32, start + 48);
+  assert.throws(() => api.captureSplat(bytes.length - 8, start + 32, 456n), WebAssembly.RuntimeError);
+  assert.deepEqual(bytes.slice(start + 32, start + 48), captured);
+  return [shadowed, packed, captured];
 }
 assert.deepEqual(runHelpers(helpers.api), runHelpers(native.api));
 const run = (api, width, n) => {

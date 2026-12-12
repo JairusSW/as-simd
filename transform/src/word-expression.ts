@@ -22,6 +22,7 @@ import {
   Statement,
   Token,
   VariableDeclaration,
+  VariableStatement,
   UnaryPrefixExpression,
   WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
@@ -580,6 +581,19 @@ export function lowerWordExpressions(
   const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
   const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"
     ? wordHelpers(source, ["v128"]) : undefined;
+  const wordConstants = new Map<string, IntegerLiteralExpression>();
+  if (vectorHelpers) {
+    for (const stmt of source.statements) {
+      if (!(stmt instanceof VariableStatement)) continue;
+      for (const decl of stmt.declarations) {
+        if (decl.flags & CommonFlags.Const &&
+            (simpleType(decl.type ?? undefined, "i64") || simpleType(decl.type ?? undefined, "u64")) &&
+            decl.initializer instanceof IntegerLiteralExpression) {
+          wordConstants.set(decl.name.text, decl.initializer);
+        }
+      }
+    }
+  }
   const maskHelperMode = process.env["AS_SIMD_WORD_MASK_HELPERS"] ?? (speedBuild ? "1" : "0");
   const maskHelpers = maskHelperMode === "1"
     ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
@@ -1087,6 +1101,8 @@ export function lowerWordExpressions(
           }
           if (scalar) {
             const literal = expr.args[0];
+            const globalWord = method === "splat<i64>" && literal instanceof IdentifierExpression &&
+              unshadowed(literal, bindings) ? wordConstants.get(literal.text) : undefined;
             const halfword = !bindings && halfwordScalars && method === "splat<i16>" &&
               literal instanceof IdentifierExpression && halfwords.get(literal.text);
             const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&
@@ -1099,6 +1115,7 @@ export function lowerWordExpressions(
               expr !== pairInput && !(
                 literal instanceof IntegerLiteralExpression ||
                 literal instanceof FloatLiteralExpression ||
+                globalWord ||
                 negativeLiteral ||
                 localHalfword ||
                 (!bindings && literal instanceof IdentifierExpression &&
@@ -1107,7 +1124,9 @@ export function lowerWordExpressions(
             )
               return;
             operands.push("p" + args.length);
-            args.push(literal);
+            // Copy the literal so an expanded helper can keep its lexical
+            // constant even when the caller declares a local of the same name.
+            args.push(globalWord ? Node.createIntegerLiteralExpression(globalWord.value, literal.range) : literal);
             argTypes.push(scalar);
           } else {
             for (const child of terms) {

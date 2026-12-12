@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -491,6 +491,20 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const standaloneValues = wordProfileEnabled("AS_SIMD_WORD_VALUES");
     const vectorHelpers = standaloneValues && process.env["AS_SIMD_WORD_HELPERS"] === "1"
         ? wordHelpers(source, ["v128"]) : undefined;
+    const wordConstants = new Map();
+    if (vectorHelpers) {
+        for (const stmt of source.statements) {
+            if (!(stmt instanceof VariableStatement))
+                continue;
+            for (const decl of stmt.declarations) {
+                if (decl.flags & 8 &&
+                    (simpleType(decl.type ?? undefined, "i64") || simpleType(decl.type ?? undefined, "u64")) &&
+                    decl.initializer instanceof IntegerLiteralExpression) {
+                    wordConstants.set(decl.name.text, decl.initializer);
+                }
+            }
+        }
+    }
     const maskHelperMode = process.env["AS_SIMD_WORD_MASK_HELPERS"] ?? (speedBuild ? "1" : "0");
     const maskHelpers = maskHelperMode === "1"
         ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
@@ -983,6 +997,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     }
                     if (scalar) {
                         const literal = expr.args[0];
+                        const globalWord = method === "splat<i64>" && literal instanceof IdentifierExpression &&
+                            unshadowed(literal, bindings) ? wordConstants.get(literal.text) : undefined;
                         const halfword = !bindings && halfwordScalars && method === "splat<i16>" &&
                             literal instanceof IdentifierExpression && halfwords.get(literal.text);
                         const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&
@@ -993,13 +1009,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             literal.operand instanceof IntegerLiteralExpression;
                         if (expr !== pairInput && !(literal instanceof IntegerLiteralExpression ||
                             literal instanceof FloatLiteralExpression ||
+                            globalWord ||
                             negativeLiteral ||
                             localHalfword ||
                             (!bindings && literal instanceof IdentifierExpression &&
                                 scalars.get(literal.text) === scalar)))
                             return;
                         operands.push("p" + args.length);
-                        args.push(literal);
+                        args.push(globalWord ? Node.createIntegerLiteralExpression(globalWord.value, literal.range) : literal);
                         argTypes.push(scalar);
                     }
                     else {
