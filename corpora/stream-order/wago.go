@@ -87,7 +87,8 @@ func main() {
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "word-map-scratch" ||
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount")
-	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" || os.Args[5] == "stereo-halfword-stores")
+	stereoStores := len(os.Args) == 6 && (os.Args[5] == "stereo-byte-stores" ||
+		os.Args[5] == "stereo-halfword-stores" || os.Args[5] == "native-stereo-shuffles")
 	channelShuffles := stereoStores || len(os.Args) == 6 && os.Args[5] == "channel-shuffle"
 	bulkMemory := len(os.Args) == 6 &&
 		(os.Args[5] == "reverse-bulk" || os.Args[5] == "reverse-word-bulk" || os.Args[5] == "pattern-fill" ||
@@ -125,6 +126,9 @@ func main() {
 		case "stereo-byte-stores", "stereo-halfword-stores":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"splitStereo", "splitStereoRightFirst"}
+		case "native-stereo-shuffles":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"splitByteStereo", "splitByteStereoRightFirst", "splitHalfwordStereo", "splitHalfwordStereoRightFirst"}
 		case "json-structural":
 			profiles = []string{"plain", "control", "swar", "escapes", "bits"}
 			kernels = []string{"scan"}

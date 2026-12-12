@@ -20,6 +20,7 @@ import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
 import { pairPackedStores } from "./word-packing.js";
 import { composeByteRotations, rotateBytes, preferOneInputSwizzle, preferReverseSwizzle, selectOneInputSwizzle, selectReverseSwizzle, selectRotate8Shifts } from "./byte-rotate.js";
 import { shuffleByteSwap } from "./byte-swap.js";
+import { narrowChannelShuffle } from "./channel-narrow.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
@@ -42,6 +43,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     widenedArithmetic;
     byteDifferences;
     constantBytePairs;
+    narrowChannels;
     constructor(module, speedBuild = false, popcountLoads) {
         super(module);
         this.speedBuild = speedBuild;
@@ -63,6 +65,8 @@ export class VectorOptimizer extends ExpressionRewriter {
             (tunedArmArithmetic || (tunedX64Pairs && engine === "wago") ? "1" : "0")) === "1";
         this.constantBytePairs = (process.env["AS_SIMD_CONSTANT_BYTE_PAIRS"] ??
             (tunedArmArithmetic || tunedX64Pairs ? "1" : "0")) === "1";
+        this.narrowChannels = (process.env["AS_SIMD_CHANNEL_NARROW"] ??
+            (tunedArmArithmetic && engine === "wago" ? "1" : "0")) === "1";
     }
     extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
@@ -212,7 +216,9 @@ export class VectorOptimizer extends ExpressionRewriter {
                 }
                 break;
             case b.SIMDShuffleId:
-                if (this.reverseSwizzle)
+                if (this.narrowChannels)
+                    rewritten = narrowChannelShuffle(this.module, expr);
+                if (rewritten === expr && this.reverseSwizzle)
                     rewritten = selectReverseSwizzle(this.module, expr);
                 if (rewritten === expr && this.rotate8Shifts)
                     rewritten = selectRotate8Shifts(this.module, expr, this.currentFunction);

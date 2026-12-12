@@ -73,6 +73,30 @@ automatic throughput ranged from 3.6% below to 9.4% above handwritten
 scalar. The ARM64 defaults emit the measured modules byte for byte.
 [16-bit PCM samples at 64 KiB and 1 MiB](results/stereo16/arm64)
 
+## Native SIMD stereo on ARM64 Wago
+
+The SIMD-enabled optimizer recognizes shuffles that select the same
+half from every wider lane. It masks or shifts each input to put that
+half in the low bits, then packs both inputs with an unsigned narrow.
+The input range proves that saturation preserves the selected bytes.
+The original operand order and memory operations are preserved.
+
+At 1 MiB on M4 Max, Wago measured the following MiB/s per input span.
+
+| Output and store order | Plain SIMD | Previous as-simd | Handwritten narrowing | Automatic narrowing |
+| --- | ---: | ---: | ---: | ---: |
+| Bytes, left first | 7,801 | 7,810 | 12,579 | **12,547** |
+| Bytes, right first | 7,711 | 7,672 | 12,764 | **12,987** |
+| Halfwords, left first | 7,723 | 7,688 | 12,481 | **12,778** |
+| Halfwords, right first | 7,270 | 7,369 | 11,815 | **11,881** |
+
+Across both sizes the automatic version reached **1.52–1.68× plain SIMD**
+and ranged from 1.0% below to 2.4% above handwritten narrowing. Wago's
+default now emits the measured module at `-O3`. On this V8 build, the
+original input already emitted `uzp1` and `uzp2`. V8 and JavaScriptCore
+retain their existing schedules. The M4 capture ran on AC power and
+recorded background processes. [Native SIMD samples at both sizes](results/native-stereo/arm64)
+
 ## Reproduce
 
 Use the [pinned benchmark input](../README.md#build-the-24-standalone-programs)
@@ -99,3 +123,9 @@ to retain separate shuffles or `1` to test other architectures.
 
 For 16-bit PCM, set `AS_SIMD_CHANNEL_SUITE=stereo-halfword-stores` and
 use the receipt directory `build/stereo-halfword-stores/results/$arch`.
+
+For the SIMD-enabled experiment, use
+`AS_SIMD_CHANNEL_SUITE=native-stereo-shuffles` and
+`build/native-stereo-shuffles/results/$arch`. Set
+`AS_SIMD_CHANNEL_NARROW=0` to disable narrowing, or `1` to enable
+it on another target or runtime.

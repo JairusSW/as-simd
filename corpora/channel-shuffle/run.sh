@@ -9,6 +9,7 @@ case "$suite" in
   channel-shuffle) profiles="plain direct control hand auto"; outputs=1; stem=index ;;
   stereo-byte-stores) profiles="plain control hand auto"; outputs=2; stem=stereo; swap=280375465148160 ;;
   stereo-halfword-stores) profiles="plain control hand auto"; outputs=2; stem=stereo16; swap=4294901760 ;;
+  native-stereo-shuffles) profiles="plain control hand auto"; outputs=2; stem=native-stereo ;;
   *) exit 2 ;;
 esac
 case "$action" in
@@ -21,6 +22,7 @@ case "$action" in
         optimize=1
         routing=0
         stereo=0
+        narrow=0
         set -- --disable simd --transform ./transform
         case "$profile" in
           plain) set -- --enable simd ;;
@@ -28,13 +30,21 @@ case "$action" in
           hand) source=corpora/channel-shuffle/hand.ts; set -- --disable simd ;;
           auto) routing=1 ;;
         esac
-        if [ "$outputs" = 2 ]; then
+        if [ "$suite" = native-stereo-shuffles ]; then
+          source=corpora/channel-shuffle/native-stereo.ts
+          set -- --enable simd --transform ./transform
+          case "$profile" in
+            plain) set -- --enable simd ;;
+            hand) source=corpora/channel-shuffle/native-stereo-hand.ts; set -- --enable simd ;;
+            auto) narrow=1 ;;
+          esac
+        elif [ "$outputs" = 2 ]; then
           source="corpora/channel-shuffle/$stem.ts"
           routing=1
           if [ "$profile" = hand ]; then source="corpora/channel-shuffle/$stem-hand.ts"; fi
           if [ "$profile" = auto ]; then stereo=1; fi
         fi
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_CHANNEL_NARROW="$narrow" \
           AS_SIMD_WORD_BYTE_ROUTING="$routing" AS_SIMD_WORD_STEREO_STORES="$stereo" AS_SIMD_WORD_SCRATCH=private \
           node_modules/.bin/asc "$source" --config none -O3 --exportRuntime "$@" \
             -o "$out/$profile.wasm" -t "$out/$profile.wat"
@@ -43,6 +53,24 @@ case "$action" in
         /^ \(func / { kernel = /\$corpora\/channel-shuffle\/index\// }
         kernel && /call / { exit 1 }
       ' "$out/auto.wat"
+      if [ "$suite" = native-stereo-shuffles ]; then
+        rg -q 'i8x16.narrow_i16x8_u' "$out/auto.wat"
+        rg -q 'i16x8.narrow_i32x4_u' "$out/auto.wat"
+        if rg -q 'i8x16.shuffle' "$out/auto.wat"; then exit 1; fi
+        node corpora/channel-shuffle/stereo-check.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
+        if [ "$arch" = arm64 ]; then
+          (
+            unset AS_SIMD_CHANNEL_NARROW AS_SIMD_WORD_SCRATCH
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
+                --transform ./transform -o "$out/default.wasm"
+          )
+          selected=control
+          if [ "$engine" = wago ]; then selected=auto; fi
+          cmp "$out/$selected.wasm" "$out/default.wasm"
+        fi
+        continue
+      fi
       wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
       if [ "$outputs" = 2 ]; then
         test "$(rg -c "^ *i64.const $swap\$" "$out/auto.wat")" -eq 8
@@ -73,6 +101,7 @@ case "$action" in
         cmp "$out/auto.wasm" "$out/default.wasm"
       fi
     done
+    if [ "$suite" = native-stereo-shuffles ]; then exit 0; fi
     out="$dir/live"
     mkdir -p "$out"
     for mode in 0 1; do

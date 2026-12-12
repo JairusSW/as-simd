@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const halfwords = process.argv.includes("--halfwords");
+const onlyHalfwords = process.argv.includes("--halfwords");
 const variants = await Promise.all(process.argv.slice(2).filter(file => file !== "--halfwords").map(async file => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file),
     { env: { abort() { throw Error("abort"); } } });
@@ -10,7 +10,12 @@ const variants = await Promise.all(process.argv.slice(2).filter(file => file !==
 }));
 const data = Uint8Array.from({ length: 65536 }, (_, i) => i * 173 ^ (i >> 7));
 const edge = data.length - 23;
-for (const name of ["splitStereo", "splitStereoRightFirst"]) {
+const kernels = ["splitStereo", "splitStereoRightFirst",
+  "splitByteStereo", "splitByteStereoRightFirst", "splitHalfwordStereo", "splitHalfwordStereoRightFirst"]
+  .filter(name => name in variants[0].api);
+assert.ok(kernels.length);
+for (const name of kernels) {
+  const halfwords = onlyHalfwords || name.includes("Halfword");
   const rightFirst = name.endsWith("RightFirst");
   const sourceA = halfwords && rightFirst ? 16 : 0;
   const sourceB = halfwords && !rightFirst ? 16 : 0;
