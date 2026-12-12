@@ -145,6 +145,21 @@ narrowing. It retains the original order and width of all four loads.
 The corpus checks the complete output against a byte-at-a-time oracle,
 including block tails, overlapping buffers, and stores before a trap.
 
+On M4 Max at 1 MiB, automatic narrowing reached the following rates
+in MiB/s of RGBA input. Percentages compare against the existing as-simd
+schedule in the same run.
+
+| Engine | Red | Alpha |
+| --- | ---: | ---: |
+| V8 | 90,978 (−5.4%) | 90,184 (−2.3%) |
+| JavaScriptCore | 87,453 (−0.5%) | 87,155 (−1.3%) |
+| Wago | 41,155 (−0.1%) | 40,580 (−1.6%) |
+
+At 64 KiB, V8 and JavaScriptCore ran 38–39% slower than their existing
+schedules. Wago stayed within 2% at both sizes. The rewrite remains
+opt-in. The M4 was on AC power with VM and desktop activity recorded
+in the samples. [Raw samples for both sizes](results/native-quad/arm64).
+
 ## Reproduce
 
 Use the [pinned benchmark input](../README.md#build-the-24-standalone-programs)
