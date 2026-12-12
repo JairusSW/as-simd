@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const variants = await Promise.all(process.argv.slice(2).map(async file => {
-  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
+const args = process.argv.slice(2);
+const range = args.includes("--range");
+function createInstance(module) {
+  const { exports: api } = new WebAssembly.Instance(module, {
     env: { abort() { throw Error("abort"); } },
   });
-  api.memory.grow(2);
-  return { api };
-}));
+  api.memory.grow(range ? 3 : 2);
+  return api;
+}
+const variants = args.filter(file => file !== "--range").map(file => {
+  const module = new WebAssembly.Module(readFileSync(file));
+  return { api: createInstance(module), module, file };
+});
 assert.ok(variants.length > 1);
 
 function output(text) {
@@ -39,7 +45,10 @@ for (let units = 0; units <= 34; units++) {
 }
 
 function emit(srcOffset, size, dstOffset) {
-  const outcomes = variants.map(({ api }) => {
+  const outcomes = variants.map(variant => {
+    // Raw addresses at the current limit must not overlap allocations made by
+    // the managed-string checks or an earlier trapping call.
+    const api = range ? createInstance(variant.module) : variant.api;
     const end = api.memory.buffer.byteLength;
     const tail = new Uint8Array(api.memory.buffer, end - 144, 144);
     tail.fill(0x41);
@@ -54,9 +63,10 @@ function emit(srcOffset, size, dstOffset) {
     }
     return { next, head: head.slice(), tail: tail.slice() };
   });
-  for (const actual of outcomes.slice(1)) assert.deepEqual(actual, outcomes[0]);
+  for (let i = 1; i < outcomes.length; i++)
+    assert.deepEqual(outcomes[i], outcomes[0], `${variants[i].file}: src ${srcOffset}, size ${size}, dst ${dstOffset}`);
 }
-for (const size of [0, 2, 4, 6, 8, 10, 12, 14]) {
+for (const size of [...[0, 2, 4, 6, 8, 10, 12, 14], ...(range ? [16, 18, 24, 30, 32, 34, 40, 64, 66] : [])]) {
   emit(-size - 1, size, -70);
   emit(-size - 1, size, -75);
   emit(-size + 1, size, -32);
@@ -65,5 +75,11 @@ for (const size of [0, 2, 4, 6, 8, 10, 12, 14]) {
   emit(-32, size, -29);
   emit(-32, size, -131068);
   emit(-131074, size, -25);
+}
+if (range) {
+  for (const available of [7, 8, 15, 16, 23, 24, 31, 32]) {
+    emit(-96, 32, -2 - available);
+    emit(-available, 32, -96);
+  }
 }
 console.log("Packed strings matched all escape positions, overlap, and writes through memory traps.");

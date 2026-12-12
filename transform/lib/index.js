@@ -2,6 +2,7 @@ import { scheduleBlakeColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBat
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
 import { scheduleUtf16Length } from "./utf-length.js";
 import { schedulePackedJsonStrings } from "./packed-json-strings.js";
+import { lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
@@ -140,6 +141,10 @@ export default class AsSimdTransform extends Transform {
         const injectV128 = process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
             !this.program.options.hasFeature(16);
         const jsonWordStructural = jsonStructuralSetting ?? (speedProfile ? "words" : "0");
+        const jsonStringWords = process.env["AS_SIMD_JSON_STRING_WORDS"];
+        if (injectV128 && privateMemory && (jsonStringWords === "clean" || jsonStringWords === "stream") &&
+            lowerJsonStringWords(parser, jsonStringWords) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] lowered JSON string copies to packed words");
         if (injectV128 && privateMemory && jsonWordStructural === "words" &&
             scheduleJsonStructural(parser, "words") &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
