@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { createCipheriv, createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { hostSnapshot } from "../host-snapshot.mjs";
+import { profiles, sizes } from "./profiles.mjs";
+
+const [dir, mode, oracleFile] = process.argv.slice(2);
+assert.ok(["check", "forward", "reverse", "oracle"].includes(mode));
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const data = (length, seed) => Buffer.from(Uint8Array.from({ length }, (_, i) => (i * 29 + (i >> 4) + seed) % 251));
+function inputFor(size, aadLength = 32, seed = 13) {
+  const message = data(size, seed), key = data(32, seed + 1), nonce = data(12, seed + 2);
+  const aad = data(aadLength, seed + 3);
+  return { message, key, nonce, aad };
+}
+function oracle(size, aadLength = 32, seed = 13) {
+  const { message, key, nonce, aad } = inputFor(size, aadLength, seed);
+  const cipher = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
+  cipher.setAAD(aad, { plaintextLength: size });
+  const sealed = Buffer.concat([cipher.update(message), cipher.final()]);
+  return { message, sealed, tag: cipher.getAuthTag(), key, nonce, aad };
+}
+
+if (mode === "oracle") {
+  for (const size of sizes) {
+    const { message, sealed, tag } = oracle(size);
+    console.log(JSON.stringify({ size, plain: sha256(message), seal: sha256(sealed),
+      ciphertext: sealed.toString("base64"), tag: tag.toString("hex") }));
+  }
+  process.exit(0);
+}
+
+const variants = [];
+for (const profile of mode === "reverse" ? profiles.toReversed() : profiles) {
+  const wasm = readFileSync(join(dir, profile + ".wasm"));
+  const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, {
+    env: { abort() { throw new Error("AssemblyScript abort"); } },
+  });
+  const ptr = name => api[name + "Ptr"]();
+  const put = (name, bytes) => new Uint8Array(api.memory.buffer).set(bytes, ptr(name));
+  const get = (name, length) => Buffer.from(new Uint8Array(api.memory.buffer, ptr(name), length));
+  variants.push({ profile, api, put, get, sha256: sha256(wasm) });
+}
+
+function little(bytes) {
+  let number = 0n;
+  for (let i = bytes.length - 1; i >= 0; i--) number = (number << 8n) | BigInt(bytes[i]);
+  return number;
+}
+function poly1305(key, message) {
+  const r = little(key.subarray(0, 16)) & 0x0ffffffc0ffffffc0ffffffc0fffffffn;
+  const p = (1n << 130n) - 5n;
+  let h = 0n;
+  for (let i = 0; i < message.length; i += 16) {
+    const bytes = message.subarray(i, i + 16);
+    h = ((h + little(bytes) + (1n << BigInt(bytes.length * 8))) * r) % p;
+  }
+  const tag = h + little(key.subarray(16));
+  return Buffer.from(Array.from({ length: 16 }, (_, i) => Number((tag >> BigInt(i * 8)) & 255n)));
+}
+
+function setup(v, test) {
+  v.put("key", test.key);
+  v.put("nonce", test.nonce);
+  v.put("aad", test.aad);
+}
+function compare(v, test, operation, segmented = false) {
+  setup(v, test);
+  const sealing = operation === "seal";
+  const input = sealing ? test.message : test.sealed;
+  const output = sealing ? test.sealed : test.message;
+  const total = input.length;
+  let position = 0;
+  do {
+    const count = segmented ? Math.min(total - position, 64 + (position % 512)) : total;
+    v.put("input", input.subarray(position, position + count));
+    v.api[operation + "Update"](position === 0, position + count === total, count, total, test.aad.length);
+    assert.deepEqual(v.get("output", count), output.subarray(position, position + count),
+      `${v.profile} ${operation} ${total} at ${position}`);
+    position += count;
+  } while (position < total);
+  assert.deepEqual(v.get("mac", 16), test.tag, `${v.profile} ${operation} tag ${total}`);
+}
+
+if (mode === "check") {
+  for (const v of variants) {
+    const edges = [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 511, 512, 513, 1023, 65535];
+    for (const n of [...edges, ...sizes]) {
+      for (const aad of [0, 1, 16, 31, 32]) {
+        const test = oracle(n, aad, 13 + n % 211);
+        compare(v, test, "seal");
+        compare(v, test, "open");
+      }
+    }
+    for (const n of [65, 511, 513, 65536, 65543]) {
+      const test = oracle(n, 32, 37);
+      compare(v, test, "seal", true);
+      compare(v, test, "open", true);
+    }
+    for (const length of [...edges, 255, 256, 1000, 65536, 65537]) {
+      for (const key of [data(32, length % 127), Buffer.alloc(32, 255), Buffer.alloc(32)]) {
+        const message = key[0] === 255 ? Buffer.alloc(length, 255) : data(length, 79);
+        v.put("polyKey", key);
+        v.api.poly1305Init();
+        for (let at = 0; at < length;) {
+          const span = Math.min(length - at, (at % 2048) + 29);
+          v.put("polyInput", message.subarray(at, at + span));
+          v.api.poly1305Update(span);
+          at += span;
+        }
+        v.api.poly1305Digest();
+        assert.deepEqual(v.get("mac", 16), poly1305(key, message), `${v.profile} Poly1305 ${length}`);
+      }
+    }
+  }
+  for (const length of [0, 255, 256, 257, 319, 320, 321, 512, 513]) {
+    for (const counter of [0, 0x7fffffff, 0xfffffffa, 0xfffffffb, 0xfffffffc, 0xffffffff]) {
+      const results = variants.map(v => {
+        const value = data(16, 17);
+        value.writeUInt32LE(counter);
+        v.put("streamCounter", value);
+        v.put("streamInput", data(length, 23));
+        v.put("streamKey", data(32, 27));
+        v.put("output", Buffer.alloc(length, 0xaa));
+        let status = "ok";
+        try {
+          v.api.chacha20StreamXORUpdate(length);
+        } catch (error) {
+          assert.match(error.message, /AssemblyScript abort/);
+          status = "overflow";
+        }
+        return [status, v.get("output", length), v.get("streamCounter", 16)];
+      });
+      for (const result of results.slice(1))
+        assert.deepEqual(result, results[0], `counter ${counter} at ${length} bytes`);
+    }
+  }
+  console.log("ChaCha20-Poly1305 matched OpenSSL, including segmented messages. Poly1305 matched the independent BigInt oracle.");
+  process.exit(0);
+}
+
+const provenance = { ...hostSnapshot(), order: mode, arch: process.arch };
+const fixtures = new Map(readFileSync(oracleFile, "utf8").trim().split("\n").map(line => {
+  const row = JSON.parse(line);
+  return [row.size, row];
+}));
+for (const size of sizes) {
+  const row = fixtures.get(size);
+  const test = { ...inputFor(size), sealed: Buffer.from(row.ciphertext, "base64"), tag: Buffer.from(row.tag, "hex") };
+  assert.equal(sha256(test.message), row.plain);
+  assert.equal(sha256(test.sealed), row.seal);
+  for (const operation of ["seal", "open"]) {
+    for (const v of variants) {
+      compare(v, test, operation);
+      v.put("input", operation === "seal" ? test.message : test.sealed);
+    }
+    const calls = 2097152 / size;
+    const samples = variants.map(() => []);
+    for (let round = 0; round < 11; round++) {
+      for (let i = 0; i < variants.length; i++) {
+        const index = (i + round) % variants.length;
+        const fn = variants[index].api[operation + "Update"];
+        const start = performance.now();
+        for (let call = 0; call < calls; call++) fn(1, 1, size, size, 32);
+        if (round >= 2) samples[index].push(performance.now() - start);
+      }
+    }
+    variants.forEach(({ profile, sha256 }, i) => {
+      const median = samples[i].toSorted((a, b) => a - b)[4];
+      console.log(JSON.stringify({ ...provenance, profile, sha256, operation, size, calls, samples: samples[i], median }));
+    });
+  }
+}

@@ -6,6 +6,7 @@ import { schedulePackedJsonStrings } from "./packed-json-strings.js";
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
+import { packPoly1305Words } from "./poly1305-words.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -72,6 +73,12 @@ export default class AsSimdTransform extends Transform {
             !options.sharedMemory && !options.globalAliases?.size;
         const canSpecialize = privateMemory && options.hasFeature(16);
         const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
+        const polyWords = process.env["AS_SIMD_POLY1305_WORDS"] ?? (speedProfile && armJs ? "1" : "0");
+        if (privateMemory && (polyWords === "1" || polyWords === "factored") &&
+            packPoly1305Words(parser, polyWords === "factored" || engine === "wago") &&
+            process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+            console.error("[as-simd] packed Poly1305 products into 26-bit limbs");
+        }
         const jsonDigits = process.env["AS_SIMD_JSON_DIGITS"] ??
             (speedProfile && armJs && engine === "v8" ? "hybrid" : undefined);
         if (canSpecialize && (jsonDigits === "hybrid" || jsonDigits === "hybrid-mask") &&
