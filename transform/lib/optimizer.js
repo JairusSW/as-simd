@@ -39,6 +39,7 @@ import { fuseVectorRange } from "./vector-range.js";
 export class VectorOptimizer extends ExpressionRewriter {
     speedBuild;
     popcountLoads;
+    interleaved;
     rewrites = 0;
     vectorRanges;
     unsignedRangeWidth;
@@ -51,10 +52,11 @@ export class VectorOptimizer extends ExpressionRewriter {
     cleanMagnitude;
     readOnlyAdlerGroups;
     horizontalLanePopcounts;
-    constructor(module, speedBuild = false, popcountLoads) {
+    constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
         this.speedBuild = speedBuild;
         this.popcountLoads = popcountLoads;
+        this.interleaved = interleaved;
         this.loops = new VectorLoopUnroller(module, speedBuild);
         const target = simdTarget();
         const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
@@ -413,7 +415,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
                 break;
             case b.LoopId:
-                if (this.alternatingRounds)
+                if (this.alternatingRounds || this.interleaved?.has(this.currentFunction))
                     rewritten = pairAlternatingRounds(this.module, expr);
                 if (rewritten !== expr)
                     break;

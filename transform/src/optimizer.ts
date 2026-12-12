@@ -58,7 +58,8 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly horizontalLanePopcounts: "swizzle" | "shuffle" | undefined;
 
   constructor(module: b.Module, private readonly speedBuild = false,
-    private readonly popcountLoads?: "all" | "single" | "expose") {
+    private readonly popcountLoads?: "all" | "single" | "expose",
+    private readonly interleaved?: Set<number>) {
     super(module);
     this.loops = new VectorLoopUnroller(module, speedBuild);
     const target = simdTarget();
@@ -403,7 +404,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
         break;
       case b.LoopId:
-        if (this.alternatingRounds) rewritten = pairAlternatingRounds(this.module, expr);
+        if (this.alternatingRounds || this.interleaved?.has(this.currentFunction))
+          rewritten = pairAlternatingRounds(this.module, expr);
         if (rewritten !== expr) break;
         if (this.weightedBytes)
           rewritten = foldWeightedBytes(this.module, this.currentFunction, expr, undefined, this.readOnlyAdlerGroups);

@@ -15,6 +15,11 @@ if [ "${1:-}" = --chacha-rounds ]; then
   suite=chacha-rounds
   root="build/$suite"
   profiles="plain auto hand two"
+elif [ "${1:-}" = --chacha-interleave ]; then
+  shift
+  suite=chacha-interleave
+  root=build/chacha-rounds
+  profiles="plain interleave interleave-hand"
 elif [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
@@ -99,6 +104,10 @@ for size in "$@"; do
         if [ "$profile" = auto-hand ]; then
           first=$dir/hand.wasm
           second=$dir/auto.wasm
+        fi
+        if [ "$profile" = interleave-hand ]; then
+          first=$dir/two.wasm
+          second=$dir/interleave.wasm
         fi
         if [ "$suite" = stream-pipeline-compact ]; then first=$dir/pipeline4.wasm; fi
         if [ "$order" = reverse ]; then

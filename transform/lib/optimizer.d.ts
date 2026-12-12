@@ -3,6 +3,7 @@ import { ExpressionRewriter } from "./visitor.js";
 export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly speedBuild;
     private readonly popcountLoads?;
+    private readonly interleaved?;
     rewrites: number;
     private readonly vectorRanges;
     private readonly unsignedRangeWidth;
@@ -15,7 +16,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly cleanMagnitude;
     private readonly readOnlyAdlerGroups;
     private readonly horizontalLanePopcounts;
-    constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined);
+    constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);
     private readonly extractMasks;
     private readonly packedTags;
     private readonly floatClamps;

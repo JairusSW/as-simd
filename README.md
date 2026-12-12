@@ -678,6 +678,8 @@ On x64, `AS_SIMD_ENGINE=v8` and `AS_SIMD_ENGINE=jsc` also schedule four outputs 
 
 On ARM64, `AS_SIMD_ENGINE=wago` selects four-vector end-relative addressing for eligible two- or three-input SIMD buffer loops starting at 64 KiB. The guarded loop shares a byte index across the buffers and keeps the existing schedule for short buffers and overlap that could affect later reads. Set `AS_SIMD_END_INDEX=0` to select the previous ARM64 Wago profile. [Buffer addressing benchmarks](corpora/buffer-addressing).
 
+On ARM64, the V8, JavaScriptCore, and Wago profiles interleave independent SIMD blocks in eligible loops with alternating register-only rounds. The transform checks memory bounds and aliasing before doing work out of block order. At 1 MiB, ChaCha20 reached 1.48–1.49× the previous profile on V8 and JavaScriptCore and 2.00× on Wago, within 1% of the handwritten schedule. [ChaCha20 benchmarks](corpora/chacha20).
+
 The ARM64 V8, JavaScriptCore, and Wago profiles batch eligible halfword mask counts into four SIMD accumulators. On AMD64, V8 selects the same schedule for counted halfword loops and Wago selects it for single halfword counts. Set `AS_SIMD_BATCH_AFFINE=0` to isolate the effect. [Text count benchmarks](corpora/affine-counts).
 
 At `-O3` on x64, the transform folds two signed SIMD bounds on one vector into a wrapping bias and one comparison. Set `AS_SIMD_VECTOR_RANGES=0` to compare against the separate bounds. [PCM16 measurements and reproduction](corpora/mask-helpers#bounded-pcm16-levels).

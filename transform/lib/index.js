@@ -20,6 +20,7 @@ import binaryen from "assemblyscript/binaryen";
 import { hoistLoopConstants } from "./loop-constants.js";
 import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule } from "./lane-popcount.js";
 import { VectorOptimizer } from "./optimizer.js";
+import { interleaveRoundBlocks } from "./interleave-round-blocks.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
 import { optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
@@ -284,7 +285,22 @@ export default class AsSimdTransform extends Transform {
         const decimalFolds = foldDecimalDigits(module);
         if (debug && decimalFolds)
             console.error(`[as-simd] rewrote ${decimalFolds} decimal digit folds and calls`);
-        module.runPasses(EXPOSE_PASSES);
+        const interleaveRounds = process.env["AS_SIMD_INTERLEAVE_ROUNDS"];
+        const roundEngine = process.env["AS_SIMD_ENGINE"];
+        const measuredRounds = simdTarget() === "arm64" &&
+            (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago");
+        let interleaved;
+        if (speedBuild && (interleaveRounds === "1" || (interleaveRounds === undefined && measuredRounds)) &&
+            (module.getFeatures() & binaryen.Features.SIMD128)) {
+            module.runPasses(["inlining", "remove-unused-brs", "merge-blocks", "vacuum"]);
+            interleaved = interleaveRoundBlocks(module, interleaveRounds === "1");
+            module.runPasses(["simplify-locals", "vacuum"]);
+        }
+        else {
+            module.runPasses(EXPOSE_PASSES);
+        }
+        if (debug && interleaved?.size)
+            console.error(`[as-simd] interleaved ${interleaved.size} SIMD block loops`);
         const popcountLoads = popcountLoadSchedule(speedBuild);
         if (popcountLoads &&
             process.env["AS_SIMD_LANE_POPCOUNT"] !== "0" && process.env["AS_SIMD_POPCOUNT_STORES"] !== "0" &&
@@ -301,7 +317,7 @@ export default class AsSimdTransform extends Transform {
             copies.run();
             copiesFused = copies.rewrites;
         }
-        const vectors = new VectorOptimizer(module, speedBuild, popcountLoads);
+        const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
         let mapsFused = 0;
         let widenedShuffles = 0;
         if (module.getFeatures() & binaryen.Features.SIMD128) {
@@ -460,6 +476,6 @@ export default class AsSimdTransform extends Transform {
             packedCounts = schedule.rewrites;
         }
         return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
-            wideKernels + scratch + signRewrites + transitions + decimalFolds + packedCounts > 0;
+            wideKernels + scratch + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
     }
 }

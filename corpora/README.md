@@ -55,6 +55,8 @@ The independent-output corpus compares shared SIMD loads and mixed SIMD/GP sched
 
 The rotate-chain corpus compares plain SIMD, handwritten GP, and automatic mixed schedules for 64-bit rotate and multiply operations. [Throughput on V8, JavaScriptCore, and Wago](alu-mix/rotations).
 
+The ChaCha20 corpus compares plain SIMD, paired rounds, and two-block interleaving. It checks every schedule against OpenSSL and measures the automatic transform directly against handwritten interleaving. [Throughput and reproduction](chacha20).
+
 The bitmap corpus measures grouped SIMD, GP, and interleaved SIMD/GP schedules for RAID parity on all three engines. [Throughput and reproduction](bitmap).
 
 The SWAR byte-count corpus measures direct packed classifiers for eleven scanners in the full 24-program cohort. [V8, JavaScriptCore and Wago results](swar-byte-counts).
