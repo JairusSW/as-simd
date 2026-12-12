@@ -34,7 +34,7 @@ function vectorInputs(value: number, closeTemporaries?: CloseTemporaries) {
       }
       case b.LoadId: {
         const input = n as b.LoadInfo;
-        if (loads.length >= 2 || input.isAtomic || input.bytes !== 16 || input.offset) return false;
+        if (loads.length >= 4 || input.isAtomic || input.bytes !== 16 || input.offset) return false;
         loads.push(input);
         return true;
       }
@@ -360,16 +360,32 @@ function wordMultiplyCount(expr: number): number {
   return op ? Number(op.op === b.MulVecI64x2) + wordMultiplyCount(op.left) + wordMultiplyCount(op.right) : 0;
 }
 
-function vectorInputPair(expr: number): number {
-  const tee = node<b.LocalSetInfo>(expr, b.LocalSetId);
-  if (tee) return vectorInputPair(tee.value);
-  const shift = node<b.SIMDShiftInfo>(expr, b.SIMDShiftId);
-  if (shift) return vectorInputPair(shift.vec);
-  const op = node<b.BinaryInfo>(expr, b.BinaryId);
-  if (!op) return 0;
-  if ((op.op === b.AddVecI64x2 || op.op === b.SubVecI64x2 || wordOperations.has(op.op)) &&
-      b.getExpressionId(op.left) === b.LoadId && b.getExpressionId(op.right) === b.LoadId) return expr;
-  return vectorInputPair(op.left) || vectorInputPair(op.right);
+// The vector seed must cover every load in the word stage. Its load order
+// then agrees with the stage's source list, and the GP chain needs no loads.
+function vectorInputPrefix(expr: number, sourceCount: number): number {
+  if (sourceCount < 2) return 0;
+  let prefix = 0;
+  function visit(value: number): number {
+    const n = b.getExpressionInfo(value);
+    if (n.id === b.LoadId) return 1;
+    if (n.id === b.LocalSetId) {
+      visit((n as b.LocalSetInfo).value);
+    } else if (n.id === b.SIMDShiftId) {
+      visit((n as b.SIMDShiftInfo).vec);
+    } else if (n.id === b.BinaryId) {
+      const op = n as b.BinaryInfo;
+      const left = visit(op.left);
+      const right = visit(op.right);
+      if (left && right &&
+          (op.op === b.AddVecI64x2 || op.op === b.SubVecI64x2 || wordOperations.has(op.op))) {
+        if (left + right === sourceCount) prefix = value;
+        return left + right;
+      }
+    }
+    return 0;
+  }
+  visit(expr);
+  return prefix;
 }
 
 type WordInput = { expr: number; vector: number };
@@ -661,8 +677,9 @@ export class VectorMapFusion extends ExpressionRewriter {
       return wordMultiply;
     if (wordChain && wordStages.every(stage => stage.sources.every(src => vectorSources.has(src))) &&
         wordStages.some((stage, i) => stage.temporaries.size && multiplied[i] >= 2)) {
-      if (wordChain === "word-extract" && wordStages.some((stage, i) => stage.temporaries.size &&
-          multiplied[i] >= 2 && stage.sources.length === 2 && vectorInputPair(stage.value)))
+      if (wordStages.some((stage, i) => stage.temporaries.size && multiplied[i] >= 2 &&
+          (wordChain === "word-extract" || new Set(stage.sources).size === 3) &&
+          vectorInputPrefix(stage.value, stage.sources.length)))
         return "words-pipeline-vector";
       return wordChain;
     }
@@ -761,8 +778,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     const vectorSources = useWords && (rawWords || gatherWords)
       ? new Set(stages.flatMap((stage, i) => eligible[i] ? [] : stage.sources))
       : new Set(sources);
-    const prefixes = stages.map((stage, i) => vectorWordInputs && eligible[i] && stage.sources.length === 2 &&
-      stage.sources.every(src => vectorSources.has(src)) ? vectorInputPair(stage.value) : 0);
+    const prefixes = stages.map((stage, i) => vectorWordInputs && eligible[i] &&
+      stage.sources.every(src => vectorSources.has(src)) ? vectorInputPrefix(stage.value, stage.sources.length) : 0);
     const wordSources = new Map<number, readonly [number, number]>();
     if (gatherWords && useWords) {
       for (const [i, stage] of stages.entries()) {
