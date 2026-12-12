@@ -268,7 +268,9 @@ The experimental schedule on Ryzen reached 62,320–62,452 MiB/s on V8
 chunks. The comparison uses the prior optimizer on the same in-place
 buffers. At 1 MiB, dense in-place calls and sparse separate-buffer
 calls stayed within 3.5% on both JS engines. Wago measured
-1.01–1.09× the prior optimizer in those controls.
+1.01–1.09× the prior optimizer in those controls. Dense
+separate-buffer calls stayed within 1% on V8 and JavaScriptCore
+and reached 1.02–1.03× on Wago.
 [Ryzen PCM samples](results/x64-audio).
 
 Set
