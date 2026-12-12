@@ -240,7 +240,7 @@ export function alignLaneMap(m, func, body, count, saved, label, { width, minBlo
         finish.push(tail);
     }
     const fast = m.block(null, [
-        ...start, run(group, width), run(entry + "-tail", 1), ...finish,
+        ...start, run(group, width), ...(width === 1 ? [] : [run(entry + "-tail", 1)]), ...finish,
         ...[...cursors].map(index => m.local.set(index, m.i32.add(get(index), m.i32.wrap(length())))),
         m.local.set(saved, c(0)), m.local.set(count, c(-1)),
     ]);

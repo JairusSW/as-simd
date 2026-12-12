@@ -325,10 +325,11 @@ export class VectorLoopUnroller {
         const alignment = laneAlignment ?? process.env["AS_SIMD_ALIGN_BYTE_MAPS"];
         const inPlace = process.env["AS_SIMD_ALIGN_IN_PLACE"];
         const nativeAlignment = alignment === undefined && target === "arm64";
-        const nativeInPlace = nativeAlignment && inPlace === undefined && engine === "v8";
-        const alignedPreset = nativeAlignment && (engine === "jsc" || engine === "wago" || nativeInPlace);
-        const width = alignedPreset ? 4 : Number(alignment);
-        if (align && header && !tail && body.length && [4, 8].includes(width)) {
+        const nativeV8Alignment = nativeAlignment && inPlace !== "0" && engine === "v8";
+        const nativeInPlace = nativeV8Alignment && inPlace === undefined;
+        const alignedPreset = nativeAlignment && (engine === "jsc" || engine === "wago" || nativeV8Alignment);
+        const width = Number(alignedPreset ? process.env["AS_SIMD_ALIGNMENT_WIDTH"] ?? 4 : alignment);
+        if (align && header && !tail && body.length && [1, 2, 4, 8].includes(width)) {
             const anchor = process.env["AS_SIMD_ALIGNMENT_ANCHOR"];
             const options = { width, minBlocks: alignedPreset ? 4096 : 32,
                 maxSources: alignedPreset && engine === "wago" ? 1 : 2,
