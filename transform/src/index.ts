@@ -5,6 +5,7 @@ import { scheduleUtf16Length } from "./utf-length.js";
 import { schedulePackedJsonStrings } from "./packed-json-strings.js";
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
+import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
 import { VectorMapFusion } from "./map-fusion.js";
@@ -78,6 +79,11 @@ export default class AsSimdTransform extends Transform {
         !options.sharedMemory && !options.globalAliases?.size;
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
+    const jsonDigits = process.env["AS_SIMD_JSON_DIGITS"] ??
+      (speedProfile && armJs && engine === "v8" ? "hybrid" : undefined);
+    if (canSpecialize && (jsonDigits === "hybrid" || jsonDigits === "hybrid-mask") &&
+        scheduleJsonDigitRuns(parser, jsonDigits === "hybrid-mask") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+      console.error("[as-simd] scheduled SIMD checks after packed JSON digits");
     if (privateMemory && !canSpecialize && speedProfile && process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] === "1" &&
         scheduleUtfSwarTranscode(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] batched strict UTF supplementary points into GP words");

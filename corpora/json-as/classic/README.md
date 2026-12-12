@@ -57,7 +57,7 @@ revision without editing that checkout.
 
 ```sh
 npm run build:transform
-sh corpora/json-as/classic.sh build
+AS_SIMD_JSON_DIGITS=0 sh corpora/json-as/classic.sh build
 export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 out=build/json-classic/results
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: json-as main full classic comparison' -- \
