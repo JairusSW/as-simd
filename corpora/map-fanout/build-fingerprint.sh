@@ -22,7 +22,7 @@ elif [ "$suite" = finalizer ]; then
 elif [ "$suite" = pipeline ]; then
   out=build/map-fanout/fingerprint-pipeline
   shifted=2
-  schedules="$schedules words-index:words-index pipeline2:words-pipeline2 pipeline4:words-pipeline4 pipeline-index:words-pipeline-index"
+  schedules="$schedules words-index:words-index pipeline2:words-pipeline2 pipeline4:words-pipeline4 pipeline-index:words-pipeline-index pipeline-vector:words-pipeline-vector"
 fi
 out=${AS_SIMD_FINGERPRINT_MODULES:-$out}
 mkdir -p "$out"
@@ -82,7 +82,11 @@ for target in "$@"; do
       }
       kernel != "" && $1 == "i64.mul" { multiplies[kernel]++ }
       kernel == "mix" && $1 == "i64x2.extract_lane" { extracts++ }
-      END { exit multiplies["preview"] < 4 || multiplies["mix"] < 4 || (target != "arm64-wago" && extracts < 4) }
+      kernel == "mix" && $1 == "i64x2.sub" { vectorSubtracts++ }
+      END {
+        exit multiplies["preview"] < 4 || multiplies["mix"] < 4 ||
+          (target != "arm64-wago" && (extracts < 4 || vectorSubtracts < 4))
+      }
     ' "$dir/default.wat" ;;
     x64-jsc-*) awk '
       /^ \(func / { kernel = /\/(previewFingerprint|mixFingerprint) / }

@@ -25,10 +25,6 @@ elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint}/$arch-$engine
 elif [ "$mode" = --fingerprint-pipeline ]; then
-  if [ "$engine" != wago ]; then
-    echo "The word pipeline comparison uses the Wago runner" >&2
-    exit 2
-  fi
   suite=map-fingerprint-pipeline
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint-pipeline}/$arch-$engine
 elif [ "$mode" = --fingerprint-sources ] || [ "$mode" = --fingerprint-sources-default ] ||
@@ -83,6 +79,9 @@ for size in "$@"; do
       round=33554432
     elif [ "$mode" = --fingerprint-sources-default ]; then
       pairs="plain:default hand-gather:default hand-words:default words:default"
+      round=33554432
+    elif [ "$mode" = --fingerprint-pipeline ]; then
+      pairs="pipeline-index:pipeline-vector"
       round=33554432
     elif [ "$mode" = --fingerprint-shared-compare ]; then
       pairs="default:word-extract hand-gather:word-extract word-gather:word-extract"

@@ -632,7 +632,7 @@ reached 18,246 MiB/s versus 8,652 MiB/s for plain SIMD (2.11×). It ran
 PCM mix retains the native schedule and measured 8,131 MiB/s versus
 8,078 MiB/s for plain SIMD. [M4 default-build samples](fingerprint-finalizer-default-results).
 
-The current ARM64 V8 and JavaScriptCore defaults extract GP words from
+At `9d91a25f`, the ARM64 V8 and JavaScriptCore defaults extract GP words from
 the vectors the SIMD path has already loaded when the GP path contains
 at least two wrapping multiplications and reuses local intermediates.
 V8 retains its existing gather schedule for the one-input preview.
@@ -688,3 +688,29 @@ node corpora/map-fanout/report.mjs build/twitter.min.json "$out" --fingerprint-p
 ```
 
 [M4 Wago word pipeline samples](fingerprint-pipeline-results).
+
+#### SIMD input arithmetic before GP extraction
+
+ARM64 V8 and JavaScriptCore now keep the PCM fingerprint's input
+subtraction in SIMD. The subtraction uses the same vectors as the PCM
+mix. The optimizer extracts two 64-bit lane results and issues the
+independent GP hash chains across four blocks. The preview still uses
+its previously qualified schedule.
+
+| Runtime | PCM mix, plain SIMD → default at 1 MiB | Speedup vs previous default | Speedup vs handwritten word loads |
+| --- | ---: | ---: | ---: |
+| V8 | 7,859 → 16,318 MiB/s (2.08×) | 1.20× | 1.38× |
+| JavaScriptCore | 8,533 → 16,369 MiB/s (1.92×) | 1.13× | 1.36× |
+
+Each speedup comes from its own paired run. Rebuild the finalizer suite
+at `9d91a25f` for `previous.wasm` and use the same previous-default
+procedure documented above. Build with
+`AS_SIMD_FINGERPRINT_SUITE=pipeline` and measure with
+`--fingerprint-pipeline` on V8 or JavaScriptCore to compare the SIMD
+subtraction and its load schedule against GP subtraction with the same
+byte offset and pipeline width.
+
+At 1 MiB that comparison improved the PCM mix by 21% on V8 and 24% on
+JavaScriptCore. The M4 ran on AC power with background VM activity.
+[Default-build samples](fingerprint-vector-default-results),
+[pipeline comparison samples](fingerprint-vector-pipeline-results).
