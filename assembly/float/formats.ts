@@ -22,8 +22,27 @@ export enum FloatFormat {
     const rounded = roundRight(magnitude, 8);
     return u8(min(rounded, saturate ? 0x7b : 0x7c) | ((code >> 8) & 0x80));
   }
-  // Widening either source to FP32 is exact, including all subnormals.
-  return u8(encodeFloat(decodeFloat(code, source), destination, saturate));
+  const half = source == FloatFormat.F16;
+  const e4m3 = destination == FloatFormat.E4M3FN;
+  const magnitude = u32(code) & 0x7fff;
+  const infinity: u32 = half ? 0x7c00 : 0x7f80;
+  const nan = e4m3 ? 0x7f : 0x7e;
+  if (magnitude > infinity) return u8(nan);
+  const sourceBias = half ? 15 : 127;
+  const destBias = e4m3 ? 7 : 15;
+  const destFraction = e4m3 ? 3 : 2;
+  const sourceFraction = half ? 10 : 7;
+  const minNormal = u32(sourceBias - destBias + 1) << sourceFraction;
+  const shift = sourceFraction - destFraction;
+  const normal = roundRight(magnitude, shift) - (u32(sourceBias - destBias) << destFraction);
+  const bits = half ? (magnitude << 13) + 0x38000000 : magnitude << 16;
+  const grid = u32(151 - destBias - destFraction) << 23;
+  // Widened half subnormals use a fictitious leading one here. They still
+  // round to zero because they are far below the smallest FP8 midpoint.
+  const fraction = reinterpret<u32>(reinterpret<f32>(bits) + reinterpret<f32>(grid)) - grid;
+  const rounded = select<u32>(fraction, normal, magnitude < minNormal);
+  const limit: u32 = e4m3 ? (saturate ? 0x7e : 0x7f) : (saturate ? 0x7b : 0x7c);
+  return u8(min(rounded, limit) | ((code >> 8) & 0x80));
 }
 
 @inline export function loadFourCodes(ptr: usize, width: i32): u64 {

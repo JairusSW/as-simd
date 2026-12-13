@@ -258,19 +258,52 @@ export function convertFloat16BufferToFP8(
         count -= 16;
       }
     } else {
-      while (count >= 4) {
-        const codes = encodeFourFloats(loadFourFloats(src, source), destination, saturate);
-        const bytes = i8x16.shuffle(codes, codes, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        store<i32>(dst, i32x4.extract_lane(bytes, 0));
-        src += 8;
-        dst += 4;
-        count -= 4;
+      const e4m3 = destination == FloatFormat.E4M3FN;
+      const limit = i16x8.splat(e4m3 ? (saturate ? 0x7e : 0x7f) : (saturate ? 0x7b : 0x7c));
+      while (count >= 16) {
+        const low = float16ToFP8Vector(v128.load(src), source == FloatFormat.F16, e4m3, limit);
+        const high = float16ToFP8Vector(v128.load(src, 16), source == FloatFormat.F16, e4m3, limit);
+        v128.store(dst, i8x16.narrow_i16x8_u(low, high));
+        src += 32;
+        dst += 16;
+        count -= 16;
       }
     }
   }
   for (let i: usize = 0; i < count; ++i) {
     store<u8>(dst + i, convertFloat16ToFP8(load<u16>(src + 2 * i), source, destination, saturate));
   }
+}
+
+@inline function float16ToFP8Vector(codes: v128, half: bool, e4m3: bool, limit: v128): v128 {
+  const sourceBias = half ? 15 : 127;
+  const destBias = e4m3 ? 7 : 15;
+  const sourceFraction = half ? 10 : 7;
+  const destFraction = e4m3 ? 3 : 2;
+  const biasDifference = sourceBias - destBias;
+  const shift = sourceFraction - destFraction;
+  const magnitude = v128.and(codes, i16x8.splat(0x7fff));
+  const sign = v128.and(i16x8.shr_u(codes, 8), i16x8.splat(0x80));
+  const parity = v128.and(i16x8.shr_u(magnitude, shift), i16x8.splat(1));
+  const roundBias = (1 << (shift - 1)) - 1;
+  const biased = i16x8.add(magnitude, i16x8.add(i16x8.splat(i16(roundBias)), parity));
+  const normal = i16x8.sub(i16x8.shr_u(biased, shift), i16x8.splat(i16(biasDifference << destFraction)));
+  const minNormal = i16x8.splat(i16((biasDifference + 1) << sourceFraction));
+  const tiny = i16x8.lt_u(magnitude, minNormal);
+  const grid = i32x4.splat((151 - destBias - destFraction) << 23);
+  const fraction = i16x8.narrow_i32x4_u(
+    fp8Subnormal(i32x4.extend_low_i16x8_u(magnitude), half, grid),
+    fp8Subnormal(i32x4.extend_high_i16x8_u(magnitude), half, grid),
+  );
+  const rounded = i16x8.min_u(v128.bitselect(fraction, normal, tiny), limit);
+  const nan = i16x8.gt_u(magnitude, i16x8.splat(half ? 0x7c00 : 0x7f80));
+  return v128.bitselect(i16x8.splat(e4m3 ? 0x7f : 0x7e), v128.or(sign, rounded), nan);
+}
+
+@inline function fp8Subnormal(magnitude: v128, half: bool, grid: v128): v128 {
+  // Half subnormals can be widened as normals here. Both round to FP8 zero.
+  const bits = half ? i32x4.add(i32x4.shl(magnitude, 13), i32x4.splat(0x38000000)) : i32x4.shl(magnitude, 16);
+  return i32x4.sub(f32x4.add(bits, grid), grid);
 }
 
 @inline function halfToE5M2Vector(codes: v128, limit: v128): v128 {
