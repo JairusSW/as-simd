@@ -9,6 +9,23 @@ export enum FloatFormat {
   BF16,
 }
 
+/** Convert an IEEE binary16 or bfloat16 code to an OCP FP8 code. */
+@inline export function convertFloat16ToFP8(
+  code: u16, source: FloatFormat, destination: FloatFormat, saturate: bool = true,
+): u8 {
+  if (source != FloatFormat.F16 && source != FloatFormat.BF16) unreachable();
+  if (destination != FloatFormat.E4M3FN && destination != FloatFormat.E5M2) unreachable();
+  if (source == FloatFormat.F16 && destination == FloatFormat.E5M2) {
+    // The exponent fields agree, so round off the low eight fraction bits.
+    const magnitude = u32(code) & 0x7fff;
+    if (magnitude > 0x7c00) return 0x7e;
+    const rounded = roundRight(magnitude, 8);
+    return u8(min(rounded, saturate ? 0x7b : 0x7c) | ((code >> 8) & 0x80));
+  }
+  // Widening either source to FP32 is exact, including all subnormals.
+  return u8(encodeFloat(decodeFloat(code, source), destination, saturate));
+}
+
 @inline export function loadFourCodes(ptr: usize, width: i32): u64 {
   if (width == 4) return load<u16>(ptr);
   if (width == 16) return load<u64>(ptr);

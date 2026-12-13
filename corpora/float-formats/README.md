@@ -36,6 +36,15 @@ rounding. For example, E4M3 rounds 464 to 448 in both modes, and
 non-saturating E5M2 rounds 61,440 to infinity.
 [OCP MX 1.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/), [OFP8 1.1, §5.2 and Appendix A](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-1-final-pdf/), [IEEE 754-2019](https://standards.ieee.org/ieee/754/6210/), [BF16 format reference](https://docs.riscv.org/reference/isa/extensions/bf16min/_attachments/riscv-bfloat16.pdf).
 
+`convertFloat16ToFP8(code, source, destination, saturate)` accepts a
+binary16 or bfloat16 interchange code and produces one FP8 byte.
+`convertFloat16BufferToFP8(dst, src, count, source, destination, saturate)`
+converts disjoint buffers with two little-endian source bytes and one
+destination byte per element. Both take `F16` or `BF16` as the source
+and `E4M3FN` or `E5M2` as the destination. Saturation defaults to true.
+Binary16 and E5M2 share an exponent layout, so this pair rounds directly
+in integer lanes, processing 16 values per step with SIMD.
+
 `encodeFloats` and `decodeFloats` operate on buffers with an element
 count. Compact encodings are bit-packed in little-endian order, with
 the first FP4 value in the low nibble and zero padding at the end.
@@ -60,7 +69,8 @@ npm run build:transform
 npm run test:float
 ```
 
-The oracle covers every encoded bit pattern, every finite rounding
+The oracle covers every 16-bit source encoding to both FP8 formats in
+both saturation modes. It also covers every encoded bit pattern, every finite rounding
 midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
 flush. The build checks SIMD-free modules with SIMD features disabled in

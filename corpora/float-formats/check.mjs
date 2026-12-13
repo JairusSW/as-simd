@@ -28,6 +28,62 @@ function referenceDecode(code, [, exponentBits, fractionBits, bias, kind]) {
   return sign * (exponent === 0 ? fraction * 2 ** (1 - bias) : (1 + fraction) * 2 ** (exponent - bias));
 }
 
+function referenceFP8(value, magnitudes, max, overflow, nan) {
+  if (Number.isNaN(value)) return nan;
+  const sign = value < 0 || Object.is(value, -0) ? 0x80 : 0;
+  const magnitude = Math.abs(value);
+  if (magnitude > magnitudes[max + 1]) return sign | overflow;
+  let lo = 0, hi = max + 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (magnitudes[mid] <= magnitude) lo = mid;
+    else hi = mid;
+  }
+  const midpoint = (magnitudes[lo] + magnitudes[hi]) / 2;
+  const rounded = magnitude < midpoint || magnitude === midpoint && lo % 2 === 0 ? lo : hi;
+  return sign | (rounded > max ? overflow : rounded);
+}
+
+function checkFP8Conversions(call, data, memory, src, dst) {
+  for (const source of [5, 6]) {
+    for (let code = 0; code < 65536; ++code) data.setUint16(src + 2 * code, code, true);
+    for (const [format, max, next, nan] of [[3, 0x7e, 480, 0x7f], [4, 0x7b, 65536, 0x7e]]) {
+      // An unbounded exponent gives one extra finite candidate beyond the
+      // largest representable encoding. Rounding to it triggers overflow.
+      const magnitudes = Array.from({ length: max + 1 }, (_, code) => referenceDecode(code, formats[format]));
+      magnitudes.push(next);
+      for (const saturate of [true, false]) {
+        const overflow = saturate ? max : max + 1;
+        const expected = Uint8Array.from({ length: 65536 }, (_, code) =>
+          referenceFP8(referenceDecode(code, formats[source]), magnitudes, max, overflow, nan));
+        for (const [code, byte] of expected.entries()) {
+          const actual = call("convertFloat16ToFP8", code, source, format, saturate);
+          if (actual !== byte) assert.equal(actual, byte, `${formats[source][0]} → ${formats[format][0]}, ${code}`);
+        }
+        call("convertFloat16BufferToFP8", dst, src, expected.length, source, format, saturate);
+        assert.deepEqual(memory.slice(dst, dst + expected.length), expected);
+
+        // A short final group must neither overread nor overwrite an exact span.
+        for (let count = 0; count < 33; ++count) {
+          const first = 0x7bf8;
+          const sourceEnd = memory.length - 2 * count;
+          const destEnd = memory.length - count;
+          const tail = expected.subarray(first, first + count);
+          memory.set(memory.subarray(src + 2 * first, src + 2 * (first + count)), sourceEnd);
+          memory[dst + count] = 0xa5;
+          call("convertFloat16BufferToFP8", dst, sourceEnd, count, source, format, saturate);
+          assert.deepEqual(memory.slice(dst, dst + count), tail);
+          exact(memory[dst + count], 0xa5);
+          memory[destEnd - 1] = 0xa5;
+          call("convertFloat16BufferToFP8", destEnd, src + 2 * first, count, source, format, saturate);
+          assert.deepEqual(memory.slice(destEnd), tail);
+          exact(memory[destEnd - 1], 0xa5);
+        }
+      }
+    }
+  }
+}
+
 function pack(codes, width) {
   const out = new Uint8Array(Math.ceil(codes.length * width / 8));
   for (const [i, code] of codes.entries()) {
@@ -63,6 +119,7 @@ for (const path of process.argv.slice(2)) {
   const src = base, dst = base + 300001, second = base + 700003;
   const data = new DataView(api.memory.buffer);
   const memory = new Uint8Array(api.memory.buffer);
+  checkFP8Conversions(call, data, memory, src, dst);
   for (const [id, spec] of formats.entries()) {
     const [, exponentBits, fractionBits, , kind] = spec;
     const width = 1 + exponentBits + fractionBits;
@@ -248,7 +305,7 @@ for (const path of process.argv.slice(2)) {
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(longCount * 36));
   longInput.fill(0xff, bytes);
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(-longCount * 36));
-  console.log(path + " matched all encodings, ties and neighboring FP32 values, bit-packed tails, and FP32/FP64 kernels.");
+  console.log(path + " matched all encodings, ties and neighboring FP32 values, all 16-bit inputs to FP8, bit-packed tails, and FP32/FP64 kernels.");
 }
 
 function checkNaN(code, kind, id) {

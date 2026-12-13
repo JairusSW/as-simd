@@ -1,4 +1,4 @@
-import { FloatFormat, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
+import { FloatFormat, convertFloat16ToFP8, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
 import { lookupFloatBits, smallFloatTable } from "./tables";
 import { encodeFourFloats, loadFourFloats, quietNaNs } from "./vector";
 
@@ -226,6 +226,61 @@ export function encodeFloats(
     for (let i = 0; i < tailBytes; ++i)
       store<u8>(dst + usize(i), u8(word >> (8 * i)));
   }
+}
+
+/** Convert packed little-endian binary16 or bfloat16 to one OCP FP8 byte per element. */
+export function convertFloat16BufferToFP8(
+  dst: usize, src: usize, count: usize, source: FloatFormat, destination: FloatFormat, saturate: bool = true,
+): void {
+  if (source == FloatFormat.F16) {
+    if (destination == FloatFormat.E4M3FN) convertToFP8Groups(dst, src, count, FloatFormat.F16, FloatFormat.E4M3FN, saturate);
+    else if (destination == FloatFormat.E5M2) convertToFP8Groups(dst, src, count, FloatFormat.F16, FloatFormat.E5M2, saturate);
+    else unreachable();
+  } else if (source == FloatFormat.BF16) {
+    if (destination == FloatFormat.E4M3FN) convertToFP8Groups(dst, src, count, FloatFormat.BF16, FloatFormat.E4M3FN, saturate);
+    else if (destination == FloatFormat.E5M2) convertToFP8Groups(dst, src, count, FloatFormat.BF16, FloatFormat.E5M2, saturate);
+    else unreachable();
+  } else unreachable();
+}
+
+@inline function convertToFP8Groups(
+  dst: usize, src: usize, count: usize, source: FloatFormat, destination: FloatFormat, saturate: bool,
+): void {
+  if (ASC_FEATURE_SIMD) {
+    if (source == FloatFormat.F16 && destination == FloatFormat.E5M2) {
+      const limit = i16x8.splat(saturate ? 0x7b : 0x7c);
+      while (count >= 16) {
+        const low = halfToE5M2Vector(v128.load(src), limit);
+        const high = halfToE5M2Vector(v128.load(src, 16), limit);
+        v128.store(dst, i8x16.narrow_i16x8_u(low, high));
+        src += 32;
+        dst += 16;
+        count -= 16;
+      }
+    } else {
+      while (count >= 4) {
+        const codes = encodeFourFloats(loadFourFloats(src, source), destination, saturate);
+        const bytes = i8x16.shuffle(codes, codes, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        store<i32>(dst, i32x4.extract_lane(bytes, 0));
+        src += 8;
+        dst += 4;
+        count -= 4;
+      }
+    }
+  }
+  for (let i: usize = 0; i < count; ++i) {
+    store<u8>(dst + i, convertFloat16ToFP8(load<u16>(src + 2 * i), source, destination, saturate));
+  }
+}
+
+@inline function halfToE5M2Vector(codes: v128, limit: v128): v128 {
+  const magnitude = v128.and(codes, i16x8.splat(0x7fff));
+  const sign = v128.and(i16x8.shr_u(codes, 8), i16x8.splat(0x80));
+  const parity = v128.and(i16x8.shr_u(magnitude, 8), i16x8.splat(1));
+  const biased = i16x8.add(magnitude, i16x8.add(i16x8.splat(0x7f), parity));
+  const rounded = i16x8.min_u(i16x8.shr_u(biased, 8), limit);
+  const nan = i16x8.gt_u(magnitude, i16x8.splat(0x7c00));
+  return v128.bitselect(i16x8.splat(0x7e), v128.or(sign, rounded), nan);
 }
 
 @inline function roundBF16(bits: v128): v128 {

@@ -19,4 +19,5 @@ export { i8x64, i16x32, i32x16, i64x8, f32x16, f64x8 } from "./v512/lanes";
 export { i8x16, i16x8, i32x4, i64x2, f32x4, f64x2 } from "./v128/portable-lanes";
 export { FloatFormat, floatBits, encodeFloat, decodeFloat, encodeFloats, decodeFloats,
   dotFP4, dotPacked, addF32, mulF32, dotF32, addF64, mulF64, dotF64 } from "./float/index";
+export { convertFloat16ToFP8, convertFloat16BufferToFP8 } from "./float/index";
 export { decodeE8M0, mxBlockBytes, encodeMX, decodeMX, dotMX } from "./float/index";
