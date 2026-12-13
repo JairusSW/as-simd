@@ -8,6 +8,11 @@ for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;
   state ^= state >>> 17;
   state ^= state << 5;
+  if (fixture === "fp8-convert") {
+    // Sample the raw 16-bit space, including signed zeros, NaNs and infinities.
+    input.writeUInt32LE(state >>> 0, offset);
+    continue;
+  }
   if (fixture === "fp16-encode") {
     // Bring the subnormal, normal, and overflow paths into the same buffer.
     const exponent = 95 + ((state >>> 24) % 55);

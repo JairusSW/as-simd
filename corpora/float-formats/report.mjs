@@ -9,6 +9,7 @@ const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
 const compactDots = process.argv[4] === "compact-dots";
+const fp8Convert = process.argv[4] === "fp8-convert";
 const fp4Dot = ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
@@ -20,13 +21,15 @@ const lookup = process.argv[4] === "lookup";
 const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar" || lookup;
 const fp16 = /^fp16(?:-encode(?:-branch)?)?-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
-const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16;
-const phaseZero = compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16;
+const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16 || fp8Convert;
+const phaseZero = compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputHash = hash(join(out, compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
+const inputHash = hash(join(out, fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
 const hashes = profiles.map(profile => hash(join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
-const divisor = new Map(compactDots ? [
+const divisor = new Map(fp8Convert ? [
+  ["f16ToE4M3", 1], ["f16ToE5M2", 1], ["bf16ToE4M3", 1], ["bf16ToE5M2", 1],
+] : compactDots ? [
   ["e2m3Dot", 1], ["e3m2Dot", 1], ["e4m3Dot", 1], ["mxFp8Dot", 1],
   ["mxMixedDot", 1], ["mxFp6Fp8Dot", 1], ["mxFp4Fp6Dot", 1],
 ] : fp4Dot ? [["fp4Dot", 1], ["mxFp4Dot", 1]] : fp16Encode ? [["fp16Encode", 1]] : fp16 ? [["fp16Decode", 2], ["fp16Dot", 1]] : mxDecode ? [
@@ -73,7 +76,7 @@ function inputBytes(kernel, size, scale) {
 }
 
 for (const size of [65536, 1048576]) {
-  const calls = ((compactDots || fp4Dot || convert || mx || dotLookup || fp16 ? 4 : 32) * 1048576) / size;
+  const calls = ((compactDots || fp4Dot || convert || mx || dotLookup || fp16 || fp8Convert ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
     const orders = ["forward", "reverse"];
     const captures = orders.map(order => read(runtime, order, size));
@@ -109,7 +112,7 @@ for (const size of [65536, 1048576]) {
         return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
       });
       const [baseline, candidate] = rates;
-      const throughputs = packed ? { prior: baseline, packed: candidate } :
+      const throughputs = packed && !fp8Convert ? { prior: baseline, packed: candidate } :
         swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
       console.log(JSON.stringify({ arch, engine, kernel, bytes,
         ...throughputs, speedup: candidate / baseline }));

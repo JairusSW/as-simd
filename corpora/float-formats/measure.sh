@@ -18,6 +18,16 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
+  fp8-convert)
+    suite=float-formats-fp8-convert
+    modules="$out/$2"
+    results="$out/$2-results"
+    base=prior
+    candidate=packed
+    input="$out/fp8-convert-input.bin"
+    round_bytes=4194304
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   fp16-simd|fp16-swar|fp16-encode-simd|fp16-encode-swar|fp16-encode-branch-swar)
     fixture=${2%-*}
     fixture=${fixture%-branch}

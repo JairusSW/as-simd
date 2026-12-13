@@ -70,13 +70,40 @@ npm run test:float
 ```
 
 The oracle covers every 16-bit source encoding to both FP8 formats in
-both saturation modes. It also covers every encoded bit pattern, every finite rounding
-midpoint and its adjacent FP32 values, overflow boundaries, packing
+both saturation modes. It also covers every encoded bit pattern, every
+finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
 flush. The build checks SIMD-free modules with SIMD features disabled in
 the validator and exercises the as-simd transform entry point.
 
 ## Benchmark
+
+### Binary16 and bfloat16 conversion to OFP8
+
+The SIMD-free and native SIMD builds use the same public buffer API.
+The fixture samples raw 16-bit codes and the benchmark checks output
+bytes before timing both module orders. Rates count source bytes.
+
+| Conversion | V8 MiB/s | JavaScriptCore MiB/s | Wago MiB/s |
+| --- | ---: | ---: | ---: |
+| Binary16 → E4M3 | 2,674 (6.20×) | 3,729 (8.73×) | 2,355 (6.26×) |
+| Binary16 → E5M2 | 11,994 (3.63×) | 18,694 (8.03×) | 11,131 (6.20×) |
+| Bfloat16 → E4M3 | 3,776 (8.17×) | 5,244 (11.28×) | 3,054 (7.73×) |
+| Bfloat16 → E5M2 | 3,765 (7.76×) | 5,133 (10.57×) | 3,035 (7.27×) |
+
+The table shows SIMD throughput and speedup over the SIMD-free build at
+1 MiB per call on M4 Max on AC power with background VM and indexing activity.
+[Both buffer sizes](results/arm64-fp8-convert.jsonl), [raw samples and host snapshot](results/arm64-fp8-convert.tar.gz).
+
+```sh
+sh corpora/float-formats/build-fp8-convert.sh
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: FP8 conversions' -- \
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago fp8-convert
+node corpora/float-formats/report.mjs build/float-formats/fp8-convert-results arm64 fp8-convert
+```
+
+### Original kernel benchmark
 
 ```sh
 sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
