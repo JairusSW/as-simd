@@ -8,11 +8,16 @@ const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar";
+const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar";
+const packed = dot || convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputHash = hash(join(out, dot ? "dot-input.bin" : "input.bin"));
-const profiles = dot ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
-const hashes = profiles.map(profile => hash(join(out, dot ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
-const divisor = new Map(dot ? [
+const inputHash = hash(join(out, convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
+const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
+const hashes = profiles.map(profile => hash(join(out, packed ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
+const divisor = new Map(convert ? [
+  ["fp4Encode", 1], ["e2m3Encode", 1], ["e3m2Encode", 1], ["e4m3Encode", 1], ["e5m2Encode", 1], ["fp16Encode", 1],
+  ["e2m3Decode", 16 / 3], ["e3m2Decode", 16 / 3], ["e4m3Decode", 4], ["e5m2Decode", 4], ["fp16Decode", 2],
+] : dot ? [
   ["e2m3Dot", 1], ["e3m2Dot", 1], ["e4m3Dot", 1], ["e5m2Dot", 1], ["fp16Dot", 1], ["bf16Dot", 1],
 ] : [
   ["fp4Dot", 1], ["fp4Decode", 8], ["bf16Decode", 2], ["bf16Encode", 1],
@@ -29,7 +34,7 @@ const read = (runtime, order, size) =>
   readFileSync(join(results, `${runtime}-${order}-${size}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
 
 for (const size of [65536, 1048576]) {
-  const calls = (32 * 1048576) / size;
+  const calls = ((convert ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
     const orders = ["forward", "reverse"];
     const captures = orders.map(order => read(runtime, order, size));
@@ -63,7 +68,7 @@ for (const size of [65536, 1048576]) {
         return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
       });
       const [baseline, candidate] = rates;
-      const throughputs = dot ? { prior: baseline, packed: candidate } :
+      const throughputs = packed ? { prior: baseline, packed: candidate } :
         swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
       console.log(JSON.stringify({ arch, engine, kernel, bytes,
         ...throughputs, speedup: candidate / baseline }));

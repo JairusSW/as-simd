@@ -179,3 +179,55 @@ done
 To replay the archive, build the modules, extract the archive into an
 empty directory, and pass its `dot-results` or `dot-swar-results`
 directory to the corresponding report command.
+
+### Bulk conversion for FP4, FP6, FP8, and FP16
+
+Bulk conversions select the format before entering the loop.
+The SIMD encoders round four FP32 values at a time. Integer rounding
+handles normal values, and exact power-of-two scaling followed by
+ties-to-even rounding handles compact subnormals. FP16 and FP8 narrow
+the vector's codes directly into their packed fields. The SIMD decoders
+reuse the packed dot product's widening, with quiet NaNs and their
+sign and payload preserved in the output. SIMD-free decoders load
+four codes into an integer word.
+
+The oracle compares every finite rounding midpoint and its adjacent
+FP32 values through the bulk encoders as well as the scalar entry
+point. It checks both FP8 overflow modes and checks decoded NaN
+payloads by inspecting the actual bits in memory. The tail tests
+use valid input or output spans ending at the linear memory boundary.
+
+The paired capture compares each build mode with the same mode at
+`a184ba6f`. It uses a deterministic FP32 fixture with varying signs,
+exponents, and mantissas. Decoders interpret those bytes as the
+encoded input. Throughput counts the source bytes of each operation.
+
+```sh
+npm run test:float
+sh corpora/float-formats/build-convert.sh
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float conversions' -- sh -eu -c '
+for profile in convert convert-swar; do
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago "$profile"
+  node corpora/float-formats/report.mjs "build/float-formats/$profile-results" arm64 "$profile"
+done
+'
+```
+
+At the larger size on M4 Max, geometric-mean gains across the
+11 conversions were 5.09× on V8, 6.51× on JavaScriptCore, and 5.06×
+on Wago for SIMD. SIMD-free gains were 1.15×, 1.12×, and 1.17×.
+Some small FP6 and FP8 SIMD-free decode cases regressed by up to 7%.
+
+| SIMD operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP4 encode | 7,754 | 10,281 | 6,772 |
+| FP8 E4M3FN encode | 8,069 | 11,344 | 6,677 |
+| FP16 encode | 8,440 | 11,853 | 8,106 |
+| FP16 decode | 4,352 | 6,242 | 4,376 |
+
+The table gives MiB/s of source bytes at 1 MiB of FP32 per call.
+The FP16 decoder reads 512 KiB and produces 1 MiB of FP32. The M4
+was on AC power with active background processes.
+[All SIMD rates](results/arm64-convert.jsonl), [all SIMD-free rates](results/arm64-convert-swar.jsonl),
+[raw samples](results/arm64-convert.tar.gz).
