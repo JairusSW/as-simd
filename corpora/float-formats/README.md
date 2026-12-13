@@ -83,7 +83,12 @@ The strict checks run in Node (V8) or Bun (JavaScriptCore). The Bun
 build used here supports standard SIMD. After the build, use this
 command sequence to compare Wago's packed conversion output directly
 with all 524,288 expected OFP8 bytes per module and check every pair
-of FP4 codes in a dot product.
+of FP4 codes in a dot product. The Wago checks also cover FP32 and
+FP64 halfway rounding, gradual underflow, signed zero, invalid
+operations, and separate multiply and add in vector bodies and
+scalar tails. The MXFP4 cases cover signed halfway rounding,
+subnormal output at the smallest UE8M0 scale, non-finite inputs,
+NaN blocks, and cancellation across large block products.
 
 ```sh
 out=build/float-formats
@@ -406,8 +411,9 @@ the zero signs. A block containing a non-finite input uses scale
 quiet NaNs. A decoded finite value that exceeds FP32 range yields
 signed infinity.
 
-`dotMX` uses an exact integer reduction within MXFP4 pairs and
-four FP32 partial sums for all other pairs. The two scales combine
+`dotMX` fixes the internal precision and order that OCP MX 1.1 §6.1
+leaves to the implementation. It uses an exact integer reduction within
+MXFP4 pairs and four FP32 partial sums for all other pairs. The two scales combine
 as an FP64 power of two. Scaled block products accumulate in FP64,
 and the final result rounds to FP32. This keeps scale combinations
 and intermediate block products outside FP32 range from overflowing

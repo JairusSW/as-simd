@@ -108,6 +108,15 @@ protected by WAT code-shape tests; they are not a second public API. A separate
 API-parity gate compares all 95 public methods and compiles every signature for
 both v256 and v512 in SWAR and SIMD builds.
 
+### Floating-point formats
+
+`as-simd/assembly/float` provides conversions and packed dot products for
+OCP FP4, FP6, and FP8, IEEE binary16, and bfloat16. It also provides OCP
+MX block conversion and dot products, plus FP32 and FP64 buffer kernels.
+Conversions use round-to-nearest, ties-to-even. The documented overflow
+and special-value policies apply to both SIMD and scalar builds.
+[Format policies and conformance checks](corpora/float-formats#formats-and-arithmetic).
+
 ## Usage
 
 ### Transform-only flow (recommended)

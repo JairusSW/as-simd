@@ -35,7 +35,7 @@ func main() {
 	defer rt.Close()
 	for _, path := range os.Args[2:] {
 		checkModule(rt, path, input, want)
-		fmt.Printf("%s matched all %d OFP8 conversion bytes and 256 FP4 products on Wago\n", path, len(want))
+		fmt.Printf("%s matched all %d OFP8 conversion bytes, 256 FP4 products, and strict IEEE/MX cases on Wago\n", path, len(want))
 	}
 }
 
@@ -84,6 +84,178 @@ func checkModule(rt *wago.Runtime, path string, input, want []byte) {
 		}
 	}
 	checkFP4(instance, path, src, dst)
+	checkIEEE(instance, path, src, dst, dst+256)
+	checkMX(instance, path, src, dst, dst+256)
+}
+
+func checkIEEE(instance *wago.Instance, path string, a, b, dst uint64) {
+	for _, width := range []int{32, 64} {
+		lanes := 128 / width
+		count := 2 * lanes
+		bytes := width / 8
+		toBits := math.Float64bits
+		fromBits := math.Float64frombits
+		writeBits := binary.LittleEndian.PutUint64
+		readBits := binary.LittleEndian.Uint64
+		epsilon, least := 0x1p-52, math.SmallestNonzeroFloat64
+		if width == 32 {
+			toBits = func(v float64) uint64 { return uint64(math.Float32bits(float32(v))) }
+			fromBits = func(v uint64) float64 { return float64(math.Float32frombits(uint32(v))) }
+			writeBits = func(dst []byte, bits uint64) { binary.LittleEndian.PutUint32(dst, uint32(bits)) }
+			readBits = func(src []byte) uint64 { return uint64(binary.LittleEndian.Uint32(src)) }
+			epsilon, least = 0x1p-23, math.SmallestNonzeroFloat32
+		}
+		put := func(addr uint64, values []float64) {
+			input := make([]byte, bytes*len(values))
+			for i, value := range values {
+				writeBits(input[i*bytes:], toBits(value))
+			}
+			writeMemory(instance, addr, input)
+		}
+		for _, tc := range []struct {
+			op                string
+			left, right, want float64
+		}{
+			{"add", 1, epsilon / 2, 1},
+			{"add", 1 + epsilon, epsilon / 2, 1 + 2*epsilon},
+			{"add", least, least, 2 * least},
+			{"add", math.Copysign(0, -1), math.Copysign(0, -1), math.Copysign(0, -1)},
+			{"add", math.Inf(1), math.Inf(-1), math.NaN()},
+			{"mul", least, 0.5, 0},
+			{"mul", -least, 0.5, math.Copysign(0, -1)},
+			{"mul", least * 3, 0.5, least * 2},
+			{"mul", 0, math.Inf(1), math.NaN()},
+		} {
+			left, right := make([]float64, lanes+1), make([]float64, lanes+1)
+			for i := range left {
+				left[i], right[i] = tc.left, tc.right
+			}
+			put(a, left)
+			put(b, right)
+			name := fmt.Sprintf("%sF%d", tc.op, width)
+			_, err := instance.Invoke(name, dst, a, b, uint64(lanes+1))
+			must(err)
+			raw := readMemory(instance, dst, (lanes+1)*bytes)
+			for i := range left {
+				checkFloat(path, name, fromBits(readBits(raw[i*bytes:])), tc.want)
+			}
+		}
+
+		// A fused multiply-add preserves the small residual in the second
+		// product. Rounding the product before adding yields exactly +0.
+		left, right := make([]float64, count), make([]float64, count)
+		left[0], right[0] = -1, 1
+		left[lanes], right[lanes] = 1+epsilon, 1-epsilon
+		put(a, left)
+		put(b, right)
+		name := fmt.Sprintf("dotF%d", width)
+		for _, n := range []int{lanes + 1, count} {
+			result, err := instance.Invoke(name, a, b, uint64(n))
+			must(err)
+			checkFloat(path, name, fromBits(result[0]), 0)
+		}
+		// A sequential reduction would lose the one before cancellation.
+		left[0], left[1], left[lanes] = 4/epsilon, 1, -4/epsilon
+		right[0], right[1], right[lanes] = 1, 1, 1
+		put(a, left)
+		put(b, right)
+		result, err := instance.Invoke(name, a, b, uint64(count))
+		must(err)
+		checkFloat(path, name, fromBits(result[0]), 1)
+	}
+}
+
+func checkMX(instance *wago.Instance, path string, src, packed, dst uint64) {
+	scales := packed + 128
+	// MX 1.1 §6.3 with exponent adjustment zero and an E2M1 maximum of 4.
+	// ±0.25 tie to signed zero; ±0.75 tie to ±1; 1.75 ties to 2.
+	input := make([]byte, 128)
+	for i, value := range []float32{0.25, -0.25, 0.75, -0.75, 1.75, 4} {
+		binary.LittleEndian.PutUint32(input[4*i:], math.Float32bits(value))
+	}
+	writeMemory(instance, src, input)
+	_, err := instance.Invoke("encodeMX", packed, scales, src, 1, 0)
+	must(err)
+	if scale := readMemory(instance, scales, 1)[0]; scale != 127 {
+		panic(fmt.Sprintf("%s MXFP4 unit scale: got %#x, want 0x7f", path, scale))
+	}
+	encoded := readMemory(instance, packed, 16)
+	for i, want := range [16]byte{0x80, 0xa2, 0x64} {
+		if got := encoded[i]; got != want {
+			panic(fmt.Sprintf("%s MXFP4 byte %d: got %#x, want %#x", path, i, got, want))
+		}
+	}
+	for _, exceptional := range []uint32{0x7f800001, 0xff800000} {
+		binary.LittleEndian.PutUint32(input[124:], exceptional)
+		writeMemory(instance, src, input)
+		_, err := instance.Invoke("encodeMX", packed, scales, src, 1, 0)
+		must(err)
+		if got := readMemory(instance, scales, 1)[0]; got != 255 {
+			panic(fmt.Sprintf("%s MXFP4 non-finite input %#x: got scale %#x, want 0xff", path, exceptional, got))
+		}
+	}
+	// UE8M0 code zero scales by 2^-127. Element 0.5 becomes a binary32
+	// subnormal; the sign bit of -0 survives. Code 255 makes every lane NaN.
+	block := [16]byte{0x81}
+	writeMemory(instance, packed, block[:])
+	for _, scale := range []byte{0, 255} {
+		writeMemory(instance, scales, []byte{scale})
+		_, err := instance.Invoke("decodeMX", dst, packed, scales, 1, 0)
+		must(err)
+		raw := readMemory(instance, dst, 128)
+		for lane := 0; lane < 32; lane++ {
+			want := math.NaN()
+			if scale == 0 {
+				want = 0
+				switch lane {
+				case 0:
+					want = 0x1p-128
+				case 1:
+					want = math.Copysign(0, -1)
+				}
+			}
+			got := math.Float32frombits(binary.LittleEndian.Uint32(raw[4*lane:]))
+			checkFloat(path, "decodeMX", float64(got), want)
+		}
+	}
+
+	// Both blocks exceed binary32 range after scaling. Their sum is +0
+	// when the scale product and block reduction retain binary64 range.
+	left, right := make([]byte, 32), make([]byte, 32)
+	for i := range left {
+		left[i], right[i] = 0x22, 0x22
+		if i >= 16 {
+			right[i] = 0xaa
+		}
+	}
+	writeMemory(instance, packed, left)
+	writeMemory(instance, src, right)
+	writeMemory(instance, scales, []byte{254, 254, 254, 254})
+	result, err := instance.Invoke("dotMX", packed, scales, src, scales+2, 2, 0, 0)
+	must(err)
+	checkFloat(path, "dotMX", float64(math.Float32frombits(uint32(result[0]))), 0)
+}
+
+func writeMemory(instance *wago.Instance, addr uint64, input []byte) {
+	if !instance.Write(uint32(addr), input) {
+		panic("cannot write input")
+	}
+}
+
+func readMemory(instance *wago.Instance, addr uint64, count int) []byte {
+	output, ok := instance.Read(uint32(addr), uint32(count))
+	if !ok {
+		panic("cannot read output")
+	}
+	return output
+}
+
+func checkFloat(path, op string, got, want float64) {
+	if math.Float64bits(got) == math.Float64bits(want) || math.IsNaN(want) && math.IsNaN(got) {
+		return
+	}
+	panic(fmt.Sprintf("%s %s: got %g (%#016x), want %g (%#016x)",
+		path, op, got, math.Float64bits(got), want, math.Float64bits(want)))
 }
 
 func checkFP4(instance *wago.Instance, path string, a, b uint64) {
