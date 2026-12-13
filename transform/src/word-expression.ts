@@ -428,11 +428,12 @@ function widerWordWindow(expr: Expression, injected: readonly string[]) {
 
 function widerWindowStore(
   window: NonNullable<ReturnType<typeof widerWordWindow>>,
-  prefix: string, result: string, store: string, seeded: boolean,
+  prefix: string, result: string, store: string, seeded: boolean, borrow: string | undefined,
 ): string {
   const { lane, laneBytes, max, start, taps } = window;
   const output = max ? "bool" : "i32";
-  const method = lane === "u8" ? `byteExtremum<${output}>` : `laneExtremum<${lane}, ${output}>`;
+  const method = borrow ? `borrowExtremum<${lane}, ${output}, ${borrow}>` :
+    lane === "u8" ? `byteExtremum<${output}>` : `laneExtremum<${lane}, ${output}>`;
   const combine = (a: string, b: string) => `${prefix}.${method}(${a}, ${b})`;
   const end = 16 + (taps - 1) * laneBytes;
   // Build each window from two overlapping windows of the preceding width.
@@ -486,11 +487,14 @@ function windowStore(
   result: string,
   store: string,
   reuseLoads: boolean,
+  borrow: string | undefined,
 ): string {
   const { method, start, middle, end } = window;
   const combineWords = (a: string, b: string) =>
     method === "max<u8>" || method === "min<u8>"
-      ? `${prefix}.byteExtremum<${method.startsWith("max") ? "bool" : "i32"}>(${a}, ${b})`
+      ? borrow
+        ? `${prefix}.borrowExtremum<u8, ${method.startsWith("max") ? "bool" : "i32"}, ${borrow}>(${a}, ${b})`
+        : `${prefix}.byteExtremum<${method.startsWith("max") ? "bool" : "i32"}>(${a}, ${b})`
       : combine(method, [a, b]);
   const offset = (middle - start) * 8;
   const shift = (end - start) * 8;
@@ -723,6 +727,11 @@ export function lowerWordExpressions(
   const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
     ((target === "x64" || target === "arm64") && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : "0");
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
+  const borrowPreset = speedBuild && target === "arm64"
+    ? engine === "jsc" ? "1" : engine === "v8" || engine === "wago" ? "shift" : undefined
+    : undefined;
+  const borrowMode = process.env["AS_SIMD_WORD_EXTREMA_BORROW"] ?? borrowPreset;
+  const borrow = borrowMode === "1" ? "i32" : borrowMode === "shift" ? "bool" : undefined;
   const byteExtrema = (target === "x64" || target === "arm64" || byteExtremaSetting === "1") &&
     wordProfileEnabled("AS_SIMD_WORD_BYTE_EXTREMA");
   const broadcastMode = process.env["AS_SIMD_WORD_BROADCAST_MULTIPLY"] ??
@@ -1586,7 +1595,9 @@ export function lowerWordExpressions(
               const operationType = method.startsWith("sub") ? "bool" : "i32";
               helper = `saturatingSigned<${type}, ${operationType}, ${signedSaturation === "branch" ? "bool" : "i32"}>`;
             }
-            if (byteExtremum) helper = `byteExtrema<${method.startsWith("max") ? "bool" : "i32"}>`;
+            if (borrow && (byteExtremum || minMax))
+              helper = `borrowExtrema<${minMax ? minMax[2] : "u8"}, ${method.startsWith("max") ? "bool" : "i32"}, ${borrow}>`;
+            else if (byteExtremum) helper = `byteExtrema<${method.startsWith("max") ? "bool" : "i32"}>`;
             else if (minMax)
               helper = `laneExtrema<${minMax[2]}, ${minMax[1] === "max" ? "bool" : "i32"}>`;
             if (broadcast >= 0) {
@@ -1756,8 +1767,8 @@ export function lowerWordExpressions(
           laneRead.type === "f64" ? `reinterpret<f64>(${bits})` : `${scalarType}(${bits})`;
       }
       const body = [
-        ...(wide ? [widerWindowStore(wide, prefix, result, storeInstruction, windowMode === "wide-load")] :
-          window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1")] : []),
+        ...(wide ? [widerWindowStore(wide, prefix, result, storeInstruction, windowMode === "wide-load", borrow)] :
+          window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1", borrow)] : []),
         ...steps,
         store
           ? storeInstruction

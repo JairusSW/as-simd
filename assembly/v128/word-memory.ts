@@ -326,6 +326,22 @@ export { v128_swar as lane } from "./fallback";
   return publishLanePair<T>(laneExtremum<T, Max>(aLo, bLo), laneExtremum<T, Max>(aHi, bHi));
 }
 
+@inline export function borrowExtremum<T, Max, ShiftMask>(a: u64, b: u64): u64 {
+  const different = a ^ b;
+  const difference = a - b;
+  // A borrow entering a lane can change its ordering flag only on a
+  // tie. The final selection already masks out ties through different.
+  const less = ((different & (isSigned<T>() ? a : b)) | (~different & difference)) & laneTop<T>();
+  const shift = sizeof<T>() * 8 - 1;
+  const low = less >> shift;
+  const mask = isBoolean<ShiftMask>() ? (less << 1) - low : low * ((u64(2) << shift) - 1);
+  return (isBoolean<Max>() ? a : b) ^ (different & mask);
+}
+
+@inline export function borrowExtrema<T, Max, ShiftMask>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
+  return publishLanePair<T>(borrowExtremum<T, Max, ShiftMask>(aLo, bLo), borrowExtremum<T, Max, ShiftMask>(aHi, bHi));
+}
+
 @inline function unsignedGreaterFlags(x: u64, bound: u64, top: u64): u64 {
   // Add the distance from the bound to the low-bit ceiling. The guard bit
   // carries exactly where the low bits exceed the bound's low bits.
