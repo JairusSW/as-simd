@@ -214,6 +214,72 @@ throughout a 64 KiB input, the fixed four-vector group reached
 1.08–1.57× across the engines and the three operations.
 [Ryzen density samples](results/x64-sparse/65536-25).
 
+### In-place bitmap updates
+
+On ARM64, the default scheduler recognizes vector loops that clear, set,
+or toggle bits when the destination aliases the bitmap. A zero mask is
+the identity for these operations. The loop checks groups of four vectors
+on V8 and JavaScriptCore and eight on Wago. A neutral group skips both the
+bitmap load and its store. The span and overlap checks preserve traps and
+preceding writes. The scheduler resumes the ordinary loop on sustained
+active groups. It applies from 64 KiB and uses `AS_SIMD_SPARSE_UPDATES=0`
+as its control.
+
+At 1 MiB with 1% active mask chunks, each entry gives automatic input
+MiB/s and speedup over the same optimizer with sparse scheduling disabled.
+The destination starts with live bitmap data across the entire span.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Clear bits | 69,784 (1.63×) | 88,511 (1.94×) | 62,032 (1.69×) |
+| Set bits | 70,659 (1.67×) | 87,613 (1.96×) | 62,712 (1.67×) |
+| Toggle bits | 68,450 (1.60×) | 88,078 (1.94×) | 62,304 (1.67×) |
+
+All nine sparse comparisons at 64 KiB improved by 1.46–1.70×. The
+1 MiB dense in-place and dense in-place with four zero probes measured
+0.98–1.01×. The disjoint dense measurements at 1 MiB ranged from
+0.99–1.09×. The host ran on battery with an active VM, indexing, and
+background correctness tests. [Raw samples, summaries, and host snapshot](results/arm64-neutral-bitmap.tar.gz).
+
+```sh
+npm run build:transform
+export AS_SIMD_BITWISE_SUITE=neutral-bitmap AS_SIMD_BUFFER_PHASE=0
+root=build/neutral-bitmap
+sh corpora/bitmap/build-sparse.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+mkdir -p "$root/fixtures"
+git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+for size in 65536 1048576; do
+  node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$root/fixtures/sparse-$size.bin" "$size" 1 bitmap
+  node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$root/fixtures/dense-$size.bin" "$size" 100 bitmap
+  node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$root/fixtures/deceptive-$size.bin" "$size" 100 bitmap-probes
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: sparse bitmap schedule' -- sh -eu -c '
+  root=build/neutral-bitmap
+  for layout in in-place disjoint; do
+    if [ "$layout" = in-place ]; then
+      export AS_SIMD_OUTPUT_ALIAS=first-input
+      datasets="sparse dense deceptive"
+    else
+      unset AS_SIMD_OUTPUT_ALIAS
+      datasets=dense
+    fi
+    for data in $datasets; do
+      for size in 65536 1048576; do
+        input="$root/fixtures/$data-$size.bin"
+        output="$root/results/$layout-$data"
+        sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$input" "$output" "$root/wago-build/wago" "$size"
+        node corpora/bitmap/report-bitwise-groups.mjs arm64 "$input" "$output" "$size" > "$output/$size-summary.jsonl"
+      done
+    done
+  done
+'
+```
+
+To replay the archive, build the modules and regenerate the inputs above,
+then point the report at the extracted `results/<layout>-<data>` folder
+with `AS_SIMD_OUTPUT_ALIAS=first-input` set for in-place captures.
+
 ### Incremental parity updates
 
 `parity-update.ts` applies the XOR of old and new stripes to an

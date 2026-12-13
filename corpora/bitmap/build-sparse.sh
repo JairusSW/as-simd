@@ -10,6 +10,7 @@ case "$suite" in
   bitwise-adaptive) candidates=adaptive ;;
   bitwise-resume) candidates="adaptive resume" ;;
   neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
+  neutral-bitmap) candidates=auto; source_file=corpora/bitmap/neutral-bitmap.ts ;;
   parity-update) candidates="hand adaptive resume auto"; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   parity-alias) candidates=auto; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   *) exit 2 ;;

@@ -77,7 +77,7 @@ func main() {
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
-			os.Args[5] == "neutral-audio" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
+			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
@@ -125,8 +125,9 @@ func main() {
 	alignmentSelected := len(os.Args) == 6 && os.Args[5] == "alignment-selected"
 	alignmentWidth := len(os.Args) == 6 && os.Args[5] == "alignment-width"
 	parityAlias := len(os.Args) == 6 && os.Args[5] == "parity-alias"
+	neutralBitmap := len(os.Args) == 6 && os.Args[5] == "neutral-bitmap"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -617,6 +618,9 @@ func main() {
 		case "neutral-audio":
 			profiles = []string{"plain", "control", "resume"}
 			kernels = []string{"pcmMix", "pcmResidual"}
+		case "neutral-bitmap":
+			profiles = []string{"control", "auto"}
+			kernels = []string{"bitmapDifference", "setBitmapBits", "toggleBitmapBits"}
 		case "parity-update":
 			profiles = []string{"plain", "hand", "control", "adaptive", "resume", "auto"}
 			kernels = []string{"parityUpdate", "parityUpdateLeft"}
