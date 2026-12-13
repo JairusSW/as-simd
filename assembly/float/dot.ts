@@ -1,5 +1,5 @@
 import { FloatFormat, decodeFloat, floatBits, loadFourCodes, widenHalf } from "./formats";
-import { lookupFloatBits, smallFloatTable } from "./tables";
+import { fp4ProductTable, lookupFloatBits, smallFloatTable } from "./tables";
 import { loadFourFloats, loadFourFP4 } from "./vector";
 
 @inline function fp4Twice(code: u32): i32 {
@@ -24,6 +24,19 @@ import { loadFourFloats, loadFourFP4 } from "./vector";
   return i32x4.extadd_pairwise_i16x8_s(sums);
 }
 
+@inline function fp4LookupFour(codes: u32, table: usize): i32 {
+  return load<i16>(table + ((codes & 255) << 1))
+    + load<i16>(table + (((codes >> 8) & 255) << 1))
+    + load<i16>(table + (((codes >> 16) & 255) << 1))
+    + load<i16>(table + ((codes >> 24) << 1));
+}
+
+@inline function fp4WordDot(x: u32, y: u32, table: usize): i32 {
+  const lo = (x & 0x0f0f0f0f) | ((y << 4) & 0xf0f0f0f0);
+  const hi = ((x >> 4) & 0x0f0f0f0f) | (y & 0xf0f0f0f0);
+  return fp4LookupFour(lo, table) + fp4LookupFour(hi, table);
+}
+
 @inline export function dotFP4Block(a: usize, b: usize): f32 {
   if (ASC_FEATURE_SIMD) {
     const lanes = fp4Products(a, b);
@@ -31,7 +44,12 @@ import { loadFourFloats, loadFourFP4 } from "./vector";
       + i32x4.extract_lane(lanes, 2) + i32x4.extract_lane(lanes, 3);
     return f32(sum) * 0.25;
   }
-  return dotFP4(a, b, 32);
+  const table = fp4ProductTable();
+  const sum = fp4WordDot(load<u32>(a), load<u32>(b), table)
+    + fp4WordDot(load<u32>(a, 4), load<u32>(b, 4), table)
+    + fp4WordDot(load<u32>(a, 8), load<u32>(b, 8), table)
+    + fp4WordDot(load<u32>(a, 12), load<u32>(b, 12), table);
+  return f32(sum) * 0.25;
 }
 
 /** FP4 E2M1 dot product with an exact integer accumulator and a single FP32 rounding. */
@@ -50,6 +68,21 @@ export function dotFP4(a: usize, b: usize, count: usize): f32 {
       total += i64(i32x4.extract_lane(acc, 0)) + i32x4.extract_lane(acc, 1)
         + i32x4.extract_lane(acc, 2) + i32x4.extract_lane(acc, 3);
       count -= groups << 5;
+    }
+  } else {
+    const table = fp4ProductTable();
+    while (count >= 16) {
+      // Each small accumulator receives at most eight products per group.
+      const groups = min<usize>(count >> 4, 262144);
+      let lo = 0, hi = 0;
+      for (let i: usize = 0; i < groups; ++i) {
+        lo += fp4WordDot(load<u32>(a), load<u32>(b), table);
+        hi += fp4WordDot(load<u32>(a, 4), load<u32>(b, 4), table);
+        a += 8;
+        b += 8;
+      }
+      total += i64(lo + hi);
+      count -= groups << 4;
     }
   }
   while (count >= 2) {

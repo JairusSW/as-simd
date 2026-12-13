@@ -215,11 +215,32 @@ for (const path of process.argv.slice(2)) {
       }
     }
   }
-  const longCount = 8_388_673;
+  for (let left = 0; left < 16; ++left) for (let right = 0; right < 16; ++right) {
+    const expected = referenceDecode(left, formats[0]) * referenceDecode(right, formats[0]);
+    // Exercise both nibble positions in each four-byte word.
+    for (const lane of [0, 5, 10, 15, 16, 21, 26, 31]) {
+      memory.fill(0, src, src + 16);
+      memory.fill(0, second, second + 16);
+      memory[src + (lane >> 1)] = left << (4 * (lane & 1));
+      memory[second + (lane >> 1)] = right << (4 * (lane & 1));
+      exact(api.dotFP4(src, second, 32), expected === 0 ? 0 : expected);
+    }
+  }
+  for (let count = 1; count < 35; ++count) {
+    const end = memory.length - Math.ceil(count / 2);
+    memory.fill(0xff, end);
+    memory.fill(0x77, second, second + Math.ceil(count / 2));
+    exact(api.dotFP4(end, second, count), -36 * count);
+    assert.throws(() => api.dotFP4(end + 1, second, count), WebAssembly.RuntimeError);
+  }
+  const longCount = 16_777_247;
   const bytes = Math.ceil(longCount / 2);
   const a = api.memory.grow(Math.ceil(2 * bytes / 65536)) * 65536;
-  new Uint8Array(api.memory.buffer, a, 2 * bytes).fill(0x77);
+  const longInput = new Uint8Array(api.memory.buffer, a, 2 * bytes);
+  longInput.fill(0x77);
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(longCount * 36));
+  longInput.fill(0xff, bytes);
+  exact(api.dotFP4(a, a + bytes, longCount), Math.fround(-longCount * 36));
   console.log(path + " matched all encodings, ties and neighboring FP32 values, bit-packed tails, and FP32/FP64 kernels.");
 }
 
