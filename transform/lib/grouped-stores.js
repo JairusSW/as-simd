@@ -39,6 +39,28 @@ class EndIndexedAddresses extends ExpressionRewriter {
         return m.i32.add(expr, m.local.get(this.position, b.i32));
     }
 }
+class StreamOffsets extends ExpressionRewriter {
+    displacement;
+    constructor(module, displacement) {
+        super(module);
+        this.displacement = displacement;
+    }
+    copy(store) {
+        return this.visit(this.module.copyExpression(store));
+    }
+    rewrite(expr) {
+        const access = b.getExpressionInfo(expr);
+        if (access.id === b.LoadId) {
+            const load = access;
+            return this.module.v128.load((load.offset >>> 0) + this.displacement, load.align, load.ptr);
+        }
+        if (access.id === b.StoreId) {
+            const store = access;
+            return this.module.v128.store(store.offset + this.displacement, store.align, store.ptr, store.value);
+        }
+        return expr;
+    }
+}
 export function groupVectorStores(m, func, body, count, savedCount, label, factor, kind, copyAt, selection, maxBlocks, minBlocksOverride) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
@@ -165,12 +187,15 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
     const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
     const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
+    const ordered = kind === "ordered";
     if (!independent(fixed?.input ?? store.value) || !reads.size ||
         ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
+    if (ordered && [...reads.values()].some(offset => offset > 0xffffffff - (width - 1) * 16))
+        return 0;
     const exitSparse = label + "-dense";
     const denseStreak = resumableSparse ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
     const alias = update?.alias;
@@ -187,7 +212,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         valid = m.i32.and(valid, m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
     for (const [src, offset] of reads) {
         valid = m.i32.and(valid, inside(src, offset));
-        if (src !== dst) {
+        if (src !== dst && !ordered) {
             valid = m.i32.and(valid, m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(end(src, offset), wide(dst))));
         }
     }
@@ -235,6 +260,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         b.getExpressionId(b.getExpressionInfo(store.value).left) === b.BinaryId;
     const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
     for (let i = 0; i < width; ++i) {
+        if (ordered) {
+            bodySchedule.push(new StreamOffsets(m, i * 16).copy(body[0]));
+            continue;
+        }
         let operation = copyAt(body[0], strides, i);
         if (addresses)
             operation = addresses.rewriteStore(operation);
@@ -376,7 +405,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 bodySchedule.push(...lastPair);
         }
     }
-    else {
+    else if (!ordered) {
         if (groupLoads) {
             for (let input = 0; input < loadCount; ++input)
                 for (const iteration of iterationLoads)
@@ -385,7 +414,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         bodySchedule.push(...compute, ...stores);
     }
     const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-    const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged;
+    const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered;
     const groups = () => get(savedCount);
     const backedge = endIndexed
         ? [m.br(label, m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(width * 16)), b.i32))]

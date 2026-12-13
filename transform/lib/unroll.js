@@ -455,6 +455,7 @@ export class VectorLoopUnroller {
         const pipelineGroup = /^pipeline([48])([rc]?)$/.exec(group ?? "");
         const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
         const endGroup = /^end([48])(pr?)?$/.exec(group ?? "");
+        const orderedGroup = /^ordered(4|8|16)$/.exec(group ?? "");
         const sparseGroup = /^sparse([48])$/.exec(group ?? "");
         const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
         const foldGroup = /^fold(4|8|16)(r|rend|pipe)$/.exec(group ?? "");
@@ -462,19 +463,29 @@ export class VectorLoopUnroller {
             foldGroup[2] === "pipe" ? "fold-pipeline" : "fold-bitwise") :
             wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
                 sparseGroup ? "sparse-update" :
-                    endGroup ? (endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
-                        pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
-                            pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
-                                tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
-                                    group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
-                                        loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
+                    orderedGroup ? "ordered" :
+                        endGroup ? (endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
+                            pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
+                                pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
+                                    tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
+                                        group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
+                                            loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
         if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
             const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
-                Number((foldGroup ?? tileGroup ?? loadGroup ?? pairGroup ?? pipelineGroup ?? endGroup ?? sparseGroup)?.[1] ?? (group === "8" ? 8 : 4));
+                Number((foldGroup ?? tileGroup ?? loadGroup ?? pairGroup ?? pipelineGroup ?? endGroup ??
+                    orderedGroup ?? sparseGroup)?.[1] ?? (group === "8" ? 8 : 4));
             const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", scheduleWidth, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
             if (fast)
                 return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, true, true, align)]);
+        }
+        if (header && grouped && !tail && body.length && target === "arm64" && engine === "jsc" &&
+            groupOption === undefined && process.env["AS_SIMD_ORDERED_STREAMS"] === "1" &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+            process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-ordered-stream", 4, "ordered", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "paired-binary", undefined, 4096);
+            if (fast)
+                return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
         }
         if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
             const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewriteLoop(expr, func, tail) : expr, guard.ifTrue, guard.condition, body, counterIndex, savedIndex);
