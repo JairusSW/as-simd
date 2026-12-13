@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const [arch, input, results = `build/word-widened-mix/results/${arch}`] = process.argv.slice(2);
+const [arch, input, results, suite = "word-widened-mix"] = process.argv.slice(2);
+const quarter = suite === "quarter-swar";
+assert.ok(quarter || suite === "word-widened-mix");
+const receipts = results ?? `build/${suite}/results/${arch}`;
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = hash(input);
 const median = samples => {
@@ -11,13 +14,15 @@ const median = samples => {
   return samples.toSorted((a, b) => a - b)[4];
 };
 const profiles = ["plain", "native", "polyfill", "control", "hand", "auto"];
-const kernels = ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
+if (quarter) profiles.push("multiply");
+const kernels = quarter ? ["lumaBlendQuarter", "lumaBlendQuarter16"] :
+  ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
 const orders = ["forward", "reverse"];
 const read = (name, order, size) =>
-  readFileSync(`${results}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
+  readFileSync(`${receipts}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
 for (const engine of ["v8", "jsc", "wago"]) {
   const hashes = Object.fromEntries(profiles.map(profile =>
-    [profile, hash(`build/word-widened-mix/${arch}/${engine}/${profile}.wasm`)]));
+    [profile, hash(`build/${suite}/${arch}/${engine}/${profile}.wasm`)]));
   for (const size of [65536, 1048576]) {
     const calls = 4194304 / size;
     const rate = (unit, [a, b]) => 4 * unit / Math.sqrt(a * b);
@@ -42,8 +47,9 @@ for (const engine of ["v8", "jsc", "wago"]) {
         console.log(JSON.stringify({ arch, engine, size, kernel, rates }));
         continue;
       }
-      for (const pair of ["plain", "polyfill", "control", "hand", "native"]) {
-        const [base, next] = pair === "native" ? ["plain", "native"] : [pair, "auto"];
+      for (const pair of ["plain", "polyfill", "control", "hand", "native", ...(quarter ? ["multiply"] : [])]) {
+        const [base, next] = pair === "native" ? ["plain", "native"] :
+          pair === "multiply" ? ["auto", "multiply"] : [pair, "auto"];
         const times = orders.map(order => {
           const rows = read(`${engine}-${pair}`, order, size);
           assert.equal(rows.length, kernels.length);

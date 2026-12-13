@@ -273,3 +273,51 @@ AS_SIMD_HALFWORD_SUITE=weighted-average python3 ~/benchmark-lock.py --wait --pla
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago"
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
 ```
+
+## Unsigned 3:1 blends
+
+The transform recognizes widened `(3*a + b + 2) >> 2` for unsigned
+byte and halfword lanes. Native SIMD uses a floor average followed by a
+ceiling average. The ARM64 SWAR profiles compute both averages in two
+64-bit words with lane masks to prevent carries between lanes. The
+transform accepts commuted adds and multiplies and checks that both
+vector halves weight the same input. The two programs model 8-bit
+and 16-bit luma blends.
+
+These are MiB/s at 1 MiB on an M4 Max. The three numbers in each row
+are the previous SWAR transform, the automatic packed SWAR pass, and
+the automatic native SIMD pass. The JS native rates come from separate
+pairs with plain SIMD.
+
+| Runtime | Byte blend | Halfword blend |
+| --- | ---: | ---: |
+| V8 | 29 / 12,908 / 37,994 | 29 / 12,701 / 37,692 |
+| JavaScriptCore | 36 / 14,809 / 44,854 | 36 / 14,738 / 37,320 |
+| Wago | 25 / 10,120 / 21,202 | 25 / 10,188 / 21,338 |
+
+At 1 MiB, packed SWAR was within 0.5% of or up to 3.8% faster than
+handwritten SWAR. It reached 408–440× the previous SWAR code, which
+boxed the widened intermediates. The packed multiply experiment was
+29–38% slower than the two averages. Fused native SIMD reached
+1.76–2.60× plain SIMD. The 64 KiB JavaScriptCore plain-SIMD byte
+comparison varied substantially across pairs. The capture used AC
+power with a background VM and active indexing.
+
+The build checks all 65,536 byte pairs, 65,536 halfword edge and sampled
+pairs, in-place and overlapping spans, and partial writes at a trap.
+The ARM64 SWAR default matches the timed build byte for byte. The x64
+build checks both opt-in schedules and retains its previous default.
+[Rates](results/arm64-quarter-swar.jsonl) and [raw samples](results/arm64-quarter-swar.tar.gz).
+
+```sh
+npm run build:transform
+sh corpora/widened-arithmetic/quarter-swar.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh build/quarter-swar/wago-build
+python3 ~/benchmark-lock.py --wait --planned-minutes 8 --owner 'as-simd: packed 3:1 blends' -- \
+  sh corpora/widened-arithmetic/quarter-swar.sh arm64 measure build/twitter.min.json build/quarter-swar/wago-build/wago
+node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json \
+  build/quarter-swar/results/arm64 quarter-swar
+```
+
+Set `AS_SIMD_WORD_WEIGHTED_AVERAGE=0` to disable the SWAR fold,
+`=1` to enable it, or `=multiply` for the packed multiply experiment.
