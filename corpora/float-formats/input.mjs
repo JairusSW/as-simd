@@ -24,6 +24,14 @@ for (let offset = 0; offset < input.length; offset += 4) {
     }
     continue;
   }
+  if (fixture === "mx-decode") {
+    // Finite FP8 encodings and finite scales on both sides of one.
+    for (let i = 0; i < 4; ++i) {
+      const byte = 97 + ((state >>> (8 * i)) & 255) % 60;
+      input[offset + i] = byte >= 124 && byte <= 127 ? byte - 4 : byte;
+    }
+    continue;
+  }
   if (fixture === "mx") {
     // Use finite raw FP8 codes and modest scales throughout both spans.
     for (let i = 0; i < 4; ++i) {

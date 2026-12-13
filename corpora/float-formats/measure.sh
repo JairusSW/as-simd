@@ -40,6 +40,16 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
+  mx-decode-simd|mx-decode-swar)
+    suite=float-formats-mx-decode
+    modules="$out/$2"
+    results="$out/$2-results"
+    base=prior
+    candidate=packed
+    input="$out/mx-decode-input.bin"
+    round_bytes=4194304
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   mx)
     suite=float-formats-mx
     modules="$out/mx"

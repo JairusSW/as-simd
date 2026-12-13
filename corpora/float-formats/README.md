@@ -349,6 +349,59 @@ The host was on AC power with background VM and desktop activity.
 [Rates for both buffer sizes](results/arm64-mx.jsonl),
 [raw samples and host snapshot](results/arm64-mx.tar.gz).
 
+### Widen and scale in one pass
+
+`decodeMX` now multiplies the widened values by the shared UE8M0
+scale in registers before writing FP32. The old two-pass decoder
+remains the fallback for overlapping or potentially trapping spans,
+where the first pass's unscaled writes can be observed. Unit and NaN
+scales have their own direct paths. E5M2 also uses the binary16 SIMD
+widening arithmetic, with its two fraction bits in the high part of
+the binary16 significand.
+
+The oracle checks every UE8M0 scale against every element encoding
+in all five MX floating-point formats. It also checks the output
+prefix before a memory trap and compares overlapping buffers with
+the original two-pass evaluation.
+
+M4 Max measurements below are MiB/s of packed input, including scale
+bytes, for a 1 MiB FP32 destination. Each cell gives the SIMD and
+SIMD-free rates. The finite fixture uses non-unit scales. The
+baseline is the same build mode at `f907a131`.
+
+| Format | V8 SIMD / SWAR | JavaScriptCore SIMD / SWAR | Wago SIMD / SWAR |
+| --- | ---: | ---: | ---: |
+| E2M1 | 4,884 / 772 | 5,165 / 787 | 1,539 / 548 |
+| E2M3 | 2,311 / 1,882 | 2,295 / 1,874 | 1,553 / 1,321 |
+| E3M2 | 2,229 / 1,893 | 2,438 / 1,904 | 1,522 / 1,294 |
+| E4M3FN | 2,800 / 2,689 | 2,825 / 2,701 | 2,224 / 1,809 |
+| E5M2 | 2,781 / 2,645 | 2,781 / 2,688 | 2,194 / 1,895 |
+
+Across both buffer sizes, SIMD was 1.19–1.86× as fast as the
+previous implementation, and SIMD-free decoding was 1.18–2.20×.
+At the larger size SIMD E5M2 gained 21% on JavaScriptCore, 37%
+on V8, and 68% on Wago. The host ran on AC with a background VM
+and indexing. [SIMD rates](results/arm64-mx-decode-simd.jsonl),
+[SIMD-free rates](results/arm64-mx-decode-swar.jsonl),
+[raw samples and module hashes](results/arm64-mx-decode.tar.gz).
+
+```sh
+npm run test:float
+root=build/float-formats
+sh corpora/float-formats/build-mx-decode.sh
+sh corpora/json-as/digit-runs/build-wago.sh "$root/mx-decode-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX decoding throughput' -- sh -eu -c '
+root=build/float-formats
+for profile in mx-decode-simd mx-decode-swar; do
+  sh corpora/float-formats/measure.sh "$root/mx-decode-wago/wago" "$profile"
+  node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+done
+'
+```
+
+Extract the archive and pass each extracted results directory to the
+reporter to replay the measurements.
+
 ### Lookup widening for SIMD-free packed dots
 
 The SIMD-free FP6 and FP8 dot products use the same magnitude
