@@ -5,12 +5,13 @@ import {
 import b from "assemblyscript/binaryen";
 
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
+const surrogateHelper = "__asSimdEncodeSurrogateBranch";
 const ordinaryEncoder = "__asSimdEncodeOrdinaryUtf16";
 const encoderName = "utf16le_to_utf8";
 
 /** Keep the cold loop out of the ordinary encoder, including during final emission. */
 export function preserveUtfLeadingHelper(module: b.Module): void {
-  for (const suffix of [leadingHelper, ordinaryEncoder]) {
+  for (const suffix of [leadingHelper, ordinaryEncoder, surrogateHelper]) {
     const name = "~lib/utf-as/assembly/utf/utf8/" + suffix;
     if (!module.getFunction(name)) continue;
     const previous = b.getPassArgument("no-inline");
@@ -79,7 +80,8 @@ const wordPackMultiply = `
 `;
 
 export type UtfEncodeSchedule =
-  "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" | "hybrid" | "hybrid-mul";
+  "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" |
+  "entry-resume" | "entry-resume-call" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
 
 function run(atEntry: boolean, mixed: boolean): string {
@@ -161,6 +163,54 @@ export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
 }
 `;
 
+const resumeDispatch = `
+function __asSimdResumeSurrogates(): void {
+  const remaining = 16 + 16 + SAFE_MARGIN - 2;
+  if (surrBits == 0xffff && len - i >= remaining) {
+    const units = ${leadingHelper}(src + (<usize>i << 1), len - i, out, remaining);
+    if (units != 0) {
+      i += units;
+      out += <usize>units << 1;
+      continue;
+    }
+  }
+}
+`;
+
+// Return both cursor advances in one GP result, leaving the complete
+// surrogate path out of the ordinary loop's native code.
+const coldResumeDispatch = `
+function ${surrogateHelper}(src: usize, len: i32, i: i32, out: usize, surrBits: i32, remaining: i32): u64 {
+  const start = src + (<usize>i << 1);
+  if (surrBits == 0xffff && len - i >= remaining) {
+    const units = ${leadingHelper}(start, len - i, out, remaining);
+    if (units != 0) return (<u64>units << 32) | <u64>(units << 1);
+  }
+
+  // This is the original surrogate branch, including its prefix write
+  // before a malformed pair and its signed length test.
+  const firstSurr = ctz<i32>(<u32>surrBits) >> 1;
+  let prefix: i32 = 0;
+  if (firstSurr > 0) {
+    prefix = scalar_encode(start, firstSurr, out);
+    if (prefix < 0) return u64.MAX_VALUE;
+    i += firstSurr;
+  }
+  if (i + 2 > len) return u64.MAX_VALUE;
+  const count = scalar_encode(src + (<usize>i << 1), 2, out + <usize>prefix);
+  if (count < 0) return u64.MAX_VALUE;
+  return (<u64>(firstSurr + 2) << 32) | <u64>(prefix + count);
+}
+
+function __asSimdResumeSurrogates(): void {
+  const advances = ${surrogateHelper}(src, len, i, out, surrBits, 16 + 16 + SAFE_MARGIN - 2);
+  if (advances == u64.MAX_VALUE) return -1;
+  i += <i32>(advances >> 32);
+  out += <usize>advances;
+  continue;
+}
+`;
+
 const entryDispatch = (split: boolean, mixed: boolean) => `
 ${split ? leadingRun(mixed) : ""}
 function __asSimdEncodeDispatch(): void {
@@ -178,7 +228,8 @@ ${split ? `
 `;
 
 function mixedPacking(packing: UtfEncodeSchedule): boolean {
-  return packing === "hybrid" || packing === "hybrid-mul" || packing === "entry-mixed" || packing === "entry-wrap";
+  return packing === "hybrid" || packing === "hybrid-mul" || packing === "entry-mixed" ||
+    packing === "entry-wrap" || packing.startsWith("entry-resume");
 }
 
 function utfEncoder(owner: Source): FunctionDeclaration | undefined {
@@ -196,7 +247,9 @@ function sourceText(packing: UtfEncodeSchedule): string {
 ${packing === "direct" || mixed ? direct : points}
 }
 ${mixed ? (packing !== "hybrid" ? wordPackMultiply : wordPack) : ""}
-${packing === "entry-wrap" ? leadingRun(true) + wrappedEntry :
+${packing.startsWith("entry-resume") ? leadingRun(true) + wrappedEntry +
+  (packing === "entry-resume-call" ? coldResumeDispatch : resumeDispatch) :
+  packing === "entry-wrap" ? leadingRun(true) + wrappedEntry :
   entry ? entryDispatch(packing !== "entry", mixed) : inlineDispatch(mixed)}
 `;
 }
@@ -221,15 +274,25 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
     const word = mixed ? parser.parseTopLevelStatement(tokenizer) : undefined;
     const leading = entry && packing !== "entry" ? parser.parseTopLevelStatement(tokenizer) : undefined;
     const dispatch = parser.parseTopLevelStatement(tokenizer);
+    const cold = packing === "entry-resume-call" ? parser.parseTopLevelStatement(tokenizer) : undefined;
+    const resume = packing.startsWith("entry-resume") ? parser.parseTopLevelStatement(tokenizer) : undefined;
     if (!(pack instanceof FunctionDeclaration) || !(dispatch instanceof FunctionDeclaration) ||
-        !(dispatch.body instanceof BlockStatement) || (mixed && !(word instanceof FunctionDeclaration))) return false;
+        !(dispatch.body instanceof BlockStatement) || (mixed && !(word instanceof FunctionDeclaration)) ||
+        (packing === "entry-resume-call" && !(cold instanceof FunctionDeclaration)) ||
+        (packing.startsWith("entry-resume") && !(resume instanceof FunctionDeclaration && resume.body instanceof BlockStatement)))
+      return false;
     owner.statements.push(pack);
     if (word instanceof FunctionDeclaration) owner.statements.push(word);
     if (leading instanceof FunctionDeclaration) owner.statements.push(leading);
-    if (packing === "entry-wrap") {
+    if (packing === "entry-wrap" || packing.startsWith("entry-resume")) {
       encoder.name = Node.createIdentifierExpression(ordinaryEncoder, encoder.name.range);
       encoder.flags &= ~CommonFlags.Export;
       owner.statements.push(dispatch);
+      if (cold instanceof FunctionDeclaration && resume instanceof FunctionDeclaration && resume.body instanceof BlockStatement) {
+        owner.statements.push(cold);
+        surrogates.ifTrue.statements = resume.body.statements;
+      } else if (resume instanceof FunctionDeclaration && resume.body instanceof BlockStatement)
+        surrogates.ifTrue.statements.unshift(...resume.body.statements);
     } else if (entry) encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
     else surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
     return true;

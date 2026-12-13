@@ -182,6 +182,7 @@ export default class AsSimdTransform extends Transform {
                 fastArmJsc || (armWago && speedProfile) ? "1" : "0");
         const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ||
             encodeSetting === "entry-split" || encodeSetting === "entry-mixed" || encodeSetting === "entry-wrap" ||
+            encodeSetting === "entry-resume" || encodeSetting === "entry-resume-call" ||
             encodeSetting === "hybrid" || encodeSetting === "hybrid-mul" ? encodeSetting
             : encodeSetting === "1" ? "points" : undefined;
         const defaultGroup = speedProfile && utfPrefixSetting === undefined

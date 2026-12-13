@@ -15,7 +15,10 @@ try {
 copyFileSync("corpora/utf-as/native-simdutf/batch.ts", dir + "/batch.ts");
 const variants = [];
 const wordVariants = [];
-for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid", "hybrid-mul", "entry-split", "entry-mixed", "entry-wrap"]) {
+for (const enable of [
+  "0", "1", "direct", "entry", "fields", "hybrid", "hybrid-mul",
+  "entry-split", "entry-mixed", "entry-wrap", "entry-resume", "entry-resume-call",
+]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
     "batch.ts", "--config", "none", "--enable", "simd", "-O3",
@@ -33,7 +36,7 @@ for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid", "hybrid-m
   assert.equal(text.includes("0x808080f0"), enable !== "0",
     "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
   assert.equal(text.includes("i32x4.dot_i16x8_s"), enable === "fields", "expected the halfword pack to become a dot product");
-  const wrapped = enable === "entry-wrap";
+  const wrapped = enable === "entry-wrap" || enable.startsWith("entry-resume");
   const mixed = enable.startsWith("hybrid") || enable === "entry-mixed" || wrapped;
   if (mixed) {
     assert.match(text, /i64\.load offset=16[\s\S]*i64\.load offset=24/);
@@ -44,6 +47,12 @@ for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid", "hybrid-m
   if (enable === "entry-split" || enable === "entry-mixed" || wrapped)
     assert.match(text, /call [^\n]*__asSimdEncodeLeadingSurrogates/);
   if (wrapped) assert.match(text, /call [^\n]*__asSimdEncodeOrdinaryUtf16/);
+  if (enable.startsWith("entry-resume")) {
+    const ordinary = text.match(/^ \(func [^\n]*__asSimdEncodeOrdinaryUtf16 [\s\S]*?^ \)/m)?.[0];
+    assert.ok(ordinary, "the ordinary loop should remain in a separate function");
+    assert.match(ordinary, enable === "entry-resume-call"
+      ? /call [^\n]*__asSimdEncodeSurrogateBranch/ : /call [^\n]*__asSimdEncodeLeadingSurrogates/);
+  }
   const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
   });
