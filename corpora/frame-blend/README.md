@@ -67,3 +67,83 @@ on V8, **41,088–41,171 MiB/s** on JavaScriptCore, and
 and **1.42–1.43×** the widened loops. On Wago the automatic loop
 also beat handwritten signed-shift arithmetic by 6–7%.
 [M4 floor-rounded samples](results/arm64-floor).
+
+## SIMD-free midpoints
+
+The SIMD-free transform recognizes widening, addition, a one-bit shift,
+and narrowing before it lowers vector locals. It uses a packed unsigned
+average with a sign-bit bias for signed lanes. An additional complement
+reverses the rounding direction for the floor form. The fold requires
+matching operands and rounding in both halves, and retains widened
+intermediates when another expression still uses them.
+
+The ARM64 speed profiles select the fold on V8, JavaScriptCore, and
+Wago. They also apply the existing scratch-localization pass when the
+module can keep its temporary upper halves private. Use
+`AS_SIMD_WORD_ROUNDED_AVERAGE=0` to disable the fold or
+`AS_SIMD_WORD_SCRATCH=0` to keep the scratch globals. Other targets can
+enable the fold explicitly with `AS_SIMD_WORD_ROUNDED_AVERAGE=1`.
+
+The five profiles use the same AssemblyScript compiler and `-O3`.
+Native SIMD compiles the widened source without as-simd. The SWAR
+polyfill uses as-simd with optimization disabled. The prior optimizer
+enables optimization while disabling the midpoint fold. Handwritten
+SWAR uses two `u64` words and packed subtraction. Automatic SWAR
+compiles the widened source with the midpoint fold. The build checks
+every byte pair, 32,768 halfword pairs per signedness, unaligned
+buffers, and memory-boundary traps. The timed runner checks identical
+outputs and retains nine samples per process order. Throughput counts
+bytes in one input span.
+
+### M4 Max throughput
+
+Rates are geometric means across the four kernels, in MiB/s. The
+JavaScript comparisons against handwriting use separate direct pairs.
+The host ran on AC power with background VM activity.
+
+| Runtime | Input | Plain SIMD | SWAR polyfill | Prior optimizer | Handwritten SWAR | Automatic SWAR | Auto vs. hand |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 22,764 | 36 | 36 | 14,885 | 15,230 | 0.98× |
+| V8 | 1 MiB | 23,830 | 37 | 36 | 15,653 | 15,482 | 1.00× |
+| JavaScriptCore | 64 KiB | 19,206 | 43 | 43 | 15,161 | 15,174 | 1.00× |
+| JavaScriptCore | 1 MiB | 19,525 | 45 | 45 | 15,985 | 16,224 | 1.01× |
+| Wago | 64 KiB | 14,358 | 30 | 30 | 10,730 | 10,874 | 1.01× |
+| Wago | 1 MiB | 15,011 | 30 | 31 | 12,347 | 12,461 | 1.01× |
+
+The automatic SWAR geomeans were 353–429× the previous SIMD-free
+optimizer, which boxed the widened intermediates. At both buffer
+sizes, automatic SWAR reached 65–83% of plain SIMD throughput.
+[Per-kernel rates](results/swar-midpoints/arm64-summary.jsonl),
+[raw samples and host snapshot](results/swar-midpoints/arm64.tar.gz).
+
+The first experiment folded the average while retaining the upper-half
+scratch globals. Removing scratch eliminated 11 global accesses per
+iteration for the unsigned loops and 20 for the signed loops. The
+unsigned automatic and handwritten Wasm loops then had the same
+instruction count. The signed automatic loops retained two additional
+instructions. The 24-program cohort rebuilt byte for byte across its
+nine Wasm build profiles.
+[Initial rates](results/swar-midpoints/arm64-global-scratch-summary.jsonl),
+[initial raw samples](results/swar-midpoints/arm64-global-scratch.tar.gz).
+
+### Reproduce the SIMD-free comparison
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/word-midpoints
+sh corpora/frame-blend/swar-midpoints.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+python3 ~/benchmark-lock.py --wait --owner "as-simd: SIMD-free midpoints" -- \
+  sh corpora/frame-blend/swar-midpoints.sh "$arch" measure build/twitter.min.json "$out/wago-build/wago"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results/$arch"
+```
+
+Use AssemblyScript 0.28.20 and the [pinned Twitter payload](../README.md#build-the-24-standalone-programs).
+The Wago helper checks out the runner's pinned revision from a sibling
+Wago repository, configurable with `WAGO_DIR`. For correctness without
+timing, also run `node transform/__tests__/word-average.test.mjs`.
+
+To replay the timings, extract `arm64.tar.gz` into an empty directory
+and give the extracted `results/arm64` path to the reporter after
+building the modules.

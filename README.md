@@ -630,6 +630,8 @@ At `-O3` with Wasm SIMD disabled, eligible stores in sources that use floating-p
 
 SIMD-free `-O3` builds also keep eligible 64-bit vector accumulators in integer locals when the source uses constant lane replacement and multiplication. The transform removes scratch when the module can keep it private. [XXH64 source, controls, and runtime comparisons](corpora/xxhash64/stripe#keeping-the-simd-free-accumulators-in-integer-locals).
 
+The ARM64 V8, JavaScriptCore, and Wago profiles also fold widened byte and halfword midpoints before boxing in SIMD-free builds. This covers signed PCM mixing and unsigned frame blending, with rounding toward either infinity. Set `AS_SIMD_WORD_ROUNDED_AVERAGE=0` to isolate the fold. [Midpoint source, oracles, and runtime comparisons](corpora/frame-blend#simd-free-midpoints).
+
 When a floating-point arithmetic result feeds another floating-point operation, eligible SIMD-free stores keep the intermediate lanes in `f32` or `f64` locals and pack the final result. Set `AS_SIMD_WORD_FLOAT_LANES=0` to isolate that optimization. [Scalar lane timings and reproduction](corpora/map-fanout#retaining-floating-point-lanes).
 
 The ARM64 V8, JavaScriptCore, and Wago profiles can also fuse adjacent SIMD-free maps in floating-point sources. They share input loads across separate output buffers after checking that the full spans are valid and independent. The Wago profile localizes scratch values through non-trapping arithmetic in fused maps. Set `AS_SIMD_WORD_MAP_FUSION=0` to isolate loop fusion. [Shared-load benchmarks](corpora/map-fanout#sharing-loads-between-simd-free-maps).
