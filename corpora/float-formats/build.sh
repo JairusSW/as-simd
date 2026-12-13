@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/float-formats
 mkdir -p "$out"
-for mode in scalar simd relaxed auto-dot transformed grouped; do
+for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped; do
   simd=--disable
   set --
   case "$mode" in
@@ -12,16 +12,17 @@ for mode in scalar simd relaxed auto-dot transformed grouped; do
     relaxed) simd=--enable; set -- --enable relaxed-simd --use AS_SIMD_FP4_RELAXED=1 ;;
     auto-dot) simd=--enable; set -- --enable relaxed-simd --use AS_SIMD_FP4_RELAXED=2 --transform ./transform ;;
     transformed) set -- --transform ./transform ;;
+    transformed-simd) simd=--enable; set -- --transform ./transform ;;
   esac
   AS_SIMD_BYTE_DOT=1 node_modules/.bin/asc corpora/float-formats/index.ts --config none "$simd" simd -O3 --exportRuntime \
     "$@" -o "$out/$mode.wasm"
   case "$mode" in
     relaxed|auto-dot) wasm-tools validate "$out/$mode.wasm" ;;
-    simd|grouped) wasm-tools validate --features all,-relaxed-simd "$out/$mode.wasm" ;;
+    simd|transformed-simd|grouped) wasm-tools validate --features all,-relaxed-simd "$out/$mode.wasm" ;;
     *) wasm-tools validate --features all,-simd,-relaxed-simd "$out/$mode.wasm" ;;
   esac
 done
-set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/transformed.wasm" "$out/grouped.wasm"
+set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/transformed.wasm" "$out/transformed-simd.wasm" "$out/grouped.wasm"
 node corpora/float-formats/check.mjs "$@"
 node corpora/float-formats/check-mx.mjs "$@"
 

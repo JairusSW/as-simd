@@ -28,9 +28,9 @@ function referenceDecode(code, [, exponentBits, fractionBits, bias, kind]) {
   return sign * (exponent === 0 ? fraction * 2 ** (1 - bias) : (1 + fraction) * 2 ** (exponent - bias));
 }
 
-function referenceFP8(value, magnitudes, max, overflow, nan) {
+function referenceEncode(value, magnitudes, max, overflow, nan, signBit) {
   if (Number.isNaN(value)) return nan;
-  const sign = value < 0 || Object.is(value, -0) ? 0x80 : 0;
+  const sign = value < 0 || Object.is(value, -0) ? signBit : 0;
   const magnitude = Math.abs(value);
   if (magnitude > magnitudes[max + 1]) return sign | overflow;
   let lo = 0, hi = max + 1;
@@ -44,6 +44,14 @@ function referenceFP8(value, magnitudes, max, overflow, nan) {
   return sign | (rounded > max ? overflow : rounded);
 }
 
+function expectedNaN(bits, id) {
+  if (id === 6) return (bits >>> 16) | 0x40;
+  if (id === 5) return 0x7e00;
+  if (id === 4) return 0x7e;
+  if (id === 3) return 0x7f;
+  return 0;
+}
+
 function checkFP8Conversions(call, data, memory, src, dst, record) {
   for (const source of [5, 6]) {
     for (let code = 0; code < 65536; ++code) data.setUint16(src + 2 * code, code, true);
@@ -55,7 +63,7 @@ function checkFP8Conversions(call, data, memory, src, dst, record) {
       for (const saturate of [true, false]) {
         const overflow = saturate ? max : max + 1;
         const expected = Uint8Array.from({ length: 65536 }, (_, code) =>
-          referenceFP8(referenceDecode(code, formats[source]), magnitudes, max, overflow, nan));
+          referenceEncode(referenceDecode(code, formats[source]), magnitudes, max, overflow, nan, 0x80));
         record?.("convertFloat16BufferToFP8", [65536, source, format, +saturate],
           memory.subarray(src, src + 2 * 65536), expected);
         for (const [code, byte] of expected.entries()) {
@@ -83,6 +91,38 @@ function checkFP8Conversions(call, data, memory, src, dst, record) {
         }
       }
     }
+  }
+}
+
+function checkMixedNarrowing(call, data, memory, src, dst, id, width, max, spec, record) {
+  const signBit = 1 << (width - 1);
+  const magnitudes = Array.from({ length: max + 1 }, (_, code) => referenceDecode(code, spec));
+  magnitudes.push(2 * magnitudes[max] - magnitudes[max - 1]);
+  // Cross every binary32 exponent with two signs and eight distinct
+  // significands, mixing classifications within each SIMD group. The
+  // final element also exercises the ordered scalar remainder.
+  const fractions = [0, 1, 0x10000, 0x234567, 0x3fffff, 0x400000, 0x600000, 0x7fffff];
+  const count = 4097;
+  const input = Array.from({ length: count }, (_, i) => {
+    const exponent = (i * 73) & 255;
+    const sign = ((i >> 8) ^ i) & 1;
+    const fraction = fractions[(i >> 9) & 7];
+    return ((sign << 31) | (exponent << 23) | fraction) >>> 0;
+  });
+  input[count - 1] = 0xff800123;
+  input.forEach((bits, i) => data.setUint32(src + 4 * i, bits, true));
+  const kind = spec[4];
+  for (const saturate of [false, true]) {
+    const overflow = kind === "finite" || saturate && (id === 3 || id === 4) ? max : max + 1;
+    const codes = input.map(bits =>
+      referenceEncode(fromBits(bits), magnitudes, max, overflow, expectedNaN(bits, id), signBit));
+    const expected = pack(codes, width);
+    memory[dst + expected.length] = 0xa5;
+    call("encodeFloats", dst, src, count, id, saturate);
+    assert.deepEqual(memory.slice(dst, dst + expected.length), expected,
+      `${spec[0]} mixed binary32 inputs with saturate=${saturate}`);
+    exact(memory[dst + expected.length], 0xa5);
+    record?.("encodeFloats", [count, id, +saturate], memory.subarray(src, src + 4 * count), expected);
   }
 }
 
@@ -186,12 +226,12 @@ for (const [index, path] of paths.entries()) {
     exact(api.floatBits(id), width);
     const codes = Array.from({ length: 1 << width }, (_, i) => i);
     let bulk = [];
-    function checkBulkEncode(saturate, emit = true) {
+    function checkBulkEncode(saturate) {
       bulk.forEach(([value], i) => data.setFloat32(src + 4 * i, value, true));
       call("encodeFloats", dst, src, bulk.length, id, saturate);
       const expected = pack(bulk.map(([, code]) => code), width);
       assert.deepEqual(memory.slice(dst, dst + expected.length), expected, "bulk " + spec[0]);
-      if (emit) record?.("encodeFloats", [bulk.length, id, +saturate],
+      record?.("encodeFloats", [bulk.length, id, +saturate],
         memory.subarray(src, src + 4 * bulk.length), expected);
       bulk = [];
     }
@@ -243,19 +283,12 @@ for (const [index, path] of paths.entries()) {
     const nanBits = [0x7f800001, 0xff800001, 0x7f812345, 0xff812345,
       0x7fc00000, 0xffc00000, 0x7fffffff, 0xffffffff, 0xffbfffff];
     nanBits.forEach((bits, i) => data.setUint32(src + 4 * i, bits, true));
-    const nanCodes = nanBits.map(bits => id === 6 ? (bits >>> 16) | 0x40 :
-      kind === "finite" ? 0 : id === 3 ? 0x7f : id === 4 ? 0x7e : 0x7e00);
+    const nanCodes = nanBits.map(bits => expectedNaN(bits, id));
     const encodedNaNs = pack(nanCodes, width);
     call("encodeFloats", dst, src, nanBits.length, id, true);
     assert.deepEqual(memory.slice(dst, dst + encodedNaNs.length), encodedNaNs);
     record?.("encodeFloats", [nanBits.length, id, 1], memory.subarray(src, src + 4 * nanBits.length), encodedNaNs);
-    for (const sat of [false, true]) {
-      const values = [NaN, Infinity, -Infinity, -0, 0, 2.5, -6.25, 9e30, -9e30, 4e-40, -4e-40, 1];
-      bulk = values.map(value => [value, call("encodeFloat", value, id, sat)]);
-      // These mixed-lane smoke checks use the scalar encoder as their oracle.
-      // Only independent expectations go into the cross-engine vectors.
-      checkBulkEncode(sat, false);
-    }
+    checkMixedNarrowing(call, data, memory, src, dst, id, width, max, spec, record);
     if (id === 3 || id === 4) {
       // OFP8 1.1 Appendix A gives different tie outcomes at the two limits.
       const [threshold, overflowAtTie] = id === 3 ? [464, false] : [61440, true];
@@ -420,7 +453,7 @@ for (const [index, path] of paths.entries()) {
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(longCount * 36));
   longInput.fill(0xff, bytes);
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(-longCount * 36));
-  console.log(path + " matched all encodings, ties and neighboring FP32 values, all 16-bit inputs to FP8, bit-packed tails, and ordered FP32/FP64 arithmetic.");
+  console.log(path + " matched all encodings, FP32 rounding boundaries and mixed lanes, all 16-bit inputs to FP8, bit-packed tails, and ordered FP32/FP64 arithmetic.");
 }
 if (vectorsPath && paths.length) writeFileSync(vectorsPath, JSON.stringify(vectorsToWrite));
 

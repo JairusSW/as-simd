@@ -78,7 +78,10 @@ The oracle covers every 16-bit source encoding to both FP8 formats in
 both saturation modes. It also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
-flush. FP32 and FP64 cases cover adjacent ties, gradual underflow,
+flush. Mixed-lane conversion blocks cover every binary32 exponent with
+both signs and eight significands per sign, including raw signaling NaNs.
+Both saturation settings use independent expected bytes for the scalar
+and SIMD paths. FP32 and FP64 cases cover adjacent ties, gradual underflow,
 signed zero, invalid operations, and dot products that would change with
 fused multiply-add or a reordered reduction. The build checks SIMD-free
 modules with SIMD features disabled in the validator and exercises the
@@ -104,14 +107,15 @@ The same independent oracle supplies the expected scale and payload bytes.
 
 ```sh
 out=build/float-formats
-set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm"
+set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm" \
+  "$out/transformed-simd.wasm" "$out/grouped.wasm"
 bun corpora/float-formats/check.mjs "$@"
 bun corpora/float-formats/check-mx.mjs "$@"
 AS_SIMD_FLOAT_VECTORS="$out/conversions.json" node corpora/float-formats/check.mjs "$out/scalar.wasm"
 AS_SIMD_MX_VECTORS="$out/mx-conversions.json" node corpora/float-formats/check-mx.mjs "$out/scalar.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-formats/check-wago.go
-"$out/wago-float/wago" "$out/conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/grouped.wasm"
-"$out/wago-float/wago" "$out/mx-conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/grouped.wasm"
+"$out/wago-float/wago" "$out/conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm"
+"$out/wago-float/wago" "$out/mx-conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm"
 ```
 
 ## Benchmark
