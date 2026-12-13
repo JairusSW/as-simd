@@ -135,3 +135,7 @@ These are 16-bit-lane specific and do not have a direct `i8x8` analogue:
 - `extmul_high_i8x8_u`
 - `relaxed_q15mulr_s`
 - `relaxed_dot_i8x8_i7x8_s`
+
+## Floating-point buffers
+
+The float module provides FP4, FP6, FP8, FP16, and BF16 conversions and packed dot products alongside FP32 and FP64 buffer addition, multiplication, and dot products. Import from `as-simd/assembly/float` or `as-simd`. [Formats, rounding, buffer contracts, and reproduction](corpora/float-formats/README.md).

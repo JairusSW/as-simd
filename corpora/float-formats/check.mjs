@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const formats = [
+  ["E2M1", 2, 1, 1, "finite"],
+  ["E2M3", 2, 3, 1, "finite"],
+  ["E3M2", 3, 2, 3, "finite"],
+  ["E4M3FN", 4, 3, 7, "fn"],
+  ["E5M2", 5, 2, 15, "ieee"],
+  ["F16", 5, 10, 15, "ieee"],
+  ["BF16", 8, 7, 127, "ieee"],
+];
+const scratch = new DataView(new ArrayBuffer(4));
+const fromBits = bits => { scratch.setUint32(0, bits); return scratch.getFloat32(0); };
+const toBits = value => { scratch.setFloat32(0, value); return scratch.getUint32(0); };
+const exact = (x, y) => assert.equal(x, y);
+
+function referenceDecode(code, [, exponentBits, fractionBits, bias, kind]) {
+  const signBit = 2 ** (exponentBits + fractionBits);
+  const sign = code >= signBit ? -1 : 1;
+  const magnitude = code % signBit;
+  const scale = 2 ** fractionBits;
+  const exponent = Math.floor(magnitude / scale);
+  const fraction = (magnitude % scale) / scale;
+  if (exponent === 2 ** exponentBits - 1 && kind === "ieee")
+    return fraction === 0 ? sign * Infinity : NaN;
+  if (magnitude === signBit - 1 && kind === "fn") return NaN;
+  return sign * (exponent === 0 ? fraction * 2 ** (1 - bias) : (1 + fraction) * 2 ** (exponent - bias));
+}
+
+function pack(codes, width) {
+  const out = new Uint8Array(Math.ceil(codes.length * width / 8));
+  for (const [i, code] of codes.entries()) {
+    const bit = i * width;
+    out[bit >> 3] |= code << (bit & 7);
+    if ((bit & 7) + width > 8) out[(bit >> 3) + 1] |= code >>> (8 - (bit & 7));
+  }
+  return out;
+}
+
+function dotReference(a, b, precision) {
+  const cast = precision === 32 ? Math.fround : Number;
+  const stride = precision === 32 ? 4 : 2;
+  const lanes = Array(stride).fill(0);
+  let i = 0;
+  for (; i + stride <= a.length; i += stride)
+    for (let j = 0; j < stride; ++j) lanes[j] = cast(lanes[j] + cast(a[i + j] * b[i + j]));
+  let total = cast(lanes[0] + lanes[1]);
+  if (stride === 4) total = cast(total + cast(lanes[2] + lanes[3]));
+  for (; i < a.length; ++i) total = cast(total + cast(a[i] * b[i]));
+  return total;
+}
+
+for (const path of process.argv.slice(2)) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
+  const call = (method, ...args) => {
+    api.__setArgumentsLength?.(args.length);
+    return api[method](...args);
+  };
+  const base = api.__pin(api.__new(2 * 1024 * 1024, 1)) + 1;
+  const src = base, dst = base + 300001, second = base + 700003;
+  const data = new DataView(api.memory.buffer);
+  const memory = new Uint8Array(api.memory.buffer);
+  for (const [id, spec] of formats.entries()) {
+    const [, exponentBits, fractionBits, , kind] = spec;
+    const width = 1 + exponentBits + fractionBits;
+    const signBit = 1 << (width - 1);
+    const max = kind === "ieee" ? signBit - (1 << fractionBits) - 1 : kind === "fn" ? signBit - 2 : signBit - 1;
+    exact(api.floatBits(id), width);
+    const codes = Array.from({ length: 1 << width }, (_, i) => i);
+    for (const code of codes) {
+      const expected = referenceDecode(code, spec);
+      exact(api.decodeFloat(code, id), expected);
+      if (id === 5 && typeof scratch.getFloat16 === "function") {
+        scratch.setUint16(0, code);
+        exact(expected, scratch.getFloat16(0));
+      }
+    }
+
+    for (let code = 0; code <= max; ++code) {
+      const value = referenceDecode(code, spec);
+      for (const negative of [false, true]) {
+        const sign = negative ? signBit : 0;
+        const signed = negative ? -value : value;
+        exact(call("encodeFloat", signed, id, false), sign | code);
+        if (code === max) continue;
+        const midpoint = (value + referenceDecode(code + 1, spec)) / 2;
+        for (const [delta, expected] of [[-1, code], [0, code + (code & 1)], [1, code + 1]]) {
+          const rounded = fromBits(toBits(midpoint) + delta);
+          exact(call("encodeFloat", negative ? -rounded : rounded, id, false), sign | expected);
+        }
+      }
+    }
+
+    for (const negative of [false, true]) for (const sat of [false, true]) {
+      const sign = negative ? signBit : 0;
+      const maxed = kind === "finite" || (id === 3 || id === 4) && sat;
+      const infinity = call("encodeFloat", negative ? -Infinity : Infinity, id, sat);
+      exact(infinity, sign | (maxed ? max : max + 1));
+      const tooLarge = negative ? -Number.MAX_VALUE : Number.MAX_VALUE;
+      exact(call("encodeFloat", tooLarge, id, sat), infinity);
+      exact(call("encodeFloat", negative ? -0 : 0, id, sat), sign);
+    }
+    checkNaN(call("encodeFloat", NaN, id, false), kind, id);
+    if (id >= 3) {
+      const last = referenceDecode(max, spec);
+      const overflow = last + (last - referenceDecode(max - 1, spec)) / 2;
+      exact(call("encodeFloat", fromBits(toBits(overflow) - 1), id, false), max);
+      exact(call("encodeFloat", overflow, id, false), id === 3 ? max : max + 1);
+      exact(call("encodeFloat", fromBits(toBits(overflow) + 1), id, false), max + 1);
+    }
+
+    const packed = width === 16 ? Uint8Array.from(codes.flatMap(x => [x & 255, x >>> 8])) : pack(codes, width);
+    memory.set(packed, src);
+    call("decodeFloats", dst, src, codes.length, id);
+    for (const code of codes) exact(data.getFloat32(dst + 4 * code, true), referenceDecode(code, spec));
+
+    for (let count = 0; count < 38; ++count) {
+      const handful = Array.from({ length: count }, (_, i) => (i * 173 + count * 13) % (max + 1) |
+        ((i & 1) ? signBit : 0));
+      const other = handful.map((_, i) => handful[count - 1 - i]);
+      const a = handful.map(code => referenceDecode(code, spec));
+      const b = other.map(code => referenceDecode(code, spec));
+      const bytes = values => width === 16 ? Uint8Array.from(values.flatMap(code => [code & 255, code >>> 8])) :
+        pack(values, width);
+      a.forEach((value, i) => data.setFloat32(src + 4 * i, value, true));
+      memory.fill(0xa5, dst, dst + 256);
+      const encoded = bytes(handful);
+      const end = memory.length - encoded.length;
+      call("encodeFloats", end, src, count, id, false);
+      assert.deepEqual(memory.slice(end), encoded);
+      call("decodeFloats", dst, end, count, id);
+      a.forEach((value, i) => exact(data.getFloat32(dst + 4 * i, true), value));
+      exact(memory[dst + count * 4], 0xa5);
+      memory.set(bytes(other), second);
+      const reference = id === 0 ? Math.fround(a.reduce((sum, value, i) => sum + value * b[i], 0)) : dotReference(a, b, 32);
+      exact(call("dotPacked", end, second, count, id), reference);
+    }
+  }
+
+  for (const precision of [32, 64]) {
+    const stride = precision / 8;
+    const cast = precision === 32 ? Math.fround : Number;
+    const special = [0, -0, Infinity, -Infinity, NaN, 3.3, -4.7, 1e-39, 7.3e30];
+    const set = (address, value) => data["setFloat" + precision](address, value, true);
+    const get = address => data["getFloat" + precision](address, true);
+    for (let count = 0; count < 38; ++count) {
+      const a = Array.from({ length: count }, (_, i) => cast(count % 2 ? special[i % special.length] : i * 0.17 + 0.13));
+      const b = Array.from({ length: count }, (_, i) => cast(count % 2 ? special[(i + 4) % special.length] : -i * 0.19));
+      a.forEach((value, i) => set(src + stride * i, value));
+      b.forEach((value, i) => set(second + stride * i, value));
+      exact(api["dotF" + precision](src, second, count), dotReference(a, b, precision));
+      for (const method of ["add", "mul"]) {
+        api[method + "F" + precision](dst, src, second, count);
+        for (let i = 0; i < count; ++i)
+          exact(get(dst + stride * i), cast(method === "add" ? a[i] + b[i] : a[i] * b[i]));
+      }
+    }
+  }
+  const longCount = 8_388_673;
+  const bytes = Math.ceil(longCount / 2);
+  const a = api.memory.grow(Math.ceil(2 * bytes / 65536)) * 65536;
+  new Uint8Array(api.memory.buffer, a, 2 * bytes).fill(0x77);
+  exact(api.dotFP4(a, a + bytes, longCount), Math.fround(longCount * 36));
+  console.log(path + " matched all encodings, ties and neighboring FP32 values, bit-packed tails, and FP32/FP64 kernels.");
+}
+
+function checkNaN(code, kind, id) {
+  if (kind === "finite") exact(code, 0);
+  else assert.ok(Number.isNaN(referenceDecode(code, formats[id])));
+}

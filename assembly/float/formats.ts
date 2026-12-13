@@ -1,0 +1,111 @@
+// IEEE binary16 and bfloat16, plus OCP compact interchange encodings.
+export enum FloatFormat {
+  E2M1,
+  E2M3,
+  E3M2,
+  E4M3FN,
+  E5M2,
+  F16,
+  BF16,
+}
+
+@inline export function floatBits(format: FloatFormat): i32 {
+  switch (format) {
+    case FloatFormat.E2M1: return 4;
+    case FloatFormat.E2M3:
+    case FloatFormat.E3M2: return 6;
+    case FloatFormat.E4M3FN:
+    case FloatFormat.E5M2: return 8;
+    case FloatFormat.F16:
+    case FloatFormat.BF16: return 16;
+    default: unreachable();
+  }
+  return 0;
+}
+
+@inline function decode(code: u32, expBits: i32, mantBits: i32, bias: i32, specials: i32): f32 {
+  const sign = (code & (1 << (expBits + mantBits))) << (31 - expBits - mantBits);
+  const expMask = (1 << expBits) - 1;
+  const exponent = (code >> mantBits) & expMask;
+  const mantissa = code & ((1 << mantBits) - 1);
+  if (exponent == 0) {
+    const magnitude = f32(mantissa) * reinterpret<f32>(u32(128 - bias - mantBits) << 23);
+    return reinterpret<f32>(reinterpret<u32>(magnitude) | sign);
+  }
+  if (exponent == expMask) {
+    if (specials == 2) {
+      const fraction = mantissa << (23 - mantBits);
+      return reinterpret<f32>(sign | 0x7f800000 | (fraction != 0 ? fraction | 0x00400000 : 0));
+    }
+    if (specials == 1 && mantissa == 7) return reinterpret<f32>(sign | 0x7fc00000);
+  }
+  return reinterpret<f32>(sign | ((exponent + u32(127 - bias)) << 23) | (mantissa << (23 - mantBits)));
+}
+
+/** Decode a right-aligned interchange code. Bits above the format width are ignored. */
+@inline export function decodeFloat(code: u16, format: FloatFormat): f32 {
+  switch (format) {
+    case FloatFormat.E2M1: return decode(code, 2, 1, 1, 0);
+    case FloatFormat.E2M3: return decode(code, 2, 3, 1, 0);
+    case FloatFormat.E3M2: return decode(code, 3, 2, 3, 0);
+    case FloatFormat.E4M3FN: return decode(code, 4, 3, 7, 1);
+    case FloatFormat.E5M2: return decode(code, 5, 2, 15, 2);
+    case FloatFormat.F16: return decode(code, 5, 10, 15, 2);
+    case FloatFormat.BF16: {
+      const bits = u32(code) << 16;
+      return reinterpret<f32>((bits & 0x7fffffff) > 0x7f800000 ? bits | 0x00400000 : bits);
+    }
+    default: unreachable();
+  }
+  return 0;
+}
+
+// The caller bounds the shift to the 24-bit source significand.
+@inline function roundRight(bits: u32, shift: i32): u32 {
+  return (bits + ((1 << (shift - 1)) - 1) + ((bits >> shift) & 1)) >> shift;
+}
+
+@inline function encode(
+  bits: u32, expBits: i32, mantBits: i32, bias: i32, specials: i32, saturate: bool,
+): u16 {
+  const sign = (bits >> 31) << (expBits + mantBits);
+  const magnitude = bits & 0x7fffffff;
+  const expMask = (1 << expBits) - 1;
+  const infinity = u32(expMask << mantBits);
+  const lastCode = infinity | ((1 << mantBits) - 1);
+  const maxFinite = specials == 2 ? infinity - 1 : specials == 1 ? lastCode - 1 : lastCode;
+  const nan = specials == 2 ? infinity | (1 << (mantBits - 1)) : lastCode;
+  const overflow = saturate || specials == 0 ? maxFinite : specials == 2 ? infinity : nan;
+  if (magnitude >= 0x7f800000) {
+    if (magnitude == 0x7f800000) return u16(sign | overflow);
+    return specials == 0 ? 0 : u16(nan);
+  }
+
+  const exponent = i32(magnitude >> 23) - 127 + bias;
+  const fraction = magnitude & 0x007fffff;
+  if (exponent <= 0) {
+    const shift = 24 - mantBits - exponent;
+    if (shift > 24) return u16(sign);
+    return u16(sign | roundRight(fraction | 0x00800000, shift));
+  }
+  const rounded = (u32(exponent) << mantBits) + roundRight(fraction, 23 - mantBits);
+  return u16(sign | (rounded > maxFinite ? overflow : rounded));
+}
+
+/** Encode with round-to-nearest, ties-to-even. Saturate controls FP8 overflow. */
+@inline export function encodeFloat(value: f32, format: FloatFormat, saturate: bool = true): u16 {
+  const bits = reinterpret<u32>(value);
+  switch (format) {
+    case FloatFormat.E2M1: return encode(bits, 2, 1, 1, 0, true);
+    case FloatFormat.E2M3: return encode(bits, 2, 3, 1, 0, true);
+    case FloatFormat.E3M2: return encode(bits, 3, 2, 3, 0, true);
+    case FloatFormat.E4M3FN: return encode(bits, 4, 3, 7, 1, saturate);
+    case FloatFormat.E5M2: return encode(bits, 5, 2, 15, 2, saturate);
+    case FloatFormat.F16: return encode(bits, 5, 10, 15, 2, false);
+    case FloatFormat.BF16:
+      if ((bits & 0x7fffffff) > 0x7f800000) return u16((bits >> 16) | 0x40);
+      return u16((bits + 0x7fff + ((bits >> 16) & 1)) >> 16);
+    default: unreachable();
+  }
+  return 0;
+}

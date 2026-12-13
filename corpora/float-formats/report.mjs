@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const out = "build/float-formats";
+const results = process.argv[2] ?? join(out, "results");
+const arch = process.argv[3] ?? process.arch;
+const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+const inputHash = hash(join(out, "input.bin"));
+const profiles = ["plain", "simd"];
+const hashes = profiles.map(profile => hash(join(out, "bench", profile + ".wasm")));
+const divisor = new Map([
+  ["fp4Dot", 1], ["fp4Decode", 8], ["bf16Decode", 2], ["bf16Encode", 1],
+  ["fp32Dot", 1], ["fp64Dot", 1],
+]);
+function median(samples) {
+  assert.equal(samples.length, 9);
+  assert.ok(samples.every(value => value > 0 && Number.isFinite(value)));
+  return samples.toSorted((a, b) => a - b)[4];
+}
+const read = (runtime, order, size) =>
+  readFileSync(join(results, `${runtime}-${order}-${size}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
+
+for (const size of [65536, 1048576]) {
+  const calls = (32 * 1048576) / size;
+  for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
+    const orders = ["forward", "reverse"];
+    const captures = orders.map(order => read(runtime, order, size));
+    const wago = runtime === "wago";
+    for (const rows of captures) assert.equal(rows.length, divisor.size * (wago ? 2 : 1));
+    for (const [kernel, scale] of divisor) {
+      const rates = profiles.map((profile, i) => {
+        const times = captures.map((rows, j) => {
+          if (wago) {
+            const row = rows.find(row => row.kernel === kernel && row.name === profile);
+            assert.equal(row.inputSha256, inputHash);
+            assert.equal(row.sha256, hashes[i]);
+            assert.equal(row.order, orders[j]);
+            assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
+            assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+            assert.equal(row.size, size);
+            assert.equal(row.calls, calls);
+            assert.equal(row.medianNS, median(row.samplesNS));
+            return row.medianNS / 1e6;
+          }
+          const row = rows.find(row => row.name === kernel);
+          assert.equal(row.arch, arch);
+          assert.equal(row.engine, engine);
+          assert.equal(row.inputSha256, inputHash);
+          assert.deepEqual(row.moduleSha256, j ? hashes.toReversed() : hashes);
+          assert.equal(row.length, size);
+          assert.equal(row.callsPerRound, calls);
+          return median(row.samples.map(pair => pair[i ^ j]));
+        });
+        return 1000 * size * calls / (scale * 1048576 * Math.sqrt(times[0] * times[1]));
+      });
+      const [scalar, simd] = rates;
+      console.log(JSON.stringify({ arch, engine, kernel, bytes: size / scale, scalar, simd, speedup: simd / scalar }));
+    }
+  }
+}
