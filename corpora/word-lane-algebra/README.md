@@ -40,6 +40,17 @@ checks both halves of each unsigned range and includes the luma
 brightening constant. For the ARM64 V8 luma-brightening build, the
 function's packed integer arithmetic fell from 26 to 22 Wasm instructions.
 
+The current add lowering uses the three high-bit inputs both to detect
+carry-out and to form the saturated result's high bit. The carry mask
+then fills just the low bits. With a constant subtraction, the lane's
+high bit can only survive when the input is in its high half, the
+constant is in its low half, and the low bits subtract without borrowing.
+The luma brightening kernel at `7df9c680` emitted 26 `i64` arithmetic and
+bitwise instructions in the ARM64 V8 SWAR build. The revised kernel emits
+24 with the same count of loads and stores. Run
+`node transform/__tests__/word-saturation.test.mjs` to check general add
+and uniform add/sub against all byte pairs and 128,000 halfword pairs each.
+
 ### Signed saturation with a constant bias
 
 The optimizer also rewrites signed 8- and 16-bit saturating add and

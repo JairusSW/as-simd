@@ -538,9 +538,11 @@ export { v128_swar as lane } from "./fallback";
   const sum = (a & ~top) + (b & ~top);
   // A carry out of a lane's top bit needs two of its three inputs set.
   // The guarded sum supplies the carry into that bit from the lower bits.
-  const carry = ((a & b) | ((a | b) & sum)) & top;
-  const clamp = (carry >> shift) * ((u64(2) << shift) - 1);
-  return (sum ^ ((a ^ b) & top)) | clamp;
+  const inputs = a | b;
+  const carry = ((a & b) | (inputs & sum)) & top;
+  // The output's top bit is set whenever any of the three inputs is set.
+  // With two or three inputs set the lane saturates, so only fill its low bits.
+  return sum | (inputs & top) | (carry - (carry >> shift));
 }
 
 @inline export function saturatingAddUnsigned<T>(
@@ -555,16 +557,22 @@ export { v128_swar as lane } from "./fallback";
 
 @inline function uniformSaturationWord<T, Subtract>(x: u64, bound: u64): u64 {
   const top = laneTop<T>();
+  const shift = sizeof<T>() * 8 - 1;
+  const lowBound = (bound & top) == 0;
   // The bound's top bit is the same in every lane. Selecting the carry or
   // borrow formula at compile time avoids a general two-input comparison.
   if (isBoolean<Subtract>()) {
     const difference = (x | top) - (bound & ~top);
-    const below = ~((bound & top) == 0 ? x | difference : x & difference) & top;
-    return (difference ^ ((x ^ ~bound) & top)) & ~expandLaneFlags<T>(below);
+    const below = ~(lowBound ? x | difference : x & difference) & top;
+    // A difference reaches the high half only when x has a high bit,
+    // the bound does not, and the low bits subtract without borrowing.
+    const high = lowBound ? x & difference & top : 0;
+    return (difference & ~top & ~(below - (below >> shift))) | high;
   }
   const sum = (x & ~top) + (bound & ~top);
-  const above = ((bound & top) == 0 ? x & sum : x | sum) & top;
-  return (sum ^ ((x ^ bound) & top)) | expandLaneFlags<T>(above);
+  const above = (lowBound ? x & sum : x | sum) & top;
+  const high = lowBound ? x & top : top;
+  return sum | high | (above - (above >> shift));
 }
 
 @inline export function uniformSaturation<T, Subtract>(xLo: u64, xHi: u64, bound: u64): u64 {

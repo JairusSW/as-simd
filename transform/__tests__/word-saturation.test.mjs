@@ -8,11 +8,35 @@ const source = dir + "/input.ts";
 writeFileSync(
   source,
   `
+import { lane, uniformSaturation } from "../../assembly/v128/word-memory";
+
 export function sat8(dst: usize, a: usize, b: usize): void {
   v128.store(dst, i8x16.add_sat_u(v128.load(a), v128.load(b)));
 }
 export function sat16(dst: usize, a: usize, b: usize): void {
   v128.store(dst, i16x8.add_sat_u(v128.load(a), v128.load(b)));
+}
+
+export function uniform8(dst: usize, src: usize, value: u32): void {
+  const bound = u64(value) * 0x0101010101010101;
+  const lo = load<u64>(src), hi = load<u64>(src, 8);
+  const add = uniformSaturation<u8, i32>(lo, hi, bound);
+  store<u64>(dst, add);
+  store<u64>(dst, lane.take_hi(), 8);
+  const sub = uniformSaturation<u8, bool>(lo, hi, bound);
+  store<u64>(dst, sub, 16);
+  store<u64>(dst, lane.take_hi(), 24);
+}
+
+export function uniform16(dst: usize, src: usize, value: u32): void {
+  const bound = u64(value) * 0x0001000100010001;
+  const lo = load<u64>(src), hi = load<u64>(src, 8);
+  const add = uniformSaturation<u16, i32>(lo, hi, bound);
+  store<u64>(dst, add);
+  store<u64>(dst, lane.take_hi(), 8);
+  const sub = uniformSaturation<u16, bool>(lo, hi, bound);
+  store<u64>(dst, sub, 16);
+  store<u64>(dst, lane.take_hi(), 24);
 }
 `,
 );
@@ -61,12 +85,15 @@ for (let pair = 0; pair < 65536; pair += 16) {
       memory.setUint8(ptr + 17 + lane, (pair + lane) >>> 8);
     }
     api.sat8(ptr + 35, ptr, ptr + 17);
+    api.uniform8(ptr + 52, ptr, pair >>> 8);
     for (let lane = 0; lane < 16; lane++) {
       const x = pair + lane;
       assert.equal(
         memory.getUint8(ptr + 35 + lane),
         Math.min(255, (x & 255) + (x >>> 8)),
       );
+      assert.equal(memory.getUint8(ptr + 52 + lane), Math.min(255, (x & 255) + (x >>> 8)));
+      assert.equal(memory.getUint8(ptr + 68 + lane), Math.max(0, (x & 255) - (x >>> 8)));
     }
   }
 }
@@ -91,13 +118,17 @@ for (let i = 0; i < 16000; i++) {
       memory.setUint16(ptr + 17 + 2 * lane, y[lane], true);
     }
     api.sat16(ptr + 35, ptr, ptr + 17);
-    for (let lane = 0; lane < 8; lane++)
+    api.uniform16(ptr + 52, ptr, y[0]);
+    for (let lane = 0; lane < 8; lane++) {
       assert.equal(
         memory.getUint16(ptr + 35 + 2 * lane, true),
         Math.min(65535, x[lane] + y[lane]),
       );
+      assert.equal(memory.getUint16(ptr + 52 + 2 * lane, true), Math.min(65535, x[lane] + y[0]));
+      assert.equal(memory.getUint16(ptr + 68 + 2 * lane, true), Math.max(0, x[lane] - y[0]));
+    }
   }
 }
 console.log(
-  "Packed carry saturation matched every byte pair and 128,000 halfword pairs.",
+  "General add and uniform add/sub saturation matched every byte pair and 128,000 halfword pairs each.",
 );
