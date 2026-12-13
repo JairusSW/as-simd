@@ -10,6 +10,7 @@ base=plain
 candidate=simd
 input="$out/input.bin"
 round_bytes=33554432
+runtimes="node bun"
 if [ "${2:-}" = swar ]; then
   suite=float-formats-swar
   modules="$out/decode"
@@ -60,7 +61,7 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
-  fp4-dot|fp4-dot-simd)
+  fp4-dot|fp4-dot-simd|fp4-dot-relaxed)
     suite=float-formats-fp4-dot
     modules="$out/$2"
     results="$out/$2-results"
@@ -68,6 +69,7 @@ case "${2:-}" in
     candidate=packed
     input="$out/fp4-dot-input.bin"
     round_bytes=4194304
+    if [ "$2" = fp4-dot-relaxed ]; then runtimes=node; fi
     export AS_SIMD_BUFFER_PHASE=0
     ;;
   mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar)
@@ -115,7 +117,7 @@ node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot
 for size in 65536 1048576; do
   for order in forward reverse; do
     if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
-    for runtime in node bun; do
+    for runtime in $runtimes; do
       "$runtime" corpora/applications/run.mjs "$modules/$1.wasm" "$modules/$2.wasm" "$input" "$size" "$round_bytes" \
         > "$results/$runtime-$order-$size.jsonl"
     done

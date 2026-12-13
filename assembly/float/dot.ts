@@ -12,16 +12,29 @@ import { loadEightCompactCodes, loadFourFloats, loadFourFP4, widenCompactCodes }
   return i16x8.add(i16x8.extmul_low_i8x16_s(a, b), i16x8.extmul_high_i8x16_s(a, b));
 }
 
-@inline function fp4Products(a: usize, b: usize): v128 {
+@inline function accumulateFP4(a: usize, b: usize, acc: v128): v128 {
   const table = i8x16(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
   const mask = i8x16.splat(15);
   const x = v128.load(a), y = v128.load(b);
+  if (ASC_FEATURE_RELAXED_SIMD && isDefined(AS_SIMD_FP4_RELAXED) && AS_SIMD_FP4_RELAXED == 1) {
+    // Move each right-hand sign to the corresponding left nibble. The
+    // right product operand is then 0..12 in every lane, and neither the
+    // signedness choice nor pairwise saturation can change the result.
+    const magnitude = i8x16(0, 1, 2, 3, 4, 6, 8, 12, 0, 1, 2, 3, 4, 6, 8, 12);
+    const signed = v128.xor(x, v128.and(y, i8x16.splat(<i8>0x88)));
+    const xLo = i8x16.swizzle(table, v128.and(signed, mask));
+    const yLo = i8x16.swizzle(magnitude, v128.and(y, mask));
+    const xHi = i8x16.swizzle(table, i8x16.shr_u(signed, 4));
+    const yHi = i8x16.swizzle(magnitude, i8x16.shr_u(y, 4));
+    const low = i32x4.relaxed_dot_i8x16_i7x16_add_s(xLo, yLo, acc);
+    return i32x4.relaxed_dot_i8x16_i7x16_add_s(xHi, yHi, low);
+  }
   const xLo = i8x16.swizzle(table, v128.and(x, mask));
   const yLo = i8x16.swizzle(table, v128.and(y, mask));
   const xHi = i8x16.swizzle(table, i8x16.shr_u(x, 4));
   const yHi = i8x16.swizzle(table, i8x16.shr_u(y, 4));
   const sums = i16x8.add(pairProducts(xLo, yLo), pairProducts(xHi, yHi));
-  return i32x4.extadd_pairwise_i16x8_s(sums);
+  return i32x4.add(acc, i32x4.extadd_pairwise_i16x8_s(sums));
 }
 
 @inline function fp4LookupFour(codes: u32, table: usize): i32 {
@@ -39,7 +52,7 @@ import { loadEightCompactCodes, loadFourFloats, loadFourFP4, widenCompactCodes }
 
 @inline export function dotFP4Block(a: usize, b: usize): f32 {
   if (ASC_FEATURE_SIMD) {
-    const lanes = fp4Products(a, b);
+    const lanes = accumulateFP4(a, b, i32x4.splat(0));
     const sum = i32x4.extract_lane(lanes, 0) + i32x4.extract_lane(lanes, 1)
       + i32x4.extract_lane(lanes, 2) + i32x4.extract_lane(lanes, 3);
     return f32(sum) * 0.25;
@@ -61,7 +74,7 @@ export function dotFP4(a: usize, b: usize, count: usize): f32 {
       const groups = (count >> 5) < 262144 ? count >> 5 : 262144;
       let acc = i32x4.splat(0);
       for (let i: usize = 0; i < groups; ++i) {
-        acc = i32x4.add(acc, fp4Products(a, b));
+        acc = accumulateFP4(a, b, acc);
         a += 16;
         b += 16;
       }

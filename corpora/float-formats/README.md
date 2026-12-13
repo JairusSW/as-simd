@@ -79,19 +79,21 @@ fused multiply-add or a reordered reduction. The build checks SIMD-free
 modules with SIMD features disabled in the validator and exercises the
 as-simd transform entry point. [WebAssembly Core Specification, numeric semantics](https://www.w3.org/TR/wasm-core/).
 
-The same checks run in Node (V8) or Bun (JavaScriptCore). After the build,
-use this command sequence to compare Wago's packed conversion output
-directly with all 524,288 expected OFP8 bytes per module.
+The strict checks run in Node (V8) or Bun (JavaScriptCore). The Bun
+build used here supports standard SIMD. After the build, use this
+command sequence to compare Wago's packed conversion output directly
+with all 524,288 expected OFP8 bytes per module and check every pair
+of FP4 codes in a dot product.
 
- ```sh
+```sh
 out=build/float-formats
 set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm"
 bun corpora/float-formats/check.mjs "$@"
 bun corpora/float-formats/check-mx.mjs "$@"
 AS_SIMD_OFP8_VECTORS="$out/ofp8-vectors.bin" node corpora/float-formats/check.mjs "$@"
-sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-ofp8" corpora/float-formats/check-ofp8-wago.go
-"$out/wago-ofp8/wago" "$out/ofp8-vectors.bin" "$@"
- ```
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-formats/check-wago.go
+"$out/wago-float/wago" "$out/ofp8-vectors.bin" "$@" "$out/relaxed.wasm"
+```
 
 ## Benchmark
 
@@ -635,6 +637,21 @@ done
 
 Extract the archive and direct the reporter to the two extracted
 `*-results` directories to replay the measurements.
+
+### Exact FP4 products with relaxed SIMD
+
+Enable the experimental path with `--enable relaxed-simd --use AS_SIMD_FP4_RELAXED=1`.
+It moves the right-hand sign into the left operand before converting each
+nibble to an integer. The right operand is always between 0 and 12. Every
+adjacent product pair fits within ±288, so the relaxed instruction makes
+the same integer calculation on every compliant runtime. This preserves
+the exact E2M1 dot and the existing MX accumulation order. The standard
+SIMD and SWAR schedules remain the default. [WebAssembly relaxed integer dot semantics](https://github.com/WebAssembly/relaxed-simd/blob/main/proposals/relaxed-simd/Overview.md#relaxed-integer-dot-product).
+
+`npm run test:float` runs the full relaxed FP4 and MX checks on V8.
+Run the Wago checker above against the same relaxed module. To compare
+against standard SIMD on V8 and Wago, build with `build-fp4-dot.sh` and
+use `fp4-dot-relaxed` with the same measurement and report commands.
 
 ### Lookup widening for SIMD-free packed dots
 

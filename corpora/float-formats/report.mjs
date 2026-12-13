@@ -10,7 +10,8 @@ const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
 const compactDots = process.argv[4] === "compact-dots";
 const fp8Convert = /^fp8-convert(?:-simd|-swar)?$/.test(process.argv[4] ?? "");
-const fp4Dot = ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
+const fp4Relaxed = process.argv[4] === "fp4-dot-relaxed";
+const fp4Dot = fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
 const mxDecode = /^mx-decode-(?:simd|swar)$/.test(process.argv[4] ?? "");
@@ -78,6 +79,7 @@ function inputBytes(kernel, size, scale) {
 for (const size of [65536, 1048576]) {
   const calls = ((compactDots || fp4Dot || convert || mx || dotLookup || fp16 || fp8Convert ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
+    if (fp4Relaxed && runtime === "bun") continue;
     const orders = ["forward", "reverse"];
     const captures = orders.map(order => read(runtime, order, size));
     const wago = runtime === "wago";
@@ -112,7 +114,8 @@ for (const size of [65536, 1048576]) {
         return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
       });
       const [baseline, candidate] = rates;
-      const throughputs = packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, packed: candidate } :
+      const throughputs = fp4Relaxed ? { simd: baseline, relaxed: candidate } :
+        packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, packed: candidate } :
         swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
       console.log(JSON.stringify({ arch, engine, kernel, bytes,
         ...throughputs, speedup: candidate / baseline }));
