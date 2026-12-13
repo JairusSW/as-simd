@@ -5,26 +5,68 @@ import { join } from "node:path";
 
 const [receipts] = process.argv.slice(2);
 assert.ok(receipts);
-const root = "build/inline-ctz";
+const width = process.env.AS_SIMD_CTZ_WIDTH ?? "64";
+assert.ok(width === "32" || width === "64");
+const candidate = process.env.AS_SIMD_CTZ_PROFILE ?? "1";
+assert.ok(candidate === "1" || (width === "32" && candidate === "halfword"));
+const root = width === "32" ? "build/inline-ctz32" : "build/inline-ctz";
 const classic = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const inputs = join(classic, "upstream/assembly/__benches__/payloads");
 const classicFixtures = ["canada.min", "canada.pretty", "twitter.min", "citm_catalog.min"];
 const digitFixtures = ["canada", "canada_pretty", "long_numbers", "mixed_numbers", "poet", "twitter"];
-const files = ["utf-seeds", "utf-documents", ...classicFixtures.map(x => `classic-${x}`),
+const files = [...(candidate === "1" ? ["utf-seeds", "utf-documents"] : []), ...classicFixtures.map(x => `classic-${x}`),
   ...digitFixtures.map(x => `digits-${x}`)];
 const orders = ["forward", "reverse"];
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const geometric = (a, b) => Math.sqrt(a * b);
 const read = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(samples) {
   assert.equal(samples.length, 9);
   assert.ok(samples.every(x => Number.isFinite(x) && x > 0));
   return samples.toSorted((a, b) => a - b)[4];
 }
-const geometric = (a, b) => Math.sqrt(a * b);
+
+if (width === "32" && candidate === "1") {
+  const hashes = [0, 1].map(mode => hash(readFileSync(join(root, `match-${mode}.wasm`))));
+  function middle(samples) {
+    assert.equal(samples.length, 12);
+    assert.ok(samples.every(x => Number.isFinite(x) && x > 0));
+    const sorted = samples.toSorted((a, b) => a - b);
+    return (sorted[5] + sorted[6]) / 2;
+  }
+  for (const tier of ["default", "turbofan"]) {
+    const [forward, reverse] = orders.map(order => read(`match-${tier}-${order}`));
+    assert.equal(forward.length, 18);
+    assert.equal(reverse.length, 18);
+    for (const [i, first] of forward.entries()) {
+      const { length, hit, name } = first;
+      const scanned = hit < 0 ? length : hit + 16;
+      const calls = Math.min(100000, Math.ceil(16777216 / scanned));
+      const observations = [first, reverse[i]].map((row, order) => {
+        assert.equal(row.arch, "arm64");
+        assert.equal(row.runtimeFlags.includes("--no-liftoff"), tier === "turbofan");
+        assert.equal(row.name, name);
+        assert.equal(row.length, length);
+        assert.equal(row.hit, hit);
+        assert.equal(row.rounds, calls);
+        assert.deepEqual(row.moduleSha256, order ? hashes.toReversed() : hashes);
+        const ratio = middle(row.samples.map(([a, b]) => a / b));
+        assert.equal(row.median, ratio);
+        const rates = [order, 1 - order].map(j =>
+          scanned * calls * 1000 / (1048576 * middle(row.samples.map(pair => pair[j]))));
+        return { rates, ratio: order ? 1 / ratio : ratio };
+      });
+      const [controlMiBps, inlineMiBps] = [0, 1].map(j => geometric(...observations.map(row => row.rates[j])));
+      const pairedRatios = observations.map(row => row.ratio);
+      console.log(JSON.stringify({ suite: "match", name, tier, length, hit, controlMiBps, inlineMiBps,
+        pairedRatio: geometric(...pairedRatios), pairedRatios }));
+    }
+  }
+}
 for (const file of files) {
   const [suite, fixture] = file.split(/-(.*)/);
   const family = suite === "classic" ? fixture.split(".")[0] : suite;
-  const hashes = [0, 1].map(mode => hash(readFileSync(join(root, `${family}-${mode}.wasm`))));
+  const hashes = ["0", candidate].map(mode => hash(readFileSync(join(root, `${family}-${mode}.wasm`))));
   const captures = orders.map(order => read(`${file}-${order}`));
   assert.equal(captures[0].length, suite === "utf" ? (fixture === "documents" ? 6 : 14) : suite === "classic" ? 3 : 1);
   assert.equal(captures[0].length, captures[1].length);

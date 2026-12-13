@@ -54,3 +54,56 @@ node corpora/inline-ctz/report.mjs "$out"
 
 Extract the raw archive into the results directory to replay the timings.
 The reporter checks recorded input and module hashes against the local build.
+
+## 32-bit count experiments
+
+The ARM64 V8 helper also appears for `i32.ctz`. The same identity works
+at 32 bits, including the empty value. `AS_SIMD_INLINE_CTZ32=1` inlines
+every 32-bit count. `AS_SIMD_INLINE_CTZ32=halfword` limits the rewrite
+to counts that directly consume an `i16x8.bitmask`. It preserves a
+local assignment when the original program uses the mask elsewhere.
+Both experiments retain the default 64-bit lowering.
+
+| V8 on M4 Max | All 32-bit counts | Halfword bitmasks |
+| --- | ---: | ---: |
+| Long-integer JSON scan | +16.4% | +15.0% |
+| Poet JSON scan | +8.2% | +6.1% |
+| Mixed-number JSON scan | −2.6% | −3.8% |
+| Classic Canada minified serialization | +5.5% | +1.1% |
+| Classic CITM minified validation | −4.3% | −4.0% |
+
+These are paired median ratios against the same 64-bit-only control.
+Both schedules slowed CITM validation in both process orders, so both
+remain opt-in. The blanket sweep also covers short text searches in
+normal V8 and forced TurboFan, along with both SIMD-free UTF conversion
+directions. The captures include host and power snapshots.
+
+[All counts and short text searches](results/arm64-32) ·
+[Halfword bitmask experiment](results/arm64-32-halfword)
+
+To replay each archive, extract it into a separate results directory
+and set `AS_SIMD_CTZ_WIDTH=32`. Set `AS_SIMD_CTZ_PROFILE=halfword` for
+the halfword archive. These settings apply to the builder and reporter.
+
+```sh
+export AS_SIMD_CTZ_WIDTH=32
+sh corpora/inline-ctz/run.sh prepare
+for family in utf digits match canada twitter citm_catalog; do
+  sh corpora/inline-ctz/run.sh build "$family"
+done
+sh corpora/inline-ctz/run.sh verify
+out=build/inline-ctz32/results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 V8 inline 32-bit counts' -- \
+  sh corpora/inline-ctz/run.sh measure "$out"
+node corpora/inline-ctz/report.mjs "$out"
+
+export AS_SIMD_CTZ_PROFILE=halfword
+for family in digits canada twitter citm_catalog; do
+  sh corpora/inline-ctz/run.sh build "$family"
+done
+sh corpora/inline-ctz/run.sh verify
+out=build/inline-ctz32/halfword-results
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 V8 inline halfword-mask counts' -- \
+  sh corpora/inline-ctz/run.sh measure "$out"
+node corpora/inline-ctz/report.mjs "$out"
+```
