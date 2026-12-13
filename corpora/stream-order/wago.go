@@ -87,7 +87,7 @@ func main() {
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
 			os.Args[5] == "adler-scan" || os.Args[5] == "zlib-forward")
 	constantDots := len(os.Args) == 6 &&
-		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "signed-byte-dots" ||
+		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "constant-byte-dot-scratch" || os.Args[5] == "signed-byte-dots" ||
 			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs" || os.Args[5] == "word-constant-byte-pairs")
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
@@ -354,8 +354,11 @@ func main() {
 		case "guarded-byte-dots":
 			profiles = []string{"relaxed", "guard"}
 			kernels = []string{"quantizedPairs", "quantizedQuads"}
-		case "constant-byte-dots":
+		case "constant-byte-dots", "constant-byte-dot-scratch":
 			profiles = []string{"plain", "native", "direct", "control", "hand", "auto"}
+			if suite == "constant-byte-dot-scratch" {
+				profiles = []string{"auto", "private", "hand"}
+			}
 			kernels = []string{"stereoPairs", "adjacentContrast", "asymmetricPairs", "accumulateFourTaps", "unsignedPairs"}
 		case "signed-byte-dots":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}

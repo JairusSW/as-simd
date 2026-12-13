@@ -79,6 +79,7 @@ const suiteProfiles = {
   "constant-byte-pairs": ["plain", "control", "hand", "auto"],
   "native-byte-differences": ["plain", "control", "auto"],
   "signed-byte-dots": ["plain", "direct", "control", "hand", "auto"],
+  "constant-byte-dot-scratch": ["auto", "private", "hand"],
   "constant-byte-dots": ["plain", "native", "direct", "control", "hand", "auto"],
   "constant-halfword-dots": ["plain", "control", "auto", "hand"],
   "biased-halfword-dots": ["plain", "control", "auto", "hand"],
@@ -109,7 +110,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|equal-input-maps|word-scratch-cohort|word-midpoints|word-residuals|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|equal-input-maps|word-scratch-cohort|word-midpoints|word-residuals|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -117,7 +118,8 @@ for (const file of readdirSync(receipts)) {
   const size = Number(bytes);
   const byteDifferences = suite === "native-byte-differences";
   const constantPairs = suite.endsWith("constant-byte-pairs");
-  const constantDots = suite === "constant-byte-dots" || suite === "signed-byte-dots" || byteDifferences || constantPairs;
+  const byteDotScratch = suite === "constant-byte-dot-scratch";
+  const constantDots = byteDotScratch || suite === "constant-byte-dots" || suite === "signed-byte-dots" || byteDifferences || constantPairs;
   const groupedPopcounts = suite === "word-grouped-popcount" || suite.startsWith("word-wide-popcount");
   const stereoStores = suite === "stereo-byte-stores" || suite === "stereo-halfword-stores";
   const wordRouting = suite === "channel-shuffle" || suite === "word-stride4-gather";
@@ -129,7 +131,7 @@ for (const file of readdirSync(receipts)) {
     (magnitude || rotatedFingerprint || wordRouting || suite === "native-stereo-shuffles" || suite === "native-channel-interleave" || suite === "native-quad-channels" || stereoStores) ? 8388608 : constantDots || groupedPopcounts ? 16777216 : 33554432) / size);
   const engine = wago || (js === "node" ? "v8" : "jsc");
   const compact = suite === "stream-pipeline-compact";
-  const byteDots = suite.endsWith("byte-dots") || byteDifferences || constantPairs;
+  const byteDots = byteDotScratch || suite.endsWith("byte-dots") || byteDifferences || constantPairs;
   const halfwordDots = suite.endsWith("-halfword-dots") || suite.endsWith("narrow-words") || suite.startsWith("q15-") ||
     suite.startsWith("widened-") || suite === "signed-uniform-saturation" || suite === "uniform-clamp-levels";
   const guardedDots = suite === "guarded-byte-dots";
@@ -154,7 +156,7 @@ for (const file of readdirSync(receipts)) {
   const selected = suite === "alignment-selected" || suite === "alignment-width";
   const unary = suite === "alignment-unary";
   const phased = anchor || inPlace || selected || unary || rotatedFingerprint ||
-    suite === "native-magnitude-compose" || suite === "equal-input-maps" || suite === "word-scratch-cohort" || residuals || suite.endsWith("-alignment");
+    suite === "native-magnitude-compose" || suite === "equal-input-maps" || suite === "word-scratch-cohort" || residuals || byteDotScratch || suite.endsWith("-alignment");
   const outputAlias = inPlace ? "first-input" : process.env.AS_SIMD_OUTPUT_ALIAS;
   const inputAlias = suite === "equal-input-maps" ? process.env.AS_SIMD_INPUT_ALIAS : undefined;
   if (anchor) assert.ok(Number.isInteger(skew) && skew >= 0 && skew < 16 &&
@@ -198,8 +200,8 @@ for (const file of readdirSync(receipts)) {
       (suite === "stream-ternary" && arch === "arm64" && engine === "v8");
     const signHand = suite === "word-sign-loop" && ["lanes-hand", "end-hand"].includes(profile);
     assert.ok((profiles.includes(profile) && profile !== "control") || signHand ||
-      ((suite === "equal-input-maps" || suite === "word-midpoints" || residuals) && profile === "auto-hand") ||
-      ((suite === "word-constant-byte-pairs" || suite === "bitmap-map-count-word") && profile === "private") ||
+      ((suite === "equal-input-maps" || suite === "word-midpoints" || residuals || byteDotScratch) && profile === "auto-hand") ||
+      ((suite === "word-constant-byte-pairs" || byteDotScratch || suite === "bitmap-map-count-word") && profile === "private") ||
       (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)) ||
       (ternaryPreset && ["auto", "auto-hand"].includes(profile)) ||
       (suite === "chacha-interleave" && profile === "interleave-hand"));
@@ -208,7 +210,7 @@ for (const file of readdirSync(receipts)) {
       profile === "private" && suite !== "word-scratch-cohort" ? ["auto", "private"] :
       suite === "affine-counts-preset" ? ["handwide", profile] :
       strictDots ? ["relaxed", profile] : compact ? ["pipeline4", profile] :
-      profile === "auto-hand" ? ["hand", "auto"] :
+      profile === "auto-hand" ? ["hand", byteDotScratch ? "private" : "auto"] :
       profile === "interleave-hand" ? ["two", "interleave"] :
       ["control", profile === "control-repeat" ? "control" : profile];
     const hashes = comparison.map(moduleHash);
@@ -218,7 +220,7 @@ for (const file of readdirSync(receipts)) {
       for (const [row, orderHashes] of [[a, hashes], [b, [...hashes].reverse()]]) {
         assert.equal(row.arch, arch);
         assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
-        if (byteDots && suite !== "signed-byte-dots" && !byteDifferences && !constantPairs && engine === "jsc")
+        if (byteDots && suite !== "signed-byte-dots" && !byteDotScratch && !byteDifferences && !constantPairs && engine === "jsc")
           assert.equal(row.jscWasmRelaxedSIMD, "1");
         assert.equal(row.inputSha256, inputHash);
         if (phased) assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);

@@ -2,9 +2,10 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
+root=${AS_SIMD_CONSTANT_DOT_MODULES:-build/constant-byte-dots}
 asc=node_modules/.bin/asc
 for engine in v8 jsc wago; do
-  out="build/constant-byte-dots/$arch/$engine"
+  out="$root/$arch/$engine"
   mkdir -p "$out"
   for profile in plain native direct control hand auto; do
     fixture=corpora/dot/constant.ts
@@ -39,7 +40,7 @@ for engine in v8 jsc wago; do
   node corpora/stream-order/traps.mjs "$out"/dot-*.wasm
 done
 
-live="build/constant-byte-dots/$arch/live"
+live="$root/$arch/live"
 mkdir -p "$live"
 for dot in 0 1; do
   AS_SIMD_TARGET="$arch" AS_SIMD_WORD_ARITHMETIC=1 AS_SIMD_WORD_BYTE_DOT="$dot" \

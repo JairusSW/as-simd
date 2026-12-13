@@ -457,3 +457,50 @@ Set `AS_SIMD_WORD_NARROW32=0` to disable these rewrites,
 narrowing. Reuse the halfword build and measure commands above
 with `AS_SIMD_HALFWORD_SUITE=narrow-shifts` or `narrow` and a
 separate results directory.
+
+### Scratch proof across no-op instructions
+
+The packed byte-dot module includes an empty fallback function after
+optimization. Binaryen's JavaScript expression-info decoder throws for
+its no-op body. The scratch proof now handles that instruction before
+calling the decoder. This allows the existing proof to remove
+18 scratch accesses from the five-filter module. Reads that might
+observe a previous invocation's scratch value still keep the global.
+
+The focused build compiles plain SIMD, tuned SIMD, direct fallback,
+handwritten SWAR, and the packed transform. The timing pairs compare the
+fixed transform with the previous automatic build and handwritten SWAR.
+`AS_SIMD_WORD_SCRATCH=expose` reproduces the previous automatic Wasm
+byte for byte for these five filters. The build checks exact outputs,
+overlaps, stores preceding traps, and scratch values visible across calls.
+
+```sh
+npm run build:transform
+root=build/constant-byte-dot-scratch
+sh corpora/dot/inline-scratch.sh build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/inline-wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed byte-dot scratch proof' -- \
+  sh corpora/dot/inline-scratch.sh measure build/twitter.min.json "$root/inline-wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  build/twitter.min.json "$root/inline-scratch-results"
+```
+
+At 1 MiB on M4 Max, the unsigned pixel filter reached the following
+rates in input MiB/s. The last column is the geometric-mean speedup
+across all five filters at that size.
+
+| Runtime | Previous automatic | Fixed automatic | Pixel filter speedup | Five-filter speedup |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 19,930 | 22,590 | 1.13× | 1.12× |
+| JavaScriptCore | 9,246 | 24,553 | 2.66× | 1.66× |
+| Wago | 13,204 | 14,218 | 1.08× | 1.04× |
+
+The JavaScriptCore pixel filter reached 0.96× handwritten SWAR in its
+direct pair. The four-tap accumulator was about 5% slower than the
+previous automatic build on both JavaScript engines at 64 KiB.
+The M4 ran on AC power with background virtualization and indexing.
+[Rates for all filters and both sizes](inline-scratch-results/arm64.jsonl),
+[raw samples and module hashes](inline-scratch-results/arm64.tar.gz).
+
+Extract the archive and pass its `inline-scratch-results` directory
+to the report command to verify the results against fresh builds.
