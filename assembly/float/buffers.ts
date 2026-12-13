@@ -1,9 +1,8 @@
-import { FloatFormat, decodeFloat, encodeFloat, floatBits, fp4FloatBits } from "./formats";
-import { quietNaNs } from "./vector";
+import { FloatFormat, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
+import { encodeFourFloats, loadFourFloats, quietNaNs } from "./vector";
 
 /** Convert packed little-endian interchange values to FP32. */
 export function decodeFloats(dst: usize, src: usize, count: usize, format: FloatFormat): void {
-  const width = floatBits(format);
   if (format == FloatFormat.BF16) {
     if (ASC_FEATURE_SIMD) {
       while (count >= 8) {
@@ -31,12 +30,6 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
     if (count != 0) store<f32>(dst, decodeFloat(load<u16>(src), FloatFormat.BF16));
     return;
   }
-  if (width == 16) {
-    for (let i: usize = 0; i < count; ++i)
-      store<f32>(dst + 4 * i, decodeFloat(load<u16>(src + 2 * i), format));
-    return;
-  }
-
   if (format == FloatFormat.E2M1) {
     if (ASC_FEATURE_SIMD) while (count >= 16) {
       const input = v128.load64_zero(src);
@@ -68,29 +61,39 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
     return;
   }
 
+  switch (format) {
+    case FloatFormat.E2M3: decodeGroups(dst, src, count, FloatFormat.E2M3); return;
+    case FloatFormat.E3M2: decodeGroups(dst, src, count, FloatFormat.E3M2); return;
+    case FloatFormat.E4M3FN: decodeGroups(dst, src, count, FloatFormat.E4M3FN); return;
+    case FloatFormat.E5M2: decodeGroups(dst, src, count, FloatFormat.E5M2); return;
+    case FloatFormat.F16: decodeGroups(dst, src, count, FloatFormat.F16); return;
+    default: unreachable();
+  }
+}
+
+@inline function decodeGroups(dst: usize, src: usize, count: usize, format: FloatFormat): void {
+  const width = floatBits(format);
   const bytes = usize(width >> 1);
-  const mask = (1 << width) - 1;
   while (count >= 4) {
-    const word = loadGroup(src, width);
-    const x = decodeFloat(u16(word & mask), format);
-    const y = decodeFloat(u16((word >> width) & mask), format);
-    const z = decodeFloat(u16((word >> (2 * width)) & mask), format);
-    const w = decodeFloat(u16(word >> (3 * width)), format);
-    if (ASC_FEATURE_SIMD) v128.store(dst, f32x4(x, y, z, w));
+    if (ASC_FEATURE_SIMD) v128.store(dst, loadFourFloats(src, format, true));
     else {
-      store<f32>(dst, x);
-      store<f32>(dst, y, 4);
-      store<f32>(dst, z, 8);
-      store<f32>(dst, w, 12);
+      const word = loadFourCodes(src, width);
+      store<f32>(dst, decodeFloat(u16(word), format));
+      store<f32>(dst, decodeFloat(u16(word >> width), format), 4);
+      store<f32>(dst, decodeFloat(u16(word >> (2 * width)), format), 8);
+      store<f32>(dst, decodeFloat(u16(word >> (3 * width)), format), 12);
     }
     src += bytes;
     dst += 16;
     count -= 4;
   }
-  if (count != 0) {
+  if (width == 16) {
+    for (let i: usize = 0; i < count; ++i)
+      store<f32>(dst + 4 * i, decodeFloat(load<u16>(src + 2 * i), format));
+  } else if (count != 0) {
     const word = loadTail(src, count, width);
     for (let i = 0; i < i32(count); ++i)
-      store<f32>(dst + usize(4 * i), decodeFloat(u16((word >> (i * width)) & mask), format));
+      store<f32>(dst + usize(4 * i), decodeFloat(u16(word >> (i * width)), format));
   }
 }
 
@@ -98,12 +101,26 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
 export function encodeFloats(
   dst: usize, src: usize, count: usize, format: FloatFormat, saturate: bool = true,
 ): void {
+  switch (format) {
+    case FloatFormat.E2M1: encodeGroups(dst, src, count, FloatFormat.E2M1, true); return;
+    case FloatFormat.E2M3: encodeGroups(dst, src, count, FloatFormat.E2M3, true); return;
+    case FloatFormat.E3M2: encodeGroups(dst, src, count, FloatFormat.E3M2, true); return;
+    case FloatFormat.E4M3FN: encodeGroups(dst, src, count, FloatFormat.E4M3FN, saturate); return;
+    case FloatFormat.E5M2: encodeGroups(dst, src, count, FloatFormat.E5M2, saturate); return;
+    case FloatFormat.F16: encodeGroups(dst, src, count, FloatFormat.F16, false); return;
+    case FloatFormat.BF16: encodeGroups(dst, src, count, FloatFormat.BF16, false); return;
+    default: unreachable();
+  }
+}
+
+@inline function encodeGroups(dst: usize, src: usize, count: usize, format: FloatFormat, saturate: bool): void {
   const width = floatBits(format);
   if (width == 16) {
-    if (ASC_FEATURE_SIMD && format == FloatFormat.BF16) {
+    if (ASC_FEATURE_SIMD) {
       while (count >= 8) {
-        const low = roundBF16(v128.load(src));
-        const high = roundBF16(v128.load(src, 16));
+        const x = v128.load(src), y = v128.load(src, 16);
+        const low = format == FloatFormat.BF16 ? roundBF16(x) : encodeFourFloats(x, format, saturate);
+        const high = format == FloatFormat.BF16 ? roundBF16(y) : encodeFourFloats(y, format, saturate);
         v128.store(dst, i16x8.narrow_i32x4_u(low, high));
         src += 32;
         dst += 16;
@@ -117,11 +134,23 @@ export function encodeFloats(
 
   const bytes = usize(width >> 1);
   while (count >= 4) {
-    const x = u32(encodeFloat(load<f32>(src), format, saturate));
-    const y = u32(encodeFloat(load<f32>(src, 4), format, saturate));
-    const z = u32(encodeFloat(load<f32>(src, 8), format, saturate));
-    const w = u32(encodeFloat(load<f32>(src, 12), format, saturate));
-    const word = x | (y << width) | (z << (2 * width)) | (w << (3 * width));
+    let word: u32;
+    if (ASC_FEATURE_SIMD) {
+      const codes = encodeFourFloats(v128.load(src), format, saturate);
+      if (width == 8) {
+        word = u32(i32x4.extract_lane(i8x16.shuffle(codes, codes, 0, 4, 8, 12, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0), 0));
+      } else {
+        word = u32(i32x4.extract_lane(codes, 0) | (i32x4.extract_lane(codes, 1) << width) |
+          (i32x4.extract_lane(codes, 2) << (2 * width)) | (i32x4.extract_lane(codes, 3) << (3 * width)));
+      }
+    } else {
+      const x = u32(encodeFloat(load<f32>(src), format, saturate));
+      const y = u32(encodeFloat(load<f32>(src, 4), format, saturate));
+      const z = u32(encodeFloat(load<f32>(src, 8), format, saturate));
+      const w = u32(encodeFloat(load<f32>(src, 12), format, saturate));
+      word = x | (y << width) | (z << (2 * width)) | (w << (3 * width));
+    }
     if (width == 8) store<u32>(dst, word);
     else {
       store<u16>(dst, u16(word));
@@ -148,12 +177,6 @@ export function encodeFloats(
   const bias = i32x4.add(i32x4.splat(0x7fff), v128.and(upper, i32x4.splat(1)));
   const rounded = i32x4.shr_u(i32x4.add(bits, bias), 16);
   return v128.bitselect(v128.or(upper, i32x4.splat(0x40)), rounded, nan);
-}
-
-@inline function loadGroup(src: usize, width: i32): u32 {
-  if (width == 8) return load<u32>(src);
-  const low = u32(load<u16>(src));
-  return width == 6 ? low | (u32(load<u8>(src, 2)) << 16) : low;
 }
 
 @inline function loadTail(src: usize, count: usize, width: i32): u32 {

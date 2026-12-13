@@ -9,6 +9,12 @@ export enum FloatFormat {
   BF16,
 }
 
+@inline export function loadFourCodes(ptr: usize, width: i32): u64 {
+  if (width == 16) return load<u64>(ptr);
+  if (width == 8) return load<u32>(ptr);
+  return u32(load<u16>(ptr)) | (u32(load<u8>(ptr, 2)) << 16);
+}
+
 @inline export function fp4FloatBits(code: u32): u32 {
   // The two lookup constants contain the upper bytes of the binary32 magnitude.
   const shift = (code & 7) << 3;

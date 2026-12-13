@@ -70,6 +70,14 @@ for (const path of process.argv.slice(2)) {
     const max = kind === "ieee" ? signBit - (1 << fractionBits) - 1 : kind === "fn" ? signBit - 2 : signBit - 1;
     exact(api.floatBits(id), width);
     const codes = Array.from({ length: 1 << width }, (_, i) => i);
+    let bulk = [];
+    function checkBulkEncode(saturate) {
+      bulk.forEach(([value], i) => data.setFloat32(src + 4 * i, value, true));
+      call("encodeFloats", dst, src, bulk.length, id, saturate);
+      const expected = pack(bulk.map(([, code]) => code), width);
+      assert.deepEqual(memory.slice(dst, dst + expected.length), expected, "bulk " + spec[0]);
+      bulk = [];
+    }
     for (const code of codes) {
       const expected = referenceDecode(code, spec);
       exact(api.decodeFloat(code, id), expected);
@@ -85,14 +93,19 @@ for (const path of process.argv.slice(2)) {
         const sign = negative ? signBit : 0;
         const signed = negative ? -value : value;
         exact(call("encodeFloat", signed, id, false), sign | code);
+        bulk.push([signed, sign | code]);
         if (code === max) continue;
         const midpoint = (value + referenceDecode(code + 1, spec)) / 2;
         for (const [delta, expected] of [[-1, code], [0, code + (code & 1)], [1, code + 1]]) {
           const rounded = fromBits(toBits(midpoint) + delta);
-          exact(call("encodeFloat", negative ? -rounded : rounded, id, false), sign | expected);
+          const input = negative ? -rounded : rounded;
+          exact(call("encodeFloat", input, id, false), sign | expected);
+          bulk.push([input, sign | expected]);
         }
       }
+      if (bulk.length >= 2048) checkBulkEncode(false);
     }
+    if (bulk.length) checkBulkEncode(false);
 
     for (const negative of [false, true]) for (const sat of [false, true]) {
       const sign = negative ? signBit : 0;
@@ -104,6 +117,11 @@ for (const path of process.argv.slice(2)) {
       exact(call("encodeFloat", negative ? -0 : 0, id, sat), sign);
     }
     checkNaN(call("encodeFloat", NaN, id, false), kind, id);
+    for (const sat of [false, true]) {
+      const values = [NaN, Infinity, -Infinity, -0, 0, 2.5, -6.25, 9e30, -9e30, 4e-40, -4e-40, 1];
+      bulk = values.map(value => [value, call("encodeFloat", value, id, sat)]);
+      checkBulkEncode(sat);
+    }
     if (id >= 3) {
       const last = referenceDecode(max, spec);
       const overflow = last + (last - referenceDecode(max - 1, spec)) / 2;
@@ -115,7 +133,15 @@ for (const path of process.argv.slice(2)) {
     const packed = width === 16 ? Uint8Array.from(codes.flatMap(x => [x & 255, x >>> 8])) : pack(codes, width);
     memory.set(packed, src);
     call("decodeFloats", dst, src, codes.length, id);
-    for (const code of codes) exact(data.getFloat32(dst + 4 * code, true), referenceDecode(code, spec));
+    for (const code of codes) {
+      const expected = referenceDecode(code, spec);
+      exact(data.getFloat32(dst + 4 * code, true), expected);
+      if (Number.isNaN(expected)) {
+        const sign = code & signBit ? 0x80000000 : 0;
+        const payload = kind === "fn" ? 0 : (code & ((1 << fractionBits) - 1)) << (23 - fractionBits);
+        exact(data.getUint32(dst + 4 * code, true), (sign | 0x7fc00000 | payload) >>> 0);
+      }
+    }
 
     if (id !== 0) {
       // Exercise the widening used by dotPacked on every code, including

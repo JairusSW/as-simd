@@ -1,4 +1,4 @@
-import { FloatFormat, decodeFloat, floatBits } from "./formats";
+import { FloatFormat, decodeFloat, floatBits, loadFourCodes } from "./formats";
 import { loadFourFloats } from "./vector";
 
 @inline function fp4Twice(code: u32): i32 {
@@ -58,12 +58,6 @@ export function dotFP4(a: usize, b: usize, count: usize): f32 {
   return decodeFloat(u16((word >> shift) & ((1 << width) - 1)), format);
 }
 
-@inline function packedFour(ptr: usize, width: i32): u64 {
-  if (width == 16) return load<u64>(ptr);
-  if (width == 8) return load<u32>(ptr);
-  return u32(load<u16>(ptr)) | (u32(load<u8>(ptr, 2)) << 16);
-}
-
 /** Dot product of packed values, accumulated in FP32. */
 export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat): f32 {
   switch (format) {
@@ -98,7 +92,7 @@ export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat)
     w = f32x4.extract_lane(acc, 3);
   } else {
     for (; count - i >= 4; i += 4) {
-      const lo = packedFour(left, width), hi = packedFour(right, width);
+      const lo = loadFourCodes(left, width), hi = loadFourCodes(right, width);
       // Decoding ignores bits above the format width, including later lanes.
       x += decodeFloat(u16(lo), format) * decodeFloat(u16(hi), format);
       y += decodeFloat(u16(lo >> width), format) * decodeFloat(u16(hi >> width), format);
