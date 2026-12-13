@@ -17,6 +17,7 @@ const nativeSchedules = {
   "batch-partial-boundary": ["target-control", "hand-partial", "auto-partial"],
   "batch-pair": ["target-control", "hand-pair", "pair-exact", "pair-packed", "auto-pair"],
   "batch-pair-tail": ["target-control", "hand-pair", "tail-prefix", "tail-suffix"],
+  "batch-parents": ["target-control", "parent-pair", "parent-columns"],
   "batch-three": ["target-control", "hand-three", "auto-three"],
   columns: ["lane-loads", "message-shuffle", "stationary-b"],
   "columns-auto": ["lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"],
@@ -65,6 +66,8 @@ const columns = ["columns", "columns-auto", "transpose"].includes(suite);
 const handoffSizes = columns || suite === "scalar-batches" || suite === "scalar-arm64" ?
   [3071, 3072, 3073, 5119, 5120, 5121, 6143, 6144, 6145, 8191, 8192, 8193] : [];
 const treeSizes = suite === "batch-tree" ? [8191, 8192, 8193, 12287, 12288, 12289, 16384, 20480, 24576, 28672, 32768, 65535, 65537, maxSize - 4096] : [];
+const parents = suite === "batch-parents";
+const parentSizes = [3072, 3073, 4095, 4096, 8191, 8192, 8193, 65536, maxSize];
 const boundary = suite === "batch-partial-boundary";
 const partial = boundary || suite === "batch-partial";
 const pair = suite === "batch-pair";
@@ -84,7 +87,7 @@ const threeChecks = three ? [
 ] : [];
 for (const size of new Set([0, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097,
   ...handoffSizes, ...treeSizes, ...partialSizes, ...threeChecks, ...(pair ? pairSizes : []),
-  ...(pairTail ? pairTailSizes : []), 65536, maxSize])) {
+  ...(pairTail ? pairTailSizes : []), ...(parents ? parentSizes : []), 65536, maxSize])) {
   for (const variant of variants) variant.run(size);
   const expected = expectedDigests.get(size) ?? variants[1].digest();
   for (const variant of variants) assert.equal(variant.digest(), expected, variant.name + " at " + size);
@@ -108,7 +111,7 @@ if (mode === "check" || checkPolyfill) {
   assert.ok(mode === "forward" || mode === "reverse");
   if (mode === "reverse") variants.reverse();
   const provenance = { ...hostSnapshot(), arch: process.arch, order: mode };
-  const sizes = pairTail ? pairTailSizes : pair ? pairSizes : three ? threeSizes :
+  const sizes = pairTail ? pairTailSizes : pair ? pairSizes : three ? threeSizes : parents ? parentSizes :
     boundary ? [64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, maxSize] :
     partial ? [3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, maxSize - 1] :
     suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize] :

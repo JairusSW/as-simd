@@ -12,7 +12,8 @@ const variants = await Promise.all(profiles.map(async name => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(join(dir, name + ".wasm")), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const address = api.__pin(api.__new(maximum + 64, 1));
+  const address = api.__new ? api.__pin(api.__new(maximum + 64, 1)) :
+    api.memory.grow(Math.ceil((maximum + 64) / 65536)) * 65536;
   return { name, api, address };
 }));
 assert.ok(variants.length > 1);

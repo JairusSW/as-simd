@@ -14,6 +14,7 @@ PROFILES = ("plain-simd", "upstream-swar", "direct-shuffle", "load-lanes", "targ
 TREE_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-tree", "auto-tree")
 PARTIAL_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-partial", "auto-partial")
 THREE_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-three", "auto-three")
+PARENT_PROFILES = ("plain-simd", "upstream-swar", "target-control", "parent-pair", "parent-columns")
 
 
 def transpose(source, profile):
@@ -45,7 +46,7 @@ def main():
     arch = sys.argv[4] if len(sys.argv) > 4 else "x64"
     profiles = {"transpose": PROFILES, "tree": TREE_PROFILES, "partial": PARTIAL_PROFILES,
                 "partial-boundary": PARTIAL_PROFILES, "partial-four": PARTIAL_PROFILES,
-                "three": THREE_PROFILES}[mode]
+                "three": THREE_PROFILES, "parents": PARENT_PROFILES}[mode]
     out = OUT if mode == "transpose" else Path(f"build/blake-{mode}") / f"{arch}-{engine}"
     archive = subprocess.check_output(["git", "-C", checkout, "archive", REVISION, "assembly/blake3"])
     entry = Path("corpora/blake3/entry.ts").read_bytes()
@@ -58,7 +59,8 @@ def main():
         upstream.mkdir(parents=True, exist_ok=True)
         subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"], input=archive, check=True)
         scalar = profile == "upstream-swar"
-        transformed = profile in ("target-control", "auto-batch", "auto-tree", "auto-partial", "auto-three", "hand-three")
+        transformed = profile in ("target-control", "auto-batch", "auto-tree", "auto-partial", "auto-three", "hand-three",
+                                  "parent-pair", "parent-columns")
         (path / "entry.ts").write_bytes(entry if scalar else native_entry)
         if profile in ("direct-shuffle", "load-lanes"):
             chunks = upstream / "compress_simd.ts"
@@ -88,7 +90,11 @@ def main():
                 "-O3", "-o", str(out / (profile + ".wasm"))]
         if scalar:
             args += ["--use", "USE_SWAR=1"]
-        if transformed:
+        if transformed and mode == "parents":
+            args += ["--transform", "./transform"]
+            selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine,
+                            AS_SIMD_BLAKE_PARENTS=profile.removeprefix("parent-"))
+        elif transformed:
             args += ["--transform", "./transform"]
             if profile == "auto-partial":
                 batch = ("partial-four-short" if engine == "jsc" else mode) if mode == "partial-four" else "partial"
@@ -120,6 +126,15 @@ def main():
             del selected["AS_SIMD_BLAKE_BATCH"]
             subprocess.run(args, check=True, env=selected)
             assert default.read_bytes() == (out / (profile + ".wasm")).read_bytes()
+    if mode == "parents":
+        assert len({(out / (name + ".wasm")).read_bytes() for name in profiles[2:]}) == 3
+        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "batch-parents"], check=True)
+        for candidate in profiles[3:]:
+            subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, candidate,
+                            "partial-three-four" if engine == "v8" else "partial-four"], check=True)
+        subprocess.run(["node", "corpora/blake3/scalar-batches/check-reference.mjs", out, checkout,
+                        *profiles[2:]], check=True)
+        return
     auto = {"transpose": "auto-batch", "tree": "auto-tree", "partial": "auto-partial",
             "partial-boundary": "auto-partial", "partial-four": "auto-partial", "three": "auto-three"}[mode]
     assert (out / (auto + ".wasm")).read_bytes() != (out / "target-control.wasm").read_bytes()

@@ -59,6 +59,48 @@ The x64 JavaScriptCore profile vectorizes the scalar single-block compressor and
 
 The ARM64 JavaScriptCore profile fills all four SIMD lanes during two-chunk compression, including inputs with a partial second chunk. At 2,047 bytes it reaches 920 MiB/s, up from 673 MiB/s with the previous transform. [Partial-chunk comparisons](columns#a-partial-second-chunk).
 
+## SIMD scheduling for sibling parent nodes
+
+After a four-chunk batch, two independent parent compressions consume the
+four leaf chaining values. The existing schedule calls the handwritten
+scalar compressor for both parents. `AS_SIMD_BLAKE_PARENTS=pair` places
+both parents in one SIMD schedule with two columns from each parent in each
+vector. `AS_SIMD_BLAKE_PARENTS=columns` compresses each parent with its
+own four-column SIMD state. Both reuse the pinned tree's scratch buffers
+and preserve its leaf schedule, parent ordering, and root flags.
+
+Rates are complete-hash MiB/s on M4 Max. The reporter combines the median
+rates from opposite profile orders.
+
+| Runtime | Size | Plain SIMD | Existing transform | Paired SIMD parents | Separate SIMD parents |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 4 KiB | 947 | **1,764** | 1,717 | 1,688 |
+| V8 | 64 KiB | 1,636 | **1,733** | 1,703 | 1,671 |
+| V8 | 1 MiB | 1,718 | 1,710 | 1,710 | 1,661 |
+| Wago | 4 KiB | 813 | **1,359** | 1,234 | 1,325 |
+| Wago | 64 KiB | 1,355 | **1,468** | 1,302 | 1,396 |
+| Wago | 1 MiB | 1,440 | **1,455** | 1,309 | 1,399 |
+
+Both candidates remain opt-in. Wago's paired build also lost 57% at
+4,095 bytes in both profile orders. The M4 ran on AC with background
+VM activity. The builds compare all three transform profiles against
+independent BLAKE3 digests at 158 lengths, and check overlaps and traps
+at the memory boundary. [Samples and host snapshot](parent-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+root=build/blake-parents
+for engine in v8 wago; do
+  python3 corpora/blake3/columns/build-transpose.py ../blake-as "$engine" parents arm64
+done
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/blake3/wago.go
+for engine in v8 wago; do
+  python3 ~/benchmark-lock.py --wait --owner "as-simd: ARM64 BLAKE3 parents $engine" -- \
+    sh corpora/blake3/columns/measure-tree.sh arm64 "$engine" "$root/results" "$root/wago-build/wago" parents
+  node corpora/blake3/report.mjs "$root/arm64-$engine" "$root/results/arm64-$engine" batch-parents
+done
+```
+
 ## Scheduling SIMD rotates
 
 BLAKE3's four-chunk compressor uses SIMD across chunks and has four independent

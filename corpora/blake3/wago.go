@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|scalar-arm64|batch-tree|batch-partial|batch-partial-boundary|batch-three|batch-pair|batch-pair-tail]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|scalar-arm64|batch-tree|batch-partial|batch-partial-boundary|batch-three|batch-parents|batch-pair|batch-pair-tail]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -115,7 +115,7 @@ func main() {
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
 		case "privacy":
 			profiles = append(profiles, "word-private-base", "word-private-expose", "word-private-inline", "word-private-expose-masks", "word-private-masks")
-		case "scalar-batches", "scalar-arm64", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial", "batch-partial-boundary", "batch-three", "batch-pair", "batch-pair-tail":
+		case "scalar-batches", "scalar-arm64", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial", "batch-partial-boundary", "batch-three", "batch-parents", "batch-pair", "batch-pair-tail":
 			schedules := map[string][]string{
 				"scalar-batches":         {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
 				"scalar-arm64":           {"control-wago", "arm-calls-wago", "arm-local-wago"},
@@ -128,6 +128,7 @@ func main() {
 				"batch-partial-boundary": {"target-control", "hand-partial", "auto-partial"},
 				"batch-pair-tail":        {"target-control", "hand-pair", "tail-prefix", "tail-suffix"},
 				"batch-pair":             {"target-control", "hand-pair", "pair-exact", "pair-packed", "auto-pair"},
+				"batch-parents":          {"target-control", "parent-pair", "parent-columns"},
 				"batch-three":            {"target-control", "hand-three", "auto-three"},
 				"columns":                {"lane-loads", "message-shuffle", "stationary-b"},
 				"columns-auto":           {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
@@ -201,6 +202,11 @@ func main() {
 		checks = append(checks, threeSizes...)
 		checks = append(checks, 2111, 2112, 2113, 6144, 6208, 6209, 10243, 1047552)
 	}
+	parents := len(os.Args) == 5 && os.Args[4] == "batch-parents"
+	parentSizes := []int{3072, 3073, 4095, 4096, 8191, 8192, 8193, 65536, maxSize}
+	if parents {
+		checks = append(checks, parentSizes...)
+	}
 	if tree {
 		checks = append(checks, 8191, 8192, 8193, 12288, 16384, 20480, 24576, 28672, 32768, 65535, 65537, maxSize-4096)
 	}
@@ -240,6 +246,8 @@ func main() {
 		sizes = []int{64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, maxSize}
 	} else if partial {
 		sizes = []int{3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, maxSize - 1}
+	} else if parents {
+		sizes = parentSizes
 	} else if tree {
 		sizes = []int{4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, maxSize}
 	} else if len(os.Args) == 5 && (os.Args[4] == "columns" || os.Args[4] == "columns-auto" || os.Args[4] == "transpose") {

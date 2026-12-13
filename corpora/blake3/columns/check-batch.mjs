@@ -6,7 +6,8 @@ import { scheduleBlakePairedColumns, scheduleBlakeWholeBatch } from "../../../tr
 
 const [dir, candidate = "auto-batch", profile] = process.argv.slice(2);
 const pairTail = candidate === "tail-prefix" ? "prefix" : candidate === "tail-suffix" ? "suffix" : undefined;
-const mode = candidate === "auto-three" ? profile : candidate === "auto-partial" ? profile ?? "partial" :
+const parents = candidate === "parent-pair" ? "pair" : candidate === "parent-columns" ? "columns" : undefined;
+const mode = parents || candidate === "auto-three" ? profile : candidate === "auto-partial" ? profile ?? "partial" :
   candidate === "auto-tree" ? "tree" : "exact";
 const sources = ["hasher_simd", "compress_simd", "compress", "constants"];
 for (const changed of ["", ...sources]) {
@@ -28,7 +29,7 @@ for (const changed of ["", ...sources]) {
       assert.deepEqual(parser.sources.map(source => ASTBuilder.build(source)), previous);
     continue;
   }
-  assert.equal(scheduleBlakeWholeBatch(parser, mode), changed === "");
+  assert.equal(scheduleBlakeWholeBatch(parser, mode, false, undefined, parents), changed === "");
   if (changed) assert.deepEqual(parser.sources.map(source => ASTBuilder.build(source)), previous);
 }
 
