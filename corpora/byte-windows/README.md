@@ -534,6 +534,50 @@ The guarded six-load and three-load paths are selectable with `AS_SIMD_WORD_WIND
 
 [Ryzen V8](../results/hub-byte-windows-extrema-node-forward.jsonl), [Ryzen JavaScriptCore](../results/hub-byte-windows-extrema-bun-forward.jsonl), [Ryzen Wago](../results/hub-byte-windows-wago-forward.jsonl), [M4 V8](../results/arm64-byte-windows-extrema-node-forward.jsonl), [M4 JavaScriptCore](../results/arm64-byte-windows-extrema-bun-forward.jsonl), [Ryzen cohort V8](../results/hub-window-cohort-extrema-node-forward.jsonl), [Ryzen cohort JavaScriptCore](../results/hub-window-cohort-extrema-bun-forward.jsonl).
 
+### Min/max with whole-word subtraction
+
+For min/max, a borrow entering a lane can change its comparison only
+when its two inputs are equal. Either input is valid on a tie. This
+lets the SWAR lowering use one full-word subtraction and recover
+lane signs from its result and the two input sign bits. The rule
+supports signed and unsigned 8-, 16-, and 32-bit lanes. The exhaustive
+byte test includes all 65,536 input pairs, with lower lanes arranged
+to exercise both incoming borrows. The wider tests include signed
+boundary bits and tied lanes.
+
+ARM64 V8 and Wago expand the selection mask with shifts and subtraction.
+JavaScriptCore uses multiplication. At 64 KiB on M4 Max, rates were:
+
+| Runtime | Three-byte max, prior → new | Seven-byte max, prior → new | Seven-byte max, handwritten → new |
+| --- | ---: | ---: | ---: |
+| V8 | 4,577 → 5,480 | 2,346 → 3,028 | 2,274 → 3,019 |
+| JavaScriptCore | 5,229 → 5,776 | 2,550 → 2,950 | 2,536 → 2,898 |
+| Wago | 4,038 → 4,547 | 2,247 → 2,784 | 2,250 → 2,784 |
+
+Rates are MiB/s of input. The JavaScript comparisons use separate
+pairs and combine opposite starting orders. The seven-tap comparison
+enables the existing experimental overlapping-load schedule in both
+builds. The host was on AC with background VM and desktop activity.
+[Raw samples and both widths](borrow-results/arm64).
+
+```sh
+npm run build:transform
+root=build/word-extrema-borrow
+input=build/twitter.min.json
+sh corpora/byte-windows/borrow.sh arm64 build
+sh corpora/byte-windows/borrow.sh arm64 verify-default
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/byte-windows/wago.go
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed min-max borrow schedules' -- \
+  sh corpora/byte-windows/borrow.sh arm64 measure "$input" "$root/wago-build/wago"
+for width in three wide; do
+  node corpora/byte-windows/report-native.mjs "$root/$width" "$input" \
+    "$root/$width/results" wide-swar-borrow
+done
+```
+
+Set `AS_SIMD_WORD_EXTREMA_BORROW=0` for guarded lanes, `1` for
+multiplication, or `shift` for shift-and-subtract mask expansion.
+
 ## Reproduce
 
 Build from the repository root with the pinned compiler and payload described in the [corpus instructions](../README.md#build-the-24-standalone-programs). Substitute `arm64` for `x64` and a suitable receipt prefix for `hub` on the M4.

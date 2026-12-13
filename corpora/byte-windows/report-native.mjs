@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["wide", "wide-default", "wide-swar", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["wide", "wide-default", "wide-swar", "wide-swar-borrow", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-gradient", "rows-gradient-default", "rows-gradient-stream"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
@@ -43,6 +43,7 @@ for (const file of readdirSync(receipts)) {
       wide: ["plain", "hand", "current", "tree2", "tree4", "tree-load4"],
       "wide-default": ["plain", "hand", "current", "default", "portable"],
       "wide-swar": ["native", "fallback", "packed", "hand", "tree", "seeded"],
+      "wide-swar-borrow": ["native", "fallback", "packed", "hand", "borrow", "shift"],
       rows: ["plain", "hand", "current", "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"],
       "rows-default": ["plain", "hand", "current", "default"],
       "rows-wide": ["plain", "hand", "current", "rows-tree2", "rows-tree4", "rows-tree-load4"],
@@ -80,7 +81,7 @@ for (const file of readdirSync(receipts)) {
         assert.equal(row.size, Number(size));
         assert.equal(row.calls, cohort
           ? (streams ? Math.min(33554432 / row.size, 32768) : 33554432 / row.size)
-          : Math.min((suite === "wide-swar" ? 4194304 : 16777216) / row.size, 32768));
+          : Math.min((suite.startsWith("wide-swar") ? 4194304 : 16777216) / row.size, 32768));
         assert.equal(row.samplesNS.length, 9);
         assert.equal(row.medianNS, median(row.samplesNS));
       }
@@ -113,7 +114,7 @@ for (const file of readdirSync(receipts)) {
       assert.equal(row.arch, arch);
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, Number(size));
-      const bytes = suite === "wide-swar" ? 4194304 :
+      const bytes = suite.startsWith("wide-swar") ? 4194304 :
         suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, bytes / row.length);
