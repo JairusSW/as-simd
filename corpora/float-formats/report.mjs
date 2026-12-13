@@ -7,11 +7,14 @@ const out = "build/float-formats";
 const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
-const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar";
-const mx = process.argv[4] === "mx";
+const dotLookup = process.argv[4] === "dot-lookup";
+const mxLookup = process.argv[4] === "mx-lookup";
+const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
+const mx = process.argv[4] === "mx" || mxLookup;
 const lookup = process.argv[4] === "lookup";
 const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar" || lookup;
-const packed = dot || convert;
+const packed = dot || convert || mxLookup;
+const phaseZero = lookup || dotLookup || mxLookup;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputHash = hash(join(out, mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
@@ -31,6 +34,9 @@ if (swar)
   for (const key of divisor.keys()) if (!key.endsWith("Decode")) divisor.delete(key);
 if (lookup)
   for (const key of divisor.keys()) if (!key.endsWith("Decode") || key === "fp16Decode") divisor.delete(key);
+if (dotLookup) divisor.delete("fp16Dot");
+if (mxLookup)
+  for (const key of divisor.keys()) if (key !== "mxFp8Dot" && key !== "mxMixedDot") divisor.delete(key);
 function median(samples) {
   assert.equal(samples.length, 9);
   assert.ok(samples.every(value => value > 0 && Number.isFinite(value)));
@@ -50,7 +56,7 @@ function inputBytes(kernel, size, scale) {
 }
 
 for (const size of [65536, 1048576]) {
-  const calls = ((convert || mx ? 4 : 32) * 1048576) / size;
+  const calls = ((convert || mx || dotLookup ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
     const orders = ["forward", "reverse"];
     const captures = orders.map(order => read(runtime, order, size));
@@ -69,7 +75,7 @@ for (const size of [65536, 1048576]) {
             assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
             assert.equal(row.size, size);
             assert.equal(row.calls, calls);
-            if (lookup) assert.equal(row.bufferPhase, 0);
+            if (phaseZero) assert.equal(row.bufferPhase, 0);
             assert.equal(row.medianNS, median(row.samplesNS));
             return row.medianNS / 1e6;
           }
@@ -80,7 +86,7 @@ for (const size of [65536, 1048576]) {
           assert.deepEqual(row.moduleSha256, j ? hashes.toReversed() : hashes);
           assert.equal(row.length, size);
           assert.equal(row.callsPerRound, calls);
-          if (lookup) assert.deepEqual(row.bufferPhases, [0, 0]);
+          if (phaseZero) assert.deepEqual(row.bufferPhases, [0, 0]);
           return median(row.samples.map(pair => pair[i ^ j]));
         });
         return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));

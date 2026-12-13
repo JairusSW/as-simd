@@ -18,6 +18,16 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
+  dot-lookup|mx-lookup)
+    suite="float-formats-$2"
+    modules="$out/$2"
+    results="$out/$2-results"
+    base=prior
+    candidate=packed
+    input="$out/${2%-lookup}-input.bin"
+    round_bytes=4194304
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   mx)
     suite=float-formats-mx
     modules="$out/mx"

@@ -343,3 +343,49 @@ program and summation order.
 The host was on AC power with background VM and desktop activity.
 [Rates for both buffer sizes](results/arm64-mx.jsonl),
 [raw samples and host snapshot](results/arm64-mx.tar.gz).
+
+### Lookup widening for SIMD-free packed dots
+
+The SIMD-free FP6 and FP8 dot products use the same magnitude
+tables as bulk decoding. They keep the signs in the packed words and
+perform the original FP32 multiplication and four-lane reduction.
+MX dots select the tables before the block loop, including when the
+two element formats differ. BF16 dot widens its stored bits directly
+and lets the FP32 arithmetic quiet NaNs.
+
+The comparison pins buffer phase at zero and compares with the
+SIMD-free kernels at `b4bd7ad6`. The standalone packed-dot and MX
+SIMD benchmark modules compile byte for byte as before.
+
+```sh
+npm run test:float
+sh corpora/float-formats/build-dot-lookup.sh
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed dot lookups' -- sh -eu -c '
+for profile in dot-lookup mx-lookup; do
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago "$profile"
+  node corpora/float-formats/report.mjs "build/float-formats/$profile-results" arm64 "$profile"
+done
+'
+```
+
+On the M4 Max, the larger-buffer results below give source MiB/s
+and speedup over the previous SIMD-free implementation. Dot
+throughput counts the first operand. The mixed MX dot uses MXFP4 as
+its first operand and MXFP8 E4M3FN as its second operand.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP6 E2M3 dot | 1,168 (5.86×) | 1,150 (5.97×) | 965 (5.64×) |
+| FP6 E3M2 dot | 1,169 (4.32×) | 1,143 (4.41×) | 968 (4.22×) |
+| FP8 E4M3FN dot | 1,809 (4.06×) | 1,694 (4.08×) | 1,422 (3.63×) |
+| FP8 E5M2 dot | 1,844 (3.07×) | 1,683 (3.09×) | 1,405 (2.51×) |
+| BF16 dot | 7,361 (1.80×) | 7,711 (1.83×) | 4,935 (2.05×) |
+| MXFP8 E4M3FN dot | 1,796 (10.82×) | 1,725 (10.53×) | 1,382 (9.25×) |
+| Mixed MXFP4/MXFP8 dot | 676 (4.63×) | 720 (5.08×) | 485 (3.97×) |
+
+All 42 comparisons improved across both sizes. The host was on AC
+power with background compilation and VM activity.
+[Standalone rates](results/arm64-dot-lookup.jsonl),
+[MX rates](results/arm64-mx-lookup.jsonl),
+[raw samples and host snapshots](results/arm64-dot-lookup.tar.gz).
