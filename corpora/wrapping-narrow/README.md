@@ -149,3 +149,53 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
 
 To replay the archived measurements, extract the archive and pass
 its `results/arm64` directory to the report command.
+
+## Right shifts whose results already fit
+
+A right shift of sign-extended samples already fits in a signed
+narrow result. A right shift of zero-extended samples fits in an
+unsigned result, and one or more bits of shift make it fit in a
+signed result too. The transform replaces the pair of widened
+shifts and the saturating pack with one shift at the original lane
+width. An arithmetic shift that reaches past that width fills
+the lane with the sign bit. The same range check enables native
+SIMD and register-only SWAR lowering.
+
+The three programs quantize signed PCM, extract 10-bit color values
+for a signed filter, and expand byte signs into byte masks. The
+oracle checks every byte or halfword bit pattern and verifies
+overlapping buffers and writes before traps. The compiler tests
+also cover shifts whose signedness still requires saturation.
+
+At 1 MiB on M4 Max, each cell shows plain SIMD → automatic SIMD
+in MiB/s, followed by the speedup.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Signed PCM quantization | 40,170 → 56,877 (1.42×) | 39,048 → 54,829 (1.40×) | 21,864 → 32,891 (1.50×) |
+| 10-bit color extraction | 37,762 → 55,480 (1.47×) | 39,040 → 62,886 (1.61×) | 21,913 → 32,150 (1.47×) |
+| Signed byte mask | 38,529 → 56,808 (1.47×) | 39,958 → 65,693 (1.64×) | 23,029 → 36,761 (1.60×) |
+
+Across both sizes, the automatic and handwritten SIMD builds were
+byte-identical on each runtime. Their measured ratios ranged from
+0.96× to 1.06×. Register-only SWAR reached 11,251–21,826 MiB/s, or
+112×–215× the previous SIMD-free transform, which boxed the vectors
+for these loops. Native SIMD was faster than SWAR at both sizes.
+The M4 ran on AC power with concurrent VM, indexing, and compile activity.
+[Recorded rates](range-shift-results/arm64.jsonl),
+[raw samples and module hashes](range-shift-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/range-shifts
+sh corpora/wrapping-narrow/range-shifts.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: range-proven shift throughput' -- \
+  sh corpora/wrapping-narrow/range-shifts.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  build/twitter.min.json "$root/results/$arch"
+```
+
+To replay the archived measurements, extract the archive and pass
+its `results/arm64` directory to the report command.
