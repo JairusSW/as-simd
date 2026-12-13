@@ -63,6 +63,13 @@ handwritten SIMD at 1 MiB. Optimized SWAR reached 99.38× the direct polyfill
 at 64 KiB and 101.57× at 1 MiB. The M4 Max ran on battery with the VM active.
 [Manifest, raw samples and per-program rates](results/settled-maps/arm64/phase-0).
 
+With 64 KiB buffers at phase one, V8 reached 48,985 MiB/s with as-simd
+and 19,790 MiB/s with plain SIMD (2.48×). Handwritten SIMD reached
+24,970 MiB/s (1.97× slower than as-simd). The optimizer matched or
+exceeded handwritten SIMD in 21 of 24 programs. Optimized SWAR reached
+11,936 MiB/s against 109 MiB/s for the direct polyfill (109.39×).
+[Phase-one V8 samples and per-program rates](results/settled-maps/arm64/phase-1).
+
 ### Equal-input shortcut
 
 The ARM64 V8 and JavaScriptCore defaults now recognize equal input
