@@ -61,7 +61,7 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
-  fp4-dot|fp4-dot-simd|fp4-dot-relaxed|fp4-dot-auto)
+  fp4-dot|fp4-dot-simd|fp4-dot-relaxed|fp4-dot-auto|fp4-dot-split)
     suite=float-formats-fp4-dot
     modules="$out/$2"
     results="$out/$2-results"
@@ -69,7 +69,7 @@ case "${2:-}" in
     candidate=packed
     input="$out/fp4-dot-input.bin"
     round_bytes=4194304
-    case "$2" in fp4-dot-relaxed|fp4-dot-auto) runtimes=node ;; esac
+    case "$2" in fp4-dot-relaxed|fp4-dot-auto|fp4-dot-split) runtimes=node ;; esac
     export AS_SIMD_BUFFER_PHASE=0
     ;;
   mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar)

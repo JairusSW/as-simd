@@ -13,7 +13,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
-import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
+import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
@@ -115,6 +115,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
   private readonly gpPacking = process.env["AS_SIMD_GP_PACKING"] !== "0";
   private readonly byteDots = byteDotsEnabled(this.module);
+  private readonly lookupByteDots = process.env["AS_SIMD_BYTE_DOT"] === "1" ||
+    (simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "v8");
+  private readonly splitByteDots = this.byteDots && process.env["AS_SIMD_SPLIT_BYTE_DOTS"] === "1";
   private readonly halfwordFields = process.env["AS_SIMD_HALFWORD_FIELDS"] === "1";
   readonly asciiFunctions = new Set<string>();
   private readonly asciiRuns = asciiGroupingEnabled();
@@ -384,7 +387,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       case b.UnaryId:
         rewritten = this.reduction.rewrite(expr);
         if (this.byteDots && rewritten === expr)
-          rewritten = widenRelaxedByteDots(this.module, expr, this.boundedDotLocal);
+          rewritten = widenRelaxedByteDots(this.module, expr, this.boundedDotLocal, this.lookupByteDots);
         if (this.thresholds && rewritten === expr)
           rewritten = signThreshold(this.module, expr);
         break;
@@ -404,8 +407,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.constantBytePairs) rewritten = fuseConstantBytePairs(this.module, expr);
         if (rewritten !== expr) break;
         if (this.byteDots) {
-          rewritten = fuseNarrowByteDots(this.module, expr, this.boundedDotLocal);
-          if (rewritten === expr) rewritten = accumulateRelaxedByteDots(this.module, expr, this.boundedDotLocal);
+          rewritten = fuseNarrowByteDots(this.module, expr, this.boundedDotLocal, this.lookupByteDots);
+          if (rewritten === expr)
+            rewritten = accumulateRelaxedByteDots(this.module, expr, this.boundedDotLocal, this.lookupByteDots);
         }
         if (rewritten !== expr) break;
         if (this.halfwordFields) rewritten = fuseHalfwordFields(this.module, expr);
@@ -447,6 +451,10 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = fuseWideSignCounts(this.module, expr, this.wideSignCounts);
         break;
       case b.LoopId:
+        if (this.splitByteDots) {
+          rewritten = splitByteDotLoop(this.module, this.currentFunction, expr, this.boundedDotLocal);
+          if (rewritten !== expr) break;
+        }
         if (this.alternatingRounds || this.interleaved?.has(this.currentFunction))
           rewritten = pairAlternatingRounds(this.module, expr);
         if (rewritten !== expr) break;

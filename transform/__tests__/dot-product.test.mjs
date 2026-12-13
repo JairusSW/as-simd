@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import {
   accumulateRelaxedByteDots, boundedByteLocals, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields,
-  fuseNarrowByteDots, fusePairwiseProduct, relaxedByteDotAdd,
+  fuseNarrowByteDots, fusePairwiseProduct, relaxedByteDotAdd, splitByteDotLoop,
 } from "../lib/dot-product.js";
 
 const m = new b.Module();
@@ -186,6 +186,49 @@ for (const name of Object.keys(accumulatorChecks).filter(name => name.endsWith("
     assert.equal(accumulatorChecks[name](index), accumulatorChecks[name.replace(/Candidate$/, "Control")](index), name);
 }
 accumulators.dispose();
+
+const split = new b.Module();
+split.setFeatures(b.Features.SIMD128 | b.Features.RelaxedSIMD);
+const s32 = split.i32;
+const v32 = split.i32x4;
+const readVec = index => split.local.get(index, b.v128);
+const splat = value => split.i8x16.splat(s32.const(value));
+for (const [name, readsSum, unknownWeights, exitsEarly, eligible] of [
+  ["independent", false, false, false, true],
+  ["readsSum", true, false, false, false],
+  ["unknownWeights", false, true, false, false],
+  ["exitsEarly", false, false, true, false],
+]) {
+  for (const optimized of [false, true]) {
+    const count = () => split.local.get(0, b.i32);
+    const inner = relaxedByteDotAdd(split, readVec(2), unknownWeights ? readVec(2) : splat(17), readVec(1));
+    const outer = relaxedByteDotAdd(split, readsSum ? readVec(1) : splat(127), splat(125), inner);
+    const body = [split.local.set(1, outer), split.local.set(0, s32.sub(count(), s32.const(1)))];
+    if (exitsEarly) body.push(split.br("done", s32.eq(count(), s32.const(3))));
+    const loop = split.loop("repeat", split.if(count(), split.block(null, [...body, split.br("repeat")])));
+    const id = name + Number(optimized);
+    const functionBody = loop => split.block(null, [
+      split.local.set(1, v32.splat(s32.const(0x7fffffff))),
+      split.local.set(2, v32.splat(s32.and(count(), s32.const(127)))),
+      split.block("done", [loop]),
+      v32.extract_lane(readVec(1), 0),
+    ], b.i32);
+    const fn = split.addFunction(id, b.i32, b.i32, [b.v128, b.v128], functionBody(loop));
+    if (optimized) {
+      const replacement = splitByteDotLoop(split, fn, loop);
+      assert.equal(replacement !== loop, eligible, name);
+      if (replacement !== loop) b._BinaryenFunctionSetBody(fn, functionBody(replacement));
+    }
+    split.addFunctionExport(id, id);
+  }
+}
+assert.ok(split.validate());
+const { instance: { exports: splitChecks } } = await WebAssembly.instantiate(split.emitBinary());
+for (const name of Object.keys(splitChecks).filter(name => name.endsWith("1"))) {
+  for (const count of [0, 1, 2, 3, 4, 17, 65, 262145])
+    assert.equal(splitChecks[name](count), splitChecks[name.slice(0, -1) + "0"](count), name);
+}
+split.dispose();
 
 const dir = "build/bounded-dot-test";
 mkdirSync(dir, { recursive: true });

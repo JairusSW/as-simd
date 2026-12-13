@@ -1,0 +1,8 @@
+{"arch":"arm64","engine":"V8","kernel":"fp4Dot","bytes":65536,"simd":8727.155655791486,"relaxed":9838.071563542317,"speedup":1.1272941553429963}
+{"arch":"arm64","engine":"V8","kernel":"mxFp4Dot","bytes":65535,"simd":6597.124244531544,"relaxed":7402.115853936238,"speedup":1.1220215929799964}
+{"arch":"arm64","engine":"Wago","kernel":"fp4Dot","bytes":65536,"simd":11764.461836466286,"relaxed":7468.406356574553,"speedup":0.6348277091115841}
+{"arch":"arm64","engine":"Wago","kernel":"mxFp4Dot","bytes":65535,"simd":6643.057879261838,"relaxed":5157.604579390071,"speedup":0.7763901313416184}
+{"arch":"arm64","engine":"V8","kernel":"fp4Dot","bytes":1048576,"simd":8866.055051326306,"relaxed":10182.217470915493,"speedup":1.1484496105618358}
+{"arch":"arm64","engine":"V8","kernel":"mxFp4Dot","bytes":1048560,"simd":6752.994017530412,"relaxed":7613.983220431673,"speedup":1.1274974034726195}
+{"arch":"arm64","engine":"Wago","kernel":"fp4Dot","bytes":1048576,"simd":12612.025994804375,"relaxed":7776.180694769105,"speedup":0.6165687176645976}
+{"arch":"arm64","engine":"Wago","kernel":"mxFp4Dot","bytes":1048560,"simd":6884.676275776665,"relaxed":5503.556018926847,"speedup":0.7993921280352412}

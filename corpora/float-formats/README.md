@@ -655,14 +655,38 @@ constant, a mask, a minimum, or a lookup into a bounded table. It checks
 all assignments before trusting a local table. Build with
 `--enable relaxed-simd --use AS_SIMD_FP4_RELAXED=2 --transform ./transform`
 and `AS_SIMD_BYTE_DOT=1` to exercise this path in the FP4 corpus.
+The V8 ARM64 profile enables lookup-based fusion for relaxed SIMD builds.
+The Wago profile requires the explicit override for lookup weights.
+
+The M4 Max 1 MiB screen produced the following per-operand MiB/s.
+Each column uses its own paired module comparison.
+
+| Runtime | Kernel | Standard SIMD → handwritten relaxed | Handwritten relaxed → automatic |
+| --- | --- | ---: | ---: |
+| V8 | FP4 | 8,866 → 10,182 | 9,951 → 10,029 |
+| V8 | MXFP4 | 6,753 → 7,614 | 7,429 → 7,374 |
+| Wago | FP4 | 12,612 → 7,776 | 7,597 → 9,158 |
+| Wago | MXFP4 | 6,885 → 5,504 | 5,469 → 5,478 |
+
+The independent-accumulator experiment (`AS_SIMD_SPLIT_BYTE_DOTS=1`)
+replaces the single loop-carried accumulator with two and merges their
+32-bit lane sums after the loop. At 1 MiB, automatic FP4 went from
+10,349 to 10,759 MiB/s on V8 and from 9,171 to 7,662 MiB/s on Wago.
+It remains opt-in. The M4 ran on AC with background VM and media
+analysis activity. The split capture also recorded compiler activity.
+[Standard versus relaxed](results/arm64-fp4-dot-relaxed.jsonl),
+[handwritten versus automatic](results/arm64-fp4-dot-auto.jsonl),
+[split accumulators](results/arm64-fp4-dot-split.jsonl),
+[raw samples and capture hashes](results/arm64-fp4-dot-automatic.tar.gz).
 
 `npm run test:float` runs both relaxed implementations through the full
 FP4 and MX checks on V8. The Wago checker above tests the same binaries.
-`build-fp4-dot.sh` builds two paired comparisons for V8 and Wago.
+`build-fp4-dot.sh` builds three paired comparisons for V8 and Wago.
 Use `fp4-dot-relaxed` with the measurement and report commands to
 compare handwritten relaxed SIMD with standard SIMD. Use
 `fp4-dot-auto` to compare the optimizer output with handwritten
-relaxed SIMD. The build verifies that both automatic kernels emit
+relaxed SIMD. Use `fp4-dot-split` to compare the two automatic loop
+schedules. The build verifies that both automatic kernels emit
 accumulating byte dots.
 
 ### Lookup widening for SIMD-free packed dots

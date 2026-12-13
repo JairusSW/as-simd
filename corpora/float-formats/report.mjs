@@ -11,7 +11,8 @@ const dotLookup = process.argv[4] === "dot-lookup";
 const compactDots = process.argv[4] === "compact-dots";
 const fp8Convert = /^fp8-convert(?:-simd|-swar)?$/.test(process.argv[4] ?? "");
 const fp4Auto = process.argv[4] === "fp4-dot-auto";
-const fp4Relaxed = fp4Auto || process.argv[4] === "fp4-dot-relaxed";
+const fp4Split = process.argv[4] === "fp4-dot-split";
+const fp4Relaxed = fp4Auto || fp4Split || process.argv[4] === "fp4-dot-relaxed";
 const fp4Dot = fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
@@ -115,7 +116,8 @@ for (const size of [65536, 1048576]) {
         return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
       });
       const [baseline, candidate] = rates;
-      const throughputs = fp4Auto ? { hand: baseline, automatic: candidate } :
+      const throughputs = fp4Split ? { chained: baseline, split: candidate } :
+        fp4Auto ? { hand: baseline, automatic: candidate } :
         fp4Relaxed ? { simd: baseline, relaxed: candidate } :
         packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, packed: candidate } :
         swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };

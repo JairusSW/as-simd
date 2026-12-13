@@ -143,7 +143,7 @@ export function boundedByteLocals(m, func) {
     writes.inspect(info.body);
     return writes.complete ? bounded : new Set();
 }
-function boundedWeights(m, expr, local) {
+function boundedWeights(m, expr, local, lookups = true) {
     const n = b.getExpressionInfo(expr);
     const value = n.id === b.LocalSetId && n.isTee ? n.value : expr;
     const bounded = (value) => {
@@ -159,7 +159,7 @@ function boundedWeights(m, expr, local) {
     if (op.id !== b.BinaryId)
         return false;
     if (op.op === b.SwizzleVecI8x16 || op.op === b.RelaxedSwizzleVecI8x16)
-        return !!bounded(op.left);
+        return lookups && bounded(op.left);
     return (op.op === b.AndVec128 || op.op === b.MinUVecI8x16) && !!(bounded(op.left) || bounded(op.right));
 }
 export function strictByteDotSchedule(m) {
@@ -463,7 +463,7 @@ export function fuseConstantBytePairs(m, expr) {
     const reuse = m.local.get(source.index, b.v128);
     return finish(half.add(mul(left(input), even), mul(right(reuse), odd)));
 }
-export function fuseNarrowByteDots(m, expr, local) {
+export function fuseNarrowByteDots(m, expr, local, lookups = true) {
     const narrow = b.getExpressionInfo(expr);
     if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8)
         return expr;
@@ -476,7 +476,7 @@ export function fuseNarrowByteDots(m, expr, local) {
     const coefficients = weightConstants(m, low.right, high.right);
     const weights = coefficients ? { value: m.v128.const(coefficients), unsigned: true } :
         sourcePair(low.right, high.right);
-    if (!weights || !boundedWeights(m, weights.value, local))
+    if (!weights || !boundedWeights(m, weights.value, local, lookups))
         return expr;
     if (!coefficients && !stableWeightOperand(m, samples.value, weights.value))
         return expr;
@@ -494,24 +494,24 @@ export function fuseNarrowByteDots(m, expr, local) {
     });
     return m.i16x8.add(dot, m.v128.const(corrections));
 }
-export function widenRelaxedByteDots(m, expr, local) {
+export function widenRelaxedByteDots(m, expr, local, lookups = true) {
     const sum = b.getExpressionInfo(expr);
     if (sum.op !== b.ExtAddPairwiseSVecI16x8ToI32x4)
         return expr;
     const dot = b.getExpressionInfo(sum.value);
     if (dot.id !== b.BinaryId || dot.op !== b.RelaxedDotI8x16I7x16SToVecI16x8 ||
-        !boundedWeights(m, dot.right, local))
+        !boundedWeights(m, dot.right, local, lookups))
         return expr;
     return relaxedByteDotAdd(m, dot.left, dot.right, m.i32x4.splat(m.i32.const(0)));
 }
-export function accumulateRelaxedByteDots(m, expr, local) {
+export function accumulateRelaxedByteDots(m, expr, local, lookups = true) {
     const add = b.getExpressionInfo(expr);
     if (add.op !== b.AddVecI32x4)
         return expr;
     for (const [operand, acc, accFirst] of [[add.left, add.right, false], [add.right, add.left, true]]) {
         const dot = b.getExpressionInfo(operand);
         if (dot.id !== b.SIMDTernaryId || dot.op !== b.RelaxedDotI8x16I7x16AddSToVecI32x4 ||
-            integerSplat(m, dot.c, 32) !== 0 || !boundedWeights(m, dot.b, local))
+            integerSplat(m, dot.c, 32) !== 0 || !boundedWeights(m, dot.b, local, lookups))
             continue;
         if (accFirst) {
             const read = b.getExpressionInfo(acc);
@@ -521,6 +521,86 @@ export function accumulateRelaxedByteDots(m, expr, local) {
         return relaxedByteDotAdd(m, dot.a, dot.b, acc);
     }
     return expr;
+}
+class IndependentDotInputs extends ExpressionRewriter {
+    accumulator;
+    independent = true;
+    constructor(m, accumulator) {
+        super(m);
+        this.accumulator = accumulator;
+    }
+    check(expr) {
+        this.visit(expr);
+        return this.independent;
+    }
+    visit(expr) {
+        if (!expr || !this.independent)
+            return expr;
+        const id = b.getExpressionId(expr);
+        if (!vectorLoopExpressions.has(id) || id === b.BreakId || id === b.SwitchId || id === b.ReturnId) {
+            this.independent = false;
+            return expr;
+        }
+        if (id === b.LocalGetId || id === b.LocalSetId) {
+            const access = b.getExpressionInfo(expr);
+            if (access.index === this.accumulator) {
+                this.independent = false;
+                return expr;
+            }
+        }
+        return super.visit(expr);
+    }
+    rewrite(expr) { return expr; }
+}
+export function splitByteDotLoop(m, func, expr, local) {
+    const node = (id, expr) => expr !== 0 && b.getExpressionId(expr) === id;
+    const loop = b.getExpressionInfo(expr);
+    if (!node(b.IfId, loop.body))
+        return expr;
+    const guard = b.getExpressionInfo(loop.body);
+    if (guard.ifFalse || !node(b.BlockId, guard.ifTrue))
+        return expr;
+    const body = b.getExpressionInfo(guard.ifTrue);
+    const back = body.children.at(-1) ?? 0;
+    if (!node(b.BreakId, back))
+        return expr;
+    const branch = b.getExpressionInfo(back);
+    if (branch.name !== loop.name || branch.condition || branch.value)
+        return expr;
+    const steps = body.children.slice(0, -1);
+    const first = steps[0];
+    if (!node(b.LocalSetId, first))
+        return expr;
+    const write = b.getExpressionInfo(first);
+    if (write.isTee)
+        return expr;
+    const dot = (value) => {
+        if (!node(b.SIMDTernaryId, value))
+            return;
+        const info = b.getExpressionInfo(value);
+        return info.op === b.RelaxedDotI8x16I7x16AddSToVecI32x4 ? info : undefined;
+    };
+    const outer = dot(write.value);
+    const inner = outer && dot(outer.c);
+    if (!inner || !outer || !node(b.LocalGetId, inner.c) ||
+        b.getExpressionInfo(inner.c).index !== write.index ||
+        !boundedWeights(m, inner.b, local) || !boundedWeights(m, outer.b, local))
+        return expr;
+    const effects = new IndependentDotInputs(m, write.index);
+    if (![guard.condition, outer.a, outer.b, inner.a, inner.b, ...steps.slice(1)].every(value => effects.check(value)))
+        return expr;
+    const accum = (i) => m.local.get(i, b.v128);
+    const other = raw._BinaryenFunctionAddVar(func, b.v128);
+    const next = m.block(body.name, [
+        m.local.set(other, relaxedByteDotAdd(m, outer.a, outer.b, accum(other))),
+        m.local.set(write.index, relaxedByteDotAdd(m, inner.a, inner.b, accum(write.index))),
+        ...steps.slice(1), back,
+    ]);
+    return m.block(null, [
+        m.local.set(other, m.i32x4.splat(m.i32.const(0))),
+        m.loop(loop.name, m.if(guard.condition, next)),
+        m.local.set(write.index, m.i32x4.add(accum(write.index), accum(other))),
+    ]);
 }
 function signedLaneRange(expr) {
     const node = b.getExpressionInfo(expr);
