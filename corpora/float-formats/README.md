@@ -92,7 +92,7 @@ bun corpora/float-formats/check.mjs "$@"
 bun corpora/float-formats/check-mx.mjs "$@"
 AS_SIMD_OFP8_VECTORS="$out/ofp8-vectors.bin" node corpora/float-formats/check.mjs "$@"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-formats/check-wago.go
-"$out/wago-float/wago" "$out/ofp8-vectors.bin" "$@" "$out/relaxed.wasm"
+"$out/wago-float/wago" "$out/ofp8-vectors.bin" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm"
 ```
 
 ## Benchmark
@@ -648,10 +648,22 @@ the same integer calculation on every compliant runtime. This preserves
 the exact E2M1 dot and the existing MX accumulation order. The standard
 SIMD and SWAR schedules remain the default. [WebAssembly relaxed integer dot semantics](https://github.com/WebAssembly/relaxed-simd/blob/main/proposals/relaxed-simd/Overview.md#relaxed-integer-dot-product).
 
-`npm run test:float` runs the full relaxed FP4 and MX checks on V8.
-Run the Wago checker above against the same relaxed module. To compare
-against standard SIMD on V8 and Wago, build with `build-fp4-dot.sh` and
-use `fp4-dot-relaxed` with the same measurement and report commands.
+The transform can also build this instruction sequence from ordinary
+SIMD. It recognizes the widening products, adjacent sums and vector
+accumulator. The optimizer proves the byte weights are below 128 from a
+constant, a mask, a minimum, or a lookup into a bounded table. It checks
+all assignments before trusting a local table. Build with
+`--enable relaxed-simd --use AS_SIMD_FP4_RELAXED=2 --transform ./transform`
+and `AS_SIMD_BYTE_DOT=1` to exercise this path in the FP4 corpus.
+
+`npm run test:float` runs both relaxed implementations through the full
+FP4 and MX checks on V8. The Wago checker above tests the same binaries.
+`build-fp4-dot.sh` builds two paired comparisons for V8 and Wago.
+Use `fp4-dot-relaxed` with the measurement and report commands to
+compare handwritten relaxed SIMD with standard SIMD. Use
+`fp4-dot-auto` to compare the optimizer output with handwritten
+relaxed SIMD. The build verifies that both automatic kernels emit
+accumulating byte dots.
 
 ### Lookup widening for SIMD-free packed dots
 

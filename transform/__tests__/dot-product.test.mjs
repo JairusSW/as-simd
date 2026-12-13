@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
-import { fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fusePairwiseProduct } from "../lib/dot-product.js";
+import {
+  accumulateRelaxedByteDots, boundedByteLocals, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields,
+  fuseNarrowByteDots, fusePairwiseProduct, relaxedByteDotAdd,
+} from "../lib/dot-product.js";
 
 const m = new b.Module();
 const input = m.local.get(0, b.v128);
@@ -125,6 +128,64 @@ for (const weightsFirst of [true, false]) {
     "a coefficient read must see any intervening local write");
 }
 differences.dispose();
+
+const accumulators = new b.Module();
+accumulators.setFeatures(b.Features.SIMD128 | b.Features.RelaxedSIMD);
+const words = accumulators.i32x4;
+const read = index => accumulators.local.get(index, b.v128);
+const table = Array.from({ length: 16 }, (_, i) => 127 - i * 8);
+accumulators.addGlobal("magnitudes", b.v128, false, accumulators.v128.const(table));
+const swizzle = lookup => accumulators.i8x16.swizzle(lookup, read(3));
+const magnitudes = () => accumulators.v128.const(table);
+const dot16 = accumulators.i16x8;
+for (const local of [1, 4]) {
+  const weights = accumulators.local.tee(2,
+    swizzle(accumulators.local.tee(local, magnitudes(), b.v128)), b.v128);
+  const narrow = dot16.narrow_i32x4_s(
+    words.dot_i16x8_s(dot16.extend_low_i8x16_s(read(1)), dot16.extend_low_i8x16_s(weights)),
+    words.dot_i16x8_s(dot16.extend_high_i8x16_s(read(1)), dot16.extend_high_i8x16_s(read(2))),
+  );
+  assert.equal(fuseNarrowByteDots(accumulators, narrow) !== narrow, local !== 1);
+}
+const factsFunction = accumulators.addFunction("localBounds", b.v128, b.none, [b.v128, b.v128, b.v128],
+  accumulators.block(null, [
+    accumulators.local.set(1, words.splat(accumulators.i32.const(0))),
+    accumulators.local.set(1, magnitudes()),
+    accumulators.local.set(2, magnitudes()),
+    accumulators.local.set(2, read(0)),
+  ]));
+assert.deepEqual([...boundedByteLocals(accumulators, factsFunction)], [1, 3]);
+
+for (const [name, accFirst, write, tableLookup, eligible] of [
+  ["right", false, false, swizzle(accumulators.global.get("magnitudes", b.v128)), true],
+  ["left", true, false, swizzle(accumulators.v128.const(table)), true],
+  ["rightWithWrite", false, true, swizzle(accumulators.v128.const(table)), true],
+  ["leftWithWrite", true, true, swizzle(accumulators.v128.const(table)), false],
+  ["unsignedOutOfRange", true, false, swizzle(accumulators.v128.const([128, ...table.slice(1)])), false],
+]) {
+  const input = write ? accumulators.local.tee(1, read(2), b.v128) : read(2);
+  const dot = relaxedByteDotAdd(accumulators, input, tableLookup, words.splat(accumulators.i32.const(0)));
+  const original = accFirst ? words.add(read(1), dot) : words.add(dot, read(1));
+  const optimized = accumulateRelaxedByteDots(accumulators, accumulators.copyExpression(original));
+  assert.equal(b.getExpressionId(optimized) === b.SIMDTernaryId, eligible, name);
+  for (const [suffix, expr] of [["Control", original], ["Candidate", optimized]]) {
+    const fn = name + suffix;
+    accumulators.addFunction(fn, b.i32, b.i32, [b.v128, b.v128, b.v128], accumulators.block(null, [
+      accumulators.local.set(1, words.splat(accumulators.i32.const(0x7fffffff))),
+      accumulators.local.set(2, accumulators.i8x16.splat(accumulators.i32.const(-128))),
+      accumulators.local.set(3, accumulators.i8x16.splat(accumulators.local.get(0, b.i32))),
+      words.extract_lane(expr, 0),
+    ], b.i32));
+    accumulators.addFunctionExport(fn, fn);
+  }
+}
+assert.ok(accumulators.validate());
+const { instance: { exports: accumulatorChecks } } = await WebAssembly.instantiate(accumulators.emitBinary());
+for (const name of Object.keys(accumulatorChecks).filter(name => name.endsWith("Candidate"))) {
+  for (let index = 0; index < 256; index++)
+    assert.equal(accumulatorChecks[name](index), accumulatorChecks[name.replace(/Candidate$/, "Control")](index), name);
+}
+accumulators.dispose();
 
 const dir = "build/bounded-dot-test";
 mkdirSync(dir, { recursive: true });

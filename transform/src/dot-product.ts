@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant } from "./byte-loop.js";
 import { integerSplat } from "./integer-splat.js";
+import { vectorLoopExpressions } from "./loop-constants.js";
 import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 
@@ -88,20 +89,81 @@ export function adlerByteDotSchedule(m: b.Module): "weights" | "both" | undefine
 }
 
 function constantBytes(m: b.Module, expr: number): number[] | undefined {
-  const n = b.getExpressionInfo(expr) as b.ConstInfo;
-  if (n.id === b.ConstId && Array.isArray(n.value)) return n.value.map(byte => byte & 255);
-  const byte = integerSplat(m, expr, 8);
-  return byte === undefined ? undefined : new Array<number>(16).fill(byte & 255);
+  let n = b.getExpressionInfo(expr);
+  if (n.id === b.GlobalGetId) {
+    const global = b.getGlobalInfo(m.getGlobal((n as b.GlobalGetInfo).name));
+    if (global.mutable || !global.init) return;
+    n = b.getExpressionInfo(global.init);
+  }
+  const constant = n as b.ConstInfo;
+  if (constant.id === b.ConstId && Array.isArray(constant.value)) return constant.value.map(byte => byte & 255);
+  for (const width of [8, 16, 32] as const) {
+    const lane = integerSplat(m, expr, width);
+    if (lane !== undefined)
+      return Array.from({ length: 16 }, (_, i) => (lane >>> ((i % (width / 8)) * 8)) & 255);
+  }
+  return undefined;
 }
 
-function boundedWeights(m: b.Module, expr: number): boolean {
+type BoundedLocal = (index: number) => boolean;
+
+class DotLocalWrites extends ExpressionRewriter {
+  complete = true;
+  constructor(m: b.Module, private readonly write: (set: b.LocalSetInfo) => void) { super(m); }
+
+  inspect(expr: number): void { this.visit(expr); }
+
+  protected visit(expr: number): number {
+    if (!expr || !this.complete) return expr;
+    const id = b.getExpressionId(expr);
+    if (!vectorLoopExpressions.has(id) && id !== b.CallId && id !== b.CallIndirectId) {
+      this.complete = !(raw._BinaryenExpressionGetSideEffects(expr, this.module.ptr) & raw.SideEffects.WritesLocal);
+      return expr;
+    }
+    return super.visit(expr);
+  }
+
+  protected rewrite(expr: number): number {
+    if (b.getExpressionId(expr) === b.LocalSetId) this.write(b.getExpressionInfo(expr) as b.LocalSetInfo);
+    return expr;
+  }
+}
+
+function mayWriteLocal(m: b.Module, expr: number, index: number): boolean {
+  if (!(raw._BinaryenExpressionGetSideEffects(expr, m.ptr) & raw.SideEffects.WritesLocal)) return false;
+  const writes = new DotLocalWrites(m, set => { if (set.index === index) writes.complete = false; });
+  writes.inspect(expr);
+  return !writes.complete;
+}
+
+/** A non-parameter local begins at zero and remains bounded if all writes are bounded literals. */
+export function boundedByteLocals(m: b.Module, func: number): Set<number> {
+  const info = b.getFunctionInfo(func);
+  const params = b.expandType(info.params).length;
+  const bounded = new Set<number>();
+  for (const [i, type] of info.vars.entries()) if (type === b.v128) bounded.add(params + i);
+  const writes = new DotLocalWrites(m, set => {
+    if (bounded.has(set.index) && !constantBytes(m, set.value)?.every(byte => byte < 128)) bounded.delete(set.index);
+  });
+  writes.inspect(info.body);
+  return writes.complete ? bounded : new Set();
+}
+
+function boundedWeights(m: b.Module, expr: number, local?: BoundedLocal): boolean {
   const n = b.getExpressionInfo(expr);
   const value = n.id === b.LocalSetId && (n as b.LocalSetInfo).isTee ? (n as b.LocalSetInfo).value : expr;
-  const bounded = (value: number) => constantBytes(m, value)?.every(byte => byte < 128);
+  const bounded = (value: number): boolean => {
+    const node = b.getExpressionInfo(value);
+    if (node.id === b.LocalGetId && local?.((node as b.LocalGetInfo).index)) return true;
+    const literal = node.id === b.LocalSetId && (node as b.LocalSetInfo).isTee ? (node as b.LocalSetInfo).value : value;
+    return constantBytes(m, literal)?.every(byte => byte < 128) ?? false;
+  };
   if (bounded(value)) return true;
   const op = b.getExpressionInfo(value) as b.BinaryInfo;
-  return op.id === b.BinaryId && (op.op === b.AndVec128 || op.op === b.MinUVecI8x16) &&
-    !!(bounded(op.left) || bounded(op.right));
+  if (op.id !== b.BinaryId) return false;
+  if (op.op === b.SwizzleVecI8x16 || op.op === b.RelaxedSwizzleVecI8x16)
+    return !!bounded(op.left);
+  return (op.op === b.AndVec128 || op.op === b.MinUVecI8x16) && !!(bounded(op.left) || bounded(op.right));
 }
 
 type StrictDotSchedule = "pack" | "shuffle" | "guard";
@@ -269,16 +331,7 @@ function stableWeightOperand(m: b.Module, first: number, second: number): boolea
   const weight = b.getExpressionInfo(second) as b.LocalSetInfo;
   if (weight.id !== b.LocalSetId) return true;
   const sample = b.getExpressionInfo(first) as b.LocalSetInfo | b.LocalGetInfo;
-  if (sample.index === weight.index) return false;
-  const mask = b.getExpressionInfo(weight.value) as b.BinaryInfo;
-  if (mask.id !== b.BinaryId) return false;
-  return [mask.left, mask.right].every(expr => {
-    const n = b.getExpressionInfo(expr) as b.LoadInfo;
-    if (n.id === b.LocalGetId || constantBytes(m, expr)) return true;
-    if (n.id !== b.LoadId || n.isAtomic) return false;
-    const address = b.getExpressionId(n.ptr);
-    return address === b.LocalGetId || address === b.ConstId;
-  });
+  return sample.index !== weight.index && !mayWriteLocal(m, weight.value, sample.index);
 }
 
 function repeatedDifferenceScale(m: b.Module, low: number, high: number): number | undefined {
@@ -412,7 +465,7 @@ export function fuseConstantBytePairs(m: b.Module, expr: number): number {
 
 /** Fuse the two conventional signed halfword dot products into byte pairs.
  * Coefficients below 128 also guarantee that signed adjacent products fit. */
-export function fuseNarrowByteDots(m: b.Module, expr: number): number {
+export function fuseNarrowByteDots(m: b.Module, expr: number, local?: BoundedLocal): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8) return expr;
   const low = byteOperands(narrow.left), high = byteOperands(narrow.right);
@@ -422,7 +475,7 @@ export function fuseNarrowByteDots(m: b.Module, expr: number): number {
   const coefficients = weightConstants(m, low.right, high.right);
   const weights = coefficients ? { value: m.v128.const(coefficients), unsigned: true } :
     sourcePair(low.right, high.right);
-  if (!weights || !boundedWeights(m, weights.value)) return expr;
+  if (!weights || !boundedWeights(m, weights.value, local)) return expr;
   // A second tee must leave the first operand's local unchanged.
   if (!coefficients && !stableWeightOperand(m, samples.value, weights.value)) return expr;
   if (samples.unsigned && (!coefficients || coefficients.some((c, i) => i % 2 === 0 && c + coefficients[i + 1] > 128)))
@@ -438,14 +491,31 @@ export function fuseNarrowByteDots(m: b.Module, expr: number): number {
   return m.i16x8.add(dot, m.v128.const(corrections));
 }
 
-export function widenRelaxedByteDots(m: b.Module, expr: number): number {
+export function widenRelaxedByteDots(m: b.Module, expr: number, local?: BoundedLocal): number {
   const sum = b.getExpressionInfo(expr) as b.UnaryInfo;
   if (sum.op !== b.ExtAddPairwiseSVecI16x8ToI32x4) return expr;
   const dot = b.getExpressionInfo(sum.value) as b.BinaryInfo;
   if (dot.id !== b.BinaryId || dot.op !== b.RelaxedDotI8x16I7x16SToVecI16x8 ||
-      !boundedWeights(m, dot.right)) return expr;
+      !boundedWeights(m, dot.right, local)) return expr;
   // The i32 dot instruction includes the same adjacent i16 reduction.
   return relaxedByteDotAdd(m, dot.left, dot.right, m.i32x4.splat(m.i32.const(0)));
+}
+
+/** Use the accumulator operand when the dot has one defined integer result. */
+export function accumulateRelaxedByteDots(m: b.Module, expr: number, local?: BoundedLocal): number {
+  const add = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (add.op !== b.AddVecI32x4) return expr;
+  for (const [operand, acc, accFirst] of [[add.left, add.right, false], [add.right, add.left, true]] as const) {
+    const dot = b.getExpressionInfo(operand) as b.SIMDTernaryInfo;
+    if (dot.id !== b.SIMDTernaryId || dot.op !== b.RelaxedDotI8x16I7x16AddSToVecI32x4 ||
+        integerSplat(m, dot.c, 32) !== 0 || !boundedWeights(m, dot.b, local)) continue;
+    if (accFirst) {
+      const read = b.getExpressionInfo(acc) as b.LocalGetInfo;
+      if (read.id !== b.LocalGetId || mayWriteLocal(m, operand, read.index)) continue;
+    }
+    return relaxedByteDotAdd(m, dot.a, dot.b, acc);
+  }
+  return expr;
 }
 
 type Interval = readonly [number, number];

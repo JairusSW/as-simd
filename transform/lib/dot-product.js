@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant } from "./byte-loop.js";
 import { integerSplat } from "./integer-splat.js";
+import { vectorLoopExpressions } from "./loop-constants.js";
 import { simdTarget } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 const raw = b;
@@ -79,21 +80,87 @@ export function adlerByteDotSchedule(m) {
     return mode === "weights" || mode === "both" ? mode : undefined;
 }
 function constantBytes(m, expr) {
-    const n = b.getExpressionInfo(expr);
-    if (n.id === b.ConstId && Array.isArray(n.value))
-        return n.value.map(byte => byte & 255);
-    const byte = integerSplat(m, expr, 8);
-    return byte === undefined ? undefined : new Array(16).fill(byte & 255);
+    let n = b.getExpressionInfo(expr);
+    if (n.id === b.GlobalGetId) {
+        const global = b.getGlobalInfo(m.getGlobal(n.name));
+        if (global.mutable || !global.init)
+            return;
+        n = b.getExpressionInfo(global.init);
+    }
+    const constant = n;
+    if (constant.id === b.ConstId && Array.isArray(constant.value))
+        return constant.value.map(byte => byte & 255);
+    for (const width of [8, 16, 32]) {
+        const lane = integerSplat(m, expr, width);
+        if (lane !== undefined)
+            return Array.from({ length: 16 }, (_, i) => (lane >>> ((i % (width / 8)) * 8)) & 255);
+    }
+    return undefined;
 }
-function boundedWeights(m, expr) {
+class DotLocalWrites extends ExpressionRewriter {
+    write;
+    complete = true;
+    constructor(m, write) {
+        super(m);
+        this.write = write;
+    }
+    inspect(expr) { this.visit(expr); }
+    visit(expr) {
+        if (!expr || !this.complete)
+            return expr;
+        const id = b.getExpressionId(expr);
+        if (!vectorLoopExpressions.has(id) && id !== b.CallId && id !== b.CallIndirectId) {
+            this.complete = !(raw._BinaryenExpressionGetSideEffects(expr, this.module.ptr) & raw.SideEffects.WritesLocal);
+            return expr;
+        }
+        return super.visit(expr);
+    }
+    rewrite(expr) {
+        if (b.getExpressionId(expr) === b.LocalSetId)
+            this.write(b.getExpressionInfo(expr));
+        return expr;
+    }
+}
+function mayWriteLocal(m, expr, index) {
+    if (!(raw._BinaryenExpressionGetSideEffects(expr, m.ptr) & raw.SideEffects.WritesLocal))
+        return false;
+    const writes = new DotLocalWrites(m, set => { if (set.index === index)
+        writes.complete = false; });
+    writes.inspect(expr);
+    return !writes.complete;
+}
+export function boundedByteLocals(m, func) {
+    const info = b.getFunctionInfo(func);
+    const params = b.expandType(info.params).length;
+    const bounded = new Set();
+    for (const [i, type] of info.vars.entries())
+        if (type === b.v128)
+            bounded.add(params + i);
+    const writes = new DotLocalWrites(m, set => {
+        if (bounded.has(set.index) && !constantBytes(m, set.value)?.every(byte => byte < 128))
+            bounded.delete(set.index);
+    });
+    writes.inspect(info.body);
+    return writes.complete ? bounded : new Set();
+}
+function boundedWeights(m, expr, local) {
     const n = b.getExpressionInfo(expr);
     const value = n.id === b.LocalSetId && n.isTee ? n.value : expr;
-    const bounded = (value) => constantBytes(m, value)?.every(byte => byte < 128);
+    const bounded = (value) => {
+        const node = b.getExpressionInfo(value);
+        if (node.id === b.LocalGetId && local?.(node.index))
+            return true;
+        const literal = node.id === b.LocalSetId && node.isTee ? node.value : value;
+        return constantBytes(m, literal)?.every(byte => byte < 128) ?? false;
+    };
     if (bounded(value))
         return true;
     const op = b.getExpressionInfo(value);
-    return op.id === b.BinaryId && (op.op === b.AndVec128 || op.op === b.MinUVecI8x16) &&
-        !!(bounded(op.left) || bounded(op.right));
+    if (op.id !== b.BinaryId)
+        return false;
+    if (op.op === b.SwizzleVecI8x16 || op.op === b.RelaxedSwizzleVecI8x16)
+        return !!bounded(op.left);
+    return (op.op === b.AndVec128 || op.op === b.MinUVecI8x16) && !!(bounded(op.left) || bounded(op.right));
 }
 export function strictByteDotSchedule(m) {
     if (!(m.getFeatures() & b.Features.RelaxedSIMD))
@@ -264,20 +331,7 @@ function stableWeightOperand(m, first, second) {
     if (weight.id !== b.LocalSetId)
         return true;
     const sample = b.getExpressionInfo(first);
-    if (sample.index === weight.index)
-        return false;
-    const mask = b.getExpressionInfo(weight.value);
-    if (mask.id !== b.BinaryId)
-        return false;
-    return [mask.left, mask.right].every(expr => {
-        const n = b.getExpressionInfo(expr);
-        if (n.id === b.LocalGetId || constantBytes(m, expr))
-            return true;
-        if (n.id !== b.LoadId || n.isAtomic)
-            return false;
-        const address = b.getExpressionId(n.ptr);
-        return address === b.LocalGetId || address === b.ConstId;
-    });
+    return sample.index !== weight.index && !mayWriteLocal(m, weight.value, sample.index);
 }
 function repeatedDifferenceScale(m, low, high) {
     const first = constantBytes(m, low), second = constantBytes(m, high);
@@ -409,7 +463,7 @@ export function fuseConstantBytePairs(m, expr) {
     const reuse = m.local.get(source.index, b.v128);
     return finish(half.add(mul(left(input), even), mul(right(reuse), odd)));
 }
-export function fuseNarrowByteDots(m, expr) {
+export function fuseNarrowByteDots(m, expr, local) {
     const narrow = b.getExpressionInfo(expr);
     if (narrow.op !== b.NarrowSVecI32x4ToVecI16x8)
         return expr;
@@ -422,7 +476,7 @@ export function fuseNarrowByteDots(m, expr) {
     const coefficients = weightConstants(m, low.right, high.right);
     const weights = coefficients ? { value: m.v128.const(coefficients), unsigned: true } :
         sourcePair(low.right, high.right);
-    if (!weights || !boundedWeights(m, weights.value))
+    if (!weights || !boundedWeights(m, weights.value, local))
         return expr;
     if (!coefficients && !stableWeightOperand(m, samples.value, weights.value))
         return expr;
@@ -440,15 +494,33 @@ export function fuseNarrowByteDots(m, expr) {
     });
     return m.i16x8.add(dot, m.v128.const(corrections));
 }
-export function widenRelaxedByteDots(m, expr) {
+export function widenRelaxedByteDots(m, expr, local) {
     const sum = b.getExpressionInfo(expr);
     if (sum.op !== b.ExtAddPairwiseSVecI16x8ToI32x4)
         return expr;
     const dot = b.getExpressionInfo(sum.value);
     if (dot.id !== b.BinaryId || dot.op !== b.RelaxedDotI8x16I7x16SToVecI16x8 ||
-        !boundedWeights(m, dot.right))
+        !boundedWeights(m, dot.right, local))
         return expr;
     return relaxedByteDotAdd(m, dot.left, dot.right, m.i32x4.splat(m.i32.const(0)));
+}
+export function accumulateRelaxedByteDots(m, expr, local) {
+    const add = b.getExpressionInfo(expr);
+    if (add.op !== b.AddVecI32x4)
+        return expr;
+    for (const [operand, acc, accFirst] of [[add.left, add.right, false], [add.right, add.left, true]]) {
+        const dot = b.getExpressionInfo(operand);
+        if (dot.id !== b.SIMDTernaryId || dot.op !== b.RelaxedDotI8x16I7x16AddSToVecI32x4 ||
+            integerSplat(m, dot.c, 32) !== 0 || !boundedWeights(m, dot.b, local))
+            continue;
+        if (accFirst) {
+            const read = b.getExpressionInfo(acc);
+            if (read.id !== b.LocalGetId || mayWriteLocal(m, operand, read.index))
+                continue;
+        }
+        return relaxedByteDotAdd(m, dot.a, dot.b, acc);
+    }
+    return expr;
 }
 function signedLaneRange(expr) {
     const node = b.getExpressionInfo(expr);

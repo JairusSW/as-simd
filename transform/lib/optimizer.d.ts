@@ -83,6 +83,9 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly masks;
     private readonly reduction;
     private readonly loops;
+    private boundedDotFunction;
+    private boundedDotLocals;
+    private readonly boundedDotLocal;
     protected visit(expr: number): number;
     protected rewrite(expr: number): number;
     private shareMask;

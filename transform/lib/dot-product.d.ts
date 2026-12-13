@@ -5,6 +5,8 @@ export declare function relaxedByteDotAdd(m: b.Module, input: number, weights: n
 export declare function signedByteBias(m: b.Module, input: number): number;
 export declare function byteDotsEnabled(m: b.Module): boolean;
 export declare function adlerByteDotSchedule(m: b.Module): "weights" | "both" | undefined;
+type BoundedLocal = (index: number) => boolean;
+export declare function boundedByteLocals(m: b.Module, func: number): Set<number>;
 type StrictDotSchedule = "pack" | "shuffle" | "guard";
 export declare function strictByteDotSchedule(m: b.Module): StrictDotSchedule | undefined;
 export declare class StrictByteDots extends ExpressionRewriter {
@@ -19,7 +21,8 @@ export declare class StrictByteDots extends ExpressionRewriter {
 }
 export declare function fuseByteDifferences(m: b.Module, expr: number): number;
 export declare function fuseConstantBytePairs(m: b.Module, expr: number): number;
-export declare function fuseNarrowByteDots(m: b.Module, expr: number): number;
-export declare function widenRelaxedByteDots(m: b.Module, expr: number): number;
+export declare function fuseNarrowByteDots(m: b.Module, expr: number, local?: BoundedLocal): number;
+export declare function widenRelaxedByteDots(m: b.Module, expr: number, local?: BoundedLocal): number;
+export declare function accumulateRelaxedByteDots(m: b.Module, expr: number, local?: BoundedLocal): number;
 export declare function fusePairwiseProduct(module: b.Module, reduction: b.UnaryInfo, expr: number): number;
 export {};

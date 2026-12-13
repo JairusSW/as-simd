@@ -13,7 +13,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
-import { byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
+import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow } from "./wrapping-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
@@ -222,6 +222,15 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly masks = new SimdMaskRewriter(this.module);
   private readonly reduction = new VectorReductionRewriter(this.module);
   private readonly loops: VectorLoopUnroller;
+  private boundedDotFunction = 0;
+  private boundedDotLocals = new Set<number>();
+  private readonly boundedDotLocal = (index: number): boolean => {
+    if (this.boundedDotFunction !== this.currentFunction) {
+      this.boundedDotFunction = this.currentFunction;
+      this.boundedDotLocals = boundedByteLocals(this.module, this.currentFunction);
+    }
+    return this.boundedDotLocals.has(index);
+  };
 
   protected visit(expr: number): number {
     if (this.wordSignLoops && expr && b.getExpressionId(expr) === b.LoopId && !this.wordSignFallbacks.has(expr)) {
@@ -375,7 +384,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       case b.UnaryId:
         rewritten = this.reduction.rewrite(expr);
         if (this.byteDots && rewritten === expr)
-          rewritten = widenRelaxedByteDots(this.module, expr);
+          rewritten = widenRelaxedByteDots(this.module, expr, this.boundedDotLocal);
         if (this.thresholds && rewritten === expr)
           rewritten = signThreshold(this.module, expr);
         break;
@@ -394,7 +403,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.constantBytePairs) rewritten = fuseConstantBytePairs(this.module, expr);
         if (rewritten !== expr) break;
-        if (this.byteDots) rewritten = fuseNarrowByteDots(this.module, expr);
+        if (this.byteDots) {
+          rewritten = fuseNarrowByteDots(this.module, expr, this.boundedDotLocal);
+          if (rewritten === expr) rewritten = accumulateRelaxedByteDots(this.module, expr, this.boundedDotLocal);
+        }
         if (rewritten !== expr) break;
         if (this.halfwordFields) rewritten = fuseHalfwordFields(this.module, expr);
         if (rewritten !== expr) break;

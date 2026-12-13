@@ -12,11 +12,20 @@ import { loadEightCompactCodes, loadFourFloats, loadFourFP4, widenCompactCodes }
   return i16x8.add(i16x8.extmul_low_i8x16_s(a, b), i16x8.extmul_high_i8x16_s(a, b));
 }
 
+@inline function accumulateByteProducts(a: v128, b: v128, acc: v128): v128 {
+  if (isDefined(AS_SIMD_FP4_RELAXED) && AS_SIMD_FP4_RELAXED == 1)
+    return i32x4.relaxed_dot_i8x16_i7x16_add_s(a, b, acc);
+  const lo = i32x4.dot_i16x8_s(i16x8.extend_low_i8x16_s(a), i16x8.extend_low_i8x16_s(b));
+  const hi = i32x4.dot_i16x8_s(i16x8.extend_high_i8x16_s(a), i16x8.extend_high_i8x16_s(b));
+  const pairs = i16x8.narrow_i32x4_s(lo, hi);
+  return i32x4.add(i32x4.extadd_pairwise_i16x8_s(pairs), acc);
+}
+
 @inline function accumulateFP4(a: usize, b: usize, acc: v128): v128 {
   const table = i8x16(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
   const mask = i8x16.splat(15);
   const x = v128.load(a), y = v128.load(b);
-  if (ASC_FEATURE_RELAXED_SIMD && isDefined(AS_SIMD_FP4_RELAXED) && AS_SIMD_FP4_RELAXED == 1) {
+  if (ASC_FEATURE_RELAXED_SIMD && isDefined(AS_SIMD_FP4_RELAXED) && AS_SIMD_FP4_RELAXED != 0) {
     // Move each right-hand sign to the corresponding left nibble. The
     // right product operand is then 0..12 in every lane, and neither the
     // signedness choice nor pairwise saturation can change the result.
@@ -26,8 +35,7 @@ import { loadEightCompactCodes, loadFourFloats, loadFourFP4, widenCompactCodes }
     const yLo = i8x16.swizzle(magnitude, v128.and(y, mask));
     const xHi = i8x16.swizzle(table, i8x16.shr_u(signed, 4));
     const yHi = i8x16.swizzle(magnitude, i8x16.shr_u(y, 4));
-    const low = i32x4.relaxed_dot_i8x16_i7x16_add_s(xLo, yLo, acc);
-    return i32x4.relaxed_dot_i8x16_i7x16_add_s(xHi, yHi, low);
+    return accumulateByteProducts(xHi, yHi, accumulateByteProducts(xLo, yLo, acc));
   }
   const xLo = i8x16.swizzle(table, v128.and(x, mask));
   const yLo = i8x16.swizzle(table, v128.and(y, mask));
