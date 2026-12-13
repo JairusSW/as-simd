@@ -96,7 +96,7 @@ func main() {
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
 		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-paired-products" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
-		os.Args[5] == "uniform-clamp-levels")
+		os.Args[5] == "uniform-clamp-levels" || os.Args[5] == "weighted-average")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "word-popcount-shuffle" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "bitmap-map-count-byte" || os.Args[5] == "word-map-scratch" ||
 		os.Args[5] == "word-grouped-popcount" || os.Args[5] == "word-wide-popcount" || os.Args[5] == "word-wide-popcount-schedule")
@@ -460,6 +460,9 @@ func main() {
 		case "widened-paired-products":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"stereoProducts", "lumaWeightedPairs", "complexPower"}
+		case "weighted-average":
+			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"lumaBlendQuarter", "lumaBlendQuarter16"}
 		case "widened-words":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"lumaPairs", "gradientPairs", "colorPairs", "stereoPairs"}

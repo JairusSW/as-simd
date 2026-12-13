@@ -133,6 +133,26 @@ for (const rejected of [
   m.i8x16.narrow_i16x8_u(lowDiff, lowDiff),
 ])
   assert.equal(fusePackedArithmetic(m, rejected), rejected);
+const previousWeightedAverage = process.env.AS_SIMD_WEIGHTED_AVERAGE;
+process.env.AS_SIMD_WEIGHTED_AVERAGE = "1";
+try {
+  const quarter = (extend, { weight = 3, bias = 2, major = get(0), minor = get(1) } = {}) =>
+    w.shr_u(w.add(w.add(w.mul(extend(major), w.splat(m.i32.const(weight))), extend(minor)),
+      w.splat(m.i32.const(bias))), m.i32.const(2));
+  const lo = options => quarter(w.extend_low_i8x16_u, options);
+  const hi = options => quarter(w.extend_high_i8x16_u, options);
+  const blend = m.i8x16.narrow_i16x8_u(lo(), hi());
+  assert.equal(b.getExpressionInfo(fusePackedArithmetic(m, blend)).op, b.AvgrUVecI8x16);
+  for (const invalid of [
+    m.i8x16.narrow_i16x8_u(lo(), hi({ bias: 1 })),
+    m.i8x16.narrow_i16x8_u(lo(), hi({ weight: 2 })),
+    m.i8x16.narrow_i16x8_u(lo(), hi({ major: get(1), minor: get(0) })),
+    m.i8x16.narrow_i16x8_u(lo({ minor: tee(1, tee(0, get(2))) }), hi()),
+  ]) assert.equal(fusePackedArithmetic(m, invalid), invalid);
+} finally {
+  if (previousWeightedAverage === undefined) delete process.env.AS_SIMD_WEIGHTED_AVERAGE;
+  else process.env.AS_SIMD_WEIGHTED_AVERAGE = previousWeightedAverage;
+}
 m.dispose();
 console.log(
   "Rounded-average fusion preserved local writes, lane widths and shift semantics.",

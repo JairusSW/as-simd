@@ -12,6 +12,10 @@ case "$suite" in
     source=corpora/widened-arithmetic/paired-products.ts
     instructions=i32x4.dot_i16x8_s
     ;;
+  weighted-average)
+    source=corpora/widened-arithmetic/weighted-average.ts
+    instructions="i8x16.avgr_u i16x8.avgr_u"
+    ;;
   *) exit 2 ;;
 esac
 for engine in v8 jsc wago; do
@@ -25,11 +29,17 @@ for engine in v8 jsc wago; do
       auto) enabled=1 ;;
       hand) hand=1; set -- ;;
     esac
+    weighted=0
+    if [ "$suite" = weighted-average ]; then enabled=1; fi
+    if [ "$suite/$profile" = weighted-average/auto ]; then weighted=1; fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WIDENED_ARITHMETIC="$enabled" \
+      AS_SIMD_WEIGHTED_AVERAGE="$weighted" \
       node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
       --use "HAND=$hand" "$@" -o "$out/$profile.wasm"
   done
-  node corpora/widened-arithmetic/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
+  check=check
+  if [ "$suite" = weighted-average ]; then check=check-weighted-average; fi
+  node "corpora/widened-arithmetic/$check.mjs" "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
   node corpora/stream-order/traps.mjs --large-groups "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
   wasm-tools print "$out/auto.wasm" > "$out/auto.wat"
   for instruction in $instructions; do
@@ -41,7 +51,7 @@ for engine in v8 jsc wago; do
   fi
   if [ "$arch" = arm64 ]; then
     (
-      unset AS_SIMD_WIDENED_ARITHMETIC
+      unset AS_SIMD_WIDENED_ARITHMETIC AS_SIMD_WEIGHTED_AVERAGE
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
         --use HAND=0 --transform ./transform -o "$out/default.wasm"

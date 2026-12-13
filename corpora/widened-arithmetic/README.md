@@ -227,3 +227,49 @@ To reproduce this run, use `adler-bounded-dot` in place of
 `adler-word-locals` in the commands above. Use
 `AS_SIMD_WORD_BOUNDED_DOT=0` to isolate the previous profile
 or `1` to test the rewrite on another target.
+
+## Quarter-weight interpolation
+
+The transform recognizes unsigned widened `(3*a + b + 2) >> 2`
+in both halves of a 16-byte vector. It computes the floor average
+of both inputs, then takes the ceiling average of that result
+and the heavier input. Complementing the inputs and output of
+the inner rounded average gives the floor average exactly.
+The resulting byte or halfword lanes require no widening,
+multiplication, or narrowing. The matcher checks that both halves
+read the same operands and that intervening writes cannot change
+their values.
+
+These 1 MiB M4 Max rates are MiB/s of the first input plane.
+Each cell gives plain SIMD / handwritten SIMD / automatic SIMD.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 8-bit blend | 14,816 / 39,980 / **36,172** | 17,024 / 35,766 / **35,081** | 12,044 / 18,983 / **23,013** |
+| 16-bit blend | 14,880 / 37,166 / **36,610** | 17,135 / 36,603 / **36,061** | 12,367 / 19,697 / **22,879** |
+
+The new rule reached **1.85–2.46×** plain SIMD at 1 MiB.
+Against the same transform with the rule disabled, throughput
+increased **2.44×** on V8, **2.11–2.16×** on JavaScriptCore,
+and **1.39–1.45×** on Wago. V8's 8-bit result was 9.5% below
+handwritten at 1 MiB. The 16-bit V8 result and both JavaScriptCore
+results were within 2% of handwritten. Wago was 16–21% faster
+than handwritten. JavaScript rates come from separate paired
+comparisons sharing a control. The host was on AC with a VM and
+Spotlight indexing active. [Raw samples and host snapshot](results/weighted-average-arm64).
+
+The ARM64 V8, JavaScriptCore, and Wago profiles select the rewrite
+by default. Set `AS_SIMD_WEIGHTED_AVERAGE=0` to disable it.
+The corpus checks every byte pair and 65,536 halfword pairs against
+scalar rounding, as well as overlap and partial writes before traps.
+
+```sh
+npm run build:transform
+sh corpora/widened-arithmetic/build.sh arm64 weighted-average
+root=build/weighted-average
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+AS_SIMD_HALFWORD_SUITE=weighted-average python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
+  --owner 'as-simd: weighted interpolation' -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
+```

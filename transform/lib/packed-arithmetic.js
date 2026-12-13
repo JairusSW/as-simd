@@ -143,6 +143,14 @@ export function fusePackedArithmetic(m, expr) {
             }
             return expr;
         }
+        if (!signed && weightedAverageEnabled()) {
+            const low = weightedHalf(m, sub.left, bytesOut, false);
+            const high = low && weightedHalf(m, sub.right, bytesOut, true);
+            if (low && high && sameInputs(...low, ...high, false)) {
+                const a = m.local.get(local(low[0]), b.v128);
+                return lane.avgr_u(low[0], m.v128.not(lane.avgr_u(m.v128.not(a), m.v128.not(low[1]))));
+            }
+        }
         const low = widenedHalf(m, sub.left, bytesOut, signed, false);
         if (!low)
             return expr;
@@ -180,6 +188,39 @@ export function fusePackedArithmetic(m, expr) {
     return sameInputs(union.left, union.right, diff.left, diff.right, true)
         ? (bytes ? m.i8x16 : m.i16x8).avgr_u(union.left, union.right)
         : expr;
+}
+function weightedAverageEnabled() {
+    const setting = process.env["AS_SIMD_WEIGHTED_AVERAGE"];
+    if (setting !== undefined)
+        return setting === "1";
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+}
+function weightedHalf(m, expr, bytes, high) {
+    const shift = b.getExpressionInfo(expr);
+    if (shift.id !== b.SIMDShiftId || shift.op !== (bytes ? b.ShrUVecI16x8 : b.ShrUVecI32x4))
+        return;
+    const count = b.getExpressionInfo(shift.shift);
+    if (count.id !== b.ConstId || count.value !== 2)
+        return;
+    const add = bytes ? b.AddVecI16x8 : b.AddVecI32x4;
+    const width = bytes ? 16 : 32;
+    const sum = b.getExpressionInfo(shift.vec);
+    if (sum.id !== b.BinaryId || sum.op !== add)
+        return;
+    const pair = integerSplat(m, sum.right, width) === 2 ? sum.left :
+        integerSplat(m, sum.left, width) === 2 ? sum.right : 0;
+    if (!pair)
+        return;
+    const weighted = b.getExpressionInfo(pair);
+    if (weighted.id !== b.BinaryId || weighted.op !== add)
+        return;
+    const product = b.getExpressionInfo(weighted.left);
+    if (product.id !== b.BinaryId || product.op !== (bytes ? b.MulVecI16x8 : b.MulVecI32x4))
+        return;
+    const input = integerSplat(m, product.right, width) === 3 ? product.left :
+        integerSplat(m, product.left, width) === 3 ? product.right : 0;
+    return input ? extendedInputs({ ...weighted, left: input }, bytes, false, high) : undefined;
 }
 function sameInputs(left, right, repeatedLeft, repeatedRight, commutative) {
     if (b.getExpressionId(repeatedLeft) !== b.LocalGetId ||
