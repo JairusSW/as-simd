@@ -183,3 +183,27 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: widened two-input mixes' --
     build/twitter.min.json "$root/wago-build/wago"
 node corpora/saturating-mix/word-widened-mix-report.mjs "$arch" build/twitter.min.json
 ```
+
+The M4 Max results are geometric means across the four kernels in
+MiB/s of input. The native and SWAR comparisons use matched pairs
+with both execution orders.
+
+| Runtime | Input | Native as-simd vs. plain SIMD | Automatic SWAR vs. previous SWAR | Auto vs. handwritten SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 48,801 (1.24×) | 8,628 (145×) | 1.03× |
+| JavaScriptCore | 64 KiB | 66,560 (2.29×) | 9,907 (136×) | 1.09× |
+| Wago | 64 KiB | 24,546 (1.53×) | 7,283 (146×) | 1.02× |
+| V8 | 1 MiB | 41,505 (1.07×) | 9,808 (160×) | 1.10× |
+| JavaScriptCore | 1 MiB | 36,028 (1.24×) | 11,096 (147×) | 1.22× |
+| Wago | 1 MiB | 26,513 (1.59×) | 7,903 (154×) | 1.01× |
+
+At 1 MiB, Wago's automatic SWAR subtraction kernels each reached
+0.98× handwritten SWAR. The large-buffer JavaScript native
+geomeans remain below the 1.5× goal. The capture ran on AC with
+Spotlight and virtualization active. AMD64-target builds passed the
+same oracle and trap checks on ARM64. Timings are from ARM64.
+
+The archived samples correspond to `0a15ae14`. Extract the archive
+and pass its `arm64` directory as the report command's third argument.
+[Per-kernel rates](word-widened-mix-results/arm64.jsonl),
+[raw timing samples](word-widened-mix-results/arm64.tar.gz).
