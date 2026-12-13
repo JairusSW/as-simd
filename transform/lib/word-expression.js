@@ -1515,8 +1515,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         const signedSat = /^(add|sub)_sat<i(?:8|16)>$/.test(method);
                         const directSatStore = signedSat && store && !offsetStore && !wide && expr === node.args[1] && satBound < 0;
                         const preferStore = directSatStore && method.endsWith("<i16>") &&
-                            (!subtractSat || engine !== "wago") &&
-                            terms.every(term => term instanceof CallExpression && operation(term) === "load" && term.args.length === 1);
+                            (!subtractSat || engine !== "wago") && node.args[0] instanceof IdentifierExpression &&
+                            terms.every(term => term instanceof CallExpression && operation(term) === "load" &&
+                                term.args.length === 1 && term.args[0] instanceof IdentifierExpression);
                         const satSchedule = signedSaturation ?? (tuneSignedSaturation ? preferStore ? "store" : "1" : "0");
                         if (satSchedule === "store" && directSatStore) {
                             const type = method.slice(method.indexOf("<") + 1, -1);

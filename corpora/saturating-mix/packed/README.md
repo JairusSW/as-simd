@@ -91,7 +91,7 @@ node corpora/saturating-mix/packed/report.mjs x64 build/packed-saturation/pcm \
 
 The default ARM64 SIMD-free speed profiles select packed saturation
 without the experimental arithmetic flag. Eligible halfword addition
-stores branch directly to the write, avoiding a merge of the two
+stores with advancing pointers branch directly to the write, avoiding a merge of the two
 result words. V8 and JavaScriptCore also use this shape for halfword
 subtraction. The byte operations and Wago halfword subtraction use
 the branchless clamp. The build checks that the default loop bodies
