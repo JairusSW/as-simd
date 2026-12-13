@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { fuseMaskCounts, fuseWideSignCounts } from "../lib/mask-count.js";
+import { foldWordSignLoop } from "../lib/word-sign-loop.js";
 
 import { packedPredicate } from "../lib/packed-predicate.js";
 import { fuseSelectedMasks } from "../lib/simd.js";
@@ -221,3 +222,57 @@ for (const schedule of ["shuffle", "narrow", "swar"]) {
 }
 wide.dispose();
 console.log("Wide sign counts matched all sign patterns and preserved effects before a trapping load.");
+
+const loops = new b.Module();
+loops.setFeatures(b.Features.SIMD128);
+loops.setMemory(1, 1, "memory");
+const int = value => loops.i32.const(value);
+const get = index => loops.local.get(index, b.i32);
+for (const variant of ["plain", "lanes", "end"]) {
+  const signature = b.createType([b.i32, b.i32, b.i32]);
+  const func = loops.addFunction(variant, signature, b.i32, [], int(0));
+  const counted = offset => loops.i32.popcnt(loops.i32x4.bitmask(
+    loops.v128.load(offset, 1, get(0)),
+  ));
+  const plus = (...terms) => terms.reduce((x, y) => loops.i32.add(x, y));
+  const original = last => loops.loop("again", loops.if(loops.i32.ge_u(get(1), int(4)),
+    loops.block(null, [
+      loops.local.set(2, plus(counted(0), counted(16), counted(32), counted(last), get(2))),
+      loops.local.set(0, plus(get(0), int(64))),
+      loops.local.set(1, loops.i32.sub(get(1), int(4))),
+      loops.br("again"),
+    ]),
+  ));
+  const loop = variant === "plain" ? original(48) : foldWordSignLoop(loops, func, original(48), variant);
+  assert.ok(loop, variant);
+  if (variant !== "plain") assert.equal(foldWordSignLoop(loops, func, original(49), variant), 0);
+  const body = loops.block(null, [
+    loop,
+    loops.i32.store(0, 4, int(0), get(0)),
+    loops.i32.store(4, 4, int(0), get(1)),
+    get(2),
+  ], b.i32);
+  b._BinaryenFunctionSetBody(func, body);
+  loops.addFunctionExport(variant, variant);
+}
+assert.ok(loops.validate());
+const { instance: { exports: streams } } = await WebAssembly.instantiate(loops.emitBinary());
+const streamBytes = new Uint8Array(streams.memory.buffer);
+for (let i = 64; i < 1024; ++i) streamBytes[i] = Math.imul(i, 73) ^ i >>> 3;
+for (const ptr of [64, 65, 79, 97, 65536 - 128]) {
+  for (const blocks of [0, 1, 3, 4, 5, 7, 8, 9]) {
+    if (ptr + (blocks & -4) * 16 > 65536) continue;
+    const expected = streams.plain(ptr, blocks, 0x7ffffffc);
+    const cursors = streamBytes.slice(0, 8);
+    for (const variant of ["lanes", "end"]) {
+      assert.equal(streams[variant](ptr, blocks, 0x7ffffffc), expected);
+      assert.deepEqual(streamBytes.slice(0, 8), cursors);
+    }
+  }
+}
+for (const variant of ["plain", "lanes", "end"]) {
+  assert.throws(() => streams[variant](65536 - 63, 4, 0), WebAssembly.RuntimeError);
+  assert.throws(() => streams[variant](65536 - 64, 0x10000000, 0), WebAssembly.RuntimeError);
+}
+loops.dispose();
+console.log("Deferred word counts preserved live cursors, wrapping totals, and the 4 GiB fallback.");

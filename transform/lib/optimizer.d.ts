@@ -57,6 +57,8 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly relaxSwizzles;
     private readonly countMasks;
     private readonly wideSignCounts;
+    private readonly wordSignLoops;
+    private readonly wordSignFallbacks;
     private readonly laneMagnitude;
     private readonly foldedMagnitude;
     private readonly wordRecurrences;

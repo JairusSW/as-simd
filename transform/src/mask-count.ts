@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 
 import { packedPredicate } from "./packed-predicate.js";
 
-function countedSigns(expr: number, op = b.BitmaskVecI16x8): number {
+export function countedSigns(expr: number, op = b.BitmaskVecI16x8): number {
   const count = b.getExpressionInfo(expr) as b.UnaryInfo;
   if (count.id !== b.UnaryId || count.op !== b.PopcntInt32) return 0;
   const mask = b.getExpressionInfo(count.value) as b.UnaryInfo;

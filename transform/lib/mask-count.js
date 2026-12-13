@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { packedPredicate } from "./packed-predicate.js";
-function countedSigns(expr, op = b.BitmaskVecI16x8) {
+export function countedSigns(expr, op = b.BitmaskVecI16x8) {
     const count = b.getExpressionInfo(expr);
     if (count.id !== b.UnaryId || count.op !== b.PopcntInt32)
         return 0;

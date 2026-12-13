@@ -38,6 +38,7 @@ import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
 import { fuseMaskCounts, fuseWideSignCounts, wideSignSchedule } from "./mask-count.js";
+import { foldWordSignLoop, signLoopSchedule } from "./word-sign-loop.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
@@ -86,6 +87,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
     const tunedArmArithmetic = speedBuild && target === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.wordSignLoops = signLoopSchedule(tunedArmArithmetic);
     this.packedSentinel = (process.env["AS_SIMD_PACKED_LANE_SENTINEL"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
     this.packedSentinelClz = (process.env["AS_SIMD_PACKED_LANE_COUNT"] ??
       (tunedArmArithmetic && engine === "v8" ? "clz" : "ctz")) === "clz";
@@ -178,6 +180,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
   private readonly wideSignCounts: ReturnType<typeof wideSignSchedule>;
+  private readonly wordSignLoops: ReturnType<typeof signLoopSchedule>;
+  private readonly wordSignFallbacks = new Set<number>();
   private readonly laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
   private readonly foldedMagnitude = new Set<number>();
   private readonly wordRecurrences = process.env["AS_SIMD_WORD_RECURRENCES"] !== "0";
@@ -215,6 +219,14 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly loops: VectorLoopUnroller;
 
   protected visit(expr: number): number {
+    if (this.wordSignLoops && expr && b.getExpressionId(expr) === b.LoopId && !this.wordSignFallbacks.has(expr)) {
+      const fused = foldWordSignLoop(this.module, this.currentFunction, expr, this.wordSignLoops);
+      if (fused) {
+        if (this.wordSignLoops === "end") this.wordSignFallbacks.add(expr);
+        this.rewrites++;
+        return super.visit(fused);
+      }
+    }
     // Match the original lane selections before child shuffles become swizzles.
     if (this.widenedArithmetic && expr && b.getExpressionId(expr) === b.BinaryId) {
       const fused = fuseWidenedArithmetic(this.module, expr);
