@@ -268,15 +268,34 @@ function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterInde
             m.local.set(counterIndex, m.i32.const(-1))]),
     ]);
 }
+function decrementingCounter(header, guard) {
+    if (header.children.length !== 2 || guard.ifFalse)
+        return;
+    const counter = node(header.children[0], b.LocalSetId);
+    if (!counter || counter.isTee)
+        return;
+    const dec = node(counter.value, b.BinaryId);
+    if (dec?.op !== b.SubInt32 || node(dec.right, b.ConstId)?.value !== 1)
+        return;
+    const saved = node(dec.left, b.LocalSetId);
+    if (!saved?.isTee || saved.index === counter.index ||
+        node(saved.value, b.LocalGetId)?.index !== counter.index ||
+        node(guard.condition, b.LocalGetId)?.index !== saved.index)
+        return;
+    return { counter: counter.index, saved: saved.index };
+}
 export class VectorLoopUnroller {
     module;
     reverseBulk;
     forwardPatterns;
     reversePatterns;
     equalInputs;
+    outlineTail;
     constructor(module, speedBuild = false) {
         this.module = module;
         const engine = process.env["AS_SIMD_ENGINE"];
+        this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
+            !!(module.getFeatures() & b.Features.SIMD128);
         const tunedReverse = speedBuild && simdTarget() === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         const tunedEqual = tunedReverse && (engine === "v8" || engine === "jsc");
@@ -290,9 +309,61 @@ export class VectorLoopUnroller {
         this.reversePatterns = this.forwardPatterns || patterns === "reverse";
     }
     rewrite(expr, func) {
+        const original = this.outlineTail ? b.getFunctionInfo(func) : undefined;
         const alias = this.equalInputs ? bulkEqualInputLoop(this.module, expr) : undefined;
         const fallback = this.rewriteLoop(expr, func);
-        return alias ? this.module.if(alias.condition, alias.fast, fallback) : fallback;
+        const result = alias ? this.module.if(alias.condition, alias.fast, fallback) : fallback;
+        if (!original || result === expr || original.results !== b.none ||
+            (original.body !== expr && !this.singleLoopBody(original.body, expr)))
+            return result;
+        return this.outlineOrderedTail(result, expr, original);
+    }
+    singleLoopBody(body, loop) {
+        const block = node(body, b.BlockId);
+        return !!block && !block.name && block.children.length === 1 && block.children[0] === loop;
+    }
+    outlineOrderedTail(result, ordered, original) {
+        const m = this.module;
+        const header = node(b.getExpressionInfo(ordered).body, b.BlockId);
+        const guard = header && node(header.children[1], b.IfId);
+        const remaining = header && guard && decrementingCounter(header, guard);
+        if (!remaining)
+            return result;
+        const count = remaining.counter;
+        const name = original.name + ".as-simd-ordered-tail";
+        const locals = [...b.expandType(original.params), ...original.vars];
+        if (locals.length > 8 || locals.some(type => type !== b.i32 && type !== b.i64 &&
+            type !== b.f32 && type !== b.f64 && type !== b.v128) || m.getFunction(name))
+            return result;
+        function replace(expr) {
+            if (expr === ordered) {
+                const call = m.call(name, locals.map((type, index) => m.local.get(index, type)), b.none);
+                return m.if(m.local.get(count, b.i32), call);
+            }
+            const block = node(expr, b.BlockId);
+            if (block && block.type === b.none && block.children.length) {
+                const tail = replace(block.children.at(-1));
+                return tail ? m.block(block.name || null, [...block.children.slice(0, -1), tail]) : 0;
+            }
+            const branch = node(expr, b.IfId);
+            if (!branch?.ifFalse || branch.type !== b.none)
+                return 0;
+            const fallback = replace(branch.ifFalse);
+            return fallback ? m.if(branch.condition, branch.ifTrue, fallback) : 0;
+        }
+        const outlined = replace(result);
+        if (!outlined)
+            return result;
+        m.addFunction(name, b.createType(locals), b.none, [], m.copyExpression(ordered));
+        const previous = b.getPassArgument("no-inline");
+        b.setPassArgument("no-inline", name);
+        try {
+            m.runPasses(["no-inline"]);
+        }
+        finally {
+            b.setPassArgument("no-inline", previous);
+        }
+        return outlined;
     }
     rewriteLoop(expr, func, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true, align = true) {
         const loop = node(expr, b.LoopId);
@@ -311,25 +382,11 @@ export class VectorLoopUnroller {
         let counterIndex = -1, savedIndex = -1;
         let range;
         if (header) {
-            if (header.children.length !== 2)
+            const control = decrementingCounter(header, guard);
+            if (!control)
                 return expr;
-            const counter = node(header.children[0], b.LocalSetId);
-            if (!counter || counter.isTee)
-                return expr;
-            const dec = node(counter.value, b.BinaryId);
-            if (dec?.op !== b.SubInt32 ||
-                node(dec.right, b.ConstId)?.value !== 1)
-                return expr;
-            const saved = node(dec.left, b.LocalSetId);
-            if (!saved?.isTee ||
-                saved.index === counter.index ||
-                node(saved.value, b.LocalGetId)?.index !==
-                    counter.index ||
-                node(guard.condition, b.LocalGetId)?.index !==
-                    saved.index)
-                return expr;
-            counterIndex = counter.index;
-            savedIndex = saved.index;
+            counterIndex = control.counter;
+            savedIndex = control.saved;
         }
         else {
             range = node(guard.condition, b.BinaryId);

@@ -505,3 +505,25 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json build/stream
 Use `x64` on Hub, or `--pipeline-compact` to compare the two drain layouts.
 Use the pinned [Wago runner instructions](#reproduce) before collecting either
 batch.
+
+## Separating the ordered stream fallback
+
+Set `AS_SIMD_OUTLINE_STREAM_TAIL=1` to move the original ordered loop
+into a helper when the loop occupies the whole function and its
+cursors are private. The scheduled paths pass their current locals
+to the helper if work remains. Functions that use their cursor values
+after the loop keep the existing lowering.
+
+The ARM64 V8 and JavaScriptCore luma-blend entry points drop from six
+loops to five, with the ordered loop in the helper. The corresponding
+Wago entry drops from five to four. The full ARM64 Wasm modules grow by
+roughly 1.4–2.0 KiB across the three profiles. The option is experimental.
+
+```sh
+npm run build:transform
+sh corpora/stream-cursors/build-tiles.sh arm64 outline
+sh corpora/stream-cursors/build-tiles.sh x64 outline
+```
+
+The driver checks all 24 program outputs, traps and preceding writes,
+unaligned and overlapping spans, and a negative case with live cursors.

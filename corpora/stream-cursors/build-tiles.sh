@@ -9,6 +9,7 @@ case "$suite" in
   preset) variants="control auto" ;;
   pairs) variants="control pairs4 pairs8 pairs8r pairs4m auto"; dir="build/stream-pairs/$arch" ;;
   pipeline) variants="control tiles4 tiles8r pipeline4 pipeline8r pipeline4c"; dir="build/stream-pipeline/$arch" ;;
+  outline) variants="control outline"; dir="build/stream-outlined/$arch" ;;
 esac
 asc=node_modules/.bin/asc
 mkdir -p "$dir"
@@ -28,6 +29,14 @@ if [ "$suite" = pipeline ]; then
     fi
   done
 fi
+if [ "$suite" = outline ]; then
+  for flag in 0 1; do
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_OUTLINE_STREAM_TAIL="$flag" \
+      "$asc" corpora/compact-backedge/live.ts --config none --enable simd -O3 --transform ./transform \
+      -o "$dir/live-$flag.wasm"
+  done
+  cmp "$dir/live-0.wasm" "$dir/live-1.wasm"
+fi
 for engine in v8 jsc wago; do
   dest="$dir/$engine"
   mkdir -p "$dest"
@@ -35,7 +44,14 @@ for engine in v8 jsc wago; do
   for variant in $variants; do
     (
       unset AS_SIMD_GROUPED_STORES
-      if [ "$variant" = auto ]; then
+      if [ "$suite" = outline ]; then
+        unset AS_SIMD_STREAM_PRESET
+        if [ "$variant" = outline ]; then
+          export AS_SIMD_OUTLINE_STREAM_TAIL=1
+        else
+          export AS_SIMD_OUTLINE_STREAM_TAIL=0
+        fi
+      elif [ "$variant" = auto ]; then
         unset AS_SIMD_STREAM_PRESET
       elif [ "$suite" = pipeline ]; then
         unset AS_SIMD_STREAM_PRESET
@@ -53,6 +69,7 @@ for engine in v8 jsc wago; do
         -o "$dest/$variant.wasm" -t "$dest/$variant.wat"
     )
     case "$variant" in
+      outline) rg -q 'call \$[^ ]+\.as-simd-ordered-tail' "$dest/$variant.wat" ;;
       pairs*m) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 2 ;;
       tiles*|pairs*|pipeline*) test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-stores$' "$dest/$variant.wat")" -eq 5 ;;
       auto)
