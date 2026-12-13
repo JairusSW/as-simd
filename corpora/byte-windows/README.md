@@ -611,6 +611,23 @@ group boundary and on read and write traps. The timing harness checks the
 results and processes 16 MiB per round in both module orders. Use the
 [pinned Wago runner](#reproduce-native-schedules) for Wago measurements.
 
+The experimental `roll-stream4-index`, `pairs-stream4-index`, and
+`rows-roll-stream4-index` profiles interleave each next load with the
+preceding store. A single byte index advances the SIMD group and
+updates the original cursors before the tail. The `roll4-index` and
+`pairs4-index` controls keep the previous ordering for comparison.
+Handwritten strategy 8 uses the indexed, streamed pair loop.
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/window-streamed
+sh corpora/byte-windows/build-streamed.sh "$arch"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/byte-windows/wago.go
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: streamed byte windows' -- \
+  sh corpora/byte-windows/measure-streamed.sh "$arch" build/twitter.min.json "$out/receipts" "$out/wago-build/wago"
+```
+
 On ARM64 JavaScriptCore the optimizer now selects four-vector pair reuse
 for 4–128 KiB of unsigned byte extrema. It uses the preceding rolling
 schedule outside that range. At 64 KiB on M4 Max, the maximum rose from

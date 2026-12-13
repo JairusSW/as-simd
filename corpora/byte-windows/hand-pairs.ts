@@ -43,6 +43,22 @@
           }
           dst += 240; src += 240; blocks -= 15;
         }
+      } else if (STRATEGY == 8) {
+        let previous = adjacentPair(src, kind);
+        const last = (blocks - 5) * 16;
+        let position: usize = 0;
+        do {
+          const a = adjacentPair(src + position + 16, kind);
+          pairStore(dst + position, previous, a, kind);
+          const b = adjacentPair(src + position + 32, kind);
+          pairStore(dst + position + 16, a, b, kind);
+          const c = adjacentPair(src + position + 48, kind);
+          pairStore(dst + position + 32, b, c, kind);
+          previous = adjacentPair(src + position + 64, kind);
+          pairStore(dst + position + 48, c, previous, kind);
+          position += 64;
+        } while (position <= last);
+        dst += position; src += position; blocks -= u32(position >> 4);
       } else {
         const group: u32 = STRATEGY == 6 ? 8 : 4;
         let pair = adjacentPair(src, kind);

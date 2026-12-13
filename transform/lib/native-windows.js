@@ -61,6 +61,7 @@ export function nativeWindowSchedule() {
     const layout = setting === "adaptive" ? "roll4" : setting ?? (profile ? "roll4" : "");
     if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
         "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
+        "roll4-index", "roll-stream4-index", "pairs4-index", "pairs-stream4-index", "rows-roll-stream4-index",
         "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4",
         "rows-tree1", "rows-tree1-chain", "rows-tree1-top", "rows-tree1-chain-top",
         "rows-tree2", "rows-tree4", "rows-tree-load4", "rows-tree1-chain-index", "rows-tree4-index",
@@ -160,9 +161,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     let { layout, minimum } = schedule;
     if (rows)
         layout = layout.slice("rows-".length);
-    const indexed = rows && layout.endsWith("-index");
+    const indexed = layout.endsWith("-index");
     if (indexed)
         layout = layout.slice(0, -"-index".length);
+    const streamed = layout.includes("-stream") && !gradient;
     const maxTaps = rectangular ? 45 : rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
     const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
     function read(expr, kind, depth, inputs) {
@@ -341,7 +343,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const output = (offset, first, second) => {
         const adjacent = combine(first(), m.i8x16.shuffle(first(), second(), masks[0]));
         const result = paired ? adjacent : combine(adjacent, m.i8x16.shuffle(first(), second(), masks[1]));
-        return m.v128.store(offset, 1, at(dst), result);
+        return m.v128.store(offset, 1, address(dst), result);
     };
     const steps = [];
     if (provisionalBytes) {
@@ -351,6 +353,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             steps.push(m.local.set(vectors[0], inputAt(offset)));
             steps.push(output(offset, input, fill));
         }
+    }
+    else if (streamed) {
+        for (let i = 0; i < width; i++)
+            steps.push(load(i + 1), output(i * 16, () => vector(i), () => vector(i + 1)));
     }
     else {
         for (let i = rolling ? 1 : 0; i < vectors.length; i++)
