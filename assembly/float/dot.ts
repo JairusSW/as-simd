@@ -1,4 +1,5 @@
 import { FloatFormat, decodeFloat, floatBits } from "./formats";
+import { loadFourFloats } from "./vector";
 
 @inline function fp4Twice(code: u32): i32 {
   const magnitude = i32((0xc8643210 >>> ((code & 7) << 2)) & 15);
@@ -57,20 +58,39 @@ export function dotFP4(a: usize, b: usize, count: usize): f32 {
   return decodeFloat(u16((word >> shift) & ((1 << width) - 1)), format);
 }
 
+@inline function packedFour(ptr: usize, width: i32): u64 {
+  if (width == 16) return load<u64>(ptr);
+  if (width == 8) return load<u32>(ptr);
+  return u32(load<u16>(ptr)) | (u32(load<u8>(ptr, 2)) << 16);
+}
+
 /** Dot product of packed values, accumulated in FP32. */
 export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat): f32 {
-  if (format == FloatFormat.E2M1) return dotFP4(a, b, count);
+  switch (format) {
+    case FloatFormat.E2M1: return dotFP4(a, b, count);
+    case FloatFormat.E2M3: return dotFormat(a, b, count, FloatFormat.E2M3);
+    case FloatFormat.E3M2: return dotFormat(a, b, count, FloatFormat.E3M2);
+    case FloatFormat.E4M3FN: return dotFormat(a, b, count, FloatFormat.E4M3FN);
+    case FloatFormat.E5M2: return dotFormat(a, b, count, FloatFormat.E5M2);
+    case FloatFormat.F16: return dotFormat(a, b, count, FloatFormat.F16);
+    case FloatFormat.BF16: return dotFormat(a, b, count, FloatFormat.BF16);
+    default: unreachable();
+  }
+  return 0;
+}
+
+@inline function dotFormat(a: usize, b: usize, count: usize, format: FloatFormat): f32 {
   const width = floatBits(format);
+  const bytes = usize(width >> 1);
+  let left = a, right = b;
   let i: usize = 0;
   let x: f32 = 0, y: f32 = 0, z: f32 = 0, w: f32 = 0;
   if (ASC_FEATURE_SIMD) {
     let acc = f32x4.splat(0);
     for (; count - i >= 4; i += 4) {
-      const left = f32x4(packedLane(a, i, width, format), packedLane(a, i + 1, width, format),
-        packedLane(a, i + 2, width, format), packedLane(a, i + 3, width, format));
-      const right = f32x4(packedLane(b, i, width, format), packedLane(b, i + 1, width, format),
-        packedLane(b, i + 2, width, format), packedLane(b, i + 3, width, format));
-      acc = f32x4.add(acc, f32x4.mul(left, right));
+      acc = f32x4.add(acc, f32x4.mul(loadFourFloats(left, format), loadFourFloats(right, format)));
+      left += bytes;
+      right += bytes;
     }
     x = f32x4.extract_lane(acc, 0);
     y = f32x4.extract_lane(acc, 1);
@@ -78,10 +98,14 @@ export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat)
     w = f32x4.extract_lane(acc, 3);
   } else {
     for (; count - i >= 4; i += 4) {
-      x += packedLane(a, i, width, format) * packedLane(b, i, width, format);
-      y += packedLane(a, i + 1, width, format) * packedLane(b, i + 1, width, format);
-      z += packedLane(a, i + 2, width, format) * packedLane(b, i + 2, width, format);
-      w += packedLane(a, i + 3, width, format) * packedLane(b, i + 3, width, format);
+      const lo = packedFour(left, width), hi = packedFour(right, width);
+      // Decoding ignores bits above the format width, including later lanes.
+      x += decodeFloat(u16(lo), format) * decodeFloat(u16(hi), format);
+      y += decodeFloat(u16(lo >> width), format) * decodeFloat(u16(hi >> width), format);
+      z += decodeFloat(u16(lo >> (2 * width)), format) * decodeFloat(u16(hi >> (2 * width)), format);
+      w += decodeFloat(u16(lo >> (3 * width)), format) * decodeFloat(u16(hi >> (3 * width)), format);
+      left += bytes;
+      right += bytes;
     }
   }
   let total = (x + y) + (z + w);

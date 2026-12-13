@@ -117,6 +117,19 @@ for (const path of process.argv.slice(2)) {
     call("decodeFloats", dst, src, codes.length, id);
     for (const code of codes) exact(data.getFloat32(dst + 4 * code, true), referenceDecode(code, spec));
 
+    if (id !== 0) {
+      // Exercise the widening used by dotPacked on every code, including
+      // infinities, NaNs, and the subnormal-to-normal boundary.
+      const one = BigInt(call("encodeFloat", 1, id, false));
+      const laneWidth = BigInt(width);
+      data.setBigUint64(second, one | one << laneWidth | one << (2n * laneWidth) | one << (3n * laneWidth), true);
+      for (const code of codes) {
+        data.setBigUint64(src, BigInt(code) << (BigInt(code & 3) * laneWidth), true);
+        const value = referenceDecode(code, spec);
+        exact(api.dotPacked(src, second, 4, id), value === 0 ? 0 : value);
+      }
+    }
+
     for (let count = 0; count < 38; ++count) {
       const handful = Array.from({ length: count }, (_, i) => (i * 173 + count * 13) % (max + 1) |
         ((i & 1) ? signBit : 0));

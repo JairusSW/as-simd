@@ -1,4 +1,5 @@
 import { FloatFormat, decodeFloat, encodeFloat, floatBits, fp4FloatBits } from "./formats";
+import { quietNaNs } from "./vector";
 
 /** Convert packed little-endian interchange values to FP32. */
 export function decodeFloats(dst: usize, src: usize, count: usize, format: FloatFormat): void {
@@ -138,12 +139,6 @@ export function encodeFloats(
     for (let i = 0; i < tailBytes; ++i)
       store<u8>(dst + usize(i), u8(word >> (8 * i)));
   }
-}
-
-@inline function quietNaNs(bits: v128): v128 {
-  const magnitude = v128.and(bits, i32x4.splat(0x7fffffff));
-  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
-  return v128.or(bits, v128.and(nan, i32x4.splat(0x00400000)));
 }
 
 @inline function roundBF16(bits: v128): v128 {
