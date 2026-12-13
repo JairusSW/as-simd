@@ -719,12 +719,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneMethod = (call) => laneCall(call)?.[0];
     const widenedGain = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_GAIN"] ??
         (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
-    if (widenedGain) {
+    const wrappingShift = !observableScratch && (process.env["AS_SIMD_WORD_WRAPPING_SHIFTS"] ??
+        (tunedWordNarrowing ? "1" : "0")) === "1" && /\bnarrow/.test(source.text);
+    let foldedWrapping = false;
+    if (widenedGain || wrappingShift) {
         const folded = new Set();
-        for (const fn of functions)
-            if (foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), false, false, true).gain &&
-                source.statements.includes(fn))
+        for (const fn of functions) {
+            const shift = (call) => wordShift(call, injected);
+            const gain = widenedGain && foldWordNarrowing(fn, injected, operation, laneMethod, shift, false, false, true).gain;
+            const wrapping = wrappingShift && foldWordNarrowing(fn, injected, operation, laneMethod, shift, false, false, false, true).wrapping;
+            foldedWrapping ||= wrapping;
+            if ((gain || wrapping) && source.statements.includes(fn))
                 folded.add(fn.name.text);
+        }
         if (folded.size && helperMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
             vectorHelpers ??= new Map();
             for (const [name, helper] of wordHelpers(source, ["v128"]))
@@ -1140,7 +1147,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const insert = !bindings && packed ? laneInsert(expr) : undefined;
                 const shuffle = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
                     packedShuffle(expr, bindings ? undefined : vectors);
-                const shift = (standaloneValues || (automaticHelpers && bindings)) && wordShift(expr, injected);
+                const shift = (standaloneValues || foldedWrapping || (automaticHelpers && bindings)) && wordShift(expr, injected);
                 if (!op && !lane && !insert && !shuffle && !shift && !permutation)
                     return;
                 if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))

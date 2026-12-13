@@ -13,12 +13,21 @@ function pureAddress(expr: Expression): boolean {
 
 type Method = (expr: CallExpression) => string | undefined;
 
+function intrinsic(range: Expression["range"], ns: string, method: string, args: Expression[], type?: string) {
+  return Node.createCallExpression(
+    Node.createPropertyAccessExpression(Node.createIdentifierExpression(ns, range),
+      Node.createIdentifierExpression(method, range), range),
+    type ? [Node.createNamedType(Node.createSimpleTypeName(type, range), null, false, range)] : null,
+    args, range);
+}
+
+
 /** Fold widened maps before SIMD-free locals become boxed values. */
 export function foldWordNarrowing(
   fn: FunctionDeclaration, injected: readonly string[], operation: Method, lane: Method, shift: Method,
-  averages: boolean, differences: boolean, gains = false,
-): { average: boolean; gain: boolean } {
-  let average = false, gain = false;
+  averages: boolean, differences: boolean, gains = false, wrapping = false,
+): { average: boolean; gain: boolean; wrapping: boolean } {
+  let average = false, gain = false, wrapped = false;
   const references = new Map<string, number>();
   walk(fn.body!, expr => {
     if (expr instanceof IdentifierExpression)
@@ -40,20 +49,30 @@ export function foldWordNarrowing(
       const store = expr instanceof CallExpression && operation(expr) === "store" && expr.args.length === 2 &&
         pureAddress(expr.args[0]) ? expr : undefined;
       const value = store ? store.args[1] : statement instanceof ReturnStatement ? statement.value : null;
-      const folded = value && matchNarrowing(value, aliases, references, lane, shift, averages, differences, gains);
+      const folded = value && matchNarrowing(value, aliases, references, operation, lane, shift, averages, differences, gains, wrapping);
       aliases.clear();
       if (!folded) continue;
-      const { bytes, signed, rounding, inputs, used } = folded;
+      const { used } = folded;
+      if (!block.statements.slice(index - used.size, index).every(stmt => used.has(stmt))) continue;
+      if ("replacement" in folded) {
+        const replacement = folded.replacement;
+        if (!replacement || !injected.includes("v128")) continue;
+        if (store) store.args[1] = replacement;
+        else (statement as ReturnStatement).value = replacement;
+        block.statements.splice(index - used.size, used.size);
+        index -= used.size;
+        wrapped = true;
+        continue;
+      }
+      const { bytes, signed, rounding, inputs } = folded;
       const gainFactor = folded.gain;
       const ns = bytes ? "i8x16" : "i16x8";
       if (rounding === undefined ? !injected.includes("v128") :
           !injected.includes(ns) || ((signed || !rounding) && !injected.includes("v128"))) continue;
-      if (!block.statements.slice(index - used.size, index).every(stmt => used.has(stmt))) continue;
       const range = value!.range;
       const id = (name: string) => Node.createIdentifierExpression(name, range);
       const call = (ns: string, method: string, args: Expression[], lane?: string) =>
-        Node.createCallExpression(Node.createPropertyAccessExpression(id(ns), id(method), range),
-          lane ? [Node.createNamedType(Node.createSimpleTypeName(lane, range), null, false, range)] : null, args, range);
+        intrinsic(range, ns, method, args, lane);
       const low = bytes ? 0x80 : 0x8000;
       // Complementing reverses the rounding direction. For signed inputs
       // combine that complement with the bias into unsigned lane order.
@@ -87,14 +106,14 @@ export function foldWordNarrowing(
       gain ||= gainFactor !== undefined;
     }
   });
-  return { average, gain };
+  return { average, gain, wrapping: wrapped };
 }
 
 function matchNarrowing(
   expr: Expression,
   aliases: ReadonlyMap<string, { value: Expression; statement: VariableStatement }>,
-  references: ReadonlyMap<string, number>, lane: Method, shift: Method,
-  averages: boolean, differences: boolean, gains: boolean,
+  references: ReadonlyMap<string, number>, operation: Method, lane: Method, shift: Method,
+  averages: boolean, differences: boolean, gains: boolean, wrapping: boolean,
 ) {
   const reads = new Map<string, Set<IdentifierExpression>>();
   const used = new Set<Node>();
@@ -123,6 +142,14 @@ function matchNarrowing(
     return op && op.args.length === 2 && lane(op) === method ? op.args : undefined;
   };
   const privateAliases = () => [...reads].every(([name, uses]) => references.get(name) === uses.size + 1);
+  if (wrapping) {
+    if (signed) return;
+    const inputs = new Set<string>();
+    const replacement = mergeWrappingHalves(root, width, call, operation, lane, shift, inputs);
+    if (replacement && privateAliases() && [...inputs].every(name => !reads.has(name)))
+      return { replacement, used };
+    return;
+  }
   if (gains) {
     function halfGain(value: Expression, part: string) {
       const op = call(value);
@@ -204,4 +231,91 @@ function matchNarrowing(
         (low.a.text === high.b.text && low.b.text === high.a.text))) return;
   if (!privateAliases()) return;
   return { bytes, signed: low.signed, rounding: low.rounding, inputs: [low.a, low.b], used, gain: undefined };
+}
+
+function mergeWrappingHalves(
+  root: CallExpression, width: number,
+  resolve: (expr: Expression, record?: boolean) => CallExpression | undefined,
+  operation: Method, lane: Method, shift: Method, inputs: Set<string>,
+) {
+  const wide = width * 2;
+  const type = "i" + width;
+  const make = (op: string, args: Expression[], type?: string) =>
+    intrinsic(root.range, "v128", op, args, type);
+  function unwrap(expr: Expression) {
+    const op = resolve(expr);
+    if (!op || op.args.length !== 2 || operation(op) !== "and") return;
+    function isMask(expr: Expression) {
+      const mask = resolve(expr, false);
+      if (mask?.args.length !== 1 || lane(mask) !== `splat<i${wide}>` ||
+          !(mask.args[0] instanceof IntegerLiteralExpression) ||
+          i64_to_f64(mask.args[0].value) !== 2 ** width - 1) return false;
+      resolve(expr);
+      return true;
+    }
+    const [a, b] = op.args;
+    return isMask(b) ? a : isMask(a) ? b : undefined;
+  }
+  function extended(expr: CallExpression, part: "low" | "high") {
+    const input = expr.args[0];
+    if (expr.args.length !== 1 || !(input instanceof IdentifierExpression)) return;
+    const op = lane(expr);
+    if (op === `extend_${part}<i${width}>`) return { input, signed: true };
+    if (op === `extend_${part}<u${width}>`) return { input, signed: false };
+    return undefined;
+  }
+  function sameInput(a: ReturnType<typeof extended>, b: ReturnType<typeof extended>) {
+    if (!a || !b || a.input.text !== b.input.text) return;
+    inputs.add(a.input.text);
+    return Node.createIdentifierExpression(a.input.text, root.range);
+  }
+  function count(expr: Expression) {
+    if (!(expr instanceof IntegerLiteralExpression)) return -1;
+    const value = i64_to_f64(expr.value);
+    return value >= 0 && value <= 0x7fffffff ? value & (wide - 1) : -1;
+  }
+  let budget = 48, foundShift = false;
+  function merge(a: Expression, b: Expression): Expression | undefined {
+    if (--budget < 0) return;
+    const lo = resolve(a), hi = resolve(b);
+    if (!lo || !hi) return;
+    const first = extended(lo, "low"), second = extended(hi, "high");
+    if (first && second) return sameInput(first, second);
+    if (lo.args.length !== 2 || hi.args.length !== 2) return;
+    const [x, y] = lo.args, [z, w] = hi.args;
+    const shifted = shift(lo);
+    if (shifted && shifted === shift(hi)) {
+      const n = count(y);
+      if (n < 0 || n >= width || n !== count(w)) return;
+      foundShift = true;
+      const amount = Node.createIntegerLiteralExpression(i64_new(n), root.range);
+      if (shifted === `shl<i${wide}>` || shifted === `shl<u${wide}>`) {
+        const input = merge(x, z);
+        if (input) return make("shl", [input, amount], type);
+      } else if (shifted === `shr<i${wide}>` || shifted === `shr<u${wide}>`) {
+        const a = resolve(x), b = resolve(z);
+        const lo = a && extended(a, "low"), hi = b && extended(b, "high");
+        if (lo && hi && lo.signed === hi.signed) {
+          const input = sameInput(lo, hi);
+          // The surviving bits depend on extension, irrespective of the
+          // wide right shift's signedness.
+          if (input) return make("shr", [input, amount], lo.signed ? type : "u" + width);
+        }
+      }
+      return;
+    }
+    const bitwise = operation(lo);
+    const arithmetic = /^(add|sub|mul)<i(16|32)>$/.exec(lane(lo) ?? "");
+    const bits = bitwise === operation(hi) && bitwise && ["and", "or", "xor"].includes(bitwise) ? bitwise : undefined;
+    const math = arithmetic && lane(lo) === lane(hi) && Number(arithmetic[2]) === wide &&
+      (arithmetic[1] !== "mul" || width === 16) ? arithmetic[1] : undefined;
+    const op = bits ?? math;
+    if (!op) return;
+    const left = merge(x, z), right = left && merge(y, w);
+    if (left && right) return make(op, [left, right], math ? type : undefined);
+    return undefined;
+  }
+  const low = unwrap(root.args[0]), high = low && unwrap(root.args[1]);
+  const result = low && high && merge(low, high);
+  return foundShift ? result : undefined;
 }
