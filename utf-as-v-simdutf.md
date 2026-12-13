@@ -560,8 +560,16 @@ too short for the group, or a non-surrogate lane falls back to the
 ordinary guarded encoder. The experiment uses the same loop entry and
 span as `direct`, so it can isolate the effect of the mixed packing.
 
+`hybrid-mul` replaces part of the integer shift-and-mask sequence with
+two independent multiplications per word. Each multiply by `1 + 2^14`
+duplicates a payload wider apart than its bit width. Fixed masks retain
+only the intended UTF-8 fields. The two integer packs together emit
+28 `i64` arithmetic and bitwise instructions, down from 32 in `hybrid`.
+This is a code generation count. The timing comparison includes both.
+
 `check-encode.mjs` verifies the mixed loads and stores in generated Wasm
-and compares all supplementary code points, malformed input, mixed
+and compares all supplementary code points in both positions within an
+integer word. It also checks malformed input, mixed
 runs, overlaps, and memory boundaries. The native comparison includes
 the homogeneous supplementary fixture and runs after ASCII, after BMP,
 and at repeated boundaries.
@@ -584,7 +592,8 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: hybrid supplementary encode
     bun corpora/utf-as/native-simdutf/compare.mjs "$order" --encode-hybrid > "$out/jsc-$order.jsonl"
     build/utf-hybrid-wago/wago build/utf-as-v-simdutf "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" \
       "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
-      stock optimized-wago encode-1-wago encode-direct-wago encode-hybrid-wago > "$out/wago-$order.jsonl"
+      stock optimized-wago encode-1-wago encode-direct-wago encode-hybrid-wago encode-hybrid-mul-wago \
+      > "$out/wago-$order.jsonl"
   done
 '
 node corpora/utf-as/native-simdutf/report.mjs build/utf-as-v-simdutf/hybrid-encode --encode-hybrid

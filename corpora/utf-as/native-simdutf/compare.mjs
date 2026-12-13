@@ -48,7 +48,8 @@ if (bmpGroups) files.push(["Previous default", `bmp-shipping-${engine}.wasm`],
   ["BMP pairs", `bmp-pair-${engine}.wasm`], ["BMP quads", `bmp-quad-${engine}.wasm`]);
 if (encodeOnly && !bmp) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
-if (hybrid) files.push(["SIMD + GP packing", `encode-hybrid-${engine}.wasm`]);
+if (hybrid) files.push(["SIMD + GP packing", `encode-hybrid-${engine}.wasm`],
+  ["SIMD + GP multiply", `encode-hybrid-mul-${engine}.wasm`]);
 if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wasm`],
   ["GP probe + SIMD", `supplementary-entry-${engine}.wasm`],
   ["Halfword dot + SIMD", `supplementary-fields-${engine}.wasm`]);
@@ -74,6 +75,7 @@ const metadata = {
   directSha256: variants.get("SIMD direct")?.sha256,
   entrySha256: variants.get("GP probe + SIMD")?.sha256,
   hybridSha256: variants.get("SIMD + GP packing")?.sha256,
+  hybridMultiplySha256: variants.get("SIMD + GP multiply")?.sha256,
   halfwordSha256: variants.get("Halfword dot + SIMD")?.sha256,
   gateSha256: gates ? Object.fromEntries(files.slice(2).map(([name]) => [name, variants.get(name).sha256])) : undefined,
   groupSha256: variants.get("Paired windows")?.sha256,

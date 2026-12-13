@@ -14,7 +14,8 @@ try {
 }
 copyFileSync("corpora/utf-as/native-simdutf/batch.ts", dir + "/batch.ts");
 const variants = [];
-for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid"]) {
+const wordVariants = [];
+for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid", "hybrid-mul"]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
     "batch.ts", "--config", "none", "--enable", "simd", "-O3",
@@ -32,20 +33,22 @@ for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid"]) {
   assert.equal(text.includes("0x808080f0"), enable !== "0",
     "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
   assert.equal(text.includes("i32x4.dot_i16x8_s"), enable === "fields", "expected the halfword pack to become a dot product");
-  if (enable === "hybrid") {
+  if (enable.startsWith("hybrid")) {
     assert.match(text, /i64\.load offset=16[\s\S]*i64\.load offset=24/);
     assert.match(text, /v128\.store[\s\S]*i64\.store offset=16[\s\S]*i64\.store offset=24/);
   }
+  if (enable === "hybrid-mul") assert.equal([...text.matchAll(/i64\.const 16385\s+i64\.mul/g)].length, 4);
   const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
   });
   variants.push(instance.exports);
+  if (enable.startsWith("hybrid")) wordVariants.push(instance.exports);
 }
 
 for (const { memory } of variants) memory.grow(2);
 const page = variants[0].memory.buffer.byteLength - 65536;
-function compare(input, expected, src = page + 35, dst = page + 32001, units = input.length / 2) {
-  const snapshots = variants.map(api => {
+function compare(input, expected, src = page + 35, dst = page + 32001, units = input.length / 2, candidates = variants) {
+  const snapshots = candidates.map(api => {
     const memory = Buffer.from(api.memory.buffer);
     memory.fill(0xa5, page);
     memory.set(input, src);
@@ -67,13 +70,22 @@ function compare(input, expected, src = page + 35, dst = page + 32001, units = i
   for (const snapshot of snapshots.slice(1)) assert.deepEqual(snapshot, snapshots[0]);
 }
 
-function points(text, src, dst) {
-  compare(Buffer.from(text, "utf16le"), Buffer.from(text), src, dst);
+function points(text, src, dst, candidates) {
+  compare(Buffer.from(text, "utf16le"), Buffer.from(text), src, dst, undefined, candidates);
 }
 
 // Exhaust all supplementary payloads in batches sized for the scratch page.
 for (let base = 0x10000; base <= 0x10ffff; base += 2048) {
   points(String.fromCodePoint(...Array.from({ length: 2048 }, (_, lane) => base + lane)));
+}
+// Rotate the exhaustive input so every payload also reaches both GP
+// positions in a packed word. Adjacent code points alone fix that parity.
+for (const shift of [1, 4, 5]) {
+  for (let base = 0; base < 0x100000; base += 2048) {
+    const text = String.fromCodePoint(...Array.from({ length: 2048 }, (_, lane) =>
+      0x10000 + ((base + lane + shift) & 0xfffff)));
+    points(text, undefined, undefined, wordVariants);
+  }
 }
 const run = "𐀀𐐷🎵🚀𠮷𝄞\u{10ffff}".repeat(16);
 for (const prefix of ["", "A", "A".repeat(8), "A".repeat(17), "µ雪", "雪".repeat(21)]) {

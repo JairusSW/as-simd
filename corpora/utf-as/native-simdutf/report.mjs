@@ -27,7 +27,7 @@ if (encodeMasks) names.push("Handwritten mask", "Automatic mask", "Mask with BMP
 if (bmpGroups) names.push("Previous default", "BMP pairs", "BMP quads");
 if (encodeOnly && !bmp) names.push("SIMD code points", "SIMD direct");
 if (includeEntry) names.push("GP probe + SIMD");
-if (hybrid) names.push("SIMD + GP packing");
+if (hybrid) names.push("SIMD + GP packing", "SIMD + GP multiply");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
 if (gates) names.push("Continuation mask", "GP entry", "GP reentry");
 if (groups) names.push("Paired windows");
@@ -48,7 +48,8 @@ function read(engine, order) {
   if (gates) assert.ok(rows.every(row => row.profile === "decoder-gates"));
   if (scalar) assert.ok(rows.every(row => row.profile === "scalar-transcode" && /^[a-f0-9]{64}$/.test(row.packedSwarSha256)));
   if (groups) assert.ok(rows.every(row => row.profile === (split ? "decoder-group-split" : "decoder-groups")));
-  if (hybrid) assert.ok(rows.every(row => row.profile === "encode-hybrid" && /^[0-9a-f]{64}$/.test(row.hybridSha256)));
+  if (hybrid) assert.ok(rows.every(row => row.profile === "encode-hybrid" && /^[0-9a-f]{64}$/.test(row.hybridSha256) &&
+    /^[0-9a-f]{64}$/.test(row.hybridMultiplySha256)));
   if (bmp) assert.ok(rows.every(row =>
     row.profile === (fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
       row.bmpSha256?.length === (bmpGroups ? 8 : encodeMasks ? 5 : 2)));
@@ -67,6 +68,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
     const files = {
       stockSha256: "stock", optimizedSha256: `optimized-${engine}`, pointsSha256: `encode-1-${engine}`,
       directSha256: `encode-direct-${engine}`, hybridSha256: `encode-hybrid-${engine}`,
+      hybridMultiplySha256: `encode-hybrid-mul-${engine}`,
     };
     for (const [field, file] of Object.entries(files)) {
       const sha256 = createHash("sha256").update(readFileSync(join(modules, file + ".wasm"))).digest("hex");
@@ -88,7 +90,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
         const [row] = matching;
         assert.equal(row.engine, runtime);
         for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256", "halfwordSha256",
-          "groupSha256", "packedSwarSha256", "hybridSha256", "nativeSha256", "nativeBackend", "bytes", "count"])
+          "groupSha256", "packedSwarSha256", "hybridSha256", "hybridMultiplySha256", "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
         assert.deepEqual(row.gateSha256, reference.gateSha256);
         assert.deepEqual(row.splitSha256, reference.splitSha256);

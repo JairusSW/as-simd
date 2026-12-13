@@ -39,7 +39,7 @@ asc="$root/node_modules/.bin/asc"
 "$asc" batch.ts --config none -O3 --enable simd --exportRuntime -o stock.wasm
 for engine in $engines; do
   if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-hybrid ]; then
-    for pack in 0 1 direct hybrid; do
+    for pack in 0 1 direct hybrid hybrid-mul; do
       name="encode-$pack"
       if [ "$pack" = 0 ]; then name=optimized; fi
       AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_UTF_ENCODE_SUPPLEMENTARY="$pack" \
@@ -47,6 +47,7 @@ for engine in $engines; do
         --exportRuntime --transform as-simd -o "$name-$engine.wasm"
     done
     ! cmp -s "encode-direct-$engine.wasm" "encode-hybrid-$engine.wasm"
+    ! cmp -s "encode-hybrid-$engine.wasm" "encode-hybrid-mul-$engine.wasm"
     continue
   fi
   if [ "$mode" = --wago ]; then
