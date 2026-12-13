@@ -53,6 +53,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     readOnlyAdlerGroups;
     horizontalLanePopcounts;
     packedSentinel;
+    packedSentinelClz;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
         this.speedBuild = speedBuild;
@@ -79,6 +80,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         const tunedArmArithmetic = speedBuild && target === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         this.packedSentinel = (process.env["AS_SIMD_PACKED_LANE_SENTINEL"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
+        this.packedSentinelClz = (process.env["AS_SIMD_PACKED_LANE_COUNT"] ??
+            (tunedArmArithmetic && engine === "v8" ? "clz" : "ctz")) === "clz";
         const tunedX64Pairs = speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
         this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
         this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ??
@@ -301,7 +304,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                 break;
             case b.IfId:
                 if (this.packedSentinel)
-                    rewritten = packedLaneSentinel(this.module, expr);
+                    rewritten = this.foldPackedSentinel(expr);
                 if (rewritten === expr && this.shareMask(expr))
                     this.rewrites++;
                 break;
@@ -459,7 +462,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten === expr &&
             this.packedSentinel &&
             (b.getExpressionId(expr) === b.SelectId || b.getExpressionId(expr) === b.BlockId))
-            rewritten = packedLaneSentinel(this.module, expr);
+            rewritten = this.foldPackedSentinel(expr);
         if (rewritten === expr &&
             this.sharedMasks &&
             this.sentinel &&
@@ -478,6 +481,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     shareMask(expr, previous) {
         return Boolean(this.firstLane && shareBranchMask(this.module, expr, this.currentFunction, previous, this.firstLane)) ||
             (this.sharedMasks && shareBranchMask(this.module, expr, this.currentFunction, previous));
+    }
+    foldPackedSentinel(expr) {
+        return packedLaneSentinel(this.module, expr, this.packedSentinelClz ? this.currentFunction : 0);
     }
 }
 class InlinedLoopScheduler extends ExpressionRewriter {

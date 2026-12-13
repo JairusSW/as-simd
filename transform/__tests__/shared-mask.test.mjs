@@ -108,14 +108,15 @@ const sentinelFields = [
     (v128.store (i32.const 16) (local.get $v))
     (local.get $result))`,
 ];
-async function sentinelModule(optimize) {
+async function sentinelModule(optimize, count = "ctz") {
   const module = b.parseText('(module (memory (export "memory") 1)' + sentinelFields.join("\n") + ")");
   module.setFeatures(b.Features.SIMD128);
   if (optimize) {
+    process.env.AS_SIMD_PACKED_LANE_COUNT = count;
     const optimizer = new VectorOptimizer(module);
     optimizer.run();
     assert.equal(optimizer.rewrites, 4);
-    assert.equal((module.emitText().match(/i64\.ctz/g) ?? []).length, 4);
+    assert.equal((module.emitText().match(new RegExp(`i64\\.${count}`, "g")) ?? []).length, 4);
   }
   assert.ok(module.validate());
   const { instance } = await WebAssembly.instantiate(module.emitBinary());
@@ -126,19 +127,22 @@ process.env.AS_SIMD_TARGET = "arm64";
 process.env.AS_SIMD_PACKED_LANE_SENTINEL = "1";
 const sentinelPlain = await sentinelModule(false);
 const sentinelPacked = await sentinelModule(true);
-const memory = [sentinelPlain, sentinelPacked].map(api => new Uint8Array(api.memory.buffer, 0, 32));
+const sentinelClz = await sentinelModule(true, "clz");
+const sentinelApis = [sentinelPlain, sentinelPacked, sentinelClz];
+const memory = sentinelApis.map(api => new Uint8Array(api.memory.buffer, 0, 32));
 for (const [name, stride, miss] of [["ifByte", 1, 16], ["selectHalfword", 2, 8], ["exitWord", 4, 4], ["liveVector", 1, 16]]) {
   for (let lane = 0; lane <= miss; lane++) {
     for (const bytes of memory) {
       bytes.fill(0);
       if (lane < miss) bytes[lane * stride] = 128;
     }
-    assert.equal(sentinelPlain[name](), lane);
-    assert.equal(sentinelPacked[name](), lane);
-    assert.deepEqual(memory[0].slice(16), memory[1].slice(16));
+    for (const api of sentinelApis) assert.equal(api[name](), lane);
+    for (const bytes of memory.slice(1)) assert.deepEqual(bytes.slice(16), memory[0].slice(16));
   }
 }
 for (const bytes of memory) bytes.fill(1, 0, 16);
-assert.equal(sentinelPacked.rawByte(), 32);
-assert.equal(sentinelPacked.wrongMiss(), 99);
+for (const api of sentinelApis) {
+  assert.equal(api.rawByte(), 32);
+  assert.equal(api.wrongMiss(), 99);
+}
 console.log("Packed lane sentinels preserved exact misses, reaching definitions and live vector locals.");

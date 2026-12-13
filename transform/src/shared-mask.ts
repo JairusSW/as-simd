@@ -52,7 +52,7 @@ const widths = new Map([
   [b.BitmaskVecI32x4, 32],
   [b.BitmaskVecI64x2, 64],
 ]);
-function packedLaneIndex(m: b.Module, vector: number, width: number): number {
+function packedLaneIndex(m: b.Module, vector: number, width: number, leadingCountFunction = 0): number {
   const zero = m.v128.const(Array(16).fill(0));
   let compact;
   if (width === 8) {
@@ -64,7 +64,16 @@ function packedLaneIndex(m: b.Module, vector: number, width: number): number {
     compact = width === 16 ? m.i8x16.narrow_i16x8_s(vector, zero) :
       m.i16x8.narrow_i32x4_s(vector, zero);
   }
-  const position = m.i64.ctz(m.i64x2.extract_lane(compact, 0));
+  const word = m.i64x2.extract_lane(compact, 0);
+  let position: number;
+  if (leadingCountFunction) {
+    // (x - 1) & ~x has ones precisely below the first set bit. For
+    // zero it has 64 ones, preserving the empty-packet sentinel.
+    const slot = raw._BinaryenFunctionAddVar(leadingCountFunction, b.i64);
+    const trailing = m.i64.and(m.i64.sub(m.local.tee(slot, word, b.i64), m.i64.const(1)),
+      m.i64.xor(m.local.get(slot, b.i64), m.i64.const(-1)));
+    position = m.i64.sub(m.i64.const(64), m.i64.clz(trailing));
+  } else position = m.i64.ctz(word);
   return m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(width) - 1));
 }
 
@@ -274,7 +283,7 @@ function laneChoice(expr: number) {
 
 // A compact word uses all 64 bits. Counting zeros in an empty word
 // already produces the lane count, so the separate probe is redundant.
-export function packedLaneSentinel(m: b.Module, expr: number): number {
+export function packedLaneSentinel(m: b.Module, expr: number, leadingCountFunction = 0): number {
   const choice = laneChoice(expr);
   if (!choice) return expr;
   const { block, value, fallback, condition } = choice;
@@ -295,7 +304,7 @@ export function packedLaneSentinel(m: b.Module, expr: number): number {
   const tee = b.getExpressionInfo(definition) as b.LocalSetInfo;
   if (tee.id !== b.LocalSetId || !tee.isTee || read.id !== b.LocalGetId || read.index !== tee.index ||
       uniformBits(tee.value) < width) return expr;
-  const result = packedLaneIndex(m, definition, width);
+  const result = packedLaneIndex(m, definition, width, leadingCountFunction);
   return block ? m.block(block.name, [result], b.i32) : result;
 }
 

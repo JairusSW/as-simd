@@ -17,6 +17,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly readOnlyAdlerGroups;
     private readonly horizontalLanePopcounts;
     private readonly packedSentinel;
+    private readonly packedSentinelClz;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);
     private readonly extractMasks;
     private readonly packedTags;
@@ -80,4 +81,5 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     protected visit(expr: number): number;
     protected rewrite(expr: number): number;
     private shareMask;
+    private foldPackedSentinel;
 }

@@ -35,7 +35,7 @@ const widths = new Map([
     [b.BitmaskVecI32x4, 32],
     [b.BitmaskVecI64x2, 64],
 ]);
-function packedLaneIndex(m, vector, width) {
+function packedLaneIndex(m, vector, width, leadingCountFunction = 0) {
     const zero = m.v128.const(Array(16).fill(0));
     let compact;
     if (width === 8) {
@@ -46,7 +46,15 @@ function packedLaneIndex(m, vector, width) {
         compact = width === 16 ? m.i8x16.narrow_i16x8_s(vector, zero) :
             m.i16x8.narrow_i32x4_s(vector, zero);
     }
-    const position = m.i64.ctz(m.i64x2.extract_lane(compact, 0));
+    const word = m.i64x2.extract_lane(compact, 0);
+    let position;
+    if (leadingCountFunction) {
+        const slot = raw._BinaryenFunctionAddVar(leadingCountFunction, b.i64);
+        const trailing = m.i64.and(m.i64.sub(m.local.tee(slot, word, b.i64), m.i64.const(1)), m.i64.xor(m.local.get(slot, b.i64), m.i64.const(-1)));
+        position = m.i64.sub(m.i64.const(64), m.i64.clz(trailing));
+    }
+    else
+        position = m.i64.ctz(word);
     return m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(width) - 1));
 }
 function firstMask(expr, vector, set) {
@@ -215,7 +223,7 @@ function laneChoice(expr) {
         return;
     return { block, value, fallback, condition };
 }
-export function packedLaneSentinel(m, expr) {
+export function packedLaneSentinel(m, expr, leadingCountFunction = 0) {
     const choice = laneChoice(expr);
     if (!choice)
         return expr;
@@ -237,7 +245,7 @@ export function packedLaneSentinel(m, expr) {
     if (tee.id !== b.LocalSetId || !tee.isTee || read.id !== b.LocalGetId || read.index !== tee.index ||
         uniformBits(tee.value) < width)
         return expr;
-    const result = packedLaneIndex(m, definition, width);
+    const result = packedLaneIndex(m, definition, width, leadingCountFunction);
     return block ? m.block(block.name, [result], b.i32) : result;
 }
 export function firstLaneSentinel(m, expr) {
