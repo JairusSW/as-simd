@@ -402,6 +402,57 @@ done
 Extract the archive and pass each extracted results directory to the
 reporter to replay the measurements.
 
+### Reading each FP32 block once during quantization
+
+With SIMD enabled, the encoder loads a block's 32 input values once.
+It finds the largest magnitude while holding the values in vector
+locals, then uses the reciprocal scale to round and pack those lanes.
+Adjacent FP4 and FP6 codes are combined in pairs before the store.
+The earlier encoder still handles unchecked or overlapping spans so
+callers observe the same writes before a trap.
+
+Compact subnormals round with one FP32 addition at a bias whose
+spacing equals the destination grid. The SIMD path uses this for
+FP4, FP6, and FP8. The SIMD-free path uses it for FP4 and FP6.
+Tests cover both sides of ties after block scaling, including when
+the FP32 inputs are subnormal, as well as sign, saturation, and
+non-finite inputs.
+
+At 1 MiB on M4 Max, rates are FP32 input MiB/s. Multipliers compare
+with the same build mode at `64cea213`.
+
+| Format and build | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| MXFP4, SIMD | 6,200 (1.03×) | 7,655 (1.17×) | 4,987 (1.36×) |
+| MXFP6 E2M3, SIMD | 5,798 (0.97×) | 7,214 (1.10×) | 4,698 (1.28×) |
+| MXFP8 E5M2, SIMD | 6,320 (1.08×) | 8,211 (1.24×) | 5,181 (1.36×) |
+| MXFP4, SIMD-free | 1,739 (1.51×) | 1,567 (1.55×) | 1,405 (1.48×) |
+| MXFP6 E2M3, SIMD-free | 1,568 (1.81×) | 1,525 (1.91×) | 1,348 (1.81×) |
+
+SIMD-free MXFP8 retained byte-identical Wasm function bodies for both
+formats. Its measured rates varied across the capture. The M4 was on
+AC with an active VM and background builds.
+[All SIMD rates](results/arm64-mx-encode-simd.jsonl),
+[all SIMD-free rates](results/arm64-mx-encode-swar.jsonl),
+[raw samples and module hashes](results/arm64-mx-encode.tar.gz).
+
+```sh
+npm run test:float
+root=build/float-formats
+sh corpora/float-formats/build-mx-encode.sh
+sh corpora/json-as/digit-runs/build-wago.sh "$root/mx-encode-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX encoding throughput' -- sh -eu -c '
+root=build/float-formats
+for profile in mx-encode-simd mx-encode-swar; do
+  sh corpora/float-formats/measure.sh "$root/mx-encode-wago/wago" "$profile"
+  node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+done
+'
+```
+
+Extract the archive and point the reporter at each extracted results
+directory to replay the measurements.
+
 ### Lookup widening for SIMD-free packed dots
 
 The SIMD-free FP6 and FP8 dot products use the same magnitude

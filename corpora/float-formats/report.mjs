@@ -11,20 +11,24 @@ const dotLookup = process.argv[4] === "dot-lookup";
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
 const mxDecode = /^mx-decode-(?:simd|swar)$/.test(process.argv[4] ?? "");
-const mx = process.argv[4] === "mx" || mxLookup || mxDecode;
+const mxEncode = /^mx-encode-(?:simd|swar)$/.test(process.argv[4] ?? "");
+const mxCompare = mxDecode || mxEncode;
+const mx = process.argv[4] === "mx" || mxLookup || mxCompare;
 const lookup = process.argv[4] === "lookup";
 const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar" || lookup;
 const fp16 = /^fp16(?:-encode(?:-branch)?)?-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
-const packed = dot || convert || mxLookup || mxDecode || fp16;
-const phaseZero = lookup || dotLookup || mxLookup || mxDecode || fp16;
+const packed = dot || convert || mxLookup || mxCompare || fp16;
+const phaseZero = lookup || dotLookup || mxLookup || mxCompare || fp16;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputHash = hash(join(out, fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxDecode ? "mx-decode-input.bin" : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
+const inputHash = hash(join(out, fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
 const hashes = profiles.map(profile => hash(join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
 const divisor = new Map(fp16Encode ? [["fp16Encode", 1]] : fp16 ? [["fp16Decode", 2], ["fp16Dot", 1]] : mxDecode ? [
   ["mxFp4Decode", 128 / 17], ["mxE2M3Decode", 128 / 25], ["mxE3M2Decode", 128 / 25],
   ["mxE4M3Decode", 128 / 33], ["mxE5M2Decode", 128 / 33],
+] : mxEncode ? [
+  ["mxFp4Encode", 1], ["mxE2M3Encode", 1], ["mxE3M2Encode", 1], ["mxE4M3Encode", 1], ["mxE5M2Encode", 1],
 ] : mx ? [
   ["mxFp4Dot", 1], ["mxFp8Dot", 1], ["mxMixedDot", 1], ["mxFp4Encode", 1], ["mxFp4Decode", 128 / 17],
 ] : convert ? [

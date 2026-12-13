@@ -40,13 +40,14 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
-  mx-decode-simd|mx-decode-swar)
-    suite=float-formats-mx-decode
+  mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar)
+    fixture=${2%-*}
+    suite="float-formats-$fixture"
     modules="$out/$2"
     results="$out/$2-results"
     base=prior
     candidate=packed
-    input="$out/mx-decode-input.bin"
+    input="$out/$fixture-input.bin"
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;

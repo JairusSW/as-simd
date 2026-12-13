@@ -24,6 +24,12 @@ for (let offset = 0; offset < input.length; offset += 4) {
     }
     continue;
   }
+  if (fixture === "mx-encode") {
+    // Vary the block scale as well as exponent distances within the block.
+    const exponent = 30 + ((offset >>> 7) % 190) + ((state >>> 24) & 15);
+    input.writeUInt32LE(((state & 0x807fffff) | (exponent << 23)) >>> 0, offset);
+    continue;
+  }
   if (fixture === "mx-decode") {
     // Finite FP8 encodings and finite scales on both sides of one.
     for (let i = 0; i < 4; ++i) {
