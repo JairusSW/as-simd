@@ -624,10 +624,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const uniformSaturation = uniformSaturationSetting === "1";
     const armSignedBias = uniformSaturationSetting === undefined && speedBuild && target === "arm64";
     const laneCall = (call) => laneOperation(call, injected, packedComparisons);
-    const tunedWordAverages = tunedByteRouting && target === "arm64";
+    const tunedWordNarrowing = tunedByteRouting && target === "arm64";
     const wordAverages = (process.env["AS_SIMD_WORD_ROUNDED_AVERAGE"] ??
-        (tunedWordAverages ? "1" : "0")) === "1" && source.text.includes("narrow");
-    const wordDifferences = process.env["AS_SIMD_WORD_ABS_DIFF"] === "1";
+        (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
+    const wordDifferences = (process.env["AS_SIMD_WORD_ABS_DIFF"] ??
+        (tunedWordNarrowing ? "1" : "0")) === "1";
     const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
         (packedCore ? "1" : "0")) === "1";
     const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
@@ -1875,7 +1876,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const privateStateScratch = packedStateDefaults && process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
         definitions.some(def => def.includes(`${prefix}.lane.replace_lane<i64>`) ||
             def.includes(`${prefix}.lane.replace_lane<u64>`));
-    const privateAverageScratch = tunedWordAverages && foldedWordAverages &&
+    const privateAverageScratch = tunedWordNarrowing && foldedWordAverages &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
     const privateWordScratch = privatePopcountScratch || privateStereoScratch || privateAverageScratch ||
         privateStateScratch || (countWordMaps === "private" && fusedWordMapCount) ||

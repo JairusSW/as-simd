@@ -45,12 +45,14 @@ export function foldWordNarrowing(
       if (!folded) continue;
       const { bytes, signed, rounding, inputs, used } = folded;
       const ns = bytes ? "i8x16" : "i16x8";
-      if (!injected.includes(ns) || (rounding !== undefined && (signed || !rounding) && !injected.includes("v128"))) continue;
+      if (rounding === undefined ? !injected.includes("v128") :
+          !injected.includes(ns) || ((signed || !rounding) && !injected.includes("v128"))) continue;
       if (!block.statements.slice(index - used.size, index).every(stmt => used.has(stmt))) continue;
       const range = value!.range;
       const id = (name: string) => Node.createIdentifierExpression(name, range);
-      const call = (ns: string, method: string, args: Expression[]) =>
-        Node.createCallExpression(Node.createPropertyAccessExpression(id(ns), id(method), range), null, args, range);
+      const call = (ns: string, method: string, args: Expression[], lane?: string) =>
+        Node.createCallExpression(Node.createPropertyAccessExpression(id(ns), id(method), range),
+          lane ? [Node.createNamedType(Node.createSimpleTypeName(lane, range), null, false, range)] : null, args, range);
       const low = bytes ? 0x80 : 0x8000;
       // Complementing reverses the rounding direction. For signed inputs
       // combine that complement with the bias into unsigned lane order.
@@ -62,12 +64,13 @@ export function foldWordNarrowing(
             : Node.createIntegerLiteralExpression(i64_new(bias), range),
         ])])
         : value;
-      const suffix = signed ? "s" : "u";
+      const width = bytes ? 8 : 16;
+      const type = (signed ? "i" : "u") + width;
       const result = rounding === undefined
-        ? call(ns, "sub", [
-          call(ns, "max_" + suffix, inputs),
-          call(ns, "min_" + suffix, inputs.map(input => id(input.text))),
-        ])
+        ? call("v128", "sub", [
+          call("v128", "max", inputs, type),
+          call("v128", "min", inputs.map(input => id(input.text)), type),
+        ], "i" + width)
         : adjust(call(ns, "avgr_u", inputs.map(adjust)));
       if (store) store.args[1] = result;
       else (statement as ReturnStatement).value = result;

@@ -35,13 +35,14 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, averages
                 continue;
             const { bytes, signed, rounding, inputs, used } = folded;
             const ns = bytes ? "i8x16" : "i16x8";
-            if (!injected.includes(ns) || (rounding !== undefined && (signed || !rounding) && !injected.includes("v128")))
+            if (rounding === undefined ? !injected.includes("v128") :
+                !injected.includes(ns) || ((signed || !rounding) && !injected.includes("v128")))
                 continue;
             if (!block.statements.slice(index - used.size, index).every(stmt => used.has(stmt)))
                 continue;
             const range = value.range;
             const id = (name) => Node.createIdentifierExpression(name, range);
-            const call = (ns, method, args) => Node.createCallExpression(Node.createPropertyAccessExpression(id(ns), id(method), range), null, args, range);
+            const call = (ns, method, args, lane) => Node.createCallExpression(Node.createPropertyAccessExpression(id(ns), id(method), range), lane ? [Node.createNamedType(Node.createSimpleTypeName(lane, range), null, false, range)] : null, args, range);
             const low = bytes ? 0x80 : 0x8000;
             const bias = (signed ? low : 0) ^ (rounding ? 0 : low * 2 - 1);
             const adjust = (value) => bias
@@ -51,12 +52,13 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, averages
                             : Node.createIntegerLiteralExpression(i64_new(bias), range),
                     ])])
                 : value;
-            const suffix = signed ? "s" : "u";
+            const width = bytes ? 8 : 16;
+            const type = (signed ? "i" : "u") + width;
             const result = rounding === undefined
-                ? call(ns, "sub", [
-                    call(ns, "max_" + suffix, inputs),
-                    call(ns, "min_" + suffix, inputs.map(input => id(input.text))),
-                ])
+                ? call("v128", "sub", [
+                    call("v128", "max", inputs, type),
+                    call("v128", "min", inputs.map(input => id(input.text)), type),
+                ], "i" + width)
                 : adjust(call(ns, "avgr_u", inputs.map(adjust)));
             if (store)
                 store.args[1] = result;
