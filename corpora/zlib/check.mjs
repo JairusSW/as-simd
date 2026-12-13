@@ -9,7 +9,8 @@ if (!directory) {
   assert.match(readFileSync(dir + "encode-auto.wat", "utf8"), /i32x4\.dot_i16x8_s/);
 }
 const lengths = [
-  0, 1, 15, 16, 17, 31, 32, 33, 5551, 5552, 5553, 65534, 65535, 65536, 131073,
+  0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129,
+  5551, 5552, 5553, 65534, 65535, 65536, 131073,
 ];
 for (const variant of variants.length ? variants : [
   "plain",
@@ -74,7 +75,7 @@ for (const variant of variants.length ? variants : [
   }
   // Saturate the packed fields, including every possible position of the
   // trailing partial word. The reference uses exact integer arithmetic.
-  for (let tail = 0; tail < 32; tail++) {
+  for (let tail = 0; tail < 64; tail++) {
     const p = start + tail,
       n = 256 + tail;
     data().fill(255, p, p + n);
@@ -90,6 +91,14 @@ for (const variant of variants.length ? variants : [
       (total << 32n) | sum,
     );
   }
+  // Isolate each byte's coefficient over two complete 64-byte groups.
+  data().fill(0, start, start + 128);
+  for (let position = 0; position < 128; position++) {
+    data()[start + position] = 255;
+    assert.equal(api.update(start, start + 128, 0, 0),
+      (BigInt(255 * (128 - position)) << 32n) | 255n, `${variant}, byte ${position}`);
+    data()[start + position] = 0;
+  }
   assert.equal(api.update(start + 1, start, 3, 2), (2n << 32n) | 3n);
   assert.throws(
     () => api.update(data().length - 15, data().length + 1, 0, 0),
@@ -97,5 +106,5 @@ for (const variant of variants.length ? variants : [
   );
 }
 console.log(
-  "Inflated 15 complete zlib streams per build and verified wrapping and seeded prefix sums.",
+  "Inflated complete zlib streams and verified byte weights, wrapping, and seeded prefix sums.",
 );

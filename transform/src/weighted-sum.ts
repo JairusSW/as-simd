@@ -71,14 +71,15 @@ export function foldWeightedBytes(
   if (!(m.getFeatures() & b.Features.SIMD128)) {
     const tail = packedWeighted(m, slot, loop.name, expr, pointer, end, sum, total);
     const engine = process.env["AS_SIMD_ENGINE"];
-    const preset = simdTarget() === "arm64"
-      ? engine === "jsc" ? "16" : engine === "v8" || engine === "wago" ? "defer16" : undefined
-      : undefined;
+    const preset = simdTarget() === "arm64" &&
+      (engine === "v8" || engine === "jsc" || engine === "wago") ? "defer64" : undefined;
     const schedule = process.env["AS_SIMD_ADLER_WORD_GROUP"] ?? preset;
-    if (schedule === "16" || schedule === "defer16") {
-      return packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule === "defer16");
-    }
-    return tail;
+    const wider = schedule === "16" || schedule === "defer16" || schedule === "defer64"
+      ? packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule !== "16")
+      : tail;
+    return schedule === "defer64"
+      ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total)
+      : wider;
   }
   const scanGroups = process.env["AS_SIMD_ADLER_SCAN_GROUPS"];
   const tunedScan = scanGroups === undefined && readOnlyGroups &&
@@ -269,4 +270,59 @@ function packedWeighted16(
   steps.push(add(pointer, c(16)), m.br(label, i.ge_u(remain(), c(16))));
   const fast = m.block(null, [...setup, m.loop(label, m.block(null, steps)), ...finish]);
   return m.block(null, [m.if(i.and(i.lt_u(get(pointer), get(end)), i.ge_u(remain(), c(16))), fast), tail]);
+}
+
+function packedWeighted64(
+  m: b.Module, slot: (type: number) => number, name: string, tail: number,
+  pointer: number, end: number, sum: number, total: number,
+): number {
+  const { i32: i, i64: l, local: { set } } = m;
+  const c = i.const, k = l.const;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const word = (index: number) => m.local.get(index, b.i64);
+  const remain = () => i.sub(get(end), get(pointer));
+  const reduce = (value: number) => i.wrap(l.shr_u(l.mul(value, k(0x0001000100010001n)), k(48)));
+  const add = (index: number, value: number) => set(index, i.add(get(index), value));
+  const start = slot(b.i32), bytes = slot(b.i32), prior = slot(b.i32), weighted = slot(b.i32);
+  const pairs = slot(b.i64), firstPairs = slot(b.i64), even = slot(b.i64), earlier = slot(b.i64);
+  const reduced = slot(b.i32);
+  const input = slot(b.i64), inputEven = slot(b.i64);
+  const steps = [set(pairs, k(0)), set(firstPairs, k(0)), set(even, k(0)), set(earlier, k(0))];
+  for (let offset = 0; offset < 64; offset += 8) {
+    // At each 16-byte boundary, save the running packed sums for the
+    // cross-block part. No packed halfword exceeds 6,120 in this accumulator.
+    if (offset && offset % 16 === 0) steps.push(set(earlier, l.add(word(earlier), word(pairs))));
+    steps.push(set(input, l.load(offset, 1, get(pointer))),
+      set(inputEven, l.and(word(input), k(0x00ff00ff00ff00ffn))),
+      set(even, l.add(word(even), word(inputEven))));
+    const pairSum = l.add(word(inputEven), l.and(l.shr_u(word(input), k(8)), k(0x00ff00ff00ff00ffn)));
+    if (offset % 16 === 0) {
+      const pair = slot(b.i64);
+      steps.push(set(pair, pairSum), set(firstPairs, l.add(word(firstPairs), word(pair))),
+        set(pairs, l.add(word(pairs), word(pair))));
+    } else {
+      steps.push(set(pairs, l.add(word(pairs), pairSum)));
+    }
+  }
+  // Four pair columns hold at most 4,080 each. A widened convolution
+  // yields the byte sum and the 7/5/3/1 weighted sum in one word.
+  // The largest weight is 65,280, so no carry enters the sum.
+  const stride = () => k(0x0000ffff0000ffffn);
+  const joint = l.add(l.mul(l.and(word(pairs), stride()), k(0x0001000700010003n)),
+    l.mul(l.and(l.shr_u(word(pairs), k(16)), stride()), k(0x0001000500010001n)));
+  // These four correction lanes sum to at most 57,120 before scaling.
+  const extra = reduce(l.add(word(firstPairs), l.shl(word(earlier), k(1))));
+  const label = name + ".as-simd-packed-weighted64";
+  steps.push(set(reduced, i.wrap(l.shr_u(joint, k(32)))),
+    add(prior, get(bytes)),
+    add(weighted, i.add(i.and(get(reduced), c(65535)), i.add(reduce(word(even)), i.shl(extra, c(3))))),
+    add(bytes, i.shr_u(get(reduced), c(16))),
+    add(pointer, c(64)), m.br(label, i.ge_u(remain(), c(64))));
+  const fast = m.block(null, [
+    set(start, get(pointer)), set(bytes, c(0)), set(prior, c(0)), set(weighted, c(0)),
+    m.loop(label, m.block(null, steps)),
+    add(total, i.add(i.mul(i.sub(get(pointer), get(start)), get(sum)), i.add(i.shl(get(prior), c(6)), get(weighted)))),
+    add(sum, get(bytes)),
+  ]);
+  return m.block(null, [m.if(i.and(i.lt_u(get(pointer), get(end)), i.ge_u(remain(), c(64))), fast), tail]);
 }

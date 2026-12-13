@@ -179,16 +179,16 @@ node corpora/stream-cursors/report-tiles.mjs "$input" "build/zlib-forward/$arch/
 
 ## Shared GP reductions for 16 bytes
 
-The SIMD-free transform now widens the recognized eight-byte checksum
-loop to 16 bytes on ARM64. Both halves use one set of pair weights.
+The 16-byte ARM64 schedule widens the recognized eight-byte checksum
+loop. Both halves use one set of pair weights.
 The first eight bytes have eight more units of weight, which the
 transform folds into the even-byte correction. The ordinary and
 weighted sums share the packed pair sums, using three GP multiplies
 per 16 bytes. The original eight-byte and byte loops handle the tail.
 
-V8 and Wago defer the cross-block contribution and add it back when
-the packed loop finishes. JavaScriptCore updates both Adler states per
-16 bytes. Each comparison below is the eight-byte SWAR build → the
+The measured V8 and Wago profiles defer the cross-block contribution
+and add it back when the packed loop finishes. JavaScriptCore updates
+both Adler states per 16 bytes. Each comparison uses the eight-byte SWAR build and the
 selected profile, in input MiB/s at 1 MiB on M4 Max. Both encoders
 use `AS_SIMD_FORWARD_WORD_BULK=1` for their forward copy.
 
@@ -230,3 +230,55 @@ loop, `16` for immediate state updates, or `defer16` for deferred
 accumulation. Use `AS_SIMD_ADLER_GP_PAIR_WEIGHTS=0` or `1` to
 control the independent change to the mixed loop. For archive replay,
 extract the archive into `"$out"` in place of the timing step.
+
+## Packed reductions for 64 bytes
+
+The ARM64 SIMD-free profile keeps the byte-pair columns packed
+over four 16-byte groups. It tracks how often each group's bytes
+contribute to later groups. Two widening multiplies then produce
+the byte sum and the local weighted sum together. The weighted sum
+is at most 65,280, so it fits below the byte-sum field without
+carrying into it. Two more multiplies reduce the correction fields.
+The 16-byte, eight-byte, and byte loops handle the remainder.
+
+These M4 Max rates are MiB/s of input at 1 MiB. The 16-byte
+and 64-byte profiles both use `AS_SIMD_FORWARD_WORD_BULK=1` in the
+complete encoder. The handwritten comparison uses the eight-byte
+SWAR checksum with the same copy setting.
+
+| Runtime | Encoder, 16 → 64 bytes | Adler scan, 16 → 64 bytes | Handwritten encoder |
+| --- | ---: | ---: | ---: |
+| V8 | 11,255 → **14,747** | 13,182 → **18,416** | 8,717 |
+| JavaScriptCore | 12,928 → **15,825** | 15,166 → **20,056** | 9,777 |
+| Wago | 9,284 → **10,163** | 11,480 → **12,732** | 6,635 |
+
+The encoder gained 9–31% over the prior SWAR profile and the
+read-only scan gained 11–40%. Against plain SIMD, the complete
+encoder reached 1.01× on V8, 1.17× on JavaScriptCore, and 0.97×
+on Wago. The scan reached 0.89×, 0.93×, and 0.78× respectively.
+JavaScript rates come from independent paired comparisons with
+a common control. The host was on AC with Spotlight indexing and
+a VM active. [Raw samples and host snapshot](word-group-results/arm64-batch.tar.gz).
+
+The build checks every byte position across two 64-byte groups,
+the maximum byte value at every tail position, wrapping seeded
+states, independent inflation, and overlap and trap behavior.
+The ARM64 V8, JavaScriptCore, and Wago defaults select the
+64-byte arithmetic. Set `AS_SIMD_ADLER_WORD_GROUP=defer16`
+to select the prior V8 and Wago arithmetic, or `16` for the prior
+JavaScriptCore schedule.
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/adler-word-batch
+sh corpora/zlib/build-word-groups.sh "$arch" adler-word-batch
+sh corpora/json-as/digit-runs/build-wago.sh "$out/runner"
+AS_SIMD_HALFWORD_SUITE=adler-word-batch python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
+  --owner 'as-simd: 64-byte packed Adler throughput' -- \
+  sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out/results" "$out/runner/wago"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
+```
+
+To replay the capture, extract the archive into `"$out"` after
+building the modules and run the reporter on the extracted results.

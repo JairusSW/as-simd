@@ -26,6 +26,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   adler-word-locals) suite=adler-word-locals ;;
   adler-bounded-dot) suite=adler-bounded-dot ;;
   adler-word-group) suite=adler-word-group ;;
+  adler-word-batch) suite=adler-word-batch ;;
   reverse-bulk) suite=reverse-bulk ;;
   reverse-word-bulk) suite=reverse-word-bulk ;;
   pattern-fill) suite=pattern-fill ;;
@@ -40,7 +41,7 @@ spans=1
 case "$suite" in
   signed-uniform-saturation|uniform-clamp-levels) profiles="plain auto" ;;
   adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;
-  adler-word-locals|adler-bounded-dot|adler-scan) prefix=app-; spans=2 ;;
+  adler-word-locals|adler-bounded-dot|adler-scan|adler-word-batch) prefix=app-; spans=2 ;;
   adler-word-group) profiles="plain hand auto deferred mix-control mixed"; prefix=app-; spans=2 ;;
 esac
 for size do
