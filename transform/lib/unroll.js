@@ -349,6 +349,16 @@ export class VectorLoopUnroller {
         const body = work.children.slice(0, -1);
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        if (header && grouped && !tail && sparse && body.length && target === "arm64" &&
+            (engine === "v8" || engine === "jsc" || engine === "wago") &&
+            process.env["AS_SIMD_GROUPED_STORES"] === undefined && process.env["AS_SIMD_FIXED_POINT_MAPS"] !== "0" &&
+            process.env["AS_SIMD_SPARSE_UPDATES"] !== "0") {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-fixed-point", 8, "fixed-point", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), undefined, undefined, engine === "wago" ? 4096 : 16384);
+            if (fast)
+                return this.module.block(null, [
+                    fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
+                ]);
+        }
         const laneAlignment = process.env["AS_SIMD_ALIGN_LANE_MAPS"];
         const alignment = laneAlignment ?? process.env["AS_SIMD_ALIGN_BYTE_MAPS"];
         const inPlace = process.env["AS_SIMD_ALIGN_IN_PLACE"];

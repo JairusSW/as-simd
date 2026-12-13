@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { integerSplat } from "./integer-splat.js";
 import { ExpressionRewriter } from "./visitor.js";
 const raw = b;
 class HoistVectorLoads extends ExpressionRewriter {
@@ -105,11 +106,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         if (!pcm && (kind !== "neutral-update" || !bitmap && bitwiseLoads(store.value, true) !== 3))
             return 0;
     }
-    const resumableSparse = kind === "resumable-sparse" || neutralUpdate;
+    const fixed = kind === "fixed-point" ? fixedPointMap(m, store.value) : undefined;
+    if (kind === "fixed-point" && !fixed)
+        return 0;
+    const resumableSparse = kind === "resumable-sparse" || neutralUpdate || fixed !== undefined;
     const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
     const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
-    const update = skipUnchanged ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
-    if (skipUnchanged && !update)
+    const update = skipUnchanged && !fixed ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
+    if (skipUnchanged && !update && !fixed)
         return 0;
     const reads = new Map();
     let loadCount = 0;
@@ -156,7 +160,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
     const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise;
     const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
-    if (!independent(store.value) || !reads.size ||
+    if (!independent(fixed?.input ?? store.value) || !reads.size ||
         ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
@@ -228,6 +232,25 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         if (addresses)
             operation = addresses.rewriteStore(operation);
         const copy = b.getExpressionInfo(operation);
+        if (fixed) {
+            const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+            const input = () => m.local.get(slot, b.v128);
+            compute.push(m.local.set(slot, m.v128.load(copy.offset, 1, m.copyExpression(copy.ptr))));
+            let result = fixedPointResult(m, fixed, input());
+            if (fixed.test === "compare") {
+                const mapped = raw._BinaryenFunctionAddVar(func, b.v128);
+                const change = raw._BinaryenFunctionAddVar(func, b.v128);
+                compute.push(m.local.set(mapped, result));
+                result = m.local.get(mapped, b.v128);
+                compute.push(m.local.set(change, m.v128.xor(input(), m.copyExpression(result))));
+                deltas.push(change);
+            }
+            else
+                deltas.push(slot);
+            raw._BinaryenStoreSetValue(operation, result);
+            stores.push(operation);
+            continue;
+        }
         if (update) {
             const { op, original: input, delta: change } = sparseOperands(m, copy.value, update);
             const slot = raw._BinaryenFunctionAddVar(func, b.v128);
@@ -280,10 +303,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     const prefix = [];
     let lastPair = [];
-    if (update) {
-        const nonzero = deltas.map(delta => m.local.get(delta, b.v128)).reduce((a, b) => m.v128.or(a, b));
+    if (update || fixed) {
+        const changed = anyChanged(m, deltas.map(delta => m.local.get(delta, b.v128)), fixed);
         if (denseStreak === undefined) {
-            bodySchedule.push(...compute, m.if(m.v128.any_true(nonzero), m.block(null, stores)));
+            bodySchedule.push(...compute, m.if(changed, m.block(null, stores)));
         }
         else {
             const active = m.local.tee(denseStreak, m.i32.add(get(denseStreak), m.i32.const(1)), b.i32);
@@ -291,7 +314,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 m.local.set(count, m.i32.add(getCount(), m.i32.mul(get(savedCount), m.i32.const(width)))),
                 m.br(exitSparse),
             ]));
-            bodySchedule.push(...compute, m.if(m.v128.any_true(nonzero), m.block(null, [resume, ...stores]), m.local.set(denseStreak, m.i32.const(0))));
+            bodySchedule.push(...compute, m.if(changed, m.block(null, [resume, ...stores]), m.local.set(denseStreak, m.i32.const(0))));
         }
     }
     else if (foldBitwise) {
@@ -393,14 +416,30 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const minBlocks = minBlocksOverride ?? (kind === "bitwise-loads-desc" ? 4096 :
         selection === "i16-pair" ? 1024 : counted ? 256 : width * 4);
     const minimum = m.i32.ge_u(getCount(), m.i32.const(minBlocks));
-    const inRange = maxBlocks === undefined ? minimum :
+    let inRange = maxBlocks === undefined ? minimum :
         m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
+    if (fixed && fixed.source !== dst)
+        inRange = m.i32.and(inRange, m.i32.eq(get(dst), get(fixed.source)));
     const copySafe = aliasCopy && m.i32.and(m.copyExpression(valid), m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
-    if (adaptiveSparse && update) {
+    if (adaptiveSparse && (update || fixed)) {
         const quarter = () => m.i32.shr_u(getCount(), m.i32.const(2));
         const probes = [m.i32.const(0), ...[16, 32, 48].map(scale => m.i32.mul(quarter(), m.i32.const(scale)))];
         let sampleDelta;
-        if (deltaPointer === undefined) {
+        if (fixed) {
+            const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+            sampleDelta = offset => {
+                const input = m.v128.load(0, 1, m.i32.add(get(dst), offset));
+                if (fixed.test !== "compare")
+                    return anyChanged(m, [input], fixed);
+                const original = m.local.tee(slot, input, b.v128);
+                const result = fixedPointResult(m, fixed, m.local.get(slot, b.v128));
+                return m.v128.any_true(m.v128.xor(original, result));
+            };
+        }
+        else if (deltaPointer !== undefined) {
+            sampleDelta = offset => m.v128.any_true(m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset)));
+        }
+        else if (update) {
             const position = raw._BinaryenFunctionAddVar(func, b.i32);
             const indexed = new EndIndexedAddresses(m, strides, position);
             sampleDelta = offset => {
@@ -409,9 +448,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 return m.block(null, [m.local.set(position, offset), m.v128.any_true(delta)], b.i32);
             };
         }
-        else {
-            sampleDelta = offset => m.v128.any_true(m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset)));
-        }
+        else
+            throw new Error("Sparse update without a source");
         const active = probes.map(sampleDelta).reduce((a, b) => m.i32.add(a, b));
         let sample = m.i32.le_u(active, m.i32.const(1));
         if (alias && deltaPointer !== undefined) {
@@ -433,6 +471,52 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             ? m.if(m.if(aliasCopy.matches, copySafe, m.i32.const(0)), aliasCopy.operation, grouped)
             : grouped,
     ]));
+}
+function fixedPointMap(m, expr) {
+    const value = b.getExpressionInfo(expr);
+    const cursor = (input) => {
+        const load = b.getExpressionInfo(input);
+        return load.id === b.LoadId && load.offset === 0 ? localIndex(load.ptr) : undefined;
+    };
+    if (value.id === b.UnaryId) {
+        const { op, value: input } = value;
+        if (op !== b.AbsVecI8x16 && op !== b.AbsVecI16x8)
+            return;
+        const source = cursor(input);
+        if (source !== undefined)
+            return { source, input, test: op === b.AbsVecI8x16 ? "abs8" : "abs16" };
+    }
+    if (value.id !== b.BinaryId)
+        return;
+    const { op, left, right } = value;
+    const saturated = op === b.AddSatUVecI8x16;
+    if (!saturated && ![b.GtUVecI8x16, b.GeUVecI8x16, b.LtUVecI8x16, b.LeUVecI8x16].includes(op))
+        return;
+    const inputOnLeft = cursor(left) !== undefined;
+    const input = inputOnLeft ? left : right;
+    const source = cursor(input);
+    const constant = integerSplat(m, inputOnLeft ? right : left, 8);
+    if (source !== undefined && constant !== undefined)
+        return { source, input, test: saturated ? "saturated" : "compare", op, constant, inputOnLeft };
+    return undefined;
+}
+function fixedPointResult(m, map, input) {
+    if (map.test === "saturated" || map.test === "compare") {
+        const constant = m.v128.const(Array(16).fill(map.constant));
+        return raw._BinaryenBinary(m.ptr, map.op, map.inputOnLeft ? input : constant, map.inputOnLeft ? constant : input);
+    }
+    return map.test === "abs8" ? m.i8x16.abs(input) : m.i16x8.abs(input);
+}
+function anyChanged(m, values, fixed) {
+    if (fixed?.test === "saturated") {
+        return m.v128.any_true(m.v128.not(values.reduce((a, b) => m.v128.and(a, b))));
+    }
+    let combined = values.reduce((a, b) => m.v128.or(a, b));
+    if (fixed?.test === "abs8" || fixed?.test === "abs16") {
+        const sign = m.v128.const(Array.from({ length: 16 }, (_, i) => fixed.test === "abs8" || i % 2 ? 128 : 0));
+        combined = m.v128.and(combined, sign);
+    }
+    return m.v128.any_true(combined);
 }
 function sparseOperands(m, expr, update) {
     const value = b.getExpressionInfo(expr);

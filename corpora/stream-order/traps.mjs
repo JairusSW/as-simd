@@ -127,6 +127,13 @@ for (const name of Object.keys(variants[0]).filter(
         cases.push([[1, 1, windowSize - 16 * 4097 + 1], 4097, layout]);
       }
     }
+    if (largeGroups && ["pcmMagnitude", "lumaBrightness", "thresholdImage"].includes(name)) {
+      cases.push([[1, 1, 140005], 4097, "fixed-point-tail"]);
+      const end = windowSize - 4097 * 16;
+      cases.push([[end, end, 1], 4097, "fixed-point-tail"], [[end + 1, end + 1, 1], 4097, "fixed-point-tail"]);
+      cases.push([[3, 3, 1], 16383, "fixed-point-tail"], [[0, 0, 1], 16384, "fixed-point-tail"]);
+      cases.push([[1, 1, 1], 16384, "fixed-point-tail"], [[0, 0, 1], 16385, "fixed-point-tail"]);
+    }
     for (const index of [0, 1, 2]) {
       const offsets = [7000, 120, 25000];
       offsets[index] = windowSize - length + 1;
@@ -165,6 +172,8 @@ for (const name of Object.keys(variants[0]).filter(
       } else if (sparse === "dense-tail") {
         for (const offset of offsets.slice(1))
           region.fill(0, offset, offset + (count >>> 2) * 48);
+      } else if (sparse === "fixed-point-tail") {
+        region.fill(name === "lumaBrightness" ? 255 : 0, offsets[1], offsets[1] + (count >>> 3) * 112);
       } else if (sparse) {
         for (const offset of offsets.slice(1)) {
           // Keep the first group active, then force the skip check to
