@@ -46,3 +46,53 @@ node corpora/wrapping-narrow/report.mjs x64 build/twitter.min.json build/wrappin
 ```
 
 For Wago, use the [stream benchmark runner](../stream-order#reproduce) with `wrapping-narrow` as the final argument. The pinned Wago revision is `227dfd64ddb3760ae8547eb69a27da38c6cd8676`. Save both orders as `wrapping-narrow-x64-wago-forward.jsonl` and `wrapping-narrow-x64-wago-reverse.jsonl`.
+
+## Wrapping shifts and rotations
+
+The transform also moves constant shifts through the truncation.
+Left shifts preserve the low bits of the shifted result. For a
+right shift of a directly widened input, the input's original
+sign extension determines which bits enter the retained lane.
+The shift count wraps at the wide lane width before the
+matcher checks that it fits the narrow instruction.
+
+Byte rotations can use the same widening local for both
+complementary shifts. The transform retains the early assignment
+and removes the late one only after checking its reads across the
+function. Three additional kernels cover PCM gain and bias,
+rotated byte deltas, and a signed PCM residual. The build checks
+all byte pairs, every halfword value, aliases, and partial writes
+before traps. The compiler tests cover wide shift counts,
+mismatched extensions, and observable temporary assignments.
+
+At 1 MiB on M4 Max, the rates below are MiB/s of input with
+speedup over plain SIMD. The JavaScript runs compare each build
+against a common control in separate matched pairs. Direct pairs
+against the handwritten code compiled with as-simd put the
+automatic schedule within 4% of it at both sizes.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| PCM gain and bias | 37,070 (1.85×) | 37,514 (1.85×) | 29,248 (1.90×) |
+| Rotated byte delta | 37,114 (2.14×) | 37,440 (2.45×) | 23,752 (1.83×) |
+| Signed PCM residual | 36,915 (1.83×) | 37,521 (1.86×) | 29,396 (1.93×) |
+
+At 64 KiB, speedups over plain SIMD ranged from 1.79× to 3.67×.
+The M4 ran on AC power with background VM and indexing activity.
+[Both sizes and all rates](shift-results/arm64.jsonl),
+[raw samples and module hashes](shift-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/wrapping-shifts
+sh corpora/wrapping-narrow/shifts.sh build "$arch"
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: wrapping SIMD shift throughput' -- \
+  sh corpora/wrapping-narrow/shifts.sh measure "$arch" build/twitter.min.json "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  build/twitter.min.json "$root/results-$arch"
+```
+
+Extract the archive and point the report command at the extracted
+`results-arm64` directory to replay the recorded rates.
