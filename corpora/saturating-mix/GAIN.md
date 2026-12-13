@@ -56,3 +56,55 @@ Extract the archive and point the report command at the extracted
 `results-arm64` directory to replay the summaries.
 [Both sizes and all comparisons](gain-results/arm64.jsonl),
 [raw samples and module hashes](gain-results/arm64.tar.gz).
+
+## SIMD-free saturating self-adds
+
+For two or four times a captured value, the SIMD-free transform
+shifts eight byte lanes or four halfword lanes per integer word.
+It masks the bits that would otherwise spill into adjacent lanes
+and uses the discarded bits to choose the saturation limit.
+A signed gain overflows when the discarded bits disagree with
+the result's sign. The matcher recognizes ordinary
+`add_sat(x, x)` and two levels of the same self-add with inert
+reads of the captured input.
+
+At 1 MiB on M4 Max, input throughput was:
+
+| Kernel and runtime | Native SIMD | Direct polyfill | Previous optimizer | New packed |
+| --- | ---: | ---: | ---: | ---: |
+| PCM ×4, V8 | 53,261 | 137 | 5,120 | 9,887 |
+| PCM ×4, JavaScriptCore | 52,594 | 169 | 7,601 | 10,417 |
+| PCM ×4, Wago | 24,554 | 111 | 4,478 | 8,643 |
+| Luma ×4, V8 | 56,973 | 136 | 9,710 | 18,439 |
+| Luma ×4, JavaScriptCore | 55,155 | 167 | 10,215 | 18,547 |
+| Luma ×4, Wago | 24,013 | 112 | 6,357 | 13,208 |
+
+Rates are MiB/s of input, combined from both module orders.
+The JavaScript variants use separate pairs against the same
+previous optimizer. Across both sizes, quadrupling improved
+1.37–2.08× over the previous optimizer and 1.18–1.63× over
+handwritten SWAR in direct comparisons. Unsigned doubling
+improved 9–19% against the previous optimizer. Signed doubling
+lost 9–19% and retains the previous schedule by default.
+The shipping ARM64 speed profiles use the timed function bodies
+for the other three kernels. Set `AS_SIMD_WORD_SATURATING_GAIN=0`
+to isolate the change or use `all` to reproduce the experiment
+including signed doubling.
+
+The builds check every PCM and luma input value, strict SIMD-free
+validation, overlap, and writes before traps. The M4 ran on AC
+power with background VM and indexing activity.
+[All rates](word-gain-results/arm64.jsonl),
+[raw samples and module hashes](word-gain-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/word-gain
+sh corpora/saturating-mix/word-gain.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed saturating gain throughput' -- \
+  sh corpora/saturating-mix/word-gain.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  build/twitter.min.json "$root/results/$arch"
+```
