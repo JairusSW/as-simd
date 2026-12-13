@@ -18,6 +18,7 @@ import { weightedBytesEnabled } from "./weighted-sum.js";
 import { simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
+import { WordByteReduction } from "./word-byte-reduction.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import binaryen from "assemblyscript/binaryen";
@@ -562,7 +563,16 @@ export default class AsSimdTransform extends Transform {
             schedule.run();
             packedCounts = schedule.rewrites;
         }
+        let byteReductions = 0;
+        if (process.env["AS_SIMD_WORD_BYTE_REDUCTION"] === "multiply" && !(module.getFeatures() & binaryen.Features.SIMD128)) {
+            const reduction = new WordByteReduction(module);
+            reduction.run();
+            byteReductions = reduction.rewrites;
+            if (debug && byteReductions)
+                console.error(`[as-simd] reduced ${byteReductions} packed byte counts with multiplication`);
+        }
         return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
+            byteReductions +
             wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
     }
 }

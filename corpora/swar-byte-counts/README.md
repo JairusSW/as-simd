@@ -138,3 +138,39 @@ Set `out=build/swar-byte-counts-factored-production/results` and
 for the same measurement command.
 Extract either sample archive and pass its `results` directory to
 `report.mjs` after rebuilding the corresponding Wasm modules.
+
+## Reducing byte flags with GP multiplication
+
+`AS_SIMD_WORD_BYTE_REDUCTION=multiply` recognizes two populations
+over packed high-byte flags, including the merged form emitted by the
+scan fuser. It shifts each mask into byte counts of zero or one, adds
+the words, and multiplies by repeated byte ones to sum the eight
+columns. Every column is at most two and the final count is at most
+sixteen, so neither operation carries across the byte fields.
+
+At 1 MiB, the geometric means below compare the default popcount
+reduction with GP multiplication. Rates are MiB/s of input.
+
+| Runtime | Eleven scanners, popcount → multiply | Fused JSON and CSV, popcount → multiply |
+| --- | ---: | ---: |
+| V8 | 11,170 → 10,380 (0.93×) | 6,064 → 5,635 (0.93×) |
+| JavaScriptCore | 13,037 → 12,687 (0.97×) | 7,134 → 6,274 (0.88×) |
+| Wago | 9,185 → 8,868 (0.97×) | 4,625 → 4,055 (0.88×) |
+
+The ARM64 profiles keep popcount. The multiply rule ran after scan
+fusion, so both fused statistics kernels retained two input loads per
+iteration. The host was on AC power with an active VM and background
+media indexing. [Raw samples and host snapshot](byte-reduction-arm64.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+sh corpora/swar-byte-counts/reduction.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh build/byte-reduction/wago-build
+runner=build/byte-reduction/wago-build/wago
+input=build/twitter.min.json
+sh corpora/swar-byte-counts/reduction.sh "$arch" check-wago "$input" "$runner"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed byte popcount versus GP multiply' -- \
+  sh corpora/swar-byte-counts/reduction.sh "$arch" measure "$input" "$runner"
+node corpora/swar-byte-counts/report-reduction.mjs "$arch" "$input"
+```

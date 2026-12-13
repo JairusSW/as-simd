@@ -79,7 +79,7 @@ func main() {
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
 			os.Args[5] == "fixed-point-maps" || os.Args[5] == "stable-average" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
-	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
+	swarByteCounts := len(os.Args) == 6 && (os.Args[5] == "swar-byte-counts" || os.Args[5] == "byte-reduction")
 	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
@@ -138,7 +138,8 @@ func main() {
 	}
 	textStatistics := len(os.Args) == 6 && (os.Args[5] == "text-statistics" || os.Args[5] == "text-statistics-hand" ||
 		os.Args[5] == "text-statistics-table" || os.Args[5] == "text-statistics-banks" ||
-		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared")
+		os.Args[5] == "word-text-statistics" || os.Args[5] == "word-text-hand" || os.Args[5] == "word-text-shared" ||
+		os.Args[5] == "word-text-reduction")
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
@@ -311,7 +312,7 @@ func main() {
 				profiles = []string{"plain", "hand4", "default"}
 			}
 			kernels = []string{"exposureAndHighlights", "mixAndResidual", "gainAndConjugate"}
-		case "text-statistics", "text-statistics-hand", "text-statistics-table", "text-statistics-banks", "word-text-statistics", "word-text-hand", "word-text-shared":
+		case "text-statistics", "text-statistics-hand", "text-statistics-table", "text-statistics-banks", "word-text-statistics", "word-text-hand", "word-text-shared", "word-text-reduction":
 			profiles = []string{"plain", "control", "hand", "hand-mixed", "fused", "mixed", "batch"}
 			kernels = []string{"summarizeJson", "summarizeCsv"}
 			if suite == "text-statistics-hand" {
@@ -331,6 +332,9 @@ func main() {
 			}
 			if suite == "word-text-shared" {
 				profiles = []string{"hand-words", "batch", "fused-packed", "batch-shared", "pack-shared"}
+			}
+			if suite == "word-text-reduction" {
+				profiles = []string{"ordinary", "multiply"}
 			}
 		case "adler-groups":
 			profiles = []string{"plain", "fused", "hand-mixed", "control", "vec2", "vec4", "mix2", "mix4", "gp2"}
@@ -658,7 +662,7 @@ func main() {
 			}
 			kernels = []string{"bitmapDifference", "complexConjugate", "lumaBlend", "lumaBrightness", "pcmMagnitude",
 				"pcmMix", "pcmResidual", "thresholdImage", "vectorBias", "vectorGain"}
-		case "cohort", "current-cohort", "word-scratch-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "batch-single", "batch-single-refine":
+		case "cohort", "current-cohort", "word-scratch-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
 				profiles = []string{"plain", "hand", "wago"}
@@ -674,6 +678,9 @@ func main() {
 			}
 			if swarByteCounts {
 				profiles = []string{"plain", "hand", "control", "prior", "value", "auto"}
+			}
+			if suite == "byte-reduction" {
+				profiles = []string{"ordinary", "multiply"}
 			}
 			if suite == "batch-single" {
 				profiles = []string{"plain", "hand", "hand-batch", "control", "lanes2", "lanes4", "lanes8"}
