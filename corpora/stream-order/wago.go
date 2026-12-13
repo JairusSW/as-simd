@@ -152,6 +152,9 @@ func main() {
 		case "flac-pack-even":
 			profiles = []string{"plain", "control", "auto"}
 			kernels = []string{"encodePackedFrame"}
+		case "flac-pack-all":
+			profiles = []string{"control", "auto", "mixed", "words"}
+			kernels = []string{"encodePackedFrame"}
 		case "flac-pack-words":
 			profiles = []string{"simd", "control", "auto"}
 			kernels = []string{"encodePackedFrame"}

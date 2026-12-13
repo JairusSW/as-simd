@@ -390,9 +390,11 @@ export default class AsSimdTransform extends Transform {
         let copiesFused = 0;
         let samplesPacked = 0;
         const sampleSIMD = !!(module.getFeatures() & binaryen.Features.SIMD128);
-        const packedSamples = process.env["AS_SIMD_PACKED_SAMPLES"] ??
-            (measuredRounds ? (sampleSIMD ? "even" : "words") : "0");
-        const sampleSchedule = sampleSIMD ? packedSamples === "1" || packedSamples === "even" : packedSamples === "words";
+        const armSampleSchedule = !sampleSIMD ? "words" : roundEngine === "wago" ? "all" : "all-gp";
+        const packedSamples = process.env["AS_SIMD_PACKED_SAMPLES"] ?? (measuredRounds ? armSampleSchedule : "0");
+        const sampleSchedule = sampleSIMD
+            ? packedSamples === "1" || packedSamples === "even" || packedSamples === "all" || packedSamples === "all-gp"
+            : packedSamples === "words";
         if (speedBuild && sampleSchedule && module.hasMemory() && !module.getMemoryInfo().shared &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything))) {
             const packing = new PackedSamples(module, packedSamples);

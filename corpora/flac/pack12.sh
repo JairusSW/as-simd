@@ -6,6 +6,7 @@ suite=${2:-pack12}
 case "$suite" in
   pack12) root=build/flac-pack12; profiles="plain control hand auto"; control=0; auto=1 ;;
   even) root=build/flac-pack-even; profiles="plain control auto"; control=1; auto=even ;;
+  all) root=build/flac-pack-all; profiles="control auto mixed words"; control=even; auto=all ;;
   words) root=build/flac-pack-words; profiles="simd control auto"; control=0; auto=words ;;
   reduce) root=build/flac-word-reduce; profiles="simd control auto crc"; control=words; auto=words ;;
   *) exit 2 ;;
@@ -38,7 +39,7 @@ import { samples } from "./corpora/flac/input.mjs";
 const [root, suite] = process.argv.slice(2);
 const wav = readFileSync("corpora/flac/tone.wav");
 if (suite === "pack12") writeFileSync(root + "/pcm.bin", samples(wav, 32768, 4));
-else for (const bits of suite === "words" ? [8, 9, 10, 11, 12, 13, 14, 15] :
+else for (const bits of suite === "words" || suite === "all" ? [8, 9, 10, 11, 12, 13, 14, 15] :
   suite === "reduce" ? [8, 12, 15] : [8, 10, 12, 14]) {
   const pcm = samples(wav, 32768, 16 - bits);
   let least = 0;
@@ -67,6 +68,8 @@ for engine in v8 jsc wago; do
       control) packing=$control ;;
       auto) packing=$auto ;;
       crc) packing=$auto; crc=1 ;;
+      mixed) packing=all-gp ;;
+      words) feature=--disable; packing=words; reduction=1; crc=1 ;;
     esac
     if [ "$suite" = reduce ] && { [ "$profile" = auto ] || [ "$profile" = crc ]; }; then reduction=1; fi
     for entry in encode pack-frame; do
@@ -102,6 +105,10 @@ for engine in v8 jsc wago; do
       elif [ "$suite" = reduce ]; then
         feature=--disable
         selected=crc
+      elif [ "$suite" = even ]; then
+        export AS_SIMD_PACKED_SAMPLES=even
+      elif [ "$engine" != wago ]; then
+        selected=mixed
       fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc corpora/flac/pack-frame.ts --config none "$feature" simd --exportRuntime \
@@ -133,11 +140,14 @@ if [ "$suite" = reduce ]; then
   done
   exit 0
 fi
-for profile in control auto; do
+live="control auto"
+if [ "$suite" = all ]; then live="$live mixed"; fi
+for profile in $live; do
   packing=0
   feature=--enable
   if [ "$suite" = words ]; then feature=--disable; fi
   if [ "$profile" = auto ]; then packing=$auto; fi
+  if [ "$profile" = mixed ]; then packing=all-gp; fi
   AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_PACKED_SAMPLES="$packing" \
     node_modules/.bin/asc corpora/flac/pack12-live.ts --config none "$feature" simd -O3 \
       --transform ./transform -o "$root/live-$profile.wasm"
@@ -149,3 +159,6 @@ else
   rg -q 'v128.store64_lane' "$root/live-auto.wat"
 fi
 node corpora/flac/check-pack12.mjs "$root/live-control.wasm" "$root/live-auto.wasm"
+if [ "$suite" = all ]; then
+  node corpora/flac/check-pack12.mjs "$root/live-control.wasm" "$root/live-mixed.wasm"
+fi

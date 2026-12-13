@@ -137,8 +137,9 @@ export class PackedSamples extends ExpressionRewriter {
     ]);
     this.rewrites++;
     const pack12 = m.if(range, m.if(safe, fast));
-    if (this.schedule !== "even") return m.block(null, [pack12, expr]);
-    const otherWidths = [8, 10, 14].reduceRight((fallback, bits) =>
+    if (this.schedule === "1") return m.block(null, [pack12, expr]);
+    const widths = this.schedule === "even" ? [8, 10, 14] : [8, 9, 10, 11, 13, 14, 15];
+    const otherWidths = widths.reduceRight((fallback, bits) =>
       m.if(i.eq(get(width), c(bits)), this.packWidth(loop, bits), fallback), m.nop());
     return m.block(null, [m.if(i.eq(get(width), c(12)), pack12, otherWidths), expr]);
   }
@@ -256,24 +257,52 @@ export class PackedSamples extends ExpressionRewriter {
       body.push(set(reversed, shuffle(input, [6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9])));
       init.push(set(previous, lanes.splat(w.extend_u(i.shl(get(acc), c(dropped))))));
       const prior = m.i8x16.shuffle(vec(previous), vec(reversed), Array.from({ length: 16 }, (_, n) => n + 8));
-      const carry = lanes.shl(v.and(prior, splat(BigInt(((1 << phase) - 1) << dropped))), c(4 * bits - phase - dropped));
+      const nextPhase = (phase + 4 * bits) & 7;
+      const common = Math.min(phase, nextPhase);
+      const carryMask = (count: number) => ((1 << count) - 1) << dropped;
+      const carries = phase === nextPhase ? splat(BigInt(carryMask(phase))) :
+        v.const(Array.from({ length: 16 }, (_, n) => (n & 7) >= 2 ? 0 :
+          (carryMask(n < 8 ? phase : nextPhase) >>> (8 * (n & 7))) & 255));
+      // Both halves first drop the smaller carry-out. The half that
+      // leaves four more bits unpublished drops one additional nibble.
+      const carry = lanes.shl(v.and(prior, carries), c(4 * bits - common - dropped));
       const fields = Array.from({ length: 4 }, (_, lane) =>
-        lanes.shr_u(v.and(vec(reversed), splat(BigInt(mask) << BigInt(16 * lane + dropped))), c((lane + 1) * dropped + phase)));
-      body.push(set(packed, [carry, ...fields].reduce(v.or)),
-        set(output, shuffle(packed, Array.from({ length: bits }, (_, n) => {
-          const bytes = bits / 2, lane = Math.floor(n / bytes);
-          return lane * 8 + bytes - 1 - n % bytes;
-        }))),
-        set(previous, vec(reversed)));
+        lanes.shr_u(v.and(vec(reversed), splat(BigInt(mask) << BigInt(16 * lane + dropped))), c((lane + 1) * dropped + common)));
+      body.push(set(packed, [carry, ...fields].reduce(v.or)));
+      if (phase !== nextPhase) {
+        const halves = Array.from({ length: 16 }, (_, n) => n + 16 * Number((n < 8 ? nextPhase : phase) !== common));
+        body.push(set(packed, m.i8x16.shuffle(vec(packed), lanes.shr_u(vec(packed), c(4)), halves)));
+      }
+      const firstBytes = (phase + 4 * bits) >> 3;
+      const secondBytes = bits - firstBytes;
+      const first = Array.from({ length: firstBytes }, (_, n) => firstBytes - 1 - n);
+      const second = Array.from({ length: secondBytes }, (_, n) => 8 + secondBytes - 1 - n);
+      body.push(set(output, shuffle(packed, [...first, ...second])), set(previous, vec(reversed)));
       const sample = (lane: number) => i.shr_u(m.i16x8.extract_lane_u(vec(input), lane), c(dropped));
-      finish.push(set(acc, i.or(i.shl(sample(5), c(2 * bits)), i.or(i.shl(sample(6), c(bits)), sample(7)))));
-      if (bits === 10)
-        finish[0] = set(acc, i.or(i.shl(sample(4), c(30)),
-          i.or(i.shl(sample(5), c(20)), i.or(i.shl(sample(6), c(10)), sample(7)))));
+      let tail = sample(7);
+      for (let n = 1; n * bits < 32; n++)
+        tail = i.or(i.shl(sample(7 - n), c(n * bits)), tail);
+      finish.push(set(acc, tail));
     }
     body.push(v.store64_lane(0, 1, 0, get(dst), vec(output)));
-    if (bits === 14) body.push(v.store32_lane(8, 1, 2, get(dst), vec(output)));
-    if (bits !== 8) body.push(v.store16_lane(bits - 2, 1, (bits - 2) / 2, get(dst), vec(output)));
+    const scalarTail = this.schedule === "all-gp" && (bits & 1)
+      ? raw._BinaryenFunctionAddVar(this.currentFunction, b.i64) : undefined;
+    if (scalarTail !== undefined) body.push(set(scalarTail, lanes.extract_lane(vec(output), 1)));
+    const tailWord = (offset: number) => {
+      const word = m.local.get(scalarTail!, b.i64);
+      return i.wrap(offset === 8 ? word : w.shr_u(word, k((offset - 8) * 8)));
+    };
+    if (bits & 4) body.push(scalarTail !== undefined
+      ? i.store(8, 1, get(dst), tailWord(8)) : v.store32_lane(8, 1, 2, get(dst), vec(output)));
+    if (bits & 2) {
+      const offset = bits & ~3;
+      body.push(scalarTail !== undefined
+        ? i.store16(offset, 1, get(dst), tailWord(offset))
+        : v.store16_lane(offset, 1, offset / 2, get(dst), vec(output)));
+    }
+    if (bits & 1) body.push(scalarTail !== undefined
+      ? i.store8(bits - 1, 1, get(dst), tailWord(bits - 1))
+      : v.store8_lane(bits - 1, 1, bits - 1, get(dst), vec(output)));
     const label = loop.label + ".as-simd-pack" + bits;
     body.push(set(index, i.add(get(index), c(8))), set(dst, i.add(get(dst), c(bits))), m.br(label, i.ge_u(count(), c(8))));
     return m.if(range, m.if(safe, m.block(null, [

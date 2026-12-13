@@ -1705,6 +1705,56 @@ for bits in 8 12 15; do
 done
 ```
 
+#### Odd-width FLAC sample packing
+
+The SIMD packer now handles 9-, 11-, 13-, and 15-bit samples.
+Each 64-bit lane packs four samples. With odd widths the lanes
+finish with pending-bit counts four apart, so one lane drops
+an additional nibble before their bytes are joined. The scalar
+remainder receives the same accumulator and pending-bit count
+as the original writer.
+
+These rates are complete 32,768-sample frame MiB/s of input PCM
+on M4 Max. Each arrow gives the previous SIMD optimizer and the
+selected schedule, using paired inputs and complete encodes.
+
+| Width | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 9 | 2,188 → **4,528** (2.07×) | 1,787 → **5,312** (2.97×) | 1,305 → **3,030** (2.32×) |
+| 11 | 1,928 → **4,090** (2.12×) | 1,582 → **4,746** (3.00×) | 1,175 → **2,736** (2.33×) |
+| 13 | 1,780 → **3,877** (2.18×) | 1,356 → **4,414** (3.26×) | 1,123 → **2,551** (2.27×) |
+| 15 | 1,591 → **3,584** (2.25×) | 1,366 → **4,014** (2.94×) | 1,077 → **2,319** (2.15×) |
+
+V8 and JavaScriptCore select SIMD packing with GP tail stores.
+Relative to vector lane stores, the mixed schedule's paired
+speedup was about 1–4% higher for 13- and 15-bit samples. Wago
+uses vector lane stores, with the two schedules within 1% on all
+four odd widths. The existing even widths stayed within 1.1% of
+their previous rates. The updated V8 module grew by about 1.9 KiB.
+The host ran on AC with a VM, Docker, and indexing active.
+[All eight widths, integer-only comparisons, and raw samples](flac/pack12-results/arm64-all.tar.gz).
+
+Use `AS_SIMD_PACKED_SAMPLES=all` for vector lane stores,
+`all-gp` for GP tail stores, or `even` for the previous SIMD
+profile. Both new schedules passed complete-frame FFmpeg
+round trips, exact live-accumulator checks, and overlap and trap tests.
+
+```sh
+npm run build:transform
+root=build/flac-pack-all
+sh corpora/flac/pack12.sh arm64 all
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+AS_SIMD_HALFWORD_SUITE=flac-pack-all python3 ~/benchmark-lock.py --wait --planned-minutes 4 \
+  --owner 'as-simd: odd-width FLAC packing' -- sh -ec '
+    for bits in 8 9 10 11 12 13 14 15; do
+      sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 65536
+    done
+  ' sh "$root"
+for bits in 8 9 10 11 12 13 14 15; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
 ### Encoding zlib stored blocks
 
 The complete zlib encoder copies input into DEFLATE stored blocks with ordinary AssemblyScript SIMD, computes Adler-32 and writes the trailer. The x64 transform recognizes the byte loop `a += load<u8>(p); b += a`. For each group of 16 bytes it computes a sum and a weighted sum in parallel SIMD lanes. At the end it combines them with the incoming scalar accumulators and handles the trailing bytes. The rule accepts arbitrary 32-bit seeds and respects wrapping arithmetic. [Encoder and handwritten SIMD implementation](zlib/encode.ts), [transform](../transform/src/weighted-sum.ts).

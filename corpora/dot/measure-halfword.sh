@@ -19,6 +19,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   weighted-average) suite=weighted-average ;;
   flac-pack12) suite=flac-pack12 ;;
   flac-pack-even) suite=flac-pack-even ;;
+  flac-pack-all) suite=flac-pack-all ;;
   flac-pack-words) suite=flac-pack-words ;;
   flac-word-reduce) suite=flac-word-reduce ;;
   widened-words) suite=widened-words ;;
@@ -45,6 +46,7 @@ spans=1
 case "$suite" in
   flac-pack12) spans=2 ;;
   flac-pack-even) profiles="plain auto"; spans=2 ;;
+  flac-pack-all) profiles="auto mixed words"; spans=2 ;;
   flac-pack-words) profiles="simd auto"; spans=2 ;;
   flac-word-reduce) profiles="simd auto crc"; spans=2 ;;
   signed-uniform-saturation|uniform-clamp-levels) profiles="plain auto" ;;
