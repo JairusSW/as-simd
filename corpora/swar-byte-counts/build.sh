@@ -5,10 +5,37 @@ arch=$1
 mode=${2:-}
 case "$mode" in
   '') out="build/swar-byte-counts/$arch" ;;
-  packed|factored) out="build/swar-byte-counts-$mode/$arch" ;;
+  packed|factored|factored-production) out="build/swar-byte-counts-$mode/$arch" ;;
   *) exit 2 ;;
 esac
 asc=node_modules/.bin/asc
+if [ "$mode" = factored-production ]; then
+  reference="build/swar-byte-counts-factored/$arch"
+  if [ ! -f "$reference/prior.wasm" ]; then sh "$0" "$arch" factored; fi
+  for engine in v8 jsc wago; do
+    mkdir -p "$out/$engine"
+    for variant in value auto; do
+      counts=direct
+      if [ "$variant" = auto ]; then counts=factored; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_COUNTS="$counts" \
+        "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd \
+        --transform ./transform -o "$out/$engine/$variant.wasm" -t "$out/$engine/$variant.wat"
+    done
+    if [ "$arch" = arm64 ]; then
+      (
+        unset AS_SIMD_WORD_BYTE_COUNTS
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd \
+          --transform ./transform -o "$out/$engine/default.wasm"
+      )
+      cmp "$out/$engine/auto.wasm" "$out/$engine/default.wasm"
+    fi
+    node corpora/check.mjs "$reference/plain.wasm" "$out/$engine/value.wasm" "$out/$engine/auto.wasm"
+    node corpora/swar-byte-counts/check.mjs "$out/$engine/value.wasm" "$out/$engine/auto.wasm"
+  done
+  for variant in plain hand control prior; do cp "$reference/$variant.wasm" "$out/wago/$variant.wasm"; done
+  exit 0
+fi
 export AS_SIMD_WORD_LANE_ALGEBRA=0
 mkdir -p "$out"
 "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --enable simd -o "$out/plain.wasm"

@@ -18,8 +18,12 @@ for target in "$@"; do
   mkdir -p "$dir"
   ln -sf ../plain.wasm "$dir/plain.wasm"
   ln -sf ../hand-words.wasm "$dir/hand-words.wasm"
-  for config in direct:direct:0 fused:direct:1 batch:direct:batch packed:pack:0 fused-packed:pack:1 \
-      batch-shared:direct:batch-shared pack-shared:direct:pack-shared; do
+  configs="direct:direct:0 fused:direct:1 batch:direct:batch packed:pack:0 fused-packed:pack:1
+    batch-shared:direct:batch-shared pack-shared:direct:pack-shared"
+  if [ "$arch" = arm64 ]; then
+    configs="$configs factored-shared:factored:pack-shared factored-packed:factored:pack"
+  fi
+  for config in $configs; do
     profile=${config%%:*}
     format=${config#*:}
     fusion=${config##*:}
@@ -28,8 +32,9 @@ for target in "$@"; do
       --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
   done
   case "$target" in
-    arm64-v8|arm64-jsc|x64-v8) selected=pack-shared;;
-    arm64-wago) selected=fused-packed;;
+    arm64-v8|arm64-jsc) selected=factored-shared;;
+    arm64-wago) selected=factored-packed;;
+    x64-v8) selected=pack-shared;;
     x64-wago) selected=batch;;
   esac
   (

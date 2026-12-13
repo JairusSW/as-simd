@@ -14,7 +14,7 @@ const median = values => {
 const variants = ["plain", "hand", "control", "prior", "value", "auto"];
 let pairs = 0;
 for (const file of readdirSync(folder)) {
-  const match = /^(x64|arm64)-(swar-byte-counts(?:-packed|-factored)?)-(?:(node|bun)-(plain|hand|control|prior|value)|(wago))-forward-(\d+)\.jsonl$/.exec(file);
+  const match = /^(x64|arm64)-(swar-byte-counts(?:-packed|-factored(?:-production)?)?)-(?:(node|bun)-(plain|hand|control|prior|value)|(wago))-forward-(\d+)\.jsonl$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, engine, baseline, wago, size] = match;
@@ -22,7 +22,9 @@ for (const file of readdirSync(folder)) {
   const calls = 4194304 / length;
   const files = [file, file.replace("-forward-", "-reverse-")];
   const [forward, reverse] = files.map(read);
-  const moduleHash = variant => hash(`build/${suite}/${arch}/${variant}.wasm`);
+  const runtime = wago ? "wago" : engine === "node" ? "v8" : "jsc";
+  const moduleDir = `build/${suite}/${arch}${suite.endsWith("-production") ? "/" + runtime : ""}`;
+  const moduleHash = variant => hash(join(moduleDir, variant + ".wasm"));
   const rate = (a, b, units) => length * calls * units / (1048576 * Math.sqrt(a * b));
   assert.equal(forward.length, 24 * (wago ? variants.length : 1));
   assert.equal(forward.length, reverse.length);

@@ -106,3 +106,35 @@ node corpora/swar-byte-counts/report.mjs build/twitter.min.json "$out"
 The factored suite compares `value` (the direct-load control) with
 `auto` (the factored lowering). JavaScript benchmarks this pair.
 Wago includes the other four reference profiles in its rotating batch.
+
+The ARM64 V8, JavaScriptCore, and Wago speed profiles now select the
+factored lowering. The production build keeps all other optimizer passes
+enabled, and its default modules match the timed factored modules byte
+for byte. Only the eleven classifier function bodies changed. A separate
+JSON and CSV statistics fixture retains one fused loop and two input
+loads for three counters.
+
+Rates are geometric means across the eleven classifiers at 1 MiB.
+Each rate counts MiB/s of input. The speedups use both module orders.
+
+| Runtime | Direct SWAR | Factored SWAR | Speedup |
+| --- | ---: | ---: | ---: |
+| V8 | 9,637 | 11,044 | 1.14× |
+| JavaScriptCore | 11,110 | 13,092 | 1.18× |
+| Wago | 7,350 | 8,899 | 1.21× |
+
+At 64 KiB these means gained 14%, 16%, and 19%, respectively. The
+full 24-program geometric means gained 6–9% at 1 MiB. On Wago, CSV
+specials and JSON whitespace each gained about 37% at 1 MiB. Both
+captures ran on AC with a background VM and Spotlight activity. The
+earlier isolated screen gained 14–17% at 1 MiB. [Production samples
+and host snapshot](factored-production-arm64.tar.gz).
+[Isolated screen and host snapshot](factored-screen-arm64.tar.gz).
+
+For the exact production comparison, build with
+`sh corpora/swar-byte-counts/build.sh "$arch" factored-production`.
+Set `out=build/swar-byte-counts-factored-production/results` and
+`AS_SIMD_BYTE_COUNTS_SUITE=swar-byte-counts-factored-production`
+for the same measurement command.
+Extract either sample archive and pass its `results` directory to
+`report.mjs` after rebuilding the corresponding Wasm modules.

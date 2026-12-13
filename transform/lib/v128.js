@@ -149,9 +149,12 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
                 (process.env["AS_SIMD_WORD_SCRATCH"] === "private" ? "1" : undefined);
             const speedBuild = (parser.options?.optimizeLevelHint ?? 0) >= 3 &&
                 parser.options?.shrinkLevelHint === 0;
-            const speedProfile = simdTarget() === "x64" && speedBuild;
+            const target = simdTarget();
+            const engine = process.env["AS_SIMD_ENGINE"];
+            const speedProfile = target === "x64" && speedBuild;
             const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
-            const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
+            const factorCounts = target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+            const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (!speedBuild ? "0" : factorCounts ? "factored" : "direct");
             const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps, defaultPairwisePopcount, stereoWordStores, observableScratch);
             const { helpers } = lowered;
             automaticWordStores ||= lowered.automaticWordStores;
