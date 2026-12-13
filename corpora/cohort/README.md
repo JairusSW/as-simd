@@ -211,6 +211,59 @@ ran on AC with an active background VM.
 
 ## Direct polyfill and optimized SWAR
 
+### Private scratch for packed stores
+
+The ARM64 speed presets now request scratch privatization after a
+successful packed store lowering in a SIMD-free build. The module
+analysis keeps scratch words in integer locals when every reader
+has a local write in the same region. Existing specialized scratch
+presets still apply. Set `AS_SIMD_PACKED_STORE_SCRATCH=0` to isolate
+the generalized preset.
+
+Rates below are geometric means across all 24 programs, in MiB/s.
+The JavaScript plain-SIMD rates come from separate matched pairs
+against the same control. Buffers use phase zero, with 4 MiB per
+round. The M4 Max was on AC power with background compilation and
+VM activity.
+
+| Runtime | Input | Plain SIMD | Previous optimized SWAR | New default SWAR | Gain vs. previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 19,877 | 11,201 | 12,505 | 11.6% |
+| V8 | 1 MiB | 19,202 | 11,319 | 12,753 | 12.7% |
+| JavaScriptCore | 64 KiB | 19,182 | 11,721 | 13,778 | 17.5% |
+| JavaScriptCore | 1 MiB | 18,329 | 11,672 | 14,189 | 21.6% |
+| Wago | 64 KiB | 12,553 | 8,689 | 9,065 | 4.3% |
+| Wago | 1 MiB | 13,466 | 9,088 | 9,546 | 5.0% |
+
+The new default emitted the same Wasm as explicitly selecting
+`AS_SIMD_WORD_SCRATCH=private` on every runtime. Compared with the
+previous optimizer at 1 MiB, JavaScriptCore reached 4.59× on complex
+conjugation and 2.03× on vector gain, V8 reached 1.58× on image
+thresholding, and Wago reached 1.24× on luma brightening.
+JavaScriptCore PCM mix lost about 9% at 64 KiB in both batches.
+The simpler `AS_SIMD_WORD_SCRATCH=1` strategy also slowed several
+other JavaScriptCore kernels. [Per-kernel rates](results/packed-store-scratch/arm64-summary.jsonl),
+[raw samples and host snapshot](results/packed-store-scratch/arm64.tar.gz).
+
+Use AssemblyScript 0.28.20, the pinned payload below, and the pinned
+Wago stream runner. The build validates SIMD-free Wasm and checks
+outputs across overlapping spans, unaligned inputs, and block tails.
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/word-scratch-cohort
+sh corpora/cohort/word-scratch.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+python3 ~/benchmark-lock.py --wait --owner "as-simd: packed-store scratch" -- \
+  sh corpora/cohort/word-scratch.sh "$arch" measure build/twitter.min.json "$out/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results/$arch"
+```
+
+To replay the archive, extract it into an empty directory and give
+the extracted `results/arm64` path to the reporter after rebuilding
+the Wasm modules.
+
 ### ARM64 refresh with whole-word min/max
 
 All 24 programs passed output parity across the five build profiles.
