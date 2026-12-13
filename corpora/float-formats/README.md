@@ -388,8 +388,12 @@ node corpora/float-formats/report.mjs build/float-formats/lookup-results arm64 l
 MX formats. Each block has 32 elements in E2M1, E2M3, E3M2, E4M3FN,
 or E5M2. Use `mxBlockBytes(format)` bytes of packed elements and
 one UE8M0 scale byte per block in separate buffers. The scale decoder
-is exposed as `decodeE8M0`. Encoding uses the optional exponent
-adjustment of zero, scale one for an all-zero block, and scale
+is exposed as `decodeE8M0`. `encodeMX` uses an exponent adjustment
+of zero. `encodeMXAdjusted` implements the optional policy in OCP MX 1.1
+Eq. (4). It doubles the scale when rounding the block maximum to the
+element precision would carry into the next exponent or into E4M3's
+reserved top significand. This can prevent clipping at the cost of a
+coarser grid for smaller values. Both use scale one for an all-zero block and scale
 `0xff` when any input is NaN or infinity. The APIs take a block
 count. Zero-pad a partial final block before encoding, and keep
 the source and destination spans disjoint.
@@ -427,9 +431,10 @@ and the final result rounds to FP32. This keeps scale combinations
 and intermediate block products outside FP32 range from overflowing
 before the block sum. A NaN scale produces a quiet NaN result.
 
-The MX oracle checks all E8M0 codes, every element encoding at every
-scale, signed-zero and non-finite quantization, cancellation at the
-largest scales, and all 25 format pairs in the three build modes.
+The MX oracle checks all UE8M0 codes, every element encoding at every
+scale, signed-zero and non-finite quantization, adjustment ties and adjacent
+FP32 inputs at every normal exponent, cancellation at the largest scales,
+and all 25 format pairs.
 
 ```sh
 npm run test:float

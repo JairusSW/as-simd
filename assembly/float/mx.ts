@@ -79,10 +79,24 @@ export function mxBlockBytes(format: FloatFormat): usize {
   }
 }
 
-@inline function finiteBlockScale(magnitude: u32, maxExponent: i32): u8 {
+@inline function adjustmentThreshold(format: FloatFormat): u32 {
+  switch (format) {
+    case FloatFormat.E2M1: return 0x600000;
+    case FloatFormat.E2M3: return 0x780000;
+    case FloatFormat.E3M2:
+    case FloatFormat.E5M2: return 0x700000;
+    // A tie between 1.75 and 1.875 rounds down to the even significand.
+    case FloatFormat.E4M3FN: return 0x680001;
+    default: unreachable();
+  }
+  return 0;
+}
+
+@inline function finiteBlockScale(magnitude: u32, maxExponent: i32, adjustAt: u32): u8 {
   // A biased binary32 exponent already represents floor(log2(maximum))
   // plus 127. Subnormal inputs fall below the available scale range.
-  const exponent = i32(magnitude >> 23) - maxExponent;
+  const adjust = adjustAt != 0 && (magnitude & 0x7fffff) >= adjustAt;
+  const exponent = i32(magnitude >> 23) - maxExponent + i32(adjust);
   return magnitude == 0 ? u8(127) : u8(exponent > 0 ? exponent : 0);
 }
 
@@ -112,7 +126,7 @@ export function mxBlockBytes(format: FloatFormat): usize {
 }
 
 @inline function encodeVectorBlock(dst: usize, scales: usize, src: usize, format: FloatFormat,
-  stride: usize, maxExponent: i32): void {
+  stride: usize, maxExponent: i32, adjustAt: u32): void {
   const x0 = v128.load(src), x1 = v128.load(src, 16);
   const x2 = v128.load(src, 32), x3 = v128.load(src, 48);
   const x4 = v128.load(src, 64), x5 = v128.load(src, 80);
@@ -130,7 +144,7 @@ export function mxBlockBytes(format: FloatFormat): usize {
     memory.fill(dst, 0, stride);
     return;
   }
-  const scale = finiteBlockScale(magnitude, maxExponent);
+  const scale = finiteBlockScale(magnitude, maxExponent, adjustAt);
   store<u8>(scales, scale);
   const factor = f32x4.splat(decodeE8M0(u8(254 - scale)));
   const step = stride >> 2;
@@ -143,6 +157,19 @@ export function mxBlockBytes(format: FloatFormat): usize {
 /** Quantize FP32 into 32-element MX blocks with separate E8M0 scale bytes. */
 @inline export function encodeMX(
   dst: usize, scales: usize, src: usize, blocks: usize, format: FloatFormat,
+): void {
+  encodeMXBlocks(dst, scales, src, blocks, format, 0);
+}
+
+/** Quantize MX blocks using the optional OCP MX 1.1 exponent adjustment. */
+@inline export function encodeMXAdjusted(
+  dst: usize, scales: usize, src: usize, blocks: usize, format: FloatFormat,
+): void {
+  encodeMXBlocks(dst, scales, src, blocks, format, adjustmentThreshold(format));
+}
+
+@inline function encodeMXBlocks(
+  dst: usize, scales: usize, src: usize, blocks: usize, format: FloatFormat, adjustAt: u32,
 ): void {
   const stride = mxBlockBytes(format);
   const maxExponent = maxElementExponent(format);
@@ -158,7 +185,7 @@ export function mxBlockBytes(format: FloatFormat): usize {
         (srcEnd <= u64(scales) || scaleEnd <= u64(src)) &&
         (dstEnd <= u64(scales) || scaleEnd <= u64(dst))) {
       for (let i: usize = 0; i < blocks; ++i) {
-        encodeVectorBlock(dst, scales + i, src, format, stride, maxExponent);
+        encodeVectorBlock(dst, scales + i, src, format, stride, maxExponent, adjustAt);
         src += 128;
         dst += stride;
       }
@@ -171,7 +198,7 @@ export function mxBlockBytes(format: FloatFormat): usize {
       store<u8>(scales + i, MX_NAN);
       memory.fill(dst, 0, stride);
     } else {
-      const scale = finiteBlockScale(magnitude, maxExponent);
+      const scale = finiteBlockScale(magnitude, maxExponent, adjustAt);
       store<u8>(scales + i, scale);
       encodeScaledBlock(dst, src, format, decodeE8M0(u8(254 - scale)));
     }

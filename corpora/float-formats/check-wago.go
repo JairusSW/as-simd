@@ -191,6 +191,28 @@ func checkMX(instance *wago.Instance, path string, src, packed, dst uint64) {
 			panic(fmt.Sprintf("%s MXFP4 non-finite input %#x: got scale %#x, want 0xff", path, exceptional, got))
 		}
 	}
+	// E2M1 raises the scale at the exponent carry tie. E4M3 retains the
+	// original scale at the tie between 1.75 and the reserved 1.875.
+	for _, tc := range []struct {
+		format, bits uint32
+		scale, code  byte
+	}{
+		{0, math.Float32bits(7) - 1, 127, 7},
+		{0, math.Float32bits(7), 128, 6},
+		{3, math.Float32bits(464), 127, 126},
+		{3, math.Float32bits(464) + 1, 128, 119},
+	} {
+		clear(input)
+		binary.LittleEndian.PutUint32(input, tc.bits)
+		writeMemory(instance, src, input)
+		_, err := instance.Invoke("encodeMXAdjusted", packed, scales, src, 1, uint64(tc.format))
+		must(err)
+		scale, code := readMemory(instance, scales, 1)[0], readMemory(instance, packed, 1)[0]
+		if scale != tc.scale || code != tc.code {
+			panic(fmt.Sprintf("%s adjusted MX format %d input %#x: got scale %d code %d, want %d %d",
+				path, tc.format, tc.bits, scale, code, tc.scale, tc.code))
+		}
+	}
 	// UE8M0 code zero scales by 2^-127. Element 0.5 becomes a binary32
 	// subnormal; the sign bit of -0 survives. Code 255 makes every lane NaN.
 	block := [16]byte{0x81}

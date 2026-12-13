@@ -142,4 +142,4 @@ The float module provides FP4, FP6, FP8, FP16, and BF16 conversions and packed d
 
 ### Block-scaled floating point
 
-Use `encodeMX`, `decodeMX`, and `dotMX` for OCP MXFP4, MXFP6, and MXFP8 blocks, with `mxBlockBytes` for storage sizing and `decodeE8M0` for shared scales. [Buffer layout, rounding, and examples](corpora/float-formats/README.md#ocp-microscaling-blocks).
+Use `encodeMX`, `decodeMX`, and `dotMX` for OCP MXFP4, MXFP6, and MXFP8 blocks, with `mxBlockBytes` for storage sizing and `decodeE8M0` for shared scales. `encodeMXAdjusted` applies the optional OCP MX 1.1 exponent adjustment to reduce clipping. [Buffer layout, rounding, and examples](corpora/float-formats/README.md#ocp-microscaling-blocks).

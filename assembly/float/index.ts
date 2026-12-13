@@ -2,4 +2,4 @@ export { FloatFormat, floatBits, encodeFloat, decodeFloat, convertFloat16ToFP8 }
 export { encodeFloats, decodeFloats, convertFloat16BufferToFP8 } from "./buffers";
 export { dotFP4, dotPacked } from "./dot";
 export { addF32, mulF32, dotF32, addF64, mulF64, dotF64 } from "./kernels";
-export { decodeE8M0, mxBlockBytes, encodeMX, decodeMX, dotMX } from "./mx";
+export { decodeE8M0, mxBlockBytes, encodeMX, encodeMXAdjusted, decodeMX, dotMX } from "./mx";

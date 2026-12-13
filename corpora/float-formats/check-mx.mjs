@@ -22,10 +22,19 @@ function element(code, format) {
     (1 + fraction) * 2 ** (exponent - format.bias));
 }
 
-function blockCodes(values, format) {
+function blockCodes(values, format, adjust = false) {
   const max = Math.max(...values.map(Math.abs));
   if (!Number.isFinite(max)) return [255, values.map(() => 0)];
-  const scale = max === 0 ? 127 : Math.max(0, Math.floor(Math.log2(max)) - format.maxExp + 127);
+  let exponent = Math.floor(Math.log2(max));
+  if (adjust && max !== 0) {
+    const unit = 2 ** format.mant;
+    const significand = max / 2 ** exponent * unit;
+    const lower = Math.floor(significand);
+    const distance = significand - lower;
+    const rounded = lower + (distance > 0.5 || (distance === 0.5 && lower % 2 !== 0) ? 1 : 0);
+    if (rounded === 2 * unit || (format.last === 126 && rounded === 15)) exponent++;
+  }
+  const scale = max === 0 ? 127 : Math.max(0, exponent - format.maxExp + 127);
   const codes = values.map(value => {
     const target = Math.abs(value) / scaleValue(scale);
     let best = 0;
@@ -92,6 +101,34 @@ for (const path of process.argv.slice(2)) {
     }
     assert.equal(raw[a - 1], 0x6d);
     assert.equal(raw[a + stride * cases.length], 0x6d);
+
+    api.encodeMXAdjusted(a, aScales, src, cases.length, id);
+    for (const [i, values] of cases.entries()) {
+      const [scale, codes] = blockCodes(values, format, true);
+      assert.equal(raw[aScales + i], scale, `adjusted format ${id}, block ${i}`);
+      assert.deepEqual(raw.slice(a + stride * i, a + stride * (i + 1)), pack(codes, format.width));
+    }
+
+    // Check both adjustment transitions and their neighboring binary32
+    // values at every normal exponent, including scales that clamp to zero.
+    const boundaries = [2 - 2 ** (-format.mant - 1)];
+    if (id === 3) boundaries.push(1.8125);
+    for (let exponent = -126; exponent <= 127; ++exponent) {
+      for (const boundary of boundaries) {
+        data.setFloat32(src, boundary * 2 ** exponent, true);
+        const bits = data.getUint32(src, true);
+        for (const delta of [-1, 0, 1]) {
+          data.setUint32(src, (bits + delta) | 0x80000000, true);
+          const values = Array.from({ length: 32 }, (_, lane) => lane === 0
+            ? data.getFloat32(src, true) : f((lane - 16) * 2 ** (exponent - 5)));
+          values.forEach((value, lane) => data.setFloat32(src + 4 * lane, value, true));
+          const [scale, codes] = blockCodes(values, format, true);
+          api.encodeMXAdjusted(a, aScales, src, 1, id);
+          assert.equal(raw[aScales], scale, `adjusted format ${id}, exponent ${exponent}, offset ${delta}`);
+          assert.deepEqual(raw.slice(a, a + stride), pack(codes, format.width));
+        }
+      }
+    }
 
     // MX 1.1 §6.3, with exponent adjustment zero.
     for (const [maximum, expectedScale] of [
@@ -241,5 +278,5 @@ for (const path of process.argv.slice(2)) {
   assert.equal(api.dotMX(a, aScales, b, bScales, 2, 0, 0), 0);
   assert.throws(() => api.mxBlockBytes(5), WebAssembly.RuntimeError);
   assert.throws(() => api.mxBlockBytes(6), WebAssembly.RuntimeError);
-  console.log(path + " matched E8M0, scaled encodings, and all 25 MX floating-point dot pairs.");
+  console.log(path + " matched UE8M0, both MX scaling policies, and all 25 MX floating-point dot pairs.");
 }
