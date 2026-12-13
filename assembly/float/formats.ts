@@ -123,15 +123,13 @@ export enum FloatFormat {
 @inline function encodeHalf(bits: u32): u16 {
   const magnitude = bits & 0x7fffffff;
   const sign = (bits >> 16) & 0x8000;
-  if (magnitude < 0x38800000) {
-    // A binary32 ulp at 0.5 is exactly one binary16 subnormal unit.
-    // The low bits of the sum are the rounded number of those units.
-    const fraction = u16(reinterpret<u32>(reinterpret<f32>(magnitude) + f32(0.5)));
-    return u16(sign | fraction);
-  }
+  // A binary32 ulp at 0.5 is exactly one binary16 subnormal unit.
+  // Compute the fraction independently from the integer normal path.
+  const fraction = u32(u16(reinterpret<u32>(reinterpret<f32>(magnitude) + f32(0.5))));
   const rounded = (magnitude + (0x0fff - 0x38000000) + ((magnitude >> 13) & 1)) >> 13;
-  const code = rounded < 0x7c00 ? rounded : 0x7c00;
-  return magnitude > 0x7f800000 ? 0x7e00 : u16(sign | code);
+  const normal = select<u32>(rounded, 0x7c00, rounded < 0x7c00);
+  const code = select<u32>(fraction, normal, magnitude < 0x38800000);
+  return select<u16>(0x7e00, u16(sign | code), magnitude > 0x7f800000);
 }
 
 /** Encode with round-to-nearest, ties-to-even. Saturate controls FP8 overflow. */
