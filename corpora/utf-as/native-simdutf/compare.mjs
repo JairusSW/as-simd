@@ -8,13 +8,14 @@ import { lateRuns } from "../late-runs.mjs";
 
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
+const leading = process.argv.includes("--encode-entry-split");
 const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
 const bmp = probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
-const encodeOnly = bmp || hybrid || includeEntry || process.argv.includes("--encode");
+const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
@@ -36,8 +37,8 @@ const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : scalar ? "scalar-transcode" :
   probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
-  hybrid ? "encode-hybrid" : current ? "default" : "optimized";
-const baseline = groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
+  leading ? "encode-entry-split" : hybrid ? "encode-hybrid" : current ? "default" : "optimized";
+const baseline = leading ? "leading-default" : groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
   probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
@@ -49,7 +50,14 @@ if (encodeMasks) files.push(["Handwritten mask", "bmp-mask-hand.wasm"], ["Automa
   ["Mask with BMP", `bmp-mask-pack-${engine}.wasm`]);
 if (bmpGroups) files.push(["Previous default", `bmp-shipping-${engine}.wasm`],
   ["BMP pairs", `bmp-pair-${engine}.wasm`], ["BMP quads", `bmp-quad-${engine}.wasm`]);
-if (encodeOnly && !bmp) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
+if (encodeOnly && !bmp && !leading)
+  files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
+const leadingFiles = [
+  ["Inline entry", `leading-entry-${engine}.wasm`],
+  ["Split entry", `leading-entry-split-${engine}.wasm`],
+  ["Mixed split entry", `leading-entry-mixed-${engine}.wasm`],
+];
+if (leading) files.push(...leadingFiles);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 if (hybrid) files.push(["SIMD + GP packing", `encode-hybrid-${engine}.wasm`],
   ["SIMD + GP multiply", `encode-hybrid-mul-${engine}.wasm`]);
@@ -77,6 +85,7 @@ const metadata = {
   pointsSha256: variants.get("SIMD code points")?.sha256,
   directSha256: variants.get("SIMD direct")?.sha256,
   entrySha256: variants.get("GP probe + SIMD")?.sha256,
+  leadingSha256: leading ? leadingFiles.map(([name]) => variants.get(name).sha256) : undefined,
   hybridSha256: variants.get("SIMD + GP packing")?.sha256,
   hybridMultiplySha256: variants.get("SIMD + GP multiply")?.sha256,
   halfwordSha256: variants.get("Halfword dot + SIMD")?.sha256,
@@ -92,7 +101,7 @@ const fixtures = new Map([
   ["Twitter JSON", readFileSync(join(json, "twitter.min.json"))],
   ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
 ]);
-if (decodeOnly || scalar || hybrid) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
+if (decodeOnly || scalar || hybrid || leading) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
 if (bmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
 if (encodeMasks || fields || probes) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });

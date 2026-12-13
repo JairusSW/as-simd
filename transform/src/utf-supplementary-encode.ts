@@ -1,6 +1,22 @@
 import {
   BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
+import b from "assemblyscript/binaryen";
+
+const leadingHelper = "__asSimdEncodeLeadingSurrogates";
+
+/** Keep the cold loop out of the ordinary encoder, including during final emission. */
+export function preserveUtfLeadingHelper(module: b.Module): void {
+  const name = "~lib/utf-as/assembly/utf/utf8/" + leadingHelper;
+  if (!module.getFunction(name)) return;
+  const previous = b.getPassArgument("no-inline");
+  b.setPassArgument("no-inline", name);
+  try {
+    module.runPasses(["no-inline"]);
+  } finally {
+    b.setPassArgument("no-inline", previous);
+  }
+}
 
 const points = `
   const hi = v128.and(input, i32x4.splat(0x3ff));
@@ -57,7 +73,7 @@ const wordPackMultiply = `
 }
 `;
 
-export type UtfEncodeSchedule = "direct" | "points" | "entry" | "hybrid" | "hybrid-mul";
+export type UtfEncodeSchedule = "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
 
 function run(atEntry: boolean, mixed: boolean): string {
@@ -109,26 +125,39 @@ ${run(false, mixed)}
 }
 `;
 
-const entryDispatch = `
+const entryDispatch = (split: boolean, mixed: boolean) => `
+${split ? `
+function ${leadingHelper}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
+  const batch = 16;
+  let i = 0;
+  let out = dst;
+${run(true, mixed)}
+  return i;
+}
+` : ""}
 function __asSimdEncodeDispatch(): void {
   const batch = 16;
   const remaining = batch + 16 + SAFE_MARGIN - 2;
   // At this length the original loop's first action is to load 16 bytes.
   // A word test rejects ordinary text before entering the checked SIMD loop.
   if (len >= remaining && (load<u64>(src) & 0xfc00fc00fc00fc00) == 0xdc00d800dc00d800) {
-${run(true, false)}
+${split ? `
+    i = ${leadingHelper}(src, len, dst, remaining);
+    out += <usize>i << 1;
+` : run(true, false)}
   }
 }
 `;
 
 function sourceText(packing: UtfEncodeSchedule): string {
-  const mixed = packing === "hybrid" || packing === "hybrid-mul";
+  const mixed = packing === "hybrid" || packing === "hybrid-mul" || packing === "entry-mixed";
+  const entry = packing.startsWith("entry");
   return `
 @inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
 ${packing === "direct" || mixed ? direct : points}
 }
-${mixed ? (packing === "hybrid-mul" ? wordPackMultiply : wordPack) : ""}
-${packing === "entry" ? entryDispatch : inlineDispatch(mixed)}
+${mixed ? (packing === "hybrid-mul" || packing === "entry-mixed" ? wordPackMultiply : wordPack) : ""}
+${entry ? entryDispatch(packing !== "entry", mixed) : inlineDispatch(mixed)}
 `;
 }
 
@@ -145,18 +174,21 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
 
   const source = new Source(SourceKind.User, owner.normalizedPath, sourceText(packing));
   const tokenizer = new Tokenizer(source);
-  const mixed = packing === "hybrid" || packing === "hybrid-mul";
+  const entry = packing.startsWith("entry");
+  const mixed = packing === "hybrid" || packing === "hybrid-mul" || packing === "entry-mixed";
   const previous = parser.currentSource;
   parser.currentSource = owner;
   try {
     const pack = parser.parseTopLevelStatement(tokenizer);
     const word = mixed ? parser.parseTopLevelStatement(tokenizer) : undefined;
+    const leading = entry && packing !== "entry" ? parser.parseTopLevelStatement(tokenizer) : undefined;
     const dispatch = parser.parseTopLevelStatement(tokenizer);
     if (!(pack instanceof FunctionDeclaration) || !(dispatch instanceof FunctionDeclaration) ||
         !(dispatch.body instanceof BlockStatement) || (mixed && !(word instanceof FunctionDeclaration))) return false;
     owner.statements.push(pack);
     if (word instanceof FunctionDeclaration) owner.statements.push(word);
-    if (packing === "entry") encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
+    if (leading instanceof FunctionDeclaration) owner.statements.push(leading);
+    if (entry) encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
     else surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
     return true;
   } finally {

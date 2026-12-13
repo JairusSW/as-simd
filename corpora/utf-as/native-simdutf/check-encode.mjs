@@ -15,7 +15,7 @@ try {
 copyFileSync("corpora/utf-as/native-simdutf/batch.ts", dir + "/batch.ts");
 const variants = [];
 const wordVariants = [];
-for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid", "hybrid-mul"]) {
+for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid", "hybrid-mul", "entry-split", "entry-mixed"]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
     "batch.ts", "--config", "none", "--enable", "simd", "-O3",
@@ -33,16 +33,20 @@ for (const enable of ["0", "1", "direct", "entry", "fields", "hybrid", "hybrid-m
   assert.equal(text.includes("0x808080f0"), enable !== "0",
     "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
   assert.equal(text.includes("i32x4.dot_i16x8_s"), enable === "fields", "expected the halfword pack to become a dot product");
-  if (enable.startsWith("hybrid")) {
+  const mixed = enable.startsWith("hybrid") || enable === "entry-mixed";
+  if (mixed) {
     assert.match(text, /i64\.load offset=16[\s\S]*i64\.load offset=24/);
     assert.match(text, /v128\.store[\s\S]*i64\.store offset=16[\s\S]*i64\.store offset=24/);
   }
-  if (enable === "hybrid-mul") assert.equal([...text.matchAll(/i64\.const 16385\s+i64\.mul/g)].length, 4);
+  if (enable === "hybrid-mul" || enable === "entry-mixed")
+    assert.equal([...text.matchAll(/i64\.const 16385\s+i64\.mul/g)].length, 4);
+  if (enable === "entry-split" || enable === "entry-mixed")
+    assert.match(text, /call [^\n]*__asSimdEncodeLeadingSurrogates/);
   const { instance } = await WebAssembly.instantiate(readFileSync(file + ".wasm"), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
   });
   variants.push(instance.exports);
-  if (enable.startsWith("hybrid")) wordVariants.push(instance.exports);
+  if (mixed) wordVariants.push(instance.exports);
 }
 
 for (const { memory } of variants) memory.grow(2);

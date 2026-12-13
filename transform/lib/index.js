@@ -1,5 +1,6 @@
 import { scheduleBlakeColumns, scheduleBlakePairedColumns, scheduleBlakeScalarBatches, scheduleBlakeWholeBatch } from "./blake-columns.js";
 import { scheduleSupplementaryUtf } from "./utf-supplementary.js";
+import { preserveUtfLeadingHelper } from "./utf-supplementary-encode.js";
 import { scheduleUtfSwarTranscode } from "./utf-swar-transcode.js";
 import { scheduleUtf16Length } from "./utf-length.js";
 import { schedulePackedJsonStrings } from "./packed-json-strings.js";
@@ -179,6 +180,7 @@ export default class AsSimdTransform extends Transform {
         const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ??
             (fastArmJsc || (armWago && speedProfile) ? "1" : "0");
         const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ||
+            encodeSetting === "entry-split" || encodeSetting === "entry-mixed" ||
             encodeSetting === "hybrid" || encodeSetting === "hybrid-mul" ? encodeSetting
             : encodeSetting === "1" ? "points" : undefined;
         const defaultGroup = speedProfile && utfPrefixSetting === undefined
@@ -330,6 +332,7 @@ export default class AsSimdTransform extends Transform {
     afterCompile(module) {
         if (process.env["AS_SIMD_OPTIMIZE"] === "0")
             return;
+        preserveUtfLeadingHelper(module);
         if (this.fieldAccessors.reads.size && this.fieldAccessors.writes.size &&
             process.env["AS_SIMD_FIELD_COPIES"] !== "0" &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory)) &&
@@ -343,6 +346,7 @@ export default class AsSimdTransform extends Transform {
             const probe = binaryen.readBinary(module.emitBinary());
             try {
                 probe.setFeatures(module.getFeatures());
+                preserveUtfLeadingHelper(probe);
                 if (!this.optimizeExpressions(probe, false, false))
                     return;
             }

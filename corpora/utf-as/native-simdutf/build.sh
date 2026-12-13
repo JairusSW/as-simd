@@ -38,6 +38,17 @@ cd "$out"
 asc="$root/node_modules/.bin/asc"
 "$asc" batch.ts --config none -O3 --enable simd --exportRuntime -o stock.wasm
 for engine in $engines; do
+  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-entry-split ]; then
+    for pack in default entry entry-split entry-mixed; do
+      (
+        unset AS_SIMD_UTF_ENCODE_SUPPLEMENTARY
+        if [ "$pack" != default ]; then export AS_SIMD_UTF_ENCODE_SUPPLEMENTARY="$pack"; fi
+        AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
+          --exportRuntime --transform as-simd -o "leading-$pack-$engine.wasm"
+      )
+    done
+    continue
+  fi
   if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-hybrid ]; then
     for pack in 0 1 direct hybrid hybrid-mul; do
       name="encode-$pack"

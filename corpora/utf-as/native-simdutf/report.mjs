@@ -6,13 +6,14 @@ import { gunzipSync } from "node:zlib";
 
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
+const leading = process.argv.includes("--encode-entry-split");
 const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
 const bmp = probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
-const encodeOnly = bmp || hybrid || includeEntry || process.argv.includes("--encode");
+const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
@@ -27,7 +28,8 @@ else if (fields) names.push("Handwritten fields", "Automatic fields");
 else if (bmp) names.push("Handwritten BMP", "Automatic BMP");
 if (encodeMasks) names.push("Handwritten mask", "Automatic mask", "Mask with BMP");
 if (bmpGroups) names.push("Previous default", "BMP pairs", "BMP quads");
-if (encodeOnly && !bmp) names.push("SIMD code points", "SIMD direct");
+if (encodeOnly && !bmp && !leading) names.push("SIMD code points", "SIMD direct");
+if (leading) names.push("Inline entry", "Split entry", "Mixed split entry");
 if (includeEntry) names.push("GP probe + SIMD");
 if (hybrid) names.push("SIMD + GP packing", "SIMD + GP multiply");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
@@ -36,7 +38,7 @@ if (groups) names.push("Paired windows");
 if (split) names.push("More GP lanes", "Interleaved GP lanes");
 const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
-if (decodeOnly || scalar || hybrid) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
+if (decodeOnly || scalar || hybrid || leading) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
 if (bmp) fixtures.push("Three-byte BMP");
 if (encodeMasks || fields || probes) fixtures.push("Mixed BMP widths");
 const directions = decodeOnly ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
@@ -65,9 +67,10 @@ const median = values => {
 const fixturesByDirection = new Map();
 for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
   const data = orders.map(order => read(engine, order));
-  if (hybrid || probes) {
+  if (hybrid || probes || leading) {
     const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-    const files = probes ? { stockSha256: "stock", optimizedSha256: `encode-probes-control-${engine}` } : {
+    const files = leading ? { stockSha256: "stock", optimizedSha256: `leading-default-${engine}` } :
+      probes ? { stockSha256: "stock", optimizedSha256: `encode-probes-control-${engine}` } : {
       stockSha256: "stock", optimizedSha256: `optimized-${engine}`, pointsSha256: `encode-1-${engine}`,
       directSha256: `encode-direct-${engine}`, hybridSha256: `encode-hybrid-${engine}`,
       hybridMultiplySha256: `encode-hybrid-mul-${engine}`,
@@ -76,6 +79,14 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
       const hashes = ["lazy", "reuse"].map(mode => createHash("sha256")
         .update(readFileSync(join(modules, `encode-probes-${mode}-${engine}.wasm`))).digest("hex"));
       for (const rows of data) for (const row of rows) assert.deepEqual(row.bmpSha256, hashes);
+    }
+    if (leading) {
+      const hashes = ["entry", "entry-split", "entry-mixed"].map(mode => createHash("sha256")
+        .update(readFileSync(join(modules, `leading-${mode}-${engine}.wasm`))).digest("hex"));
+      for (const rows of data) for (const row of rows) {
+        assert.equal(row.profile, "encode-entry-split");
+        assert.deepEqual(row.leadingSha256, hashes);
+      }
     }
     for (const [field, file] of Object.entries(files)) {
       const sha256 = createHash("sha256").update(readFileSync(join(modules, file + ".wasm"))).digest("hex");
