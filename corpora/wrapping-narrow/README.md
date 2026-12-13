@@ -96,3 +96,56 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
 
 Extract the archive and point the report command at the extracted
 `results-arm64` directory to replay the recorded rates.
+
+## SIMD-free wrapping shifts
+
+The SIMD-free transform can also pair two widened halves before
+allocating fallback vectors. When an explicit mask proves that the
+unsigned narrow keeps only the original lane bits, the transform
+pushes wrapping arithmetic and constant shifts down to the packed
+lanes. A right shift must read a directly widened input, and the
+extension supplies its signedness. Shift counts that would change
+under the narrower lane's modulo rule keep the wider operations.
+
+The matcher can reuse a captured input in complementary shifts for
+a byte rotation. It only removes intermediate aliases whose reads
+are all accounted for. The tests cover every byte pair, all first
+operand halfword values, overlapping buffers, traps, escaped widened
+values, and large shift counts.
+
+The table shows plain SIMD, direct polyfill, and optimized SWAR in
+MiB/s at 1 MiB on M4 Max. The direct polyfill materializes vectors in
+memory. The previous SIMD-free optimizer left these particular
+expressions in that representation, and the new build was 251× to
+434× faster than that control across both sizes. The handwritten
+SWAR kernels ran within 3% of the automatic build for byte rotation
+and PCM gain. For the signed residual the automatic build ranged
+from 0.90× to 1.01× the handwritten throughput.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| PCM gain and bias | 20,134 / 38 / 14,823 | 19,289 / 45 / 16,198 | 14,536 / 31 / 11,490 |
+| Rotated byte delta | 17,038 / 29 / 12,327 | 14,463 / 36 / 14,296 | 12,621 / 24 / 9,021 |
+| Signed PCM residual | 20,117 / 37 / 10,903 | 19,133 / 45 / 12,598 | 14,338 / 31 / 8,293 |
+
+Both module orders ran on AC power with background VM and indexing
+activity. The JavaScript rate comparisons against the previous
+optimizer and handwritten code use direct pairs. The Wago
+comparisons use the median rates from both orders.
+[Both sizes and all rates](word-shift-results/arm64.jsonl),
+[raw samples and module hashes](word-shift-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/word-shifts
+sh corpora/wrapping-narrow/word-shifts.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed wrapping shift throughput' -- \
+  sh corpora/wrapping-narrow/word-shifts.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  build/twitter.min.json "$root/results/$arch"
+```
+
+To replay the archived measurements, extract the archive and pass
+its `results/arm64` directory to the report command.
