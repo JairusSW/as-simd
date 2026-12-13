@@ -5,6 +5,7 @@ export declare function relaxedByteDotAdd(m: b.Module, input: number, weights: n
 export declare function signedByteBias(m: b.Module, input: number): number;
 export declare function byteDotsEnabled(m: b.Module): boolean;
 export declare function adlerByteDotSchedule(m: b.Module): "weights" | "both" | undefined;
+export declare function constantBytes(m: b.Module, expr: number): number[] | undefined;
 type BoundedLocal = (index: number) => boolean;
 export declare function boundedByteLocals(m: b.Module, func: number): Set<number>;
 type StrictDotSchedule = "pack" | "shuffle" | "guard";

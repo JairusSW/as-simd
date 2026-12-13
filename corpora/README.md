@@ -75,7 +75,7 @@ The wrapping-narrow corpus compares widened SIMD arithmetic against automatic na
 
 The saturating-gain corpus measures automatic fusion of widened PCM and luma gains into saturating operations at the original lane width. [Builds and measurements](saturating-mix/GAIN.md).
 
-The widened-arithmetic corpus combines vector widens with multiplication and recognizes pairwise sums behind channel shuffles. [Throughput and reproduction](widened-arithmetic).
+The widened-arithmetic corpus combines vector widens with multiplication and recognizes pairwise sums and signed dot products behind channel shuffles. [Throughput and reproduction](widened-arithmetic).
 
 The frame-difference corpus compares native SIMD, direct polyfills, and automatic and handwritten SWAR for unsigned image and signed PCM residuals. [Throughput and reproduction](frame-difference).
 

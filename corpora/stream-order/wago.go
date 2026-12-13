@@ -95,7 +95,7 @@ func main() {
 			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs" || os.Args[5] == "word-constant-byte-pairs")
 	halfwordDots := len(os.Args) == 6 && (os.Args[5] == "constant-halfword-dots" || os.Args[5] == "biased-halfword-dots" ||
 		os.Args[5] == "narrow-words" || os.Args[5] == "q15-words" || os.Args[5] == "q15-stereo" ||
-		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
+		os.Args[5] == "widened-arithmetic" || os.Args[5] == "widened-paired-products" || os.Args[5] == "widened-words" || os.Args[5] == "signed-uniform-saturation" ||
 		os.Args[5] == "uniform-clamp-levels")
 	bitmapCounts := len(os.Args) == 6 && (os.Args[5] == "word-popcount-loads" || os.Args[5] == "word-popcount-shuffle" || os.Args[5] == "bitmap-map-count" ||
 		os.Args[5] == "bitmap-map-count-word" || os.Args[5] == "bitmap-map-count-byte" || os.Args[5] == "word-map-scratch" ||
@@ -454,6 +454,9 @@ func main() {
 		case "widened-arithmetic":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"pcmProducts", "phaseProducts", "lumaPairSums", "stereoPairSums"}
+		case "widened-paired-products":
+			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"stereoProducts", "lumaWeightedPairs", "complexPower"}
 		case "widened-words":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"lumaPairs", "gradientPairs", "colorPairs", "stereoPairs"}

@@ -2,7 +2,18 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
-suite=widened-arithmetic
+suite=${2:-widened-arithmetic}
+case "$suite" in
+  widened-arithmetic)
+    source=corpora/widened-arithmetic/index.ts
+    instructions="i32x4.extmul_low_i16x8_s i64x2.extmul_high_i32x4_u i16x8.extadd_pairwise_i8x16_u i32x4.extadd_pairwise_i16x8_s"
+    ;;
+  widened-paired-products)
+    source=corpora/widened-arithmetic/paired-products.ts
+    instructions=i32x4.dot_i16x8_s
+    ;;
+  *) exit 2 ;;
+esac
 for engine in v8 jsc wago; do
   out="build/$suite/$arch/$engine"
   mkdir -p "$out"
@@ -15,21 +26,24 @@ for engine in v8 jsc wago; do
       hand) hand=1; set -- ;;
     esac
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WIDENED_ARITHMETIC="$enabled" \
-      node_modules/.bin/asc "corpora/$suite/index.ts" --config none -O3 --enable simd --exportRuntime \
+      node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
       --use "HAND=$hand" "$@" -o "$out/$profile.wasm"
   done
-  node "corpora/$suite/check.mjs" "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
+  node corpora/widened-arithmetic/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
   node corpora/stream-order/traps.mjs --large-groups "$out/plain.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
   wasm-tools print "$out/auto.wasm" > "$out/auto.wat"
-  for instruction in i32x4.extmul_low_i16x8_s i64x2.extmul_high_i32x4_u \
-    i16x8.extadd_pairwise_i8x16_u i32x4.extadd_pairwise_i16x8_s; do
+  for instruction in $instructions; do
     rg -q -F "$instruction" "$out/auto.wat"
   done
+  if [ "$suite" = widened-paired-products ] && rg -q 'i32x4\.(mul|extmul_[a-z_]+_i16x8_s)' "$out/auto.wat"; then
+    echo "$out still contains an unfused pair product" >&2
+    exit 1
+  fi
   if [ "$arch" = arm64 ]; then
     (
       unset AS_SIMD_WIDENED_ARITHMETIC
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-        node_modules/.bin/asc "corpora/$suite/index.ts" --config none -O3 --enable simd --exportRuntime \
+        node_modules/.bin/asc "$source" --config none -O3 --enable simd --exportRuntime \
         --use HAND=0 --transform ./transform -o "$out/default.wasm"
     )
     cmp "$out/default.wasm" "$out/auto.wasm"

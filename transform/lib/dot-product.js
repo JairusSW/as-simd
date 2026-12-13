@@ -79,7 +79,7 @@ export function adlerByteDotSchedule(m) {
     const mode = process.env["AS_SIMD_ADLER_BYTE_DOT"] ?? preset;
     return mode === "weights" || mode === "both" ? mode : undefined;
 }
-function constantBytes(m, expr) {
+export function constantBytes(m, expr) {
     let n = b.getExpressionInfo(expr);
     if (n.id === b.GlobalGetId) {
         const global = b.getGlobalInfo(m.getGlobal(n.name));

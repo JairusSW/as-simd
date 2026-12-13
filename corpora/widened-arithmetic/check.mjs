@@ -19,6 +19,20 @@ const kernels = {
     for (let i = 0; i < 16; i += 4)
       view.setInt32(dst + i, view.getInt16(a + i, true) + view.getInt16(a + i + 2, true), true);
   },
+  stereoProducts: (view, a, b, dst) => {
+    for (let i = 0; i < 16; i += 4) {
+      view.setInt32(dst + i, view.getInt16(a + i, true) * view.getInt16(b + i, true) +
+        view.getInt16(a + i + 2, true) * view.getInt16(b + i + 2, true), true);
+    }
+  },
+  lumaWeightedPairs: (view, a, b, dst) => {
+    for (let i = 0; i < 16; i += 4)
+      view.setInt32(dst + i, 77 * view.getInt16(a + i, true) + 150 * view.getInt16(a + i + 2, true), true);
+  },
+  complexPower: (view, a, b, dst) => {
+    for (let i = 0; i < 16; i += 4)
+      view.setInt32(dst + i, view.getInt16(a + i, true) ** 2 + view.getInt16(a + i + 2, true) ** 2, true);
+  },
 };
 const blocks = 81;
 const bytes = blocks * 16;
@@ -30,6 +44,11 @@ for (let i = 0; i < source.length; i++) {
 }
 source.fill(255, bytes - 16, bytes);
 source.fill(255, 2 * bytes - 16);
+const edges = [-32768, -32767, -1, 0, 1, 32766, 32767];
+for (const span of [0, bytes]) {
+  for (let i = 0; i < 8; ++i) source.writeInt16LE(-32768, span + 2 * i);
+  for (let i = 0; i < edges.length; ++i) source.writeInt16LE(edges[i], span + 16 + 2 * i);
+}
 for (const file of process.argv.slice(2)) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
@@ -37,7 +56,10 @@ for (const file of process.argv.slice(2)) {
   const base = api.memory.grow(1) * 65536;
   const a = base + 1, b = a + bytes, dst = b + bytes;
   Buffer.from(api.memory.buffer).set(source, a);
-  for (const [kernel, reference] of Object.entries(kernels)) {
+  const exports = Object.keys(api).filter(name => Object.hasOwn(kernels, name));
+  assert.ok(exports.length >= 3);
+  for (const kernel of exports) {
+    const reference = kernels[kernel];
     const expected = Buffer.alloc(bytes);
     const view = new DataView(api.memory.buffer);
     const output = Buffer.from(api.memory.buffer, dst, bytes);

@@ -56,6 +56,53 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 Set `AS_SIMD_WIDENED_ARITHMETIC=0` to disable the pass.
 Set `AS_SIMD_WIDENED_ARITHMETIC=1` to test it on other targets.
 
+## Signed halfword pair products
+
+The widening pass also recognizes a sum of two signed halfword
+products when both inputs are split into complementary even and odd
+lanes. It replaces the shuffles, widens, multiplies and add with one
+`i32x4.dot_i16x8_s` instruction. Constant coefficient pairs can be
+repacked when each widened coefficient fits in a signed halfword.
+The rewrite preserves the initial operand order and checks for writes
+between the original local reads. The all-`-32768` pair wraps to
+`0x80000000` in both forms.
+
+Rates are 1 MiB input MiB/s on M4 Max. Each cell gives plain SIMD /
+the same transform with widening fusion disabled / handwritten SIMD /
+automatic. The JavaScript plain and handwritten results come from
+separate pairs with a common control.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Stereo products | 14,084 / 14,149 / 36,661 / **37,041** | 21,802 / 21,716 / 37,263 / **36,476** | 7,534 / 19,208 / 22,620 / **26,710** |
+| Weighted luminance pairs | 24,189 / 30,593 / 43,181 / **56,634** | 45,658 / 55,755 / 53,166 / **55,318** | 14,719 / 32,900 / 27,280 / **36,854** |
+| Complex squared magnitude | 24,114 / 27,403 / 56,433 / **56,081** | 31,686 / 34,015 / 52,771 / **55,510** | 12,541 / 26,930 / 26,568 / **32,709** |
+
+The stereo products gained **2.62× on V8**, **1.68× on JavaScriptCore**,
+and **1.39× on Wago** against the same transform with the pass off.
+The Wago profile combines this arithmetic fusion with its existing loop
+scheduler. The smaller 64 KiB cases are included in the archive.
+
+All three regular ARM64 profiles emit the dot through the existing
+`-O3` widening pass. The checks cover independent scalar references,
+coefficient range limits, mixed signedness, local writes, overlapping
+buffers and writes before traps. The capture used AC power with an
+active background VM and indexing. [Raw paired samples](results/arm64-paired-products.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+sh corpora/widened-arithmetic/build.sh "$arch" widened-paired-products
+out=build/widened-paired-products/results
+export AS_SIMD_HALFWORD_SUITE=widened-paired-products
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: paired DSP products' -- \
+  sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
+
+To verify the archived capture, extract it into `"$out"` in place of
+the timing step and run the reporter against the rebuilt modules.
+
 ## Widening sums without Wasm SIMD
 
 The ARM64 packed-arithmetic profile replaces lane-by-lane sums with

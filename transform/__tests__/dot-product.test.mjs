@@ -6,6 +6,7 @@ import {
   accumulateRelaxedByteDots, boundedByteLocals, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields,
   fuseNarrowByteDots, fusePairwiseProduct, relaxedByteDotAdd, splitByteDotLoop,
 } from "../lib/dot-product.js";
+import { fuseWidenedArithmetic } from "../lib/widened-arithmetic.js";
 
 const m = new b.Module();
 const input = m.local.get(0, b.v128);
@@ -44,6 +45,43 @@ m.dispose();
 console.log(
   "Dot product fusion preserved signed and unsigned intermediate overflow semantics.",
 );
+
+const pairs = new b.Module();
+const readPair = index => pairs.local.get(index, b.v128);
+const pick = (value, parity) => {
+  const bytes = Array.from({ length: 8 }, (_, i) => 2 * parity + i + (i & ~1));
+  return pairs.i8x16.shuffle(value, readPair(4), [...bytes, ...bytes]);
+};
+const mulPair = (left, right, parity) =>
+  pairs.i32x4.extmul_low_i16x8_s(pick(left, parity), pick(right, parity));
+const product = (a, c, d, e, pickParity = 1) =>
+  pairs.i32x4.add(mulPair(a, c, 0), mulPair(d, e, pickParity));
+const swapped = product(readPair(0), readPair(1), readPair(1), readPair(0));
+assert.equal(b.getExpressionInfo(fuseWidenedArithmetic(pairs, swapped)).op, b.DotSVecI16x8ToVecI32x4);
+const nestedTee = product(pairs.local.tee(5, pairs.local.tee(0, readPair(3), b.v128), b.v128),
+  readPair(1), readPair(0), readPair(1));
+assert.equal(b.getExpressionInfo(fuseWidenedArithmetic(pairs, nestedTee)).op, b.DotSVecI16x8ToVecI32x4);
+for (const rejected of [
+  product(readPair(0), readPair(1), readPair(1), readPair(0), 0),
+  product(readPair(0), readPair(1), readPair(1), readPair(2)),
+  pairs.i32x4.add(mulPair(readPair(0), readPair(1), 0),
+    pairs.i32x4.extmul_low_i16x8_u(pick(readPair(0), 1), pick(readPair(1), 1))),
+  product(readPair(0), pairs.local.tee(0, readPair(1), b.v128), readPair(0), readPair(0)),
+  product(readPair(0), pairs.local.tee(1, pairs.local.tee(0, readPair(2), b.v128), b.v128),
+    readPair(0), readPair(1)),
+]) assert.equal(fuseWidenedArithmetic(pairs, rejected), rejected);
+
+const weighted = (coefficient) => pairs.i32x4.add(
+  pairs.i32x4.mul(pairs.i32x4.extend_low_i16x8_s(pick(readPair(0), 0)),
+    pairs.i32x4.splat(pairs.i32.const(coefficient))),
+  pairs.i32x4.mul(pairs.i32x4.splat(pairs.i32.const(-32768)),
+    pairs.i32x4.extend_high_i16x8_s(pick(readPair(0), 1))),
+);
+for (const coefficient of [-32769, -32768, 32767, 32768]) {
+  const expr = weighted(coefficient);
+  assert.equal(fuseWidenedArithmetic(pairs, expr) !== expr, coefficient >= -32768 && coefficient <= 32767);
+}
+pairs.dispose();
 
 const fields = new b.Module();
 fields.setFeatures(b.Features.SIMD128);

@@ -88,7 +88,7 @@ export function adlerByteDotSchedule(m: b.Module): "weights" | "both" | undefine
   return mode === "weights" || mode === "both" ? mode : undefined;
 }
 
-function constantBytes(m: b.Module, expr: number): number[] | undefined {
+export function constantBytes(m: b.Module, expr: number): number[] | undefined {
   let n = b.getExpressionInfo(expr);
   if (n.id === b.GlobalGetId) {
     const global = b.getGlobalInfo(m.getGlobal((n as b.GlobalGetInfo).name));

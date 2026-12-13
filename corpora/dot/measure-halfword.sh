@@ -15,6 +15,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   q15) suite=q15-words ;;
   q15-stereo) suite=q15-stereo ;;
   widened-arithmetic) suite=widened-arithmetic ;;
+  widened-paired-products) suite=widened-paired-products ;;
   widened-words) suite=widened-words ;;
   signed-uniform-saturation) suite=signed-uniform-saturation ;;
   uniform-clamp-levels) suite=uniform-clamp-levels ;;
