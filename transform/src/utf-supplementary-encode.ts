@@ -9,11 +9,13 @@ const leadingHelper = "__asSimdEncodeLeadingSurrogates";
 const surrogateHelper = "__asSimdEncodeSurrogateBranch";
 const ordinaryEncoder = "__asSimdEncodeOrdinaryUtf16";
 const denseEncoder = "__asSimdEncodeDenseUtf16";
+const prefixFallback = "__asSimdEncodeAfterTwoBytePrefix";
+const prefixRun = "__asSimdRunTwoBytePrefix";
 const encoderName = "utf16le_to_utf8";
 
 /** Keep the cold loop out of the ordinary encoder, including during final emission. */
 export function preserveUtfLeadingHelper(module: b.Module): void {
-  for (const suffix of [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder]) {
+  for (const suffix of [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun]) {
     const name = "~lib/utf-as/assembly/utf/utf8/" + suffix;
     if (!module.getFunction(name)) continue;
     const previous = b.getPassArgument("no-inline");
@@ -85,7 +87,7 @@ export type UtfEncodeSchedule =
   "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" |
   "entry-resume" | "entry-resume-call" | "entry-sampled" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
-export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact";
+export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact" | "prefix";
 
 function run(atEntry: boolean, mixed: boolean): string {
   const group = mixed ? `
@@ -508,6 +510,9 @@ const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i
 export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule: UtfTwoByteEncode): boolean {
   const encoder = utfEncoder(owner);
   if (!(encoder?.body instanceof BlockStatement)) return false;
+  const exported = schedule === "prefix" ? owner.statements.find((stmt): stmt is FunctionDeclaration =>
+    stmt instanceof FunctionDeclaration && stmt.name.text === encoderName) : undefined;
+  if (schedule === "prefix" && !exported) return false;
   const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
   const statements = loop.body.statements;
@@ -516,6 +521,40 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
   const index = find(schedule === "fields" ? "s4" : "surrMask");
   if (index < 0) return false;
   if (schedule === "compact") return scheduleUtfTwoBytePack(parser, owner, encoder.body, loop, loop.body, index);
+  const runName = exported ? prefixRun : "__asSimdRunTwoBytes";
+  const dispatchText = exported ? `
+export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
+  // Two eight-lane groups, one lookahead vector, and the stock 12-unit margin.
+  const remaining = 36;
+  if (len >= remaining && len <= 0x2aaaaaaa &&
+      <u32>(<i32>load<u16>(src) - 0x80) < 0x780) {
+    const units = ${runName}(src, len, dst, remaining);
+    if (units != 0) {
+      const bytes = units << 1;
+      const suffix = ${prefixFallback}(src + <usize>bytes, len - units, dst + <usize>bytes);
+      return suffix < 0 ? -1 : bytes + suffix;
+    }
+  }
+  return ${prefixFallback}(src, len, dst);
+}
+` : `
+function __asSimdTwoByteDispatch(): void {
+  const remaining = 24 + SAFE_MARGIN;
+  ${schedule === "entry" ? `
+  if (i == 0 && len >= remaining && <u32>(<i32>load<u16>(src) - 0x80) < 0x780) {
+    i = ${runName}(src, len, out, remaining);
+    out += <usize>i << 1;
+  }` : `
+  if (len - i >= remaining && i16x8.all_true(v128.andnot(oneOrTwoMask, oneByteMask))) {
+    const units = ${runName}(src + (<usize>i << 1), len - i, out, remaining);
+    if (units != 0) {
+      i += units;
+      out += <usize>units << 1;
+      continue;
+    }
+  }`}
+}
+`;
   const source = new Source(SourceKind.User, owner.normalizedPath, schedule === "fields" ? `
 const s4 = i16x8.all_true(oneOrTwoMask)
   ? v128.or(v128.and(i16x8.shl(inv, 2), i16x8.splat(0x1f00)), SPLAT_C0E0)
@@ -527,7 +566,7 @@ const s4 = i16x8.all_true(oneOrTwoMask)
   return v128.or(v128.or(lead, trail), i16x8.splat(<i16>0x8000));
 }
 
-function __asSimdRunTwoBytes(src: usize, len: i32, dst: usize, remaining: i32): i32 {
+function ${runName}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
   const srcEnd = <u64>src + <u64>len * 2;
   const dstEnd = <u64>dst + <u64>len * 3;
   const limit = <u64>memory.size() << 16;
@@ -558,22 +597,7 @@ function __asSimdRunTwoBytes(src: usize, len: i32, dst: usize, remaining: i32): 
   return i;
 }
 
-function __asSimdTwoByteDispatch(): void {
-  const remaining = 24 + SAFE_MARGIN;
-  ${schedule === "entry" ? `
-  if (i == 0 && len >= remaining && <u32>(<i32>load<u16>(src) - 0x80) < 0x780) {
-    i = __asSimdRunTwoBytes(src, len, out, remaining);
-    out += <usize>i << 1;
-  }` : `
-  if (len - i >= remaining && i16x8.all_true(v128.andnot(oneOrTwoMask, oneByteMask))) {
-    const units = __asSimdRunTwoBytes(src + (<usize>i << 1), len - i, out, remaining);
-    if (units != 0) {
-      i += units;
-      out += <usize>units << 1;
-      continue;
-    }
-  }`}
-}
+${dispatchText}
 `);
   const previous = parser.currentSource;
   parser.currentSource = owner;
@@ -591,7 +615,11 @@ function __asSimdTwoByteDispatch(): void {
     if (!(encode instanceof FunctionDeclaration) || !(run instanceof FunctionDeclaration) ||
         !(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return false;
     owner.statements.push(encode, run);
-    if (schedule === "entry")
+    if (exported) {
+      exported.name = Node.createIdentifierExpression(prefixFallback, exported.name.range);
+      exported.flags &= ~CommonFlags.Export;
+      owner.statements.push(dispatch);
+    } else if (schedule === "entry")
       encoder.body.statements.splice(encoder.body.statements.indexOf(loop), 0, ...dispatch.body.statements);
     else statements.splice(index, 0, ...dispatch.body.statements);
     return true;

@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-const modes = ["control", "fields", "entry", "resume", "compact"];
-const engines = process.argv.length > 2 ? process.argv.slice(2) : ["v8", "jsc", "wago"];
+const options = process.argv.slice(2);
+const modes = options.includes("--prefix") ? ["control", "prefix"] :
+  ["control", "fields", "entry", "resume", "compact", "prefix"];
+const requested = options.filter(option => option !== "--prefix");
+const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 for (const engine of engines) {
   const apis = await Promise.all(modes.map(async mode => {
     const path = join(root, `encode-two-check-${mode}-${engine}.wasm`);
@@ -61,6 +64,11 @@ for (const engine of engines) {
     compare(text);
   }
   const run = alphabet.slice(0, 128);
+  for (let units = 16; units < 65; ++units) {
+    const prefix = alphabet.slice(0, units);
+    compare(prefix + "a".repeat(64));
+    compare(prefix + "\ud800" + run, 1, 8195, undefined, false);
+  }
   for (const [src, dst] of [[1, 1], [1, 17], [17, 1], [1, 65517], [1, 65280], [1, 65279], [65279, 1], [65281, 1]])
     compare(run, src, dst, undefined, false);
   compare(run + "\ud800" + run, 1, 8195, undefined, false);

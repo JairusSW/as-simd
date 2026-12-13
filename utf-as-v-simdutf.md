@@ -875,3 +875,22 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: two-byt
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two
 ```
+
+`AS_SIMD_UTF_ENCODE_TWO_BYTES=prefix` puts the leading run in a
+separate entry wrapper. It hands the remaining input to the existing
+encoder, including the usual surrogate dispatch. The wrapper uses
+the same live row, bounds, overlap, and padding checks as `entry`.
+The fixture compares the complete destination page after a handoff
+at different offsets, including when the suffix starts with an
+unpaired surrogate. The prefix wrapper is opt-in and its throughput
+has yet to be measured.
+
+```sh
+export UTF_WASM_DIR=build/utf-two-prefix/arm64
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two-prefix
+node corpora/utf-as/native-simdutf/check-two.mjs --prefix
+sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago-build" corpora/utf-as/threshold/wago.go
+UTF_BENCH_NATIVE_BATCH=encode-two UTF_BENCH_WIKIPEDIA=../utf-as/assembly/__benches__/fixtures/simdutf \
+  "$UTF_WASM_DIR/wago-build/wago" "$UTF_WASM_DIR" ../json-as/assembly/__benches__/payloads check \
+  227dfd64ddb3760ae8547eb69a27da38c6cd8676 stock encode-two-control-wago encode-two-prefix-wago
+```

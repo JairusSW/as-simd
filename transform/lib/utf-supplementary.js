@@ -419,12 +419,14 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
     const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
-    const shortEncode = twoByteEncode !== undefined && scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
+    const shortEncode = twoByteEncode !== undefined && twoByteEncode !== "prefix" &&
+        scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
     if (sampled && encoded)
         scheduleUtfSampledEncoder(parser, owner);
+    const prefix = twoByteEncode === "prefix" && scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
     if (placement === "off" && !fixedWidth && !continuation) {
         const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
-        return pairedDecode || bmp || encoded || masks || probes || shortEncode;
+        return pairedDecode || bmp || encoded || masks || probes || shortEncode || prefix;
     }
     const decoder = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le");
     if (!(decoder instanceof FunctionDeclaration) || !(decoder.body instanceof BlockStatement))
