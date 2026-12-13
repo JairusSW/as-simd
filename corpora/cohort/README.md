@@ -23,6 +23,22 @@ handwritten, and Wago module hashes.
 
 ## M4 Max results
 
+### Settled-map revision, V8 at 64 KiB
+
+The first completed comparison at `7df9c680` covers all 24 programs at
+phase zero. These are input MiB/s. Each speedup comes from its own
+paired samples in both module orders.
+
+| Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR |
+| ---: | ---: | ---: | ---: | ---: |
+| 20,039 | 27,448 | 54,161 | 109 | 12,471 |
+
+The SIMD profile reached 2.70× plain SIMD and 1.98× handwritten SIMD.
+Eleven programs reached 1.5× plain SIMD and 22 matched or exceeded
+handwritten SIMD. The optimized SWAR profile reached 115.47× the
+direct polyfill. The M4 Max ran on battery with the VM active.
+[Manifest, raw samples and per-program rates](results/settled-maps/arm64/phase-0).
+
 ### Equal-input shortcut
 
 The ARM64 V8 and JavaScriptCore defaults now recognize equal input
