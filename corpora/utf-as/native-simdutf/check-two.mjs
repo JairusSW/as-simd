@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-const modes = ["control", "fields", "entry", "resume"];
+const modes = ["control", "fields", "entry", "resume", "compact"];
 const engines = process.argv.length > 2 ? process.argv.slice(2) : ["v8", "jsc", "wago"];
 for (const engine of engines) {
   const apis = await Promise.all(modes.map(async mode => {
@@ -26,7 +26,8 @@ for (const engine of engines) {
       page.fill(0xaa);
       input.copy(page, src);
       const row = api.packingRow();
-      const saved = memory.slice(row, row + 17);
+      const table = row - (0xaa << 5);
+      const saved = mutate && memory.slice(table, table + 8192);
       if (mutate) mutate(memory, row);
       let result;
       try {
@@ -42,7 +43,7 @@ for (const engine of engines) {
       const actual = [result, page.slice()];
       if (reference) assert.deepEqual(actual, reference, `${engine} ${src} ${dst} ${text.length}`);
       else reference = actual;
-      memory.set(saved, row);
+      if (saved) memory.set(saved, table);
     }
   }
 
@@ -66,6 +67,9 @@ for (const engine of engines) {
   compare(run, 1, 8195, (memory, row) => { memory[row] = 7; }, false);
   compare(run, 1, 8195, (memory, row) => { memory[row + 1] = 2; }, false);
   compare(run, 1, 8195, (memory, row) => { memory[row + 12] = 0; }, false);
+  compare(run + "世".repeat(7) + "é" + run, 1, 8195, (memory, row) => {
+    memory[row - (0xaa << 5) + (0x80 << 5)] = 255;
+  }, false);
 
   // A destination immediately before the live row can overwrite it during
   // the first store. Later stock iterations must see the overwritten row.
@@ -77,8 +81,8 @@ for (const engine of engines) {
     const destination = row - 8;
     const end = row + 2048;
     const saved = memory.slice(destination, end);
-    memory.set(Buffer.from("ƀ".repeat(36), "utf16le"), source);
-    const result = api.encodeBatch(source, 36, destination, 1);
+    memory.set(Buffer.from("ƀ".repeat(72), "utf16le"), source);
+    const result = api.encodeBatch(source, 72, destination, 1);
     const snapshot = [result, memory.slice(destination, end)];
     if (overlap) assert.deepEqual(snapshot, overlap, `${engine} live row overlap`);
     else overlap = snapshot;

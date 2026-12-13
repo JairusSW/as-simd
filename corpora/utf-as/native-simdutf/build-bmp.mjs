@@ -9,8 +9,9 @@ const groups = options.includes("--bmp-groups");
 const fields = options.includes("--fields");
 const probes = options.includes("--probes");
 const two = options.includes("--two");
+const compact = options.includes("--two-compact");
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--two"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--two", "--two-compact"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -46,19 +47,20 @@ const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc
   "-o", root + "/" + profile + ".wasm",
 ], { cwd: dir, env: {
   ...env,
-  ...(!probes && !two && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
-  ...(!fields && !probes && !two && { AS_SIMD_LANE_FIELDS: "0" }),
+  ...(!probes && !two && !compact && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
+  ...(!fields && !probes && !two && !compact && { AS_SIMD_LANE_FIELDS: "0" }),
   ...flags,
 }, stdio: "inherit" });
 build(root, "stock");
-if (two) {
+if (two || compact) {
   writeFileSync(root + "/two-check.ts", `export { encodeBatch } from "./batch";
 import { PACK_123_PTR } from "utf-as/assembly/utf/tables";
 export function packingRow(): usize { return PACK_123_PTR + (0xaa << 5); }
 `);
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));
-    for (const mode of ["control", "fields", "entry", "resume"]) {
+    const modes = two ? ["control", "fields", "entry", "resume", "compact"] : ["compact"];
+    for (const mode of modes) {
       const flags = {
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
         AS_SIMD_UTF_ENCODE_TWO_BYTES: mode === "control" ? "0" : mode,
@@ -66,7 +68,7 @@ export function packingRow(): usize { return PACK_123_PTR + (0xaa << 5); }
       build(root, `encode-two-${mode}-${engine}`, flags);
       build(root, `encode-two-check-${mode}-${engine}`, flags, "two-check.ts");
     }
-    const wasms = ["control", "fields", "entry", "resume"].map(mode =>
+    const wasms = modes.map(mode =>
       readFileSync(`${root}/encode-two-${mode}-${engine}.wasm`).toString("base64"));
     assert.equal(new Set(wasms).size, wasms.length, engine);
   }

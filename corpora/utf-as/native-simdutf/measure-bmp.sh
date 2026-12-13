@@ -16,7 +16,7 @@ case "$mode" in
     bmp-shipping-wago bmp-pair-wago bmp-quad-wago ;;
   --encode-fields) batch=encode-masks; set -- stock bmp-fields-control-wago bmp-fields-hand bmp-fields-auto-wago ;;
   --encode-probes) batch=encode-masks; set -- stock encode-probes-control-wago encode-probes-lazy-wago encode-probes-reuse-wago ;;
-  --encode-two) batch=encode-two; set -- stock encode-two-control-wago encode-two-fields-wago encode-two-entry-wago encode-two-resume-wago ;;
+  --encode-two) batch=encode-two; set -- stock encode-two-control-wago encode-two-fields-wago encode-two-entry-wago encode-two-resume-wago encode-two-compact-wago ;;
   *) exit 2 ;;
 esac
 for order in forward reverse; do

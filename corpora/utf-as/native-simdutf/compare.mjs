@@ -50,7 +50,7 @@ const baseline = leading ? "leading-default" : groups ? "group-single" : supplem
   two ? "encode-two-control" : probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
-if (two) files.push(...["fields", "entry", "resume"].map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
+if (two) files.push(...["fields", "entry", "resume", "compact"].map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
 else if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
   ["Reused ASCII mask", `encode-probes-reuse-${engine}.wasm`]);
 else if (fields) files.push(["Handwritten fields", "bmp-fields-hand.wasm"], ["Automatic fields", `bmp-fields-auto-${engine}.wasm`]);

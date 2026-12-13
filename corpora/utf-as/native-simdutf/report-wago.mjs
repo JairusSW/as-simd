@@ -33,7 +33,7 @@ const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   wrapped ? ["stock", "leading-default-wago", "leading-entry-mixed-wago", "leading-entry-wrap-wago"] :
   leading ? ["stock", "leading-default-wago", "leading-entry-wago", "leading-entry-split-wago", "leading-entry-mixed-wago"] :
   hybrid ? ["stock", "optimized-wago", "encode-1-wago", "encode-direct-wago", "encode-hybrid-wago", "encode-hybrid-mul-wago"] :
-  two ? ["stock", ...["control", "fields", "entry", "resume"].map(mode => `encode-two-${mode}-wago`)] :
+  two ? ["stock", ...["control", "fields", "entry", "resume", "compact"].map(mode => `encode-two-${mode}-wago`)] :
   probes ? ["stock", "encode-probes-control-wago", "encode-probes-lazy-wago", "encode-probes-reuse-wago"] :
   fields ? ["stock", "bmp-fields-control-wago", "bmp-fields-hand", "bmp-fields-auto-wago"] :
   bmp ? ["stock", "bmp-control-wago", "bmp-hand", "bmp-auto-wago"] :

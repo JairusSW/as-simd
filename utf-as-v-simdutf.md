@@ -828,7 +828,11 @@ that may trap.
 entry. `resume` can find it after the ASCII handoff or in the middle
 of a document. `fields` simplifies the packing arithmetic when a
 vector contains only ASCII and two-byte characters, using the original
-table entries and stores. The tests cover every two-byte code unit,
+table entries and stores. `compact` handles the same short alphabet
+with one shuffle and an 8 KiB packing table. It checks the live short
+rows and the destination range before using the shortcut.
+
+The tests cover every two-byte code unit,
 all 256 ASCII/two-byte lane patterns, table edits, overlaps, malformed
 UTF-16, and page boundaries.
 

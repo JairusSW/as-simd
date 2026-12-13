@@ -28,7 +28,7 @@ const decodeOnly = groups || gates;
 assert.ok([encodeOnly, supplementary, gates, groups, scalar].filter(Boolean).length <= 1);
 const names = ["simdutf validated", "simdutf valid input", "stock utf-as", scalar ? "SWAR utf-as" : "optimized utf-as"];
 if (scalar) names.push("Packed SWAR");
-if (two) names.push("fields", "entry", "resume");
+if (two) names.push("fields", "entry", "resume", "compact");
 else if (probes) names.push("Lazy surrogate mask", "Reused ASCII mask");
 else if (fields) names.push("Handwritten fields", "Automatic fields");
 else if (bmp) names.push("Handwritten BMP", "Automatic BMP");
@@ -67,7 +67,7 @@ function read(engine, order) {
     /^[0-9a-f]{64}$/.test(row.hybridMultiplySha256)));
   if (bmp) assert.ok(rows.every(row =>
     row.profile === (two ? "encode-two" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
-      row.bmpSha256?.length === (two ? 3 : bmpGroups ? 8 : encodeMasks ? 5 : 2)));
+      row.bmpSha256?.length === (two ? 4 : bmpGroups ? 8 : encodeMasks ? 5 : 2)));
   return rows;
 }
 const median = values => {
@@ -89,7 +89,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
     };
     if (probes || two) {
       const family = two ? "encode-two" : "encode-probes";
-      const hashes = (two ? ["fields", "entry", "resume"] : ["lazy", "reuse"]).map(mode => createHash("sha256")
+      const hashes = (two ? ["fields", "entry", "resume", "compact"] : ["lazy", "reuse"]).map(mode => createHash("sha256")
         .update(readFileSync(join(modules, `${family}-${mode}-${engine}.wasm`))).digest("hex"));
       for (const rows of data) for (const row of rows) assert.deepEqual(row.bmpSha256, hashes);
     }
