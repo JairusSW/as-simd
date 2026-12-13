@@ -10,6 +10,7 @@ SOURCE = Path("corpora/xxhash64")
 OUT = Path("build/xxh-stripe")
 PROFILES = ("plain", "control", "hand", "preload", "unroll2", "unroll4", "premultiply", "gp-vector-load", "auto", "auto4")
 PIPELINE = ("plain", "control", "hand", "auto2", "auto4", "early2", "early4", "mixed2", "mixed4")
+ROTATE = ("plain", "control", "hand", "auto")
 FALLBACK = ("plain", "polyfill", "control", "hand", "auto", "private")
 
 
@@ -56,25 +57,28 @@ def main():
     suite = os.environ.get("AS_SIMD_XXH_STRIPE_SUITE")
     pipeline = suite == "pipeline"
     fallback = suite == "fallback"
-    profiles = FALLBACK if fallback else PIPELINE if pipeline else PROFILES
+    rotate = suite == "fallback-rotate"
+    profiles = ROTATE if rotate else FALLBACK if fallback else PIPELINE if pipeline else PROFILES
     root = Path("build/xxh-stripe-fallback") if fallback else Path("build/xxh-stripe-pipeline") if pipeline else OUT
+    if rotate:
+        root = Path("build/xxh-stripe-fallback-rotate")
     directory = root / f"{architecture}-{engine}"
     source = (SOURCE / "hash.ts").read_text()
     bench = (SOURCE / "bench.ts").read_text()
     env = {key: value for key, value in os.environ.items() if not key.startswith("AS_SIMD_")}
     env.update(AS_SIMD_TARGET=architecture, AS_SIMD_ENGINE=engine)
     for mode in (*profiles, "default") if fallback else profiles:
-        stage = directory / ("source" if pipeline or fallback else mode)
+        stage = directory / ("source" if pipeline or fallback or rotate else mode)
         stage.mkdir(parents=True, exist_ok=True)
         hash_source = source
-        if fallback and mode == "hand":
+        if (fallback or rotate) and mode == "hand":
             hash_source = replace(source, mode)
-        elif not (pipeline or fallback) and mode not in ("plain", "control", "hand", "auto", "auto4"):
+        elif not (pipeline or fallback or rotate) and mode not in ("plain", "control", "hand", "auto", "auto4"):
             hash_source = replace(source, mode)
         (stage / "hash.ts").write_text(hash_source)
         (stage / "bench.ts").write_text(bench)
         selected = env.copy()
-        transformed = mode not in ("plain", "hand") if pipeline or fallback else mode in ("control", "auto", "auto4")
+        transformed = mode not in ("plain", "hand") if pipeline or fallback or rotate else mode in ("control", "auto", "auto4")
         flags = ["--transform", "./transform"] if transformed else []
         if mode == "control":
             selected["AS_SIMD_WORD_RECURRENCE_STRIPES"] = "0"
@@ -82,6 +86,8 @@ def main():
             selected["AS_SIMD_WORD_RECURRENCE_STRIPES"] = "4"
         if pipeline and mode.startswith(("auto", "early", "mixed")):
             selected["AS_SIMD_WORD_RECURRENCE_STRIPES"] = mode.removeprefix("auto")
+        if fallback or (rotate and mode == "control"):
+            selected["AS_SIMD_SCALAR_ROTATES"] = "0"
         if fallback and mode != "default":
             selected.update(AS_SIMD_WORD_ARITHMETIC="1", AS_SIMD_WORD_HELPERS="1",
                             AS_SIMD_WORD_SCALAR_READS="1", AS_SIMD_INLINE_WORDS="1",
@@ -90,8 +96,8 @@ def main():
                             AS_SIMD_WORD_SCRATCH="private" if mode == "private" else "0")
             if mode == "polyfill":
                 selected["AS_SIMD_OPTIMIZE"] = "0"
-        feature = ["--disable", "simd"] if fallback and mode != "plain" else ["--enable", "simd"]
-        if engine == "wago" or fallback:
+        feature = ["--disable", "simd"] if (fallback or rotate) and mode != "plain" else ["--enable", "simd"]
+        if engine == "wago" or fallback or rotate:
             flags += ["--exportRuntime"]
         for entry in ("hash", "bench"):
             subprocess.run(["node_modules/.bin/asc", stage / (entry + ".ts"), "--config", "none", "-O3",
@@ -101,6 +107,18 @@ def main():
         assert (directory / "bench-auto.wasm").read_bytes() != (directory / "bench-control.wasm").read_bytes()
         for entry in ("hash", "bench"):
             assert (directory / f"{entry}-default.wasm").read_bytes() == (directory / f"{entry}-private.wasm").read_bytes(), entry
+    elif rotate:
+        for entry in ("hash", "bench"):
+            assert (directory / f"{entry}-auto.wasm").read_bytes() != (directory / f"{entry}-control.wasm").read_bytes(), entry
+        for mode in profiles[1:]:
+            subprocess.run(["wasm-tools", "validate", "--features", "all,-simd,-relaxed-simd",
+                            directory / f"bench-{mode}.wasm"], check=True)
+        control, auto = (
+            subprocess.check_output(["wasm-tools", "print", directory / f"hash-{mode}.wasm"], text=True)
+            for mode in ("control", "auto")
+        )
+        assert auto.count("i64.rotl") == control.count("i64.rotl") + 4
+        assert "i64.or" not in auto
     elif pipeline:
         for mode in profiles[3:]:
             assert (directory / f"bench-{mode}.wasm").read_bytes() != (directory / "bench-control.wasm").read_bytes()

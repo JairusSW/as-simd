@@ -127,6 +127,51 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: signal sample tags' -- \
 node corpora/xxhash64/stripe/report.mjs arm64 build/twitter.min.json "$out" '' wago
 ```
 
+## Single-instruction rotates in SIMD-free builds
+
+Once scratch privatization exposes GP locals, the transform combines
+complementary shifts of the same word into a scalar rotate. It keeps
+the first operand's assignments and any trapping loads. A function
+that uses this rewrite gets a second local optimization pass to
+expose rotations whose operands were still split across temporaries.
+The XXH64 hot loop now uses a scalar rotate for each of the four
+accumulators. Set `AS_SIMD_SCALAR_ROTATES=0` to isolate the change.
+
+At 1 MiB on M4 Max, rates in MiB/s are from the matched pairs in each
+column. Wago measures each of the four builds in both orders.
+
+| Runtime | Previous SWAR → automatic | Plain SIMD → automatic | Handwritten GP → automatic |
+| --- | ---: | ---: | ---: |
+| V8 | 23,412 → 23,590 | 7,433 → 23,926 | 23,564 → 23,622 |
+| JavaScriptCore | 23,290 → 22,907 | 5,040 → 22,678 | 23,072 → 23,087 |
+| Wago | 18,267 → 22,786 | 7,584 → 22,786 | 22,567 → 22,786 |
+
+The Wago gain over the prior packed path was 17.6% at 64 KiB and
+24.7% at 1 MiB. V8 and JavaScriptCore were within 2% of their prior
+rates at 1 MiB. All builds matched libxxhash on 1,194 seeded and
+unaligned inputs per configuration. The M4 ran on AC with active
+background VMs. [All three sizes](results/arm64-fallback-rotate/arm64-summary.txt),
+[raw samples and module hashes](results/arm64-fallback-rotate/arm64.tar.gz).
+
+Reproduce using the original Wago revision pinned by
+`corpora/json-as/digit-runs/build-wago.sh`.
+
+```sh
+npm run build:transform
+export AS_SIMD_XXH_STRIPE_SUITE=fallback-rotate
+root=build/xxh-stripe-fallback-rotate
+for engine in v8 jsc wago; do
+  python3 corpora/xxhash64/stripe/build.py arm64 "$engine"
+done
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: XXH64 scalar rotates' -- \
+  sh corpora/xxhash64/stripe/measure.sh arm64 build/twitter.min.json "$root/results/arm64" "$root/wago-build/wago"
+node corpora/xxhash64/stripe/report.mjs arm64 build/twitter.min.json "$root/results/arm64" '' wago
+```
+
+To replay an archive, extract it and pass its `arm64` directory to
+the reporter in place of the fresh capture directory.
+
 Extract the raw archives into the results directories to replay the
 timings against the rebuilt Wasm.
 

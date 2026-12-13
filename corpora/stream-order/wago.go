@@ -116,7 +116,7 @@ func main() {
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint")
 	mapDiamond := len(os.Args) == 6 && os.Args[5] == "map-outputs-diamond"
-	hashFallback := len(os.Args) == 6 && os.Args[5] == "xxh-fallback"
+	hashFallback := len(os.Args) == 6 && (os.Args[5] == "xxh-fallback" || os.Args[5] == "xxh-fallback-rotate")
 	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
 	mapJoin := mapDiamond || len(os.Args) == 6 && os.Args[5] == "map-outputs-join"
 	outputAlias := os.Getenv("AS_SIMD_OUTPUT_ALIAS")
@@ -538,6 +538,10 @@ func main() {
 		case "xxh-signal-tags":
 			profiles = []string{"bench-plain", "bench-control", "bench-hand", "bench-auto"}
 			kernels = []string{"stereoSampleTag", "multichannelSampleTag"}
+			scalar = kernels
+		case "xxh-fallback-rotate":
+			profiles = []string{"bench-plain", "bench-control", "bench-hand", "bench-auto"}
+			kernels = []string{"xxh64"}
 			scalar = kernels
 		case "xxh-fallback":
 			profiles = []string{"bench-plain", "bench-polyfill", "bench-control", "bench-hand", "bench-auto", "bench-private"}
