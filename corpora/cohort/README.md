@@ -65,14 +65,17 @@ at 64 KiB and 101.57× at 1 MiB. The M4 Max ran on battery with the VM active.
 
 At phase one, the V8 SIMD profile reached 2.48× plain SIMD at both
 buffer sizes. It matched or exceeded handwritten SIMD on 21 of 24
-programs at 64 KiB and 23 at 1 MiB.
+programs at 64 KiB and 23 at 1 MiB. JavaScriptCore reached 3.01×
+plain SIMD at 64 KiB and matched or exceeded handwritten SIMD on
+21 programs. Thirteen programs reached 1.5× plain SIMD.
 
-| Input | Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 64 KiB | 19,790 | 24,970 | 48,985 | 109 | 11,936 |
-| 1 MiB | 18,866 | 22,660 | 46,724 | 114 | 12,409 |
+| Runtime | Input | Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 19,790 | 24,970 | 48,985 | 109 | 11,936 |
+| V8 | 1 MiB | 18,866 | 22,660 | 46,724 | 114 | 12,409 |
+| JavaScriptCore | 64 KiB | 18,370 | 29,434 | 55,366 | 131 | 12,136 |
 
-[Phase-one V8 samples and per-program rates](results/settled-maps/arm64/phase-1).
+[Phase-one samples and per-program rates](results/settled-maps/arm64/phase-1).
 
 ### Equal-input shortcut
 
