@@ -13,6 +13,13 @@ function pureAddress(expr: Expression): boolean {
 }
 
 type Method = (expr: CallExpression) => string | undefined;
+type NarrowOptions = {
+  averages?: boolean;
+  differences?: boolean;
+  gains?: boolean;
+  wrapping?: boolean;
+  saturation?: boolean;
+};
 
 function intrinsic(range: Expression["range"], ns: string, method: string, args: Expression[], type?: string) {
   return Node.createCallExpression(
@@ -26,9 +33,9 @@ function intrinsic(range: Expression["range"], ns: string, method: string, args:
 /** Fold widened maps before SIMD-free locals become boxed values. */
 export function foldWordNarrowing(
   fn: FunctionDeclaration, injected: readonly string[], operation: Method, lane: Method, shift: Method,
-  averages: boolean, differences: boolean, gains = false, wrapping = false,
-): { average: boolean; gain: boolean; wrapping: boolean } {
-  let average = false, gain = false, wrapped = false;
+  options: NarrowOptions,
+): { average: boolean; gain: boolean; wrapping: boolean; saturation: boolean } {
+  let average = false, gain = false, wrapped = false, saturation = false;
   const references = new Map<string, number>();
   walk(fn.body!, expr => {
     if (expr instanceof IdentifierExpression)
@@ -50,7 +57,7 @@ export function foldWordNarrowing(
       const store = expr instanceof CallExpression && operation(expr) === "store" && expr.args.length === 2 &&
         pureAddress(expr.args[0]) ? expr : undefined;
       const value = store ? store.args[1] : statement instanceof ReturnStatement ? statement.value : null;
-      const folded = value && matchNarrowing(value, aliases, references, operation, lane, shift, averages, differences, gains, wrapping);
+      const folded = value && matchNarrowing(value, aliases, references, operation, lane, shift, options);
       aliases.clear();
       if (!folded) continue;
       const { used } = folded;
@@ -62,7 +69,8 @@ export function foldWordNarrowing(
         else (statement as ReturnStatement).value = replacement;
         block.statements.splice(index - used.size, used.size);
         index -= used.size;
-        wrapped = true;
+        saturation ||= options.saturation === true;
+        wrapped ||= options.wrapping === true;
         continue;
       }
       const { bytes, signed, rounding, inputs } = folded;
@@ -107,14 +115,14 @@ export function foldWordNarrowing(
       gain ||= gainFactor !== undefined;
     }
   });
-  return { average, gain, wrapping: wrapped };
+  return { average, gain, wrapping: wrapped, saturation };
 }
 
 function matchNarrowing(
   expr: Expression,
   aliases: ReadonlyMap<string, { value: Expression; statement: VariableStatement }>,
   references: ReadonlyMap<string, number>, operation: Method, lane: Method, shift: Method,
-  averages: boolean, differences: boolean, gains: boolean, wrapping: boolean,
+  { averages, differences, gains, wrapping, saturation }: NarrowOptions,
 ) {
   const reads = new Map<string, Set<IdentifierExpression>>();
   const used = new Set<Node>();
@@ -204,6 +212,24 @@ function matchNarrowing(
     if (lane(left) !== extend || lane(right) !== extend ||
         !(a instanceof IdentifierExpression) || !(b instanceof IdentifierExpression)) return;
     return { a, b, signed };
+  }
+  if (saturation) {
+    const left = call(root.args[0]), right = call(root.args[1]);
+    if (left?.args.length !== 2 || right?.args.length !== 2) return;
+    const method = lane(left);
+    const add = method === `add<i${wide}>`;
+    if ((!add && method !== `sub<i${wide}>`) || lane(right) !== method) return;
+    const low = operands(left.args, "low"), high = operands(right.args, "high");
+    if (!low || !high || low.signed !== signed || high.signed !== signed) return;
+    // Even unsigned widened results fit the signed wide lane read by narrow.
+    // A subtraction must preserve operand order in both halves.
+    const sameOrder = low.a.text === high.a.text && low.b.text === high.b.text;
+    const reversed = low.a.text === high.b.text && low.b.text === high.a.text;
+    if ((!sameOrder && !(add && reversed)) || !privateAliases() ||
+        reads.has(low.a.text) || reads.has(low.b.text)) return;
+    const replacement = intrinsic(root.range, "v128", add ? "add_sat" : "sub_sat",
+      [low.a, low.b], signedness + width);
+    return { replacement, used };
   }
   function half(expr: Expression, part: string) {
     const outer = call(expr);

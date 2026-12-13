@@ -727,15 +727,19 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
     const wrappingShift = !observableScratch && (process.env["AS_SIMD_WORD_WRAPPING_SHIFTS"] ??
         (tunedWordNarrowing ? "1" : "0")) === "1" && /\bnarrow/.test(source.text);
+    const widenedSaturation = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_SATURATION"] ??
+        (tunedByteRouting ? "1" : "0")) === "1" && source.text.includes("narrow");
     let foldedWrapping = false;
-    if (widenedGain || wrappingShift) {
+    if (widenedGain || wrappingShift || widenedSaturation) {
         const folded = new Set();
         for (const fn of functions) {
             const shift = (call) => wordShift(call, injected);
-            const gain = widenedGain && foldWordNarrowing(fn, injected, operation, laneMethod, shift, false, false, true).gain;
-            const wrapping = wrappingShift && foldWordNarrowing(fn, injected, operation, laneMethod, shift, false, false, false, true).wrapping;
+            const gain = widenedGain && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { gains: true }).gain;
+            const wrapping = wrappingShift && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { wrapping: true }).wrapping;
+            const saturation = widenedSaturation &&
+                foldWordNarrowing(fn, injected, operation, laneMethod, shift, { saturation: true }).saturation;
             foldedWrapping ||= wrapping;
-            if ((gain || wrapping) && source.statements.includes(fn))
+            if ((gain || wrapping || saturation) && source.statements.includes(fn))
                 folded.add(fn.name.text);
         }
         if (folded.size && helperMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
@@ -752,7 +756,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let foldedWordAverages = false;
     for (const fn of functions) {
         if ((wordAverages || (wordDifferences && source.text.includes("narrow"))) &&
-            foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), wordAverages, wordDifferences).average)
+            foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), { averages: wordAverages, differences: wordDifferences }).average)
             foldedWordAverages = true;
         if (recognizeStereo && statement) {
             const fused = fuseStereoStores(fn, injected, operation, stereoHelper, statement, stereoWordStores === "halfwords");

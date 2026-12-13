@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const [arch, input, results = `build/word-widened-mix/results/${arch}`] = process.argv.slice(2);
+const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const inputSha256 = hash(input);
+const median = samples => {
+  assert.equal(samples.length, 9);
+  assert.ok(samples.every(value => Number.isFinite(value) && value > 0));
+  return samples.toSorted((a, b) => a - b)[4];
+};
+const profiles = ["plain", "native", "polyfill", "control", "hand", "auto"];
+const kernels = ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
+const orders = ["forward", "reverse"];
+const read = (name, order, size) =>
+  readFileSync(`${results}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
+for (const engine of ["v8", "jsc", "wago"]) {
+  const hashes = Object.fromEntries(profiles.map(profile =>
+    [profile, hash(`build/word-widened-mix/${arch}/${engine}/${profile}.wasm`)]));
+  for (const size of [65536, 1048576]) {
+    const calls = 4194304 / size;
+    const rate = (unit, [a, b]) => 4 * unit / Math.sqrt(a * b);
+    for (const kernel of kernels) {
+      if (engine === "wago") {
+        const rates = Object.fromEntries(profiles.map(profile => [profile, rate(1e9, orders.map(order => {
+          const rows = read(engine, order, size);
+          assert.equal(rows.length, profiles.length * kernels.length);
+          const [row, ...duplicates] = rows.filter(r => r.kernel === kernel && r.name === profile);
+          assert.equal(duplicates.length, 0);
+          assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
+          assert.equal(row.order, order);
+          assert.equal(row.inputSha256, inputSha256);
+          assert.equal(row.sha256, hashes[profile]);
+          assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+          assert.equal(row.size, size);
+          assert.equal(row.calls, calls);
+          assert.equal(row.bufferPhase, 0);
+          assert.equal(row.medianNS, median(row.samplesNS));
+          return row.medianNS;
+        }))]));
+        console.log(JSON.stringify({ arch, engine, size, kernel, rates }));
+        continue;
+      }
+      for (const pair of ["plain", "polyfill", "control", "hand", "native"]) {
+        const [base, next] = pair === "native" ? ["plain", "native"] : [pair, "auto"];
+        const times = orders.map(order => {
+          const rows = read(`${engine}-${pair}`, order, size);
+          assert.equal(rows.length, kernels.length);
+          const [row, ...duplicates] = rows.filter(r => r.name === kernel);
+          assert.equal(duplicates.length, 0);
+          assert.equal(row.arch, arch);
+          assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
+          assert.equal(row.length, size);
+          assert.equal(row.callsPerRound, calls);
+          assert.equal(row.inputSha256, inputSha256);
+          const modules = [hashes[base], hashes[next]];
+          assert.deepEqual(row.moduleSha256, order === "forward" ? modules : modules.reverse());
+          assert.deepEqual(row.bufferPhases, [0, 0]);
+          assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
+          const columns = [0, 1].map(i => median(row.samples.map(sample => sample[i])));
+          return order === "forward" ? columns : columns.reverse();
+        });
+        const rates = Object.fromEntries([base, next].map((profile, i) =>
+          [profile, rate(1000, times.map(columns => columns[i]))]));
+        console.log(JSON.stringify({ arch, engine, size, kernel, rates }));
+      }
+    }
+  }
+}

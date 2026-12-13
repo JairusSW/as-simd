@@ -154,3 +154,32 @@ Replay the capture by passing the archive's extracted
 `results/arm64` directory to the report command.
 [All comparisons](word-widened-gain-results/arm64.jsonl),
 [raw samples and module hashes](word-widened-gain-results/arm64.tar.gz).
+
+## Widened two-input mixes
+
+The SIMD-free transform recognizes widened addition or subtraction
+followed by saturating narrowing. It lowers this pattern to packed
+byte or halfword saturation. Both halves must use the same operands
+and matching signedness. Addition can reverse operands in the high
+half. Subtraction must preserve their order. A widened sum used
+elsewhere stays live. The sweep validates all byte pairs, halfword
+saturation boundaries, unaligned spans, overlap, and partial writes
+before traps.
+
+The [mixed audio and luma kernels](word-widened-mix.ts) build as plain
+SIMD, native as-simd, direct polyfill, previous SWAR lowering, and
+automatic SWAR. A [handwritten SWAR build](word-widened-mix-hand.ts)
+uses the same packed arithmetic through explicit word loads and stores.
+Set `AS_SIMD_WORD_WIDENED_SATURATION=0` to isolate the rewrite.
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/word-widened-mix
+sh corpora/saturating-mix/word-widened-mix.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: widened two-input mixes' -- \
+  sh corpora/saturating-mix/word-widened-mix.sh "$arch" measure \
+    build/twitter.min.json "$root/wago-build/wago"
+node corpora/saturating-mix/word-widened-mix-report.mjs "$arch" build/twitter.min.json
+```

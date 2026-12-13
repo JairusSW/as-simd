@@ -9,8 +9,8 @@ function pureAddress(expr) {
 function intrinsic(range, ns, method, args, type) {
     return Node.createCallExpression(Node.createPropertyAccessExpression(Node.createIdentifierExpression(ns, range), Node.createIdentifierExpression(method, range), range), type ? [Node.createNamedType(Node.createSimpleTypeName(type, range), null, false, range)] : null, args, range);
 }
-export function foldWordNarrowing(fn, injected, operation, lane, shift, averages, differences, gains = false, wrapping = false) {
-    let average = false, gain = false, wrapped = false;
+export function foldWordNarrowing(fn, injected, operation, lane, shift, options) {
+    let average = false, gain = false, wrapped = false, saturation = false;
     const references = new Map();
     walk(fn.body, expr => {
         if (expr instanceof IdentifierExpression)
@@ -33,7 +33,7 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, averages
             const store = expr instanceof CallExpression && operation(expr) === "store" && expr.args.length === 2 &&
                 pureAddress(expr.args[0]) ? expr : undefined;
             const value = store ? store.args[1] : statement instanceof ReturnStatement ? statement.value : null;
-            const folded = value && matchNarrowing(value, aliases, references, operation, lane, shift, averages, differences, gains, wrapping);
+            const folded = value && matchNarrowing(value, aliases, references, operation, lane, shift, options);
             aliases.clear();
             if (!folded)
                 continue;
@@ -50,7 +50,8 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, averages
                     statement.value = replacement;
                 block.statements.splice(index - used.size, used.size);
                 index -= used.size;
-                wrapped = true;
+                saturation ||= options.saturation === true;
+                wrapped ||= options.wrapping === true;
                 continue;
             }
             const { bytes, signed, rounding, inputs } = folded;
@@ -95,9 +96,9 @@ export function foldWordNarrowing(fn, injected, operation, lane, shift, averages
             gain ||= gainFactor !== undefined;
         }
     });
-    return { average, gain, wrapping: wrapped };
+    return { average, gain, wrapping: wrapped, saturation };
 }
-function matchNarrowing(expr, aliases, references, operation, lane, shift, averages, differences, gains, wrapping) {
+function matchNarrowing(expr, aliases, references, operation, lane, shift, { averages, differences, gains, wrapping, saturation }) {
     const reads = new Map();
     const used = new Set();
     function call(value, record = true) {
@@ -196,6 +197,25 @@ function matchNarrowing(expr, aliases, references, operation, lane, shift, avera
             !(a instanceof IdentifierExpression) || !(b instanceof IdentifierExpression))
             return;
         return { a, b, signed };
+    }
+    if (saturation) {
+        const left = call(root.args[0]), right = call(root.args[1]);
+        if (left?.args.length !== 2 || right?.args.length !== 2)
+            return;
+        const method = lane(left);
+        const add = method === `add<i${wide}>`;
+        if ((!add && method !== `sub<i${wide}>`) || lane(right) !== method)
+            return;
+        const low = operands(left.args, "low"), high = operands(right.args, "high");
+        if (!low || !high || low.signed !== signed || high.signed !== signed)
+            return;
+        const sameOrder = low.a.text === high.a.text && low.b.text === high.b.text;
+        const reversed = low.a.text === high.b.text && low.b.text === high.a.text;
+        if ((!sameOrder && !(add && reversed)) || !privateAliases() ||
+            reads.has(low.a.text) || reads.has(low.b.text))
+            return;
+        const replacement = intrinsic(root.range, "v128", add ? "add_sat" : "sub_sat", [low.a, low.b], signedness + width);
+        return { replacement, used };
     }
     function half(expr, part) {
         const outer = call(expr);
