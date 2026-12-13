@@ -8,6 +8,12 @@ const shapes = {
     mix4: [false, true, false, false],
     gp2: [true, true],
 };
+export function packedAdlerWeight16(m, even, firstPairs, pairs) {
+    const l = m.i64, k = l.const;
+    const correction = l.add(even, l.shl(firstPairs, k(3)));
+    const weighted = l.add(l.mul(correction, k(0x0001000100010001n)), l.mul(pairs, k(0x0007000500030001n)));
+    return m.i32.wrap(l.shr_u(weighted, k(48)));
+}
 export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
     const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ??
@@ -21,6 +27,8 @@ export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const byteDot = width < 128 ? adlerByteDotSchedule(m) : undefined;
     const pairWeights = (process.env["AS_SIMD_ADLER_PAIR_WEIGHTS"] ??
         (target === "arm64" && (engine === "v8" || engine === "jsc") ? "1" : "0")) === "1";
+    const gpPairWeights = (process.env["AS_SIMD_ADLER_GP_PAIR_WEIGHTS"] ??
+        (target === "arm64" && engine === "v8" ? "1" : "0")) === "1";
     const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
     const c = i.const, k = w.const;
     const get = (index) => m.local.get(index, b.i32);
@@ -96,7 +104,13 @@ export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
         };
         const lo = unpack(offset), hi = unpack(offset + 8);
         const blockSum = slot(b.i32), blockWeight = slot(b.i32);
-        body.push(m.local.set(blockSum, top(w.mul(w.add(word(lo.pairs), word(hi.pairs)), ones()))), m.local.set(blockWeight, top(w.add(w.mul(w.add(word(lo.even), word(hi.even)), ones()), w.add(w.mul(word(lo.pairs), k(0x000f000d000b0009n)), w.mul(word(hi.pairs), k(0x0007000500030001n)))))));
+        if (gpPairWeights) {
+            const pairs = slot(b.i64);
+            body.push(m.local.set(pairs, w.add(word(lo.pairs), word(hi.pairs))), m.local.set(blockSum, top(w.mul(word(pairs), ones()))), m.local.set(blockWeight, packedAdlerWeight16(m, w.add(word(lo.even), word(hi.even)), word(lo.pairs), word(pairs))));
+        }
+        else {
+            body.push(m.local.set(blockSum, top(w.mul(w.add(word(lo.pairs), word(hi.pairs)), ones()))), m.local.set(blockWeight, top(w.add(w.mul(w.add(word(lo.even), word(hi.even)), ones()), w.add(w.mul(word(lo.pairs), k(0x000f000d000b0009n)), w.mul(word(hi.pairs), k(0x0007000500030001n)))))));
+        }
         const weight = gap ? i.add(get(blockWeight), i.mul(get(blockSum), c(gap))) : get(blockWeight);
         if (compactGP) {
             body.push(addGP(gp.sum, get(blockSum)), addGP(gp.weight, weight));

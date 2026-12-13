@@ -176,3 +176,57 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: zlib forward copy' -- \
   sh corpora/zlib/forward-bulk.sh "$arch" measure "$input" "$WAGO_STREAM_RUNNER"
 node corpora/stream-cursors/report-tiles.mjs "$input" "build/zlib-forward/$arch/results"
 ```
+
+## Shared GP reductions for 16 bytes
+
+The SIMD-free transform now widens the recognized eight-byte checksum
+loop to 16 bytes on ARM64. Both halves use one set of pair weights.
+The first eight bytes have eight more units of weight, which the
+transform folds into the even-byte correction. The ordinary and
+weighted sums share the packed pair sums, using three GP multiplies
+per 16 bytes. The original eight-byte and byte loops handle the tail.
+
+V8 and Wago defer the cross-block contribution and add it back when
+the packed loop finishes. JavaScriptCore updates both Adler states per
+16 bytes. Each comparison below is the eight-byte SWAR build → the
+selected profile, in input MiB/s at 1 MiB on M4 Max. Both encoders
+use `AS_SIMD_FORWARD_WORD_BULK=1` for their forward copy.
+
+| Runtime | Complete stored-block encoder | Read-only Adler-32 |
+| --- | ---: | ---: |
+| V8 | 9,875 → **11,281** | 11,561 → **13,403** |
+| JavaScriptCore | 10,023 → **12,681** | 12,231 → **15,405** |
+| Wago | 7,521 → **9,542** | 8,824 → **11,650** |
+
+ARM64 V8 also uses the same arithmetic in the GP slice of the
+mixed SIMD/GP loop. The complete encoder went from 20,669 to
+**21,880 MiB/s** and the read-only scan from 22,235 to **24,096 MiB/s**
+against the prior mixed schedule. JavaScriptCore and Wago were near
+parity for this mixed-loop change and can select it explicitly.
+The archive includes the 64 KiB runs, a handwritten GP checksum, and
+a conventional SIMD encoder. Both module orders were measured on AC
+power with background VM and indexing activity.
+
+The build checks wrapping 32-bit arithmetic in the running states,
+maximum byte values, exact output via Node's zlib inflater, overlap,
+and preceding writes on traps. The SIMD-free modules validate with
+SIMD features disabled, and the selected builds match the timed
+modules byte for byte. [Raw samples and host snapshots](word-group-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/adler-word-group
+sh corpora/zlib/build-word-groups.sh "$arch"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/runner"
+export AS_SIMD_HALFWORD_SUITE=adler-word-group
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Adler word groups' -- \
+  sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out/results" "$out/runner/wago"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
+```
+
+Set `AS_SIMD_ADLER_WORD_GROUP=0` to select the previous eight-byte
+loop, `16` for immediate state updates, or `defer16` for deferred
+accumulation. Use `AS_SIMD_ADLER_GP_PAIR_WEIGHTS=0` or `1` to
+control the independent change to the mixed loop. For archive replay,
+extract the archive into `"$out"` in place of the timing step.

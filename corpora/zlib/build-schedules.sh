@@ -9,6 +9,7 @@ mkdir -p "$out" "$src"
 unset AS_SIMD_ENGINE
 # Keep the original group-width experiment reproducible.
 export AS_SIMD_ADLER_PAIR_WEIGHTS=0
+export AS_SIMD_ADLER_GP_PAIR_WEIGHTS=0
 cp corpora/zlib/app.ts corpora/zlib/fused.ts corpora/zlib/mixed-fused.ts "$src/"
 
 # Keep the complete original encoder around the handwritten fused block.

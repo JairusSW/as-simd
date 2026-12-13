@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+arch=$1
+for engine in v8 jsc wago; do
+  out="build/adler-word-group/$arch/$engine"
+  mkdir -p "$out"
+  for profile in plain control auto deferred hand mix-control mixed; do
+    hand=0
+    schedule=0
+    gp=0
+    set -- --disable simd --transform ./transform
+    case "$profile" in
+      plain) hand=3; set -- --enable simd ;;
+      auto) schedule=16 ;;
+      deferred) schedule=defer16 ;;
+      hand) hand=4 ;;
+      mix-control) set -- --enable simd --transform ./transform ;;
+      mixed) gp=1; set -- --enable simd --transform ./transform ;;
+    esac
+    for entry in word-group encode; do
+      file=$entry
+      if [ "$entry" = word-group ]; then file=app; fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_ADLER_WORD_GROUP="$schedule" \
+        AS_SIMD_ADLER_SCHEDULE=mix4 AS_SIMD_ADLER_SCAN_GROUPS=1 AS_SIMD_ADLER_GP_PAIR_WEIGHTS="$gp" \
+        AS_SIMD_FORWARD_WORD_BULK=1 node_modules/.bin/asc "corpora/zlib/$entry.ts" \
+          --config none -O3 --use "HAND=$hand" --exportRuntime "$@" -o "$out/$file-$profile.wasm"
+    done
+    case "$profile" in
+      plain|mix-control|mixed) ;;
+      *) wasm-tools validate --features all,-simd,-relaxed-simd "$out/app-$profile.wasm" ;;
+    esac
+  done
+  if cmp -s "$out/app-control.wasm" "$out/app-auto.wasm" ||
+     cmp -s "$out/app-control.wasm" "$out/app-deferred.wasm" ||
+     cmp -s "$out/app-auto.wasm" "$out/app-deferred.wasm" ||
+     cmp -s "$out/app-mix-control.wasm" "$out/app-mixed.wasm"; then
+    echo "Expected distinct word groups for $arch/$engine" >&2
+    exit 1
+  fi
+  node corpora/zlib/check.mjs "$out" plain control auto deferred hand mix-control mixed
+  node corpora/zlib/check-adler-scan.mjs "$out" plain control auto deferred hand mix-control mixed
+  for profile in auto deferred; do
+    node corpora/zlib/check-fused.mjs "$profile" control "$out"
+  done
+  node corpora/zlib/check-fused.mjs mixed mix-control "$out"
+  if [ "$arch" = arm64 ]; then
+    (
+      unset AS_SIMD_ADLER_WORD_GROUP AS_SIMD_ADLER_GP_PAIR_WEIGHTS AS_SIMD_ADLER_SCAN_GROUPS AS_SIMD_ADLER_SCHEDULE
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FORWARD_WORD_BULK=1 \
+        node_modules/.bin/asc corpora/zlib/word-group.ts --config none -O3 --use HAND=0 \
+          --exportRuntime --disable simd --transform ./transform -o "$out/app-default.wasm"
+      selected=deferred
+      if [ "$engine" = jsc ]; then selected=auto; fi
+      cmp "$out/app-default.wasm" "$out/app-$selected.wasm"
+      if [ "$engine" = v8 ]; then
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          node_modules/.bin/asc corpora/zlib/word-group.ts --config none -O3 --use HAND=0 \
+            --exportRuntime --enable simd --transform ./transform -o "$out/app-default-mixed.wasm"
+        cmp "$out/app-default-mixed.wasm" "$out/app-mixed.wasm"
+      fi
+    )
+  fi
+done

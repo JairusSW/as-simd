@@ -16,7 +16,7 @@ case "$action" in
           swar-auto) forward=1 ;;
         esac
         for entry in app encode; do
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FORWARD_WORD_BULK="$forward" \
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FORWARD_WORD_BULK="$forward" AS_SIMD_ADLER_WORD_GROUP=0 \
             node_modules/.bin/asc "corpora/zlib/$entry.ts" --config none "$simd" simd -O3 \
             --use HAND=0 --exportRuntime "$@" -o "$dir/$entry-$profile.wasm" -t "$dir/$entry-$profile.wat"
         done

@@ -24,6 +24,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   adler-scan) suite=adler-scan ;;
   adler-word-locals) suite=adler-word-locals ;;
   adler-bounded-dot) suite=adler-bounded-dot ;;
+  adler-word-group) suite=adler-word-group ;;
   reverse-bulk) suite=reverse-bulk ;;
   reverse-word-bulk) suite=reverse-word-bulk ;;
   pattern-fill) suite=pattern-fill ;;
@@ -39,6 +40,7 @@ case "$suite" in
   signed-uniform-saturation|uniform-clamp-levels) profiles="plain auto" ;;
   adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;
   adler-word-locals|adler-bounded-dot|adler-scan) prefix=app-; spans=2 ;;
+  adler-word-group) profiles="plain hand auto deferred mix-control mixed"; prefix=app-; spans=2 ;;
 esac
 for size do
   for order in forward reverse; do
@@ -47,7 +49,9 @@ for size do
       if [ "$runtime" = bun ]; then engine=jsc; fi
       dir="$root/$engine"
       for profile in $profiles; do
-        set -- "$dir/${prefix}control.wasm" "$dir/$prefix$profile.wasm"
+        base=control
+        if [ "$suite/$profile" = adler-word-group/mixed ]; then base=mix-control; fi
+        set -- "$dir/$prefix$base.wasm" "$dir/$prefix$profile.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
         "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 33554432 "$spans" \
           > "$out/$arch-$suite-$profile-$runtime-$order-$size.jsonl"

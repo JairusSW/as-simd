@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
-const directory = process.argv[2];
-for (const profile of ["plain", "hand", "control", "auto"]) {
+const [directory, ...profiles] = process.argv.slice(2);
+for (const profile of profiles.length ? profiles : ["plain", "hand", "control", "auto"]) {
   const wasm = readFileSync(`${directory}/app-${profile}.wasm`);
   const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, {
     env: { abort() { throw new WebAssembly.RuntimeError("AssemblyScript abort"); } },

@@ -1,9 +1,9 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, load, local } from "./byte-loop.js";
-import { groupAdler } from "./adler-groups.js";
+import { groupAdler, packedAdlerWeight16 } from "./adler-groups.js";
 import { adlerByteDotSchedule, relaxedByteDotAdd, signedByteBias } from "./dot-product.js";
 
-import { targetScheduleEnabled } from "./target.js";
+import { simdTarget, targetScheduleEnabled } from "./target.js";
 
 export function weightedBytesEnabled(): boolean {
   return targetScheduleEnabled(process.env["AS_SIMD_WEIGHTED_BYTES"], true);
@@ -68,8 +68,18 @@ export function foldWeightedBytes(
     SideEffects: { WritesMemory: number };
   };
   const slot = (t: number) => raw._BinaryenFunctionAddVar(func, t);
-  if (!(m.getFeatures() & b.Features.SIMD128))
-    return packedWeighted(m, slot, parsed.loop.name, expr, pointer, end, sum, total);
+  if (!(m.getFeatures() & b.Features.SIMD128)) {
+    const tail = packedWeighted(m, slot, loop.name, expr, pointer, end, sum, total);
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const preset = simdTarget() === "arm64"
+      ? engine === "jsc" ? "16" : engine === "v8" || engine === "wago" ? "defer16" : undefined
+      : undefined;
+    const schedule = process.env["AS_SIMD_ADLER_WORD_GROUP"] ?? preset;
+    if (schedule === "16" || schedule === "defer16") {
+      return packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule === "defer16");
+    }
+    return tail;
+  }
   const scanGroups = process.env["AS_SIMD_ADLER_SCAN_GROUPS"];
   const tunedScan = scanGroups === undefined && readOnlyGroups &&
     !(raw._BinaryenExpressionGetSideEffects(b.getFunctionInfo(func).body, m.ptr) & raw.SideEffects.WritesMemory);
@@ -207,4 +217,56 @@ function packedWeighted(
     m.if(i.and(i.lt_u(g(pointer), g(end)), i.ge_u(remain(), c(8))), fast),
     original,
   ]);
+}
+
+function packedWeighted16(
+  m: b.Module,
+  slot: (t: number) => number,
+  name: string,
+  tail: number,
+  pointer: number,
+  end: number,
+  sum: number,
+  total: number,
+  defer: boolean,
+): number {
+  const i = m.i32, l = m.i64, c = i.const, k = l.const, set = m.local.set;
+  const get = (index: number) => m.local.get(index, b.i32);
+  const word = (index: number) => m.local.get(index, b.i64);
+  const mask = () => k(0x00ff00ff00ff00ffn), ones = () => k(0x0001000100010001n);
+  const top = (value: number) => i.wrap(l.shr_u(value, k(48)));
+  const remain = () => i.sub(get(end), get(pointer));
+  const steps: number[] = [];
+  const loadPairs = (offset: number) => {
+    const input = slot(b.i64), even = slot(b.i64), pairs = slot(b.i64);
+    steps.push(
+      set(input, l.load(offset, 1, get(pointer))),
+      set(even, l.and(word(input), mask())),
+      set(pairs, l.add(word(even), l.and(l.shr_u(word(input), k(8)), mask()))),
+    );
+    return { even, pairs };
+  };
+  const a = loadPairs(0), bWord = loadPairs(8), pairs = slot(b.i64);
+  const even = l.add(word(a.even), word(bWord.even));
+  const blockWeight = packedAdlerWeight16(m, even, word(a.pairs), word(pairs));
+  const blockSum = top(l.mul(word(pairs), ones()));
+  const setup: number[] = [], finish: number[] = [];
+  const add = (index: number, value: number) => set(index, i.add(get(index), value));
+  steps.push(set(pairs, l.add(word(a.pairs), word(bWord.pairs))));
+  if (defer) {
+    const start = slot(b.i32), bytes = slot(b.i32), prior = slot(b.i32), weighted = slot(b.i32);
+    setup.push(set(start, get(pointer)), set(bytes, c(0)), set(prior, c(0)), set(weighted, c(0)));
+    steps.push(add(prior, get(bytes)), add(weighted, blockWeight), add(bytes, blockSum));
+    finish.push(
+      add(total, i.add(i.mul(i.sub(get(pointer), get(start)), get(sum)),
+        i.add(i.shl(get(prior), c(4)), get(weighted)))),
+      add(sum, get(bytes)),
+    );
+  } else {
+    steps.push(add(total, i.add(i.shl(get(sum), c(4)), blockWeight)), add(sum, blockSum));
+  }
+  const label = name + ".as-simd-packed-weighted16";
+  steps.push(add(pointer, c(16)), m.br(label, i.ge_u(remain(), c(16))));
+  const fast = m.block(null, [...setup, m.loop(label, m.block(null, steps)), ...finish]);
+  return m.block(null, [m.if(i.and(i.lt_u(get(pointer), get(end)), i.ge_u(remain(), c(16))), fast), tail]);
 }
