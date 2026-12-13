@@ -17,7 +17,9 @@ const cases = [
   ...engines.map(engine => ({
     arch: "arm64", phase: 0, engine, receipts: join(archive, "extrema-borrow", "arm64"),
   })),
-  { arch: "arm64", phase: 0, engine: "v8", receipts: join(archive, "settled-maps", "arm64", "phase-0") },
+  ...["v8", "jsc"].map(engine => ({
+    arch: "arm64", phase: 0, engine, receipts: join(archive, "settled-maps", "arm64", "phase-0"),
+  })),
   ...engines.map(engine => ({
     arch: "x64", engine,
     receipts: join(archive, "deployment", engine === "wago" ? "ryzen-wago-current" : "a4da7f94", "x64"),
