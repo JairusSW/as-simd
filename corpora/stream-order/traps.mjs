@@ -127,6 +127,13 @@ for (const name of Object.keys(variants[0]).filter(
         cases.push([[1, 1, windowSize - 16 * 4097 + 1], 4097, layout]);
       }
     }
+    if (largeGroups && name === "intersectBitmap") {
+      for (const [dst, left, right] of [[1, 1, 140005], [140005, 1, 140005],
+        [1, 1, 17], [17, 17, 1], [1, 1, windowSize - 16 * 4097 + 1]]) {
+        for (const layout of ["identity-mask", "identity-mask-tail", "identity-mask-probes"])
+          cases.push([[dst, left, right], 4097, layout]);
+      }
+    }
     if (largeGroups && ["pcmMagnitude", "lumaBrightness", "thresholdImage"].includes(name)) {
       cases.push([[1, 1, 140005], 4097, "fixed-point-tail"]);
       const end = windowSize - 4097 * 16;
@@ -174,6 +181,17 @@ for (const name of Object.keys(variants[0]).filter(
           region.fill(0, offset, offset + (count >>> 2) * 48);
       } else if (sparse === "fixed-point-tail") {
         region.fill(name === "lumaBrightness" ? 255 : 0, offsets[1], offsets[1] + (count >>> 3) * 112);
+      } else if (typeof sparse === "string" && sparse.startsWith("identity-mask")) {
+        const mask = offsets[0] === offsets[1] ? offsets[2] : offsets[1];
+        if (sparse === "identity-mask-probes") {
+          for (const quarter of [0, 1, 2, 3]) {
+            const sample = mask + quarter * (count >>> 2) * 16;
+            region.fill(255, sample, sample + 16);
+          }
+        } else {
+          const neutral = sparse === "identity-mask-tail" ? (count >>> 3) * 112 : count * 16;
+          region.fill(255, mask, mask + neutral);
+        }
       } else if (sparse) {
         for (const offset of offsets.slice(1)) {
           // Keep the first group active, then force the skip check to

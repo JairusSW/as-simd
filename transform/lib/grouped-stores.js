@@ -101,7 +101,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (neutralUpdate) {
         const value = b.getExpressionInfo(store.value);
         const pcm = value.id === b.BinaryId && [b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op);
-        const bitmap = value.id === b.BinaryId && [b.AndNotVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
+        const bitmap = value.id === b.BinaryId && [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
             b.getExpressionId(value.left) === b.LoadId && b.getExpressionId(value.right) === b.LoadId;
         if (!pcm && (kind !== "neutral-update" || !bitmap && bitwiseLoads(store.value, true) !== 3))
             return 0;
@@ -115,6 +115,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const update = skipUnchanged && !fixed ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
     if (skipUnchanged && !update && !fixed)
         return 0;
+    const allOnes = fixed?.test === "saturated" || (update !== undefined &&
+        b.getExpressionInfo(store.value).op === b.AndVec128);
     const reads = new Map();
     let loadCount = 0;
     let operations = 0;
@@ -304,7 +306,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const prefix = [];
     let lastPair = [];
     if (update || fixed) {
-        const changed = anyChanged(m, deltas.map(delta => m.local.get(delta, b.v128)), fixed);
+        const changed = anyChanged(m, deltas.map(delta => m.local.get(delta, b.v128)), allOnes, fixed);
         if (denseStreak === undefined) {
             bodySchedule.push(...compute, m.if(changed, m.block(null, stores)));
         }
@@ -430,14 +432,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             sampleDelta = offset => {
                 const input = m.v128.load(0, 1, m.i32.add(get(dst), offset));
                 if (fixed.test !== "compare")
-                    return anyChanged(m, [input], fixed);
+                    return anyChanged(m, [input], allOnes, fixed);
                 const original = m.local.tee(slot, input, b.v128);
                 const result = fixedPointResult(m, fixed, m.local.get(slot, b.v128));
                 return m.v128.any_true(m.v128.xor(original, result));
             };
         }
         else if (deltaPointer !== undefined) {
-            sampleDelta = offset => m.v128.any_true(m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset)));
+            sampleDelta = offset => anyChanged(m, [m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset))], allOnes);
         }
         else if (update) {
             const position = raw._BinaryenFunctionAddVar(func, b.i32);
@@ -445,7 +447,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             sampleDelta = offset => {
                 const sample = b.getExpressionInfo(indexed.rewriteStore(m.copyExpression(body[0])));
                 const { delta } = sparseOperands(m, sample.value, update);
-                return m.block(null, [m.local.set(position, offset), m.v128.any_true(delta)], b.i32);
+                return m.block(null, [m.local.set(position, offset), anyChanged(m, [delta], allOnes)], b.i32);
             };
         }
         else
@@ -507,8 +509,8 @@ function fixedPointResult(m, map, input) {
     }
     return map.test === "abs8" ? m.i8x16.abs(input) : m.i16x8.abs(input);
 }
-function anyChanged(m, values, fixed) {
-    if (fixed?.test === "saturated") {
+function anyChanged(m, values, allOnes, fixed) {
+    if (allOnes) {
         return m.v128.any_true(m.v128.not(values.reduce((a, b) => m.v128.and(a, b))));
     }
     let combined = values.reduce((a, b) => m.v128.or(a, b));
@@ -532,7 +534,7 @@ function sparseUpdate(expr, dst, dynamicAlias) {
     const value = b.getExpressionInfo(expr);
     if (value.id !== b.BinaryId)
         return;
-    const eitherOperand = [b.OrVec128, b.XorVec128, b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
+    const eitherOperand = [b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
         b.AddSatSVecI8x16, b.AddSatUVecI8x16, b.AddSatSVecI16x8, b.AddSatUVecI16x8].includes(value.op);
     const leftOperand = [b.AndNotVec128, b.SubVecI8x16, b.SubVecI16x8, b.SubVecI32x4, b.SubVecI64x2,
         b.SubSatSVecI8x16, b.SubSatUVecI8x16, b.SubSatSVecI16x8, b.SubSatUVecI16x8].includes(value.op);

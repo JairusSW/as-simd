@@ -135,7 +135,7 @@ export function groupVectorStores(
   if (neutralUpdate) {
     const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
     const pcm = value.id === b.BinaryId && [b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op);
-    const bitmap = value.id === b.BinaryId && [b.AndNotVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
+    const bitmap = value.id === b.BinaryId && [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
       b.getExpressionId(value.left) === b.LoadId && b.getExpressionId(value.right) === b.LoadId;
     if (!pcm && (kind !== "neutral-update" || !bitmap && bitwiseLoads(store.value, true) !== 3)) return 0;
   }
@@ -146,6 +146,8 @@ export function groupVectorStores(
   const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
   const update = skipUnchanged && !fixed ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
   if (skipUnchanged && !update && !fixed) return 0;
+  const allOnes = fixed?.test === "saturated" || (update !== undefined &&
+    (b.getExpressionInfo(store.value) as b.BinaryInfo).op === b.AndVec128);
 
   const reads = new Map<number, number>();
   let loadCount = 0;
@@ -352,7 +354,7 @@ export function groupVectorStores(
   let lastPair: number[] = [];
   if (update || fixed) {
     // The span guard accounts for memory accesses bypassed by the test.
-    const changed = anyChanged(m, deltas.map(delta => m.local.get(delta, b.v128)), fixed);
+    const changed = anyChanged(m, deltas.map(delta => m.local.get(delta, b.v128)), allOnes, fixed);
     if (denseStreak === undefined) {
       bodySchedule.push(...compute, m.if(changed, m.block(null, stores)));
     } else {
@@ -480,20 +482,20 @@ export function groupVectorStores(
       const slot = raw._BinaryenFunctionAddVar(func, b.v128);
       sampleDelta = offset => {
         const input = m.v128.load(0, 1, m.i32.add(get(dst), offset));
-        if (fixed.test !== "compare") return anyChanged(m, [input], fixed);
+        if (fixed.test !== "compare") return anyChanged(m, [input], allOnes, fixed);
         const original = m.local.tee(slot, input, b.v128);
         const result = fixedPointResult(m, fixed, m.local.get(slot, b.v128));
         return m.v128.any_true(m.v128.xor(original, result));
       };
     } else if (deltaPointer !== undefined) {
-      sampleDelta = offset => m.v128.any_true(m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset)));
+      sampleDelta = offset => anyChanged(m, [m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset))], allOnes);
     } else if (update) {
       const position = raw._BinaryenFunctionAddVar(func, b.i32);
       const indexed = new EndIndexedAddresses(m, strides, position);
       sampleDelta = offset => {
         const sample = b.getExpressionInfo(indexed.rewriteStore(m.copyExpression(body[0]))) as b.StoreInfo;
         const { delta } = sparseOperands(m, sample.value, update);
-        return m.block(null, [m.local.set(position, offset), m.v128.any_true(delta)], b.i32);
+        return m.block(null, [m.local.set(position, offset), anyChanged(m, [delta], allOnes)], b.i32);
       };
     } else throw new Error("Sparse update without a source");
     const active = probes.map(sampleDelta).reduce((a, b) => m.i32.add(a, b));
@@ -570,9 +572,9 @@ function fixedPointResult(m: b.Module, map: FixedPointMap, input: number): numbe
   return map.test === "abs8" ? m.i8x16.abs(input) : m.i16x8.abs(input);
 }
 
-function anyChanged(m: b.Module, values: number[], fixed?: FixedPointMap): number {
-  if (fixed?.test === "saturated") {
-    // Unsigned saturating addition leaves an all-255 group untouched.
+function anyChanged(m: b.Module, values: number[], allOnes: boolean, fixed?: FixedPointMap): number {
+  if (allOnes) {
+    // All ones leaves AND unchanged and marks a fully saturated byte group.
     return m.v128.any_true(m.v128.not(values.reduce((a, b) => m.v128.and(a, b))));
   }
   let combined = values.reduce((a, b) => m.v128.or(a, b));
@@ -598,7 +600,7 @@ function sparseOperands(m: b.Module, expr: number, update: SparseUpdate) {
 function sparseUpdate(expr: number, dst: number, dynamicAlias: boolean): SparseUpdate | undefined {
   const value = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (value.id !== b.BinaryId) return;
-  const eitherOperand = [b.OrVec128, b.XorVec128, b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
+  const eitherOperand = [b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
     b.AddSatSVecI8x16, b.AddSatUVecI8x16, b.AddSatSVecI16x8, b.AddSatUVecI16x8].includes(value.op);
   const leftOperand = [b.AndNotVec128, b.SubVecI8x16, b.SubVecI16x8, b.SubVecI32x4, b.SubVecI64x2,
     b.SubSatSVecI8x16, b.SubSatUVecI8x16, b.SubSatSVecI16x8, b.SubSatUVecI16x8].includes(value.op);
