@@ -23,20 +23,24 @@ handwritten, and Wago module hashes.
 
 ## M4 Max results
 
-### Settled-map revision, V8 at 64 KiB
+### Settled-map revision, V8
 
-The first completed comparison at `7df9c680` covers all 24 programs at
-phase zero. These are input MiB/s. Each speedup comes from its own
-paired samples in both module orders.
+The V8 comparison at `7df9c680` covers all 24 programs at phase zero.
+These are geometric means in input MiB/s. Each speedup comes from its
+own paired samples in both module orders.
 
-| Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR |
-| ---: | ---: | ---: | ---: | ---: |
-| 20,039 | 27,448 | 54,161 | 109 | 12,471 |
+| Input | Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 64 KiB | 20,039 | 27,448 | 54,161 | 109 | 12,471 |
+| 1 MiB | 18,792 | 25,399 | 47,324 | 112 | 12,737 |
 
-The SIMD profile reached 2.70× plain SIMD and 1.98× handwritten SIMD.
-Eleven programs reached 1.5× plain SIMD and 22 matched or exceeded
-handwritten SIMD. The optimized SWAR profile reached 115.47× the
-direct polyfill. The M4 Max ran on battery with the VM active.
+The SIMD profile reached 2.70× plain SIMD and 1.98× handwritten SIMD
+at 64 KiB, and 2.52× plain SIMD and 1.89× handwritten SIMD at 1 MiB.
+Eleven programs reached 1.5× plain SIMD at each size. The optimizer
+matched or exceeded handwritten SIMD on 22 programs at 64 KiB and
+all 24 at 1 MiB. Luma blend reached 0.93× plain SIMD at 1 MiB.
+Optimized SWAR reached 115.47× the direct polyfill at 64 KiB and
+113.69× at 1 MiB. The M4 Max ran on battery with the VM active.
 [Manifest, raw samples and per-program rates](results/settled-maps/arm64/phase-0).
 
 ### Equal-input shortcut
