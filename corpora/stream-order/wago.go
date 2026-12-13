@@ -656,6 +656,14 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
+	if value := os.Getenv("AS_SIMD_COHORT_ROUND_BYTES"); value != "" && len(os.Args) == 6 && os.Args[5] == "current-cohort" {
+		roundBytes, err := strconv.Atoi(value)
+		must(err)
+		if roundBytes < length || roundBytes > 1073741824 {
+			panic("cohort round byte count must cover the sample and fit in 1 GiB")
+		}
+		calls = roundBytes / length
+	}
 	if hashFallback {
 		calls = 4194304 / length
 	}

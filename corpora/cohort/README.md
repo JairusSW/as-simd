@@ -211,6 +211,34 @@ ran on AC with an active background VM.
 
 ## Direct polyfill and optimized SWAR
 
+### ARM64 refresh with whole-word min/max
+
+All 24 programs passed output parity across the five build profiles.
+This capture fixed buffer phase at zero and used 4 MiB of input per
+timing round. The five columns are geometric means in MiB/s for 64 KiB
+calls on M4 Max.
+
+| Runtime | Direct polyfill | Optimized SWAR | Plain SIMD | Handwritten SIMD | SIMD-enabled as-simd |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 108 | 11,089 | 19,891 | 26,298 | 53,301 |
+| JavaScriptCore | 129 | 11,546 | 17,640 | 34,710 | 52,422 |
+| Wago | 91 | 8,560 | 12,395 | 23,890 | 33,168 |
+
+The SIMD-enabled builds reached 2.68×, 2.97×, and 2.68× plain SIMD.
+The optimized SWAR builds reached 101.89×, 89.98×, and 94.09× the
+object-backed polyfill in their own paired comparisons. The SIMD
+module hashes match the preceding native capture. The host snapshots
+record background VM and desktop activity.
+[Manifest and samples](results/extrema-borrow/arm64) ·
+[Targeted min/max results](../byte-windows#minmax-with-whole-word-subtraction).
+
+For this capture and archive replay, use the commands below with
+`AS_SIMD_COHORT_SWAR=1`, `AS_SIMD_COHORT_ROUND_BYTES=4194304`, and
+`AS_SIMD_BUFFER_PHASE=0`. Pass `65536` as the final argument to both
+`measure.sh` and `report.mjs`.
+
+### Earlier comparison
+
 Set `AS_SIMD_COHORT_SWAR=1` for the build and capture to add four SIMD-free
 modules. The `polyfill` module uses as-simd's compatibility implementation
 with optimizer rewrites disabled. Each `swar-<engine>` module enables the

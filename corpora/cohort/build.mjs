@@ -10,6 +10,7 @@ const asc = "node_modules/.bin/asc";
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
 const equalInputs = process.env.AS_SIMD_BULK_EQUAL_INPUTS;
+const extremaBorrow = process.env.AS_SIMD_WORD_EXTREMA_BORROW;
 const engines = ["v8", "jsc", "wago"];
 const profiles = ["plain", "hand", ...engines];
 if (process.env.AS_SIMD_COHORT_SWAR === "1") profiles.push("polyfill", ...engines.map(engine => "swar-" + engine));
@@ -23,6 +24,7 @@ for (const profile of profiles) {
   const profileEnv = polyfill ? { ...env, AS_SIMD_OPTIMIZE: "0" } : automatic ? {
     ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: profile.replace(/^swar-/, ""),
     ...(equalInputs === undefined ? {} : { AS_SIMD_BULK_EQUAL_INPUTS: equalInputs }),
+    ...(extremaBorrow === undefined ? {} : { AS_SIMD_WORD_EXTREMA_BORROW: extremaBorrow }),
   } : env;
   execFileSync(asc, [source, "--config", "none", scalar ? "--disable" : "--enable", "simd", "-O3", "--exportRuntime",
     ...(automatic ? ["--transform", "./transform"] : []), "-o", paths[profile]], {

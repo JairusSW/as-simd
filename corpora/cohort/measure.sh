@@ -16,6 +16,7 @@ case "$engine" in
 esac
 mkdir -p "$out"
 sizes="$*"
+round_bytes=${AS_SIMD_COHORT_ROUND_BYTES:-33554432}
 for size in $sizes; do
   for order in forward reverse; do
     if [ "$engine" = wago ]; then
@@ -32,7 +33,7 @@ for size in $sizes; do
       esac
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       receipt="$out/$engine-$profile-$order-$size.jsonl"
-      "$runtime" corpora/applications/run.mjs "$@" "$payload" "$size" 33554432 > "$receipt"
+      "$runtime" corpora/applications/run.mjs "$@" "$payload" "$size" "$round_bytes" > "$receipt"
     done
   done
 done

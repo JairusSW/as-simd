@@ -7,6 +7,8 @@ import { gunzipSync } from "node:zlib";
 const [arch, payload, receipts, engine, ...requestedSize] = process.argv.slice(2);
 assert.ok(["v8", "jsc", "wago"].includes(engine));
 const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
+const roundBytes = Number(process.env.AS_SIMD_COHORT_ROUND_BYTES ?? 33554432);
+assert.ok(Number.isSafeInteger(roundBytes) && roundBytes >= 16 && roundBytes <= 1073741824);
 const phase = phaseText === undefined ? undefined : Number(phaseText);
 assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase < 64 && String(phase) === phaseText));
 const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
@@ -49,7 +51,7 @@ const geo = values => Math.exp(values.reduce((acc, x) => acc + Math.log(x), 0) /
 
 for (const sizeText of stocks) {
   const size = Number(sizeText);
-  const calls = Math.floor(33554432 / size);
+  const calls = Math.floor(roundBytes / size);
   assert.ok(Number.isInteger(size) && size >= 16 && size % 16 === 0 && calls >= 1);
   const throughput = (a, b, units) => size * calls * units / (1048576 * Math.sqrt(a * b));
   let kernels;
@@ -126,6 +128,7 @@ for (const sizeText of stocks) {
     .map(key => [key, geo(kernels.map(row => row[key]))]));
   console.log(JSON.stringify({
     arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase,
+    roundBytes: process.env.AS_SIMD_COHORT_ROUND_BYTES === undefined ? undefined : roundBytes,
     summary: { ...summary,
       at130: kernels.filter(row => row.vsPlain >= 1.3).length,
       at150: kernels.filter(row => row.vsPlain >= 1.5).length,
