@@ -8,7 +8,8 @@ const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar";
-const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar";
+const lookup = process.argv[4] === "lookup";
+const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar" || lookup;
 const packed = dot || convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputHash = hash(join(out, convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
@@ -25,6 +26,8 @@ const divisor = new Map(convert ? [
 ]);
 if (swar)
   for (const key of divisor.keys()) if (!key.endsWith("Decode")) divisor.delete(key);
+if (lookup)
+  for (const key of divisor.keys()) if (!key.endsWith("Decode") || key === "fp16Decode") divisor.delete(key);
 function median(samples) {
   assert.equal(samples.length, 9);
   assert.ok(samples.every(value => value > 0 && Number.isFinite(value)));
@@ -53,6 +56,7 @@ for (const size of [65536, 1048576]) {
             assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
             assert.equal(row.size, size);
             assert.equal(row.calls, calls);
+            if (lookup) assert.equal(row.bufferPhase, 0);
             assert.equal(row.medianNS, median(row.samplesNS));
             return row.medianNS / 1e6;
           }
@@ -63,6 +67,7 @@ for (const size of [65536, 1048576]) {
           assert.deepEqual(row.moduleSha256, j ? hashes.toReversed() : hashes);
           assert.equal(row.length, size);
           assert.equal(row.callsPerRound, calls);
+          if (lookup) assert.deepEqual(row.bufferPhases, [0, 0]);
           return median(row.samples.map(pair => pair[i ^ j]));
         });
         return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));

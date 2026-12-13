@@ -498,6 +498,9 @@ func main() {
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"fp4Encode", "e2m3Encode", "e3m2Encode", "e4m3Encode", "e5m2Encode", "fp16Encode",
 				"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode", "fp16Decode"}
+		case "float-formats-lookup":
+			profiles = []string{"prior", "packed"}
+			kernels = []string{"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
 		case "xxh-stripe":
 			profiles = []string{"bench-plain", "bench-control", "bench-hand", "bench-preload", "bench-unroll2", "bench-unroll4", "bench-premultiply", "bench-gp-vector-load", "bench-auto", "bench-auto4"}
 			kernels = []string{"xxh64"}
@@ -678,7 +681,8 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if len(os.Args) == 6 && (os.Args[5] == "word-midpoints" || os.Args[5] == "float-formats-convert") {
+	if len(os.Args) == 6 && (os.Args[5] == "word-midpoints" || os.Args[5] == "float-formats-convert" ||
+		os.Args[5] == "float-formats-lookup") {
 		calls = 4194304 / length
 	}
 	if value := os.Getenv("AS_SIMD_COHORT_ROUND_BYTES"); value != "" && len(os.Args) == 6 && (os.Args[5] == "current-cohort" || os.Args[5] == "word-scratch-cohort") {

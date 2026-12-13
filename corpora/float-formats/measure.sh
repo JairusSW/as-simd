@@ -26,8 +26,12 @@ case "${2:-}" in
     candidate=packed
     input="$out/dot-input.bin"
     ;;
-  convert|convert-swar)
+  convert|convert-swar|lookup)
     suite=float-formats-convert
+    if [ "$2" = lookup ]; then
+      suite=float-formats-lookup
+      export AS_SIMD_BUFFER_PHASE=0
+    fi
     modules="$out/$2"
     results="$out/$2-results"
     base=prior

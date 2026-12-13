@@ -197,8 +197,8 @@ point. It checks both FP8 overflow modes and checks decoded NaN
 payloads by inspecting the actual bits in memory. The tail tests
 use valid input or output spans ending at the linear memory boundary.
 
-The paired capture compares each build mode with the same mode at
-`a184ba6f`. It uses a deterministic FP32 fixture with varying signs,
+The paired capture compares conversion revision `e0c993ec` with the
+same build mode at `a184ba6f`. It uses a deterministic FP32 fixture with varying signs,
 exponents, and mantissas. Decoders interpret those bytes as the
 encoded input. Throughput counts the source bytes of each operation.
 
@@ -231,3 +231,41 @@ The FP16 decoder reads 512 KiB and produces 1 MiB of FP32. The M4
 was on AC power with active background processes.
 [All SIMD rates](results/arm64-convert.jsonl), [all SIMD-free rates](results/arm64-convert-swar.jsonl),
 [raw samples](results/arm64-convert.tar.gz).
+
+#### SIMD-free FP6 and FP8 lookup decoding
+
+FP6 and FP8 values fit in the upper half of an FP32 word. The
+SIMD-free decoder loads those bits from four magnitude tables
+totaling 640 bytes, restores the lane signs, and writes two FP32
+results per store. Infinity encodings and quiet NaN payloads use
+the same bits as the scalar decoder. The SIMD benchmark module
+remains byte-identical to the bulk conversion capture.
+
+The phase-matched comparison uses the grouped scalar decoder from
+`cdafac45` and pins the input buffer phase at zero. Its build
+validates SIMD-free WebAssembly before timing.
+
+At the larger size, the four-format geometric mean improved 3.20×
+on V8, 3.77× on JavaScriptCore, and 3.26× on Wago. Every runtime and
+format improved at both sizes. M4 Max rates below are MiB/s of
+encoded input, with the paired improvements in parentheses.
+
+| Decode format | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP6 E2M3 | 1,377 (4.33×) | 1,728 (5.31×) | 1,064 (3.93×) |
+| FP6 E3M2 | 1,375 (3.25×) | 1,682 (3.87×) | 1,078 (3.21×) |
+| FP8 E4M3FN | 1,941 (2.92×) | 2,328 (3.36×) | 1,475 (3.26×) |
+| FP8 E5M2 | 1,923 (2.55×) | 2,433 (2.92×) | 1,409 (2.75×) |
+
+FP6 reads 192 KiB, and FP8 reads 256 KiB per call. The lookup
+benchmark module grew from 9,201 to 10,155 bytes.
+[Paired rates](results/arm64-lookup.jsonl), [raw samples and host snapshot](results/arm64-lookup.tar.gz).
+
+```sh
+npm run test:float
+sh corpora/float-formats/build-convert.sh lookup
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float lookup' -- \
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago lookup
+node corpora/float-formats/report.mjs build/float-formats/lookup-results arm64 lookup
+```
