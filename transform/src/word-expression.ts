@@ -734,7 +734,9 @@ export function lowerWordExpressions(
   const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
     (packedCore ? "1" : "0")) === "1";
   const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
-    ((target === "x64" || target === "arm64") && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : "0");
+    ((target === "x64" || target === "arm64") && wordProfileEnabled("AS_SIMD_WORD_SIGNED_SATURATION") ? "1" : undefined);
+  const tuneSignedSaturation = tunedByteRouting && target === "arm64" &&
+    process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined;
   const byteExtremaSetting = process.env["AS_SIMD_WORD_BYTE_EXTREMA"];
   const borrowPreset = speedBuild && target === "arm64"
     ? engine === "jsc" ? "1" : engine === "v8" || engine === "wago" ? "shift" : undefined
@@ -1111,6 +1113,7 @@ export function lowerWordExpressions(
         `${prefix}.multiplyBroadcast(${operands.join(", ")})`;
       let budget = 32, helperBudget = 96;
       let vectorOps = 0;
+      let saturatingStore: string | undefined;
       let expandedVectorHelper = false;
       let priorResult: string | undefined;
       let usedPrior = false;
@@ -1590,6 +1593,20 @@ export function lowerWordExpressions(
             const comparison = packedComparisons && /^(lt|le|gt|ge)<([iu](8|16|32))>$/.exec(method);
             const bound = comparison ? terms.findIndex(term => literalSplat(term, comparison[3])) : -1;
             let helper = "lane." + method;
+            const signedSat = /^(add|sub)_sat<i(?:8|16)>$/.test(method);
+            const directSatStore = signedSat && store && !offsetStore && !wide && expr === node.args[1] && satBound < 0;
+            // Keep the branchless clamp for byte lanes and for Wago
+            // halfword subtraction, where heavily clipped input lost throughput.
+            const preferStore = directSatStore && method.endsWith("<i16>") &&
+              (!subtractSat || engine !== "wago") &&
+              terms.every(term => term instanceof CallExpression && operation(term) === "load" && term.args.length === 1);
+            const satSchedule = signedSaturation ?? (tuneSignedSaturation ? preferStore ? "store" : "1" : "0");
+            if (satSchedule === "store" && directSatStore) {
+              const type = method.slice(method.indexOf("<") + 1, -1);
+              saturatingStore = `${prefix}.saturatingSigned<${type}, ${subtractSat ? "bool" : "i32"}, i32, bool>(${operands.join(", ")}, p0);`;
+              mapLoads = undefined;
+              return undefined;
+            }
             if (packedPairwiseSums && /^extadd_pairwise<[iu](8|16)>$/.test(method))
               helper = method.replace("extadd_pairwise", "pairwiseSum");
             if (narrow32 === "1" && (method === "narrow<i32>" || method === "narrow<u32>")) {
@@ -1601,11 +1618,12 @@ export function lowerWordExpressions(
               helper = method.replace("sub_sat", "saturatingSubtractUnsigned");
             if (packedCore && /^abs<i(?:8|16|32)>$/.test(method))
               helper = method.replace("abs", "absolute");
-            if ((signedSaturation === "1" || signedSaturation === "branch") &&
-                /^(add|sub)_sat<i(?:8|16)>$/.test(method)) {
+            if (signedSat && ["1", "branch", "split", "store"].includes(satSchedule)) {
               const type = method.slice(method.indexOf("<") + 1, -1);
               const operationType = method.startsWith("sub") ? "bool" : "i32";
-              helper = `saturatingSigned<${type}, ${operationType}, ${signedSaturation === "branch" ? "bool" : "i32"}>`;
+              helper = satSchedule === "split"
+                ? `saturatingSignedSplit<${type}, ${operationType}>`
+                : `saturatingSigned<${type}, ${operationType}, ${satSchedule === "branch" ? "bool" : "i32"}>`;
             }
             if (borrow && (byteExtremum || minMax))
               helper = `borrowExtrema<${minMax ? minMax[2] : "u8"}, ${method.startsWith("max") ? "bool" : "i32"}, ${borrow}>`;
@@ -1729,14 +1747,14 @@ export function lowerWordExpressions(
       } else {
         result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]));
       }
-      if (!result || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
+      if ((!result && !saturatingStore) || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
           (previous && !usedPrior)) return;
       if (floats?.hasValues && tuneFloat && !floats.reusedArithmetic) {
         rewrite(node, previous, reuse, packed, pairInput, false);
         return;
       }
       floats?.publish();
-      let storeInstruction = `${prefix}.write(p0, ${result}lo, ${result}hi);`;
+      let storeInstruction = saturatingStore ?? `${prefix}.write(p0, ${result}lo, ${result}hi);`;
       if (store && offsetStore) {
         if (storeOffset !== undefined) {
           // The high store must pass before the low half can change. Both
@@ -1764,7 +1782,7 @@ export function lowerWordExpressions(
         args.push(Node.createIdentifierExpression(slot, node.range));
         argTypes.push(prefix + ".Vector | null");
       }
-      const window = !wide && windows && store && wordWindow(node.args[1], injected);
+      const window = !wide && windows && store && result && wordWindow(node.args[1], injected);
       const rangeCall = range &&
         `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
       const scalarType = sumHelper?.returnType ?? laneRead?.type;
@@ -1779,8 +1797,8 @@ export function lowerWordExpressions(
           laneRead.type === "f64" ? `reinterpret<f64>(${bits})` : `${scalarType}(${bits})`;
       }
       const body = [
-        ...(wide ? [widerWindowStore(wide, prefix, result, storeInstruction, windowMode === "wide-load", borrow)] :
-          window ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1", borrow)] : []),
+        ...(wide && result ? [widerWindowStore(wide, prefix, result, storeInstruction, windowMode === "wide-load", borrow)] :
+          window && result ? [windowStore(window, prefix, result, storeInstruction, windowMode === "1", borrow)] : []),
         ...steps,
         store
           ? storeInstruction
@@ -1818,7 +1836,7 @@ export function lowerWordExpressions(
       );
       node.args = args;
       node.typeArguments = null;
-      if (mapLoads?.length && !window)
+      if (mapLoads?.length && !window && result)
         mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction,
           result, signedSaturation: mapSignedSaturation });
       if (store && automaticHelpers && expandedVectorHelper) automaticWordStores = true;

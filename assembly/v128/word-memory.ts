@@ -556,8 +556,8 @@ export { v128_swar as lane } from "./fallback";
   return ((wrapped ^ overflow) & ~clearLow) | (positive - (positive >> shift));
 }
 
-@inline export function saturatingSigned<T, Subtract, LikelyInRange>(
-  aLo: u64, aHi: u64, bLo: u64, bHi: u64,
+@inline export function saturatingSigned<T, Subtract, LikelyInRange, Store = void>(
+  aLo: u64, aHi: u64, bLo: u64, bHi: u64, dst: usize = 0,
 ): u64 {
   const top: u64 = sizeof<T>() == 1 ? 0x8080808080808080 : 0x8000800080008000;
   const shift = <i32>sizeof<T>() * 8 - 1;
@@ -570,14 +570,48 @@ export { v128_swar as lane } from "./fallback";
   let hi = rawHi ^ ((isBoolean<Subtract>() ? ~signsHi : signsHi) & top);
   const overflowLo = (aLo ^ rawLo) & (isBoolean<Subtract>() ? signsLo : ~signsLo) & top;
   const overflowHi = (aHi ^ rawHi) & (isBoolean<Subtract>() ? signsHi : ~signsHi) & top;
+  // Keep the common store on the fast path, with no result merge.
+  if (isBoolean<Store>() && (overflowLo | overflowHi) == 0) {
+    publishLanePair<T>(lo, hi);
+    write(dst, lo, hi);
+    return lo;
+  }
   if (!isBoolean<LikelyInRange>() || (overflowLo | overflowHi) != 0) {
     lo = clampSignedWord(lo, aLo, overflowLo, shift);
     hi = clampSignedWord(hi, aHi, overflowHi, shift);
   }
-  if (sizeof<T>() == 1) remember_i8x16_high(hi);
-  else remember_i16x8_high(hi);
-  return v128_swar(lo, hi);
+  const result = publishLanePair<T>(lo, hi);
+  if (isBoolean<Store>()) write(dst, lo, hi);
+  return result;
 }
+
+@inline function splitSignedSaturationWord<T, Subtract>(a: u64, b: u64): u64 {
+  const top = laneTop<T>();
+  const shift = sizeof<T>() * 8 - 1;
+  const raw = isBoolean<Subtract>() ? (a | top) - (b & ~top) : (a & ~top) + (b & ~top);
+  // The guard bit records low-bit carry (addition) or no borrow
+  // (subtraction). Complementing the second sign makes the truth table
+  // identical for both operations.
+  const otherSign = isBoolean<Subtract>() ? ~b : b;
+  const both = a & otherSign;
+  const either = a | otherSign;
+  const positive = raw & ~either & top;
+  const negative = both & ~raw & top;
+  const setLow = positive - (positive >> shift);
+  const clearLow = negative - (negative >> shift);
+  // The saturated sign is set for two negative operands, or for mixed
+  // signs with a clear guard bit. Only the low bits need clamp masks.
+  const sign = (both | (either & ~raw)) & top;
+  return ((raw | setLow) & ~(clearLow | top)) | sign;
+}
+
+@inline export function saturatingSignedSplit<T, Subtract>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
+  return publishLanePair<T>(
+    splitSignedSaturationWord<T, Subtract>(aLo, bLo),
+    splitSignedSaturationWord<T, Subtract>(aHi, bHi),
+  );
+}
+
 
 /** The guarded subtraction supplies a borrow in each byte's low seven bits.
  * Different top bits decide the comparison by themselves. */
