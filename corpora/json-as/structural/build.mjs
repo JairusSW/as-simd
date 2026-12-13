@@ -7,6 +7,7 @@ import { scheduleSparseEvents } from "./sparse-events.mjs";
 import { jsonStructuralWordHelpers } from "../../../transform/lib/json-structural-words.js";
 
 const [arch, stage] = process.argv.slice(2);
+const childStage = stage === "prefix" || stage === "prefix-select";
 assert.ok(["arm64", "x64"].includes(arch));
 const out = resolve("build/json-structural");
 const root = resolve(process.env.JSON_AS_DIR ?? "../json-as");
@@ -27,6 +28,11 @@ const archive = execFileSync("git", [
 execFileSync("tar", ["-x", "-C", upstream], { input: archive });
 if (!existsSync(upstream + "/node_modules")) symlinkSync(root + "/node_modules", upstream + "/node_modules");
 copyFileSync(source + "/entry.ts", fixture + "/index.ts");
+if (childStage) {
+  copyFileSync(source + "/children.ts", fixture + "/children.ts");
+  writeFileSync(fixture + "/index.ts",
+    readFileSync(fixture + "/index.ts", "utf8") + 'export { scanChildren, checkChildren } from "./children";\n');
+}
 const path = upstream + "/assembly/util/scanValueEndSimd.ts";
 const original = readFileSync(path, "utf8");
 const dispatcherPath = upstream + "/assembly/index.ts";
@@ -54,6 +60,8 @@ const profiles = stage === "words" ? ["words", "default-words"] :
   stage === "depth" ? ["plain", "auto-bits", "auto-depth"] :
   stage === "half" ? ["plain", "shipping", "auto-half"] :
   stage === "half-tail" ? ["plain", "shipping", "auto-half-tail", "default"] :
+  stage === "prefix" ? ["plain", "default", "auto-half-prefix", "auto-half-prefix-first"] :
+  stage === "prefix-select" ? ["plain", "default", "auto-half-prefix-select"] :
   stage === "late-events" ? ["plain", "default", "classify", "auto-late", "auto-lut", "shipping"] :
   stage === "classify" ? ["classify", "auto-classify"] :
   stage === "auto-sparse" ? ["plain", "control", "sparse", "auto-sparse", "default"] :
@@ -82,7 +90,7 @@ try {
       original);
     const common = mode === "plain" || noSimd;
     for (const engine of common ? ["v8"] : ["v8", "jsc", "wago"]) {
-      const dir = out + "/" + arch + "/" + engine;
+      const dir = out + (childStage ? "/prefix/" : "/") + arch + "/" + engine;
       const previous = arch === "arm64" ? engine === "wago" ? "sparse" : "bits" : "0";
       const wideDefault = arch === "arm64" ? engine === "wago" ? "sparse" : "late" : "0";
       const maskSchedule = stage === "late-events" && mode === "default" ? previous :
@@ -105,9 +113,9 @@ try {
     }
     if (common) {
       for (const engine of ["jsc", "wago"]) {
-        mkdirSync(out + "/" + arch + "/" + engine, { recursive: true });
-        copyFileSync(out + "/" + arch + "/v8/" + mode + ".wasm",
-          out + "/" + arch + "/" + engine + "/" + mode + ".wasm");
+        const modules = out + (childStage ? "/prefix/" : "/") + arch;
+        mkdirSync(modules + "/" + engine, { recursive: true });
+        copyFileSync(modules + "/v8/" + mode + ".wasm", modules + "/" + engine + "/" + mode + ".wasm");
       }
     }
   }
@@ -119,6 +127,15 @@ if (stage === "words") {
   const dir = out + "/" + arch + "/v8";
   assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
     arch + " must select the word scanner by default when SIMD is unavailable");
+}
+if (childStage) {
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const dir = out + "/prefix/" + arch + "/" + engine;
+    const variants = stage === "prefix" ? ["auto-half-prefix", "auto-half-prefix-first"] : ["auto-half-prefix-select"];
+    const profiles = ["default", ...variants]
+      .map(name => readFileSync(dir + "/" + name + ".wasm").toString("base64"));
+    assert.equal(new Set(profiles).size, profiles.length, engine + " must emit distinct prologues");
+  }
 }
 if (stage === "depth" || stage === "half" || stage === "half-tail") {
   for (const engine of ["v8", "jsc", "wago"]) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -84,6 +85,7 @@ func main() {
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
+	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
@@ -182,6 +184,15 @@ func main() {
 		case "json-structural-half", "json-structural-half-tail":
 			profiles = []string{"shipping", "plain", "auto-" + strings.TrimPrefix(suite, "json-structural-")}
 			kernels = []string{"scan"}
+		case "json-structural-prefix", "json-structural-prefix-select":
+			profiles = []string{"default", "plain", "auto-half-prefix", "auto-half-prefix-first"}
+			if suite == "json-structural-prefix-select" {
+				profiles = []string{"default", "plain", "auto-half-prefix-select"}
+			}
+			kernels = []string{"scan"}
+			if jsonChildren {
+				kernels = []string{"scanChildren"}
+			}
 		case "json-structural-late-events":
 			profiles = []string{"default", "plain", "classify", "auto-late", "auto-lut"}
 			kernels = []string{"scan"}
@@ -801,6 +812,13 @@ func main() {
 	if constantDots || utf16Length || jsonStructural {
 		calls = 16777216 / length
 	}
+	if jsonChildren {
+		work := int(binary.LittleEndian.Uint32(payload[4:8]))
+		if work <= 0 {
+			panic("child scan fixture has no work")
+		}
+		calls = max(1, 16777216/work)
+	}
 	if swarByteCounts {
 		calls = 4194304 / length
 	}
@@ -959,6 +977,13 @@ func main() {
 		}
 		for _, v := range variants {
 			resetInput(v)
+			if jsonChildren {
+				result, err := v.instance.Invoke("checkChildren", arguments(v)...)
+				must(err)
+				if result[0]-v.args[1] != uint64(binary.LittleEndian.Uint32(payload[4:8])) {
+					panic(v.name + ": incorrect child scan total")
+				}
+			}
 			if !v.instance.Write(uint32(v.args[0]), zeroes) {
 				panic("cannot clear output")
 			}

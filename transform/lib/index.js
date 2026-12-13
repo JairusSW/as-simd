@@ -131,7 +131,8 @@ export default class AsSimdTransform extends Transform {
         if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits" ||
             jsonStructural === "classify" || jsonStructural === "sparse" || jsonStructural === "depth" ||
             jsonStructural === "late" || jsonStructural === "lut" || jsonStructural === "half" ||
-            jsonStructural === "half-tail") &&
+            jsonStructural === "half-tail" || jsonStructural === "half-prefix" ||
+            jsonStructural === "half-prefix-first" || jsonStructural === "half-prefix-select") &&
             scheduleJsonStructural(parser, jsonStructural, armWago) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] carried SIMD JSON escape masks across windows");

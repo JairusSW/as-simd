@@ -394,3 +394,103 @@ To replay the archived results, extract the corresponding archive into
 `"$out/replay"` in place of the timing step. Set
 `JSON_STRUCTURAL_SWEEP=half` and pass `auto-half.wasm` to the checker in
 place of `default.wasm` to reproduce the fixed-window experiment.
+
+## Child scans with the enclosing document's bound
+
+This sweep takes up to 2,048 child offsets from each pinned document
+and passes the enclosing document's end on every call. It also runs
+a separate subset whose child spans are at most 64 UTF-16 code units.
+Both subsets use the original document bytes. The fixture generator
+skips quoted tokens and records the matching end for every composite.
+The runners check each returned end against the fixture before timing.
+An exported Wasm loop amortizes the host crossing over the request table.
+Throughput counts the sum of the individual child spans in UTF-16 bytes.
+
+The `half-prefix` experiment uses two short SIMD windows before the
+64-unit loop. The `half-prefix-first` variant also checks the first
+outside bracket in a GP register when the root is one level deep.
+If that bracket closes the root, it returns before building the SIMD
+closing mask. `half-prefix-select` returns immediately for an empty
+composite and uses the short probe only when the first code unit after
+the opener is a quote. All three check the memory span before probing
+so a supplied end outside linear memory retains the original traps.
+
+The selective probe was fastest on short Twitter and CITM Catalog
+children. These are the shipping transform → selective probe rates in
+MiB/s, paired in opposite module orders on an M4 Max.
+
+| Child workload | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Canada, all lengths | 16,050 → 16,851 | 14,210 → 14,132 | 13,215 → 13,150 |
+| CITM Catalog, all lengths | 7,329 → 7,861 | 6,898 → 7,528 | 4,693 → 5,442 |
+| Twitter, all lengths | 15,578 → 17,244 | 14,325 → 14,481 | 11,291 → 11,695 |
+| Canada, up to 64 units | 7,336 → 6,923 | 7,100 → 6,823 | 4,809 → 4,602 |
+| CITM Catalog, up to 64 units | 3,012 → 3,870 | 3,113 → 4,464 | 2,120 → 2,812 |
+| Twitter, up to 64 units | 2,413 → 3,432 | 2,508 → 4,002 | 1,658 → 2,538 |
+
+On short Twitter children, the separate plain-SIMD pairs measured
+2,290 MiB/s on V8, 2,903 on JavaScriptCore, and 1,799 on Wago. The
+selective probe reached 1.50×, 1.38×, and 1.41× those rates. Compared with
+the unconditional entry probe, the selective variant reduced the loss
+on short Canada children from 20% to 6% on V8. Background indexing and
+a VM were active, so differences near parity remain uncertain.
+[Unconditional probe samples](results/arm64-prefix.tar.gz),
+[Selective probe samples](results/arm64-prefix-select.tar.gz).
+
+The V8 typed-parser comparison used the same pinned source, strict SIMD,
+disabled caching, and Binaryen 130 postprocessing as the classic corpus.
+The parser matched the upstream model oracle and both variants produced
+identical serialized bytes. Across the three minified inputs, complete
+typed parsing stayed near parity in the paired samples. The rates of
+the shipping profile → selective probe, in MiB/s of original UTF-8,
+were 1,083 → 1,103 for Canada, 1,567 → 1,527 for CITM Catalog, and
+1,056 → 1,096 for Twitter. The selective probe stays opt-in because
+the scanner gains vary by child shape and the complete-model gains
+are uncertain. Set `AS_SIMD_JSON_STRUCTURAL=half-prefix-select` to use it.
+[Typed V8 samples](results/arm64-prefix-select-typed.tar.gz).
+
+```sh
+npm run build:transform
+out=build/json-structural
+sh corpora/json-as/digit-runs/build-wago.sh "$out/prefix-runner"
+for sweep in prefix prefix-select; do
+  export JSON_STRUCTURAL_SWEEP="$sweep"
+  node corpora/json-as/structural/build.mjs arm64 "$sweep"
+  node corpora/json-as/structural/fixtures.mjs
+  python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON child scans' -- \
+    sh corpora/json-as/structural/measure.sh arm64 "$out/input" "$out/$sweep-results" "$out/prefix-runner/wago"
+  node corpora/json-as/structural/report.mjs arm64 "$out/input" "$out/$sweep-results"
+done
+```
+
+For the typed comparison, stage the pinned classic source using the
+[classic corpus instructions](../classic). The commands below reuse its
+staged source and run both orders for each minified payload.
+
+```sh
+out=build/json-structural
+upstream="$PWD/build/json-classic/upstream"
+for mode in half-tail half-prefix-select; do
+  dir="$out/typed-$mode"
+  AS_SIMD_CLASSIC=1 AS_SIMD_JSON_DIGITS=0 AS_SIMD_JSON_STRUCTURAL="$mode" \
+    JSON_AS_DIR="$upstream" AS_SIMD_MODEL_OUT="$dir" AS_SIMD_MODEL_VARIANTS=classic-v8 \
+    node corpora/json-as/build-models.mjs canada citm_catalog twitter
+  mkdir -p "$dir/optimized"
+  for wasm in "$dir"/*.wasm; do
+    wasm-opt "$wasm" -o "$dir/optimized/${wasm##*/}" -O4 -tnh -iit -ifwl -s 0 \
+      --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
+      --enable-tail-call --enable-sign-ext --enable-mutable-globals
+  done
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: typed child probe comparison' -- sh -ec '
+  out=$1
+  inputs=$2/assembly/__benches__/payloads
+  for model in canada citm_catalog twitter; do
+    a="$out/typed-half-tail/optimized/$model-classic-v8.wasm"
+    b="$out/typed-half-prefix-select/optimized/$model-classic-v8.wasm"
+    schema="$out/typed-half-tail/$model.schema.json"
+    node corpora/json-as/models.mjs "$a" "$b" "$inputs/$model.min.json" --schema="$schema" --validate
+    node corpora/json-as/models.mjs "$b" "$a" "$inputs/$model.min.json" --schema="$schema" --validate
+  done
+' sh "$out" "$upstream"
+```

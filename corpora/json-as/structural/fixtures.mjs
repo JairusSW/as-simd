@@ -12,6 +12,43 @@ const samples = [
     name, new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(payloads, name + ".min.json"))).trim(),
   ]),
 ];
+if (["prefix", "prefix-select"].includes(process.env.JSON_STRUCTURAL_SWEEP)) {
+  for (const [name, text] of samples.slice(2)) {
+    // The pinned inputs are valid JSON. Consume a whole quoted token so
+    // brackets inside escaped strings cannot appear as structural events.
+    const stack = [];
+    const children = [];
+    for (const token of text.matchAll(/"(?:\\[\s\S]|[^"\\])*"|[{}\[\]]/g)) {
+      const kind = token[0][0];
+      if (kind === "{" || kind === "[") stack.push(token.index);
+      if (kind === "}" || kind === "]") {
+        const start = stack.pop();
+        if (stack.length) children.push([2 * start, 2 * (token.index + 1)]);
+      }
+    }
+    children.sort((a, b) => a[0] - b[0]);
+    if (stack.length) throw new Error("Unbalanced composite fixture " + name);
+    const document = Buffer.from(text, "utf16le");
+    for (const [suffix, ranges] of [
+      ["children", children],
+      ["short_children", children.filter(([start, end]) => end - start <= 128)],
+    ]) {
+      const count = Math.min(2048, ranges.length);
+      if (!count) throw new Error("Empty composite fixture " + name + "_" + suffix);
+      const requests = Buffer.alloc(8 + count * 8);
+      let total = 0;
+      for (let i = 0; i < count; ++i) {
+        const [start, end] = ranges[Math.floor(i * ranges.length / count)];
+        requests.writeUInt32LE(start, 8 + 4 * i);
+        requests.writeUInt32LE(end, 8 + 4 * (count + i));
+        total += end - start;
+      }
+      requests.writeUInt32LE(count);
+      requests.writeUInt32LE(total, 4);
+      writeFileSync(join(out, name + "_" + suffix + ".bin"), Buffer.concat([requests, document]));
+    }
+  }
+}
 if (process.env.JSON_STRUCTURAL_SWEEP === "late-events") {
   samples.push(["long_strings", JSON.stringify(Array.from({ length: 700 }, (_, i) =>
     ["Text with [brackets] for row " + i + " 世界. ".repeat(3).repeat(i % 10 + 1), null]))]);

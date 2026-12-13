@@ -7,7 +7,8 @@ import {
   jsonStructuralWordEvents, jsonStructuralWordHelpers, jsonStructuralWordQuotes,
 } from "./json-structural-words.js";
 
-type StructuralSchedule = "escapes" | "bits" | "classify" | "sparse" | "depth" | "words" | "late" | "lut" | "half" | "half-tail";
+type StructuralSchedule = "escapes" | "bits" | "classify" | "sparse" | "depth" | "words" | "late" | "lut" |
+  "half" | "half-tail" | "half-prefix" | "half-prefix-first" | "half-prefix-select";
 
 // The SIMD inputs and control flow must match the expected scanner.
 const signature = "a6b81700a16c5b7c9c7b15ebd72196acb22b25354ddaea4f3aa00787fdf3af52";
@@ -175,7 +176,7 @@ const sparseBrackets = `      if (!escapedQuotes) {
       }
 `;
 
-function scannerLoop(mode: StructuralSchedule): string {
+function scannerLoop(mode: StructuralSchedule, prefix?: "all" | "first" | "select"): string {
   const half = mode === "half";
   const step = half ? 64 : 128;
   const mask = (lane: (name: string) => string) => half
@@ -200,13 +201,18 @@ function scannerLoop(mode: StructuralSchedule): string {
   const quotes = half ? shortInput + `    const quote = i8x16.splat(34);
     const quotes = ${mask(v => `i8x16.eq(${v}, quote)`)};
 ` : simdQuotes;
+  const firstEvent = prefix && prefix !== "all" ? `      if (depth == 1) {
+        const first = ptr + usize(ctz(events) << 1);
+        if ((load<u16>(first) & 4) != 0) return first + 2;
+      }
+` : "";
   const lateEvents = `    if (!outside) {
       ptr += ${step};
       continue;
     }
     let events = outside & ${brackets};
     if (events) {
-      const closing = events & ${closingCandidates};
+${firstEvent}      const closing = events & ${closingCandidates};
 `;
   const remainingEvents = deferred ? `      outside = ~inside;
     }
@@ -224,8 +230,18 @@ ${late ? lateEvents : classifiedEvents}` : `      events &= ~inside & ~quotes;
         else if (folded == BRACKET_RIGHT && --depth == 0) return eventPtr + 2;
       }
     }`;
-  return `${half ? `  const srcEnd64 = srcEnd >= 64 && u64(srcEnd) <= (u64(memory.size()) << 16) ? srcEnd - 64 : 0;
-` : ""}  while (ptr <= srcEnd${step}) {
+  const halfLimit = half ? `  const srcEnd64 = srcEnd >= 64 && u64(srcEnd) <= (u64(memory.size()) << 16) ? srcEnd - 64 : 0;
+` : "";
+  // Limit the prologue to two half windows so any following wide window
+  // still starts at the original 64-unit cadence.
+  const prefixLimit = prefix === "select" ? `  let prefixEnd: usize = 0;
+  if (ptr <= srcEnd64) {
+    const first = load<u16>(ptr);
+    if ((first & 0xffdf) == BRACKET_RIGHT) return ptr + 2;
+    if (first == QUOTE) prefixEnd = min(srcEnd64, ptr + 64);
+  }
+` : prefix ? "  const prefixEnd = ptr <= srcEnd64 ? min(srcEnd64, ptr + 64) : 0;\n" : "";
+  return `${halfLimit}${prefixLimit}  while (ptr <= ${prefix ? "prefixEnd" : "srcEnd" + step}) {
 ${words ? jsonStructuralWordQuotes : lut ? classQuotes : quotes}    if (!quotes && inString) {
       ptr += ${step};
       continue;
@@ -330,14 +346,17 @@ export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule,
 
     const words = mode === "words";
     const half = mode === "half";
-    const halfTail = mode === "half-tail";
+    const prefix = mode === "half-prefix" ? "all" : mode === "half-prefix-first" ? "first" :
+      mode === "half-prefix-select" ? "select" : undefined;
+    const halfTail = mode === "half-tail" || prefix;
     const primary = halfTail ? armWago ? "sparse" : "late" : mode;
+    const prologue = prefix ? "  {\n" + scannerLoop("half", prefix) + "  }\n" : "";
     const source = new Source(SourceKind.User, owner.normalizedPath,
       (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers +
       (primary === "depth" ? depthHelpers : primary === "lut" ? classTable : "") +
       (half || halfTail || primary === "late" ? lateHelpers : "") +
       (half || halfTail ? halfHelpers : "") +
-      "function __structuralDispatch(): void {\n" + scannerLoop(primary) +
+      "function __structuralDispatch(): void {\n" + prologue + scannerLoop(primary) +
       (halfTail ? scannerLoop("half") : "") + "}\n" + (words ? wordTail : ""));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
@@ -350,7 +369,7 @@ export function scheduleJsonStructural(parser: Parser, mode: StructuralSchedule,
         dispatch = parser.parseTopLevelStatement(tokenizer);
       }
       if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement) ||
-          !(dispatch.body.statements[half ? 1 : 0] instanceof WhileStatement)) return false;
+          !(dispatch.body.statements[half || prefix ? 1 : 0] instanceof WhileStatement)) return false;
       if (words) {
         const quoteTail = loops(owner, "scanQuotedValueEnd_SIMD")[0];
         const compositeTail = loops(owner, "scanCompositeValueEnd_SIMD")[1];

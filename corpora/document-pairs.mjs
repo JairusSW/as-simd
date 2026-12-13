@@ -6,6 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 export function reportDocumentPairs({
   arch, inputDir, results, modes, baselineProfile, kernel, modulePath, jsName,
+  fixture = name => ({ file: name + ".utf16le", kernel, work: bytes => bytes.length }),
 }) {
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
   const median = samples => {
@@ -24,11 +25,13 @@ export function reportDocumentPairs({
   });
   assert.ok(cases.length);
   for (const input of cases) {
-    const bytes = readFileSync(join(inputDir, input + ".utf16le"));
+    const config = fixture(input);
+    const bytes = readFileSync(join(inputDir, config.file));
     const inputSha256 = hash(bytes);
     const size = bytes.length;
-    const calls = Math.floor(16777216 / size);
-    const rate = (unit, x, y) => size * calls * unit / (1048576 * Math.sqrt(x * y));
+    const work = config.work(bytes);
+    const calls = Math.max(1, Math.floor(16777216 / work));
+    const rate = (unit, x, y) => work * calls * unit / (1048576 * Math.sqrt(x * y));
     function emit(engine, profile, baseline, value) {
       console.log(JSON.stringify({ arch, input, size, engine, profile, baseline, rate: value }));
     }
@@ -44,7 +47,7 @@ export function reportDocumentPairs({
         assert.equal(row.order, i ? "reverse" : "forward");
         assert.equal(row.arch, arch === "x64" ? "amd64" : "arm64");
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
-        assert.equal(row.kernel, kernel);
+        assert.equal(row.kernel, config.kernel);
         assert.equal(row.size, size);
         assert.equal(row.calls, calls);
         assert.equal(row.inputSha256, inputSha256);

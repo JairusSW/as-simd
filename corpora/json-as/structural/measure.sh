@@ -10,6 +10,8 @@ if [ "$#" -eq 0 ]; then
   case "${JSON_STRUCTURAL_SWEEP:-}" in
     half) set -- "$@" twitter_child ;;
     half-tail) set -- "$@" canada_child citm_catalog_child twitter_child ;;
+    prefix|prefix-select) set -- "$@" canada_children citm_catalog_children twitter_children \
+      canada_short_children citm_catalog_short_children twitter_short_children ;;
   esac
 fi
 fixtures="$*"
@@ -44,6 +46,13 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials="plain auto-$JSON_STRUCTURAL_SWEEP"
     suite=json-structural-$JSON_STRUCTURAL_SWEEP
     ;;
+  prefix|prefix-select)
+    root=build/json-structural/prefix/$arch
+    control_mode=default
+    trials="plain auto-half-prefix auto-half-prefix-first"
+    if [ "$JSON_STRUCTURAL_SWEEP" = prefix-select ]; then trials="plain auto-half-prefix-select"; fi
+    suite=json-structural-$JSON_STRUCTURAL_SWEEP
+    ;;
   late-events)
     control_mode=default
     trials="plain classify auto-late auto-lut"
@@ -61,10 +70,16 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     ;;
   *) exit 2 ;;
 esac
+input_file() {
+  case "$1" in
+    *_children) printf '%s/%s.bin' "$inputs" "$1" ;;
+    *) printf '%s/%s.utf16le' "$inputs" "$1" ;;
+  esac
+}
 mkdir -p "$out"
 for order in forward reverse; do
   for fixture in $fixtures; do
-    input="$inputs/$fixture.utf16le"
+    input=$(input_file "$fixture")
     for runtime in node bun; do
       case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
       for mode in $trials; do
@@ -79,13 +94,13 @@ for order in forward reverse; do
 done
 for order in forward reverse; do
   case "$suite" in
-    json-structural-late-events|json-structural-half|json-structural-half-tail)
+    json-structural-late-events|json-structural-half|json-structural-half-tail|json-structural-prefix*)
       node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
         > "$out/wago-$order-host.json"
       ;;
   esac
   for fixture in $fixtures; do
-    input="$inputs/$fixture.utf16le"
+    input=$(input_file "$fixture")
     "$wago" "$root/wago" "$input" "$order" "$revision" "$suite" > "$out/wago-$fixture-$order.jsonl"
   done
 done

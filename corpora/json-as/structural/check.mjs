@@ -127,7 +127,7 @@ for (let lane = 0; lane < 64; lane++) {
     scan(text + " ".repeat(128), { expected: text.length * 2 });
   }
 }
-if (files.some(file => /\/auto-half(?:-tail)?\.wasm$/.test(file))) {
+if (files.some(file => /\/auto-half(?:-tail|-prefix(?:-first|-select)?)?\.wasm$/.test(file))) {
   for (let units = 30; units <= 67; ++units) {
     const text = '["' + "x".repeat(units - 4) + '"]';
     scan(text, { expected: 2 * units });
@@ -136,6 +136,12 @@ if (files.some(file => /\/auto-half(?:-tail)?\.wasm$/.test(file))) {
   // A 32-unit window could find the close before the original 64-unit
   // scanner traps on its last load. The short loop guards the supplied span.
   if (!managed) scan("[0]" + " ".repeat(37), { edge: true, length: 132, expected: "trap" });
+  for (const root of ["[]", "{}", "[}", "{]"]) {
+    const text = root + " ".repeat(70);
+    scan(text, { expected: 4 });
+    if (!managed) scan(text, { edge: true, length: 2 * text.length + 128, expected: 4 });
+    if (!managed) scan(root + " ".repeat(38), { edge: true, length: 132, expected: "trap" });
+  }
 }
 let state = 217;
 const alphabet = ['"', "{", "}", "[", "]", "\\", " ", "a", "Ж", "\ud800", "\uffff", "\u0000"];

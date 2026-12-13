@@ -4,6 +4,7 @@ import { reportDocumentPairs } from "../../document-pairs.mjs";
 
 const [arch, inputDir, results] = process.argv.slice(2);
 const sweep = process.env.JSON_STRUCTURAL_SWEEP ?? "default";
+const childSweep = sweep === "prefix" || sweep === "prefix-select";
 const profiles = {
   default: ["plain", "control", "swar", "escapes", "bits"],
   experiments: ["bits", "subtract", "classify", "compact"],
@@ -12,6 +13,8 @@ const profiles = {
   depth: ["auto-bits", "plain", "auto-depth"],
   half: ["shipping", "plain", "auto-half"],
   "half-tail": ["shipping", "plain", "auto-half-tail"],
+  prefix: ["default", "plain", "auto-half-prefix", "auto-half-prefix-first"],
+  "prefix-select": ["default", "plain", "auto-half-prefix-select"],
   "late-events": ["default", "plain", "classify", "auto-late", "auto-lut"],
   polyfill: ["plain", "polyfill"],
   words: ["plain", "words"],
@@ -24,6 +27,9 @@ reportDocumentPairs({
   modes,
   baselineProfile: sweep === "default" ? "control" : modes[0],
   kernel: "scan",
-  modulePath: (engine, profile) => join("build/json-structural", arch, engine, profile + ".wasm"),
+  modulePath: (engine, profile) => join("build/json-structural", childSweep ? "prefix" : "", arch, engine, profile + ".wasm"),
+  fixture: childSweep ? name => name.endsWith("_children")
+    ? { file: name + ".bin", kernel: "scanChildren", work: bytes => bytes.readUInt32LE(4) }
+    : { file: name + ".utf16le", kernel: "scan", work: bytes => bytes.length } : undefined,
   jsName: (engine, profile, input, order) => [engine, input, profile, order].join("-"),
 });
