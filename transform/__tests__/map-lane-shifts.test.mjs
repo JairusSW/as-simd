@@ -3,7 +3,8 @@ import b from "assemblyscript/binaryen";
 import { VectorMapFusion } from "../lib/map-fusion.js";
 
 const previous = ["AS_SIMD_MAP_OUTPUTS", "AS_SIMD_MAP_FORWARD", "AS_SIMD_TARGET",
-  "AS_SIMD_ENGINE", "AS_SIMD_MAP_WORD_PIPELINE"].map(name => [name, process.env[name]]);
+  "AS_SIMD_ENGINE", "AS_SIMD_MAP_WORD_PIPELINE", "AS_SIMD_MAP_RUNTIME_INPUTS",
+  "AS_SIMD_MAP_ROTATES"].map(name => [name, process.env[name]]);
 process.env.AS_SIMD_MAP_FORWARD = "0";
 try {
   for (const [operation, temporary, liveOut, pipeline, multipleSources, partialSeed] of [
@@ -14,8 +15,14 @@ try {
     ["shr_u", true, false, true, true, "shared"],
     ["shr_u", true, false, true, true, "mixed"],
     ["shr_u", true, false, true, true, "automatic"],
+    ["rotl", true, false, false, false, "runtime"],
+    ["rotl", true, false, false, false, "cursor"],
   ]) {
     const automatic = partialSeed === "automatic";
+    const runtime = partialSeed === "runtime" || partialSeed === "cursor";
+    const admissible = !liveOut && partialSeed !== "cursor";
+    process.env.AS_SIMD_MAP_RUNTIME_INPUTS = runtime ? "1" : "0";
+    process.env.AS_SIMD_MAP_ROTATES = runtime ? "1" : "0";
     if (automatic) {
       delete process.env.AS_SIMD_MAP_OUTPUTS;
       delete process.env.AS_SIMD_MAP_WORD_PIPELINE;
@@ -32,7 +39,7 @@ try {
     const address = (pointer, index) =>
       m.i32.add(get(pointer), m.i32.shl(get(index), m.i32.const(4)));
     const extraSources = automatic ? [4, 5] : multipleSources ? [4, 5, 6] : [];
-    const previewCursor = 4 + extraSources.length;
+    const previewCursor = (runtime ? 5 : 4) + extraSources.length;
     const hashCursor = previewCursor + 1;
     const scratchIndex = hashCursor + 1;
     const load = (index, pointer = 2) => m.v128.load(0, 1, address(pointer, index));
@@ -48,7 +55,7 @@ try {
     const seed = automatic
       ? m.i64x2.sub(load(hashCursor), m.i64x2.mul(m.v128.xor(load(hashCursor, 5), load(hashCursor, 4)),
         m.i64x2.splat(m.i64.const(73))))
-      : partialSeed
+      : partialSeed && !runtime
       ? m.i64x2.sub(load(hashCursor, 4), m.i64x2.add(
         m.i64x2.mul(pair(), m.i64x2.splat(m.i64.const(73))), load(hashCursor)))
       : multipleSources
@@ -58,11 +65,13 @@ try {
     const previewSources = partialSeed === "mixed" ? extraSources.slice(1) : extraSources;
     const preview = previewSources.reduce((left, source) => m.i8x16.add(left, load(previewCursor, source)),
       load(previewCursor));
-    const hash = m.i64x2[operation](
-      m.i64x2.mul(seed, m.i64x2.splat(m.i64.const(0x9e3779b185ebca87n))),
-      m.i32.const(-57),
-    );
     const scratch = () => m.local.get(scratchIndex, b.v128);
+    const product = m.i64x2.mul(seed, m.i64x2.splat(m.i64.const(0x9e3779b185ebca87n)));
+    const count = () => get(partialSeed === "cursor" ? previewCursor : 4);
+    const hash = runtime ? m.v128.or(
+      m.i64x2.shl(m.local.tee(scratchIndex, product, b.v128), count()),
+      m.i64x2.shr_u(scratch(), m.i32.sub(m.i32.const(64), count())),
+    ) : m.i64x2[operation](product, m.i32.const(-57));
     let fingerprint = temporary ?
       m.v128.xor(m.local.tee(scratchIndex, hash, b.v128), m.i64x2.shr_u(scratch(), m.i32.const(33))) : hash;
     if (pipeline) {
@@ -72,7 +81,7 @@ try {
     }
     m.addFunction("run", b.createType(Array(previewCursor).fill(b.i32)), b.none, [b.i32, b.i32, b.v128],
       m.block(null, [
-        ...loop("preview", previewCursor, 0, m.i8x16.add_saturate_u(preview, m.i8x16.splat(m.i32.const(24)))),
+        ...loop("preview", previewCursor, 0, m.i8x16.add_saturate_u(preview, m.i8x16.splat(runtime ? get(4) : m.i32.const(24)))),
         ...loop("fingerprint", hashCursor, 1, fingerprint),
         ...(liveOut ? [m.v128.store(0, 1, m.i32.const(1049), scratch())] : []),
       ]));
@@ -80,10 +89,10 @@ try {
     const plain = m.emitBinary();
     const fusion = new VectorMapFusion(m, automatic);
     fusion.run();
-    assert.equal(fusion.rewrites, liveOut ? 0 : 1, operation);
+    assert.equal(fusion.rewrites, admissible ? 1 : 0, partialSeed || operation);
     assert.ok(m.validate(), operation);
     const text = m.emitText();
-    assert.equal(text.includes("(i64." + operation), !liveOut, operation);
+    assert.equal(text.includes("(i64." + operation), admissible, partialSeed || operation);
     if (multipleSources) {
       const group = text.split("(loop $preview-as-simd-outputs-group")[1]
         .split("(loop $preview-as-simd-outputs-tail")[0];
@@ -110,7 +119,8 @@ try {
           }
         }
         try {
-          run(dst, hash, src, count, ...[2048, 4096, 8192].slice(0, extraSources.length));
+          const inputs = runtime ? [dst - 259] : [2048, 4096, 8192].slice(0, extraSources.length);
+          run(dst, hash, src, count, ...inputs);
           return { bytes: bytes.slice(), trapped: false };
         } catch (error) {
           assert.ok(error instanceof WebAssembly.RuntimeError);

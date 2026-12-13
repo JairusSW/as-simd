@@ -1,6 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, countedLoop, local } from "./byte-loop.js";
-import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, shiftI64Lane } from "./mixed-lanes.js";
+import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, matchVariableRotate, shiftI64Lane, shiftRuntimeI64Lane } from "./mixed-lanes.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
@@ -11,7 +11,16 @@ function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefin
 
 type CloseTemporaries = (definitions: ReadonlySet<number>, reads: ReadonlyMap<number, number>) => boolean;
 
+const splats = new Set([b.SplatVecI8x16, b.SplatVecI16x8, b.SplatVecI32x4, b.SplatVecI64x2,
+  b.SplatVecF32x4, b.SplatVecF64x2]);
+
+function mapShiftLocal(expr: number): number | undefined {
+  const complement = binary(expr, b.SubInt32);
+  return complement && b.getExpressionId(complement.left) === b.ConstId ? local(complement.right) : local(expr);
+}
+
 function vectorInputs(value: number, closeTemporaries?: CloseTemporaries) {
+  const runtimeInputs = process.env["AS_SIMD_MAP_RUNTIME_INPUTS"] === "1";
   const loads: b.LoadInfo[] = [];
   const reads = new Set<number>();
   const temporaries = new Set<number>();
@@ -41,12 +50,20 @@ function vectorInputs(value: number, closeTemporaries?: CloseTemporaries) {
       }
       case b.UnaryId: {
         const unary = n as b.UnaryInfo;
+        if (runtimeInputs && splats.has(unary.op) && b.getExpressionId(unary.value) === b.LocalGetId) {
+          reads.add((b.getExpressionInfo(unary.value) as b.LocalGetInfo).index);
+          return true;
+        }
         return (unary.op === b.SplatVecI64x2 && b.getExpressionId(unary.value) === b.GlobalGetId) ||
           pure(unary.value);
       }
       case b.SIMDShiftId: {
         const shift = n as b.SIMDShiftInfo;
-        return b.getExpressionId(shift.shift) === b.ConstId && pure(shift.vec);
+        if (b.getExpressionId(shift.shift) === b.ConstId) return pure(shift.vec);
+        const count = runtimeInputs ? mapShiftLocal(shift.shift) : undefined;
+        if (count === undefined) return false;
+        reads.add(count);
+        return pure(shift.vec);
       }
       case b.BinaryId:
       case b.SIMDShuffleId: {
@@ -322,11 +339,12 @@ function loopLocals(stages: readonly (MapLoop | ReductionLoop)[]) {
 function invariantBases(stages: readonly MapLoop[], reductions: readonly ReductionLoop[] = []): boolean {
   const { indices, offsets } = loopLocals([...stages, ...reductions]);
   const { blocks } = stages[0];
-  const invariants = new Set([blocks, ...stages.flatMap(stage => [stage.dst, ...stage.sources])]);
+  const invariants = new Set([blocks, ...stages.flatMap(stage => [stage.dst, ...stage.sources, ...stage.reads])]);
   return ![...indices].some(n => invariants.has(n) || offsets.has(n)) &&
     ![...offsets].some(n => invariants.has(n)) &&
-    !reductions.some(({ accumulator }) =>
-      invariants.has(accumulator) || indices.has(accumulator) || offsets.has(accumulator));
+    !reductions.some(({ accumulator, reads }) =>
+      invariants.has(accumulator) || indices.has(accumulator) || offsets.has(accumulator) ||
+      [...reads].some(read => indices.has(read) || offsets.has(read)));
 }
 
 function outputMaps(
@@ -384,11 +402,12 @@ function sharedWordMap(expr: number, arithmetic: boolean, locals = new Set<numbe
     const splat = n as b.UnaryInfo;
     if (splat.op !== b.SplatVecI64x2) return false;
     const scalar = b.getExpressionId(splat.value);
-    return scalar === b.ConstId || scalar === b.GlobalGetId;
+    return scalar === b.ConstId || scalar === b.GlobalGetId || scalar === b.LocalGetId;
   }
   if (arithmetic && n.id === b.SIMDShiftId) {
     const shift = n as b.SIMDShiftInfo;
-    return i64LaneShiftOps.has(shift.op) && b.getExpressionId(shift.shift) === b.ConstId &&
+    return i64LaneShiftOps.has(shift.op) &&
+      (b.getExpressionId(shift.shift) === b.ConstId || mapShiftLocal(shift.shift) !== undefined) &&
       sharedWordMap(shift.vec, arithmetic, locals);
   }
   if (n.id === b.SIMDTernaryId) {
@@ -488,7 +507,9 @@ function mapWord(m: b.Module, expr: number, lane: number, load: (index: number) 
     if (n.id === b.SIMDShiftId) {
       const shift = n as b.SIMDShiftInfo;
       const count = b.getExpressionInfo(shift.shift) as b.ConstInfo;
-      return shiftI64Lane(m, shift.op, emit(shift.vec), count.value as number);
+      const word = emit(shift.vec);
+      return count.id === b.ConstId ? shiftI64Lane(m, shift.op, word, count.value as number) :
+        shiftRuntimeI64Lane(m, shift.op, word, shift.shift);
     }
     if (n.id === b.SIMDTernaryId) {
       const select = n as b.SIMDTernaryInfo;
@@ -501,6 +522,12 @@ function mapWord(m: b.Module, expr: number, lane: number, load: (index: number) 
     const op = n as b.BinaryInfo;
     const rotate = lowerRotates && matchI64LaneRotate(op);
     if (rotate) return m.i64.rotl(emit(rotate.input), m.i64.const(rotate.distance));
+    const variable = lowerRotates && matchVariableRotate(op);
+    if (variable && !variable.assignment) {
+      const word = emit(variable.input);
+      const distance = m.i64.extend_u(m.copyExpression(variable.count));
+      return variable.right ? m.i64.rotr(word, distance) : m.i64.rotl(word, distance);
+    }
     const left = emit(op.left);
     const right = emit(op.right);
     switch (op.op) {

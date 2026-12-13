@@ -19,6 +19,9 @@ const raw = b;
 export function shiftI64Lane(m, op, word, count) {
     return raw._BinaryenBinary(m.ptr, i64LaneShiftOps.get(op), word, m.i64.const(count & 63));
 }
+export function shiftRuntimeI64Lane(m, op, word, count) {
+    return raw._BinaryenBinary(m.ptr, i64LaneShiftOps.get(op), word, m.i64.extend_u(m.copyExpression(count)));
+}
 function address(expr) {
     const p = b.getExpressionInfo(expr);
     return (p.id === b.LocalGetId ||
@@ -89,7 +92,7 @@ export function matchI64LaneRotate(value, temporary = () => false) {
         return;
     return { input: first.vec, distance: first.op === b.ShlVecI64x2 ? firstCount : secondCount };
 }
-function matchVariableRotate(value) {
+export function matchVariableRotate(value) {
     if (value.op !== b.OrVec128)
         return;
     const shifts = rotateShifts(value);

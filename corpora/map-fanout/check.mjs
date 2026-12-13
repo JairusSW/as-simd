@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 const ownedMemory = process.argv[2] === "--owned-memory";
 const maskedFingerprint = process.env.AS_SIMD_FINGERPRINT_MASKED === "1";
+const runtimeFingerprint = process.env.AS_SIMD_MAP_RUNTIME_FIXTURE === "1";
 const modules = await Promise.all(process.argv.slice(ownedMemory ? 3 : 2).map(async (path) => ({
   path,
   ...await WebAssembly.instantiate(readFileSync(path), {
@@ -27,7 +28,10 @@ function run(entry, name, args) {
   const { instance } = entry;
   const bytes = () => new Uint8Array(instance.exports.memory.buffer, entry.base, seed.length);
   bytes().set(seed);
-  const calls = ownedMemory ? args.map((arg, i) => i + 1 === args.length ? arg : arg - base + entry.base) : args;
+  const calls = ownedMemory ? args.map((arg, i) => {
+    const scalar = i + 1 === args.length || (runtimeFingerprint && name === "previewFingerprint" && i === 3);
+    return scalar ? arg : arg - base + entry.base;
+  }) : args;
   try {
     const value = instance.exports[name](...calls);
     return [false, bytes(), value];
@@ -64,6 +68,37 @@ function checkSignal(bytes, left, right, a, b, count, c) {
   }
 }
 
+function checkRuntimeFingerprint(name, bytes, dst, hashes, a, b, count) {
+  const input = new DataView(seed.buffer);
+  const output = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const audio = name === "mixFingerprint";
+  const mask = (1n << 64n) - 1n;
+  const rotate = (value, distance) => {
+    const shift = BigInt(distance & 63);
+    return ((value << shift) | (value >> (64n - shift))) & mask;
+  };
+  const tuning = audio ? count : b;
+  const clamp16 = value => Math.max(-32768, Math.min(32767, value));
+  for (let offset = 0; offset < count * 16; offset += audio ? 2 : 4) {
+    const read = a + offset - base;
+    const write = dst + offset - base;
+    if (audio) {
+      const sum = clamp16(input.getInt16(read, true) + input.getInt16(b + offset - base, true));
+      assert.equal(output.getInt16(write, true), clamp16(sum + (count & 31) - 16));
+    } else {
+      const sample = (input.getUint32(read, true) & 0x7fffff) / 0x800000 - 0.5;
+      assert.equal(output.getFloat32(write, true), Math.fround(sample * ((8 + (b & 7)) / 16)));
+    }
+  }
+  for (let offset = 0; offset < count * 16; offset += 8) {
+    let word = input.getBigUint64(a + offset - base, true);
+    if (audio) word -= input.getBigUint64(b + offset - base, true);
+    const first = rotate((word * 0xc2b2ae3d27d4eb4fn) & mask, tuning ^ 31);
+    const expected = rotate((first * 0x9e3779b185ebca87n) & mask, -(tuning ^ 37));
+    assert.equal(output.getBigUint64(hashes + offset - base, true), expected);
+  }
+}
+
 function checkDiamond(name, bytes, dst, mid, lo, hi, a, b, count) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const clamp16 = value => Math.max(-32768, Math.min(32767, value));
@@ -96,6 +131,14 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
   const c = base + 80023;
   const diamond = plain.instance.exports[name].length === 7;
   const threeInputs = name === "threeChannelFingerprint" || name === "mixedBitselect";
+  if (runtimeFingerprint && (name === "previewFingerprint" || name === "mixFingerprint")) {
+    for (const count of [0, 1, 64, 65, 129]) {
+      const args = [left, right, a, b, count];
+      const [trap, bytes] = run(plain, name, args);
+      assert.ok(!trap);
+      checkRuntimeFingerprint(name, bytes, ...args);
+    }
+  }
   if (diamond) {
     const args = [base + 100031, c, left, right, a, b, 129];
     const [trap, bytes] = run(plain, name, args);

@@ -853,6 +853,30 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitte
 Set `AS_SIMD_MAP_ROTATES=0` for separate shifts or `1` to try GP rotates
 on another target.
 
+#### Runtime gains and fingerprint rotations
+
+`AS_SIMD_MAP_RUNTIME_INPUTS=1` admits scalar broadcasts and shared
+shift counts that are invariant across the fused maps. The preview
+gain or PCM bias stays in SIMD. The fingerprint can use GP arithmetic
+and runtime rotates when the word schedule is selected. The fusion
+checks the scalar reads against the loop indices, offsets and
+reduction accumulators before merging the loops.
+
+The fixture checks exact preview samples and fingerprint words against
+a scalar reference. The same source builds as native SIMD, a direct
+SIMD-free polyfill, and optimized SWAR. The build compares their
+outputs in owned buffers so the test spans remain valid when the
+object-backed polyfill allocates.
+
+```sh
+npm run build:transform
+export AS_SIMD_MAP_RUNTIME_FIXTURE=1 AS_SIMD_ROTATED_FINGERPRINT_ROOT=build/map-runtime-fingerprint
+sh corpora/map-fanout/rotations.sh arm64 build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: runtime fingerprint maps' -- \
+  env AS_SIMD_BUFFER_PHASE=0 sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$AS_SIMD_ROTATED_FINGERPRINT_ROOT/results/arm64"
+```
+
 #### SIMD input arithmetic before GP extraction
 
 ARM64 V8 and JavaScriptCore now keep the PCM fingerprint's input

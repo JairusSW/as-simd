@@ -2,10 +2,18 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 export declare const i64LaneShiftOps: ReadonlyMap<number, number>;
 export declare function shiftI64Lane(m: b.Module, op: number, word: number, count: number): number;
+export declare function shiftRuntimeI64Lane(m: b.Module, op: number, word: number, count: number): number;
 export declare function matchI64LaneRotate(value: b.BinaryInfo, temporary?: (index: number) => boolean): {
     input: number;
     distance: number;
 } | undefined;
+type VariableRotate = {
+    input: number;
+    count: number;
+    right: boolean;
+    assignment?: b.LocalSetInfo;
+};
+export declare function matchVariableRotate(value: b.BinaryInfo): VariableRotate | undefined;
 export declare class LocalReadCounts extends ExpressionRewriter {
     readonly counts: Map<number, number>;
     complete: boolean;
@@ -17,3 +25,4 @@ export declare function mixedLaneStore(m: b.Module, func: number, expr: number, 
     body: number;
     period: number;
 } | undefined;
+export {};

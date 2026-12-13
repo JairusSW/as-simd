@@ -30,6 +30,10 @@ export function shiftI64Lane(m: b.Module, op: number, word: number, count: numbe
   return raw._BinaryenBinary(m.ptr, i64LaneShiftOps.get(op)!, word, m.i64.const(count & 63));
 }
 
+export function shiftRuntimeI64Lane(m: b.Module, op: number, word: number, count: number): number {
+  return raw._BinaryenBinary(m.ptr, i64LaneShiftOps.get(op)!, word, m.i64.extend_u(m.copyExpression(count)));
+}
+
 function address(expr: number): boolean {
   const p = b.getExpressionInfo(expr) as b.BinaryInfo;
   return (
@@ -96,7 +100,7 @@ export function matchI64LaneRotate(value: b.BinaryInfo, temporary: (index: numbe
 
 type VariableRotate = { input: number; count: number; right: boolean; assignment?: b.LocalSetInfo };
 
-function matchVariableRotate(value: b.BinaryInfo): VariableRotate | undefined {
+export function matchVariableRotate(value: b.BinaryInfo): VariableRotate | undefined {
   // XOR produces zero when both masked shifts are zero.
   if (value.op !== b.OrVec128) return;
   const shifts = rotateShifts(value);

@@ -148,7 +148,9 @@ for (const file of readdirSync(receipts)) {
   const adler = suite.startsWith("adler-") || suite === "zlib-forward";
   const bufferPreset = suite.startsWith("buffer-addressing") && suite.endsWith("-preset");
   const ternaryRoot = suite.startsWith("stream-ternary") ? process.env.AS_SIMD_TERNARY_MODULES : undefined;
-  const dir = ternaryRoot ? join(ternaryRoot, arch, engine) :
+  const fingerprintRoot = rotatedFingerprint ? process.env.AS_SIMD_ROTATED_FINGERPRINT_ROOT : undefined;
+  const compareRoot = ternaryRoot ?? fingerprintRoot;
+  const dir = compareRoot ? join(compareRoot, arch, engine) :
     byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
     bufferPreset ? join("build", suite.slice(0, -"-preset".length), "preset") :
     suite.startsWith("word-capture") ? join("build/word-captures", arch) :
