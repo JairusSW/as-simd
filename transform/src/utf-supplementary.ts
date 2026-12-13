@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfSupplementaryEncode, type UtfEncodeSchedule } from "./utf-supplementary-encode.js";
+import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfSupplementaryEncode, type UtfBmpSchedule, type UtfEncodeSchedule } from "./utf-supplementary-encode.js";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
@@ -399,8 +399,9 @@ export function scheduleSupplementaryUtf(
   continuation?: ContinuationSchedule,
   encode?: UtfEncodeSchedule,
   paired?: SupplementaryGroup,
-  bmpEncode = false,
+  bmpEncode?: UtfBmpSchedule,
   encodeMasks?: "expose" | "fused",
+  bmpSingle = true,
 ): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
@@ -411,8 +412,8 @@ export function scheduleSupplementaryUtf(
       return false;
   }
   const owner = files.get("utf8")!;
-  const bmp = bmpEncode && scheduleUtfBmpEncode(parser, owner);
   const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
+  const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
   const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
   if (placement === "off" && !fixedWidth && !continuation) return bmp || encoded || masks;
   const decoder = owner.statements.find(

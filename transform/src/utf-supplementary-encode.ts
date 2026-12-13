@@ -116,13 +116,15 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
   }
 }
 
+export type UtfBmpSchedule = "single" | "pair" | "quad";
+
 /** Pack homogeneous three-byte BMP lanes before the generic table packing. */
-export function scheduleUtfBmpEncode(parser: Parser, owner: Source): boolean {
+export function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean): boolean {
   const encoder = owner.statements.find(
     stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8",
   );
   if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
-  const loop = encoder.body.statements[5];
+  const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
   const statements = loop.body.statements;
   const variable = (name: string) => statements.findIndex(stmt =>
@@ -135,14 +137,63 @@ export function scheduleUtfBmpEncode(parser: Parser, owner: Source): boolean {
   const shuffle = (first: number) =>
     [0, 1, 2, 3].flatMap(i => [2 * (first + i), 2 * (first + i) + 1, 16 + 2 * (first + i)])
       .concat([17, 17, 17, 17]).join(", ");
+  const vectors = schedule === "quad" ? 4 : 2;
+  const batch = vectors * 8;
+  const group = Array.from({ length: vectors }, (_, i) => i);
+  const combine = (terms: string[]): string =>
+    terms.length === 1 ? terms[0] : `v128.or(${combine(terms.slice(0, terms.length / 2))}, ${combine(terms.slice(terms.length / 2))})`;
+  const run = `
+function __asSimdBmpRun(src: usize, len: i32, dst: usize, margin: i32): i32 {
+  // Keep the original main loop's lookahead and padded store footprint.
+  const remaining = 16 + margin + ${batch - 8};
+  if (len < remaining) return 0;
+  const srcEnd = <u64>src + <u64>len * 2;
+  const dstEnd = <u64>dst + <u64>len * 3;
+  const limit = <u64>memory.size() << 16;
+  if (srcEnd > limit || dstEnd > limit || (srcEnd > <u64>dst && dstEnd > <u64>src)) return 0;
+  let i: i32 = 0;
+  let out = dst;
+  do {
+    const p = src + (<usize>i << 1);
+    ${group.map(index => `const input${index} = v128.load(p, ${16 * index});`).join("\n    ")}
+    ${group.map(index => `const tag${index} = v128.and(input${index}, SPLAT_F800);`).join("\n    ")}
+    const short = ${combine(group.map(index => `i16x8.eq(tag${index}, SPLAT_ZERO)`))};
+    const surrogate = ${combine(group.map(index => `i16x8.eq(tag${index}, SPLAT_D800_U16)`))};
+    if (v128.any_true(v128.or(short, surrogate))) break;
+    ${group.map(index => `__asSimdStoreBmp(out + ${24 * index}, input${index});`).join("\n    ")}
+    i += ${batch};
+    out += ${batch * 3};
+  } while (len - i >= remaining);
+  return i;
+}
+
+function __asSimdBmpEntry(): void {
+  if (i == 0 && len >= 16 + SAFE_MARGIN + ${batch - 8}) {
+    const tag = load<u16>(src) & 0xf800;
+    if (tag != 0 && tag != 0xd800) {
+      i = __asSimdBmpRun(src, len, out, SAFE_MARGIN);
+      out += <usize>i * 3;
+    }
+  }
+}
+`;
+  const store = (src: string, dst: string) => `
+    const prefix = v128.or(i16x8.shr_u(${src}, 12),
+      v128.or(v128.and(i16x8.shl(${src}, 2), i16x8.splat(0x3f00)), i16x8.splat(<i16>0x80e0)));
+    const tail = v128.or(v128.and(${src}, i16x8.splat(0x3f)), i16x8.splat(0x80));
+    v128.store(${dst}, i8x16.shuffle(prefix, tail, ${shuffle(0)}));
+    v128.store(${dst}, i8x16.shuffle(prefix, tail, ${shuffle(4)}), 12);
+  `;
   const source = new Source(SourceKind.User, owner.normalizedPath, `
+${schedule === "single" ? "" : `
+@inline function __asSimdStoreBmp(dst: usize, src: v128): void {
+${store("src", "dst")}
+}
+${run}
+`}
 function __asSimdUtfBmp(): void {
   if (mask == 0) {
-    const prefix = v128.or(i16x8.shr_u(inv, 12),
-      v128.or(v128.and(i16x8.shl(inv, 2), i16x8.splat(0x3f00)), i16x8.splat(<i16>0x80e0)));
-    const tail = v128.or(v128.and(inv, i16x8.splat(0x3f)), i16x8.splat(0x80));
-    v128.store(out, i8x16.shuffle(prefix, tail, ${shuffle(0)}));
-    v128.store(out, i8x16.shuffle(prefix, tail, ${shuffle(4)}), 12);
+${store("inv", "out")}
     out += 24;
     i += 8;
     continue;
@@ -152,10 +203,22 @@ function __asSimdUtfBmp(): void {
   const previous = parser.currentSource;
   parser.currentSource = owner;
   try {
-    const dispatch = parser.parseTopLevelStatement(new Tokenizer(source));
-    if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return false;
-    const [savedMask] = statements.splice(mask, 2);
-    statements.splice(generic, 0, savedMask, ...dispatch.body.statements);
+    const tokenizer = new Tokenizer(source);
+    if (schedule !== "single") {
+      const storeHelper = parser.parseTopLevelStatement(tokenizer);
+      const runHelper = parser.parseTopLevelStatement(tokenizer);
+      const entry = parser.parseTopLevelStatement(tokenizer);
+      if (!(storeHelper instanceof FunctionDeclaration) || !(runHelper instanceof FunctionDeclaration) ||
+          !(entry instanceof FunctionDeclaration) || !(entry.body instanceof BlockStatement)) return false;
+      owner.statements.push(storeHelper, runHelper);
+      encoder.body.statements.splice(encoder.body.statements.indexOf(loop), 0, ...entry.body.statements);
+    }
+    if (single) {
+      const dispatch = parser.parseTopLevelStatement(tokenizer);
+      if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return false;
+      const [savedMask] = statements.splice(mask, 2);
+      statements.splice(generic, 0, savedMask, ...dispatch.body.statements);
+    }
     return true;
   } finally {
     parser.currentSource = previous;

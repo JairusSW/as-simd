@@ -352,7 +352,7 @@ function __asSimdUtfTwoDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode = false, encodeMasks) {
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true) {
     const files = new Map(parser.sources
         .filter(source => source.internalPath.startsWith(path))
         .map(source => [source.internalPath.slice(path.length), source]));
@@ -362,8 +362,8 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
             return false;
     }
     const owner = files.get("utf8");
-    const bmp = bmpEncode && scheduleUtfBmpEncode(parser, owner);
     const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
+    const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
     if (placement === "off" && !fixedWidth && !continuation)
         return bmp || encoded || masks;
