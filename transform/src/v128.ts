@@ -90,6 +90,8 @@ export function injectPortableVectors(
         )
       ) && !isAsSimdSource(source.normalizedPath, baseDir),
   );
+  const observableScratch = injectV128 &&
+    sources.some(source => /\btake_hi\b/.test(source.text));
   const entry = sources.find(
     (source) => source.sourceKind === SourceKind.UserEntry,
   );
@@ -262,7 +264,7 @@ export function injectPortableVectors(
       const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
       const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild,
         (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps,
-        defaultPairwisePopcount, stereoWordStores);
+        defaultPairwisePopcount, stereoWordStores, observableScratch);
       const { helpers } = lowered;
       automaticWordStores ||= lowered.automaticWordStores;
       fusedWordMaps ||= lowered.fusedWordMaps;

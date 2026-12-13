@@ -38,6 +38,8 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
     let packedStoreScratch = false;
     const sources = parser.sources.filter((source) => !(source.internalPath.startsWith(libraryPrefix) &&
         Object.hasOwn(libraryFiles, source.internalPath.slice(libraryPrefix.length))) && !isAsSimdSource(source.normalizedPath, baseDir));
+    const observableScratch = injectV128 &&
+        sources.some(source => /\btake_hi\b/.test(source.text));
     const entry = sources.find((source) => source.sourceKind === 1);
     const hasVectors = injectV128 &&
         sources.some((source) => /\b(?:v128|i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\b/.test(source.text));
@@ -150,7 +152,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             const speedProfile = simdTarget() === "x64" && speedBuild;
             const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
             const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (speedBuild ? "direct" : "0");
-            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps, defaultPairwisePopcount, stereoWordStores);
+            const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps, defaultPairwisePopcount, stereoWordStores, observableScratch);
             const { helpers } = lowered;
             automaticWordStores ||= lowered.automaticWordStores;
             fusedWordMaps ||= lowered.fusedWordMaps;

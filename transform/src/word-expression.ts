@@ -546,6 +546,7 @@ export function lowerWordExpressions(
   countWordMaps: boolean | "private" = false,
   defaultPairwisePopcount = false,
   stereoWordStores: false | "all" | "halfwords" = false,
+  observableScratch = false,
 ): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean } {
   const reserved = new Set([
@@ -662,7 +663,7 @@ export function lowerWordExpressions(
   const tuneFloat = floatMode === undefined && speedBuild && hasFloatArithmetic;
   const automaticHelpers = helperMode === undefined && speedBuild && hasFloatArithmetic &&
     process.env["AS_SIMD_WORD_VALUES"] !== "0";
-  const vectorHelpers = (standaloneValues && (helperMode === "1" ||
+  let vectorHelpers = (standaloneValues && (helperMode === "1" ||
     (packedStateDefaults && helperMode === undefined))) || automaticHelpers
     ? wordHelpers(source, ["v128"]) : undefined;
   let automaticWordStores = false;
@@ -816,6 +817,20 @@ export function lowerWordExpressions(
     return undefined;
   };
   const laneMethod = (call: CallExpression) => laneCall(call)?.[0];
+  const widenedGain = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_GAIN"] ??
+    (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
+  if (widenedGain) {
+    const folded = new Set<string>();
+    for (const fn of functions)
+      if (foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), false, false, true).gain &&
+          source.statements.includes(fn))
+        folded.add(fn.name.text);
+    if (folded.size && helperMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
+      vectorHelpers ??= new Map();
+      for (const [name, helper] of wordHelpers(source, ["v128"]))
+        if (folded.has(name)) vectorHelpers.set(name, helper);
+    }
+  }
   const stereoHelper = prefix + "StereoPair";
   const recognizeStereo = stereoWordStores && source.text.includes("shuffle");
   let fusedStereoStores = false;
@@ -823,7 +838,7 @@ export function lowerWordExpressions(
   let foldedWordAverages = false;
   for (const fn of functions) {
     if ((wordAverages || (wordDifferences && source.text.includes("narrow"))) &&
-        foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), wordAverages, wordDifferences))
+        foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), wordAverages, wordDifferences).average)
       foldedWordAverages = true;
     if (recognizeStereo && statement) {
       const fused = fuseStereoStores(fn, injected, operation, stereoHelper, statement, stereoWordStores === "halfwords");
