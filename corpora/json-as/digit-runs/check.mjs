@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [dir] = process.argv.slice(2);
-const profiles = ["plain", "control", "hybrid", "hybrid-mask", "hand"];
+const [dir, ...selected] = process.argv.slice(2);
+const profiles = selected.length ? selected : ["plain", "control", "hybrid", "hybrid-mask", "hand"];
 for (const profile of profiles) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(`${dir}/${profile}.wasm`), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
