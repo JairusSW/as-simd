@@ -41,6 +41,30 @@ A five-layout follow-up compared two ways to locate the first matching
 string lane in GP registers. The full-model results kept both schedules
 opt-in. [First-lane source and timings](../first-lane).
 
+### Wago correctness follow-up
+
+Both failures reproduced in the baseline module built without as-simd.
+Twitter aborted during repeated parsing in AssemblyScript's `__typeinfo`
+with `Index out of range`. Both Twitter layouts passed 32 repeated parses
+and serialized to the expected bytes with `WAGO_RAILIR_DISABLE=1` on the
+same pinned Wago revision. The published timings use the default backend.
+Lottie's baseline serializer exhausted GP registers during compilation,
+including with RailIR disabled and in an AssemblyScript build before
+`wasm-opt` postprocessing.
+
+After rebuilding the model runner, the following runs the Twitter
+correctness check with eight retained results and no timing samples.
+
+```sh
+root=build/json-classic
+for layout in min pretty; do
+  WAGO_RAILIR_DISABLE=1 AS_SIMD_JSON_PHASE=all AS_SIMD_JSON_CHECK_REPEATS=32 \
+    AS_SIMD_JSON_LAYOUT="$layout" "$WAGO_RUNNER" "$root/models" \
+    "$root/upstream/assembly/__benches__/payloads" check \
+    40aa8e2f4d6be40040bc2dca142cf85482c389a0 twitter native classic-wago
+done
+```
+
 ## Method
 
 The runner times complete typed parsing, owned serialization, and

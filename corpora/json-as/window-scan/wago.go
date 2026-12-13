@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"time"
 	"unicode/utf16"
 
@@ -35,8 +36,26 @@ func must(err error) {
 
 func invoke(v *variant, name string, args ...uint64) uint64 {
 	out, err := v.instance.Invoke(name, args...)
-	must(err)
+	if err != nil {
+		panic(fmt.Errorf("%s %s: %w", v.name, name, err))
+	}
 	return out[0]
+}
+
+func assemblyString(memory []byte, pointer uint32) string {
+	offset := uint64(pointer)
+	if offset < 4 || offset > uint64(len(memory)) {
+		return ""
+	}
+	size := uint64(binary.LittleEndian.Uint32(memory[offset-4 : offset]))
+	if size > uint64(len(memory))-offset || size%2 != 0 {
+		return ""
+	}
+	units := make([]uint16, min(size, 2048)/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(memory[offset+uint64(i)*2:])
+	}
+	return string(utf16.Decode(units))
 }
 
 func (v *variant) retain(value uint64) {
@@ -46,6 +65,19 @@ func (v *variant) retain(value uint64) {
 	}
 	v.retained[v.slot] = invoke(v, "__pin", value)
 	v.slot = (v.slot + 1) & (len(v.retained) - 1)
+}
+
+func serialize(v *variant, model uint64) []byte {
+	result := invoke(v, "serialize", model)
+	lenBytes, ok := v.instance.Read(uint32(result-4), 4)
+	if !ok {
+		panic("serialized string header unreadable")
+	}
+	data, ok := v.instance.Read(uint32(result), binary.LittleEndian.Uint32(lenBytes))
+	if !ok {
+		panic("serialized string unreadable")
+	}
+	return data
 }
 
 func main() {
@@ -67,6 +99,14 @@ func main() {
 	if layout == "" {
 		layout = "min"
 	}
+	checkRepeats := 0
+	if setting := os.Getenv("AS_SIMD_JSON_CHECK_REPEATS"); setting != "" && order == "check" {
+		var err error
+		checkRepeats, err = strconv.Atoi(setting)
+		if err != nil || checkRepeats < 1 {
+			panic("AS_SIMD_JSON_CHECK_REPEATS must be a positive integer")
+		}
+	}
 	out := json.NewEncoder(os.Stdout)
 	names := []string{"canada", "citm_catalog", "twitter"}
 	profiles := []string{"plain", "0", "1", "prefix4"}
@@ -81,14 +121,14 @@ func main() {
 		for _, u := range units {
 			input = binary.LittleEndian.AppendUint16(input, u)
 		}
-		run(dir, name, order, rev, phase, profiles, input, src, out)
+		run(dir, name, order, rev, phase, profiles, input, src, out, checkRepeats)
 	}
 	if order == "check" {
 		fmt.Println("All Wago typed models matched the first profile's serialization.")
 	}
 }
 
-func run(dir, model, order, rev, phase string, profiles []string, input, src []byte, out *json.Encoder) {
+func run(dir, model, order, rev, phase string, profiles []string, input, src []byte, out *json.Encoder, checkRepeats int) {
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	var variants []*variant
@@ -97,11 +137,17 @@ func run(dir, model, order, rev, phase string, profiles []string, input, src []b
 		wasm, err := os.ReadFile(filepath.Join(dir, model+"-"+profile+".wasm"))
 		must(err)
 		imports := wago.NewImports()
-		imports.HostFunc("env", "abort", func(_ wago.Caller, call wago.HostCall) {
-			panic(fmt.Sprintf("AssemblyScript abort at line %d, column %d", call.I32(2), call.I32(3)))
+		imports.HostFunc("env", "abort", func(caller wago.Caller, call wago.HostCall) {
+			memory := caller.Memory()
+			message := assemblyString(memory, uint32(call.I32(0)))
+			file := assemblyString(memory, uint32(call.I32(1)))
+			panic(fmt.Sprintf("AssemblyScript abort in %s/%s, %q line %d column %d: %q",
+				model, profile, file, call.I32(2), call.I32(3), message))
 		}).Params(wago.ValI32, wago.ValI32, wago.ValI32, wago.ValI32)
 		module, err := rt.Compile(wasm)
-		must(err)
+		if err != nil {
+			panic(fmt.Errorf("compile %s/%s: %w", model, profile, err))
+		}
 		instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 		must(err)
 		defer instance.Close()
@@ -114,15 +160,7 @@ func run(dir, model, order, rev, phase string, profiles []string, input, src []b
 		if (phase == "all" || phase == "validate") && invoke(v, "validate", v.input) != 1 {
 			panic("JSON validation failed")
 		}
-		result := invoke(v, "serialize", v.model)
-		lenBytes, ok := instance.Read(uint32(result-4), 4)
-		if !ok {
-			panic("serialized string header unreadable")
-		}
-		data, ok := instance.Read(uint32(result), binary.LittleEndian.Uint32(lenBytes))
-		if !ok {
-			panic("serialized string unreadable")
-		}
+		data := serialize(v, v.model)
 		if expected == nil {
 			expected = bytes.Clone(data)
 		} else if !bytes.Equal(data, expected) {
@@ -131,6 +169,19 @@ func run(dir, model, order, rev, phase string, profiles []string, input, src []b
 		variants = append(variants, v)
 	}
 	if order == "check" {
+		for i := 0; i < checkRepeats; i++ {
+			for _, v := range variants {
+				v.retain(invoke(v, "parse", v.input))
+			}
+		}
+		if checkRepeats > 0 {
+			for _, v := range variants {
+				latest := v.retained[(v.slot-1)&(len(v.retained)-1)]
+				if !bytes.Equal(serialize(v, latest), expected) {
+					panic("serialization after repeated parsing differs on " + model + " profile " + v.name)
+				}
+			}
+		}
 		return
 	}
 	if order == "reverse" {
