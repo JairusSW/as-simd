@@ -550,3 +550,44 @@ The opt-in `entry` schedule uses one GP word test at function entry and batches 
 Rates are MiB/s of supplementary UTF-16 input from a separate M4 Max batch on AC power with background VM activity. Against the previous V8 profile, this schedule improved the supplementary fixture by **8.10×**. Twitter JSON and Chinese HTML were **1.5%** and **2.6%** slower in that paired batch. On JavaScriptCore, the existing default also accelerates runs that start later in the input.
 
 Use `--encode-entry` in place of `--encode` to include this schedule in a new capture or replay the [entry-probe samples](corpora/utf-as/native-simdutf/results/encode-entry).
+
+### Hybrid supplementary encoder
+
+`AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=hybrid` packs four surrogate pairs with
+SIMD and the next four with two 64-bit integer words. Both halves pass
+the surrogate-tag check before writing. An overlapping span, an input
+too short for the group, or a non-surrogate lane falls back to the
+ordinary guarded encoder. The experiment uses the same loop entry and
+span as `direct`, so it can isolate the effect of the mixed packing.
+
+`check-encode.mjs` verifies the mixed loads and stores in generated Wasm
+and compares all supplementary code points, malformed input, mixed
+runs, overlaps, and memory boundaries. The native comparison includes
+the homogeneous supplementary fixture and runs after ASCII, after BMP,
+and at repeated boundaries.
+
+```sh
+npm run build:transform
+node corpora/utf-as/native-simdutf/check-encode.mjs
+export AS_SIMD_UTF_NATIVE_CANDIDATES=encode-hybrid
+sh corpora/utf-as/native-simdutf/build.sh
+sh corpora/utf-as/native-simdutf/build.sh --wago
+sh corpora/json-as/digit-runs/build-wago.sh build/utf-hybrid-wago corpora/utf-as/threshold/wago.go
+
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: hybrid supplementary encoder' -- sh -eu -c '
+  out=build/utf-as-v-simdutf/hybrid-encode
+  mkdir -p "$out"
+  export UTF_BENCH_NATIVE_BATCH=encode-hybrid
+  export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
+  for order in forward reverse; do
+    node corpora/utf-as/native-simdutf/compare.mjs "$order" --encode-hybrid > "$out/v8-$order.jsonl"
+    bun corpora/utf-as/native-simdutf/compare.mjs "$order" --encode-hybrid > "$out/jsc-$order.jsonl"
+    build/utf-hybrid-wago/wago build/utf-as-v-simdutf "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" \
+      "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
+      stock optimized-wago encode-1-wago encode-direct-wago encode-hybrid-wago > "$out/wago-$order.jsonl"
+  done
+'
+node corpora/utf-as/native-simdutf/report.mjs build/utf-as-v-simdutf/hybrid-encode --encode-hybrid
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 build/utf-as-v-simdutf/hybrid-encode \
+  build/utf-as-v-simdutf/hybrid-encode --encode-hybrid
+```

@@ -7,18 +7,20 @@ import { gunzipSync } from "node:zlib";
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
+const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const bmp = fields || encodeMasks || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
-assert.ok([gates, groups, scalar, bmp].filter(Boolean).length <= 1);
+assert.ok([gates, groups, scalar, bmp, hybrid].filter(Boolean).length <= 1);
 assert.ok(arch === "arm64" || arch === "x64");
 const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
   scalar ? ["stock", "scalar-control-wago", "scalar-packed-wago"] :
+  hybrid ? ["stock", "optimized-wago", "encode-1-wago", "encode-direct-wago", "encode-hybrid-wago"] :
   fields ? ["stock", "bmp-fields-control-wago", "bmp-fields-hand", "bmp-fields-auto-wago"] :
   bmp ? ["stock", "bmp-control-wago", "bmp-hand", "bmp-auto-wago"] :
   ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
@@ -38,7 +40,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, encodeMasks || fields ? 7 : bmp ? 6 : scalar ? 16 : gates || groups ? 8 : 10);
+assert.equal(expected.size, encodeMasks || fields ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid ? 8 : 10);
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

@@ -75,7 +75,7 @@ func main() {
 	}
 
 	batch := os.Getenv("UTF_BENCH_NATIVE_BATCH")
-	encodeOnly := batch == "encode" || batch == "encode-masks"
+	encodeOnly := batch == "encode" || batch == "encode-masks" || batch == "encode-hybrid"
 	batched := batch == "1" || batch == "decode" || encodeOnly
 	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
@@ -121,14 +121,14 @@ func main() {
 		input, err := os.ReadFile(filepath.Join(os.Getenv("UTF_BENCH_WIKIPEDIA"), "chinese.html"))
 		must(err)
 		inputs = append(inputs, fixture{"Chinese HTML", input})
-		if encodeOnly {
+		if encodeOnly && batch != "encode-hybrid" {
 			inputs = append(inputs, fixture{"Three-byte BMP", []byte(strings.Repeat("世界漢字中文東京京都。", 1024))})
 		}
 		if batch == "encode-masks" {
 			inputs = append(inputs, fixture{"Mixed BMP widths", []byte(strings.Repeat("a世Жéb界ø語", 1024))})
 		}
 	}
-	if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" {
+	if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" || batch == "encode-hybrid" {
 		const heading = "English heading. "
 		const run = "𐐷🎵🚀𠮷𝄞"
 		inputs = append(inputs,

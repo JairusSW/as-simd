@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
+const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const bmp = fields || encodeMasks || process.argv.includes("--encode-bmp");
-const encodeOnly = bmp || includeEntry || process.argv.includes("--encode");
+const encodeOnly = bmp || hybrid || includeEntry || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
@@ -25,13 +27,14 @@ if (encodeMasks) names.push("Handwritten mask", "Automatic mask", "Mask with BMP
 if (bmpGroups) names.push("Previous default", "BMP pairs", "BMP quads");
 if (encodeOnly && !bmp) names.push("SIMD code points", "SIMD direct");
 if (includeEntry) names.push("GP probe + SIMD");
+if (hybrid) names.push("SIMD + GP packing");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
 if (gates) names.push("Continuation mask", "GP entry", "GP reentry");
 if (groups) names.push("Paired windows");
 if (split) names.push("More GP lanes", "Interleaved GP lanes");
 const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
-if (decodeOnly || scalar) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
+if (decodeOnly || scalar || hybrid) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
 if (bmp) fixtures.push("Three-byte BMP");
 if (encodeMasks || fields) fixtures.push("Mixed BMP widths");
 const directions = decodeOnly ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
@@ -45,6 +48,7 @@ function read(engine, order) {
   if (gates) assert.ok(rows.every(row => row.profile === "decoder-gates"));
   if (scalar) assert.ok(rows.every(row => row.profile === "scalar-transcode" && /^[a-f0-9]{64}$/.test(row.packedSwarSha256)));
   if (groups) assert.ok(rows.every(row => row.profile === (split ? "decoder-group-split" : "decoder-groups")));
+  if (hybrid) assert.ok(rows.every(row => row.profile === "encode-hybrid" && /^[0-9a-f]{64}$/.test(row.hybridSha256)));
   if (bmp) assert.ok(rows.every(row =>
     row.profile === (fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
       row.bmpSha256?.length === (bmpGroups ? 8 : encodeMasks ? 5 : 2)));
@@ -58,6 +62,17 @@ const median = values => {
 const fixturesByDirection = new Map();
 for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
   const data = orders.map(order => read(engine, order));
+  if (hybrid) {
+    const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
+    const files = {
+      stockSha256: "stock", optimizedSha256: `optimized-${engine}`, pointsSha256: `encode-1-${engine}`,
+      directSha256: `encode-direct-${engine}`, hybridSha256: `encode-hybrid-${engine}`,
+    };
+    for (const [field, file] of Object.entries(files)) {
+      const sha256 = createHash("sha256").update(readFileSync(join(modules, file + ".wasm"))).digest("hex");
+      assert.ok(data.every(rows => rows.every(row => row[field] === sha256)), `${engine}/${file} hash`);
+    }
+  }
   for (const direction of directions) for (const fixture of fixtures) {
     const reference = data[0].find(row => row.fixture === fixture && row.direction === direction);
     const key = `${direction}/${fixture}`;
@@ -73,7 +88,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
         const [row] = matching;
         assert.equal(row.engine, runtime);
         for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256", "halfwordSha256",
-          "groupSha256", "packedSwarSha256", "nativeSha256", "nativeBackend", "bytes", "count"])
+          "groupSha256", "packedSwarSha256", "hybridSha256", "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
         assert.deepEqual(row.gateSha256, reference.gateSha256);
         assert.deepEqual(row.splitSha256, reference.splitSha256);
