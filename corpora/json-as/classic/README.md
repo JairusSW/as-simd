@@ -45,24 +45,29 @@ opt-in. [First-lane source and timings](../first-lane).
 
 Both failures reproduced in the baseline module built without as-simd.
 Twitter aborted during repeated parsing in AssemblyScript's `__typeinfo`
-with `Index out of range`. Both Twitter layouts passed 32 repeated parses
-and serialized to the expected bytes with `WAGO_RAILIR_DISABLE=1` on the
-same pinned Wago revision. The published timings use the default backend.
-Lottie's baseline serializer exhausted GP registers during compilation,
-including with RailIR disabled and in an AssemblyScript build before
-`wasm-opt` postprocessing.
+with `Index out of range`. Lottie's baseline serializer exhausted GP
+registers in xjb-as's binary64 formatting path, including in a build
+before `wasm-opt` postprocessing. Disabling RailIR recovered repeated
+Twitter parsing. Disabling X8 pinning recovered compilation of Lottie's
+serializer. With both settings, all 16 layouts passed the Wago output
+check at the pinned revision, and both Twitter and both Lottie layouts
+passed 32 repeated parses with eight retained outputs. The published
+timings use the default backend.
 
-After rebuilding the model runner, the following runs the Twitter
-correctness check with eight retained results and no timing samples.
+After rebuilding the model runner, these commands check all 16 layouts
+and run a separate Wago-only timing batch with the alternate codegen
+settings. The report verifies the compiler settings from the receipts.
 
 ```sh
 root=build/json-classic
-for layout in min pretty; do
-  WAGO_RAILIR_DISABLE=1 AS_SIMD_JSON_PHASE=all AS_SIMD_JSON_CHECK_REPEATS=32 \
-    AS_SIMD_JSON_LAYOUT="$layout" "$WAGO_RUNNER" "$root/models" \
-    "$root/upstream/assembly/__benches__/payloads" check \
-    40aa8e2f4d6be40040bc2dca142cf85482c389a0 twitter native classic-wago
-done
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+sh corpora/json-as/classic.sh check-wago "$WAGO_RUNNER"
+export AS_SIMD_CLASSIC_ENGINES=wago
+out="$root/results-wago-alternate"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago Classic alternate codegen' -- \
+  sh corpora/json-as/classic.sh measure "$out" "$WAGO_RUNNER"
+node corpora/json-as/report-classic.mjs "$out"
 ```
 
 ## Method

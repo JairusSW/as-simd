@@ -8,6 +8,11 @@ const [receipts] = process.argv.slice(2);
 assert.ok(receipts);
 const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const wagoRevision = process.env.AS_SIMD_CLASSIC_WAGO_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676";
+const engines = (process.env.AS_SIMD_CLASSIC_ENGINES ?? "v8 jsc wago").trim().split(/\s+/);
+assert.ok(engines.every(engine => ["v8", "jsc", "wago"].includes(engine)) && new Set(engines).size === engines.length);
+const railIRDisabled = process.env.WAGO_RAILIR_DISABLE === "1";
+const arm64X8PinDisabled = process.env.WAGO_ARM64_NO_X8PIN === "1";
+const codegen = railIRDisabled || arm64X8PinDisabled ? { railIRDisabled, arm64X8PinDisabled } : undefined;
 const upstream = join(root, "upstream");
 const { corpora } = JSON.parse(readFileSync(join(upstream, "bench/simdjson/workloads.json"), "utf8"));
 const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -27,7 +32,7 @@ for (const { name, layouts } of corpora) {
     const input = join(upstream, "assembly/__benches__/payloads", fixture + ".json");
     const bytes = readFileSync(input).length;
     const inputSha256 = digest(input);
-    for (const engine of ["v8", "jsc", "wago"]) {
+    for (const engine of engines) {
       const profiles = ["native", "classic-" + engine];
       const modules = profiles.map(profile => digest(join(root, "models", name + "-" + profile + ".wasm")));
       if (engine === "wago" && ["forward", "reverse"].some(order =>
@@ -59,6 +64,7 @@ for (const { name, layouts } of corpora) {
               assert.equal(row.length, bytes);
               assert.equal(row.engine, "Wago");
               assert.equal(row.revision, wagoRevision);
+              assert.deepEqual(row.codegen, codegen);
               assert.equal(row.moduleSha256, modules[i]);
               assert.equal(row.medianNS, median(row.samplesNS));
               return row.medianNS * 1e-6;
@@ -71,7 +77,8 @@ for (const { name, layouts } of corpora) {
           return [index, 1 - index].map(i => median(row.samples.map(times => times[i])));
         });
         const [main, candidate] = [0, 1].map(i => calls * bytes * 1000 / (1048576 * Math.sqrt(times[0][i] * times[1][i])));
-        console.log(JSON.stringify({ arch, engine, fixture, phase, main, candidate, speedup: candidate / main, identical: modules[0] === modules[1] }));
+        console.log(JSON.stringify({ arch, engine, fixture, phase, main, candidate, speedup: candidate / main,
+          identical: modules[0] === modules[1], ...(engine === "wago" && codegen ? { codegen } : {}) }));
       }
     }
   }

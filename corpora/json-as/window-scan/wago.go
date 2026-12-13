@@ -224,11 +224,17 @@ func measure(variants []*variant, phase, order, model, rev string, input, src []
 	for i, v := range variants {
 		sorted := slices.Clone(samples[i])
 		slices.Sort(sorted)
-		must(out.Encode(map[string]any{
+		row := map[string]any{
 			"model": model, "profile": v.name, "phase": phase, "calls": calls, "length": len(src),
 			"samplesNS": samples[i], "medianNS": sorted[4], "moduleSha256": v.digest,
 			"inputSha256": fmt.Sprintf("%x", sha256.Sum256(src)), "order": order,
 			"engine": "Wago", "revision": rev, "arch": runtime.GOARCH, "go": runtime.Version(),
-		}))
+		}
+		noRailIR := os.Getenv("WAGO_RAILIR_DISABLE") == "1"
+		noX8Pin := os.Getenv("WAGO_ARM64_NO_X8PIN") == "1"
+		if noRailIR || noX8Pin {
+			row["codegen"] = map[string]bool{"railIRDisabled": noRailIR, "arm64X8PinDisabled": noX8Pin}
+		}
+		must(out.Encode(row))
 	}
 }

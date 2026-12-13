@@ -5,6 +5,14 @@ root=${AS_SIMD_CLASSIC_DIR:-build/json-classic}
 upstream="$root/upstream"
 models="$root/models"
 inputs="$upstream/assembly/__benches__/payloads"
+fixtures() {
+  node --input-type=module -e '
+    import {readFileSync} from "node:fs";
+    const {corpora} = JSON.parse(readFileSync(process.argv[1], "utf8"));
+    for (const {name, layouts} of corpora) for (const layout of layouts) console.log(name+"."+layout);
+  ' "$upstream/bench/simdjson/workloads.json"
+}
+wagoRevision=${AS_SIMD_CLASSIC_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 case "${1:-}" in
   build)
     source=$(cd "${JSON_AS_DIR:-../json-as}" && pwd)
@@ -32,43 +40,61 @@ case "${1:-}" in
     ;;
   measure)
     results=${2:?results directory}
-    wago=${3:?Wago runner}
-    wagoRevision=${AS_SIMD_CLASSIC_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
+    wago=${3:-}
+    engines=${AS_SIMD_CLASSIC_ENGINES:-v8 jsc wago}
+    set -- $engines
+    [ "$#" -gt 0 ] || { echo 'Choose at least one engine' >&2; exit 2; }
+    for engine in $engines; do
+      case "$engine" in
+        v8|jsc) ;;
+        wago) : "${wago:?Wago runner}" ;;
+        *) echo "Unknown engine: $engine" >&2; exit 2 ;;
+      esac
+    done
     mkdir -p "$results"
     node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
       > "$results/host-start.json"
-    manifest="$upstream/bench/simdjson/workloads.json"
-    fixtures=$(node --input-type=module -e '
-      import {readFileSync} from "node:fs";
-      const {corpora} = JSON.parse(readFileSync(process.argv[1], "utf8"));
-      for (const {name, layouts} of corpora) for (const layout of layouts) console.log(name+"."+layout);
-    ' "$manifest")
-    for fixture in $fixtures; do
+    fixture_list=$(fixtures)
+    for fixture in $fixture_list; do
       model=${fixture%.*}
       layout=${fixture##*.}
       input="$inputs/$fixture.json"
       schema="$models/$model.schema.json"
       for order in forward reverse; do
-        for engine in v8 jsc; do
-          case "$engine" in v8) runtime=node ;; jsc) runtime=bun ;; esac
+        for engine in $engines; do
+          case "$engine" in
+            v8) runtime=node ;;
+            jsc) runtime=bun ;;
+            wago)
+              if ! AS_SIMD_JSON_LAYOUT="$layout" AS_SIMD_JSON_PHASE=all \
+                "$wago" "$models" "$inputs" "$order" "$wagoRevision" \
+                  "$model" native classic-wago > "$results/$fixture-wago-$order.jsonl" \
+                  2> "$results/$fixture-wago-$order.error"; then
+                rm "$results/$fixture-wago-$order.jsonl"
+              else
+                rm "$results/$fixture-wago-$order.error"
+              fi
+              continue ;;
+          esac
           main="$models/$model-native.wasm"
           auto="$models/$model-classic-$engine.wasm"
           if [ "$order" = forward ]; then set -- "$main" "$auto"; else set -- "$auto" "$main"; fi
           "$runtime" corpora/json-as/models.mjs "$@" "$input" "--schema=$schema" --validate \
             > "$results/$fixture-$engine-$order.jsonl"
         done
-        if ! AS_SIMD_JSON_LAYOUT="$layout" AS_SIMD_JSON_PHASE=all \
-          "$wago" "$models" "$inputs" "$order" "$wagoRevision" \
-            "$model" native classic-wago > "$results/$fixture-wago-$order.jsonl" \
-            2> "$results/$fixture-wago-$order.error"; then
-          rm "$results/$fixture-wago-$order.jsonl"
-        else
-          rm "$results/$fixture-wago-$order.error"
-        fi
       done
     done
     node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
       > "$results/host-end.json"
+    ;;
+  check-wago)
+    wago=${2:?Wago runner}
+    fixture_list=$(fixtures)
+    for fixture in $fixture_list; do
+      printf '%s: ' "$fixture"
+      AS_SIMD_JSON_LAYOUT="${fixture##*.}" AS_SIMD_JSON_PHASE=all \
+        "$wago" "$models" "$inputs" check "$wagoRevision" "${fixture%.*}" native classic-wago
+    done
     ;;
   *) exit 2 ;;
 esac
