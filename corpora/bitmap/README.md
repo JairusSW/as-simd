@@ -280,6 +280,31 @@ To replay the archive, build the modules and regenerate the inputs above,
 then point the report at the extracted `results/<layout>-<data>` folder
 with `AS_SIMD_OUTPUT_ALIAS=first-input` set for in-place captures.
 
+### Bitmap intersection
+
+An all-ones mask leaves an intersection unchanged. The ARM64 scheduler
+ANDs mask vectors together and tests the result before loading and
+writing the bitmap. This accepts either exact alias because AND is
+commutative. The grouped loop resumes the ordinary loop on dense masks.
+The build checks both exact aliases, partial overlaps, traps after
+preceding writes, and dense blocks after misleading all-ones probes.
+
+```sh
+npm run build:transform
+export AS_SIMD_BITWISE_SUITE=neutral-intersection AS_SIMD_BUFFER_PHASE=0
+export AS_SIMD_OUTPUT_ALIAS=first-input
+root=build/neutral-intersection
+sh corpora/bitmap/build-sparse.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+node corpora/bitmap/sparse-input.mjs build/twitter.min.json "$root/mask.bin" 1048576 1 bitmap-intersection
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: bitmap intersection' -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$root/mask.bin" "$root/results" "$root/wago-build/wago" 1048576
+node corpora/bitmap/report-bitwise-groups.mjs arm64 "$root/mask.bin" "$root/results" 1048576
+```
+
+Use `bitmap-intersection-probes` with density `100` to exercise the
+dense handoff when the probes see only identity masks.
+
 ### In-place image and audio maps
 
 The ARM64 optimizer tests whether eight vectors would change in integer

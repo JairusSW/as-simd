@@ -16,7 +16,7 @@ case "$suite" in
   bitwise-resume) variants="plain adaptive resume";;
   neutral-audio) variants="plain resume";;
   parity-update) variants="plain hand adaptive resume auto plain-auto hand-auto";;
-  parity-alias|neutral-bitmap|fixed-point-maps) variants=auto;;
+  parity-alias|neutral-bitmap|neutral-intersection|fixed-point-maps) variants=auto;;
   *) exit 2;;
 esac
 mkdir -p "$output"

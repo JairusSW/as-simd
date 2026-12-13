@@ -11,6 +11,7 @@ case "$suite" in
   bitwise-resume) candidates="adaptive resume" ;;
   neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
   neutral-bitmap) candidates=auto; source_file=corpora/bitmap/neutral-bitmap.ts ;;
+  neutral-intersection) candidates=auto; source_file=corpora/bitmap/intersection.ts; kernel_count=1 ;;
   fixed-point-maps) candidates=auto; source_file=corpora/bitmap/fixed-point-maps.ts ;;
   parity-update) candidates="hand adaptive resume auto"; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   parity-alias) candidates=auto; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
