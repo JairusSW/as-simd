@@ -78,7 +78,48 @@ the validator and exercises the as-simd transform entry point.
 
 ## Benchmark
 
-### Binary16 and bfloat16 conversion to OFP8
+### Direct rounding from binary16 and bfloat16 to OFP8
+
+Binary16 → E4M3 and both bfloat16 conversions now round normal
+results directly in the source encoding after rebiasing the exponent.
+The subnormal path uses a separate FP32 addition to round to the
+destination grid. SIMD uses eight 16-bit lanes for normal rounding
+and packs 16 output bytes in each store. Binary16 → E5M2 retains
+its integer-only kernel and has identical function bodies in both
+benchmark builds.
+
+The paired capture compares revision `487e0598` with `3bbfd097` at
+the same SIMD setting. The table gives SIMD input MiB/s and speedup
+at 1 MiB per call. M4 Max ran on battery with a background VM and
+compiler activity during the capture.
+
+| Conversion | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Binary16 → E4M3 | 5,455 (2.10×) | 8,121 (2.28×) | 5,816 (2.51×) |
+| Bfloat16 → E4M3 | 6,071 (1.64×) | 8,788 (1.79×) | 6,561 (2.07×) |
+| Bfloat16 → E5M2 | 6,028 (1.63×) | 8,713 (1.79×) | 5,958 (1.92×) |
+
+The three SIMD-free conversions improved 3.95–5.19× at 1 MiB and
+1.38–2.08× at 64 KiB. The unchanged SIMD-free control varied from
+0.90× to 1.18× across engines and buffer sizes.
+[SIMD rates](results/arm64-fp8-convert-simd.jsonl), [SIMD-free rates](results/arm64-fp8-convert-swar.jsonl), [raw samples](results/arm64-fp8-convert-direct.tar.gz).
+
+```sh
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+for profile in fp8-convert-simd fp8-convert-swar; do
+  sh corpora/float-formats/build-fp8-convert.sh "$profile"
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: direct FP8 conversions' -- sh -eu -c '
+  root=build/float-formats
+  for profile in fp8-convert-simd fp8-convert-swar; do
+    sh corpora/float-formats/measure.sh "$root/wago-build/wago" "$profile"
+    node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+  done
+'
+```
+
+### Initial OFP8 conversion results at `3bbfd097`
 
 The SIMD-free and native SIMD builds use the same public buffer API.
 The fixture samples raw 16-bit codes and the benchmark checks output

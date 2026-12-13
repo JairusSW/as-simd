@@ -18,7 +18,7 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
-  fp8-convert)
+  fp8-convert|fp8-convert-simd|fp8-convert-swar)
     suite=float-formats-fp8-convert
     modules="$out/$2"
     results="$out/$2-results"

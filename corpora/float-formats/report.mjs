@@ -9,7 +9,7 @@ const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
 const compactDots = process.argv[4] === "compact-dots";
-const fp8Convert = process.argv[4] === "fp8-convert";
+const fp8Convert = /^fp8-convert(?:-simd|-swar)?$/.test(process.argv[4] ?? "");
 const fp4Dot = ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
@@ -112,7 +112,7 @@ for (const size of [65536, 1048576]) {
         return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
       });
       const [baseline, candidate] = rates;
-      const throughputs = packed && !fp8Convert ? { prior: baseline, packed: candidate } :
+      const throughputs = packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, packed: candidate } :
         swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
       console.log(JSON.stringify({ arch, engine, kernel, bytes,
         ...throughputs, speedup: candidate / baseline }));
