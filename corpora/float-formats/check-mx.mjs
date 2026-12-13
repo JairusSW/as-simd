@@ -199,6 +199,24 @@ for (const path of process.argv.slice(2)) {
 
   const leftScales = [115, 128, 0, 146], rightScales = [128, 130, 41, 120];
   for (const [i, aFormat] of formats.entries()) for (const [j, bFormat] of formats.entries()) {
+    const lhsCodes = Array.from({ length: 32 }, (_, lane) =>
+      ((lane * 23 + 7) % (aFormat.last + 1)) | ((lane & 1) ? signBit(aFormat) : 0));
+    const rhsCodes = Array.from({ length: 32 }, (_, lane) =>
+      ((lane * 13 + 5) % (bFormat.last + 1)) | ((lane & 2) ? signBit(bFormat) : 0));
+    const lhs = pack(lhsCodes, aFormat.width), rhs = pack(rhsCodes, bFormat.width);
+    const lhsEnd = raw.length - lhs.length, rhsEnd = raw.length - rhs.length;
+    const expected = blockDot(lhsCodes, rhsCodes, aFormat, bFormat);
+    raw[aScales] = 127;
+    raw[bScales] = 127;
+    raw.set(lhs, lhsEnd);
+    raw.set(rhs, b);
+    assert.equal(api.dotMX(lhsEnd, aScales, b, bScales, 1, i, j), expected);
+    assert.throws(() => api.dotMX(lhsEnd + 1, aScales, b, bScales, 1, i, j), WebAssembly.RuntimeError);
+    raw.set(lhs, a);
+    raw.set(rhs, rhsEnd);
+    assert.equal(api.dotMX(a, aScales, rhsEnd, bScales, 1, i, j), expected);
+    assert.throws(() => api.dotMX(a, aScales, rhsEnd + 1, bScales, 1, i, j), WebAssembly.RuntimeError);
+
     raw.set(leftScales, aScales);
     raw.set(rightScales, bScales);
     let total = 0;

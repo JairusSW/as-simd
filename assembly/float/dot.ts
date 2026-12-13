@@ -1,6 +1,6 @@
 import { FloatFormat, decodeFloat, floatBits, loadFourCodes, widenHalf } from "./formats";
 import { fp4ProductTable, lookupFloatBits, smallFloatTable } from "./tables";
-import { loadFourFloats, loadFourFP4 } from "./vector";
+import { loadEightCompactCodes, loadFourFloats, loadFourFP4, widenCompactCodes } from "./vector";
 
 @inline function fp4Twice(code: u32): i32 {
   const magnitude = i32((0xc8643210 >>> ((code & 7) << 2)) & 15);
@@ -149,6 +149,20 @@ export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat)
   let x: f32 = 0, y: f32 = 0, z: f32 = 0, w: f32 = 0;
   if (ASC_FEATURE_SIMD) {
     let acc = f32x4.splat(0);
+    if (!ASC_FEATURE_THREADS && aWidth <= 8 && bWidth <= 8) {
+      for (; count - i >= 8; i += 8) {
+        const lhs = loadEightCompactCodes(left, aWidth);
+        const rhs = loadEightCompactCodes(right, bWidth);
+        const lo0 = widenCompactCodes(i32x4.extend_low_i16x8_u(lhs), aFormat);
+        const lo1 = widenCompactCodes(i32x4.extend_low_i16x8_u(rhs), bFormat);
+        acc = f32x4.add(acc, f32x4.mul(lo0, lo1));
+        const hi0 = widenCompactCodes(i32x4.extend_high_i16x8_u(lhs), aFormat);
+        const hi1 = widenCompactCodes(i32x4.extend_high_i16x8_u(rhs), bFormat);
+        acc = f32x4.add(acc, f32x4.mul(hi0, hi1));
+        left += 2 * aBytes;
+        right += 2 * bBytes;
+      }
+    }
     for (; count - i >= 4; i += 4) {
       const x = aFormat == FloatFormat.E2M1 ? loadFourFP4(left) : loadFourFloats(left, aFormat);
       const y = bFormat == FloatFormat.E2M1 ? loadFourFP4(right) : loadFourFloats(right, bFormat);

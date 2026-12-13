@@ -165,11 +165,18 @@ for (const path of process.argv.slice(2)) {
       // infinities, NaNs, and the subnormal-to-normal boundary.
       const one = BigInt(call("encodeFloat", 1, id, false));
       const laneWidth = BigInt(width);
-      data.setBigUint64(second, one | one << laneWidth | one << (2n * laneWidth) | one << (3n * laneWidth), true);
-      for (const code of codes) {
-        data.setBigUint64(src, BigInt(code) << (BigInt(code & 3) * laneWidth), true);
+      const ones = one | one << laneWidth | one << (2n * laneWidth) | one << (3n * laneWidth);
+      data.setBigUint64(second, ones, true);
+      data.setBigUint64(second + width / 2, ones, true);
+      for (const count of id < 5 ? [4, 8] : [4]) for (const code of codes) {
+        const end = memory.length - count * width / 8;
+        memory.fill(0, end);
+        const bit = (code & (count - 1)) * width;
+        const byte = end + (bit >> 3);
+        memory[byte] = (code << (bit & 7)) & 255;
+        if ((bit & 7) + width > 8) memory[byte + 1] = code >> (8 - (bit & 7));
         const value = referenceDecode(code, spec);
-        exact(api.dotPacked(src, second, 4, id), value === 0 ? 0 : value);
+        exact(api.dotPacked(end, second, count, id), value === 0 ? 0 : value);
       }
     }
 

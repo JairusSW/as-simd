@@ -6,32 +6,17 @@ import { FloatFormat } from "./formats";
   return v128.or(bits, v128.and(nan, i32x4.splat(0x00400000)));
 }
 
-@inline function miniFloats(
-  codes: v128, exponentBits: i32, fractionBits: i32, bias: i32, specials: i32, quiet: bool,
-): v128 {
-  const signShift = exponentBits + fractionBits;
-  const magnitudeMask = (1 << signShift) - 1;
-  const magnitude = v128.and(codes, i32x4.splat(magnitudeMask));
+@inline function miniFloats(codes: v128, signShift: i32, fractionBits: i32, bias: i32, e4m3: bool): v128 {
+  const magnitude = v128.and(codes, i32x4.splat((1 << signShift) - 1));
   const signs = i32x4.shl(v128.and(codes, i32x4.splat(1 << signShift)), 31 - signShift);
-  const significand = i32x4.shl(magnitude, 23 - fractionBits);
-  const normal = i32x4.add(significand, i32x4.splat((127 - bias) << 23));
-  const subnormal = i32x4.lt_u(magnitude, i32x4.splat(1 << fractionBits));
-  // In these lanes the entire magnitude is the fraction. Both the
-  // conversion and scale are exact, with normal binary32 intermediates.
-  const scale = reinterpret<f32>(u32(128 - bias - fractionBits) << 23);
-  const denormal = f32x4.mul(f32x4.convert_i32x4_u(magnitude), f32x4.splat(scale));
-  let decoded = v128.bitselect(denormal, normal, subnormal);
-  if (specials == 1) {
-    const nan = i32x4.eq(magnitude, i32x4.splat(magnitudeMask));
-    decoded = v128.bitselect(i32x4.splat(0x7fc00000), decoded, nan);
-  } else if (specials == 2) {
-    const maxExponent = (1 << exponentBits) - 1;
-    const infinity = maxExponent << fractionBits;
-    const infinityOrNaN = i32x4.ge_u(magnitude, i32x4.splat(infinity));
-    let special = i32x4.add(significand, i32x4.splat((255 - maxExponent) << 23));
-    if (quiet) special = quietNaNs(special);
-    decoded = v128.bitselect(special, decoded, infinityOrNaN);
-  }
+  // Placing the raw magnitude in the FP32 exponent and fraction slots
+  // leaves just the exponent bias to apply. The exact scale also widens
+  // a compact subnormal, whose shifted bits represent an FP32 subnormal.
+  const shifted = i32x4.shl(magnitude, 23 - fractionBits);
+  const finite = f32x4.mul(shifted, i32x4.splat((254 - bias) << 23));
+  const decoded = e4m3
+    ? v128.bitselect(i32x4.splat(0x7fc00000), finite, i32x4.eq(magnitude, i32x4.splat(127)))
+    : finite;
   return v128.or(decoded, signs);
 }
 
@@ -54,7 +39,7 @@ import { FloatFormat } from "./formats";
 
 @inline export function loadFourFP4(src: usize): v128 {
   const packed = u32(load<u16>(src));
-  return miniFloats(i32x4(packed, packed >> 4, packed >> 8, packed >> 12), 2, 1, 1, 0, false);
+  return widenCompactCodes(i32x4(packed, packed >> 4, packed >> 8, packed >> 12), FloatFormat.E2M1);
 }
 
 /** Four packed values, without reading beyond the four-code group. */
@@ -70,11 +55,39 @@ import { FloatFormat } from "./formats";
   }
   if (format == FloatFormat.E4M3FN || format == FloatFormat.E5M2) {
     const codes = i32x4.extend_low_i16x8_u(i16x8.extend_low_i8x16_u(v128.load32_zero(src)));
-    return format == FloatFormat.E4M3FN ? miniFloats(codes, 4, 3, 7, 1, quiet) : widenHalfVector(codes, quiet, 8);
+    return widenCompactCodes(codes, format, quiet);
   }
   const packed = u32(load<u16>(src)) | (u32(load<u8>(src, 2)) << 16);
   const codes = i32x4(packed, packed >> 6, packed >> 12, packed >> 18);
-  return format == FloatFormat.E2M3 ? miniFloats(codes, 2, 3, 1, 0, quiet) : miniFloats(codes, 3, 2, 3, 0, quiet);
+  return widenCompactCodes(codes, format, quiet);
+}
+
+/** Read eight right-aligned FP4, FP6, or FP8 codes into halfword lanes. */
+@inline export function loadEightCompactCodes(src: usize, width: i32): v128 {
+  if (width == 4) {
+    const bytes = v128.load32_zero(src);
+    const low = v128.and(bytes, i8x16.splat(15));
+    const high = i8x16.shr_u(bytes, 4);
+    return i16x8.extend_low_i8x16_u(i8x16.shuffle(low, high, 0, 16, 1, 17, 2, 18, 3, 19,
+      0, 0, 0, 0, 0, 0, 0, 0));
+  }
+  if (width == 8) return i16x8.extend_low_i8x16_u(v128.load64_zero(src));
+  const bytes = v128.load16_lane(src, v128.load32_zero(src), 2, 4);
+  // Duplicate overlapping byte pairs. A per-lane multiply chooses how many
+  // high bits to discard before the common shift extracts each six-bit code.
+  const pairs = i8x16.shuffle(bytes, bytes, 0, 1, 0, 1, 1, 2, 2, 3, 3, 4, 3, 4, 4, 5, 5, 6);
+  const offsets = i16x8(1024, 16, 64, 256, 1024, 16, 64, 256);
+  return i16x8.shr_u(i16x8.mul(pairs, offsets), 10);
+}
+
+@inline export function widenCompactCodes(codes: v128, format: FloatFormat, quiet: bool = false): v128 {
+  switch (format) {
+    case FloatFormat.E2M1: return miniFloats(codes, 3, 1, 1, false);
+    case FloatFormat.E2M3: return miniFloats(codes, 5, 3, 1, false);
+    case FloatFormat.E3M2: return miniFloats(codes, 5, 2, 3, false);
+    case FloatFormat.E4M3FN: return miniFloats(codes, 7, 3, 7, true);
+    default: return widenHalfVector(codes, quiet, 8);
+  }
 }
 
 @inline function encodeMiniFloats(
