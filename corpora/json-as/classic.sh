@@ -13,6 +13,9 @@ fixtures() {
   ' "$upstream/bench/simdjson/workloads.json"
 }
 wagoRevision=${AS_SIMD_CLASSIC_WAGO_REVISION:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
+control_profile() {
+  if [ "${AS_SIMD_CLASSIC_MATCHED:-0}" = 1 ]; then printf 'control-%s' "$1"; else printf 'native'; fi
+}
 case "${1:-}" in
   build)
     source=$(cd "${JSON_AS_DIR:-../json-as}" && pwd)
@@ -68,7 +71,7 @@ case "${1:-}" in
             wago)
               if ! AS_SIMD_JSON_LAYOUT="$layout" AS_SIMD_JSON_PHASE=all \
                 "$wago" "$models" "$inputs" "$order" "$wagoRevision" \
-                  "$model" native classic-wago > "$results/$fixture-wago-$order.jsonl" \
+                  "$model" "$(control_profile wago)" classic-wago > "$results/$fixture-wago-$order.jsonl" \
                   2> "$results/$fixture-wago-$order.error"; then
                 rm "$results/$fixture-wago-$order.jsonl"
               else
@@ -76,7 +79,7 @@ case "${1:-}" in
               fi
               continue ;;
           esac
-          main="$models/$model-native.wasm"
+          main="$models/$model-$(control_profile "$engine").wasm"
           auto="$models/$model-classic-$engine.wasm"
           if [ "$order" = forward ]; then set -- "$main" "$auto"; else set -- "$auto" "$main"; fi
           "$runtime" corpora/json-as/models.mjs "$@" "$input" "--schema=$schema" --validate \
@@ -93,7 +96,7 @@ case "${1:-}" in
     for fixture in $fixture_list; do
       printf '%s: ' "$fixture"
       AS_SIMD_JSON_LAYOUT="${fixture##*.}" AS_SIMD_JSON_PHASE=all \
-        "$wago" "$models" "$inputs" check "$wagoRevision" "${fixture%.*}" native classic-wago
+        "$wago" "$models" "$inputs" check "$wagoRevision" "${fixture%.*}" "$(control_profile wago)" classic-wago
     done
     ;;
   *) exit 2 ;;

@@ -9,6 +9,7 @@ assert.ok(receipts);
 const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const wagoRevision = process.env.AS_SIMD_CLASSIC_WAGO_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676";
 const engines = (process.env.AS_SIMD_CLASSIC_ENGINES ?? "v8 jsc wago").trim().split(/\s+/);
+const matched = process.env.AS_SIMD_CLASSIC_MATCHED === "1";
 assert.ok(engines.every(engine => ["v8", "jsc", "wago"].includes(engine)) && new Set(engines).size === engines.length);
 const railIRDisabled = process.env.WAGO_RAILIR_DISABLE === "1";
 const arm64X8PinDisabled = process.env.WAGO_ARM64_NO_X8PIN === "1";
@@ -33,7 +34,7 @@ for (const { name, layouts } of corpora) {
     const bytes = readFileSync(input).length;
     const inputSha256 = digest(input);
     for (const engine of engines) {
-      const profiles = ["native", "classic-" + engine];
+      const profiles = [matched ? "control-" + engine : "native", "classic-" + engine];
       const modules = profiles.map(profile => digest(join(root, "models", name + "-" + profile + ".wasm")));
       if (engine === "wago" && ["forward", "reverse"].some(order =>
         existsSync(join(receipts, `${fixture}-wago-${order}.error`)))) {
@@ -78,6 +79,7 @@ for (const { name, layouts } of corpora) {
         });
         const [main, candidate] = [0, 1].map(i => calls * bytes * 1000 / (1048576 * Math.sqrt(times[0][i] * times[1][i])));
         console.log(JSON.stringify({ arch, engine, fixture, phase, main, candidate, speedup: candidate / main,
+          ...(matched ? { baselineProfile: profiles[0] } : {}),
           identical: modules[0] === modules[1], ...(engine === "wago" && codegen ? { codegen } : {}) }));
       }
     }
