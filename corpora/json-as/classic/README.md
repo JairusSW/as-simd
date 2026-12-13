@@ -46,6 +46,12 @@ at 1.19× json-as main for minified input and 1.11× for pretty input.
 It covers four classic layouts, including a 0.93× result for Poet
 validation. [Page-probe full-model comparison](../digit-runs#classic-models-with-the-single-page-probe).
 
+A packed short-key probe finished all 16 layouts across the three
+engines using Wago's alternate code generation. Against the matched
+as-simd control, Wago gained 5.7% on OTFCC parse and 7.2% on Poet
+minified validation. Aggregate parse stayed near parity and the
+probe remains opt-in. [Short-key comparison](../short-keys).
+
 ### Wago correctness follow-up
 
 Both failures reproduced in the baseline module built without as-simd.
