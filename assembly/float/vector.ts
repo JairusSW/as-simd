@@ -35,6 +35,11 @@ import { FloatFormat } from "./formats";
   return v128.or(decoded, signs);
 }
 
+@inline export function loadFourFP4(src: usize): v128 {
+  const packed = u32(load<u16>(src));
+  return miniFloats(i32x4(packed, packed >> 4, packed >> 8, packed >> 12), 2, 1, 1, 0, false);
+}
+
 /** Four packed values, without reading beyond the four-code group. */
 @inline export function loadFourFloats(src: usize, format: FloatFormat, quiet: bool = false): v128 {
   if (format == FloatFormat.F16 || format == FloatFormat.BF16) {

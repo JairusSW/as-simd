@@ -139,3 +139,7 @@ These are 16-bit-lane specific and do not have a direct `i8x8` analogue:
 ## Floating-point buffers
 
 The float module provides FP4, FP6, FP8, FP16, and BF16 conversions and packed dot products alongside FP32 and FP64 buffer addition, multiplication, and dot products. Import from `as-simd/assembly/float` or `as-simd`. [Formats, rounding, buffer contracts, and reproduction](corpora/float-formats/README.md).
+
+### Block-scaled floating point
+
+Use `encodeMX`, `decodeMX`, and `dotMX` for OCP MXFP4, MXFP6, and MXFP8 blocks, with `mxBlockBytes` for storage sizing and `decodeE8M0` for shared scales. [Buffer layout, rounding, and examples](corpora/float-formats/README.md#ocp-microscaling-blocks).

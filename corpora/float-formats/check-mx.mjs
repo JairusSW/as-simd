@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const formats = [
+  { width: 4, exp: 2, mant: 1, bias: 1, maxExp: 2, last: 7 },
+  { width: 6, exp: 2, mant: 3, bias: 1, maxExp: 2, last: 31 },
+  { width: 6, exp: 3, mant: 2, bias: 3, maxExp: 4, last: 31 },
+  { width: 8, exp: 4, mant: 3, bias: 7, maxExp: 8, last: 126 },
+  { width: 8, exp: 5, mant: 2, bias: 15, maxExp: 15, last: 123 },
+];
+const scaleValue = code => code === 255 ? NaN : 2 ** (code - 127);
+const signBit = format => 1 << (format.width - 1);
+function element(code, format) {
+  const sign = code & signBit(format) ? -1 : 1;
+  const magnitude = code & (signBit(format) - 1);
+  const exponent = magnitude >> format.mant;
+  const fraction = (magnitude & ((1 << format.mant) - 1)) / 2 ** format.mant;
+  if (magnitude > format.last) {
+    return format.exp === 5 && fraction === 0 ? sign * Infinity : NaN;
+  }
+  return sign * (exponent === 0 ? fraction * 2 ** (1 - format.bias) :
+    (1 + fraction) * 2 ** (exponent - format.bias));
+}
+
+function blockCodes(values, format) {
+  const max = Math.max(...values.map(Math.abs));
+  if (!Number.isFinite(max)) return [255, values.map(() => 0)];
+  const scale = max === 0 ? 127 : Math.max(0, Math.floor(Math.log2(max)) - format.maxExp + 127);
+  const codes = values.map(value => {
+    const target = Math.abs(value) / scaleValue(scale);
+    let best = 0;
+    for (let i = 1; i <= format.last; ++i) {
+      const diff = Math.abs(target - element(i, format));
+      const previous = Math.abs(target - element(best, format));
+      if (diff < previous || diff === previous && (i & 1) === 0) best = i;
+    }
+    return best | (value < 0 || Object.is(value, -0) ? signBit(format) : 0);
+  });
+  return [scale, codes];
+}
+
+function pack(codes, width) {
+  const bytes = new Uint8Array(codes.length * width / 8);
+  for (const [i, code] of codes.entries()) {
+    const bit = i * width;
+    bytes[bit >> 3] |= code << (bit & 7);
+    if ((bit & 7) + width > 8) bytes[(bit >> 3) + 1] |= code >> (8 - (bit & 7));
+  }
+  return bytes;
+}
+
+const f = Math.fround;
+function blockDot(a, b, aFormat, bFormat) {
+  const lanes = [0, 0, 0, 0];
+  for (let i = 0; i < 32; ++i) {
+    const lane = i & 3;
+    lanes[lane] = f(lanes[lane] + f(element(a[i], aFormat) * element(b[i], bFormat)));
+  }
+  return f(f(lanes[0] + lanes[1]) + f(lanes[2] + lanes[3]));
+}
+
+for (const path of process.argv.slice(2)) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
+  const base = api.__pin(api.__new(65536, 1)) + 1;
+  const src = base, dst = src + 1027, a = dst + 4099, b = a + 1027, aScales = b + 1027, bScales = aScales + 33;
+  const data = new DataView(api.memory.buffer);
+  const raw = new Uint8Array(api.memory.buffer);
+  for (let code = 0; code < 256; ++code) assert.equal(api.decodeE8M0(code), scaleValue(code));
+
+  for (const [id, format] of formats.entries()) {
+    const stride = 4 * format.width;
+    assert.equal(api.mxBlockBytes(id), stride);
+    const cases = [
+      Array.from({ length: 32 }, (_, i) => i % 2 ? -0 : 0),
+      Array.from({ length: 32 }, (_, i) => f((i - 17) * 0.0390625)),
+      Array.from({ length: 32 }, (_, i) => f((i - 17) * 2 ** -145)),
+      Array.from({ length: 32 }, (_, i) => f((i - 17) * 2 ** 122)),
+      Array.from({ length: 32 }, (_, i) => i === 7 ? NaN : i),
+      Array.from({ length: 32 }, (_, i) => i === 4 ? -Infinity : i),
+      Array.from({ length: 32 }, (_, i) => f((i - 16) * 2 ** -17)),
+      Array.from({ length: 32 }, (_, i) => f(2 ** format.maxExp * (i - 15) / 16)),
+    ];
+    cases.flat().forEach((value, i) => data.setFloat32(src + 4 * i, value, true));
+    raw.fill(0x6d, a - 1, a + stride * cases.length + 1);
+    api.encodeMX(a, aScales, src, cases.length, id);
+    for (const [i, values] of cases.entries()) {
+      const [scale, codes] = blockCodes(values, format);
+      assert.equal(raw[aScales + i], scale, format.width + " " + i);
+      assert.deepEqual(raw.slice(a + stride * i, a + stride * (i + 1)), pack(codes, format.width));
+    }
+    assert.equal(raw[a - 1], 0x6d);
+    assert.equal(raw[a + stride * cases.length], 0x6d);
+
+    // Exhaust every possible scale and encoded element in full-sized blocks.
+    const variants = 1 << format.width;
+    for (let scale = 0; scale < 256; ++scale) {
+      raw[aScales] = scale;
+      for (let first = 0; first < variants; first += 32) {
+        const codes = Array.from({ length: 32 }, (_, i) => (first + i) % variants);
+        const end = raw.length - stride;
+        raw.set(pack(codes, format.width), end);
+        raw[dst + 128] = 0x6d;
+        api.decodeMX(dst, end, aScales, 1, id);
+        codes.forEach((code, i) => assert.equal(data.getFloat32(dst + 4 * i, true),
+          f(element(code, format) * scaleValue(scale))));
+        assert.equal(raw[dst + 128], 0x6d);
+      }
+    }
+    // A NaN scale supplies the whole result without reading packed elements.
+    api.decodeMX(dst, raw.length, aScales, 1, id);
+    for (let i = 0; i < 32; ++i) assert.ok(Number.isNaN(data.getFloat32(dst + 4 * i, true)));
+    api.encodeMX(raw.length, raw.length, raw.length, 0, id);
+    assert.equal(api.dotMX(raw.length, raw.length, raw.length, raw.length, 0, id, id), 0);
+  }
+
+  const leftScales = [115, 128, 0, 146], rightScales = [128, 130, 41, 120];
+  for (const [i, aFormat] of formats.entries()) for (const [j, bFormat] of formats.entries()) {
+    raw.set(leftScales, aScales);
+    raw.set(rightScales, bScales);
+    let total = 0;
+    for (const [block, left] of leftScales.entries()) {
+      const aCodes = Array.from({ length: 32 }, (_, lane) =>
+        ((lane * 19 + block * 11 + i) % (aFormat.last + 1)) | ((lane & 1) ? signBit(aFormat) : 0));
+      const bCodes = Array.from({ length: 32 }, (_, lane) =>
+        ((lane * 17 + block * 13 + j) % (bFormat.last + 1)) | ((lane & 2) ? signBit(bFormat) : 0));
+      raw.set(pack(aCodes, aFormat.width), a + 4 * aFormat.width * block);
+      raw.set(pack(bCodes, bFormat.width), b + 4 * bFormat.width * block);
+      total += blockDot(aCodes, bCodes, aFormat, bFormat) * scaleValue(left) * scaleValue(rightScales[block]);
+    }
+    assert.equal(api.dotMX(a, aScales, b, bScales, leftScales.length, i, j), f(total));
+    raw[aScales + 1] = 255;
+    assert.ok(Number.isNaN(api.dotMX(a, aScales, b, bScales, leftScales.length, i, j)));
+  }
+  raw.fill(0x22, a, a + 32);
+  raw.fill(0x22, b, b + 16);
+  raw.fill(0xaa, b + 16, b + 32);
+  raw.fill(254, aScales, aScales + 2);
+  raw.fill(254, bScales, bScales + 2);
+  assert.equal(api.dotMX(a, aScales, b, bScales, 2, 0, 0), 0);
+  assert.throws(() => api.mxBlockBytes(5), WebAssembly.RuntimeError);
+  assert.throws(() => api.mxBlockBytes(6), WebAssembly.RuntimeError);
+  console.log(path + " matched E8M0, scaled encodings, and all 25 MX floating-point dot pairs.");
+}

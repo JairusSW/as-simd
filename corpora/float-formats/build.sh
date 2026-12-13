@@ -17,6 +17,7 @@ for mode in scalar simd transformed; do
   fi
 done
 node corpora/float-formats/check.mjs "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm"
+node corpora/float-formats/check-mx.mjs "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm"
 
 for mode in plain simd; do
   simd=--disable
