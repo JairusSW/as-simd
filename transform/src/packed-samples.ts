@@ -65,15 +65,26 @@ function sampleLoop(expr: number) {
   return { label: loop.label, index, end, acc: acc.index, held: held.index, width, discard, src, dst, savedDst };
 }
 
-/** Pack eight 12-bit samples while the bit writer is four bits into a byte. */
+/** Fold complete groups of a shift-and-store bit writer. */
 export class PackedSamples extends ExpressionRewriter {
   rewrites = 0;
-  constructor(module: b.Module, private readonly moreWidths = false) { super(module); }
+  constructor(module: b.Module, private readonly schedule: string) { super(module); }
 
   protected rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.LoopId) return expr;
     const loop = sampleLoop(expr);
     if (!loop) return expr;
+    if (this.schedule === "words") {
+      const m = this.module;
+      const bits = m.local.get(loop.width, b.i32);
+      const widths = [8, 9, 10, 11, 12, 13, 14, 15];
+      this.rewrites++;
+      return m.block(null, [
+        widths.reduceRight((fallback, width) =>
+          m.if(m.i32.eq(m.copyExpression(bits), m.i32.const(width)), this.packWords(loop, width), fallback), m.nop()),
+        expr,
+      ]);
+    }
     const { index, end, acc, held, width, discard, src, dst, savedDst } = loop;
     const m = this.module, { i32: i, i64: w, i32x4: lanes, v128: v } = m;
     const get = (n: number) => m.local.get(n, b.i32);
@@ -126,10 +137,84 @@ export class PackedSamples extends ExpressionRewriter {
     ]);
     this.rewrites++;
     const pack12 = m.if(range, m.if(safe, fast));
-    if (!this.moreWidths) return m.block(null, [pack12, expr]);
+    if (this.schedule !== "even") return m.block(null, [pack12, expr]);
     const otherWidths = [8, 10, 14].reduceRight((fallback, bits) =>
       m.if(i.eq(get(width), c(bits)), this.packWidth(loop, bits), fallback), m.nop());
     return m.block(null, [m.if(i.eq(get(width), c(12)), pack12, otherWidths), expr]);
+  }
+
+  private packWords(loop: NonNullable<ReturnType<typeof sampleLoop>>, bits: number): number {
+    const { index, end, acc, held, discard, src, dst, savedDst } = loop;
+    const m = this.module, { i32: i, i64: w } = m;
+    const c = i.const, k = w.const, set = m.local.set;
+    const get = (n: number) => m.local.get(n, b.i32);
+    const slot = () => raw._BinaryenFunctionAddVar(this.currentFunction, b.i64);
+    const word = (n: number) => m.local.get(n, b.i64);
+    const input = slot(), carry = slot(), output = slot();
+    const dropped = 16 - bits, phase = dropped & 7;
+    const count = () => i.sub(get(end), get(index));
+    const address = (n: number) => w.add(w.extend_u(get(src)), w.shl(w.extend_u(get(n)), k(1)));
+    const outEnd = () => w.add(w.extend_u(get(dst)), w.shr_u(w.add(w.mul(w.extend_u(count()), k(bits)), k(phase)), k(3)));
+    const limit = () => w.shl(w.extend_u(m.memory.size()), k(16));
+    const range = [
+      i.lt_u(get(index), get(end)), i.ge_u(count(), c(16)),
+      i.eq(get(held), c(phase)), i.eq(get(discard), c(dropped)),
+    ].reduce(i.and);
+    const safe = [
+      w.le_u(address(end), limit()), w.le_u(outEnd(), limit()), w.lt_u(outEnd(), k(0x100000000n)),
+      i.or(w.le_u(outEnd(), address(index)), w.le_u(address(end), w.extend_u(get(dst)))),
+    ].reduce(i.and);
+
+    // Group equal shifts so one mask can move bits from several samples.
+    // The destination map puts the bits directly in little-endian store order.
+    const move = (destination: (sample: number, bit: number) => number, limitBits: number): number => {
+      const shifts = new Map<number, bigint>();
+      for (let sample = 0; sample < 4; sample++) {
+        for (let bit = 0; bit < bits; bit++) {
+          const to = destination(sample, bit);
+          if (to >= limitBits) continue;
+          const from = sample * 16 + dropped + bit;
+          const shift = to - from;
+          shifts.set(shift, (shifts.get(shift) ?? 0n) | (1n << BigInt(from)));
+        }
+      }
+      return [...shifts].map(([shift, mask]) => {
+        const value = w.and(word(input), k(mask));
+        return shift > 0 ? w.shl(value, k(shift)) : shift < 0 ? w.shr_u(value, k(-shift)) : value;
+      }).reduce(w.or);
+    };
+    const loadAt = (offset: number) => w.load(offset, 1, i.add(get(src), i.shl(get(index), c(1))));
+    const steps: number[] = [];
+    let written = 0, pending = phase;
+    for (const offset of [0, 8]) {
+      const bytes = (pending + 4 * bits) >> 3;
+      const next = (pending + 4 * bits) & 7;
+      const moved = move((sample, bit) => {
+        const stream = pending + (sample + 1) * bits - bit - 1;
+        return stream ^ 7;
+      }, bytes * 8);
+      const packed = pending
+        ? w.or(moved, w.shl(w.and(word(carry), k((1 << pending) - 1)), k(8 - pending)))
+        : moved;
+      steps.push(set(input, loadAt(offset)), set(output, packed));
+      if (bytes === 8) steps.push(w.store(written, 1, get(dst), word(output)));
+      else {
+        steps.push(i.store(written, 1, get(dst), i.wrap(word(output))));
+        if (bytes & 2) steps.push(i.store16(written + 4, 1, get(dst), i.wrap(w.shr_u(word(output), k(32)))));
+        if (bytes & 1) steps.push(i.store8(written + bytes - 1, 1, get(dst), i.wrap(w.shr_u(word(output), k(8 * (bytes - 1))))));
+      }
+      if (next) steps.push(set(carry, w.shr_u(word(input), k(48 + dropped))));
+      written += bytes;
+      pending = next;
+    }
+    const label = loop.label + ".as-simd-pack-words" + bits;
+    steps.push(set(index, i.add(get(index), c(8))), set(dst, i.add(get(dst), c(written))), m.br(label, i.ge_u(count(), c(8))));
+    const last = move((sample, bit) => (3 - sample) * bits + bit, 32);
+    return m.if(range, m.if(safe, m.block(null, [
+      set(carry, w.extend_u(get(acc))),
+      m.loop(label, m.block(null, steps)),
+      set(savedDst, i.sub(get(dst), c(1))), set(acc, i.wrap(last)),
+    ])));
   }
 
   private packWidth(loop: NonNullable<ReturnType<typeof sampleLoop>>, bits: number): number {

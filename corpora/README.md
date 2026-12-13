@@ -1602,6 +1602,57 @@ for bits in 8 10 12 14; do
 done
 ```
 
+#### Packing 8–15-bit FLAC samples without SIMD
+
+The SIMD-free transform recognizes the same bit writer and emits
+two 64-bit loads per eight samples. It groups source bits by shift
+distance so each mask and shift can move bits from several samples
+directly into little-endian store order. For odd widths the two
+four-sample halves use different pending-bit phases. The scalar
+remainder resumes with the original 32-bit accumulator and the
+original number of pending bits.
+
+Complete 32,768-sample frames on M4 Max gained **12–28%** over the
+same SIMD-free build with the packing pass disabled. Selected rates
+below are MiB/s of input, measured as previous → new SIMD-free
+throughput.
+
+| Width | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 8 | 610 → **736** | 514 → **656** | 468 → **594** |
+| 12 | 426 → **506** | 372 → **439** | 343 → **415** |
+| 15 | 350 → **414** | 297 → **350** | 289 → **338** |
+
+With access to SIMD, the existing encoder ran 2.5–13.5× as fast
+as the new scalar build, depending on width and engine. The
+SIMD-free encoder still carries boxed vectors through sample analysis.
+The packing rule adds about 3.7 KiB to the measured V8 module.
+The machine was on AC with a VM, Docker, and Spotlight active.
+[All eight widths, SIMD comparisons, and host snapshot](flac/pack12-results/arm64-words.tar.gz).
+
+The ARM64 V8, JavaScriptCore, and Wago speed profiles select this
+rule when SIMD is disabled. Use `AS_SIMD_PACKED_SAMPLES=0` to isolate
+it. The build validates the fallback binaries with SIMD features
+disabled, verifies complete files with FFmpeg, and checks the scalar
+bit writer across all eight widths for exact accumulator state,
+overlap, and partial writes before traps.
+
+```sh
+npm run build:transform
+root=build/flac-pack-words
+sh corpora/flac/pack12.sh arm64 words
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+AS_SIMD_HALFWORD_SUITE=flac-pack-words python3 ~/benchmark-lock.py --wait --planned-minutes 4 \
+  --owner 'as-simd: integer FLAC packing throughput' -- sh -ec '
+    for bits in 8 9 10 11 12 13 14 15; do
+      sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 65536
+    done
+  ' sh "$root"
+for bits in 8 9 10 11 12 13 14 15; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
 ### Encoding zlib stored blocks
 
 The complete zlib encoder copies input into DEFLATE stored blocks with ordinary AssemblyScript SIMD, computes Adler-32 and writes the trailer. The x64 transform recognizes the byte loop `a += load<u8>(p); b += a`. For each group of 16 bytes it computes a sum and a weighted sum in parallel SIMD lanes. At the end it combines them with the incoming scalar accumulators and handles the trailing bytes. The rule accepts arbitrary 32-bit seeds and respects wrapping arithmetic. [Encoder and handwritten SIMD implementation](zlib/encode.ts), [transform](../transform/src/weighted-sum.ts).

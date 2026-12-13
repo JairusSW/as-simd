@@ -387,15 +387,17 @@ export default class AsSimdTransform extends Transform {
         module.updateMaps();
         let copiesFused = 0;
         let samplesPacked = 0;
-        const packedSamples = process.env["AS_SIMD_PACKED_SAMPLES"] ?? (measuredRounds ? "even" : "0");
-        if (speedBuild && (packedSamples === "1" || packedSamples === "even") && module.hasMemory() &&
-            !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
+        const sampleSIMD = !!(module.getFeatures() & binaryen.Features.SIMD128);
+        const packedSamples = process.env["AS_SIMD_PACKED_SAMPLES"] ??
+            (measuredRounds ? (sampleSIMD ? "even" : "words") : "0");
+        const sampleSchedule = sampleSIMD ? packedSamples === "1" || packedSamples === "even" : packedSamples === "words";
+        if (speedBuild && sampleSchedule && module.hasMemory() && !module.getMemoryInfo().shared &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything))) {
-            const packing = new PackedSamples(module, packedSamples === "even");
+            const packing = new PackedSamples(module, packedSamples);
             packing.run();
             samplesPacked = packing.rewrites;
             if (debug && samplesPacked)
-                console.error(`[as-simd] packed ${samplesPacked} 12-bit sample loops`);
+                console.error(`[as-simd] packed ${samplesPacked} sample bit writers`);
         }
         if (weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true) && module.hasMemory() &&
             !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
