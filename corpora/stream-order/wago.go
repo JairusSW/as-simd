@@ -729,7 +729,7 @@ func main() {
 			}
 			kernels = []string{"bitmapDifference", "complexConjugate", "lumaBlend", "lumaBrightness", "pcmMagnitude",
 				"pcmMix", "pcmResidual", "thresholdImage", "vectorBias", "vectorGain"}
-		case "cohort", "current-cohort", "word-scratch-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "byte-batches-compact", "batch-single", "batch-single-refine":
+		case "cohort", "current-cohort", "word-scratch-cohort", "stream-sweep", "stream-pairs", "stream-outlined", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "byte-batches-compact", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
 				profiles = []string{"plain", "hand", "wago"}
@@ -770,6 +770,9 @@ func main() {
 			if suite == "stream-pipeline-compact" {
 				profiles = []string{"plain", "hand", "control", "pipeline4", "pipeline4c"}
 			}
+			if suite == "stream-outlined" {
+				profiles = []string{"control", "outline"}
+			}
 			if suite == "stream-pipeline" {
 				profiles = []string{"plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"}
 			}
@@ -800,7 +803,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || suite == "word-midpoints" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "packed-lane-sentinel" ||
-			suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
+			suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)

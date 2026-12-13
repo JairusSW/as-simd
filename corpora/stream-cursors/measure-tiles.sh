@@ -42,6 +42,11 @@ elif [ "${1:-}" = --byte-alignment ] || [ "${1:-}" = --lane-alignment ] ||
     runWago=false
   fi
   if [ "$suite" = alignment-width ]; then profiles="align1 align2 align4"; fi
+elif [ "${1:-}" = --outline ]; then
+  shift
+  suite=stream-outlined
+  root=build/stream-outlined
+  profiles=outline
 elif [ "${1:-}" = --pipeline ]; then
   shift
   suite=stream-pipeline
@@ -127,6 +132,10 @@ for size in "$@"; do
       done
     done
     if "$runWago"; then
+      if [ "$suite" = stream-outlined ]; then
+        node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
+          > "$out/$arch-$suite-wago-$order-$size-host.json"
+      fi
       AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
         227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" \
         > "$out/$arch-$suite-wago-$order-$size.jsonl"
