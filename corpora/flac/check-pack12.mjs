@@ -11,7 +11,7 @@ for (const n of [0, 7, 8, 15, 16, 17, 23, 24, 25, 63, 64, 65, 511]) {
     [5, 4097], [5, 6], [7, 1], [size - 31, 5], [size - 32, 5],
     [5, size - 23], [5, size - 24], [0xfffffff1, 5],
   ]) {
-    for (const [held, wasted] of [[4, 4], [0, 4], [4, 3], [4, 5]]) {
+    for (const [held, wasted] of [[4, 4], [0, 8], [6, 6], [2, 2], [0, 4], [4, 3], [4, 5]]) {
       const results = variants.map(({ memory, packLive }) => {
         const bytes = new Uint8Array(memory.buffer);
         bytes.set(initial);

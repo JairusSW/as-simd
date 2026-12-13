@@ -74,7 +74,12 @@ function sampleLoop(expr) {
     return { label: loop.label, index, end, acc: acc.index, held: held.index, width, discard, src, dst, savedDst };
 }
 export class PackedSamples extends ExpressionRewriter {
+    moreWidths;
     rewrites = 0;
+    constructor(module, moreWidths = false) {
+        super(module);
+        this.moreWidths = moreWidths;
+    }
     rewrite(expr) {
         if (b.getExpressionId(expr) !== b.LoopId)
             return expr;
@@ -124,6 +129,67 @@ export class PackedSamples extends ExpressionRewriter {
             set(acc, i.or(i.shl(i.shr_u(lanes.extract_lane(vec(previous), 2), c(20)), c(24)), i.or(i.shl(i.and(lanes.extract_lane(vec(previous), 3), c(0xfff0)), c(8)), i.shr_u(lanes.extract_lane(vec(previous), 3), c(20))))),
         ]);
         this.rewrites++;
-        return m.block(null, [m.if(range, m.if(safe, fast)), expr]);
+        const pack12 = m.if(range, m.if(safe, fast));
+        if (!this.moreWidths)
+            return m.block(null, [pack12, expr]);
+        const otherWidths = [8, 10, 14].reduceRight((fallback, bits) => m.if(i.eq(get(width), c(bits)), this.packWidth(loop, bits), fallback), m.nop());
+        return m.block(null, [m.if(i.eq(get(width), c(12)), pack12, otherWidths), expr]);
+    }
+    packWidth(loop, bits) {
+        const { index, end, acc, held, discard, src, dst, savedDst } = loop;
+        const m = this.module, { i32: i, i64: w, i64x2: lanes, v128: v } = m;
+        const c = i.const, k = w.const, set = m.local.set;
+        const get = (n) => m.local.get(n, b.i32);
+        const slot = () => raw._BinaryenFunctionAddVar(this.currentFunction, b.v128);
+        const vec = (n) => m.local.get(n, b.v128);
+        const input = slot(), previous = slot(), packed = slot(), output = slot();
+        const dropped = 16 - bits, phase = dropped & 7;
+        const mask = (1 << bits) - 1;
+        const read = () => v.load(0, 1, i.add(get(src), i.shl(get(index), c(1))));
+        const splat = (value) => lanes.splat(k(value));
+        const shuffle = (value, order) => m.i8x16.shuffle(vec(value), vec(value), [...order, ...Array(16 - order.length).fill(0)]);
+        const count = () => i.sub(get(end), get(index));
+        const address = (base, n) => w.add(w.extend_u(get(base)), w.shl(w.extend_u(get(n)), k(1)));
+        const outEnd = () => w.add(w.extend_u(get(dst)), w.shr_u(w.add(w.mul(w.extend_u(count()), k(bits)), k(phase)), k(3)));
+        const limit = () => w.shl(w.extend_u(m.memory.size()), k(16));
+        const safe = [
+            w.le_u(address(src, end), limit()), w.le_u(outEnd(), limit()), w.lt_u(outEnd(), k(0x100000000n)),
+            i.or(w.le_u(outEnd(), address(src, index)), w.le_u(address(src, end), w.extend_u(get(dst)))),
+        ].reduce(i.and);
+        const range = [
+            i.lt_u(get(index), get(end)), i.ge_u(count(), c(16)),
+            i.eq(get(held), c(phase)), i.eq(get(discard), c(dropped)),
+        ].reduce(i.and);
+        const init = [], body = [set(input, read())], finish = [];
+        if (bits === 8) {
+            body.push(set(output, shuffle(input, [1, 3, 5, 7, 9, 11, 13, 15])));
+            finish.push(set(acc, m.i32x4.extract_lane(shuffle(output, [7, 6, 5, 4]), 0)));
+        }
+        else {
+            const reversed = slot();
+            body.push(set(reversed, shuffle(input, [6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9])));
+            init.push(set(previous, lanes.splat(w.extend_u(i.shl(get(acc), c(dropped))))));
+            const prior = m.i8x16.shuffle(vec(previous), vec(reversed), Array.from({ length: 16 }, (_, n) => n + 8));
+            const carry = lanes.shl(v.and(prior, splat(BigInt(((1 << phase) - 1) << dropped))), c(4 * bits - phase - dropped));
+            const fields = Array.from({ length: 4 }, (_, lane) => lanes.shr_u(v.and(vec(reversed), splat(BigInt(mask) << BigInt(16 * lane + dropped))), c((lane + 1) * dropped + phase)));
+            body.push(set(packed, [carry, ...fields].reduce(v.or)), set(output, shuffle(packed, Array.from({ length: bits }, (_, n) => {
+                const bytes = bits / 2, lane = Math.floor(n / bytes);
+                return lane * 8 + bytes - 1 - n % bytes;
+            }))), set(previous, vec(reversed)));
+            const sample = (lane) => i.shr_u(m.i16x8.extract_lane_u(vec(input), lane), c(dropped));
+            finish.push(set(acc, i.or(i.shl(sample(5), c(2 * bits)), i.or(i.shl(sample(6), c(bits)), sample(7)))));
+            if (bits === 10)
+                finish[0] = set(acc, i.or(i.shl(sample(4), c(30)), i.or(i.shl(sample(5), c(20)), i.or(i.shl(sample(6), c(10)), sample(7)))));
+        }
+        body.push(v.store64_lane(0, 1, 0, get(dst), vec(output)));
+        if (bits === 14)
+            body.push(v.store32_lane(8, 1, 2, get(dst), vec(output)));
+        if (bits !== 8)
+            body.push(v.store16_lane(bits - 2, 1, (bits - 2) / 2, get(dst), vec(output)));
+        const label = loop.label + ".as-simd-pack" + bits;
+        body.push(set(index, i.add(get(index), c(8))), set(dst, i.add(get(dst), c(bits))), m.br(label, i.ge_u(count(), c(8))));
+        return m.if(range, m.if(safe, m.block(null, [
+            ...init, m.loop(label, m.block(null, body)), set(savedDst, i.sub(get(dst), c(1))), ...finish,
+        ])));
     }
 }

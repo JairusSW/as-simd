@@ -90,7 +90,7 @@ func main() {
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
 			os.Args[5] == "adler-scan" || os.Args[5] == "adler-word-group" || os.Args[5] == "adler-word-batch" || os.Args[5] == "zlib-forward")
-	flacPack := len(os.Args) == 6 && os.Args[5] == "flac-pack12"
+	flacPack := len(os.Args) == 6 && (os.Args[5] == "flac-pack12" || os.Args[5] == "flac-pack-even")
 	constantDots := len(os.Args) == 6 &&
 		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "constant-byte-dot-scratch" || os.Args[5] == "signed-byte-dots" ||
 			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs" || os.Args[5] == "word-constant-byte-pairs")
@@ -148,6 +148,9 @@ func main() {
 		switch suite {
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"encodePackedFrame"}
+		case "flac-pack-even":
+			profiles = []string{"plain", "control", "auto"}
 			kernels = []string{"encodePackedFrame"}
 		case "channel-shuffle":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}

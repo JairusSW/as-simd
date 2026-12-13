@@ -39,6 +39,9 @@ const cases = mode
       [2031, 11],
       [2000, 0],
       [2000, 4],
+      [2000, 2],
+      [2000, 6],
+      [2000, 8],
       [65535, 0],
       [4095, 16],
     ]
@@ -108,6 +111,6 @@ for (const [n, clear] of cases) {
 }
 if (mode)
   console.log(
-    "Verified 11 complete FLAC files" +
+    `Verified ${cases.length} complete FLAC files` +
       (mode === "--ffmpeg" ? " against FFmpeg decoding." : " byte for byte."),
   );

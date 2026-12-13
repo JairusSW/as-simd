@@ -387,11 +387,11 @@ export default class AsSimdTransform extends Transform {
         module.updateMaps();
         let copiesFused = 0;
         let samplesPacked = 0;
-        const packedSamples = process.env["AS_SIMD_PACKED_SAMPLES"] ?? (measuredRounds ? "1" : "0");
-        if (speedBuild && packedSamples === "1" && module.hasMemory() &&
+        const packedSamples = process.env["AS_SIMD_PACKED_SAMPLES"] ?? (measuredRounds ? "even" : "0");
+        if (speedBuild && (packedSamples === "1" || packedSamples === "even") && module.hasMemory() &&
             !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything))) {
-            const packing = new PackedSamples(module);
+            const packing = new PackedSamples(module, packedSamples === "even");
             packing.run();
             samplesPacked = packing.rewrites;
             if (debug && samplesPacked)

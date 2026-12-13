@@ -1553,6 +1553,55 @@ node corpora/stream-cursors/report-tiles.mjs "$root/pcm.bin" "$root/results"
 For archive replay, extract the archive into `"$root"` after building
 the Wasm modules and run the reporter on its `results` directory.
 
+#### Eight-, ten-, and fourteen-bit FLAC packing
+
+The same bit-writer transform now also recognizes the pending-bit
+phases for 8-, 10-, and 14-bit samples. For 8 bits it shuffles the high
+bytes into one eight-byte store. For 10 and 14 bits it packs four
+samples per 64-bit lane, carries the final sample's trailing bits into
+the next lane, and emits exactly 10 or 14 bytes. The guards and
+scalar remainder preserve the full accumulator and the order of
+memory effects when spans overlap or can trap.
+
+Rates are complete 32,768-sample frame MiB/s of source PCM on M4 Max.
+Each arrow compares the **12-bit-only optimizer** with the expanded
+optimizer. Both builds include the same optimized CRC.
+
+| Sample width | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 8 | 2,269 → **8,367** (3.69×) | 1,633 → **8,556** (5.24×) | 1,477 → **5,804** (3.93×) |
+| 10 | 2,110 → **4,568** (2.17×) | 1,419 → **5,211** (3.67×) | 1,216 → **3,425** (2.82×) |
+| 12 | 5,319 → **5,323** | 5,842 → **5,870** | 3,824 → **3,791** |
+| 14 | 1,700 → **3,899** (2.29×) | 1,194 → **4,418** (3.70×) | 1,083 → **2,832** (2.62×) |
+
+The 12-bit cases stayed within 1.3% at both frame sizes.
+The complete Wasm encoder grew by about 1.1 KiB. The capture was on AC
+with a VM and Spotlight indexing active. The archive includes plain
+AssemblyScript rates, both timing orders, and the smaller 2,000-sample
+frames. [Raw samples and host snapshot](flac/pack12-results/arm64-even.tar.gz).
+
+The ARM64 V8, JavaScriptCore, and Wago profiles select the expanded
+pass at `-O3`. Set `AS_SIMD_PACKED_SAMPLES=1` for the earlier 12-bit-only
+schedule or `0` to disable it. FFmpeg verified all three added widths.
+The standalone bit-writer fixture checks them with unaligned and
+overlapping spans and with a trap after partial output.
+
+```sh
+npm run build:transform
+root=build/flac-pack-even
+sh corpora/flac/pack12.sh arm64 even
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+AS_SIMD_HALFWORD_SUITE=flac-pack-even python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
+  --owner 'as-simd: even-width FLAC frame throughput' -- sh -ec '
+    for bits in 8 10 12 14; do
+      sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 4000 65536
+    done
+  ' sh "$root"
+for bits in 8 10 12 14; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
 ### Encoding zlib stored blocks
 
 The complete zlib encoder copies input into DEFLATE stored blocks with ordinary AssemblyScript SIMD, computes Adler-32 and writes the trailer. The x64 transform recognizes the byte loop `a += load<u8>(p); b += a`. For each group of 16 bytes it computes a sum and a weighted sum in parallel SIMD lanes. At the end it combines them with the incoming scalar accumulators and handles the trailing bytes. The rule accepts arbitrary 32-bit seeds and respects wrapping arithmetic. [Encoder and handwritten SIMD implementation](zlib/encode.ts), [transform](../transform/src/weighted-sum.ts).
