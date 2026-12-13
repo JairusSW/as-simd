@@ -196,11 +196,13 @@ export default class AsSimdTransform extends Transform {
         const blakePairHash = (process.env["AS_SIMD_BLAKE_PAIR_HASH"] ?? (armJscPairs && blakePair ? "1" : "0")) === "1";
         const pairSetting = process.env["AS_SIMD_BLAKE_PAIR_TAIL"] ?? (armJscPairs && blakePair ? "suffix" : undefined);
         const pairTail = pairSetting === "prefix" || pairSetting === "suffix" ? pairSetting : undefined;
+        const blakeParents = process.env["AS_SIMD_BLAKE_PARENTS"];
+        const parents = blakeParents === "pair" || blakeParents === "columns" ? blakeParents : undefined;
         if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial" ||
             blakeBatch === "partial-four" || blakeBatch === "partial-four-short" ||
             blakeBatch === "partial-three" || blakeBatch === "partial-three-four" || blakeBatch === "three" ||
             (blakeBatch === "0" && (blakePairHash || pairTail)))) {
-            if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch, blakePairHash, pairTail) &&
+            if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch, blakePairHash, pairTail, parents) &&
                 process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled a BLAKE3 chunk batch");
         }

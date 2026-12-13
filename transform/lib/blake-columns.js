@@ -41,7 +41,7 @@ function vectorG(a, b, c, d, x, y, rotate = (bits) => `__asSimdBlakeRot${bits}`)
         `${b} = ${rotate(7)}(v128.xor(${b}, ${c}));`,
     ];
 }
-function pairedColumns(tail) {
+function pairedColumns(tail, parent = false) {
     const groups = [0, 1];
     const rows = ["a", "b", "c", "d"];
     const lines = tail ? [
@@ -58,10 +58,12 @@ function pairedColumns(tail) {
         "const outCvs = SIMD_OUT_V;",
         tail === "prefix" ? "let keyPtr = IV_PTR;" : "const keyPtr = IV_PTR;",
         tail === "prefix" ? "const first: usize = 15 - final;" : "const first: usize = 0;",
-    ] : ["function __asSimdBlakePairedColumns(): void {"];
+    ] : [parent ? "function __asSimdBlakeParentPair(src: usize, outCvs: usize): void {" :
+            "function __asSimdBlakePairedColumns(): void {"];
     if (tail === "prefix")
         lines.push("for (let block: usize = 0; block < first; ++block) {", "  compressCV(keyPtr, chunkDataPtr + block * BLOCK_LEN, 0, BLOCK_LEN, block == 0 ? FLAG_CHUNK_START : 0, outCvs);", "  keyPtr = outCvs;", "}");
-    lines.push("const keyA = v128.load(keyPtr);", "const keyB = v128.load(keyPtr, 16);");
+    const keyPtr = parent ? "IV_PTR" : "keyPtr";
+    lines.push(`const keyA = v128.load(${keyPtr});`, `const keyB = v128.load(${keyPtr}, 16);`);
     if (tail === "prefix")
         lines.push("const rightA = i32x4(<i32>IV0, <i32>IV1, <i32>IV2, <i32>IV3);", "const rightB = i32x4(<i32>IV4, <i32>IV5, <i32>IV6, <i32>IV7);");
     for (const [i, row] of ["a", "b"].entries()) {
@@ -75,6 +77,8 @@ function pairedColumns(tail) {
     lines.push("const iv0 = i32x4(<i32>IV0, <i32>IV0, <i32>IV2, <i32>IV2);", "const iv1 = i32x4(<i32>IV1, <i32>IV1, <i32>IV3, <i32>IV3);");
     if (tail)
         lines.push("for (let block: usize = 0; block <= final; ++block) {", "const leftBlock = block + first;", "const src = chunkDataPtr + leftBlock * BLOCK_LEN;", "const finish = block == final;", "const src2 = finish ? last : tailStart + block * BLOCK_LEN;", "let c0 = iv0, c1 = iv1;", "let d0 = i32x4(0, 1, BLOCK_LEN, finish ? <i32>tailBytes : BLOCK_LEN);", "const leftFlags = (leftBlock == 0 ? FLAG_CHUNK_START : 0) | (leftBlock == 15 ? FLAG_CHUNK_END : 0);", "const rightFlags = (block == 0 ? FLAG_CHUNK_START : 0) | (finish ? FLAG_CHUNK_END : 0);", "let d1 = i32x4(0, 0, <i32>leftFlags, <i32>rightFlags);");
+    else if (parent)
+        lines.push("const src2 = src + BLOCK_LEN;", "let c0 = iv0, c1 = iv1;", "let d0 = i32x4(0, 0, BLOCK_LEN, BLOCK_LEN);", "let d1 = i32x4(0, 0, FLAG_PARENT, FLAG_PARENT);");
     else
         lines.push("const nextCounter = baseCounter + 1;", "const counterAndLength = i32x4(<i32>baseCounter, <i32>nextCounter, BLOCK_LEN, BLOCK_LEN);", "const hi0 = <i32>(baseCounter >> 32), hi1 = <i32>(nextCounter >> 32);", "for (let block: usize = 0; block < 16; ++block) {", "const src = chunkDataPtr + block * BLOCK_LEN;", "const src2 = src + CHUNK_LEN;", "let c0 = iv0, c1 = iv1;", "let d0 = counterAndLength;", "const flags = modeFlags | (block == 0 ? FLAG_CHUNK_START : 0) | (block == 15 ? FLAG_CHUNK_END : 0);", "let d1 = i32x4(hi0, hi1, <i32>flags, <i32>flags);");
     for (let vec = 0; vec < 4; ++vec) {
@@ -102,7 +106,7 @@ function pairedColumns(tail) {
                 const start = half * 8 + 2 * g;
                 const x = packedMessage(schedule[start], schedule[start + 4]);
                 const y = packedMessage(schedule[start + 1], schedule[start + 5]);
-                return { flips, work: vectorG(a, b, c, d, x, y, tail ? undefined : bits => `rot${bits}v`) };
+                return { flips, work: vectorG(a, b, c, d, x, y, tail || parent ? undefined : bits => `rot${bits}v`) };
             });
             lines.push(...rounds.flatMap(plan => plan.flips));
             for (let i = 0; i < rounds[0].work.length; i++)
@@ -115,7 +119,8 @@ function pairedColumns(tail) {
     for (const g of groups) {
         lines.push(`a${g} = v128.xor(a${g}, c${g});`, `b${g} = v128.xor(b${g}, d${g});`);
     }
-    lines.push("}");
+    if (!parent)
+        lines.push("}");
     for (const lane of groups) {
         for (const [i, row] of ["a", "b"].entries()) {
             lines.push(`v128.store(outCvs, i32x4.shuffle(${row}0, ${row}1,
@@ -126,16 +131,22 @@ function pairedColumns(tail) {
         lines.push("for (let block: usize = final + 1; block < 16; ++block) {", "  compressCV(outCvs, chunkDataPtr + block * BLOCK_LEN, 0, BLOCK_LEN, block == 15 ? FLAG_CHUNK_END : 0, outCvs);", "}");
     return lines.concat("}").join("\n");
 }
-function vectorRounds() {
-    const lines = [
+function vectorRounds(parent = false) {
+    const header = parent ? [
+        "function __asSimdBlakeParentColumns(blockPtr: usize, outCVPtr: usize): void {",
+        "let a = v128.load(IV_PTR);",
+        "let b = v128.load(IV_PTR, 16);",
+        "let c = i32x4(<i32>IV0, <i32>IV1, <i32>IV2, <i32>IV3);",
+        "let d = i32x4(0, 0, BLOCK_LEN, FLAG_PARENT);",
+    ] : [
         "function __asSimdBlakeColumns(): void {",
         "if (u64(outCVPtr) + 32 <= (u64(memory.size()) << 16)) {",
         "let a = v128.load(cvPtr);",
         "let b = v128.load(cvPtr, 16);",
         "let c = i32x4(<i32>IV0, <i32>IV1, <i32>IV2, <i32>IV3);",
         "let d = i32x4(<i32>counter, <i32>(counter >> 32), <i32>blockLen, <i32>flags);",
-        ...Array.from({ length: 16 }, (_, i) => `const __blakeM${i} = load<i32>(blockPtr, ${4 * i});`),
     ];
+    const lines = header.concat(Array.from({ length: 16 }, (_, i) => `const __blakeM${i} = load<i32>(blockPtr, ${4 * i});`));
     let schedule = permutation.map((_, i) => i);
     for (let round = 0; round < 7; round++) {
         for (let half = 0; half < 2; half++) {
@@ -149,7 +160,8 @@ function vectorRounds() {
         }
         schedule = permutation.map(i => schedule[i]);
     }
-    lines.push("v128.store(outCVPtr, v128.xor(a, c));", "v128.store(outCVPtr, v128.xor(b, d), 16);", "return;", "}", "}");
+    lines.push("v128.store(outCVPtr, v128.xor(a, c));", "v128.store(outCVPtr, v128.xor(b, d), 16);");
+    lines.push(...(parent ? ["}"] : ["return;", "}", "}"]));
     return lines.join("\n");
 }
 function partialChunkRounds(full = 3) {
@@ -327,6 +339,8 @@ const batchGuard = `
     if (inPtr >= scratchEnd && outPtr >= scratchEnd &&
         u64(inPtr) + inLen <= limit && u64(outPtr) + 32 <= limit)
 `;
+const twoParentCVs = `compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
+        compressCV(IV_PTR, SIMD_OUT_V + 64, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V + 32);`;
 const batchDispatch = `
   if (inLen == 2 * CHUNK_LEN || inLen == 4 * CHUNK_LEN) {
     ${batchGuard} {
@@ -335,8 +349,7 @@ const batchDispatch = `
         compress2Chunks(inPtr, KEY_BUF_V, 0, 0, SIMD_OUT_V);
       } else {
         compress4Chunks(inPtr, KEY_BUF_V, 0, 0, SIMD_OUT_V);
-        compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
-        compressCV(IV_PTR, SIMD_OUT_V + 64, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V + 32);
+        ${twoParentCVs}
       }
       const rootBlock = inLen == 2 * CHUNK_LEN ? SIMD_OUT_V : PARENT_BUF_V;
       compressCV(IV_PTR, rootBlock, 0, BLOCK_LEN, FLAG_PARENT | FLAG_ROOT, outPtr);
@@ -385,8 +398,7 @@ function batchTree(partial, separateSmallGroups, limit) {
         }` : `
         compress4Chunks(inPtr + <usize>group * (4 * CHUNK_LEN), KEY_BUF_V,
           <u64>group * 4, 0, SIMD_OUT_V);`}
-        compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
-        compressCV(IV_PTR, SIMD_OUT_V + 64, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V + 32);
+        ${twoParentCVs}
         ${partial ? `
         if (groups == 1) {
           compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT | FLAG_ROOT, outPtr);
@@ -422,8 +434,7 @@ const threeChunkTail = `
       const groups = (inLen - tailBytes) / (4 * CHUNK_LEN);
       for (let group: usize = 0; group < groups; group++) {
         compress4Chunks(inPtr + group * (4 * CHUNK_LEN), KEY_BUF_V, u64(group) * 4, 0, SIMD_OUT_V);
-        compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
-        compressCV(IV_PTR, SIMD_OUT_V + 64, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V + 32);
+        ${twoParentCVs}
         const node = CV_STACK_V + <usize>vCvStackLen * 32;
         compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, node);
         vCvStackLen++;
@@ -449,7 +460,7 @@ const threeChunkTail = `
     }
   }
 `;
-export function scheduleBlakeWholeBatch(parser, mode = "exact", includePair = false, pairTail) {
+export function scheduleBlakeWholeBatch(parser, mode = "exact", includePair = false, pairTail, parents) {
     for (const source of parser.sources) {
         if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher)
             continue;
@@ -467,20 +478,27 @@ export function scheduleBlakeWholeBatch(parser, mode = "exact", includePair = fa
         const partial = mode.startsWith("partial");
         const three = mode === "three" || mode.startsWith("partial-three");
         const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial" || mode === "partial-three";
-        const code = `function __asSimdBlakeWholeBatch(): void {
+        const dispatchCode = `function __asSimdBlakeWholeBatch(): void {
       ${pairTail ? partialPairDispatch : ""}
       ${three ? threeChunkTail : ""}
       ${separateSmallGroups ? batchDispatch : includePair ? twoChunkDispatch : ""}
       ${mode === "exact" || mode === "three" || mode === "0" ? "" :
             batchTree(partial, separateSmallGroups, mode === "partial-four-short")}
     }`;
-        const helperSources = partial || three || pairTail ? generatedRotates() : [];
+        const useParents = parents && dispatchCode.includes(twoParentCVs);
+        const code = useParents ? dispatchCode.replaceAll(twoParentCVs, parents === "pair"
+            ? "__asSimdBlakeParentPair(SIMD_OUT_V, PARENT_BUF_V);"
+            : "__asSimdBlakeParentColumns(SIMD_OUT_V, PARENT_BUF_V);\n" +
+                "__asSimdBlakeParentColumns(SIMD_OUT_V + 64, PARENT_BUF_V + 32);") : dispatchCode;
+        const helperSources = partial || three || pairTail || useParents ? generatedRotates() : [];
         if (partial)
             helperSources.push(partialChunkRounds());
         if (three)
             helperSources.push(partialChunkRounds(2));
         if (pairTail)
             helperSources.push(pairedColumns(pairTail));
+        if (useParents)
+            helperSources.push(parents === "pair" ? pairedColumns(undefined, true) : vectorRounds(true));
         const helpers = helperSources.length ?
             parseGenerated(parser, source, helperSources.join("\n"), helperSources.length) : [];
         if (helpers.length !== helperSources.length)
