@@ -41,6 +41,14 @@ export function composeSwizzles(m, expr) {
         return m.i8x16.swizzle(expr, m.v128.const(mask));
     return m.i8x16.shuffle(expr, m.v128.const(new Array(16).fill(0)), mask.map((i) => Math.min(i, 16)));
 }
+const unsignedShiftWidths = new Map([
+    [b.ShrUVecI8x16, 8], [b.ShrUVecI16x8, 16],
+    [b.ShrUVecI32x4, 32], [b.ShrUVecI64x2, 64],
+]);
+const signedShiftWidths = new Map([
+    [b.ShrSVecI8x16, 8], [b.ShrSVecI16x8, 16],
+    [b.ShrSVecI32x4, 32], [b.ShrSVecI64x2, 64],
+]);
 function safeIndices(m, expr, signed) {
     const n = b.getExpressionInfo(expr);
     if (n.id === b.SIMDShiftId) {
@@ -48,15 +56,18 @@ function safeIndices(m, expr, signed) {
         const amount = b.getExpressionInfo(shift.shift);
         if (amount.id !== b.ConstId || typeof amount.value !== "number")
             return false;
-        const bits = amount.value & 7;
-        return ((shift.op === b.ShrUVecI8x16 && bits >= 4) ||
-            (signed && shift.op === b.ShrSVecI8x16 && bits >= 3));
+        const unsigned = unsignedShiftWidths.get(shift.op);
+        if (unsigned !== undefined)
+            return (amount.value & (unsigned - 1)) >= unsigned - 4;
+        const width = signed ? signedShiftWidths.get(shift.op) : undefined;
+        return width !== undefined && (amount.value & (width - 1)) >= width - 5;
     }
     if (process.env["AS_SIMD_BOUNDED_SWIZZLES"] === "shift")
         return false;
     if (n.id === b.BinaryId) {
         const op = n;
-        if (op.op === b.AndVec128 || (signed && op.op === b.OrVec128)) {
+        if (op.op === b.AndVec128 || op.op === b.MinUVecI8x16 ||
+            (signed && (op.op === b.OrVec128 || op.op === b.MinSVecI8x16 || op.op === b.MaxUVecI8x16))) {
             for (const operand of [op.left, op.right]) {
                 const bytes = literal(m, operand);
                 if (!bytes)
@@ -65,6 +76,12 @@ function safeIndices(m, expr, signed) {
                     bytes.every((x) => (x & (signed ? 0x70 : 0xf0)) === 0))
                     return true;
                 if (op.op === b.OrVec128 && bytes.every((x) => (x & 0x80) !== 0))
+                    return true;
+                if (op.op === b.MinUVecI8x16 && bytes.every(x => x < 16))
+                    return true;
+                if (op.op === b.MaxUVecI8x16 && bytes.every(x => x >= 128))
+                    return true;
+                if (op.op === b.MinSVecI8x16 && bytes.every(x => x < 16 || x >= 128))
                     return true;
             }
         }

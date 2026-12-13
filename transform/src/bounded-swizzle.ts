@@ -50,6 +50,15 @@ export function composeSwizzles(m: b.Module, expr: number): number {
   );
 }
 
+const unsignedShiftWidths = new Map([
+  [b.ShrUVecI8x16, 8], [b.ShrUVecI16x8, 16],
+  [b.ShrUVecI32x4, 32], [b.ShrUVecI64x2, 64],
+]);
+const signedShiftWidths = new Map([
+  [b.ShrSVecI8x16, 8], [b.ShrSVecI16x8, 16],
+  [b.ShrSVecI32x4, 32], [b.ShrSVecI64x2, 64],
+]);
+
 // Relaxed swizzles agree with strict swizzles for indices 0..15 and
 // 128..255. The latter select zero on every conforming implementation.
 function safeIndices(m: b.Module, expr: number, signed: boolean): boolean {
@@ -59,16 +68,18 @@ function safeIndices(m: b.Module, expr: number, signed: boolean): boolean {
     const amount = b.getExpressionInfo(shift.shift) as b.ConstInfo;
     if (amount.id !== b.ConstId || typeof amount.value !== "number")
       return false;
-    const bits = amount.value & 7;
-    return (
-      (shift.op === b.ShrUVecI8x16 && bits >= 4) ||
-      (signed && shift.op === b.ShrSVecI8x16 && bits >= 3)
-    );
+    const unsigned = unsignedShiftWidths.get(shift.op);
+    if (unsigned !== undefined) return (amount.value & (unsigned - 1)) >= unsigned - 4;
+    // Wider lanes leave only a small index in the low byte. The other
+    // bytes are zero or sign extension, both safe for relaxed swizzle.
+    const width = signed ? signedShiftWidths.get(shift.op) : undefined;
+    return width !== undefined && (amount.value & (width - 1)) >= width - 5;
   }
   if (process.env["AS_SIMD_BOUNDED_SWIZZLES"] === "shift") return false;
   if (n.id === b.BinaryId) {
     const op = n as b.BinaryInfo;
-    if (op.op === b.AndVec128 || (signed && op.op === b.OrVec128)) {
+    if (op.op === b.AndVec128 || op.op === b.MinUVecI8x16 ||
+        (signed && (op.op === b.OrVec128 || op.op === b.MinSVecI8x16 || op.op === b.MaxUVecI8x16))) {
       for (const operand of [op.left, op.right]) {
         const bytes = literal(m, operand);
         if (!bytes) continue;
@@ -79,6 +90,9 @@ function safeIndices(m: b.Module, expr: number, signed: boolean): boolean {
           return true;
         if (op.op === b.OrVec128 && bytes.every((x) => (x & 0x80) !== 0))
           return true;
+        if (op.op === b.MinUVecI8x16 && bytes.every(x => x < 16)) return true;
+        if (op.op === b.MaxUVecI8x16 && bytes.every(x => x >= 128)) return true;
+        if (op.op === b.MinSVecI8x16 && bytes.every(x => x < 16 || x >= 128)) return true;
       }
     }
   }

@@ -13,16 +13,61 @@ const verify = (index, safe) => {
   );
 };
 for (let k = 0; k < 256; k++) {
-  verify(m.v128.and(x, m.v128.const(Array(16).fill(k))), (k & 0x70) === 0);
-  verify(m.v128.or(x, m.v128.const(Array(16).fill(k))), k >= 128);
+  const limit = m.v128.const(Array(16).fill(k));
+  verify(m.v128.and(x, limit), (k & 0x70) === 0);
+  verify(m.v128.or(x, limit), k >= 128);
+  verify(m.i8x16.min_u(x, limit), k < 16);
+  verify(m.i8x16.min_s(limit, x), k < 16 || k >= 128);
+  verify(m.i8x16.max_u(x, limit), k >= 128);
   verify(m.v128.const([0, 15, ...Array(14).fill(k)]), k < 16 || k >= 128);
   verify(m.i8x16.shr_s(x, m.i32.const(k)), (k & 7) >= 3);
   verify(m.i8x16.shr_u(x, m.i32.const(k)), (k & 7) >= 4);
+  for (const [width, lanes] of [[16, m.i16x8], [32, m.i32x4], [64, m.i64x2]]) {
+    verify(lanes.shr_u(x, m.i32.const(k)), (k & (width - 1)) >= width - 4);
+    verify(lanes.shr_s(x, m.i32.const(k)), (k & (width - 1)) >= width - 5);
+  }
 }
+verify(m.i8x16.min_s(x, m.v128.const([16, ...Array(15).fill(143)])), false);
 verify(m.v128.and(x, m.v128.const([16, ...Array(15).fill(143)])), false);
 verify(m.i16x8.shr_u(x, m.i32.const(4)), false);
 verify(m.i8x16.shr_u(x, m.local.get(1, b.i32)), false);
 verify(x, false);
+
+m.setFeatures(b.Features.SIMD128 | b.Features.RelaxedSIMD);
+m.setMemory(1, 1, "memory");
+const bytes = m.v128.load(0, 1, m.i32.const(0));
+const table = m.v128.const(Array.from({ length: 16 }, (_, i) => 221 - 7 * i));
+const cases = [
+  m.i8x16.min_u(bytes, m.i8x16.splat(m.i32.const(15))),
+  m.i8x16.min_s(bytes, m.i8x16.splat(m.i32.const(15))),
+  m.i8x16.max_u(bytes, m.i8x16.splat(m.i32.const(128))),
+  m.i16x8.shr_u(bytes, m.i32.const(12)),
+  m.i32x4.shr_s(bytes, m.i32.const(27)),
+  m.i64x2.shr_s(bytes, m.i32.const(59)),
+];
+const body = [];
+for (const [i, index] of cases.entries()) {
+  const strict = m.i8x16.swizzle(table, index);
+  const relaxed = boundedSwizzle(m, strict);
+  assert.equal(b.getExpressionInfo(relaxed).op, b.RelaxedSwizzleVecI8x16);
+  body.push(
+    m.v128.store(0, 1, m.i32.const(16 + i * 32), strict),
+    m.v128.store(0, 1, m.i32.const(32 + i * 32), relaxed),
+  );
+}
+m.addFunction("check", b.none, b.none, [], m.block(null, body));
+m.addFunctionExport("check", "check");
+assert.ok(m.validate());
+const { instance: { exports: api } } = await WebAssembly.instantiate(m.emitBinary());
+const memory = new Uint8Array(api.memory.buffer);
+for (let base = 0; base < 256; ++base) {
+  for (let i = 0; i < 16; ++i) memory[i] = base + 37 * i;
+  api.check();
+  for (let i = 0; i < cases.length; ++i) {
+    const at = 16 + i * 32;
+    assert.deepEqual(memory.subarray(at, at + 16), memory.subarray(at + 16, at + 32));
+  }
+}
 m.dispose();
 console.log(
   "Relaxed lookup preserved zeroing indices and rejected ambiguous indices for every byte.",
