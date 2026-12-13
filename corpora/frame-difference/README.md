@@ -1,0 +1,70 @@
+# Frame and PCM residuals
+
+The kernels produce an unsigned residual plane from two signed PCM
+or unsigned image planes. The source widens each vector half, subtracts,
+takes the absolute value, and narrows back to the original lane width.
+
+Plain Wasm SIMD has byte and halfword min and max instructions. The
+native as-simd pass replaces the widening sequence with max minus
+min. The SIMD-free rule also recognizes that direct form over
+captured vector locals. It computes the wrapped difference and lane
+ordering together in two 64-bit words. Each lane's high bit stops
+borrows between lanes, and the ordering flags select the lanes that
+need negation. A strictly negative difference has a nonzero wrapped
+value, so the conditional increment cannot carry across a lane.
+
+The corpus checks all 65,536 byte pairs for each signedness and
+halfword pairs across the full input range against a scalar oracle.
+Separate cases cover equal, overlapping and unaligned buffers,
+accesses that trap, and the writes preceding a trap. The optimized
+fallback validates with SIMD disabled. The code-shape check confirms
+that its four exported loops have no calls.
+
+```sh
+npm run build:transform
+sh corpora/frame-difference/build.sh
+arch=arm64
+root=build/word-residuals
+sh corpora/frame-difference/swar.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: frame and PCM residual schedules' -- \
+  sh corpora/frame-difference/swar.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  build/twitter.min.json "$root/results/$arch"
+```
+
+The timing runs use AssemblyScript 0.28.20, the
+[pinned Twitter input](../README.md#build-the-24-standalone-programs),
+64 KiB and 1 MiB inputs at phase zero, and both module orders.
+`plain` is the original SIMD source, `polyfill` applies only SIMD-free
+lowering, `control` uses the previous SIMD-free optimizer, `hand`
+uses independent packed AS, and `auto` adds the residual fusion.
+`AS_SIMD_WORD_ABS_DIFF=0` selects the control.
+
+## M4 Max throughput
+
+Rates are input MiB/s at 1 MiB, expressed as geometric means across the
+four residual kernels. The JavaScript comparisons use matched pairs with
+the previous optimizer. A separate pair measures auto against handwritten
+SWAR. The benchmark modules produced by the new ARM64 defaults match the
+timed opt-in modules byte for byte.
+
+| Runtime | Plain SIMD | Direct polyfill | Handwritten SWAR | Automatic SWAR |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 34,275 | 51 | 9,366 | 9,623 |
+| JavaScriptCore | 23,947 | 62 | 9,884 | 10,516 |
+| Wago | 16,376 | 40 | 7,049 | 7,609 |
+
+At 1 MiB the automatic fallback was 167–194× faster than the previous
+optimized fallback. The unsigned kernels were within 4% of handwritten
+SWAR and the signed kernels gained 10–14% in direct comparisons.
+Native SIMD had the highest throughput on all four kernels. The ARM64
+V8, JavaScriptCore, and Wago speed profiles enable fusion by default
+when SIMD is disabled. Other profiles can enable it with
+`AS_SIMD_WORD_ABS_DIFF=1`.
+
+The M4 ran on AC power with background VM and media-analysis activity.
+To replay the samples, unpack the archive and use the extracted
+`results/arm64` directory in the report command above.
+[Both sizes and all rates](results/arm64.jsonl),
+[raw samples and module hashes](results/arm64.tar.gz).

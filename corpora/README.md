@@ -75,6 +75,8 @@ The wrapping-narrow corpus compares widened SIMD arithmetic against automatic na
 
 The widened-arithmetic corpus combines vector widens with multiplication and recognizes pairwise sums behind channel shuffles. [Throughput and reproduction](widened-arithmetic).
 
+The frame-difference corpus compares native SIMD, direct polyfills, and automatic and handwritten SWAR for unsigned image and signed PCM residuals. [Throughput and reproduction](frame-difference).
+
 The channel-shuffle corpus covers stereo interleave and extraction, PCM16, and luma-plus-alpha packing in native SIMD and SIMD-free builds. [Throughput and reproduction](channel-shuffle).
 
 The threshold experiments use the installed utf-as decoder on complete documents. [V8, JavaScriptCore and Wago results](utf-as/threshold).
