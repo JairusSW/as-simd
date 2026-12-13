@@ -66,5 +66,23 @@ for (const engine of engines) {
   compare(run, 1, 8195, (memory, row) => { memory[row] = 7; }, false);
   compare(run, 1, 8195, (memory, row) => { memory[row + 1] = 2; }, false);
   compare(run, 1, 8195, (memory, row) => { memory[row + 12] = 0; }, false);
+
+  // A destination immediately before the live row can overwrite it during
+  // the first store. Later stock iterations must see the overwritten row.
+  let overlap;
+  for (const api of apis) {
+    const memory = new Uint8Array(api.memory.buffer);
+    const source = memory.length - 512;
+    const row = api.packingRow();
+    const destination = row - 8;
+    const end = row + 2048;
+    const saved = memory.slice(destination, end);
+    memory.set(Buffer.from("ƀ".repeat(36), "utf16le"), source);
+    const result = api.encodeBatch(source, 36, destination, 1);
+    const snapshot = [result, memory.slice(destination, end)];
+    if (overlap) assert.deepEqual(snapshot, overlap, `${engine} live row overlap`);
+    else overlap = snapshot;
+    memory.set(saved, destination);
+  }
   console.log(`${engine} passed all two-byte values, mixed widths, live table edits, overlap and page edges.`);
 }

@@ -814,3 +814,36 @@ node corpora/utf-as/native-simdutf/report.mjs build/utf-as-v-simdutf/hybrid-enco
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 build/utf-as-v-simdutf/hybrid-encode \
   build/utf-as-v-simdutf/hybrid-encode --encode-hybrid
 ```
+
+### UTF-16 runs of two-byte characters
+
+The encoder can write a run of U+0080 through U+07FF directly. Two
+SIMD vectors produce 32 UTF-8 bytes, with the same eight padding bytes
+that the ordinary table loop leaves behind. The loop checks the live
+packing row before using its fixed layout. It keeps the stock code for
+overlapping buffers, destinations that may write the table, and spans
+that may trap.
+
+`AS_SIMD_UTF_ENCODE_TWO_BYTES=entry` checks for the run at encoder
+entry. `resume` can find it after the ASCII handoff or in the middle
+of a document. `fields` simplifies the packing arithmetic when a
+vector contains only ASCII and two-byte characters, using the original
+table entries and stores. The tests cover every two-byte code unit,
+all 256 ASCII/two-byte lane patterns, table edits, overlaps, malformed
+UTF-16, and page boundaries.
+
+Build the native addon as described above, then use the pinned utf-as
+and Wago sources to reproduce the comparison.
+
+```sh
+npm run build:transform
+root=build/utf-as-v-simdutf
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two
+node corpora/utf-as/native-simdutf/check-two.mjs
+sh corpora/json-as/digit-runs/build-wago.sh "$root/two-wago" corpora/utf-as/threshold/wago.go
+out="$root/two-results"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: two-byte UTF-16 encoding' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/two-wago/wago" --encode-two
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two
+```
