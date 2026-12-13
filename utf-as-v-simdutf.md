@@ -297,6 +297,57 @@ native addon and the Wago runner as above, then use the same measurement
 and report commands with `--encode-fields`. Use `--fields` in place
 of `--bmp-groups` in the build and correctness commands.
 
+### Delaying the UTF-16 surrogate mask
+
+On a mixed UTF-16 block, the encoder now tests whether any lane is a
+surrogate before collecting the positions. Blocks with only one-,
+two-, and three-byte characters skip that mask extraction. The
+surrogate branch still receives the original bits and preserves its
+scalar fallback and malformed-input handling.
+
+These are MiB/s of UTF-16 input on M4 Max, previous default → lazy
+surrogate mask. Both execution orders were measured.
+
+| Input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Twitter JSON | 24,130 → 24,559 | 25,851 → **27,200** | 16,304 → **16,827** |
+| Chinese HTML | 23,776 → 24,870 | 26,900 → **28,150** | 15,123 → **15,998** |
+| Mixed BMP widths | 5,529 → 6,071 | 6,205 → **7,272** | 4,230 → **4,530** |
+| Dense three-byte BMP | 6,130 → 6,829 | 6,219 → **7,320** | 6,370 → 6,329 |
+| Supplementary | 1,210 → 1,155 | 12,127 → 12,123 | 8,930 → 8,948 |
+
+ARM64 JavaScriptCore and Wago select the lazy check at `-O3`.
+V8 keeps its previous default because the supplementary fixture
+lost about 4.5% with the lazy check. Native simdutf on Chinese HTML
+measured 28,823 MiB/s in the V8 comparison and 30,473 MiB/s in the
+JavaScriptCore comparison. Reusing the first ASCII mask improved
+the dense BMP fixtures in several runs but cut ASCII throughput by
+roughly half, so it remains an experiment.
+
+The selected profiles match the timed Wasm byte for byte. The
+correctness check covers all 6,561 BMP lane-width combinations
+plus malformed input, overlaps, memory edges, and supplementary
+characters. The M4 ran on AC with an active background VM.
+[Raw samples](corpora/utf-as/native-simdutf/results/encode-probes-arm64.tar.gz).
+
+```sh
+npm run build:transform
+root=build/utf-as-v-simdutf
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --probes
+node corpora/utf-as/native-simdutf/check-bmp.mjs --probes
+sh corpora/json-as/digit-runs/build-wago.sh "$root/bmp-wago" corpora/utf-as/threshold/wago.go
+out="$root/encode-probes-results"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-16 encoder mask probes' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/bmp-wago/wago" --encode-probes
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-probes
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-probes
+```
+
+Build the native addon using the instructions below. The archived
+samples can be extracted in place of the timing step. Set
+`AS_SIMD_UTF_ENCODE_PROBES=0` to restore the earlier check, `lazy`
+to select the delayed mask, or `reuse` to try ASCII mask reuse.
+
 ### Continuation masks on mixed-width documents
 
 The opt-in adaptive mask collector increased V8's UTF-8 → UTF-16

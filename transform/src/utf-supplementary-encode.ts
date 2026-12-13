@@ -58,6 +58,7 @@ const wordPackMultiply = `
 `;
 
 export type UtfEncodeSchedule = "direct" | "points" | "entry" | "hybrid" | "hybrid-mul";
+export type UtfEncodeProbes = "lazy" | "reuse";
 
 function run(atEntry: boolean, mixed: boolean): string {
   const group = mixed ? `
@@ -295,6 +296,66 @@ const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i
     const replacement = parser.parseTopLevelStatement(new Tokenizer(source));
     if (!(replacement instanceof VariableStatement)) return false;
     statements[mask] = replacement;
+    return true;
+  } finally {
+    parser.currentSource = previous;
+  }
+}
+
+/** Keep the zero-surrogate case out of the movemask path. Optionally carry the
+ * per-lane ASCII classification through the existing one-vector handoff. */
+export function scheduleUtfEncodeProbes(parser: Parser, owner: Source, mode: UtfEncodeProbes): boolean {
+  const encoder = owner.statements.find(stmt =>
+    stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8");
+  if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
+  const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
+  if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
+  const statements = loop.body.statements;
+  const declaration = (name: string) => statements.findIndex(stmt =>
+    stmt instanceof VariableStatement && stmt.declarations.some(item => item.name.text === name));
+  const surrBits = declaration("surrBits");
+  const surrogates = statements[surrBits + 1];
+  const asciiMask = declaration("oneByteMask");
+  const ascii = statements[asciiMask - 1];
+  if (surrBits < 0 || !(surrogates instanceof IfStatement) ||
+      !(surrogates.ifTrue instanceof BlockStatement) ||
+      (mode === "reuse" && (asciiMask < 1 || !(ascii instanceof IfStatement)))) return false;
+
+  const source = new Source(SourceKind.User, owner.normalizedPath, `
+function __asSimdEncodeProbes(): void {
+  if (v128.any_true(surrMask)) {}
+  let oneByteMask = i16x8.le_u(inv, i16x8.splat(127));
+  if (i16x8.all_true(oneByteMask)) {
+    const nextIn = v128.load(inBase, 16);
+    const nextMask = i16x8.le_u(nextIn, i16x8.splat(127));
+    if (!i16x8.all_true(nextMask)) {
+      const packed = i8x16.narrow_i16x8_u(inv, inv);
+      v128.store64_lane(out, packed, 0);
+      i += 8;
+      out += 8;
+      inv = nextIn;
+      oneByteMask = nextMask;
+    } else {
+      const packed = i8x16.narrow_i16x8_u(inv, nextIn);
+      v128.store(out, packed);
+      i += 16;
+      out += 16;
+      continue;
+    }
+  }
+}
+`);
+  const previous = parser.currentSource;
+  parser.currentSource = owner;
+  try {
+    const fragment = parser.parseTopLevelStatement(new Tokenizer(source));
+    if (!(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement)) return false;
+    const [guard, cachedMask, asciiDispatch] = fragment.body.statements;
+    if (!(guard instanceof IfStatement)) return false;
+    surrogates.condition = guard.condition;
+    surrogates.ifTrue.statements.unshift(...statements.splice(surrBits, 1));
+    // The replacement keeps both input loads and both stores in order.
+    if (mode === "reuse") statements.splice(asciiMask - 1, 2, cachedMask, asciiDispatch);
     return true;
   } finally {
     parser.currentSource = previous;

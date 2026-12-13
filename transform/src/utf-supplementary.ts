@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch, type UtfDecodeDispatch } from "./utf-decode-dispatch.js";
-import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfSupplementaryEncode, type UtfBmpSchedule, type UtfEncodeSchedule } from "./utf-supplementary-encode.js";
+import {
+  scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode,
+  type UtfBmpSchedule, type UtfEncodeSchedule, type UtfEncodeProbes,
+} from "./utf-supplementary-encode.js";
 import {
   ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
@@ -458,6 +461,7 @@ export function scheduleSupplementaryUtf(
   encodeMasks?: "expose" | "fused",
   bmpSingle = true,
   decodeDispatch?: UtfDecodeDispatch,
+  encodeProbes?: UtfEncodeProbes,
 ): boolean {
   const files = new Map(parser.sources
     .filter(source => source.internalPath.startsWith(path))
@@ -471,9 +475,10 @@ export function scheduleSupplementaryUtf(
   const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
   const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
   const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
+  const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
   if (placement === "off" && !fixedWidth && !continuation) {
     const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
-    return pairedDecode || bmp || encoded || masks;
+    return pairedDecode || bmp || encoded || masks || probes;
   }
   const decoder = owner.statements.find(
     stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le",

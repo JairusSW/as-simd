@@ -7,8 +7,9 @@ const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 const groups = options.includes("--bmp-groups");
 const fields = options.includes("--fields");
+const probes = options.includes("--probes");
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => option !== "--masks" && option !== "--bmp-groups" && option !== "--fields");
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -42,8 +43,29 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !ke
 const build = (dir, profile, flags = {}) => execFileSync(asc, [
   "batch.ts", ...args, ...(profile === "stock" || dir === hand ? [] : ["--transform", transform]),
   "-o", root + "/" + profile + ".wasm",
-], { cwd: dir, env: { ...env, ...(!fields && { AS_SIMD_LANE_FIELDS: "0" }), ...flags }, stdio: "inherit" });
+], { cwd: dir, env: {
+  ...env,
+  ...(!probes && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
+  ...(!fields && !probes && { AS_SIMD_LANE_FIELDS: "0" }),
+  ...flags,
+}, stdio: "inherit" });
 build(root, "stock");
+if (probes) {
+  for (const engine of engines) {
+    assert.ok(["v8", "jsc", "wago"].includes(engine));
+    const profiles = [["control", "0"], ["lazy", "lazy"], ["reuse", "reuse"]];
+    for (const [name, setting] of profiles) build(root, `encode-probes-${name}-${engine}`, {
+      AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_ENCODE_PROBES: setting,
+    });
+    assert.equal(new Set(profiles.map(([name]) =>
+      readFileSync(`${root}/encode-probes-${name}-${engine}.wasm`).toString("base64"))).size, profiles.length);
+    build(root, `encode-probes-default-${engine}`, { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine });
+    const chosen = arch === "arm64" && engine !== "v8" ? "lazy" : "control";
+    assert.deepEqual(readFileSync(`${root}/encode-probes-default-${engine}.wasm`),
+      readFileSync(`${root}/encode-probes-${chosen}-${engine}.wasm`), `${arch}/${engine} measured default`);
+  }
+  process.exit(0);
+}
 if (fields) {
   const start = original.indexOf("    const s0 = v128.shr<u16>(inv, 4);");
   const stop = original.indexOf("    const s3 =", start);
