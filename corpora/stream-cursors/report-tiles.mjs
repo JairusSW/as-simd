@@ -70,6 +70,7 @@ const suiteProfiles = {
   "word-popcount-loads": ["plain", "prior", "control", "hand", "auto"],
   "wide-sign-counts": ["plain", "control", "hand", "shuffle", "narrow", "swar"],
   "word-sign-loop": ["plain", "control", "hand", "lanes", "end"],
+  "equal-input-maps": ["plain", "control", "hand", "auto"],
   "word-popcount-shuffle": ["plain", "control", "hand", "auto", "shuffle"],
   "word-constant-byte-pairs": ["plain", "direct", "control", "hand", "auto"],
   "constant-byte-pairs": ["plain", "control", "hand", "auto"],
@@ -105,7 +106,7 @@ const median = samples => {
 const throughput = (size, calls, clock, a, b) => size * calls * clock / (1048576 * Math.sqrt(a * b));
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|equal-input-maps|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|widened-(?:arithmetic|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -148,13 +149,15 @@ for (const file of readdirSync(receipts)) {
   const inPlace = suite === "alignment-in-place";
   const selected = suite === "alignment-selected" || suite === "alignment-width";
   const unary = suite === "alignment-unary";
-  const phased = anchor || inPlace || selected || unary || rotatedFingerprint || suite === "native-magnitude-compose" || suite.endsWith("-alignment");
+  const phased = anchor || inPlace || selected || unary || rotatedFingerprint ||
+    suite === "native-magnitude-compose" || suite === "equal-input-maps" || suite.endsWith("-alignment");
   const outputAlias = inPlace ? "first-input" : process.env.AS_SIMD_OUTPUT_ALIAS;
+  const inputAlias = suite === "equal-input-maps" ? process.env.AS_SIMD_INPUT_ALIAS : undefined;
   if (anchor) assert.ok(Number.isInteger(skew) && skew >= 0 && skew < 16 &&
     Number.isInteger(phase) && phase >= 0 && phase < 64);
   const outputPhase = anchor ? (phase + skew + size * 3) & 63 : undefined;
   const bufferKernels = suite.startsWith("buffer-addressing") && !bufferPreset;
-  const kernels = adler || suite.startsWith("chacha-") ? 1 : suite === "wide-sign-counts" || suite === "word-sign-loop" || rotatedFingerprint || suite === "word-stride4-gather" || suite === "native-quad-channels" || stereoStores || guardedDots || suite === "signed-byte-dots" || byteDifferences ? 2 : (magnitude || constantPairs || suite.startsWith("word-popcount-") || suite.startsWith("bitmap-map-count") || suite === "word-map-scratch" || groupedPopcounts || suite.startsWith("stream-ternary")) ? 3 : constantDots || bufferKernels || suite === "native-channel-interleave" ? 5 :
+  const kernels = adler || suite.startsWith("chacha-") ? 1 : suite === "wide-sign-counts" || suite === "word-sign-loop" || rotatedFingerprint || suite === "word-stride4-gather" || suite === "native-quad-channels" || stereoStores || guardedDots || suite === "signed-byte-dots" || byteDifferences ? 2 : (magnitude || constantPairs || suite === "equal-input-maps" || suite.startsWith("word-popcount-") || suite.startsWith("bitmap-map-count") || suite === "word-map-scratch" || groupedPopcounts || suite.startsWith("stream-ternary")) ? 3 : constantDots || bufferKernels || suite === "native-channel-interleave" ? 5 :
     inPlace || selected ? 10 : suite === "lane-alignment" || anchor ? 6 :
     suite === "channel-shuffle" || suite === "native-stereo-shuffles" || byteDots || halfwordDots || unary || suite.startsWith("affine-counts") || suite === "byte-alignment" || suite.startsWith("reverse-") || suite.endsWith("pattern-fill") ? 4 : 24;
   const [forward, reverse] = [file, file.replace(/-forward-(\d+\.jsonl(?:\.gz)?)$/, "-reverse-$1")].map(read);
@@ -174,6 +177,7 @@ for (const file of readdirSync(receipts)) {
         if (phased) assert.equal(row.bufferPhase, phase);
         if (anchor) assert.equal(row.outputPhase, outputPhase);
         if (inPlace || selected || unary) assert.equal(row.outputAlias, outputAlias);
+        if (suite === "equal-input-maps") assert.equal(row.inputAlias, inputAlias);
         assert.ok(hashes.has(row.name));
         assert.equal(row.sha256, hashes.get(row.name));
         assert.equal(row.size, size);
@@ -181,7 +185,7 @@ for (const file of readdirSync(receipts)) {
         assert.equal(row.medianNS, median(row.samplesNS));
       }
       console.log(JSON.stringify({ arch, suite, engine, size, profile: a.name, kernel: a.kernel,
-        inputPhase: phased ? phase : undefined, outputPhase,
+        inputPhase: phased ? phase : undefined, outputPhase, inputAlias,
         rate: throughput(size, calls, 1e9, a.medianNS, b.medianNS) }));
     }
   } else {
@@ -190,6 +194,7 @@ for (const file of readdirSync(receipts)) {
       (suite === "stream-ternary" && arch === "arm64" && engine === "v8");
     const signHand = suite === "word-sign-loop" && ["lanes-hand", "end-hand"].includes(profile);
     assert.ok((profiles.includes(profile) && profile !== "control") || signHand ||
+      (suite === "equal-input-maps" && profile === "auto-hand") ||
       ((suite === "word-constant-byte-pairs" || suite === "bitmap-map-count-word") && profile === "private") ||
       (pairPreset && ["auto", "auto-hand", "control-repeat"].includes(profile)) ||
       (ternaryPreset && ["auto", "auto-hand"].includes(profile)) ||
@@ -215,6 +220,7 @@ for (const file of readdirSync(receipts)) {
         if (phased) assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);
         if (anchor) assert.deepEqual(row.outputPhases, [outputPhase, outputPhase]);
         if (inPlace || selected || unary) assert.equal(row.outputAlias, outputAlias);
+        if (suite === "equal-input-maps") assert.equal(row.inputAlias, inputAlias);
         assert.deepEqual(row.moduleSha256, orderHashes);
         assert.equal(row.length, size);
         assert.equal(row.callsPerRound, calls);
@@ -223,7 +229,7 @@ for (const file of readdirSync(receipts)) {
       const [baseline, rate] = [0, 1].map(i => throughput(size, calls, 1000,
         median(a.samples.map(pair => pair[i])), median(b.samples.map(pair => pair[1 - i]))));
       console.log(JSON.stringify({ arch, suite, engine, size, profile, kernel: a.name,
-        inputPhase: phased ? phase : undefined, outputPhase, baseline, rate }));
+        inputPhase: phased ? phase : undefined, outputPhase, inputAlias, baseline, rate }));
     }
   }
 }

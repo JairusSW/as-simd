@@ -179,3 +179,54 @@ The original tail handles any remaining bytes.
 The [zlib stored-block encoder](../zlib#forward-copy-without-wasm-simd)
 uses the remaining-byte form. Run the focused correctness suite with
 `npm run build:transform && node transform/__tests__/bulk-memory.test.mjs`.
+
+## Equal inputs in binary SIMD maps
+
+If the two input pointers are equal, integer residual and bitmap
+difference maps can fill the output with zero. A blend using rounded
+average can copy the input. The same rule handles integer minimum,
+maximum, and other operations with a known result on equal operands.
+It starts at 1 KiB and checks both memory spans. The copy shortcut keeps
+the original forward loop when an overlapping destination would change
+later reads. The fill remains valid with that overlap because its
+result is constant. Final cursor and count values match the original
+loop. The test suite also checks partial writes before a trap.
+
+ARM64 V8 and JavaScriptCore enable this shortcut at `-O3` when bulk
+memory is available. Wago remains opt-in. At 64 KiB its disjoint PCM
+comparison varied by order, with ratios of 0.90× and 1.00× against the
+prior transform. Disjoint JavaScript comparisons stayed within 2% at
+64 KiB and 1 MiB.
+
+At 1 MiB on M4 Max, the following rates measure output MiB/s with
+two equal inputs and a separate destination. The JavaScript numbers
+pair the automatic path directly with the handwritten SIMD loop. Wago
+rotates the modules within each process. The capture recorded background
+virtualization and desktop activity.
+
+| Runtime | PCM residual, hand → auto | Bitmap difference, hand → auto | Luma blend, hand → auto |
+| --- | ---: | ---: | ---: |
+| V8 | 43,524 → 226,659 | 43,944 → 225,677 | 44,524 → 74,001 |
+| JavaScriptCore | 60,944 → 232,698 | 53,044 → 227,087 | 53,157 → 74,962 |
+| Wago | 28,845 → 70,019 | 28,651 → 69,797 | 28,641 → 52,285 |
+
+[Raw samples and both layouts](equal-input-results/arm64).
+
+```sh
+npm run build:transform
+root=build/equal-input-maps
+input=build/twitter.min.json
+sh corpora/bulk-memory/equal-inputs.sh arm64 build
+sh corpora/bulk-memory/equal-inputs.sh arm64 verify-default
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: equal SIMD inputs' -- \
+  sh corpora/bulk-memory/equal-inputs.sh arm64 measure "$input" "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INPUT_ALIAS=equal node corpora/stream-cursors/report-tiles.mjs \
+  "$input" "$root/results/arm64/equal"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results/arm64/separate"
+```
+
+Use the [pinned Twitter payload](../cohort#reproduce). Set
+`AS_SIMD_BULK_EQUAL_INPUTS=0` to disable the shortcut or `1` to try it on
+another runtime. Replay the archive using the corresponding layout
+directory and the same reporting environment.

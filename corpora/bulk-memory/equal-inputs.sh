@@ -1,0 +1,77 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+arch=$1
+action=$2
+suite=equal-input-maps
+root="build/$suite"
+case "$action" in
+  build)
+    for engine in v8 jsc wago; do
+      dir="$root/$arch/$engine"
+      mkdir -p "$dir"
+      for profile in plain control hand auto; do
+        source=corpora/bulk-memory/equal-inputs.ts
+        enabled=0
+        case "$profile" in
+          hand) source=corpora/bulk-memory/equal-inputs-hand.ts; set -- ;;
+          plain) set -- ;;
+          control) set -- --transform ./transform ;;
+          auto) set -- --transform ./transform; enabled=1 ;;
+        esac
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BULK_EQUAL_INPUTS="$enabled" \
+          node_modules/.bin/asc "$source" --config none --enable simd --enable bulk-memory --exportRuntime \
+          -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+      done
+      fill_count=$(awk '$1 == "memory.fill" { ++n } END { print n+0 }' "$dir/control.wat")
+      copy_count=$(awk '$1 == "memory.copy" { ++n } END { print n+0 }' "$dir/control.wat")
+      test "$(rg -c '^ +memory.fill$' "$dir/auto.wat")" -eq "$((fill_count + 2))"
+      test "$(rg -c '^ +memory.copy$' "$dir/auto.wat")" -eq "$((copy_count + 1))"
+      node corpora/stream-order/traps.mjs --large-groups --equal-inputs \
+        "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+    done
+    ;;
+  verify-default)
+    test "$arch" = arm64
+    for engine in v8 jsc wago; do
+      dir="$root/$arch/$engine"
+      env -u AS_SIMD_BULK_EQUAL_INPUTS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        node_modules/.bin/asc corpora/bulk-memory/equal-inputs.ts --config none --enable simd --enable bulk-memory \
+        --exportRuntime -O3 --transform ./transform -o "$dir/default.wasm"
+      case "$engine" in wago) profile=control ;; *) profile=auto ;; esac
+      cmp "$dir/default.wasm" "$dir/$profile.wasm"
+    done
+    ;;
+  measure)
+    input=${3:?payload}
+    wago=${4:?Wago stream runner}
+    export AS_SIMD_BUFFER_PHASE=0
+    for layout in equal separate; do
+      if [ "$layout" = equal ]; then export AS_SIMD_INPUT_ALIAS=equal
+      else unset AS_SIMD_INPUT_ALIAS; fi
+      results="$root/results/$arch/$layout"
+      mkdir -p "$results"
+      for size in 1024 65536 1048576; do
+        for order in forward reverse; do
+          for runtime in node bun; do
+            case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
+            dir="$root/$arch/$engine"
+            for profile in plain hand auto auto-hand; do
+              case "$profile" in
+                auto-hand) baseline=hand; candidate=auto ;;
+                *) baseline=control; candidate=$profile ;;
+              esac
+              if [ "$order" = forward ]; then set -- "$baseline" "$candidate"
+              else set -- "$candidate" "$baseline"; fi
+              "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" \
+                > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
+            done
+          done
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
+            227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/$arch-$suite-wago-$order-$size.jsonl"
+        done
+      done
+    done
+    ;;
+  *) exit 2 ;;
+esac

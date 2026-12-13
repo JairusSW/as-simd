@@ -34,6 +34,11 @@ func main() {
 		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [SUITE]")
 	}
 	order, revision := os.Args[3], os.Args[4]
+	equalInputMaps := len(os.Args) == 6 && os.Args[5] == "equal-input-maps"
+	inputAlias := os.Getenv("AS_SIMD_INPUT_ALIAS")
+	if inputAlias != "" && (!equalInputMaps || inputAlias != "equal") {
+		panic("AS_SIMD_INPUT_ALIAS=equal requires the equal-input-maps suite")
+	}
 	phase := -1
 	if text, ok := os.LookupEnv("AS_SIMD_BUFFER_PHASE"); ok {
 		value, err := strconv.Atoi(text)
@@ -380,6 +385,9 @@ func main() {
 			profiles = []string{"plain", "control", "hand", "shuffle", "narrow", "swar"}
 			kernels = []string{"negativePcm32", "clippedFloat32"}
 			scalar = kernels
+		case "equal-input-maps":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"bitmapDifference", "lumaBlend", "pcmResidual"}
 		case "word-sign-loop":
 			profiles = []string{"plain", "control", "hand", "lanes", "end"}
 			kernels = []string{"negativePcm32", "clippedFloat32"}
@@ -614,7 +622,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "packed-lane-sentinel" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "packed-lane-sentinel" ||
 			suite == "current-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -740,9 +748,13 @@ func main() {
 		if !instance.Write(uint32(base), input) {
 			panic("cannot write input")
 		}
+		secondSource := base + uint64(length) + 16
+		if inputAlias == "equal" {
+			secondSource = base
+		}
 		variants = append(variants, variant{
 			name, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance,
-			[4]uint64{base + uint64(outputOffset), base, base + uint64(length) + 16, uint64(length / 16)},
+			[4]uint64{base + uint64(outputOffset), base, secondSource, uint64(length / 16)},
 		})
 	}
 	native := variants[0]
@@ -867,6 +879,9 @@ func main() {
 			}
 			if outputAlias != "" {
 				receipt["outputAlias"] = outputAlias
+			}
+			if inputAlias != "" {
+				receipt["inputAlias"] = inputAlias
 			}
 			if phase >= 0 {
 				receipt["bufferPhase"] = v.args[1] & 63

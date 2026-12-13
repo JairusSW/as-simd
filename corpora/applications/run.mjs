@@ -19,6 +19,8 @@ assert.ok(Number.isSafeInteger(roundBytes) && roundBytes > 0);
 const outputSpans = Number(process.argv[7] ?? 1);
 assert.ok([1, 2, 3, 4].includes(outputSpans));
 const outputAlias = process.env.AS_SIMD_OUTPUT_ALIAS;
+const inputAlias = process.env.AS_SIMD_INPUT_ALIAS;
+assert.ok(inputAlias === undefined || (inputAlias === "equal" && outputAlias === undefined));
 const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
 const phase = phaseText === undefined ? undefined : Number(phaseText);
 assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase < 64 && String(phase) === phaseText));
@@ -39,6 +41,7 @@ const provenance = {
   moduleSha256: [],
 };
 if (outputAlias) provenance.outputAlias = outputAlias;
+if (inputAlias) provenance.inputAlias = inputAlias;
 if (phase !== undefined) provenance.bufferPhases = [];
 if (skew !== undefined) provenance.outputPhases = [];
 const variants = [];
@@ -75,11 +78,12 @@ for (const path of [baseline, candidate]) {
 }
 for (const [name, fn] of Object.entries(variants[0].exports)) {
   if (typeof fn !== "function" || name.startsWith("__")) continue;
+  if (inputAlias) assert.equal(fn.length, 4, name);
   if (outputAlias) assert.equal(fn.length, aliasFirst ? 4 : 5, name);
   const calls = variants.map(({ exports, base, outputOffset }) => {
     const blocks = length / 16;
     const dst = base + outputOffset;
-    const secondSource = base + length + 16;
+    const secondSource = inputAlias ? base : base + length + 16;
     switch (fn.length) {
       case 2: return () => exports[name](base, blocks);
       case 3: return () => exports[name](dst, base, blocks);

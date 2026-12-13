@@ -23,6 +23,31 @@ handwritten, and Wago module hashes.
 
 ## M4 Max results
 
+### Equal-input shortcut
+
+The ARM64 V8 and JavaScriptCore defaults now recognize equal input
+pointers in several binary maps. The complete disjoint-buffer sweep
+below uses the new defaults. Comparing Wasm function bodies against
+the previous transform showed changes only in PCM residual, bitmap
+difference, and luma blend. The Wago default Wasm still matches the
+archived build byte for byte. [Equal-input measurements and method](../bulk-memory#equal-inputs-in-binary-simd-maps).
+
+| Runtime | Input | Geomean vs plain SIMD | Geomean vs handwritten SIMD | At least 1.5× plain |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 2.72× | 1.98× | 11 of 24 |
+| V8 | 1 MiB | 2.50× | 1.90× | 11 of 24 |
+| JavaScriptCore | 64 KiB | 3.26× | 1.78× | 19 of 24 |
+| JavaScriptCore | 1 MiB | 2.63× | 1.77× | 11 of 24 |
+
+The buffers start at phase 0. As in the prior cohort, the JavaScript
+rates against plain and handwritten SIMD come from separate pairs.
+[Fresh disjoint-buffer rates and samples](results/equal-input-default/arm64).
+
+After building the ARM64 defaults, pass the new receipt directory to
+`report.mjs` with `AS_SIMD_BUFFER_PHASE=0` and engine `v8` or `jsc`.
+
+### Archived matched-buffer capture
+
 The matched-buffer capture at `caf76e19` uses the shipping transform
 with the later alignment and parity changes. At 1 MiB the geometric
 means across all 24 programs were:
@@ -133,14 +158,14 @@ Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
 without replacing the modules used for the archived run.
 
 To verify the archived native-SIMD numbers from your current checkout,
-build both architectures and replay the timing samples without taking
-a benchmark lock. The replay checks the actual Wasm hashes, payload,
-and per-program measurements, then compares the results with the
-published summaries.
+build both architectures with the later equal-input shortcut disabled
+and replay the timing samples without taking a benchmark lock. The
+replay checks the actual Wasm hashes, payload, and per-program
+measurements, then compares the results with the published summaries.
 
 ```sh
-node corpora/cohort/build.mjs arm64
-node corpora/cohort/build.mjs x64
+AS_SIMD_BULK_EQUAL_INPUTS=0 node corpora/cohort/build.mjs arm64
+AS_SIMD_BULK_EQUAL_INPUTS=0 node corpora/cohort/build.mjs x64
 node corpora/cohort/verify-current.mjs build/twitter.min.json
 ```
 

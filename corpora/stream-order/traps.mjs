@@ -7,6 +7,8 @@ const largeGroups = files[0] === "--large-groups";
 if (largeGroups) files.shift();
 const sparseInputs = files[0] === "--sparse-inputs";
 if (sparseInputs) files.shift();
+const equalInputs = files[0] === "--equal-inputs";
+if (equalInputs) files.shift();
 if (!files.length)
   files.push(
     "build/corpora/stream-order.wasm",
@@ -53,6 +55,18 @@ for (const name of Object.keys(variants[0]).filter(
       }),
     ),
   ];
+  if (equalInputs) {
+    cases.push(
+      ...[0, 1, 63, 64, 65, 257].flatMap(count =>
+        [[0, 70001, 70001], [70001, 70001, 70001], [70009, 70001, 70001],
+          [70001, 70009, 70009], [70017, 70001, 70001]].map(offsets => [offsets, count])),
+      [[1, windowSize - 40, windowSize - 40], 64],
+      [[windowSize - 40, 1, 1], 64],
+      [[1, windowSize - 1025, windowSize - 1025], 64],
+      [[windowSize - 1024, 1, 1], 64],
+      [[25, windowSize - 48, windowSize - 48], 0x10000000],
+    );
+  }
   if (largeGroups) {
     cases.push(
       ...[1, 2, 4, 7, 8, 15].map(phase => [[phase, 70016 + phase, 140032 + phase], 257]),
