@@ -35,6 +35,20 @@ import { FloatFormat } from "./formats";
   return v128.or(decoded, signs);
 }
 
+@inline function widenHalfVector(codes: v128, quiet: bool): v128 {
+  const magnitude = v128.and(codes, i32x4.splat(0x7fff));
+  const sign = i32x4.shl(v128.and(codes, i32x4.splat(0x8000)), 16);
+  const shifted = i32x4.shl(magnitude, 13);
+  const finite = f32x4.mul(shifted, i32x4.splat(0x77800000));
+  const limit = i32x4.splat(0x7c00);
+  let special = i32x4.add(shifted, i32x4.splat(0x70000000));
+  if (quiet) {
+    const nan = i32x4.gt_u(magnitude, limit);
+    special = v128.or(special, v128.and(nan, i32x4.splat(0x00400000)));
+  }
+  return v128.or(v128.bitselect(special, finite, i32x4.ge_u(magnitude, limit)), sign);
+}
+
 @inline export function loadFourFP4(src: usize): v128 {
   const packed = u32(load<u16>(src));
   return miniFloats(i32x4(packed, packed >> 4, packed >> 8, packed >> 12), 2, 1, 1, 0, false);
@@ -49,7 +63,7 @@ import { FloatFormat } from "./formats";
       const bits = i32x4.shl(codes, 16);
       return quiet ? quietNaNs(bits) : bits;
     }
-    return miniFloats(codes, 5, 10, 15, 2, quiet);
+    return widenHalfVector(codes, quiet);
   }
   if (format == FloatFormat.E4M3FN || format == FloatFormat.E5M2) {
     const codes = i32x4.extend_low_i16x8_u(i16x8.extend_low_i8x16_u(v128.load32_zero(src)));

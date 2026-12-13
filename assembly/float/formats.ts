@@ -57,6 +57,19 @@ export enum FloatFormat {
   return reinterpret<f32>(sign | ((exponent + u32(127 - bias)) << 23) | (mantissa << (23 - mantBits)));
 }
 
+// After shifting the half bits into the binary32 significand and exponent
+// fields, this exact scale also widens subnormals. Handle exponent 31 in
+// integer bits so no floating arithmetic can change a NaN's payload.
+@inline export function widenHalf(code: u16, quiet: bool = true): f32 {
+  const magnitude = u32(code) & 0x7fff;
+  const sign = (u32(code) & 0x8000) << 16;
+  const shifted = magnitude << 13;
+  const bits = magnitude < 0x7c00
+    ? reinterpret<u32>(reinterpret<f32>(shifted) * reinterpret<f32>(0x77800000))
+    : shifted + 0x70000000 | (quiet && magnitude > 0x7c00 ? 0x00400000 : 0);
+  return reinterpret<f32>(bits | sign);
+}
+
 /** Decode a right-aligned interchange code. Bits above the format width are ignored. */
 @inline export function decodeFloat(code: u16, format: FloatFormat): f32 {
   switch (format) {
@@ -65,7 +78,7 @@ export enum FloatFormat {
     case FloatFormat.E3M2: return decode(code, 3, 2, 3, 0);
     case FloatFormat.E4M3FN: return decode(code, 4, 3, 7, 1);
     case FloatFormat.E5M2: return decode(code, 5, 2, 15, 2);
-    case FloatFormat.F16: return decode(code, 5, 10, 15, 2);
+    case FloatFormat.F16: return widenHalf(code);
     case FloatFormat.BF16: {
       const bits = u32(code) << 16;
       return reinterpret<f32>((bits & 0x7fffffff) > 0x7f800000 ? bits | 0x00400000 : bits);

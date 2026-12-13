@@ -1,4 +1,4 @@
-import { FloatFormat, decodeFloat, floatBits, loadFourCodes } from "./formats";
+import { FloatFormat, decodeFloat, floatBits, loadFourCodes, widenHalf } from "./formats";
 import { lookupFloatBits, smallFloatTable } from "./tables";
 import { loadFourFloats, loadFourFP4 } from "./vector";
 
@@ -102,6 +102,7 @@ export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat)
 @inline function dotLane(code: u16, format: FloatFormat, width: i32, table: usize): f32 {
   if (width == 6 || width == 8) return reinterpret<f32>(lookupFloatBits(code, width, table));
   if (format == FloatFormat.BF16) return reinterpret<f32>(u32(code) << 16);
+  if (format == FloatFormat.F16) return widenHalf(code, false);
   return decodeFloat(code, format);
 }
 
