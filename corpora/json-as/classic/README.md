@@ -37,6 +37,10 @@ The follow-up on Canada paired exact binary64 divisions with SIMD. Full-model
 timing across both layouts showed no repeatable gain, so the experiment stays
 in the corpus. [Coordinate division results](../coordinate-pairs).
 
+A five-layout follow-up compared two ways to locate the first matching
+string lane in GP registers. The full-model results kept both schedules
+opt-in. [First-lane source and timings](../first-lane).
+
 ## Method
 
 The runner times complete typed parsing, owned serialization, and

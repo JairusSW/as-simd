@@ -31,6 +31,7 @@ for (const fixture of ["citm_catalog.min", "github_events.min", "poet.min", "twi
       const runs = orders.map(order => records(`${fixture}-${engine}-${before}-${after}-${order}`));
       for (const rows of runs) assert.deepEqual(rows.map(row => row.phase), phases);
       for (const [phaseIndex, phase] of phases.entries()) {
+        const pairedRatios = [];
         const speeds = runs.map((rows, order) => {
           const row = rows[phaseIndex];
           assert.equal(row.arch, "arm64");
@@ -38,10 +39,12 @@ for (const fixture of ["citm_catalog.min", "github_events.min", "poet.min", "twi
           assert.equal(row.inputSha256, inputSha256);
           assert.deepEqual(row.moduleSha256, order ? hashes.toReversed() : hashes);
           assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
+          pairedRatios.push(order ? 1 / row.median : row.median);
           return [order, 1 - order].map(i => size * row.calls * 1000 / (1048576 * median(row.samples.map(pair => pair[i]))));
         });
         const [baselineMiBps, candidateMiBps] = [0, 1].map(i => rate(speeds[0][i], speeds[1][i]));
-        console.log(JSON.stringify({ fixture, engine, phase, before, after, baselineMiBps, candidateMiBps }));
+        console.log(JSON.stringify({ fixture, engine, phase, before, after, baselineMiBps, candidateMiBps,
+          pairedRatio: rate(...pairedRatios), pairedRatios }));
       }
     }
   }

@@ -24,6 +24,27 @@ the parsed model against the independent oracle and compares exact serialized
 bytes before every timing pair. Wago checks the serialized bytes and syntax
 against the native profile. Both use opposite process orders.
 
+## M4 Max results
+
+Typed parse throughput ratios are against the current as-simd build.
+The JavaScript columns combine the paired median ratios from the two
+process orders. The Wago columns use the geometric mean of the median
+throughput from each order.
+
+| Runtime | Layouts completed | Two GP words | Packed single word |
+| --- | ---: | ---: | ---: |
+| V8 | 5/5 | 0.977× | 0.986× |
+| JavaScriptCore | 5/5 | 1.012× | 0.991× |
+| Wago | 3/5 | 0.975× | 0.981× |
+
+Packed Poet parsing on JavaScriptCore rose from 4,137 to 4,314 MiB/s,
+with a 3–5% gain in each order. GitHub Events parsing lost 3–12% in the
+same comparison. Both schedules remain opt-in. The current transform
+was within about 1% of stock json-as on aggregate typed parse in the
+JavaScript comparisons. Wago aborted during repeated Twitter calls and
+completed CITM Catalog, GitHub Events, and Poet. The capture ran on AC
+with background VM activity. [Summary and raw captures](results/arm64).
+
 ## Reproduce
 
 Build the [Classic modules and Wago runner](../classic#reproduction) first.
@@ -39,3 +60,6 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: Classic JSON first matching
   sh corpora/json-as/first-lane/run.sh measure "$out" "$WAGO_RUNNER" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
+
+To replay the published rates, extract the raw archive into the results
+directory and run the reporter against the rebuilt Wasm.
