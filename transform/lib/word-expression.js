@@ -629,6 +629,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
     const wordDifferences = (process.env["AS_SIMD_WORD_ABS_DIFF"] ??
         (tunedWordNarrowing ? "1" : "0")) === "1";
+    const saturatingGain = process.env["AS_SIMD_WORD_SATURATING_GAIN"] ??
+        (tunedWordNarrowing ? "1" : "0");
     const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
         (packedCore ? "1" : "0")) === "1";
     const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
@@ -1238,6 +1240,30 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    const gainType = (saturatingGain === "1" || saturatingGain === "all") &&
+                        /^add_sat<([iu](?:8|16))>$/.exec(method)?.[1];
+                    if (gainType) {
+                        const sameInput = (call) => {
+                            const [a, c] = call.args;
+                            return call.args.length === 2 && a instanceof IdentifierExpression &&
+                                c instanceof IdentifierExpression && a.text === c.text ? a : undefined;
+                        };
+                        const [a, c] = expr.args;
+                        const double = sameInput(expr);
+                        const first = !double && a instanceof CallExpression && laneMethod(a) === method && sameInput(a);
+                        const second = first && c instanceof CallExpression && laneMethod(c) === method && sameInput(c);
+                        const input = double || (first && second && first.text === second.text ? first : undefined);
+                        if (input && (!double || gainType.startsWith("u") || saturatingGain === "all")) {
+                            const word = match(input, bindings);
+                            if (!word)
+                                return;
+                            floats?.publish();
+                            const name = "w" + steps.length;
+                            steps.push(`const ${name}lo = ${prefix}.saturatingGain<${gainType}, ${double ? "i32" : "bool"}>(${word}lo, ${word}hi); ` +
+                                `const ${name}hi = ${prefix}.lane.take_hi();`);
+                            return name;
+                        }
+                    }
                     if (wordDifferences && (method === "sub<i8>" || method === "sub<i16>")) {
                         const [maximum, minimum] = expr.args;
                         if (maximum instanceof CallExpression && minimum instanceof CallExpression &&

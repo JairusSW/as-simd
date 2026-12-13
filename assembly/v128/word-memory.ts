@@ -285,6 +285,28 @@ export { v128_swar as lane } from "./fallback";
   return flags | (flags - (flags >> (sizeof<T>() * 8 - 1)));
 }
 
+@inline function saturatingGainWord<T, Quad>(value: u64): u64 {
+  const top = laneTop<T>();
+  const shift = isBoolean<Quad>() ? 2 : 1;
+  const carryBits = isBoolean<Quad>() ? top | (top >> 1) : top;
+  const wrapped = (value & ~carryBits) << shift;
+  const doubled = value << 1;
+  if (!isSigned<T>()) {
+    const overflow = (isBoolean<Quad>() ? value | doubled : value) & top;
+    return wrapped | expandLaneFlags<T>(overflow);
+  }
+  // A signed gain fits exactly when the discarded bits agree with the
+  // result's sign bit. Otherwise it saturates according to the input sign.
+  const signChanges = doubled ^ value;
+  const overflow = (isBoolean<Quad>() ? signChanges | (signChanges << 1) : signChanges) & top;
+  const limit = ~top ^ expandLaneFlags<T>(value & top);
+  return wrapped ^ ((wrapped ^ limit) & expandLaneFlags<T>(overflow));
+}
+
+@inline export function saturatingGain<T, Quad>(lo: u64, hi: u64): u64 {
+  return publishLanePair<T>(saturatingGainWord<T, Quad>(lo), saturatingGainWord<T, Quad>(hi));
+}
+
 @inline function absoluteWord<T>(value: u64): u64 {
   const negative = value & laneTop<T>();
   // Complementing a negative lane clears its sign. The increment cannot
