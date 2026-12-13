@@ -1,5 +1,6 @@
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Node, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
+import { scheduleUtfTwoBytePack } from "./utf-two-byte-pack.js";
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
 const surrogateHelper = "__asSimdEncodeSurrogateBranch";
 const ordinaryEncoder = "__asSimdEncodeOrdinaryUtf16";
@@ -487,6 +488,8 @@ export function scheduleUtfTwoByteEncode(parser, owner, schedule) {
     const index = find(schedule === "fields" ? "s4" : "surrMask");
     if (index < 0)
         return false;
+    if (schedule === "compact")
+        return scheduleUtfTwoBytePack(parser, owner, encoder.body, loop, loop.body, index);
     const source = new Source(0, owner.normalizedPath, schedule === "fields" ? `
 const s4 = i16x8.all_true(oneOrTwoMask)
   ? v128.or(v128.and(i16x8.shl(inv, 2), i16x8.splat(0x1f00)), SPLAT_C0E0)

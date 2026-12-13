@@ -3,6 +3,7 @@ import {
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
+import { scheduleUtfTwoBytePack } from "./utf-two-byte-pack.js";
 
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
 const surrogateHelper = "__asSimdEncodeSurrogateBranch";
@@ -84,7 +85,7 @@ export type UtfEncodeSchedule =
   "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" |
   "entry-resume" | "entry-resume-call" | "entry-sampled" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
-export type UtfTwoByteEncode = "fields" | "entry" | "resume";
+export type UtfTwoByteEncode = "fields" | "entry" | "resume" | "compact";
 
 function run(atEntry: boolean, mixed: boolean): string {
   const group = mixed ? `
@@ -514,6 +515,7 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
     stmt instanceof VariableStatement && stmt.declarations.some(decl => decl.name.text === name));
   const index = find(schedule === "fields" ? "s4" : "surrMask");
   if (index < 0) return false;
+  if (schedule === "compact") return scheduleUtfTwoBytePack(parser, owner, encoder.body, loop, loop.body, index);
   const source = new Source(SourceKind.User, owner.normalizedPath, schedule === "fields" ? `
 const s4 = i16x8.all_true(oneOrTwoMask)
   ? v128.or(v128.and(i16x8.shl(inv, 2), i16x8.splat(0x1f00)), SPLAT_C0E0)
