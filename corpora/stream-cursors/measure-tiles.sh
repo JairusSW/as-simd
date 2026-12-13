@@ -77,6 +77,12 @@ elif [ "${1:-}" = --pipeline-compact ]; then
   suite=stream-pipeline-compact
   root=build/stream-pipeline
   profiles=pipeline4c
+elif [ "${1:-}" = --saturating-gain ]; then
+  shift
+  suite=saturating-gain
+  root="build/$suite"
+  profiles="plain auto auto-hand"
+  export AS_SIMD_BUFFER_PHASE=0
 elif [ "${1:-}" = --pairs ] || [ "${1:-}" = --pairs-preset ]; then
   mode=$1
   shift
@@ -103,6 +109,7 @@ for size in "$@"; do
         second=$dir/$profile.wasm
         if [ "$profile" = auto-hand ]; then
           first=$dir/hand.wasm
+          if [ "$suite" = saturating-gain ]; then first=$dir/hand-auto.wasm; fi
           second=$dir/auto.wasm
         fi
         if [ "$profile" = interleave-hand ]; then
