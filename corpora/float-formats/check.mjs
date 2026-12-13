@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const formats = [
   ["E2M1", 2, 1, 1, "finite"],
@@ -44,7 +44,7 @@ function referenceFP8(value, magnitudes, max, overflow, nan) {
   return sign | (rounded > max ? overflow : rounded);
 }
 
-function checkFP8Conversions(call, data, memory, src, dst) {
+function checkFP8Conversions(call, data, memory, src, dst, vectors) {
   for (const source of [5, 6]) {
     for (let code = 0; code < 65536; ++code) data.setUint16(src + 2 * code, code, true);
     for (const [format, max, next, nan] of [[3, 0x7e, 480, 0x7f], [4, 0x7b, 65536, 0x7e]]) {
@@ -56,6 +56,7 @@ function checkFP8Conversions(call, data, memory, src, dst) {
         const overflow = saturate ? max : max + 1;
         const expected = Uint8Array.from({ length: 65536 }, (_, code) =>
           referenceFP8(referenceDecode(code, formats[source]), magnitudes, max, overflow, nan));
+        vectors?.push(expected);
         for (const [code, byte] of expected.entries()) {
           const actual = call("convertFloat16ToFP8", code, source, format, saturate);
           if (actual !== byte) assert.equal(actual, byte, `${formats[source][0]} → ${formats[format][0]}, ${code}`);
@@ -107,7 +108,58 @@ function dotReference(a, b, precision) {
   return total;
 }
 
-for (const path of process.argv.slice(2)) {
+function checkFloatArithmetic(api, data, src, second, dst, precision) {
+  const width = precision / 8;
+  const lanes = 16 / width;
+  const set = (address, value) => data["setFloat" + precision](address, value, true);
+  const get = address => data["getFloat" + precision](address, true);
+  const populate = (a, b) => {
+    a.forEach((value, i) => set(src + width * i, value));
+    b.forEach((value, i) => set(second + width * i, value));
+  };
+  const dot = api["dotF" + precision];
+  const mantissa = precision === 32 ? 23 : 52;
+  const epsilon = 2 ** -mantissa;
+  const least = 2 ** (precision === 32 ? -149 : -1074);
+
+  // Two products land in the same accumulator. The second rounds to one
+  // before addition. A fused multiply-add would retain the residual.
+  const a = new Array(2 * lanes).fill(0);
+  const b = a.slice();
+  a[0] = -1;
+  b[0] = 1;
+  a[lanes] = 1 + epsilon;
+  b[lanes] = 1 - epsilon;
+  populate(a, b);
+  exact(dot(src, second, a.length), 0);
+  exact(dot(src, second, lanes + 1), 0);
+
+  // Independent lanes survive cancellation in the first lane. A sequential
+  // reduction would round the intervening one away.
+  a[0] = 2 ** (mantissa + 2);
+  a[1] = 1;
+  a[lanes] = -a[0];
+  b[1] = b[lanes] = 1;
+  populate(a, b);
+  exact(dot(src, second, a.length), 1);
+
+  // The same cases reach both a full vector and the scalar remainder.
+  const check = (method, cases) => {
+    for (const [left, right, expected] of cases) {
+      const count = lanes + 1;
+      populate(new Array(count).fill(left), new Array(count).fill(right));
+      api[method + "F" + precision](dst, src, second, count);
+      for (let i = 0; i < count; ++i) exact(get(dst + width * i), expected);
+    }
+  };
+  check("add", [[1, epsilon / 2, 1], [1 + epsilon, epsilon / 2, 1 + 2 * epsilon],
+    [-0, -0, -0], [-0, 0, 0], [least, least, 2 * least], [Infinity, -Infinity, NaN]]);
+  check("mul", [[-least, 0.5, -0], [least, 1.5, 2 * least], [-0, -1, 0], [0, Infinity, NaN]]);
+}
+
+const paths = process.argv.slice(2);
+const vectorsPath = process.env.AS_SIMD_OFP8_VECTORS;
+for (const [index, path] of paths.entries()) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
@@ -119,7 +171,9 @@ for (const path of process.argv.slice(2)) {
   const src = base, dst = base + 300001, second = base + 700003;
   const data = new DataView(api.memory.buffer);
   const memory = new Uint8Array(api.memory.buffer);
-  checkFP8Conversions(call, data, memory, src, dst);
+  const vectors = vectorsPath && index === 0 ? [] : undefined;
+  checkFP8Conversions(call, data, memory, src, dst, vectors);
+  if (vectors) writeFileSync(vectorsPath, Buffer.concat(vectors));
   for (const [id, spec] of formats.entries()) {
     const [, exponentBits, fractionBits, , kind] = spec;
     const width = 1 + exponentBits + fractionBits;
@@ -261,6 +315,7 @@ for (const path of process.argv.slice(2)) {
   }
 
   for (const precision of [32, 64]) {
+    checkFloatArithmetic(api, data, src, second, dst, precision);
     const stride = precision / 8;
     const cast = precision === 32 ? Math.fround : Number;
     const special = [0, -0, Infinity, -Infinity, NaN, 3.3, -4.7, 1e-39, 7.3e30];
@@ -305,7 +360,7 @@ for (const path of process.argv.slice(2)) {
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(longCount * 36));
   longInput.fill(0xff, bytes);
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(-longCount * 36));
-  console.log(path + " matched all encodings, ties and neighboring FP32 values, all 16-bit inputs to FP8, bit-packed tails, and FP32/FP64 kernels.");
+  console.log(path + " matched all encodings, ties and neighboring FP32 values, all 16-bit inputs to FP8, bit-packed tails, and ordered FP32/FP64 arithmetic.");
 }
 
 function checkNaN(code, kind, id) {

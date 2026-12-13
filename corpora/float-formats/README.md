@@ -73,8 +73,25 @@ The oracle covers every 16-bit source encoding to both FP8 formats in
 both saturation modes. It also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
-flush. The build checks SIMD-free modules with SIMD features disabled in
-the validator and exercises the as-simd transform entry point.
+flush. FP32 and FP64 cases cover adjacent ties, gradual underflow,
+signed zero, invalid operations, and dot products that would change with
+fused multiply-add or a reordered reduction. The build checks SIMD-free
+modules with SIMD features disabled in the validator and exercises the
+as-simd transform entry point. [WebAssembly Core Specification, numeric semantics](https://www.w3.org/TR/wasm-core/).
+
+The same checks run in Node (V8) or Bun (JavaScriptCore). After the build,
+use this command sequence to compare Wago's packed conversion output
+directly with all 524,288 expected OFP8 bytes per module.
+
+ ```sh
+out=build/float-formats
+set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm"
+bun corpora/float-formats/check.mjs "$@"
+bun corpora/float-formats/check-mx.mjs "$@"
+AS_SIMD_OFP8_VECTORS="$out/ofp8-vectors.bin" node corpora/float-formats/check.mjs "$@"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-ofp8" corpora/float-formats/check-ofp8-wago.go
+"$out/wago-ofp8/wago" "$out/ofp8-vectors.bin" "$@"
+ ```
 
 ## Benchmark
 
