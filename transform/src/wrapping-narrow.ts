@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { LocalReadCounts } from "./mixed-lanes.js";
 
 type Width = 8 | 16;
 type Pair = (lo: number, hi: number) => number;
@@ -21,7 +22,7 @@ function pureAddress(expr: number, remaining = 12): boolean {
 
 /** An unsigned narrowing after an explicit lane mask is truncation. Move
  * wrapping operations below that truncation and pair the two widened halves. */
-export function fuseWrappingNarrow(m: b.Module, expr: number): number {
+export function fuseWrappingNarrow(m: b.Module, expr: number, func?: number): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
   let bits: Width;
   if (narrow.op === b.NarrowUVecI32x4ToVecI16x8) bits = 16;
@@ -62,6 +63,13 @@ export function fuseWrappingNarrow(m: b.Module, expr: number): number {
 
   const seen = new Set<number>();
   const small = bits === 8 ? m.i8x16 : m.i16x8;
+  const leftShift = bits === 8 ? b.ShlVecI16x8 : b.ShlVecI32x4;
+  const logicalShift = bits === 8 ? b.ShrUVecI16x8 : b.ShrUVecI32x4;
+  const arithmeticShift = bits === 8 ? b.ShrSVecI16x8 : b.ShrSVecI32x4;
+  const count = (expr: number) => {
+    const n = b.getExpressionInfo(expr) as b.ConstInfo;
+    return n.id === b.ConstId && n.type === b.i32 ? Number(n.value) & (wideBits - 1) : -1;
+  };
   const merges = new Map<number, Pair>([
     [bits === 8 ? b.AddVecI16x8 : b.AddVecI32x4, small.add],
     [bits === 8 ? b.SubVecI16x8 : b.SubVecI32x4, small.sub],
@@ -113,6 +121,43 @@ export function fuseWrappingNarrow(m: b.Module, expr: number): number {
       (_, i) => (splat >>> (8 * (i % (bits / 8)))) & 255,
     );
   };
+  function widenedRotate(node: b.BinaryInfo, extend: number) {
+    if (node.id !== b.BinaryId || node.op !== b.OrVec128) return;
+    const a = b.getExpressionInfo(node.left) as b.SIMDShiftInfo;
+    const c = b.getExpressionInfo(node.right) as b.SIMDShiftInfo;
+    if (a.id !== b.SIMDShiftId || c.id !== b.SIMDShiftId ||
+        a.op !== leftShift || c.op !== logicalShift) return;
+    const distance = count(a.shift), rest = count(c.shift);
+    if (distance <= 0 || rest <= 0 || distance + rest !== bits) return;
+    const saved = untee(a.vec);
+    if (!saved) return;
+    const read = b.getExpressionInfo(c.vec) as b.LocalGetInfo;
+    if (read.id !== b.LocalGetId || read.index !== saved.index) return;
+    const from = b.getExpressionInfo(saved.value) as b.UnaryInfo;
+    if (from.id !== b.UnaryId || from.op !== extend) return;
+    return { distance, assignment: a.vec, local: saved.index, input: from.value };
+  }
+  let reads: LocalReadCounts | undefined;
+  function mergeRotate(lo: b.BinaryInfo, hi: b.BinaryInfo): number {
+    if (!func) return 0;
+    const a = widenedRotate(lo, lowExtends[1]), c = a && widenedRotate(hi, highExtends[1]);
+    if (!a || !c || a.distance !== c.distance || a.local === c.local || seen.has(a.local)) return 0;
+    const input = b.getExpressionInfo(a.input) as b.LocalGetInfo | b.LocalSetInfo;
+    if ((input.id !== b.LocalGetId && input.id !== b.LocalSetId) || input.index === a.local) return 0;
+    if (!reads) {
+      reads = new LocalReadCounts(m);
+      reads.scan(func);
+    }
+    // Keep the early assignment, which may feed later expressions. The late
+    // assignment can be skipped only if every read is consumed by this fusion.
+    const consumed = c.local === input.index ? 2 : 1;
+    if (!reads.complete || reads.counts.get(c.local) !== consumed || !reuse(a.input, c.input))
+      return 0;
+    const read = () => m.local.get(input.index, b.v128);
+    const value = m.block(null, [m.drop(a.assignment), read()], b.v128);
+    return m.v128.or(small.shl(value, m.i32.const(a.distance)),
+      small.shr_u(read(), m.i32.const(bits - a.distance)));
+  }
   let budget = 48;
   function merge(low: number, high: number): number {
     if (--budget < 0) return 0;
@@ -141,6 +186,27 @@ export function fuseWrappingNarrow(m: b.Module, expr: number): number {
     const lo = b.getExpressionInfo(low) as b.BinaryInfo;
     const hi = b.getExpressionInfo(high) as b.BinaryInfo;
     if (lo.id !== hi.id) return 0;
+    if (lo.id === b.SIMDShiftId) {
+      const a = lo as unknown as b.SIMDShiftInfo;
+      const c = hi as unknown as b.SIMDShiftInfo;
+      const n = count(a.shift);
+      if (n < 0 || n >= bits || n !== count(c.shift) || a.op !== c.op) return 0;
+      if (a.op === leftShift) {
+        const input = merge(a.vec, c.vec);
+        return input ? small.shl(input, m.i32.const(n)) : 0;
+      }
+      if (a.op !== logicalShift && a.op !== arithmeticShift) return 0;
+      const lowExtend = b.getExpressionInfo(a.vec) as b.UnaryInfo;
+      const highExtend = b.getExpressionInfo(c.vec) as b.UnaryInfo;
+      if (lowExtend.id !== b.UnaryId || highExtend.id !== b.UnaryId) return 0;
+      const extension = lowExtends.indexOf(lowExtend.op);
+      if (extension < 0 || highExtend.op !== highExtends[extension]) return 0;
+      // A shift smaller than the original width takes all surviving bits
+      // from the wider value. Extension determines the incoming bits.
+      const input = reuse(lowExtend.value, highExtend.value);
+      if (!input) return 0;
+      return (extension === 0 ? small.shr_s : small.shr_u)(input, m.i32.const(n));
+    }
     if (
       lo.id === b.UnaryId &&
       lowExtends.includes(lo.op) &&
@@ -152,6 +218,8 @@ export function fuseWrappingNarrow(m: b.Module, expr: number): number {
       );
     }
     if (lo.id !== b.BinaryId) return 0;
+    const rotate = mergeRotate(lo, hi);
+    if (rotate) return rotate;
     if (
       bits === 16 &&
       (lo.op === b.ExtMulLowSVecI32x4 || lo.op === b.ExtMulLowUVecI32x4) &&

@@ -415,7 +415,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         rewritten = fusePackedArithmetic(this.module, expr);
         if (rewritten !== expr) break;
         if (this.wrappingNarrow)
-          rewritten = fuseWrappingNarrow(this.module, expr);
+          rewritten = fuseWrappingNarrow(this.module, expr, this.currentFunction);
         if (rewritten !== expr) break;
         if (this.relaxSwizzles) rewritten = boundedSwizzle(this.module, expr);
         if (rewritten !== expr) break;

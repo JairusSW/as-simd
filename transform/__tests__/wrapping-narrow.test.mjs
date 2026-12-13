@@ -62,6 +62,18 @@ function build(optimize) {
         65535,
       ],
       [
+        "shift wraps at the destination width",
+        wide.shl(lo(get(3)), m.i32.const(16)),
+        wide.shl(hi(get(3)), m.i32.const(16)),
+        65535,
+      ],
+      [
+        "right shift with different extension signedness",
+        wide.shr_u(wide.extend_low_i16x8_s(get(3)), m.i32.const(4)),
+        wide.shr_u(hi(get(3)), m.i32.const(4)),
+        65535,
+      ],
+      [
         "input written twice",
         wide.sub(
           lo(get(3)),
@@ -77,6 +89,29 @@ function build(optimize) {
       );
       assert.equal(fuseWrappingNarrow(m, input), input, name);
     }
+  }
+  if (optimize) {
+    const rotate = (value, index) => m.v128.or(
+      wide.shl(m.local.tee(index, value, b.v128), m.i32.const(3)),
+      wide.shr_u(get(index), m.i32.const(13)),
+    );
+    const rotated = m.i16x8.narrow_i32x4_u(
+      m.v128.and(rotate(lo(get(1)), 2), mask(65535)),
+      m.v128.and(rotate(hi(get(1)), 3), mask(65535)),
+    );
+    const live = m.addFunction("liveRotate", b.createType([b.i32, b.v128]), b.none,
+      [b.v128, b.v128], m.block(null, [
+        m.v128.store(0, 1, ptr(0), rotated),
+        m.v128.store(16, 1, ptr(0), get(3)),
+      ]));
+    assert.equal(fuseWrappingNarrow(m, rotated, live), rotated, "live widened rotation");
+    const clobbered = m.i16x8.narrow_i32x4_u(
+      m.v128.and(wide.add(lo(get(1)), rotate(lo(get(2)), 1)), mask(65535)),
+      m.v128.and(wide.add(hi(get(1)), rotate(hi(get(2)), 3)), mask(65535)),
+    );
+    const aliases = m.addFunction("clobberedRotate", b.createType([b.i32, b.v128, b.v128]),
+      b.none, [b.v128], m.v128.store(0, 1, ptr(0), clobbered));
+    assert.equal(fuseWrappingNarrow(m, clobbered, aliases), clobbered, "early rotate write overwrites an earlier input");
   }
   assert.equal(m.validate(), 1);
   const wasm = m.emitBinary();
