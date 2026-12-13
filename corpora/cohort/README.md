@@ -74,9 +74,11 @@ At `46caa32c`, rebuilding the nine profiles for each target with
 `AS_SIMD_COHORT_SWAR=1 node corpora/cohort/build.mjs <target>`
 reproduced both manifests' module SHA-256 values. Both target builds
 passed the full output comparison and the native overlap and trap
-suite on Apple Silicon. Replaying the ARM64 receipts against those
-modules reproduced every per-program throughput and all six
-summaries. This replay uses the original timing samples.
+suite on Apple Silicon. The same rebuild reproduced the five native
+modules in both Ryzen deployment manifests. Replaying the ARM64
+and Ryzen receipts against the current modules reproduced every
+per-program throughput and all twelve summaries, using the original
+timing samples.
 
 To refresh just the changed profiles after rebuilding, initialize a
 results directory with the earlier V8 and JavaScriptCore `plain`,
