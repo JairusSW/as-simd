@@ -877,6 +877,23 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: runtime fingerprint maps' -
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$AS_SIMD_ROTATED_FINGERPRINT_ROOT/results/arm64"
 ```
 
+On M4 Max, the automatic schedule produced these rates at 1 MiB per
+input stream. The plain and automatic rates are in MiB/s.
+
+| Runtime | Preview plain | Preview automatic | PCM plain | PCM automatic |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 7,132 | 19,015 (2.67×) | 6,637 | 19,606 (2.95×) |
+| JavaScriptCore | 8,530 | 11,641 (1.36×) | 7,649 | 20,513 (2.68×) |
+| Wago | 6,296 | 9,509 (1.51×) | 6,206 | 8,126 (1.31×) |
+
+At 64 KiB the speedups ranged from 1.35× for Wago PCM mix to 3.12×
+for V8 PCM mix. The handwritten preview reached 18,632 MiB/s in a
+separate JavaScriptCore pair at 1 MiB, and handwritten PCM reached
+9,116 MiB/s in Wago's rotating batch. The feature remains opt-in.
+The capture ran on AC power alongside an active VM and Docker.
+Extract the archive and use its `arm64` directory as the report input.
+[Raw samples and host snapshot](runtime-fingerprint-arm64.tar.gz).
+
 #### SIMD input arithmetic before GP extraction
 
 ARM64 V8 and JavaScriptCore now keep the PCM fingerprint's input
