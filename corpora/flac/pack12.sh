@@ -7,6 +7,7 @@ case "$suite" in
   pack12) root=build/flac-pack12; profiles="plain control hand auto"; control=0; auto=1 ;;
   even) root=build/flac-pack-even; profiles="plain control auto"; control=1; auto=even ;;
   words) root=build/flac-pack-words; profiles="simd control auto"; control=0; auto=words ;;
+  reduce) root=build/flac-word-reduce; profiles="simd control auto crc"; control=words; auto=words ;;
   *) exit 2 ;;
 esac
 mkdir -p "$root"
@@ -37,7 +38,8 @@ import { samples } from "./corpora/flac/input.mjs";
 const [root, suite] = process.argv.slice(2);
 const wav = readFileSync("corpora/flac/tone.wav");
 if (suite === "pack12") writeFileSync(root + "/pcm.bin", samples(wav, 32768, 4));
-else for (const bits of suite === "words" ? [8, 9, 10, 11, 12, 13, 14, 15] : [8, 10, 12, 14]) {
+else for (const bits of suite === "words" ? [8, 9, 10, 11, 12, 13, 14, 15] :
+  suite === "reduce" ? [8, 12, 15] : [8, 10, 12, 14]) {
   const pcm = samples(wav, 32768, 16 - bits);
   let least = 0;
   for (let i = 0; i < 4000; i += 2) least |= pcm.readUInt16LE(i);
@@ -52,7 +54,11 @@ for engine in v8 jsc wago; do
     source=corpora/flac
     packing=0
     feature=--enable
-    if [ "$suite" = words ] && [ "$profile" != simd ]; then feature=--disable; fi
+    reduction=0
+    crc=${AS_SIMD_CRC_FOLD-}
+    if [ "$suite" = words ] || [ "$suite" = reduce ]; then
+      if [ "$profile" != simd ]; then feature=--disable; crc=0; fi
+    fi
     set -- --transform ./transform
     case "$profile" in
       plain) set -- ;;
@@ -60,17 +66,20 @@ for engine in v8 jsc wago; do
       hand) source=$hand ;;
       control) packing=$control ;;
       auto) packing=$auto ;;
+      crc) packing=$auto; crc=1 ;;
     esac
+    if [ "$suite" = reduce ] && { [ "$profile" = auto ] || [ "$profile" = crc ]; }; then reduction=1; fi
     for entry in encode pack-frame; do
       prefix=
       if [ "$entry" = encode ]; then prefix=direct-; fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_PACKED_SAMPLES="$packing" \
+        AS_SIMD_WORD_REDUCTION_LOADS="$reduction" AS_SIMD_CRC_FOLD="$crc" \
         node_modules/.bin/asc "$source/$entry.ts" --config none "$feature" simd --exportRuntime \
           --use HAND=0 -O3 "$@" -o "$out/$prefix$profile.wasm"
     done
   done
   wasm-tools print "$out/auto.wasm" > "$out/auto.wat"
-  if [ "$suite" = words ]; then
+  if [ "$suite" = words ] || [ "$suite" = reduce ]; then
     wasm-tools validate --features all,-simd,-relaxed-simd "$out/auto.wasm"
     rg -q 'as-simd-pack-words|i64.store' "$out/auto.wat"
     if cmp -s "$out/control.wasm" "$out/auto.wasm"; then exit 1; fi
@@ -84,16 +93,46 @@ for engine in v8 jsc wago; do
   done
   if [ "$arch" = arm64 ] && [ "$suite" != pack12 ]; then
     (
-      unset AS_SIMD_PACKED_SAMPLES
+      unset AS_SIMD_PACKED_SAMPLES AS_SIMD_WORD_REDUCTION_LOADS AS_SIMD_CRC_FOLD
       feature=--enable
-      if [ "$suite" = words ]; then feature=--disable; fi
+      selected=auto
+      if [ "$suite" = words ]; then
+        feature=--disable
+        export AS_SIMD_WORD_REDUCTION_LOADS=0 AS_SIMD_CRC_FOLD=0
+      elif [ "$suite" = reduce ]; then
+        feature=--disable
+        selected=crc
+      fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc corpora/flac/pack-frame.ts --config none "$feature" simd --exportRuntime \
           --use HAND=0 -O3 --transform ./transform -o "$out/default.wasm"
-      cmp "$out/default.wasm" "$out/auto.wasm"
+      cmp "$out/default.wasm" "$out/$selected.wasm"
     )
   fi
 done
+if [ "$suite" = reduce ]; then
+  for profile in plain control auto; do
+    fold=0
+    set -- --disable simd --transform ./transform
+    case "$profile" in
+      plain) set -- --enable simd ;;
+      auto) fold=1 ;;
+    esac
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_REDUCTION_LOADS="$fold" \
+      node_modules/.bin/asc corpora/horizontal-sum/word-fold-load.ts --config none --runtime stub -O3 \
+        "$@" -o "$root/fold-$profile.wasm"
+  done
+  node corpora/horizontal-sum/check-word-fold-load.mjs "$root/fold-plain.wasm" "$root/fold-control.wasm" "$root/fold-auto.wasm"
+  if cmp -s "$root/fold-control.wasm" "$root/fold-auto.wasm"; then exit 1; fi
+  node_modules/.bin/asc corpora/flac/recurrence.ts --config none --disable simd -O3 -o "$root/recurrence-plain.wasm"
+  for engine in v8 jsc wago; do
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/flac/recurrence.ts \
+      --config none --disable simd -O3 --transform ./transform \
+      -o "$root/recurrence-$engine.wasm" -t "$root/recurrence-$engine.wat"
+    node corpora/flac/check-rule.mjs "$engine" "$root"
+  done
+  exit 0
+fi
 for profile in control auto; do
   packing=0
   feature=--enable

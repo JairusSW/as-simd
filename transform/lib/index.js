@@ -434,7 +434,7 @@ export default class AsSimdTransform extends Transform {
             }
         }
         else
-            rewriteScalarByteLoops(module);
+            rewriteScalarByteLoops(module, speedBuild);
         if (speedBuild && process.env["AS_SIMD_WORD_AFFINE"] === "1") {
             const maps = new PackedByteMaps(module);
             maps.run();

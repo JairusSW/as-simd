@@ -74,9 +74,12 @@ export function wordReduction(root, injected, vectors) {
     const rootOperator = root.operator;
     if (!visit(root) || !vector || lanes.size !== 128 / bits)
         return;
-    const statements = [`let x = v.lo ${op} v.hi;`];
-    for (let shift = 32; shift >= bits; shift >>= 1)
-        statements.push(`x = x ${op} (x >> ${shift});`);
     const type = (method.endsWith("_s") ? "i" : "u") + bits;
-    return { vector, body: statements.join(" ") + ` return ${type}(x);` };
+    const fold = (lo, hi) => {
+        const statements = [`let x = ${lo} ${op} ${hi};`];
+        for (let shift = 32; shift >= bits; shift >>= 1)
+            statements.push(`x = x ${op} (x >> ${shift});`);
+        return statements.join(" ") + ` return ${type}(x);`;
+    };
+    return { vector, body: fold("v.lo", "v.hi"), fold };
 }

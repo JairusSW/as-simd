@@ -1653,6 +1653,58 @@ for bits in 8 9 10 11 12 13 14 15; do
 done
 ```
 
+#### Integer sample analysis and CRC in the SIMD-free FLAC encoder
+
+Horizontal AND, OR, and XOR helpers can consume a pair of integers
+directly from a vector load. The transform keeps the load at its
+original evaluation point and drops the vector object when all of
+its uses can consume the two words. In the FLAC encoder this
+removes the boxed load from the wasted-bit analysis loop. The ARM64
+SIMD-free speed profiles also use the packed CRC-16 pass to process
+the frame checksum in eight independent residues.
+
+These rates are MiB/s of source PCM for 32,768-sample frames on M4
+Max. Each cell gives the previous SIMD-free encoder → the new
+SIMD-free encoder, with both the reduction and CRC enabled.
+
+| Width | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 8 | 691 → **5,475** | 607 → **5,686** | 579 → **3,793** |
+| 12 | 470 → **3,537** | 416 → **3,773** | 402 → **2,663** |
+| 15 | 387 → **2,907** | 355 → **3,059** | 335 → **2,166** |
+
+The combined profile gained **6.46–9.37×**. Removing the box alone
+gained **2–13%** at this frame size. At 8 and 12 bits the combined
+SIMD-free profile reached 66–71% of the SIMD optimizer's throughput.
+At 15 bits it reached 1.81× on V8, 2.27× on JavaScriptCore, and 2.05×
+on Wago. The 15-bit SIMD profile still uses the byte-at-a-time
+sample writer. The combined changes grew the measured Wasm by about
+2.6 KiB. The host was on AC with a VM, Docker, and indexing active.
+[Both sizes, module hashes, and raw samples](flac/pack12-results/arm64-reduce.tar.gz).
+
+The defaults match the measured ARM64 binaries byte for byte.
+Use `AS_SIMD_WORD_REDUCTION_LOADS=0` or `AS_SIMD_CRC_FOLD=0` to
+isolate each pass. The standalone reductions test exact signed
+results, memory writes between the load and reduction, shadowing,
+and traps. The CRC test covers every mutable table entry, truncated
+tables, unaligned buffers, and the accumulator's upper bits.
+
+```sh
+npm run build:transform
+root=build/flac-word-reduce
+sh corpora/flac/pack12.sh arm64 reduce
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+AS_SIMD_HALFWORD_SUITE=flac-word-reduce python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
+  --owner 'as-simd: FLAC packed reduction throughput' -- sh -ec '
+    for bits in 8 12 15; do
+      sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/runner/wago" 4000 65536
+    done
+  ' sh "$root"
+for bits in 8 12 15; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
 ### Encoding zlib stored blocks
 
 The complete zlib encoder copies input into DEFLATE stored blocks with ordinary AssemblyScript SIMD, computes Adler-32 and writes the trailer. The x64 transform recognizes the byte loop `a += load<u8>(p); b += a`. For each group of 16 bytes it computes a sum and a weighted sum in parallel SIMD lanes. At the end it combines them with the incoming scalar accumulators and handles the trailing bytes. The rule accepts arbitrary 32-bit seeds and respects wrapping arithmetic. [Encoder and handwritten SIMD implementation](zlib/encode.ts), [transform](../transform/src/weighted-sum.ts).

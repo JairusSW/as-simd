@@ -454,7 +454,7 @@ export default class AsSimdTransform extends Transform {
         if (debug && dots.rewrites) console.error(`[as-simd] lowered ${dots.rewrites} byte dots to standard SIMD`);
       }
     }
-    else rewriteScalarByteLoops(module);
+    else rewriteScalarByteLoops(module, speedBuild);
     if (speedBuild && process.env["AS_SIMD_WORD_AFFINE"] === "1") {
       const maps = new PackedByteMaps(module);
       maps.run();

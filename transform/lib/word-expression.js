@@ -471,6 +471,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const functions = [];
     let shadowed = false;
     const target = simdTarget();
+    const engine = process.env["AS_SIMD_ENGINE"];
     const tunedWords = speedBuild && (target === "arm64" || target === "x64");
     const packedStateDefaults = speedBuild && (tunedWords || target === undefined) &&
         process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined &&
@@ -579,8 +580,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         }
     }
     const maskHelperMode = process.env["AS_SIMD_WORD_MASK_HELPERS"] ?? (speedBuild ? "1" : "0");
-    const maskHelpers = maskHelperMode === "1"
+    const tunedReductionLoads = target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+    const reduceLoads = speedBuild && process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0" &&
+        (process.env["AS_SIMD_WORD_REDUCTION_LOADS"] ?? (tunedReductionLoads ? "1" : "0")) === "1";
+    const scalarHelpers = maskHelperMode === "1" || reduceLoads
         ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
+    const maskHelpers = maskHelperMode === "1" ? scalarHelpers : undefined;
     const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues && wordStateProfile("AS_SIMD_WORD_LOCALS");
@@ -593,7 +598,6 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (target === "x64" && localsMode === undefined && splitCaptures && !splitLocals ? "wide" : undefined);
     const reverse = reverseMode === "wide" || reverseMode === "lanes" || reverseMode === "stages"
         ? { prefix, mode: reverseMode } : undefined;
-    const engine = process.env["AS_SIMD_ENGINE"];
     const tunedByteRouting = speedBuild && (target === "arm64" || target === "x64") &&
         (engine === "v8" || engine === "jsc" || engine === "wago");
     const tunePackedStores = tunedByteRouting && target === "arm64" &&
@@ -700,6 +704,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             return false;
         const op = operation(initializer);
         const target = initializer.expression;
+        if (reduceLoads && laneCall(initializer)?.[0].startsWith("splat<"))
+            return true;
         return op === "load" || (standaloneValues && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
             laneInsert(initializer) ||
             wordShift(initializer, injected) || packedShuffle(initializer) ||
@@ -963,6 +969,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 : undefined;
             const reductionCall = countType ? node.args[0] : node;
             const maskHelper = !pairInput ? findHelper(reductionCall, maskHelpers) : undefined;
+            const bitwiseHelper = reduceLoads && !pairInput && !countType ? findHelper(node, scalarHelpers) : undefined;
+            const bitwiseArg = node.args[0];
+            const bitwise = bitwiseHelper && bitwiseHelper.returnType !== "bool" &&
+                bitwiseHelper.params.length === 1 && !bitwiseHelper.writes.length &&
+                (operation(bitwiseArg) === "load" || (bitwiseArg instanceof IdentifierExpression && packed?.has(bitwiseArg.text)))
+                ? wordReduction(bitwiseHelper.result, injected, new Set(bitwiseHelper.params)) : undefined;
             const sumHelper = scalarReads && packed && horizontalWordSum(maskHelper, injected) ? maskHelper : undefined;
             const laneRead = scalarReads && packed && !pairInput ? wordLaneRead(node, injected) : undefined;
             const maskResult = maskHelper?.result;
@@ -970,14 +982,16 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const reduce = reduction(reductionCall, injected) ?? helperReduce;
             if (countType && !reduce?.startsWith("bitmask"))
                 return;
-            const value = !store && !reduce && (pairInput || standaloneValues &&
+            const bitwiseOnWords = reduceLoads && packed && operations.has(operation(node) ?? "") &&
+                node.args.some(arg => arg instanceof IdentifierExpression && packed.has(arg.text));
+            const value = !store && !reduce && !bitwise && (pairInput || bitwiseOnWords || standaloneValues &&
                 (operations.has(operation(node) ?? "") ||
                     laneCall(node) || laneInsert(node) || wordShift(node, injected) || unaryPermutation(node) ||
                     (packed && packedShuffle(node, vectors)) ||
                     (reuse !== undefined && standaloneShuffles && packedShuffle(node, vectors))));
             if (previous && !value)
                 return;
-            if (!store && !reduce && !value && !sumHelper && !laneRead) {
+            if (!store && !reduce && !value && !sumHelper && !laneRead && !bitwise) {
                 if (packed)
                     return;
                 const shuffle = standaloneShuffles && packedShuffle(node);
@@ -1723,7 +1737,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if (countType && !range)
                 return;
             let result;
-            if (sumHelper || laneRead) {
+            if (bitwise) {
+                result = match(bitwiseArg);
+            }
+            else if (sumHelper || laneRead) {
                 result = match(sumHelper ? node.args[0] : laneRead.input);
             }
             else if (range) {
@@ -1779,7 +1796,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const window = !wide && windows && store && result && wordWindow(node.args[1], injected);
             const rangeCall = range &&
                 `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
-            const scalarType = sumHelper?.returnType ?? laneRead?.type;
+            const scalarType = bitwise ? bitwiseHelper?.returnType : sumHelper?.returnType ?? laneRead?.type;
             let scalarResult = sumHelper
                 ? `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
                 : undefined;
@@ -1800,11 +1817,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         ? `${prefix}.remember(${result}hi); return ${result}lo;`
                         : value
                             ? `return ${resultExpression};`
-                            : scalarResult
-                                ? `return ${scalarResult};`
-                                : range
-                                    ? `return ${countType === "u32" ? `u32(${rangeCall})` : rangeCall};`
-                                    : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
+                            : bitwise
+                                ? bitwise.fold(result + "lo", result + "hi")
+                                : scalarResult
+                                    ? `return ${scalarResult};`
+                                    : range
+                                        ? `return ${countType === "u32" ? `u32(${rangeCall})` : rangeCall};`
+                                        : `return ${prefix}.lane.${reduce}(${result}lo, ${result}hi);`,
             ].join("\n");
             const resultType = store ? "void" : pairInput ? "u64" : value ? prefix + ".Vector" :
                 scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
@@ -1816,7 +1835,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 helper = prefix + helpers.size;
                 helpers.set(key, helper);
                 const params = args.map((_, i) => "p" + i + ": " + argTypes[i]);
-                const inline = inlineHelpers === "masks" && reduce?.startsWith("bitmask")
+                const inline = bitwise || inlineHelpers === "masks" && reduce?.startsWith("bitmask")
                     ? "@inline "
                     : "";
                 definitions.push(`${inline}function ${helper}(${params.join(", ")}): ${resultType} { ${body} }`);

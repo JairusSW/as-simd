@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const dir = "build/corpora/flac/";
+const dir = (process.argv[3] ?? "build/corpora/flac") + "/";
 const variants = await Promise.all(
   ["plain", process.argv[2] ?? "rule"].map(async (mode) => {
     const bytes = readFileSync(dir + "recurrence-" + mode + ".wasm");

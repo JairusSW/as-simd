@@ -20,6 +20,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   flac-pack12) suite=flac-pack12 ;;
   flac-pack-even) suite=flac-pack-even ;;
   flac-pack-words) suite=flac-pack-words ;;
+  flac-word-reduce) suite=flac-word-reduce ;;
   widened-words) suite=widened-words ;;
   signed-uniform-saturation) suite=signed-uniform-saturation ;;
   uniform-clamp-levels) suite=uniform-clamp-levels ;;
@@ -45,6 +46,7 @@ case "$suite" in
   flac-pack12) spans=2 ;;
   flac-pack-even) profiles="plain auto"; spans=2 ;;
   flac-pack-words) profiles="simd auto"; spans=2 ;;
+  flac-word-reduce) profiles="simd auto crc"; spans=2 ;;
   signed-uniform-saturation|uniform-clamp-levels) profiles="plain auto" ;;
   adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;
   adler-word-locals|adler-bounded-dot|adler-scan|adler-word-batch) prefix=app-; spans=2 ;;

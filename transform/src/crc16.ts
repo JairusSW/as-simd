@@ -1,9 +1,12 @@
 import b from "assemblyscript/binaryen";
 import { binary, byteLoop, constant, local, load } from "./byte-loop.js";
-import { targetScheduleEnabled } from "./target.js";
+import { simdTarget, targetScheduleEnabled } from "./target.js";
 
-export function crcFoldingEnabled(vector: boolean): boolean {
-  return targetScheduleEnabled(process.env["AS_SIMD_CRC_FOLD"], vector);
+export function crcFoldingEnabled(vector: boolean, speedBuild = false): boolean {
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const armWords = speedBuild && simdTarget() === "arm64" &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  return targetScheduleEnabled(process.env["AS_SIMD_CRC_FOLD"], vector || armWords);
 }
 
 function transition(x: number, state: number, pointer: number) {

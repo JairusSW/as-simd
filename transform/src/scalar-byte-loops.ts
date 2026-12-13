@@ -5,9 +5,13 @@ import { weightedBytesEnabled, foldWeightedBytes } from "./weighted-sum.js";
 import { cleanWordSetting, groupCleanWords } from "./swar-clean-runs.js";
 
 class ScalarByteLoops extends ExpressionRewriter {
-  readonly crc = crcFoldingEnabled(false);
+  readonly crc: boolean;
   readonly weighted = weightedBytesEnabled();
   readonly clean = cleanWordSetting();
+  constructor(module: b.Module, speedBuild: boolean) {
+    super(module);
+    this.crc = crcFoldingEnabled(false, speedBuild);
+  }
   protected rewrite(expr: number): number {
     if (b.getExpressionId(expr) !== b.LoopId) return expr;
     if (this.clean) {
@@ -22,7 +26,7 @@ class ScalarByteLoops extends ExpressionRewriter {
       : next;
   }
 }
-export function rewriteScalarByteLoops(module: b.Module): void {
-  const pass = new ScalarByteLoops(module);
+export function rewriteScalarByteLoops(module: b.Module, speedBuild: boolean): void {
+  const pass = new ScalarByteLoops(module, speedBuild);
   if (pass.crc || pass.weighted || pass.clean) pass.run();
 }
