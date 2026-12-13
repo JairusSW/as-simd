@@ -35,6 +35,20 @@ const widths = new Map([
     [b.BitmaskVecI32x4, 32],
     [b.BitmaskVecI64x2, 64],
 ]);
+function packedLaneIndex(m, vector, width) {
+    const zero = m.v128.const(Array(16).fill(0));
+    let compact;
+    if (width === 8) {
+        const pairs = m.i16x8.shr_s(vector, m.i32.const(4));
+        compact = m.i8x16.narrow_i16x8_s(pairs, zero);
+    }
+    else {
+        compact = width === 16 ? m.i8x16.narrow_i16x8_s(vector, zero) :
+            m.i16x8.narrow_i32x4_s(vector, zero);
+    }
+    const position = m.i64.ctz(m.i64x2.extract_lane(compact, 0));
+    return m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(width) - 1));
+}
 function firstMask(expr, vector, set) {
     if (!expr)
         return;
@@ -94,18 +108,7 @@ export function shareBranchMask(m, expr, func, previous = 0, firstLane) {
     if (firstLane && use.ctz && use.width <= 32) {
         const vector = () => m.local.get(def.index, b.v128);
         if (firstLane === "packed") {
-            let compact;
-            if (use.width === 8) {
-                const pairs = m.i16x8.shr_s(vector(), m.i32.const(4));
-                compact = m.i8x16.narrow_i16x8_s(pairs, m.v128.const(Array(16).fill(0)));
-            }
-            else {
-                const zero = m.v128.const(Array(16).fill(0));
-                compact = use.width === 16 ? m.i8x16.narrow_i16x8_s(vector(), zero) :
-                    m.i16x8.narrow_i32x4_s(vector(), zero);
-            }
-            const position = m.i64.ctz(m.i64x2.extract_lane(compact, 0));
-            use.ctz(m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(use.width) - 1)));
+            use.ctz(packedLaneIndex(m, vector(), use.width));
             return true;
         }
         const slot = raw._BinaryenFunctionAddVar(func, b.i64);
@@ -174,22 +177,22 @@ export function shareComputedMask(m, expr, func) {
     set(expr, m.local.get(slot, b.i32));
     return true;
 }
-export function firstLaneSentinel(m, expr) {
+function laneChoice(expr) {
     const info = b.getExpressionInfo(expr);
     let value, fallback, condition;
     const block = info.id === b.BlockId ? info : undefined;
     if (block) {
         if (block.type !== b.i32 || block.children.length !== 2)
-            return expr;
+            return;
         const drop = b.getExpressionInfo(block.children[0]);
         if (drop.id !== b.DropId)
-            return expr;
+            return;
         const branch = b.getExpressionInfo(drop.value);
         if (branch.id !== b.BreakId ||
             branch.name !== block.name ||
             !branch.value ||
             !branch.condition)
-            return expr;
+            return;
         value = branch.value;
         condition = branch.condition;
         fallback = block.children[1];
@@ -200,8 +203,48 @@ export function firstLaneSentinel(m, expr) {
         condition = select.condition;
         fallback = select.ifFalse;
     }
+    else if (info.id === b.IfId) {
+        const branch = info;
+        if (branch.type !== b.i32 || !branch.ifFalse)
+            return;
+        value = branch.ifTrue;
+        fallback = branch.ifFalse;
+        condition = branch.condition;
+    }
     else
+        return;
+    return { block, value, fallback, condition };
+}
+export function packedLaneSentinel(m, expr) {
+    const choice = laneChoice(expr);
+    if (!choice)
         return expr;
+    const { block, value, fallback, condition } = choice;
+    const count = b.getExpressionInfo(value);
+    const test = b.getExpressionInfo(condition);
+    const miss = b.getExpressionInfo(fallback);
+    if (count.id !== b.UnaryId || count.op !== b.CtzInt32 ||
+        test.id !== b.UnaryId || test.op !== b.AnyTrueVec128 || miss.id !== b.ConstId)
+        return expr;
+    const bits = b.getExpressionInfo(count.value);
+    const width = bits.id === b.UnaryId && widths.get(bits.op);
+    if (!width || width > 32 || miss.value !== 128 / width)
+        return expr;
+    const conditionFirst = b.getExpressionId(expr) === b.IfId;
+    const definition = conditionFirst ? test.value : bits.value;
+    const read = b.getExpressionInfo(conditionFirst ? bits.value : test.value);
+    const tee = b.getExpressionInfo(definition);
+    if (tee.id !== b.LocalSetId || !tee.isTee || read.id !== b.LocalGetId || read.index !== tee.index ||
+        uniformBits(tee.value) < width)
+        return expr;
+    const result = packedLaneIndex(m, definition, width);
+    return block ? m.block(block.name, [result], b.i32) : result;
+}
+export function firstLaneSentinel(m, expr) {
+    const choice = laneChoice(expr);
+    if (!choice)
+        return expr;
+    const { block, value, fallback, condition } = choice;
     const count = b.getExpressionInfo(value);
     const deflt = b.getExpressionInfo(fallback);
     const read = b.getExpressionInfo(condition);

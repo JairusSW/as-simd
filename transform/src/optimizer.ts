@@ -28,6 +28,7 @@ import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import {
   firstLaneSentinel,
+  packedLaneSentinel,
   shareBranchMask,
   shareComputedMask,
   type FirstLaneSchedule,
@@ -57,6 +58,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly cleanMagnitude: boolean;
   private readonly readOnlyAdlerGroups: boolean;
   private readonly horizontalLanePopcounts: "swizzle" | "shuffle" | undefined;
+  private readonly packedSentinel: boolean;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose",
@@ -82,6 +84,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
     const tunedArmArithmetic = speedBuild && target === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.packedSentinel = (process.env["AS_SIMD_PACKED_LANE_SENTINEL"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
     const tunedX64Pairs = speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
     this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
     this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ??
@@ -317,9 +320,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           this.rewrites++;
         break;
       case b.IfId:
-        if (
-          this.shareMask(expr)
-        )
+        if (this.packedSentinel) rewritten = packedLaneSentinel(this.module, expr);
+        if (rewritten === expr && this.shareMask(expr))
           this.rewrites++;
         break;
       case b.BlockId:
@@ -429,6 +431,12 @@ export class VectorOptimizer extends ExpressionRewriter {
           (rewritten === expr ? this.unscheduled : this.scheduled).add(this.currentFunction);
         break;
     }
+    if (
+      rewritten === expr &&
+      this.packedSentinel &&
+      (b.getExpressionId(expr) === b.SelectId || b.getExpressionId(expr) === b.BlockId)
+    )
+      rewritten = packedLaneSentinel(this.module, expr);
     if (
       rewritten === expr &&
       this.sharedMasks &&

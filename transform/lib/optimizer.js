@@ -26,7 +26,7 @@ import { widenChannelShuffle } from "./channel-interleave.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
 import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
-import { firstLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared-mask.js";
+import { firstLaneSentinel, packedLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared-mask.js";
 import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
@@ -52,6 +52,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     cleanMagnitude;
     readOnlyAdlerGroups;
     horizontalLanePopcounts;
+    packedSentinel;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
         this.speedBuild = speedBuild;
@@ -77,6 +78,7 @@ export class VectorOptimizer extends ExpressionRewriter {
             (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
         const tunedArmArithmetic = speedBuild && target === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
+        this.packedSentinel = (process.env["AS_SIMD_PACKED_LANE_SENTINEL"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
         const tunedX64Pairs = speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
         this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
         this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ??
@@ -298,7 +300,9 @@ export class VectorOptimizer extends ExpressionRewriter {
                     this.rewrites++;
                 break;
             case b.IfId:
-                if (this.shareMask(expr))
+                if (this.packedSentinel)
+                    rewritten = packedLaneSentinel(this.module, expr);
+                if (rewritten === expr && this.shareMask(expr))
                     this.rewrites++;
                 break;
             case b.BlockId:
@@ -452,6 +456,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     (rewritten === expr ? this.unscheduled : this.scheduled).add(this.currentFunction);
                 break;
         }
+        if (rewritten === expr &&
+            this.packedSentinel &&
+            (b.getExpressionId(expr) === b.SelectId || b.getExpressionId(expr) === b.BlockId))
+            rewritten = packedLaneSentinel(this.module, expr);
         if (rewritten === expr &&
             this.sharedMasks &&
             this.sentinel &&

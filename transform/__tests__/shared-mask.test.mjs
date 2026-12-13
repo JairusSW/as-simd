@@ -86,3 +86,59 @@ for (const [name, laneBytes] of [["byte", 1], ["halfword", 2], ["word", 4]]) {
 console.log(
   "Shared mask and sentinel reductions preserved every lane pattern and fallback.",
 );
+
+const sentinelFields = [
+  branch("ifByte", compare, "i8x16").replace("i32.const 99", "i32.const 16"),
+  branch("rawByte", input, "i8x16").replace("i32.const 99", "i32.const 16"),
+  branch("wrongMiss", compare, "i8x16"),
+  `(func (export "selectHalfword") (result i32) (local $v v128)
+    (select
+      (i32.ctz (i16x8.bitmask (local.tee $v (i16x8.ne ${input} ${zero}))))
+      (i32.const 8)
+      (v128.any_true (local.get $v))))`,
+  `(func (export "exitWord") (result i32) (local $v v128)
+    (block $exit (result i32)
+      (drop (br_if $exit (i32.ctz (i32x4.bitmask (local.tee $v (i32x4.ne ${input} ${zero}))))
+                         (v128.any_true (local.get $v))))
+      (i32.const 4)))`,
+  `(func (export "liveVector") (result i32) (local $v v128) (local $result i32)
+    (local.set $result (if (result i32) (v128.any_true (local.tee $v ${compare}))
+      (then (i32.ctz (i8x16.bitmask (local.get $v))))
+      (else (i32.const 16))))
+    (v128.store (i32.const 16) (local.get $v))
+    (local.get $result))`,
+];
+async function sentinelModule(optimize) {
+  const module = b.parseText('(module (memory (export "memory") 1)' + sentinelFields.join("\n") + ")");
+  module.setFeatures(b.Features.SIMD128);
+  if (optimize) {
+    const optimizer = new VectorOptimizer(module);
+    optimizer.run();
+    assert.equal(optimizer.rewrites, 4);
+    assert.equal((module.emitText().match(/i64\.ctz/g) ?? []).length, 4);
+  }
+  assert.ok(module.validate());
+  const { instance } = await WebAssembly.instantiate(module.emitBinary());
+  module.dispose();
+  return instance.exports;
+}
+process.env.AS_SIMD_TARGET = "arm64";
+process.env.AS_SIMD_PACKED_LANE_SENTINEL = "1";
+const sentinelPlain = await sentinelModule(false);
+const sentinelPacked = await sentinelModule(true);
+const memory = [sentinelPlain, sentinelPacked].map(api => new Uint8Array(api.memory.buffer, 0, 32));
+for (const [name, stride, miss] of [["ifByte", 1, 16], ["selectHalfword", 2, 8], ["exitWord", 4, 4], ["liveVector", 1, 16]]) {
+  for (let lane = 0; lane <= miss; lane++) {
+    for (const bytes of memory) {
+      bytes.fill(0);
+      if (lane < miss) bytes[lane * stride] = 128;
+    }
+    assert.equal(sentinelPlain[name](), lane);
+    assert.equal(sentinelPacked[name](), lane);
+    assert.deepEqual(memory[0].slice(16), memory[1].slice(16));
+  }
+}
+for (const bytes of memory) bytes.fill(1, 0, 16);
+assert.equal(sentinelPacked.rawByte(), 32);
+assert.equal(sentinelPacked.wrongMiss(), 99);
+console.log("Packed lane sentinels preserved exact misses, reaching definitions and live vector locals.");
