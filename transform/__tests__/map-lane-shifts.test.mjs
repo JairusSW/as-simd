@@ -13,12 +13,14 @@ try {
     ["shr_u", true, false, true],
     ["shr_u", true, false, true, true],
     ["shr_u", true, false, true, true, "shared"],
+    ["shr_u", true, false, true, true, "short"],
     ["shr_u", true, false, true, true, "mixed"],
     ["shr_u", true, false, true, true, "automatic"],
     ["rotl", true, false, false, false, "runtime"],
     ["rotl", true, false, false, false, "cursor"],
   ]) {
     const automatic = partialSeed === "automatic";
+    const short = partialSeed === "short";
     const runtime = partialSeed === "runtime" || partialSeed === "cursor";
     const admissible = !liveOut && partialSeed !== "cursor";
     process.env.AS_SIMD_MAP_RUNTIME_INPUTS = runtime ? "1" : "0";
@@ -29,7 +31,7 @@ try {
       process.env.AS_SIMD_TARGET = "x64";
       process.env.AS_SIMD_ENGINE = "v8";
     } else {
-      process.env.AS_SIMD_MAP_OUTPUTS = multipleSources ? "words-pipeline-vector" :
+      process.env.AS_SIMD_MAP_OUTPUTS = short ? "words-pipeline-vector2" : multipleSources ? "words-pipeline-vector" :
         pipeline ? "words-pipeline-index" : "word-gather";
     }
     const m = new b.Module();
@@ -97,8 +99,9 @@ try {
       const group = text.split("(loop $preview-as-simd-outputs-group")[1]
         .split("(loop $preview-as-simd-outputs-tail")[0];
       const mixed = partialSeed === "mixed";
-      assert.equal((group.match(/\(v128\.load/g) ?? []).length, mixed || automatic ? 12 : 16);
-      assert.equal((group.match(/\(i64x2\.extract_lane/g) ?? []).length, mixed || automatic ? 16 : partialSeed ? 24 : 8);
+      assert.equal((group.match(/\(v128\.load/g) ?? []).length, short ? 8 : mixed || automatic ? 12 : 16);
+      assert.equal((group.match(/\(i64x2\.extract_lane/g) ?? []).length,
+        short ? 12 : mixed || automatic ? 16 : partialSeed ? 24 : 8);
       assert.equal((group.match(/\(i64\.load/g) ?? []).length, mixed ? 8 : 0);
     }
     const instances = await Promise.all([plain, m.emitBinary()].map(async bytes =>

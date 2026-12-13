@@ -37,12 +37,14 @@ case "$action" in
       if rg -Fq 'i64.rotl' "$out/control.wat"; then exit 1; fi
       (
         unset AS_SIMD_MAP_ROTATES
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_MAP_RUNTIME_INPUTS=0 \
+        unset AS_SIMD_MAP_RUNTIME_INPUTS
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "$fixture" --config none --enable simd -O3 --exportRuntime --use HAND=0 --use SHIFTED=3 \
             --transform ./transform -o "$out/default.wasm"
       )
       selected=control
       if [ "$runtime" = 0 ] && [ "$arch-$engine" = arm64-wago ]; then selected=auto; fi
+      if [ "$runtime" = 1 ] && [ "$arch" = arm64 ]; then selected=auto; fi
       cmp "$out/$selected.wasm" "$out/default.wasm"
       node corpora/map-fanout/check.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
     done

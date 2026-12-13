@@ -19,12 +19,14 @@ function mapShiftLocal(expr: number): number | undefined {
   return complement && b.getExpressionId(complement.left) === b.ConstId ? local(complement.right) : local(expr);
 }
 
-function vectorInputs(value: number, closeTemporaries?: CloseTemporaries) {
-  const runtimeInputs = process.env["AS_SIMD_MAP_RUNTIME_INPUTS"] === "1";
+function vectorInputs(value: number, closeTemporaries?: CloseTemporaries,
+  runtimeInputs = process.env["AS_SIMD_MAP_RUNTIME_INPUTS"] === "1",
+) {
   const loads: b.LoadInfo[] = [];
   const reads = new Set<number>();
   const temporaries = new Set<number>();
   const temporaryReads = new Map<number, number>();
+  let variableRotate = false;
   function pure(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
     if (n.id === b.ConstId) return true;
@@ -68,6 +70,8 @@ function vectorInputs(value: number, closeTemporaries?: CloseTemporaries) {
       case b.BinaryId:
       case b.SIMDShuffleId: {
         const pair = n as b.BinaryInfo;
+        if (runtimeInputs && n.id === b.BinaryId && !variableRotate)
+          variableRotate = !!matchVariableRotate(pair);
         return pure(pair.left) && pure(pair.right);
       }
       case b.SIMDTernaryId: {
@@ -80,7 +84,7 @@ function vectorInputs(value: number, closeTemporaries?: CloseTemporaries) {
   }
   if (!pure(value) || !loads.length || (temporaries.size &&
       ([...temporaries].some(index => reads.has(index)) || !closeTemporaries?.(temporaries, temporaryReads)))) return;
-  return { loads, reads, temporaries };
+  return { loads, reads, temporaries, variableRotate };
 }
 
 function scale(expr: number, index: number): boolean {
@@ -102,7 +106,7 @@ function mapAddress(ptr: number, index: number, sharedOffset?: number) {
   return undefined;
 }
 
-function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries) {
+function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries, runtimeInputs?: boolean) {
   const loop = countedLoop(init, expr, true);
   if (!loop) return;
   const { write, index } = loop;
@@ -111,7 +115,7 @@ function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries
   const address = mapAddress(store.ptr, index);
   if (!address) return;
   const { pointer: dst, offset } = address;
-  const inputs = vectorInputs(store.value, closeTemporaries);
+  const inputs = vectorInputs(store.value, closeTemporaries, runtimeInputs);
   if (!inputs) return;
   const sources: number[] = [];
   for (const load of inputs.loads) {
@@ -121,7 +125,7 @@ function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries
   }
   const dstReads = sources.filter(src => src === dst).length;
   return { ...loop, sources, dst, dstReads, offset, value: store.value,
-    reads: inputs.reads, temporaries: inputs.temporaries };
+    reads: inputs.reads, temporaries: inputs.temporaries, variableRotate: inputs.variableRotate };
 }
 
 type MapLoop = NonNullable<ReturnType<typeof mapLoop>>;
@@ -350,7 +354,7 @@ function invariantBases(stages: readonly MapLoop[], reductions: readonly Reducti
 function outputMaps(
   children: readonly number[], start: number, first: MapLoop, limit: number,
   forward?: { exactAliases: boolean; joinLimit: number; fourClosedOnly?: boolean },
-  closeTemporaries?: CloseTemporaries,
+  closeTemporaries?: CloseTemporaries, runtimeInputs?: boolean,
 ): MapLoop[] {
   const stages = [first];
   const exactAliases = forward?.exactAliases;
@@ -361,7 +365,7 @@ function outputMaps(
   let matched = 1;
   let chain = true;
   for (let i = start + 2; i + 1 < children.length && stages.length < scanLimit; i += 2) {
-    const next = mapLoop(children[i], children[i + 1], closeTemporaries);
+    const next = mapLoop(children[i], children[i + 1], closeTemporaries, runtimeInputs);
     if (!next || next.blocks !== first.blocks || outputs.has(next.dst) ||
         (!exactAliases && (sources.has(next.dst) || next.sources.includes(next.dst))) ||
         !invariantBases([...stages, next])) break;
@@ -476,11 +480,9 @@ function vectorSeed(expr: number, sources: readonly number[], vectors: ReadonlyS
 type WordInput = VectorSeed & { vector: number };
 
 function mapWord(m: b.Module, expr: number, lane: number, load: (index: number) => number,
-  temporary: (index: number, write?: boolean) => number, slot: () => number,
+  temporary: (index: number, write?: boolean) => number, slot: () => number, lowerRotates: boolean,
   steps?: number[], input?: WordInput): number {
   let next = 0;
-  const tunedRotates = simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago";
-  const lowerRotates = (process.env["AS_SIMD_MAP_ROTATES"] ?? (tunedRotates ? "1" : "0")) === "1";
   function emit(expr: number): number {
     if (input?.expr === expr && next === input.first) {
       next += input.count;
@@ -546,7 +548,7 @@ function mapWord(m: b.Module, expr: number, lane: number, load: (index: number) 
 
 const wordOutputSchedules = new Set(["words", "words2", "word-pack", "word-extract", "word-gather",
   "words-pipeline2", "words-pipeline4", "words-index", "words-pipeline-index", "words-pipeline-vector",
-  "words-pipeline-shared", "words-pipeline-shared-first"]);
+  "words-pipeline-shared", "words-pipeline-shared-first", "words-pipeline-vector2"]);
 const outputSchedules = new Set(["1", "4", "mixed", "extract", ...wordOutputSchedules]);
 
 class SubstituteLoad extends ExpressionRewriter {
@@ -817,6 +819,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     wordChain?: "word-extract" | "words-pipeline-index";
     x64WordPipeline?: "words-pipeline-vector" | "words-pipeline-index";
   };
+  private readonly runtimeOutputEngine?: "v8" | "jsc" | "wago";
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
   private readonly batchByteCounts: boolean;
@@ -933,6 +936,8 @@ export class VectorMapFusion extends ExpressionRewriter {
       this.outputSchedule = { choice: undefined, minBlocks: 64, limit: 2,
         wordMultiply: engine === "v8" ? "word-gather" : undefined,
         wordChain: engine === "wago" ? "words-pipeline-index" : "word-extract" };
+      if (knownEngine && process.env["AS_SIMD_MAP_RUNTIME_INPUTS"] !== "0" &&
+          process.env["AS_SIMD_MAP_ROTATES"] !== "0") this.runtimeOutputEngine = engine;
     } else {
       this.outputSchedule = { choice: outputSetting, minBlocks: 4, limit: 4 };
     }
@@ -948,6 +953,14 @@ export class VectorMapFusion extends ExpressionRewriter {
     const close = automaticWords || (choice && wordOutputSchedules.has(choice)) ? this.closeTemporaries : undefined;
     for (let i = 0; i < children.length; ++i) {
       const first = mapLoop(children[i], children[i + 1], close);
+      const runtime = this.runtimeOutputEngine && i + 3 < children.length
+        ? this.runtimeOutputs(children, i, this.runtimeOutputEngine, first) : undefined;
+      if (runtime) {
+        merged.push(this.fuseOutputs(runtime.outputs, children.slice(i, i + 4), runtime.schedule));
+        this.rewrites++;
+        i += 3;
+        continue;
+      }
       if (!first || !invariantBases([first])) {
         if (this.scanSchedule === "1" || this.scanSchedule === "mixed" ||
             this.scanSchedule === "batch" || this.scanSchedule === "batch-shared" || this.scanTable) {
@@ -1026,6 +1039,24 @@ export class VectorMapFusion extends ExpressionRewriter {
       i = end - 1;
     }
     return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
+  }
+
+  private runtimeOutputs(children: readonly number[], start: number, engine: "v8" | "jsc" | "wago",
+    first = mapLoop(children[start], children[start + 1], undefined, true),
+  ) {
+    if (!first || first.temporaries.size || sharedWordMap(first.value, true)) return;
+    const outputs = outputMaps(children, start, first, 2, undefined, this.closeTemporaries, true);
+    const hash = outputs[1];
+    if (!hash?.variableRotate || !sharedWordMap(hash.value, true) ||
+        wordMultiplyCount(hash.value) < 2 || !hash.sources.every(src => first.sources.includes(src))) return;
+    if (hash.sources.length === 1 && first.sources.every(src => src === hash.sources[0])) {
+      const schedule = engine === "jsc" ? "words-pipeline-shared-first" :
+        engine === "wago" ? "words-pipeline-vector2" : "word-gather";
+      return { outputs, schedule };
+    }
+    const seed = vectorSeed(hash.value, hash.sources, new Set(first.sources));
+    if (seed?.count === hash.sources.length) return { outputs, schedule: "words-pipeline-vector" };
+    return undefined;
   }
 
   private selectWordSchedule(outputs: readonly MapLoop[]): string | undefined {
@@ -1114,7 +1145,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     }
     const sources = exactAliases ? [...lastReads.keys()] : forward ? inputs.filter(ptr => !outputs.includes(ptr)) : inputs;
     const addresses = [...new Set([...sources, ...outputs])];
-    const vectorWordInputs = schedule === "words-pipeline-vector";
+    const shortVectorPipeline = schedule === "words-pipeline-vector2";
+    const vectorWordInputs = schedule === "words-pipeline-vector" || shortVectorPipeline;
     const sharedFirst = schedule === "words-pipeline-shared-first";
     const sharedPipeline = schedule === "words-pipeline-shared" || sharedFirst;
     const indexed = schedule === "words-index" || schedule === "words-pipeline-index" ||
@@ -1156,6 +1188,9 @@ export class VectorMapFusion extends ExpressionRewriter {
     const pipelineWords = schedule === "words-pipeline2" || schedule === "words-pipeline4" ||
       schedule === "words-pipeline-index" || vectorWordInputs || sharedPipeline;
     const arithmetic = wordOutputSchedules.has(schedule);
+    const tunedRotates = simdTarget() === "arm64" && (process.env["AS_SIMD_ENGINE"] === "wago" ||
+      (this.runtimeOutputEngine !== undefined && stages.some(stage => stage.variableRotate)));
+    const lowerRotates = (process.env["AS_SIMD_MAP_ROTATES"] ?? (tunedRotates ? "1" : "0")) === "1";
     const rawWords = schedule === "mixed" || schedule === "words" || schedule === "words2" ||
       indexed || pipelineWords;
     const packWords = schedule === "word-pack";
@@ -1205,7 +1240,7 @@ export class VectorMapFusion extends ExpressionRewriter {
             return rawWords ? m.i64.load(offset + lane * 8, 1, cursor(src)) :
               m.i64x2.extract_lane(vector(src), lane);
           };
-          return mapWord(m, stage.value, lane, load, index => scratch[i].get(index)![lane], wordSlot);
+          return mapWord(m, stage.value, lane, load, index => scratch[i].get(index)![lane], wordSlot, lowerRotates);
         };
         if (packWords) {
           const value = m.i64x2.replace_lane(m.i64x2.splat(word(0)), 1, word(1));
@@ -1221,6 +1256,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       const sharedLoads: number[] = [];
       const chains: number[][] = [];
       for (let offset = 0; offset < width * 16; offset += 16) {
+        const firstChain = chains.length;
         const saved = sharedPipeline ? new Map([...vectorSources].map(src => [src, slot(b.v128)])) : vectors;
         (sharedPipeline ? sharedLoads : vectorSteps).push(...preload(offset, saved));
         for (const [i, stage] of stages.entries()) {
@@ -1257,15 +1293,20 @@ export class VectorMapFusion extends ExpressionRewriter {
             const result = mapWord(m, stage.value, lane, load, (index, write) => {
               if (write) locals.set(index, slot(b.i64));
               return locals.get(index)!;
-            }, wordSlot, steps, input);
+            }, wordSlot, lowerRotates, steps, input);
             chains.push([...steps, m.i64.store(address, 1, cursor(stage.dst), result)]);
           }
+        }
+        // Start this block's independent integer chains as soon as its
+        // inputs are ready. Delay later phases across the two blocks.
+        if (shortVectorPipeline) {
+          for (let i = firstChain; i < chains.length; i++) vectorSteps.push(chains[i].shift()!);
         }
       }
       const phases = Math.max(...chains.map(chain => chain.length));
       const issue = (phase: number) => chains.flatMap(chain => phase < chain.length ? [chain[phase]] : []);
       const heads = issue(0);
-      const vectorsFirst = sharedFirst || seeds.some(Boolean);
+      const vectorsFirst = sharedFirst || shortVectorPipeline || seeds.some(Boolean);
       return [...sharedLoads, ...(vectorsFirst ? [...vectorSteps, ...heads] : [...heads, ...vectorSteps]),
         ...Array.from({ length: phases - 1 }, (_, i) => i + 1).flatMap(issue)];
     };
@@ -1344,7 +1385,8 @@ export class VectorMapFusion extends ExpressionRewriter {
       ...(offset === undefined ? [] : [m.local.set(offset, c(0))]),
       ...[...cursors].map(([ptr, local]) => m.local.set(local, get(ptr))),
       m.local.set(remaining, get(blocks)),
-      ...(schedule === "1" ? [] : [run(schedule === "words2" || schedule === "words-pipeline2" ? 2 : 4, "group")]),
+      ...(schedule === "1" ? [] : [run(schedule === "words2" || schedule === "words-pipeline2" ||
+        shortVectorPipeline ? 2 : 4, "group")]),
       ...extrema.finish(),
       run(1, "tail"),
       ...[...indices].map(index => m.local.set(index, get(blocks))),

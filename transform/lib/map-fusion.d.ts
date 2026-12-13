@@ -8,6 +8,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly scanBanks;
     private readonly scanShortBatch;
     private readonly outputSchedule;
+    private readonly runtimeOutputEngine?;
     private readonly reductionSchedule;
     private readonly batchByteCounts;
     private readonly batchByteSums;
@@ -28,6 +29,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly tunedForwardReduction;
     constructor(module: b.Module, speedBuild?: boolean);
     protected rewrite(expr: number, maximumJoin?: number): number;
+    private runtimeOutputs;
     private selectWordSchedule;
     private forwardedStatistics;
     private followingReductions;
