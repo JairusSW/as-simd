@@ -20,7 +20,7 @@ const cases = [
   ...engines.map(engine => ({
     arch: "arm64", phase: 0, engine, receipts: join(archive, "settled-maps", "arm64", "phase-0"),
   })),
-  ...["v8", "jsc"].map(engine => ({
+  ...engines.map(engine => ({
     arch: "arm64", phase: 1, engine, receipts: join(archive, "settled-maps", "arm64", "phase-1"),
   })),
   ...engines.map(engine => ({

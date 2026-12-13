@@ -70,6 +70,9 @@ plain SIMD at 64 KiB and matched or exceeded handwritten SIMD on
 21 programs. Thirteen programs reached 1.5× plain SIMD. At 1 MiB it
 reached 2.66× plain SIMD and matched or exceeded handwritten SIMD
 on 23 programs.
+At 64 KiB, Wago reached 2.65× plain SIMD and matched or exceeded
+handwritten SIMD on all 24 programs. Seventeen programs reached
+1.5× plain SIMD.
 
 | Runtime | Input | Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -77,6 +80,7 @@ on 23 programs.
 | V8 | 1 MiB | 18,866 | 22,660 | 46,724 | 114 | 12,409 |
 | JavaScriptCore | 64 KiB | 18,370 | 29,434 | 55,366 | 131 | 12,136 |
 | JavaScriptCore | 1 MiB | 17,764 | 26,031 | 47,271 | 136 | 13,428 |
+| Wago | 64 KiB | 12,633 | 24,368 | 33,494 | 92 | 8,049 |
 
 [Phase-one samples and per-program rates](results/settled-maps/arm64/phase-1).
 
