@@ -6,9 +6,11 @@ import { join } from "node:path";
 const [arch, inputPath, directory, prefix = "", useWago] = process.argv.slice(2);
 const hash = data => createHash("sha256").update(data).digest("hex");
 const input = hash(readFileSync(inputPath));
-const files = (engine, profile) => hash(readFileSync(`build/rotate-chains/${arch}-${engine}/${profile}.wasm`));
+const root = process.env.AS_SIMD_ROTATE_ROOT ?? "build/rotate-chains";
+const files = (engine, profile) => hash(readFileSync(`${root}/${arch}-${engine}/${profile}.wasm`));
 const lines = name => readFileSync(join(directory, prefix + name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 const sweep = process.env.AS_SIMD_ROTATE_MEMORY_SWEEP === "1";
+const variable = process.env.AS_SIMD_ROTATE_VARIABLE === "1";
 const revision = process.env.WAGO_STREAM_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676";
 const orders = ["forward", "reverse"];
 const kernels = ["rotateMix", "hashRounds", "rotateScramble"];
@@ -26,7 +28,7 @@ if (sweep) {
   comparisons.push(["plain", "gp"], ["gp", "gp-load"], ["gp", "gp-store"], ["gp", "gp-both"]);
   profiles.push("gp-load", "gp-store", "gp-both");
 }
-if (sweep || arch === "x64") {
+if (sweep || arch === "x64" || variable) {
   comparisons.push(["plain", "auto"], ["control", "auto"], ["hand", "auto"]);
 }
 for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
@@ -40,9 +42,9 @@ for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
           const row = rows.find(r => r.name === kernel);
           assert.equal(row.inputSha256, input);
           assert.equal(row.length, length);
-          if (sweep) {
+          if (sweep || variable) {
             assert.equal(row.arch, arch);
-            assert.equal(row.callsPerRound, 16777216 / length);
+            assert.equal(row.callsPerRound, (variable ? 4194304 : 16777216) / length);
           }
           const profiles = i ? [after, before] : [before, after];
           assert.deepEqual(row.moduleSha256, profiles.map(name => files(engine, name)));
@@ -66,7 +68,7 @@ for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
           assert.equal(row.sha256, files("wago", profile));
           assert.equal(row.order, orders[i]);
           assert.equal(row.size, length);
-          if (sweep) {
+          if (sweep || variable) {
             assert.equal(row.arch, arch);
             assert.equal(row.calls, 33554432 / length);
           }

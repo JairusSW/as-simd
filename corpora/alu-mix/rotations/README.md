@@ -15,6 +15,43 @@ eligible rotate chains. The ordinary tail preserves vector-local and
 memory behavior. Set `AS_SIMD_MIXED_ROTATES=0` to isolate the rule or use
 `mixed` or `gp` to select a schedule explicitly.
 
+## Runtime rotate counts
+
+Set `AS_SIMD_MIXED_VARIABLE_ROTATES=1` to recognize complementary
+64-bit shifts with a shared runtime count in an eligible SIMD loop.
+The GP schedule folds an OR of the shifted words into a rotate.
+WebAssembly reduces both distances modulo 64, including zero and
+negative counts. XOR is excluded because it can clear a lane when both
+masked shifts are zero. [WebAssembly integer operations](https://webassembly.github.io/spec/core/exec/numerics.html#op-irotl).
+
+At 64 KiB on M4 Max, the parameterized mixer reached the following
+MiB/s. Each JavaScript comparison uses its own paired samples.
+
+| Runtime | Previous optimizer → automatic | Handwritten mix → automatic |
+| --- | ---: | ---: |
+| V8 | 7,821 → 15,296 (1.96×) | 14,126 → 15,276 (1.08×) |
+| JavaScriptCore | 8,992 → 18,065 (2.01×) | 13,976 → 17,803 (1.27×) |
+| Wago | 7,267 → 10,592 (1.46×) | 9,909 → 10,592 (1.07×) |
+
+The V8 permutation improved by 1.45× over the previous optimizer.
+The hash-round fixture includes a compiler-generated assignment in its
+shift count, so the matcher leaves those shifts in SIMD. The mixed
+handwritten hash-round loop leads on all three runtimes. The M4 ran
+on AC with background virtualization and desktop activity.
+[Paired and Wago samples](results/arm64-variable).
+
+```sh
+npm run build:transform
+export AS_SIMD_ROTATE_ROOT=build/rotate-variable AS_SIMD_ROTATE_VARIABLE=1
+for engine in v8 jsc wago; do
+  sh corpora/alu-mix/rotations/build.sh arm64 "$engine"
+done
+out="$AS_SIMD_ROTATE_ROOT/receipts"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: variable rotate schedules' -- \
+  sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" "" wago
+```
+
 ## Throughput
 
 Rates are MiB/s of input at 64 KiB on Hub's Ryzen 7 7800X3D. The programs

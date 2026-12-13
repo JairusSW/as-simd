@@ -115,3 +115,55 @@ for (const [dst, src] of [[1, 8], [7, 2], [11, 11], [65529, 0], [4, 65527]]) {
   for (const result of results.slice(1)) assert.deepEqual(result, results[0]);
 }
 console.log("Packed rotates preserve writes before traps and leave live shift counts in place.");
+
+process.env.AS_SIMD_MIXED_VARIABLE_ROTATES = "1";
+async function variableRotates(active) {
+  const source = (combine, other) => `(v128.store (local.get $dst)
+    (v128.or
+      (i64x2.shr_u (local.tee $x
+        (v128.${combine}
+          (i64x2.shl (local.tee $x (v128.load (local.get $src))) (local.get $first))
+          (i64x2.shr_u (local.get $x) (i32.sub (i32.const 64) (local.get $${other})))))
+        (local.get $second))
+      (i64x2.shl (local.get $x) (i32.sub (i32.const 0) (local.get $second)))))`;
+  const kernels = [["valid", "or", "first"], ["xor", "xor", "first"], ["mismatch", "or", "second"]];
+  const m = b.parseText(`(module (memory (export "memory") 1)
+    ${kernels.map(([name, kind, other]) => `(func $${name} (export "${name}")
+      (param $dst i32) (param $src i32) (param $first i32) (param $second i32)
+      (local $x v128) ${source(kind, other)} (nop))`).join("\n")})`);
+  m.setFeatures(b.Features.SIMD128);
+  if (active) {
+    for (const [name] of kernels) {
+      const func = m.getFunction(name);
+      const body = b.getFunctionInfo(func).body;
+      const plan = mixedLaneStore(m, func, b.getExpressionInfo(body).children[0]);
+      assert.equal(plan !== undefined, name === "valid", name);
+      if (plan) b._BinaryenBlockSetChildAt(body, 0, plan.body);
+    }
+    assert.match(m.emitText(), /\(i64\.rotl/);
+    assert.match(m.emitText(), /\(i64\.rotr/);
+  }
+  assert.ok(m.validate());
+  const { instance } = await WebAssembly.instantiate(m.emitBinary());
+  m.dispose();
+  return instance.exports;
+}
+const variable = await Promise.all([variableRotates(false), variableRotates(true)]);
+for (const first of [-2147483648, -129, -65, -64, -1, ...Array.from({ length: 65 }, (_, i) => i), 2147483647]) {
+  for (const [dst, src] of [[1, 8], [7, 2], [11, 11], [65529, 0], [4, 65527]]) {
+    const snapshots = variable.map(api => {
+      const bytes = new Uint8Array(api.memory.buffer);
+      for (let i = 0; i < 64; i++) bytes[i] = bytes[65535 - i] = (17 * i + 99) & 255;
+      let trapped = false;
+      try {
+        api.valid(dst, src, first, first + 17);
+      } catch (error) {
+        assert.ok(error instanceof WebAssembly.RuntimeError);
+        trapped = true;
+      }
+      return [trapped, bytes.slice(0, 64), bytes.slice(-64)];
+    });
+    assert.deepEqual(...snapshots);
+  }
+}
+console.log("Variable rotates preserved wrapped distances, overlap and memory traps.");

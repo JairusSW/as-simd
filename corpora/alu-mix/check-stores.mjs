@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const files = process.argv.slice(2);
+const variableRotates = files[0] === "--rotate-distances";
+if (variableRotates) files.shift();
+const distances = variableRotates
+  ? [-2147483648, -65, -1, ...Array.from({ length: 65 }, (_, i) => i), 2147483647]
+  : [0];
 const suites = files.length ? [files] : ["auto", "auto-packed"].map(stem =>
   ["plain", "0", "1", "jsc"].map(mode => "build/corpora/alu-mix/" + stem + "-" + mode + ".wasm"));
 for (const suite of suites) {
@@ -28,21 +33,23 @@ for (const suite of suites) {
         [0xfffffff9, 1],
         [1, 0xfffffff9],
       ]) {
-        const results = variants.map((api) => {
-          const bytes = new Uint8Array(api.memory.buffer);
-          for (let i = 0; i < 192; i++)
-            bytes[i] = bytes[end - 192 + i] = i * 43 + 7;
-          let trapped = false;
-          try {
-            api[fn](dst, src, 0, n);
-          } catch (e) {
-            if (!(e instanceof WebAssembly.RuntimeError)) throw e;
-            trapped = true;
-          }
-          return [trapped, bytes.slice(0, 192), bytes.slice(-192)];
-        });
-        for (const result of results.slice(1))
-          assert.deepEqual(result, results[0], fn);
+        for (const distance of distances) {
+          const results = variants.map((api) => {
+            const bytes = new Uint8Array(api.memory.buffer);
+            for (let i = 0; i < 192; i++)
+              bytes[i] = bytes[end - 192 + i] = i * 43 + 7;
+            let trapped = false;
+            try {
+              api[fn](dst, src, distance, n);
+            } catch (e) {
+              if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+              trapped = true;
+            }
+            return [trapped, bytes.slice(0, 192), bytes.slice(-192)];
+          });
+          for (const result of results.slice(1))
+            assert.deepEqual(result, results[0], `${fn} at distance ${distance}`);
+        }
       }
     }
   }

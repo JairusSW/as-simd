@@ -3,7 +3,8 @@ set -eu
 cd "$(dirname "$0")/../../.."
 arch=$1
 engine=$2
-out=build/rotate-chains/$arch-$engine
+root=${AS_SIMD_ROTATE_ROOT:-build/rotate-chains}
+out=$root/$arch-$engine
 src=corpora/alu-mix/rotations
 mkdir -p "$out"
 export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
@@ -18,6 +19,12 @@ for mode in $modes; do
     control|mixed|gp|auto|gp-*) set -- --transform ./transform;;
     hand) entry=hand;;
   esac
+  if [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ]; then
+    entry=variable
+    hand=0
+    if [ "$mode" = hand ]; then hand=1; fi
+    set -- "$@" --use "AS_SIMD_VARIABLE_HAND=$hand"
+  fi
   if [ "$engine" = wago ]; then set -- "$@" --exportRuntime; fi
   unset AS_SIMD_MIXED_WORD_MEMORY
   if [ "$mode" = auto ]; then
@@ -27,11 +34,15 @@ for mode in $modes; do
   else
     export AS_SIMD_MIXED_ROTATES="$mode"
   fi
-  node_modules/.bin/asc "$src/$entry.ts" --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"
+  variable=0
+  if [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ] && [ "$mode" != control ]; then variable=1; fi
+  AS_SIMD_MIXED_VARIABLE_ROTATES="$variable" \
+    node_modules/.bin/asc "$src/$entry.ts" --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"
 done
 set --
 for mode in $modes; do set -- "$@" "$out/$mode.wasm"; done
 node corpora/check.mjs "$@"
+if [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ]; then set -- --rotate-distances "$@"; fi
 node corpora/alu-mix/check-stores.mjs "$@"
 if cmp -s "$out/mixed.wasm" "$out/control.wasm" || cmp -s "$out/gp.wasm" "$out/mixed.wasm"; then
   echo 'Rotate schedule did not change the measured module.' >&2

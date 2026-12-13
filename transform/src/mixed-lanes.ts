@@ -42,15 +42,31 @@ function address(expr: number): boolean {
   );
 }
 
-/** Both shifted operands must read the same lane value, in evaluation order. */
-export function matchI64LaneRotate(value: b.BinaryInfo, temporary: (index: number) => boolean = () => false):
-  { input: number; distance: number } | undefined {
-  if (value.op !== b.OrVec128 && value.op !== b.XorVec128) return;
+function rotateShifts(value: b.BinaryInfo): [b.SIMDShiftInfo, b.SIMDShiftInfo] | undefined {
   const first = b.getExpressionInfo(value.left) as b.SIMDShiftInfo;
   const second = b.getExpressionInfo(value.right) as b.SIMDShiftInfo;
   if (first.id !== b.SIMDShiftId || second.id !== b.SIMDShiftId ||
       !((first.op === b.ShlVecI64x2 && second.op === b.ShrUVecI64x2) ||
         (first.op === b.ShrUVecI64x2 && second.op === b.ShlVecI64x2))) return;
+  const producer = b.getExpressionInfo(first.vec);
+  const read = b.getExpressionInfo(second.vec) as b.LocalGetInfo;
+  if (read.id !== b.LocalGetId) return;
+  if (producer.id === b.LocalGetId) {
+    if ((producer as b.LocalGetInfo).index !== read.index) return;
+  } else if (producer.id === b.LocalSetId) {
+    const write = producer as b.LocalSetInfo;
+    if (!write.isTee || write.index !== read.index) return;
+  } else return;
+  return [first, second];
+}
+
+/** Both shifted operands must read the same lane value, in evaluation order. */
+export function matchI64LaneRotate(value: b.BinaryInfo, temporary: (index: number) => boolean = () => false):
+  { input: number; distance: number } | undefined {
+  if (value.op !== b.OrVec128 && value.op !== b.XorVec128) return;
+  const shifts = rotateShifts(value);
+  if (!shifts) return;
+  const [first, second] = shifts;
   const amount = b.getExpressionInfo(first.shift);
   const opposite = b.getExpressionInfo(second.shift);
   let firstCount: number;
@@ -75,16 +91,23 @@ export function matchI64LaneRotate(value: b.BinaryInfo, temporary: (index: numbe
   firstCount &= 63;
   secondCount &= 63;
   if (firstCount + secondCount !== 64) return;
-  const producer = b.getExpressionInfo(first.vec);
-  const read = b.getExpressionInfo(second.vec) as b.LocalGetInfo;
-  if (read.id !== b.LocalGetId) return;
-  if (producer.id === b.LocalGetId) {
-    if ((producer as b.LocalGetInfo).index !== read.index) return;
-  } else if (producer.id === b.LocalSetId) {
-    const write = producer as b.LocalSetInfo;
-    if (!write.isTee || write.index !== read.index) return;
-  } else return;
   return { input: first.vec, distance: first.op === b.ShlVecI64x2 ? firstCount : secondCount };
+}
+
+function matchVariableRotate(value: b.BinaryInfo): { input: number; count: number; right: boolean } | undefined {
+  // XOR produces zero when both masked shifts are zero.
+  if (value.op !== b.OrVec128) return;
+  const shifts = rotateShifts(value);
+  if (!shifts) return;
+  const [first, second] = shifts;
+  const count = b.getExpressionInfo(first.shift) as b.LocalGetInfo;
+  const opposite = b.getExpressionInfo(second.shift) as b.BinaryInfo;
+  if (count.id !== b.LocalGetId || opposite.id !== b.BinaryId || opposite.op !== b.SubInt32) return;
+  const base = b.getExpressionInfo(opposite.left) as b.ConstInfo;
+  const read = b.getExpressionInfo(opposite.right) as b.LocalGetInfo;
+  if (base.id !== b.ConstId || typeof base.value !== "number" || (base.value & 63) !== 0 ||
+      read.id !== b.LocalGetId || read.index !== count.index) return;
+  return { input: first.vec, count: first.shift, right: first.op === b.ShrUVecI64x2 };
 }
 
 export class LocalReadCounts extends ExpressionRewriter {
@@ -142,7 +165,9 @@ export function mixedLaneStore(
   const armRotates = tunedRotates && target === "arm64";
   const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
   const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
-  const rotates = new Map<number, NonNullable<ReturnType<typeof matchI64LaneRotate>>>();
+  const variableRotates = process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] === "1";
+  type Rotate = NonNullable<ReturnType<typeof matchI64LaneRotate> | ReturnType<typeof matchVariableRotate>>;
+  const rotates = new Map<number, Rotate>();
   let reads: Map<number, number> | undefined;
   const temporary = (index: number): boolean => {
     if (!reads) {
@@ -200,7 +225,7 @@ export function mixedLaneStore(
       case b.BinaryId: {
         const v = n as b.BinaryInfo;
         if (lowerRotates) {
-          const rotate = matchI64LaneRotate(v, temporary);
+          const rotate = matchI64LaneRotate(v, temporary) ?? (variableRotates ? matchVariableRotate(v) : undefined);
           if (rotate) {
             rotates.set(expr, rotate);
             shifts += 2;
@@ -320,9 +345,13 @@ export function mixedLaneStore(
       case b.BinaryId: {
         const v = n as b.BinaryInfo;
         const rotate = rotates.get(expr);
-        return rotate
-          ? m.i64.rotl(lane(rotate.input, high), m.i64.const(rotate.distance))
-          : binary(gp.get(v.op)!, lane(v.left, high), lane(v.right, high));
+        if (!rotate) return binary(gp.get(v.op)!, lane(v.left, high), lane(v.right, high));
+        const word = lane(rotate.input, high);
+        if ("distance" in rotate) return m.i64.rotl(word, m.i64.const(rotate.distance));
+        // Closed lane expressions never assign i32 locals, so each half
+        // reads the same count. Wasm masks both rotate and shift counts.
+        const count = m.i64.extend_u(m.copyExpression(rotate.count));
+        return rotate.right ? m.i64.rotr(word, count) : m.i64.rotl(word, count);
       }
       default: {
         const v = n as b.SIMDShiftInfo;
