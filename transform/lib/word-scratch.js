@@ -72,7 +72,10 @@ export function privatizeWordScratch(m) {
     function inspect(expr) {
         if (!expr || !words.size)
             return;
-        if (b.getExpressionId(expr) === b.UnreachableId) {
+        const kind = b.getExpressionId(expr);
+        if (kind === b.NopId)
+            return;
+        if (kind === b.UnreachableId) {
             written.clear();
             return;
         }
@@ -80,7 +83,6 @@ export function privatizeWordScratch(m) {
         switch (n.id) {
             case b.ConstId:
             case b.LocalGetId:
-            case b.NopId:
             case b.MemorySizeId:
                 return;
             case b.GlobalGetId: {

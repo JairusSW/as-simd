@@ -86,7 +86,10 @@ export function privatizeWordScratch(m: b.Module): number {
   const written = new Set<string>();
   function inspect(expr: number): void {
     if (!expr || !words.size) return;
-    if (b.getExpressionId(expr) === b.UnreachableId) {
+    const kind = b.getExpressionId(expr);
+    // Binaryen's JS wrapper has no expression-info decoder for nop.
+    if (kind === b.NopId) return;
+    if (kind === b.UnreachableId) {
       written.clear();
       return;
     }
@@ -94,7 +97,6 @@ export function privatizeWordScratch(m: b.Module): number {
     switch (n.id) {
       case b.ConstId:
       case b.LocalGetId:
-      case b.NopId:
       case b.MemorySizeId:
         return;
       case b.GlobalGetId: {

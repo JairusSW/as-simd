@@ -91,8 +91,10 @@ const opts = binaryen.parseText(`(module
   (global $lib/__as_simd_v128_hi (mut i64) (i64.const 0))
   (global $lib/__as_simd_i16x8_hi (mut i64) (i64.const 0))
   (global $lib/__as_simd_i8x16_hi (mut i64) (i64.const 15))
+  (func (export "empty") (nop))
   (func (export "localPair") (param i64) (result i64)
     (global.set $lib/__as_simd_v128_hi (local.get 0))
+    (nop)
     (global.set $lib/__as_simd_v128_hi
       (i64.or (global.get $lib/__as_simd_v128_hi) (i64.const 256)))
     (global.get $lib/__as_simd_v128_hi))
