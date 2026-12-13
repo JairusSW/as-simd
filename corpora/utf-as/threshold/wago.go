@@ -75,7 +75,7 @@ func main() {
 	}
 
 	batch := os.Getenv("UTF_BENCH_NATIVE_BATCH")
-	encodeOnly := batch == "encode" || batch == "encode-masks" || batch == "encode-hybrid"
+	encodeOnly := batch == "encode" || batch == "encode-masks" || batch == "encode-hybrid" || batch == "encode-two"
 	batched := batch == "1" || batch == "decode" || encodeOnly
 	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
@@ -124,9 +124,18 @@ func main() {
 		if encodeOnly && batch != "encode-hybrid" {
 			inputs = append(inputs, fixture{"Three-byte BMP", []byte(strings.Repeat("世界漢字中文東京京都。", 1024))})
 		}
-		if batch == "encode-masks" {
+		if batch == "encode-masks" || batch == "encode-two" {
 			inputs = append(inputs, fixture{"Mixed BMP widths", []byte(strings.Repeat("a世Жéb界ø語", 1024))})
 		}
+	}
+	if batch == "encode-two" {
+		cyrillic := strings.Repeat("ПриветмирЗдравствуй", 1024)
+		russian, err := os.ReadFile(filepath.Join(os.Getenv("UTF_BENCH_WIKIPEDIA"), "russian.html"))
+		must(err)
+		inputs = append(inputs,
+			fixture{"Two-byte text", []byte(cyrillic)},
+			fixture{"Two-byte after ASCII", []byte(strings.Repeat("English heading. ", 256) + cyrillic)},
+			fixture{"Russian HTML", russian})
 	}
 	if os.Getenv("UTF_BENCH_LATE_RUNS") == "1" || batch == "encode-hybrid" {
 		const heading = "English heading. "

@@ -18,7 +18,8 @@ const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
-const bmp = probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
+const two = process.argv.includes("--encode-two");
+const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
 const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
@@ -40,16 +41,17 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : scalar ? "scalar-transcode" :
-  probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
+  two ? "encode-two" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
   sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
   resumed ? "encode-entry-resume" : wrapped ? "encode-entry-wrap" :
   leading ? "encode-entry-split" :
   hybrid ? "encode-hybrid" : current ? "default" : "optimized";
 const baseline = leading ? "leading-default" : groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
-  probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
+  two ? "encode-two-control" : probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
-if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
+if (two) files.push(...["fields", "entry", "resume"].map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
+else if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
   ["Reused ASCII mask", `encode-probes-reuse-${engine}.wasm`]);
 else if (fields) files.push(["Handwritten fields", "bmp-fields-hand.wasm"], ["Automatic fields", `bmp-fields-auto-${engine}.wasm`]);
 else if (bmp) files.push(["Handwritten BMP", "bmp-hand.wasm"], ["Automatic BMP", `bmp-auto-${engine}.wasm`]);
@@ -122,7 +124,13 @@ const fixtures = new Map([
 ]);
 if (decodeOnly || scalar || hybrid || leading) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
 if (bmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
-if (encodeMasks || fields || probes) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
+if (encodeMasks || fields || probes || two) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
+if (two) {
+  const cyrillic = "ПриветмирЗдравствуй".repeat(1024);
+  fixtures.set("Two-byte text", Buffer.from(cyrillic));
+  fixtures.set("Two-byte after ASCII", Buffer.from("English heading. ".repeat(256) + cyrillic));
+  fixtures.set("Russian HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/russian.html")));
+}
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 for (const [fixture, utf8] of fixtures) {
   const text = decoder.decode(utf8);
