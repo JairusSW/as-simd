@@ -261,7 +261,7 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
             if (!mask || !input ||
                 (aliases.size && (!constants.has(input.text) || aliases.size !== precedingStatements.size)))
                 return;
-            const body = countBody(mask, mode === "pack");
+            const body = countBody(mask, mode);
             if (!body)
                 return;
             let ptr;
@@ -317,20 +317,53 @@ export function lowerWordByteCounts(source, prefix, injected, mode) {
     }
     return definitions;
 }
-function countBody(mask, pack) {
+function countBody(mask, mode) {
     const direct = ranges(mask.yes);
     const inverse = ranges(mask.yes.map(on => !on));
     const invert = inverse.length < direct.length;
     const terms = invert ? inverse : direct;
     if (!terms.length || terms.length > 6)
         return;
-    const emit = (word) => terms.map(term => testWord(term, word)).join(" | ");
+    const emit = (word) => mode === "factored" ? factoredWord(terms, word) :
+        terms.map(term => testWord(term, word)).join(" | ");
     const upper = mask.upper.toString(2).replace(/0/g, "").length;
     const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
-    const count = pack ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
+    const count = mode === "pack" ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
         `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
     return `const counts = i32(${count});
     return ${signedCount};`;
+}
+function splat(byte) {
+    return "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);
+}
+function factoredWord(terms, word) {
+    const signs = splat(128);
+    const groups = [[], [], []];
+    for (const { lo, hi, care } of terms) {
+        const group = !(care & 128) ? 0 : lo < 128 ? 1 : 2;
+        const lower = lo & 127, upper = hi & 127, mask = care & 127;
+        const width = upper - lower + 1;
+        const low = `(${word} & ${splat(mask)})`;
+        let test;
+        if ((width & (width - 1)) === 0 && !(lower & (width - 1))) {
+            const fixed = mask & ~(width - 1);
+            const rest = `((${word} & ${splat(fixed)}) ^ ${splat(lower & fixed)})`;
+            test = fixed === 0 ? signs : `~(${rest} + ${splat(127)})`;
+        }
+        else {
+            const atLeast = `((${low} | ${signs}) - ${splat(lower)})`;
+            const atMost = `(${splat(upper | 128)} - ${low})`;
+            test = lower === 0 ? atMost : upper >= mask ? atLeast : `(${atLeast} & ${atMost})`;
+        }
+        groups[group].push(test);
+    }
+    const gates = [undefined, `~${word}`, word];
+    return `((${groups.flatMap((tests, i) => {
+        if (!tests.length)
+            return [];
+        const union = tests.includes(signs) ? signs : tests.join(" | ");
+        return [gates[i] ? `((${union}) & ${gates[i]})` : union];
+    }).join(" | ")}) & ${signs})`;
 }
 function ranges(set) {
     const parts = [];
@@ -358,7 +391,6 @@ function ranges(set) {
     return parts;
 }
 function testWord({ lo, hi, care }, name) {
-    const splat = (byte) => "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);
     const signs = splat(128);
     const width = hi - lo + 1;
     if ((width & (width - 1)) === 0 && !(lo & (width - 1))) {

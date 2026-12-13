@@ -237,7 +237,7 @@ export function lowerWordByteCounts(
       const mask = parse(node.args[0]);
       if (!mask || !input ||
           (aliases.size && (!constants.has(input.text) || aliases.size !== precedingStatements.size))) return;
-      const body = countBody(mask, mode === "pack");
+      const body = countBody(mask, mode);
       if (!body) return;
       let ptr: IdentifierExpression | undefined;
       let loadStmt: VariableStatement | undefined;
@@ -289,21 +289,59 @@ export function lowerWordByteCounts(
   return definitions;
 }
 
-function countBody(mask: Mask, pack: boolean): string | undefined {
+function countBody(mask: Mask, mode: string): string | undefined {
   const direct = ranges(mask.yes);
   const inverse = ranges(mask.yes.map(on => !on));
   const invert = inverse.length < direct.length;
   const terms = invert ? inverse : direct;
   if (!terms.length || terms.length > 6) return;
-  const emit = (word: string) => terms.map(term => testWord(term, word)).join(" | ");
+  const emit = (word: string) => mode === "factored" ? factoredWord(terms, word) :
+    terms.map(term => testWord(term, word)).join(" | ");
   const upper = mask.upper.toString(2).replace(/0/g, "").length;
   const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
   // Only bit seven of each byte is set. Shift the high word's hits into
   // the adjacent bit positions so one popcount can count all sixteen.
-  const count = pack ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
+  const count = mode === "pack" ? `popcnt<u64>((${emit("lo")}) | ((${emit("hi")}) >> 1))` :
     `popcnt<u64>(${emit("lo")}) + popcnt<u64>(${emit("hi")})`;
   return `const counts = i32(${count});
     return ${signedCount};`;
+}
+
+function splat(byte: number): string {
+  return "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);
+}
+
+function factoredWord(terms: readonly Bounds[], word: string): string {
+  const signs = splat(128);
+  const groups: string[][] = [[], [], []];
+  for (const { lo, hi, care } of terms) {
+    const group = !(care & 128) ? 0 : lo < 128 ? 1 : 2;
+    const lower = lo & 127, upper = hi & 127, mask = care & 127;
+    const width = upper - lower + 1;
+    const low = `(${word} & ${splat(mask)})`;
+    let test: string;
+    if ((width & (width - 1)) === 0 && !(lower & (width - 1))) {
+      const fixed = mask & ~(width - 1);
+      const rest = `((${word} & ${splat(fixed)}) ^ ${splat(lower & fixed)})`;
+      // Each lane is at most 127, so adding 127 cannot carry out.
+      test = fixed === 0 ? signs : `~(${rest} + ${splat(127)})`;
+    } else {
+      // All inputs to the subtractions are in [0, 127]. Adding the
+      // high bit to each minuend prevents a borrow into the next lane.
+      const atLeast = `((${low} | ${signs}) - ${splat(lower)})`;
+      const atMost = `(${splat(upper | 128)} - ${low})`;
+      test = lower === 0 ? atMost : upper >= mask ? atLeast : `(${atLeast} & ${atMost})`;
+    }
+    groups[group].push(test);
+  }
+  // Test the common sign once per group and strip every non-flag bit
+  // together. OR and NOT above only need to be exact in bit seven.
+  const gates = [undefined, `~${word}`, word];
+  return `((${groups.flatMap((tests, i) => {
+    if (!tests.length) return [];
+    const union = tests.includes(signs) ? signs : tests.join(" | ");
+    return [gates[i] ? `((${union}) & ${gates[i]})` : union];
+  }).join(" | ")}) & ${signs})`;
 }
 
 function ranges(set: boolean[]): Bounds[] {
@@ -330,7 +368,6 @@ function ranges(set: boolean[]): Bounds[] {
 }
 
 function testWord({ lo, hi, care }: Bounds, name: string): string {
-  const splat = (byte: number) => "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);
   const signs = splat(128);
   const width = hi - lo + 1;
   if ((width & (width - 1)) === 0 && !(lo & (width - 1))) {

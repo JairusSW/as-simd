@@ -22,3 +22,13 @@ export function truncatesMask(p: usize): u32 {
   const low: i8 = i8(i8x16.bitmask(i8x16.eq(value, i8x16.splat(34))));
   return popcnt<i32>(low);
 }
+
+export function splitClasses(p: usize): u32 {
+  const value = v128.load(p);
+  return popcnt(
+    i8x16.bitmask(i8x16.le_u(value, i8x16.splat(10))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(39))) |
+    i8x16.bitmask(i8x16.eq(value, i8x16.splat(-89))) |
+    i8x16.bitmask(i8x16.ge_u(value, i8x16.splat(-11))),
+  );
+}

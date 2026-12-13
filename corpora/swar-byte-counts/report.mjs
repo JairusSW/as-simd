@@ -14,7 +14,7 @@ const median = values => {
 const variants = ["plain", "hand", "control", "prior", "value", "auto"];
 let pairs = 0;
 for (const file of readdirSync(folder)) {
-  const match = /^(x64|arm64)-(swar-byte-counts(?:-packed)?)-(?:(node|bun)-(plain|hand|control|prior|value)|(wago))-forward-(\d+)\.jsonl$/.exec(file);
+  const match = /^(x64|arm64)-(swar-byte-counts(?:-packed|-factored)?)-(?:(node|bun)-(plain|hand|control|prior|value)|(wago))-forward-(\d+)\.jsonl$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, engine, baseline, wago, size] = match;

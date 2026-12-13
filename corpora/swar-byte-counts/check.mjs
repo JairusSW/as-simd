@@ -35,6 +35,13 @@ for (const file of files) {
       assert.equal(api.truncatesMask(base), byte === 34 ? 32 : 0);
       assert.equal(api.changesInput(base), byte === 34 || byte === 9 ? 16 : 0);
       assert.equal(bytes[0], 9);
+      for (let lane = 0; lane < 16; ++lane) {
+        for (let i = 0; i < 16; ++i) bytes[i] = (byte * 53 + lane * 41 + i * 71) & 255;
+        bytes[lane] = byte;
+        const expected = bytes.subarray(0, 16).filter(value =>
+          value <= 10 || value === 39 || value === 167 || value >= 245).length;
+        assert.equal(api.splitClasses(base), expected, `${file} split classes, byte ${byte}, lane ${lane}`);
+      }
     }
     continue;
   }

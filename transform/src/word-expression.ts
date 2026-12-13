@@ -645,7 +645,7 @@ export function lowerWordExpressions(
     const offset = i64_to_f64(expr.value);
     return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
   };
-  const definitions = byteCounts === "1" || byteCounts === "direct" || byteCounts === "pack"
+  const definitions = byteCounts === "1" || byteCounts === "direct" || byteCounts === "pack" || byteCounts === "factored"
     ? lowerWordByteCounts(source, prefix, injected, byteCounts)
     : [];
   const mapDefinitions: string[] = [];

@@ -76,3 +76,33 @@ For Apple Silicon use `arch=arm64`. Pass `packed` as the second build
 argument and set `AS_SIMD_BYTE_COUNTS_SUITE=swar-byte-counts-packed`
 for the measurement. In that comparison, `value` is the direct-load
 control with two population counts.
+
+## Factored sign tests
+
+`AS_SIMD_WORD_BYTE_COUNTS=factored` groups packed predicates that
+share the same byte sign bit. Each group computes its low-seven-bit
+matches before applying the sign condition once. Bits below bit seven
+are cleared once before each population count. A range beginning at
+zero or ending at the largest masked value uses a single bound.
+
+Compared with the direct-load lowering, the ARM64 build emits 2–12
+fewer `i64.and`, `i64.or`, `i64.xor`, `i64.add`, and `i64.sub`
+instructions per scanner across all eleven classifiers. The build
+also checks a predicate that combines sign-independent matches with
+different ranges on either side of the sign boundary.
+
+```sh
+npm run build:transform
+arch=arm64
+out=build/swar-byte-counts-factored/results
+sh corpora/swar-byte-counts/build.sh "$arch" factored
+AS_SIMD_BYTE_COUNTS_SUITE=swar-byte-counts-factored \
+  python3 ~/benchmark-lock.py --wait --owner 'as-simd: factored packed byte classifiers' -- \
+  sh corpora/swar-byte-counts/measure.sh "$arch" build/twitter.min.json "$out" \
+    "$WAGO_STREAM_RUNNER" 65536 1048576
+node corpora/swar-byte-counts/report.mjs build/twitter.min.json "$out"
+```
+
+The factored suite compares `value` (the direct-load control) with
+`auto` (the factored lowering). JavaScript benchmarks this pair.
+Wago includes the other four reference profiles in its rotating batch.

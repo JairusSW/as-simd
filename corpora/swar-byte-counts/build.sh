@@ -2,8 +2,12 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
-out="build/swar-byte-counts/$arch"
-if [ "${2:-}" = packed ]; then out="build/swar-byte-counts-packed/$arch"; fi
+mode=${2:-}
+case "$mode" in
+  '') out="build/swar-byte-counts/$arch" ;;
+  packed|factored) out="build/swar-byte-counts-$mode/$arch" ;;
+  *) exit 2 ;;
+esac
 asc=node_modules/.bin/asc
 export AS_SIMD_WORD_LANE_ALGEBRA=0
 mkdir -p "$out"
@@ -14,15 +18,21 @@ for variant in control prior value auto; do
   sparse=0
   case "$variant" in
     prior) sparse=local;;
-    value) if [ "${2:-}" = packed ]; then counts=direct; else counts=1; fi;;
-    auto) if [ "${2:-}" = packed ]; then counts=pack; else counts=direct; fi;;
+    value) if [ -n "$mode" ]; then counts=direct; else counts=1; fi;;
+    auto)
+      case "$mode" in
+        packed) counts=pack ;;
+        factored) counts=factored ;;
+        *) counts=direct ;;
+      esac
+      ;;
   esac
   AS_SIMD_TARGET="$arch" AS_SIMD_INLINE_WORDS=masks AS_SIMD_WORD_BYTE_COUNTS="$counts" AS_SIMD_SPARSE_COUNTS="$sparse" AS_SIMD_WORD_LOCALS=0 \
     "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd --transform ./transform \
     -o "$out/$variant.wasm" -t "$out/$variant.wat"
 done
 expected=2
-if [ "${2:-}" = packed ]; then expected=1; fi
+if [ "$mode" = packed ]; then expected=1; fi
 awk -v counts="$expected" '
   function check() {
     if (scanner && (loads != 2 || popcounts != counts || calls)) invalid = 1
@@ -38,7 +48,7 @@ awk -v counts="$expected" '
   scanner && $1 == "call" { ++calls }
   END { check(); if (scanners != 11 || invalid) exit 1 }
 ' "$out/auto.wat"
-if [ "${2:-}" != packed ]; then
+if [ -z "$mode" ]; then
   (
     unset AS_SIMD_WORD_BYTE_COUNTS AS_SIMD_SPARSE_COUNTS AS_SIMD_INLINE_WORDS
     AS_SIMD_TARGET="$arch" AS_SIMD_WORD_LOCALS=0 "$asc" corpora/applications/index.ts --config none --exportRuntime \
@@ -48,7 +58,7 @@ if [ "${2:-}" != packed ]; then
 fi
 node corpora/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/prior.wasm" "$out/value.wasm" "$out/auto.wasm"
 node corpora/swar-byte-counts/check.mjs "$out/plain.wasm" "$out/hand.wasm" "$out/auto.wasm" "$out/value.wasm"
-for variant in 0 1 direct pack; do
+for variant in 0 1 direct pack factored; do
   AS_SIMD_TARGET="$arch" AS_SIMD_WORD_BYTE_COUNTS="$variant" "$asc" corpora/swar-byte-counts/edges.ts \
     --config none --exportRuntime -O3 --disable simd --transform ./transform -o "$out/edge-$variant.wasm"
 done
