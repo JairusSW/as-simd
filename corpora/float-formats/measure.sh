@@ -40,6 +40,16 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
+  compact-dots)
+    suite=float-formats-compact-dots
+    modules="$out/$2"
+    results="$out/$2-results"
+    base=prior
+    candidate=packed
+    input="$out/compact-dots-input.bin"
+    round_bytes=4194304
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   fp4-dot|fp4-dot-simd)
     suite=float-formats-fp4-dot
     modules="$out/$2"

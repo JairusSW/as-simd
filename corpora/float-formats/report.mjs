@@ -8,6 +8,7 @@ const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
+const compactDots = process.argv[4] === "compact-dots";
 const fp4Dot = ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
@@ -19,13 +20,16 @@ const lookup = process.argv[4] === "lookup";
 const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar" || lookup;
 const fp16 = /^fp16(?:-encode(?:-branch)?)?-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
-const packed = fp4Dot || dot || convert || mxLookup || mxCompare || fp16;
-const phaseZero = fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16;
+const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16;
+const phaseZero = compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputHash = hash(join(out, fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
+const inputHash = hash(join(out, compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
 const hashes = profiles.map(profile => hash(join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
-const divisor = new Map(fp4Dot ? [["fp4Dot", 1], ["mxFp4Dot", 1]] : fp16Encode ? [["fp16Encode", 1]] : fp16 ? [["fp16Decode", 2], ["fp16Dot", 1]] : mxDecode ? [
+const divisor = new Map(compactDots ? [
+  ["e2m3Dot", 1], ["e3m2Dot", 1], ["e4m3Dot", 1], ["mxFp8Dot", 1],
+  ["mxMixedDot", 1], ["mxFp6Fp8Dot", 1], ["mxFp4Fp6Dot", 1],
+] : fp4Dot ? [["fp4Dot", 1], ["mxFp4Dot", 1]] : fp16Encode ? [["fp16Encode", 1]] : fp16 ? [["fp16Decode", 2], ["fp16Dot", 1]] : mxDecode ? [
   ["mxFp4Decode", 128 / 17], ["mxE2M3Decode", 128 / 25], ["mxE3M2Decode", 128 / 25],
   ["mxE4M3Decode", 128 / 33], ["mxE5M2Decode", 128 / 33],
 ] : mxEncode ? [
@@ -60,6 +64,8 @@ function inputBytes(kernel, size, scale) {
     case "mxFp4Dot": return Math.floor(size / 17) * 17;
     case "mxFp8Dot": return Math.floor(size / 33) * 33;
     case "mxMixedDot": return Math.floor(size / 33) * 17;
+    case "mxFp6Fp8Dot": return Math.floor(size / 33) * 25;
+    case "mxFp4Fp6Dot": return Math.floor(size / 25) * 17;
     case "e2m3Dot":
     case "e3m2Dot": return size - size % 3;
     default: return size / scale;
@@ -67,7 +73,7 @@ function inputBytes(kernel, size, scale) {
 }
 
 for (const size of [65536, 1048576]) {
-  const calls = ((fp4Dot || convert || mx || dotLookup || fp16 ? 4 : 32) * 1048576) / size;
+  const calls = ((compactDots || fp4Dot || convert || mx || dotLookup || fp16 ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
     const orders = ["forward", "reverse"];
     const captures = orders.map(order => read(runtime, order, size));

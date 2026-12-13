@@ -349,6 +349,48 @@ The host was on AC power with background VM and desktop activity.
 [Rates for both buffer sizes](results/arm64-mx.jsonl),
 [raw samples and host snapshot](results/arm64-mx.tar.gz).
 
+### Wider loads for compact floating-point dot products
+
+The SIMD dot loop reads eight packed FP4, FP6, or FP8 codes per operand.
+For FP6, a byte shuffle and halfword multiply align the overlapping
+six-bit fields before a common right shift. For FP4, FP6, and E4M3,
+one exact FP32 power-of-two multiply applies the exponent bias for both
+normal and subnormal encodings. E4M3 still selects its reserved NaN
+code separately. The loop adds each four-lane product in its original
+order, including in mixed-format MX blocks.
+
+The M4 Max rates below are MiB/s of the first operand, including scale
+bytes for MX. The roughly 1 MiB buffer setting uses the same inputs and
+SIMD build mode as revision `f9e54b93`.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP6 E2M3 dot | 1,641 (1.43×) | 2,153 (1.44×) | 1,315 (1.37×) |
+| FP8 E4M3 dot | 1,964 (1.42×) | 2,780 (1.46×) | 1,911 (1.41×) |
+| MXFP4 / MXFP8 dot | 1,035 (1.39×) | 1,431 (1.42×) | 1,064 (1.38×) |
+| MXFP6 / MXFP8 dot | 1,545 (1.41×) | 2,081 (1.42×) | 1,496 (1.32×) |
+| MXFP4 / MXFP6 dot | 1,090 (1.39×) | 1,441 (1.40×) | 975 (1.28×) |
+
+All seven measured kernels improved at both sizes. The oracle covers
+all element encodings, four- and eight-value inputs ending at the
+memory boundary, and all 25 MX format pairs with either operand at that
+boundary. The M4 ran on AC with virtualization and indexing in the
+background. [Both sizes](results/arm64-compact-dots.jsonl),
+[raw samples and module hashes](results/arm64-compact-dots.tar.gz).
+
+```sh
+npm run test:float
+root=build/float-formats
+sh corpora/float-formats/build-compact-dots.sh
+sh corpora/json-as/digit-runs/build-wago.sh "$root/compact-dots-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: compact SIMD dot throughput' -- \
+  sh corpora/float-formats/measure.sh "$root/compact-dots-wago/wago" compact-dots
+node corpora/float-formats/report.mjs "$root/compact-dots-results" arm64 compact-dots
+```
+
+Extract the archive and pass its `compact-dots-results` directory to
+the reporter to replay the measured rates.
+
 ### Widen and scale in one pass
 
 `decodeMX` now multiplies the widened values by the shared UE8M0
