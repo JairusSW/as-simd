@@ -98,12 +98,16 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (dst === undefined || !strides.has(dst))
         return 0;
     const neutralUpdate = kind === "neutral-pcm" || kind === "neutral-update";
+    const averageMode = process.env["AS_SIMD_STABLE_AVERAGE"];
+    const value = b.getExpressionInfo(store.value);
+    const average = kind === "neutral-update" && (averageMode === "equal" || averageMode === "rounded") &&
+        value.id === b.BinaryId && [b.AvgrUVecI8x16, b.AvgrUVecI16x8].includes(value.op) &&
+        b.getExpressionId(value.left) === b.LoadId && b.getExpressionId(value.right) === b.LoadId ? averageMode : undefined;
     if (neutralUpdate) {
-        const value = b.getExpressionInfo(store.value);
         const pcm = value.id === b.BinaryId && [b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op);
         const bitmap = value.id === b.BinaryId && [b.AndVec128, b.AndNotVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
             b.getExpressionId(value.left) === b.LoadId && b.getExpressionId(value.right) === b.LoadId;
-        if (!pcm && (kind !== "neutral-update" || !bitmap && bitwiseLoads(store.value, true) !== 3))
+        if (!pcm && !average && (kind !== "neutral-update" || !bitmap && bitwiseLoads(store.value, true) !== 3))
             return 0;
     }
     const fixed = kind === "fixed-point" ? fixedPointMap(m, store.value) : undefined;
@@ -112,11 +116,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const resumableSparse = kind === "resumable-sparse" || neutralUpdate || fixed !== undefined;
     const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;
     const skipUnchanged = kind === "sparse-update" || adaptiveSparse;
-    const update = skipUnchanged && !fixed ? sparseUpdate(store.value, dst, resumableSparse) : undefined;
+    const update = skipUnchanged && !fixed ? sparseUpdate(store.value, dst, resumableSparse, average !== undefined) : undefined;
     if (skipUnchanged && !update && !fixed)
         return 0;
-    const allOnes = fixed?.test === "saturated" || (update !== undefined &&
-        b.getExpressionInfo(store.value).op === b.AndVec128);
+    const allOnes = fixed?.test === "saturated" || (update !== undefined && value.op === b.AndVec128);
     const reads = new Map();
     let loadCount = 0;
     let operations = 0;
@@ -188,10 +191,12 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             valid = m.i32.and(valid, m.i32.or(m.i32.le_u(get(dst), get(src)), m.i64.le_u(end(src, offset), wide(dst))));
         }
     }
+    let aliasMatches;
     if (alias) {
         const matches = (src) => m.i32.eq(get(dst), get(src));
-        valid = m.i32.and(valid, alias.either
-            ? m.i32.or(matches(alias.destination), matches(alias.delta)) : matches(alias.destination));
+        aliasMatches = alias.either ? m.i32.or(matches(alias.destination), matches(alias.delta)) : matches(alias.destination);
+        if (!average)
+            valid = m.i32.and(valid, aliasMatches);
     }
     let aliasCopy;
     if (kind === "neutral-update" && update && reads.size === 3 &&
@@ -259,11 +264,29 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             const deltaInput = deltaPointer === undefined ? change :
                 m.v128.load(i * 16, 1, get(deltaPointer));
             compute.push(m.local.set(slot, deltaInput));
-            deltas.push(slot);
             const delta = m.local.get(slot, b.v128);
             const original = deltaPointer === undefined ? input :
                 m.v128.load(copy.offset, 1, m.copyExpression(copy.ptr));
-            raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op, update.side === "left" ? original : delta, update.side === "left" ? delta : original));
+            if (average) {
+                const prior = raw._BinaryenFunctionAddVar(func, b.v128);
+                const difference = raw._BinaryenFunctionAddVar(func, b.v128);
+                const old = () => m.local.get(prior, b.v128);
+                compute.push(m.local.set(prior, original));
+                let result = raw._BinaryenBinary(m.ptr, op, old(), delta);
+                if (average === "rounded") {
+                    const blended = raw._BinaryenFunctionAddVar(func, b.v128);
+                    compute.push(m.local.set(blended, result));
+                    result = m.local.get(blended, b.v128);
+                }
+                const compare = average === "equal" ? m.local.get(slot, b.v128) : m.copyExpression(result);
+                compute.push(m.local.set(difference, m.v128.xor(old(), compare)));
+                deltas.push(difference);
+                raw._BinaryenStoreSetValue(operation, result);
+            }
+            else {
+                deltas.push(slot);
+                raw._BinaryenStoreSetValue(operation, raw._BinaryenBinary(m.ptr, op, update.side === "left" ? original : delta, update.side === "left" ? delta : original));
+            }
             stores.push(operation);
             continue;
         }
@@ -422,6 +445,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         m.i32.and(minimum, m.i32.le_u(getCount(), m.i32.const(maxBlocks)));
     if (fixed && fixed.source !== dst)
         inRange = m.i32.and(inRange, m.i32.eq(get(dst), get(fixed.source)));
+    if (average && aliasMatches !== undefined)
+        inRange = m.i32.and(inRange, aliasMatches);
     const copySafe = aliasCopy && m.i32.and(m.copyExpression(valid), m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
     if (adaptiveSparse && (update || fixed)) {
         const quarter = () => m.i32.shr_u(getCount(), m.i32.const(2));
@@ -439,7 +464,17 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             };
         }
         else if (deltaPointer !== undefined) {
-            sampleDelta = offset => anyChanged(m, [m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset))], allOnes);
+            const prior = average === "rounded" ? raw._BinaryenFunctionAddVar(func, b.v128) : undefined;
+            sampleDelta = offset => {
+                const other = m.v128.load(0, 1, m.i32.add(get(deltaPointer), offset));
+                if (!average)
+                    return anyChanged(m, [other], allOnes);
+                const input = m.v128.load(0, 1, m.i32.add(get(dst), m.copyExpression(offset)));
+                if (prior === undefined)
+                    return m.v128.any_true(m.v128.xor(input, other));
+                const result = raw._BinaryenBinary(m.ptr, value.op, m.local.get(prior, b.v128), other);
+                return m.v128.any_true(m.v128.xor(m.local.tee(prior, input, b.v128), result));
+            };
         }
         else if (update) {
             const position = raw._BinaryenFunctionAddVar(func, b.i32);
@@ -530,11 +565,11 @@ function sparseOperands(m, expr, update) {
     const other = update.nested === "left" ? inner.right : inner.left;
     return { op: value.op, original: inner[update.nested], delta: m.v128.xor(other, delta) };
 }
-function sparseUpdate(expr, dst, dynamicAlias) {
+function sparseUpdate(expr, dst, dynamicAlias, average) {
     const value = b.getExpressionInfo(expr);
     if (value.id !== b.BinaryId)
         return;
-    const eitherOperand = [b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
+    const eitherOperand = average || [b.AndVec128, b.OrVec128, b.XorVec128, b.AddVecI8x16, b.AddVecI16x8, b.AddVecI32x4, b.AddVecI64x2,
         b.AddSatSVecI8x16, b.AddSatUVecI8x16, b.AddSatSVecI16x8, b.AddSatUVecI16x8].includes(value.op);
     const leftOperand = [b.AndNotVec128, b.SubVecI8x16, b.SubVecI16x8, b.SubVecI32x4, b.SubVecI64x2,
         b.SubSatSVecI8x16, b.SubSatUVecI8x16, b.SubSatSVecI16x8, b.SubSatUVecI16x8].includes(value.op);
@@ -546,6 +581,9 @@ function sparseUpdate(expr, dst, dynamicAlias) {
     };
     const left = source(value.left);
     const right = source(value.right);
+    if (average)
+        return left !== undefined && right !== undefined
+            ? { side: "left", alias: { destination: left, delta: right, either: true } } : undefined;
     if (left === dst)
         return { side: "left" };
     if (eitherOperand && right === dst)
