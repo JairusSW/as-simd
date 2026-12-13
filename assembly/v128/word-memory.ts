@@ -165,6 +165,27 @@ export { v128_swar as lane } from "./fallback";
   return 0x8000000080000000;
 }
 
+@inline function quarterBlendWord<T, Multiply>(a: u64, b: u64): u64 {
+  if (isBoolean<Multiply>()) {
+    const width = sizeof<T>() * 8;
+    const even: u64 = sizeof<T>() == 1 ? 0x00ff00ff00ff00ff : 0x0000ffff0000ffff;
+    const round: u64 = sizeof<T>() == 1 ? 0x0002000200020002 : 0x0000000200000002;
+    // Each wide lane holds 3*a + b + 2 even for maximum input codes.
+    const lo = 3 * (a & even) + (b & even) + round;
+    const hi = 3 * ((a >> width) & even) + ((b >> width) & even) + round;
+    return ((lo >> 2) & even) | ((hi << (width - 2)) & ~even);
+  }
+  const lowBits: u64 = sizeof<T>() == 1 ? 0x0101010101010101 : 0x0001000100010001;
+  // floor((a + b) / 2), followed by ceil((a + mean) / 2).
+  // The half-differences fit their original lanes without carry or borrow.
+  const mean = (a & b) + (((a ^ b) & ~lowBits) >> 1);
+  return (a | mean) - (((a ^ mean) & ~lowBits) >> 1);
+}
+
+@inline export function quarterBlend<T, Multiply>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
+  return publishLanePair<T>(quarterBlendWord<T, Multiply>(aLo, bLo), quarterBlendWord<T, Multiply>(aHi, bHi));
+}
+
 @inline export function unbiasPackedDot<T>(biased: u64, bias: u64): u64 {
   const top = laneTop<T>();
   // The bias is at most the sign bit, which absorbs the lane's borrow.

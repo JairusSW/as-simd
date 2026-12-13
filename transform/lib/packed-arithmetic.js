@@ -215,12 +215,20 @@ function weightedHalf(m, expr, bytes, high) {
     const weighted = b.getExpressionInfo(pair);
     if (weighted.id !== b.BinaryId || weighted.op !== add)
         return;
-    const product = b.getExpressionInfo(weighted.left);
-    if (product.id !== b.BinaryId || product.op !== (bytes ? b.MulVecI16x8 : b.MulVecI32x4))
-        return;
-    const input = integerSplat(m, product.right, width) === 3 ? product.left :
-        integerSplat(m, product.left, width) === 3 ? product.right : 0;
-    return input ? extendedInputs({ ...weighted, left: input }, bytes, false, high) : undefined;
+    const mul = bytes ? b.MulVecI16x8 : b.MulVecI32x4;
+    for (const [candidate, other] of [[weighted.left, weighted.right], [weighted.right, weighted.left]]) {
+        const product = b.getExpressionInfo(candidate);
+        if (product.id !== b.BinaryId || product.op !== mul)
+            continue;
+        const input = integerSplat(m, product.right, width) === 3 ? product.left :
+            integerSplat(m, product.left, width) === 3 ? product.right : 0;
+        if (!input)
+            continue;
+        const inputs = extendedInputs({ ...weighted, left: input, right: other }, bytes, false, high);
+        if (inputs && (candidate === weighted.left || high || inputs.every(x => b.getExpressionId(x) === b.LocalGetId)))
+            return inputs;
+    }
+    return undefined;
 }
 function sameInputs(left, right, repeatedLeft, repeatedRight, commutative) {
     if (b.getExpressionId(repeatedLeft) !== b.LocalGetId ||

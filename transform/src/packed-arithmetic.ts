@@ -215,11 +215,20 @@ function weightedHalf(m: b.Module, expr: number, bytes: boolean, high: boolean):
   if (!pair) return;
   const weighted = b.getExpressionInfo(pair) as b.BinaryInfo;
   if (weighted.id !== b.BinaryId || weighted.op !== add) return;
-  const product = b.getExpressionInfo(weighted.left) as b.BinaryInfo;
-  if (product.id !== b.BinaryId || product.op !== (bytes ? b.MulVecI16x8 : b.MulVecI32x4)) return;
-  const input = integerSplat(m, product.right, width) === 3 ? product.left :
-    integerSplat(m, product.left, width) === 3 ? product.right : 0;
-  return input ? extendedInputs({ ...weighted, left: input }, bytes, false, high) : undefined;
+  const mul = bytes ? b.MulVecI16x8 : b.MulVecI32x4;
+  for (const [candidate, other] of [[weighted.left, weighted.right], [weighted.right, weighted.left]]) {
+    const product = b.getExpressionInfo(candidate) as b.BinaryInfo;
+    if (product.id !== b.BinaryId || product.op !== mul) continue;
+    const input = integerSplat(m, product.right, width) === 3 ? product.left :
+      integerSplat(m, product.left, width) === 3 ? product.right : 0;
+    if (!input) continue;
+    const inputs = extendedInputs({ ...weighted, left: input, right: other }, bytes, false, high);
+    // The generated average evaluates the weighted input first. Only
+    // reorder the original low operands when both are inert local reads.
+    if (inputs && (candidate === weighted.left || high || inputs.every(x => b.getExpressionId(x) === b.LocalGetId)))
+      return inputs;
+  }
+  return undefined;
 }
 
 function sameInputs(

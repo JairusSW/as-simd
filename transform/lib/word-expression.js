@@ -633,6 +633,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
     const wordDifferences = (process.env["AS_SIMD_WORD_ABS_DIFF"] ??
         (tunedWordNarrowing ? "1" : "0")) === "1";
+    const quarterOption = process.env["AS_SIMD_WORD_WEIGHTED_AVERAGE"] ??
+        (tunedWordNarrowing ? "1" : undefined);
+    const wordQuarter = !observableScratch && (quarterOption === "1" || quarterOption === "multiply");
     const saturatingGain = process.env["AS_SIMD_WORD_SATURATING_GAIN"] ??
         (tunedWordNarrowing ? "1" : "0");
     const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
@@ -729,8 +732,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (tunedWordNarrowing ? "1" : "0")) === "1" && /\bnarrow/.test(source.text);
     const widenedSaturation = !observableScratch && (process.env["AS_SIMD_WORD_WIDENED_SATURATION"] ??
         (tunedByteRouting ? "1" : "0")) === "1" && source.text.includes("narrow");
+    const widenedQuarter = wordQuarter && source.text.includes("narrow");
     let foldedWrapping = false;
-    if (widenedGain || wrappingShift || widenedSaturation) {
+    if (widenedGain || wrappingShift || widenedSaturation || widenedQuarter) {
         const folded = new Set();
         for (const fn of functions) {
             const shift = (call) => wordShift(call, injected);
@@ -738,8 +742,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const wrapping = wrappingShift && foldWordNarrowing(fn, injected, operation, laneMethod, shift, { wrapping: true }).wrapping;
             const saturation = widenedSaturation &&
                 foldWordNarrowing(fn, injected, operation, laneMethod, shift, { saturation: true }).saturation;
+            const quarter = widenedQuarter &&
+                foldWordNarrowing(fn, injected, operation, laneMethod, shift, { weighted: true }).weighted;
             foldedWrapping ||= wrapping;
-            if ((gain || wrapping || saturation) && source.statements.includes(fn))
+            if ((gain || wrapping || saturation || quarter) && source.statements.includes(fn))
                 folded.add(fn.name.text);
         }
         if (folded.size && helperMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
@@ -1280,6 +1286,30 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    if (wordQuarter && injected.includes("v128") && (method === "avgr<u8>" || method === "avgr<u16>")) {
+                        const invert = (input) => input instanceof CallExpression && operation(input) === "not" && input.args.length === 1
+                            ? input.args[0] : undefined;
+                        const [a, average] = expr.args;
+                        const inner = invert(average);
+                        if (a instanceof IdentifierExpression && inner instanceof CallExpression &&
+                            laneMethod(inner) === method && inner.args.length === 2) {
+                            const x = invert(inner.args[0]), y = invert(inner.args[1]);
+                            if (x instanceof IdentifierExpression && y instanceof IdentifierExpression &&
+                                (a.text === x.text || a.text === y.text)) {
+                                const left = match(a, bindings);
+                                const right = left && match(a.text === x.text ? y : x, bindings);
+                                if (!left || !right)
+                                    return;
+                                floats?.publish();
+                                const name = "w" + steps.length;
+                                const type = method === "avgr<u8>" ? "u8" : "u16";
+                                const multiply = quarterOption === "multiply" ? "bool" : "i32";
+                                steps.push(`const ${name}lo = ${prefix}.quarterBlend<${type}, ${multiply}>(${left}lo, ${left}hi, ${right}lo, ${right}hi); ` +
+                                    `const ${name}hi = ${prefix}.lane.take_hi();`);
+                                return name;
+                            }
+                        }
+                    }
                     const gainType = (saturatingGain === "1" || saturatingGain === "all") &&
                         /^add_sat<([iu](?:8|16))>$/.exec(method)?.[1];
                     if (gainType) {

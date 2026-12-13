@@ -19,6 +19,7 @@ type NarrowOptions = {
   gains?: boolean;
   wrapping?: boolean;
   saturation?: boolean;
+  weighted?: boolean;
 };
 
 function intrinsic(range: Expression["range"], ns: string, method: string, args: Expression[], type?: string) {
@@ -34,8 +35,8 @@ function intrinsic(range: Expression["range"], ns: string, method: string, args:
 export function foldWordNarrowing(
   fn: FunctionDeclaration, injected: readonly string[], operation: Method, lane: Method, shift: Method,
   options: NarrowOptions,
-): { average: boolean; gain: boolean; wrapping: boolean; saturation: boolean } {
-  let average = false, gain = false, wrapped = false, saturation = false;
+): { average: boolean; gain: boolean; wrapping: boolean; saturation: boolean; weighted: boolean } {
+  let average = false, gain = false, wrapped = false, saturation = false, weighted = false;
   const references = new Map<string, number>();
   walk(fn.body!, expr => {
     if (expr instanceof IdentifierExpression)
@@ -57,7 +58,7 @@ export function foldWordNarrowing(
       const store = expr instanceof CallExpression && operation(expr) === "store" && expr.args.length === 2 &&
         pureAddress(expr.args[0]) ? expr : undefined;
       const value = store ? store.args[1] : statement instanceof ReturnStatement ? statement.value : null;
-      const folded = value && matchNarrowing(value, aliases, references, operation, lane, shift, options);
+      const folded = value && matchNarrowing(value, aliases, references, operation, lane, shift, options, injected);
       aliases.clear();
       if (!folded) continue;
       const { used } = folded;
@@ -71,6 +72,7 @@ export function foldWordNarrowing(
         index -= used.size;
         saturation ||= options.saturation === true;
         wrapped ||= options.wrapping === true;
+        weighted ||= options.weighted === true;
         continue;
       }
       const { bytes, signed, rounding, inputs } = folded;
@@ -115,14 +117,15 @@ export function foldWordNarrowing(
       gain ||= gainFactor !== undefined;
     }
   });
-  return { average, gain, wrapping: wrapped, saturation };
+  return { average, gain, wrapping: wrapped, saturation, weighted };
 }
 
 function matchNarrowing(
   expr: Expression,
   aliases: ReadonlyMap<string, { value: Expression; statement: VariableStatement }>,
   references: ReadonlyMap<string, number>, operation: Method, lane: Method, shift: Method,
-  { averages, differences, gains, wrapping, saturation }: NarrowOptions,
+  { averages, differences, gains, wrapping, saturation, weighted }: NarrowOptions,
+  injected: readonly string[],
 ) {
   const reads = new Map<string, Set<IdentifierExpression>>();
   const used = new Set<Node>();
@@ -212,6 +215,46 @@ function matchNarrowing(
     if (lane(left) !== extend || lane(right) !== extend ||
         !(a instanceof IdentifierExpression) || !(b instanceof IdentifierExpression)) return;
     return { a, b, signed };
+  }
+  if (weighted) {
+    const ns = bytes ? "i8x16" : "i16x8";
+    if (signed || !injected.includes(ns)) return;
+    const two = (value: Expression) =>
+      value instanceof IntegerLiteralExpression && i64_to_f64(value.value) === 2;
+    const add = `add<i${wide}>`;
+    function splat(value: Expression, expected: number): boolean {
+      const op = call(value, false);
+      const n = op?.args[0];
+      if (!op || op.args.length !== 1 || lane(op) !== `splat<i${wide}>` ||
+          !(n instanceof IntegerLiteralExpression) || i64_to_f64(n.value) !== expected) return false;
+      call(value);
+      return true;
+    }
+    function half(value: Expression, part: string) {
+      const shr = call(value);
+      if (!shr || shift(shr) !== `shr<u${wide}>` || shr.args.length !== 2 || !two(shr.args[1])) return;
+      const rounded = pair(shr.args[0], add);
+      if (!rounded) return;
+      const sum = splat(rounded[1], 2) ? rounded[0] : splat(rounded[0], 2) ? rounded[1] : undefined;
+      const terms = sum && pair(sum, add);
+      if (!terms) return;
+      for (const [product, other] of [terms, [terms[1], terms[0]]]) {
+        const factor = pair(product, `mul<i${wide}>`);
+        if (!factor) continue;
+        const input = splat(factor[1], 3) ? factor[0] : splat(factor[0], 3) ? factor[1] : undefined;
+        const inputs = input && operands([input, other], part);
+        if (inputs && !inputs.signed) return inputs;
+      }
+      return undefined;
+    }
+    const low = half(root.args[0], "low"), high = low && half(root.args[1], "high");
+    if (!low || !high || low.a.text !== high.a.text || low.b.text !== high.b.text ||
+        !privateAliases() || reads.has(low.a.text) || reads.has(low.b.text)) return;
+    const not = (expr: Expression) => intrinsic(root.range, "v128", "not", [expr]);
+    const average = (a: Expression, b: Expression) => intrinsic(root.range, ns, "avgr_u", [a, b]);
+    // Reuse the corresponding rounded-average identity in the word builder.
+    const a = Node.createIdentifierExpression(low.a.text, low.a.range);
+    return { replacement: average(low.a, not(average(not(a), not(low.b)))), used };
   }
   if (saturation) {
     const left = call(root.args[0]), right = call(root.args[1]);

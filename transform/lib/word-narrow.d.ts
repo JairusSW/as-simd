@@ -6,11 +6,13 @@ type NarrowOptions = {
     gains?: boolean;
     wrapping?: boolean;
     saturation?: boolean;
+    weighted?: boolean;
 };
 export declare function foldWordNarrowing(fn: FunctionDeclaration, injected: readonly string[], operation: Method, lane: Method, shift: Method, options: NarrowOptions): {
     average: boolean;
     gain: boolean;
     wrapping: boolean;
     saturation: boolean;
+    weighted: boolean;
 };
 export {};
