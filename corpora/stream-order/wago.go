@@ -500,6 +500,9 @@ func main() {
 		case "float-formats-dot":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Dot", "e3m2Dot", "e4m3Dot", "e5m2Dot", "fp16Dot", "bf16Dot"}
+		case "float-formats-fp16":
+			profiles = []string{"prior", "packed"}
+			kernels = []string{"fp16Decode", "fp16Dot"}
 		case "float-formats-dot-lookup":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Dot", "e3m2Dot", "e4m3Dot", "e5m2Dot", "bf16Dot"}
@@ -698,7 +701,7 @@ func main() {
 	calls := 33554432 / length
 	if len(os.Args) == 6 && (os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "float-formats-convert" ||
 		os.Args[5] == "float-formats-lookup" || os.Args[5] == "float-formats-mx" ||
-		os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup") {
+		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup") {
 		calls = 4194304 / length
 	}
 	if value := os.Getenv("AS_SIMD_COHORT_ROUND_BYTES"); value != "" && len(os.Args) == 6 && (os.Args[5] == "current-cohort" || os.Args[5] == "word-scratch-cohort") {

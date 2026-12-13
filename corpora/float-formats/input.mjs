@@ -8,6 +8,15 @@ for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;
   state ^= state >>> 17;
   state ^= state << 5;
+  if (fixture === "fp16") {
+    for (let lane = 0; lane < 2; ++lane) {
+      const code = (state >>> (lane * 16)) & 0xffff;
+      // Keep signs, subnormals, and the full finite exponent range.
+      const finite = (code & 0x7c00) === 0x7c00 ? code ^ 0x0400 : code;
+      input.writeUInt16LE(finite, offset + lane * 2);
+    }
+    continue;
+  }
   if (fixture === "mx") {
     // Use finite raw FP8 codes and modest scales throughout both spans.
     for (let i = 0; i < 4; ++i) {

@@ -389,3 +389,54 @@ power with background compilation and VM activity.
 [Standalone rates](results/arm64-dot-lookup.jsonl),
 [MX rates](results/arm64-mx-lookup.jsonl),
 [raw samples and host snapshots](results/arm64-dot-lookup.tar.gz).
+
+### Binary16 widening for decode and dot products
+
+The binary16 decoder shifts the magnitude into the binary32 exponent
+and fraction fields. Multiplication by the exact binary32 value
+(2^{112}) then converts every finite value exactly, including the
+half-precision subnormals. Separate integer handling restores the
+sign, preserves infinities, and preserves the sign and payload of
+quieted NaNs in the decoded output. Dot products retain four FP32
+partial sums and their original reduction order.
+
+The oracle checks every 16-bit encoding in standalone decoding,
+bulk decoding, and a dot with a multiplicative identity. It also
+checks format boundaries, exact partial tails, and all 25 mixed
+OCP MX dot pairs in native SIMD and both SIMD-free build modes.
+
+The benchmark uses a reproducible finite binary16 fixture with both
+signs, subnormals, and the full finite exponent range. Both module
+orders run at phase zero. Rates count packed source bytes for one
+operand and compare the same build mode with revision `6ba5fee1`.
+
+```sh
+npm run test:float
+sh corpora/float-formats/build-fp16.sh
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/fp16-wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: binary16 widening throughput' -- sh -eu -c '
+root=build/float-formats
+for profile in fp16-simd fp16-swar; do
+  sh corpora/float-formats/measure.sh "$root/fp16-wago-build/wago" "$profile"
+  node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+done
+'
+```
+
+At the larger buffer size on M4 Max, the values below are MiB/s of
+packed input with speedup over the previous implementation. Decode
+reads 512 KiB and dot reads 1 MiB per operand.
+
+| Operation | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| SIMD decode | 6,116 (1.41×) | 8,941 (1.39×) | 6,265 (1.43×) |
+| SIMD dot | 3,818 (1.38×) | 5,070 (1.33×) | 3,846 (1.38×) |
+| SIMD-free decode | 4,718 (1.75×) | 5,655 (1.98×) | 2,667 (1.36×) |
+| SIMD-free dot | 2,379 (1.60×) | 3,024 (2.06×) | 1,607 (1.28×) |
+
+All 24 comparisons improved. The M4 ran on AC power with background
+virtualization and indexing. To replay, extract the raw archive and
+point the report command at the extracted capture directories.
+[SIMD results](results/arm64-fp16-simd.jsonl),
+[SIMD-free results](results/arm64-fp16-swar.jsonl),
+[raw samples and host snapshots](results/arm64-fp16.tar.gz).

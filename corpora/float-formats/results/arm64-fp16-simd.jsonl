@@ -1,0 +1,12 @@
+{"arch":"arm64","engine":"V8","kernel":"fp16Decode","bytes":32768,"prior":4393.025956415001,"packed":6031.80196338055,"speedup":1.3730403651661776}
+{"arch":"arm64","engine":"V8","kernel":"fp16Dot","bytes":65536,"prior":2792.669105756123,"packed":3828.6473593260184,"speedup":1.3709634812927118}
+{"arch":"arm64","engine":"JavaScriptCore","kernel":"fp16Decode","bytes":32768,"prior":6342.611815171097,"packed":8607.616233276038,"speedup":1.357109103332984}
+{"arch":"arm64","engine":"JavaScriptCore","kernel":"fp16Dot","bytes":65536,"prior":3684.5979129368247,"packed":4917.419438163657,"speedup":1.3345878042481456}
+{"arch":"arm64","engine":"Wago","kernel":"fp16Decode","bytes":32768,"prior":4138.38093686781,"packed":5778.028543398626,"speedup":1.396205093620938}
+{"arch":"arm64","engine":"Wago","kernel":"fp16Dot","bytes":65536,"prior":2774.0710953155854,"packed":3802.68125921781,"speedup":1.37079444922633}
+{"arch":"arm64","engine":"V8","kernel":"fp16Decode","bytes":524288,"prior":4326.051562909403,"packed":6115.546247978224,"speedup":1.4136554220508017}
+{"arch":"arm64","engine":"V8","kernel":"fp16Dot","bytes":1048576,"prior":2771.2606940250007,"packed":3818.2996655734582,"speedup":1.377820453270937}
+{"arch":"arm64","engine":"JavaScriptCore","kernel":"fp16Decode","bytes":524288,"prior":6441.031920324798,"packed":8940.518240359932,"speedup":1.38805681309356}
+{"arch":"arm64","engine":"JavaScriptCore","kernel":"fp16Dot","bytes":1048576,"prior":3798.647699403395,"packed":5070.411689291082,"speedup":1.334793876801849}
+{"arch":"arm64","engine":"Wago","kernel":"fp16Decode","bytes":524288,"prior":4373.7303636063325,"packed":6264.682904644,"speedup":1.4323431907856556}
+{"arch":"arm64","engine":"Wago","kernel":"fp16Dot","bytes":1048576,"prior":2797.343314183371,"packed":3845.9563629951494,"speedup":1.3748603339086036}
