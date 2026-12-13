@@ -97,6 +97,10 @@ operations, and separate multiply and add in vector bodies and
 scalar tails. The MXFP4 cases cover signed halfway rounding,
 subnormal output at the smallest UE8M0 scale, non-finite inputs,
 NaN blocks, and cancellation across large block products.
+The MX conversion fixture checks both scaling policies across all five
+formats, including signed quantization midpoints and the neighbors of
+exponent-adjustment thresholds throughout the binary32 range.
+The same independent oracle supplies the expected scale and payload bytes.
 
 ```sh
 out=build/float-formats
@@ -104,8 +108,10 @@ set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm"
 bun corpora/float-formats/check.mjs "$@"
 bun corpora/float-formats/check-mx.mjs "$@"
 AS_SIMD_FLOAT_VECTORS="$out/conversions.json" node corpora/float-formats/check.mjs "$out/scalar.wasm"
+AS_SIMD_MX_VECTORS="$out/mx-conversions.json" node corpora/float-formats/check-mx.mjs "$out/scalar.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-formats/check-wago.go
 "$out/wago-float/wago" "$out/conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/grouped.wasm"
+"$out/wago-float/wago" "$out/mx-conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/grouped.wasm"
 ```
 
 ## Benchmark

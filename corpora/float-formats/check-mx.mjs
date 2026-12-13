@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+
+const vectorPath = process.env.AS_SIMD_MX_VECTORS;
+const vectors = [];
 
 const formats = [
   { width: 4, exp: 2, mant: 1, bias: 1, maxExp: 2, last: 7 },
@@ -68,7 +71,9 @@ function blockDot(a, b, aFormat, bFormat) {
   return f(f(lanes[0] + lanes[1]) + f(lanes[2] + lanes[3]));
 }
 
-for (const path of process.argv.slice(2)) {
+const paths = process.argv.slice(2);
+if (vectorPath) assert.equal(paths.length, 1, "generate the Wago fixture from one reference run");
+for (const path of paths) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
@@ -76,6 +81,15 @@ for (const path of process.argv.slice(2)) {
   const src = base, dst = src + 1027, a = dst + 4099, b = a + 1027, aScales = b + 1027, bScales = aScales + 33;
   const data = new DataView(api.memory.buffer);
   const raw = new Uint8Array(api.memory.buffer);
+  function record(method, format, scales, expected, blocks = 1) {
+    if (!vectorPath) return;
+    vectors.push({
+      method, args: [blocks, format],
+      input: Buffer.from(raw.subarray(src, src + 128 * blocks)).toString("base64"),
+      expected: Buffer.from(expected).toString("base64"),
+      scales: Buffer.from(scales).toString("base64"),
+    });
+  }
   for (let code = 0; code < 256; ++code) assert.equal(api.decodeE8M0(code), scaleValue(code));
 
   for (const [id, format] of formats.entries()) {
@@ -93,20 +107,20 @@ for (const path of process.argv.slice(2)) {
     ];
     cases.flat().forEach((value, i) => data.setFloat32(src + 4 * i, value, true));
     raw.fill(0x6d, a - 1, a + stride * cases.length + 1);
-    api.encodeMX(a, aScales, src, cases.length, id);
-    for (const [i, values] of cases.entries()) {
-      const [scale, codes] = blockCodes(values, format);
-      assert.equal(raw[aScales + i], scale, format.width + " " + i);
-      assert.deepEqual(raw.slice(a + stride * i, a + stride * (i + 1)), pack(codes, format.width));
-    }
-    assert.equal(raw[a - 1], 0x6d);
-    assert.equal(raw[a + stride * cases.length], 0x6d);
-
-    api.encodeMXAdjusted(a, aScales, src, cases.length, id);
-    for (const [i, values] of cases.entries()) {
-      const [scale, codes] = blockCodes(values, format, true);
-      assert.equal(raw[aScales + i], scale, `adjusted format ${id}, block ${i}`);
-      assert.deepEqual(raw.slice(a + stride * i, a + stride * (i + 1)), pack(codes, format.width));
+    for (const adjusted of [false, true]) {
+      const method = adjusted ? "encodeMXAdjusted" : "encodeMX";
+      const expected = new Uint8Array(stride * cases.length);
+      const scales = cases.map((values, i) => {
+        const [scale, codes] = blockCodes(values, format, adjusted);
+        expected.set(pack(codes, format.width), stride * i);
+        return scale;
+      });
+      api[method](a, aScales, src, cases.length, id);
+      assert.deepEqual(raw.slice(aScales, aScales + cases.length), Uint8Array.from(scales), method + " scales, format " + id);
+      assert.deepEqual(raw.slice(a, a + expected.length), expected, method + " codes, format " + id);
+      assert.equal(raw[a - 1], 0x6d);
+      assert.equal(raw[a + expected.length], 0x6d);
+      record(method, id, scales, expected, cases.length);
     }
 
     // Check both adjustment transitions and their neighboring binary32
@@ -126,6 +140,7 @@ for (const path of process.argv.slice(2)) {
           api.encodeMXAdjusted(a, aScales, src, 1, id);
           assert.equal(raw[aScales], scale, `adjusted format ${id}, exponent ${exponent}, offset ${delta}`);
           assert.deepEqual(raw.slice(a, a + stride), pack(codes, format.width));
+          record("encodeMXAdjusted", id, [scale], pack(codes, format.width));
         }
       }
     }
@@ -173,6 +188,7 @@ for (const path of process.argv.slice(2)) {
         api.encodeMX(a, aScales, src, 1, id);
         assert.equal(raw[aScales], scale);
         assert.deepEqual(raw.slice(a, a + stride), pack(codes, format.width));
+        record("encodeMX", id, [scale], pack(codes, format.width));
       }
     }
 
@@ -280,3 +296,4 @@ for (const path of process.argv.slice(2)) {
   assert.throws(() => api.mxBlockBytes(6), WebAssembly.RuntimeError);
   console.log(path + " matched UE8M0, both MX scaling policies, and all 25 MX floating-point dot pairs.");
 }
+if (vectorPath) writeFileSync(vectorPath, JSON.stringify(vectors));

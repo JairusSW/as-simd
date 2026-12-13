@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -15,6 +16,7 @@ type conversion struct {
 	Method          string
 	Args            []uint64
 	Input, Expected []byte
+	Scales          []byte
 }
 
 func must(err error) {
@@ -54,20 +56,26 @@ func checkModule(rt *wago.Runtime, path string, vectors []conversion) {
 	instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 	must(err)
 	defer instance.Close()
-	var inputSize, outputSize int
+	var inputSize, outputSize, scaleSize int
 	for _, vector := range vectors {
 		inputSize = max(inputSize, len(vector.Input))
 		outputSize = max(outputSize, len(vector.Expected))
+		scaleSize = max(scaleSize, len(vector.Scales))
 	}
-	base, err := instance.Invoke("__new", uint64(inputSize+outputSize+1024), 1)
+	base, err := instance.Invoke("__new", uint64(inputSize+outputSize+scaleSize+1024), 1)
 	must(err)
 	_, err = instance.Invoke("__pin", base[0])
 	must(err)
 	src := base[0] + 1
 	dst := src + uint64(inputSize) + 2
+	scales := dst + uint64(outputSize) + 1
 	for i, vector := range vectors {
 		writeMemory(instance, src, vector.Input)
-		args := append([]uint64{dst, src}, vector.Args...)
+		args := []uint64{dst, src}
+		if len(vector.Scales) > 0 {
+			args = []uint64{dst, scales, src}
+		}
+		args = append(args, vector.Args...)
 		_, err = instance.Invoke("__setArgumentsLength", uint64(len(args)))
 		must(err)
 		_, err = instance.Invoke(vector.Method, args...)
@@ -77,6 +85,13 @@ func checkModule(rt *wago.Runtime, path string, vectors []conversion) {
 			if got := actual[offset]; got != want {
 				panic(fmt.Sprintf("%s case %d %s %v byte %d: got %#02x, want %#02x",
 					path, i, vector.Method, vector.Args, offset, got, want))
+			}
+		}
+		if len(vector.Scales) > 0 {
+			actual := readMemory(instance, scales, len(vector.Scales))
+			if !bytes.Equal(actual, vector.Scales) {
+				panic(fmt.Sprintf("%s case %d %s %v scale bytes: got %x, want %x",
+					path, i, vector.Method, vector.Args, actual, vector.Scales))
 			}
 		}
 	}
