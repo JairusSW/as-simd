@@ -9,6 +9,14 @@ export enum FloatFormat {
   BF16,
 }
 
+@inline export function fp4FloatBits(code: u32): u32 {
+  // The two lookup constants contain the upper bytes of the binary32 magnitude.
+  const shift = (code & 7) << 3;
+  const low = u32(0xc0804000c0800000 >> shift) & 255;
+  const high = u32(0x404040403f3f3f00 >> shift) & 255;
+  return (code & 8) << 28 | high << 24 | low << 16;
+}
+
 @inline export function floatBits(format: FloatFormat): i32 {
   switch (format) {
     case FloatFormat.E2M1: return 4;
@@ -45,7 +53,7 @@ export enum FloatFormat {
 /** Decode a right-aligned interchange code. Bits above the format width are ignored. */
 @inline export function decodeFloat(code: u16, format: FloatFormat): f32 {
   switch (format) {
-    case FloatFormat.E2M1: return decode(code, 2, 1, 1, 0);
+    case FloatFormat.E2M1: return reinterpret<f32>(fp4FloatBits(code));
     case FloatFormat.E2M3: return decode(code, 2, 3, 1, 0);
     case FloatFormat.E3M2: return decode(code, 3, 2, 3, 0);
     case FloatFormat.E4M3FN: return decode(code, 4, 3, 7, 1);

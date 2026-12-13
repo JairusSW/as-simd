@@ -1,10 +1,10 @@
-import { FloatFormat, decodeFloat, encodeFloat, floatBits } from "./formats";
+import { FloatFormat, decodeFloat, encodeFloat, floatBits, fp4FloatBits } from "./formats";
 
 /** Convert packed little-endian interchange values to FP32. */
 export function decodeFloats(dst: usize, src: usize, count: usize, format: FloatFormat): void {
   const width = floatBits(format);
-  if (width == 16) {
-    if (ASC_FEATURE_SIMD && format == FloatFormat.BF16) {
+  if (format == FloatFormat.BF16) {
+    if (ASC_FEATURE_SIMD) {
       while (count >= 8) {
         const packed = v128.load(src);
         const low = i32x4.shl(i32x4.extend_low_i16x8_u(packed), 16);
@@ -16,13 +16,28 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
         count -= 8;
       }
     }
+    while (count >= 2) {
+      const packed = load<u32>(src);
+      const absolute = packed & 0x7fff7fff;
+      // A magnitude above infinity carries into its lane guard bit.
+      const quiet = ((absolute + 0x007f007f) & 0x80008000) >> 9;
+      const words = packed | quiet;
+      store<u64>(dst, (u64(words & 0xffff) << 16) | (u64(words & 0xffff0000) << 32));
+      src += 4;
+      dst += 8;
+      count -= 2;
+    }
+    if (count != 0) store<f32>(dst, decodeFloat(load<u16>(src), FloatFormat.BF16));
+    return;
+  }
+  if (width == 16) {
     for (let i: usize = 0; i < count; ++i)
       store<f32>(dst + 4 * i, decodeFloat(load<u16>(src + 2 * i), format));
     return;
   }
 
-  if (ASC_FEATURE_SIMD && format == FloatFormat.E2M1) {
-    while (count >= 16) {
+  if (format == FloatFormat.E2M1) {
+    if (ASC_FEATURE_SIMD) while (count >= 16) {
       const input = v128.load64_zero(src);
       const low = v128.and(input, i8x16.splat(15));
       const high = i8x16.shr_u(input, 4);
@@ -41,6 +56,15 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
       dst += 64;
       count -= 16;
     }
+    while (count >= 2) {
+      const word = load<u8>(src);
+      store<u64>(dst, u64(fp4FloatBits(word)) | (u64(fp4FloatBits(word >> 4)) << 32));
+      ++src;
+      dst += 8;
+      count -= 2;
+    }
+    if (count != 0) store<u32>(dst, fp4FloatBits(load<u8>(src)));
+    return;
   }
 
   const bytes = usize(width >> 1);

@@ -6,14 +6,17 @@ import { join } from "node:path";
 const out = "build/float-formats";
 const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
+const swar = process.argv[4] === "swar";
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputHash = hash(join(out, "input.bin"));
-const profiles = ["plain", "simd"];
-const hashes = profiles.map(profile => hash(join(out, "bench", profile + ".wasm")));
+const profiles = swar ? ["prior", "swar"] : ["plain", "simd"];
+const hashes = profiles.map(profile => hash(join(out, swar ? "decode" : "bench", profile + ".wasm")));
 const divisor = new Map([
   ["fp4Dot", 1], ["fp4Decode", 8], ["bf16Decode", 2], ["bf16Encode", 1],
   ["fp32Dot", 1], ["fp64Dot", 1],
 ]);
+if (swar)
+  for (const key of divisor.keys()) if (!key.endsWith("Decode")) divisor.delete(key);
 function median(samples) {
   assert.equal(samples.length, 9);
   assert.ok(samples.every(value => value > 0 && Number.isFinite(value)));
@@ -55,8 +58,10 @@ for (const size of [65536, 1048576]) {
         });
         return 1000 * size * calls / (scale * 1048576 * Math.sqrt(times[0] * times[1]));
       });
-      const [scalar, simd] = rates;
-      console.log(JSON.stringify({ arch, engine, kernel, bytes: size / scale, scalar, simd, speedup: simd / scalar }));
+      const [baseline, candidate] = rates;
+      const throughputs = swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
+      console.log(JSON.stringify({ arch, engine, kernel, bytes: size / scale,
+        ...throughputs, speedup: candidate / baseline }));
     }
   }
 }

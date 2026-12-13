@@ -32,7 +32,7 @@ with ties to even. FP4 and FP6 have no NaN encoding and map NaN
 inputs to positive zero. NaNs in formats that can represent them
 are returned as quiet NaNs. The FP8 `saturate` argument selects
 the conversion policy for overflow and infinity. These are unscaled
-interchange values. [OCP MX specification](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf), [OCP FP8 specification](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-0-2023-12-01-pdf-1).
+interchange values. [OCP MX specification](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf), [OCP FP8 specification](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-0-2023-12-01-pdf-1), [BF16 format reference](https://docs.riscv.org/reference/isa/extensions/bf16min/_attachments/riscv-bfloat16.pdf).
 
 `encodeFloats` and `decodeFloats` operate on buffers with an element
 count. Compact encodings are bit-packed in little-endian order, with
@@ -80,7 +80,7 @@ as many bytes respectively.
 
 ### Initial ARM64 results
 
-M4 Max throughput in MiB/s. FP4 decode reads 128 KiB per call and
+M4 Max throughput in MiB/s at `c691d5ce`. FP4 decode reads 128 KiB per call and
 BF16 decode reads 512 KiB. The other kernels read 1 MiB per input.
 Values give scalar followed by SIMD throughput.
 
@@ -91,3 +91,29 @@ Values give scalar followed by SIMD throughput.
 | Wago | 542 → 11,874 | 218 → 1,877 | 1,867 → 10,882 | 4,804 → 15,166 | 11,902 → 21,236 | 19,890 → 21,983 |
 
 [Both buffer sizes](results/arm64.jsonl), [raw samples and host snapshot](results/arm64.tar.gz).
+
+### SIMD-free FP4 and BF16 decoding
+
+The FP4 decoder uses a packed byte lookup and widens two nibbles per
+output store. The BF16 decoder widens two words together and sets the
+quiet bit using one packed carry test. Both retain a single-value tail.
+The following M4 Max rates compare two SIMD-free builds directly.
+
+| Runtime | FP4, prior → SWAR (MiB/s) | BF16, prior → SWAR (MiB/s) |
+| --- | ---: | ---: |
+| V8 | 266 → 750 | 2,468 → 7,373 |
+| JavaScriptCore | 258 → 999 | 3,679 → 7,564 |
+| Wago | 221 → 576 | 1,849 → 5,457 |
+
+The table uses 128 KiB of FP4 and 512 KiB of BF16 input. The proof
+also covers 8 KiB of FP4 and 32 KiB of BF16.
+[Paired rates](results/arm64-swar.jsonl), [raw samples](results/arm64-swar.tar.gz).
+
+```sh
+npm run test:float
+sh corpora/float-formats/build-decode.sh
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float decoders' -- \
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago swar
+node corpora/float-formats/report.mjs build/float-formats/swar-results arm64 swar
+```
