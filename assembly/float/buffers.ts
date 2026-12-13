@@ -1,4 +1,5 @@
 import { FloatFormat, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
+import { smallFloatTable } from "./tables";
 import { encodeFourFloats, loadFourFloats, quietNaNs } from "./vector";
 
 /** Convert packed little-endian interchange values to FP32. */
@@ -74,9 +75,14 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
 @inline function decodeGroups(dst: usize, src: usize, count: usize, format: FloatFormat): void {
   const width = floatBits(format);
   const bytes = usize(width >> 1);
+  const table = !ASC_FEATURE_SIMD && width < 16 ? smallFloatTable(format) : 0;
   while (count >= 4) {
     if (ASC_FEATURE_SIMD) v128.store(dst, loadFourFloats(src, format, true));
-    else {
+    else if (width < 16) {
+      const word = u32(loadFourCodes(src, width));
+      store<u64>(dst, decodePair(word, width, table));
+      store<u64>(dst, decodePair(word >> (2 * width), width, table), 8);
+    } else {
       const word = loadFourCodes(src, width);
       store<f32>(dst, decodeFloat(u16(word), format));
       store<f32>(dst, decodeFloat(u16(word >> width), format), 4);
@@ -95,6 +101,19 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
     for (let i = 0; i < i32(count); ++i)
       store<f32>(dst + usize(4 * i), decodeFloat(u16(word >> (i * width)), format));
   }
+}
+
+@inline function decodePair(codes: u32, width: i32, table: usize): u64 {
+  const lo = lookupFloatBits(codes, width, table);
+  const hi = lookupFloatBits(codes >> width, width, table);
+  return u64(lo) | (u64(hi) << 32);
+}
+
+@inline function lookupFloatBits(code: u32, width: i32, table: usize): u32 {
+  const signBit = 1 << (width - 1);
+  const magnitude = code & (signBit - 1);
+  const sign = (code & signBit) << (32 - width);
+  return (u32(load<u16>(table + 2 * usize(magnitude))) << 16) | sign;
 }
 
 /** Encode FP32 to packed little-endian interchange values. Tail padding is zero. */
