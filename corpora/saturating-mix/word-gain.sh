@@ -3,7 +3,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
 action=$2
-suite=word-gain
+suite=${AS_SIMD_GAIN_SUITE:-word-gain}
+case "$suite" in word-gain|word-widened-gain) ;; *) exit 2 ;; esac
 root="build/$suite"
 case "$action" in
   build)
@@ -11,10 +12,11 @@ case "$action" in
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
       for profile in plain polyfill control hand auto default; do
-        src=corpora/saturating-mix/word-gain.ts
+        src="corpora/saturating-mix/$suite.ts"
         simd=--disable
         fold=0
         optimize=1
+        widen=0
         set -- --transform ./transform
         case "$profile" in
           plain) simd=--enable; set -- ;;
@@ -22,13 +24,18 @@ case "$action" in
           hand) src=corpora/saturating-mix/word-gain-hand.ts; set -- ;;
           auto) fold=all ;;
         esac
+        if [ "$suite" = word-widened-gain ]; then
+          if [ "$profile" = default ]; then continue; fi
+          fold=1
+          if [ "$profile" = auto ]; then widen=1; fi
+        fi
         if [ "$profile" = default ]; then
           unset AS_SIMD_WORD_SATURATING_GAIN
           if [ "$arch" != arm64 ]; then continue; fi
         else
           export AS_SIMD_WORD_SATURATING_GAIN="$fold"
         fi
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_WORD_WIDENED_GAIN="$widen" \
           node_modules/.bin/asc "$src" --config none "$simd" simd \
           --exportRuntime -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         if [ "$profile" != plain ]; then
@@ -39,9 +46,27 @@ case "$action" in
         echo "The packed gain optimizer made no change for $arch/$engine." >&2
         exit 1
       fi
-      node corpora/saturating-mix/word-gain-check.mjs "$dir" "$arch"
+      check=$arch
+      if [ "$suite" = word-widened-gain ]; then check=widened; fi
+      node corpora/saturating-mix/word-gain-check.mjs "$dir" "$check"
       node corpora/stream-order/traps.mjs --large-groups "$dir/plain.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      if [ "$suite" = word-widened-gain ] && [ "$arch" = arm64 ]; then
+        (
+          unset AS_SIMD_WORD_WIDENED_GAIN AS_SIMD_WORD_SATURATING_GAIN
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/saturating-mix/$suite.ts" \
+            --config none --disable simd -O3 --exportRuntime --transform ./transform -o "$dir/default.wasm"
+        )
+        cmp "$dir/default.wasm" "$dir/auto.wasm"
+      fi
     done
+    if [ "$suite" = word-widened-gain ]; then
+      for fold in 0 1; do
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_WORD_WIDENED_GAIN="$fold" node_modules/.bin/asc \
+          corpora/saturating-mix/word-widened-gain-live.ts --config none --disable simd -O3 --exportRuntime \
+          --transform ./transform -o "$root/live-$fold.wasm"
+      done
+      cmp "$root/live-0.wasm" "$root/live-1.wasm"
+    fi
     ;;
   measure)
     export AS_SIMD_BUFFER_PHASE=0

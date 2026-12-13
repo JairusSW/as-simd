@@ -108,3 +108,49 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed saturating gain thro
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
   build/twitter.min.json "$root/results/$arch"
 ```
+
+## Widened gains without SIMD
+
+The SIMD-free transform also recognizes the original widen,
+scale, and saturating-narrow pattern. A matched gain of 2, 3,
+or 4 becomes saturating addition before the fallback allocates
+intermediate vectors. The rule checks both halves and accepts
+constant shifts, literal multipliers, and named splats. Private
+constant aliases may be eliminated. Live aliases and programs
+that read fallback scratch words keep the wider operations.
+Straight-line helpers that match can be expanded into the
+packed store at the caller.
+
+At 1 MiB on M4 Max, throughput in input MiB/s was:
+
+| Kernel | V8 native / packed | JavaScriptCore native / packed | Wago native / packed |
+| --- | ---: | ---: | ---: |
+| PCM ×2 | 37,940 / 12,424 | 37,008 / 14,487 | 23,284 / 10,782 |
+| PCM ×4 | 38,086 / 9,426 | 43,211 / 10,633 | 24,376 / 8,728 |
+| Luma ×2 | 38,717 / 20,964 | 37,903 / 22,011 | 24,442 / 14,658 |
+| Luma ×4 | 29,216 / 18,298 | 38,606 / 18,787 | 18,594 / 13,165 |
+
+The previous SIMD-free transform still allocated intermediate
+vectors for these sources. The new lowering improved 79–274×
+over it across both sizes. In direct comparisons against the
+handwritten SWAR source, the PCM and ×4 luma kernels gained
+9–69%. The ×2 luma kernel reached 91–96% of handwritten
+throughput. The host was on AC with background activity.
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/word-widened-gain
+export AS_SIMD_GAIN_SUITE=word-widened-gain
+sh corpora/saturating-mix/word-gain.sh "$arch" build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: widened SIMD-free gain throughput' -- \
+  sh corpora/saturating-mix/word-gain.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+  build/twitter.min.json "$root/results/$arch"
+```
+
+Replay the capture by passing the archive's extracted
+`results/arm64` directory to the report command.
+[All comparisons](word-widened-gain-results/arm64.jsonl),
+[raw samples and module hashes](word-widened-gain-results/arm64.tar.gz).
