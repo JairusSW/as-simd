@@ -157,7 +157,7 @@ Use the host's handoff interval between engine runs where required.
 Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
 without replacing the modules used for the archived run.
 
-To verify the archived native-SIMD numbers, replay the timing samples.
+To verify the archived native SIMD and SWAR qualification numbers, replay the timing samples.
 The verifier reads each capture's revision from its saved summary, builds
 both target architectures as needed in temporary detached worktrees, and
 compares the recomputed summaries. It checks the original Wasm hashes,
@@ -298,6 +298,11 @@ with optimizer rewrites disabled. Each `swar-<engine>` module enables the
 optimizer with SIMD disabled. The ordinary as-simd build uses the engine's
 SIMD-enabled optimizer profile, including mixed GP/SIMD schedules where
 selected. All 24 source programs are shared between these configurations.
+
+For new SWAR-inclusive captures, use `AS_SIMD_COHORT_ROUND_BYTES=4194304`
+for both measuring and reporting. Direct polyfill timing dominates this
+sweep. The shorter round still exercises each 1 MiB input four times,
+and archived captures retain their original round size when replayed.
 
 The report adds the direct polyfill and optimized SWAR rates, plus
 `vsPolyfill` for the SIMD-enabled profile and `swarVsPolyfill` for the

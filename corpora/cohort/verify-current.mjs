@@ -15,6 +15,9 @@ const cases = [
     arch: "arm64", phase: 0, engine, receipts: join(archive, "equal-input-default", "arm64"),
   })),
   ...engines.map(engine => ({
+    arch: "arm64", phase: 0, engine, receipts: join(archive, "extrema-borrow", "arm64"),
+  })),
+  ...engines.map(engine => ({
     arch: "x64", engine,
     receipts: join(archive, "deployment", engine === "wago" ? "ryzen-wago-current" : "a4da7f94", "x64"),
   })),
@@ -29,7 +32,8 @@ const dependencies = resolve("node_modules");
 
 for (const { arch, phase, engine, receipts } of cases) {
   const saved = records(readFileSync(join(receipts, `${engine}-summary.jsonl`), "utf8"));
-  const { commit } = saved[0];
+  const { commit, roundBytes } = saved[0];
+  const swar = saved[0].summary.swar !== undefined;
   assert.match(commit, /^[0-9a-f]{40}$/);
   assert.equal(git("rev-parse", `${commit}^{commit}`), commit);
   for (const record of saved) {
@@ -37,25 +41,30 @@ for (const { arch, phase, engine, receipts } of cases) {
     assert.equal(record.arch, arch);
     assert.equal(record.engine, engine);
     assert.equal(record.bufferPhase, phase);
+    assert.equal(record.roundBytes, roundBytes);
+    assert.equal(record.summary.swar !== undefined, swar);
   }
   const key = join(commit, arch);
   if (!captures.has(key)) captures.set(key, []);
-  captures.get(key).push({ arch, commit, phase, engine, receipts, saved });
+  captures.get(key).push({ arch, commit, phase, engine, receipts, saved, swar, roundBytes });
 }
 
-function replay({ arch, commit, phase, engine, receipts, saved }, modules) {
-  const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine], {
+function replay({ arch, commit, phase, engine, receipts, saved, swar, roundBytes }, modules) {
+  const sizes = saved.map(record => String(record.size));
+  const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine, ...sizes], {
     env: {
-      ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: "0",
+      ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0",
       ...(phase === undefined ? {} : { AS_SIMD_BUFFER_PHASE: String(phase) }),
+      ...(roundBytes === undefined ? {} : { AS_SIMD_COHORT_ROUND_BYTES: String(roundBytes) }),
     },
     encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
   });
   assert.deepEqual(records(printed), saved, `${receipts}/${engine} archived summary`);
   for (const { size, summary } of saved) {
     const layout = phase === undefined ? "" : `, phase ${phase}`;
+    const swarRate = swar ? `, ${summary.swarVsPolyfill.toFixed(2)}× direct SIMD polyfill` : "";
     console.log(`${commit.slice(0, 8)} ${arch}/${engine}${layout}, ${size / 1024} KiB: ` +
-      `${summary.vsPlain.toFixed(2)}× plain SIMD, ${summary.vsHand.toFixed(2)}× handwritten SIMD`);
+      `${summary.vsPlain.toFixed(2)}× plain SIMD, ${summary.vsHand.toFixed(2)}× handwritten SIMD${swarRate}`);
   }
 }
 
@@ -82,8 +91,10 @@ for (const [key, runs] of captures) {
       if (name !== "as-simd") symlinkSync(join(dependencies, name), join(packages, name));
     }
     symlinkSync("..", join(packages, "as-simd"));
+    const swar = runs.some(run => run.swar);
     execFileSync(process.execPath, ["corpora/cohort/build.mjs", arch], {
-      cwd: source, env: { ...env, AS_SIMD_COHORT_DIR: modules }, stdio: ["ignore", "ignore", "inherit"],
+      cwd: source, env: { ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0" },
+      stdio: ["ignore", "ignore", "inherit"],
     });
     for (const run of runs) replay(run, modules);
   } finally {
