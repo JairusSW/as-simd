@@ -77,7 +77,7 @@ func main() {
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
-			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
+			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "fixed-point-maps" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
@@ -126,8 +126,9 @@ func main() {
 	alignmentWidth := len(os.Args) == 6 && os.Args[5] == "alignment-width"
 	parityAlias := len(os.Args) == 6 && os.Args[5] == "parity-alias"
 	neutralBitmap := len(os.Args) == 6 && os.Args[5] == "neutral-bitmap"
+	fixedPoint := len(os.Args) == 6 && os.Args[5] == "fixed-point-maps"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || fixedPoint || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -621,6 +622,9 @@ func main() {
 		case "neutral-bitmap":
 			profiles = []string{"control", "auto"}
 			kernels = []string{"bitmapDifference", "setBitmapBits", "toggleBitmapBits"}
+		case "fixed-point-maps":
+			profiles = []string{"control", "auto"}
+			kernels = []string{"pcmMagnitude", "lumaBrightness", "thresholdImage"}
 		case "parity-update":
 			profiles = []string{"plain", "hand", "control", "adaptive", "resume", "auto"}
 			kernels = []string{"parityUpdate", "parityUpdateLeft"}
@@ -741,6 +745,9 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
+	if fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1" {
+		calls = 1
+	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||
 		os.Args[5] == "float-formats-lookup" || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" || os.Args[5] == "float-formats-fp4-dot" || os.Args[5] == "float-formats-compact-dots" ||
 		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert") {

@@ -11,6 +11,7 @@ case "$suite" in
   bitwise-resume) candidates="adaptive resume" ;;
   neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
   neutral-bitmap) candidates=auto; source_file=corpora/bitmap/neutral-bitmap.ts ;;
+  fixed-point-maps) candidates=auto; source_file=corpora/bitmap/fixed-point-maps.ts ;;
   parity-update) candidates="hand adaptive resume auto"; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   parity-alias) candidates=auto; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   *) exit 2 ;;
@@ -37,6 +38,10 @@ for arch in "$@"; do
       if [ "$suite" = parity-alias ]; then set -- "$@" --enable bulk-memory --use HAND=0; fi
       (
         export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_SPARSE_UPDATES="$adaptive"
+        if [ "$suite" = fixed-point-maps ]; then
+          unset AS_SIMD_FIXED_POINT_MAPS AS_SIMD_SPARSE_UPDATES
+          if [ "$variant" = control ]; then export AS_SIMD_FIXED_POINT_MAPS=0; fi
+        fi
         if [ -n "$group" ]; then export AS_SIMD_GROUPED_STORES="$group"; else unset AS_SIMD_GROUPED_STORES; fi
         if [ "$suite" = neutral-audio ] && [ "$variant" = resume ] &&
             [ "${AS_SIMD_AUDIO_PROFILE:-experimental}" = selected ]; then unset AS_SIMD_SPARSE_UPDATES; fi
@@ -59,6 +64,7 @@ for arch in "$@"; do
           if [ "$variant" = auto ]; then label=as-simd-sparse-resume; fi
           if [ "$engine" = wago ]; then width=8; else width=4; fi ;;
       esac
+      if [ "$suite" = fixed-point-maps ]; then label=as-simd-fixed-point; width=8; fi
       if ! awk -v width="$width" -v label="$label" -v kernels="$kernel_count" '
         /loop / && $0 ~ (label "$") { active = 1; before = 0; stores = 0; tested = 0 }
         active && /v128.any_true/ { tested++ }
@@ -75,7 +81,7 @@ for arch in "$@"; do
         exit 1
       fi
       if [ "$variant" = resume ] || [ "$variant" = auto ]; then
-        rg -q 'br(_if)? .*as-simd-sparse-resume-dense' "$dir/$variant.wat"
+        rg -q "br(_if)? .*${label}-dense" "$dir/$variant.wat"
       fi
     done
     set -- "$dir/plain.wasm" "$dir/control.wasm"

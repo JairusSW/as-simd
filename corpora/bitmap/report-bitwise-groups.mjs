@@ -18,6 +18,7 @@ const schedules = new Map([
   ["bitwise-resume", ["adaptive", "resume"]],
   ["neutral-audio", ["resume"]],
   ["neutral-bitmap", ["auto"]],
+  ["fixed-point-maps", ["auto"]],
   ["parity-update", ["adaptive", "resume", "auto"]],
   ["parity-alias", ["auto"]],
 ]);
@@ -29,10 +30,13 @@ const audio = suite === "neutral-audio";
 const parity = suite === "parity-update";
 const parityAlias = suite === "parity-alias";
 const bitmap = suite === "neutral-bitmap";
+const fixedPoint = suite === "fixed-point-maps";
+const singlePass = fixedPoint && process.env.AS_SIMD_FIXED_POINT_SINGLE_PASS === "1";
 const sparse = audio || suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
-const variants = parityAlias || bitmap ? schedules.get(suite) :
+const variants = parityAlias || bitmap || fixedPoint ? schedules.get(suite) :
   sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
-const kernels = bitmap ? ["bitmapDifference", "setBitmapBits", "toggleBitmapBits"] :
+const kernels = fixedPoint ? ["pcmMagnitude", "lumaBrightness", "thresholdImage"] :
+  bitmap ? ["bitmapDifference", "setBitmapBits", "toggleBitmapBits"] :
   parity || parityAlias ? ["parityUpdate", "parityUpdateLeft"] : audio ? ["pcmMix", "pcmResidual"] : sparse ?
   ["raidParity", "clearMask", "setMask"] : ["bitmapDifference", "raidParity", "bitmapSelect"];
 const orders = ["forward", "reverse"];
@@ -50,7 +54,7 @@ for (const size of sizes.map(Number)) {
   };
   for (const [engine, runtime, name] of [["v8", "node", "V8"], ["jsc", "bun", "JavaScriptCore"]]) {
     if (!engines.has(engine)) continue;
-    const calls = 16777216 / size;
+    const calls = singlePass ? 1 : 16777216 / size;
     const comparisons = variants.map(variant => [variant, "control", variant]);
     if (parity) comparisons.push(["plain-auto", "plain", "auto"], ["hand-auto", "hand", "auto"]);
     for (const [label, base, variant] of comparisons) {
@@ -64,7 +68,7 @@ for (const size of sizes.map(Number)) {
           assert.equal(row.callsPerRound, calls);
           assert.equal(row.inputSha256, inputHash);
           assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
-          if (bitmap) assert.deepEqual(row.bufferPhases, [0, 0]);
+          if (bitmap || fixedPoint) assert.deepEqual(row.bufferPhases, [0, 0]);
           assert.equal(row.engine, name);
           assert.equal(row.arch, arch);
           assert.deepEqual(row.moduleSha256, i ? [...digests].reverse() : digests);
@@ -80,7 +84,7 @@ for (const size of sizes.map(Number)) {
   }
   if (!engines.has("wago")) continue;
   const profiles = [...variants, "control"];
-  const calls = 33554432 / size;
+  const calls = singlePass ? 1 : 33554432 / size;
   const data = orders.map(order => rows("wago", order));
   for (const kernel of kernels) {
     const rates = profiles.map(variant => {
@@ -94,7 +98,7 @@ for (const size of sizes.map(Number)) {
         assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
         assert.equal(row.inputSha256, inputHash);
         assert.equal(row.outputAlias, process.env.AS_SIMD_OUTPUT_ALIAS);
-        if (bitmap) assert.equal(row.bufferPhase, 0);
+        if (bitmap || fixedPoint) assert.equal(row.bufferPhase, 0);
         assert.equal(row.sha256, moduleHash("wago", variant));
         assert.equal(row.medianNS, median(row.samplesNS));
         return row.medianNS;

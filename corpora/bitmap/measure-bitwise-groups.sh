@@ -16,7 +16,7 @@ case "$suite" in
   bitwise-resume) variants="plain adaptive resume";;
   neutral-audio) variants="plain resume";;
   parity-update) variants="plain hand adaptive resume auto plain-auto hand-auto";;
-  parity-alias|neutral-bitmap) variants=auto;;
+  parity-alias|neutral-bitmap|fixed-point-maps) variants=auto;;
   *) exit 2;;
 esac
 mkdir -p "$output"
@@ -46,7 +46,9 @@ for order in forward reverse; do
           first=$second
           second=$swap
         fi
-        "$runtime" corpora/applications/run.mjs "$first" "$second" "$input" "$length" 16777216 \
+        round_bytes=16777216
+        if [ "$suite" = fixed-point-maps ] && [ "${AS_SIMD_FIXED_POINT_SINGLE_PASS:-0}" = 1 ]; then round_bytes=$length; fi
+        "$runtime" corpora/applications/run.mjs "$first" "$second" "$input" "$length" "$round_bytes" \
           > "$prefix-$runtime-$variant-$order-$length.jsonl"
       done
     done

@@ -280,6 +280,55 @@ To replay the archive, build the modules and regenerate the inputs above,
 then point the report at the extracted `results/<layout>-<data>` folder
 with `AS_SIMD_OUTPUT_ALIAS=first-input` set for in-place captures.
 
+### In-place image and audio maps
+
+The ARM64 optimizer tests whether eight vectors would change in integer
+absolute-value, unsigned saturating-brightness, and byte-threshold maps.
+If the buffer stays the same, the loop skips the stores. An exact
+source/destination alias and a valid span are required. A few probes
+select the schedule, and a run of active groups hands off to the
+ordinary loop. The default threshold is 256 KiB on V8 and JavaScriptCore
+and 64 KiB on Wago. Set `AS_SIMD_FIXED_POINT_MAPS=0` to isolate this change.
+
+These are 1 MiB input rates in MiB/s, paired against the same optimizer
+with the new schedule disabled. The input for each row starts in the
+indicated state and stays there throughout the sample.
+
+| Kernel and input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| PCM magnitude, nonnegative samples | 101,543 (1.75×) | 101,941 (1.55×) | 51,719 (1.18×) |
+| Brightness, saturated pixel bytes | 102,688 (1.74×) | 106,445 (1.57×) | 51,294 (1.19×) |
+| Threshold, binary mask | 78,057 (1.32×) | 76,613 (1.14×) | 50,036 (1.14×) |
+
+The first four-vector trial at 64 KiB reached only 0.68× for thresholding
+on both JavaScript engines, so the final profile uses eight vectors and
+leaves cache-sized JavaScript loops on their previous schedule.
+Disjoint 1 MiB tests measured 0.99–1.03×. For dense in-place measurements,
+the harness resets the original input before each timed call. That
+single-call comparison ranged from 0.89× to 1.01×, with the lowest
+result on JavaScriptCore PCM magnitude. The M4 Max ran on battery with
+background activity. [Raw samples, summaries, and host snapshot](results/arm64-fixed-point-maps.tar.gz).
+
+```sh
+root=build/fixed-point-maps
+npm run build:transform
+AS_SIMD_BITWISE_SUITE=fixed-point-maps sh corpora/bitmap/build-sparse.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+mkdir -p "$root/fixtures"
+for size in 65536 262144 1048576; do
+  for input in pcm white binary dense; do
+    node corpora/bitmap/fixed-point-input.mjs "$root/fixtures/$input-$size.bin" "$size" "$input"
+  done
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: fixed-point maps' -- \
+  sh corpora/bitmap/measure-fixed-point.sh "$root/wago-build/wago"
+```
+
+To replay a capture, pass the extracted profile directory and its input
+to `report-bitwise-groups.mjs` with `AS_SIMD_BITWISE_SUITE=fixed-point-maps`.
+Set `AS_SIMD_OUTPUT_ALIAS=first-input` for the in-place profiles and
+`AS_SIMD_FIXED_POINT_SINGLE_PASS=1` for the dense in-place profile.
+
 ### Incremental parity updates
 
 `parity-update.ts` applies the XOR of old and new stripes to an
