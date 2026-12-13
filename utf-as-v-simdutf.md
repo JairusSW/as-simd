@@ -617,6 +617,40 @@ Rates are MiB/s of supplementary UTF-16 input from a separate M4 Max batch on AC
 
 Use `--encode-entry` in place of `--encode` to include this schedule in a new capture or replay the [entry-probe samples](corpora/utf-as/native-simdutf/results/encode-entry).
 
+### Out-of-line supplementary entry
+
+`AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=entry-split` keeps the leading-run
+batch loop in a separate function. The caller tests one GP word.
+The helper checks both spans, packs complete valid batches, and
+returns the number of UTF-16 units consumed. `entry-mixed` uses
+SIMD for four pairs and packed GP multiplication for the other four.
+The original encoder resumes at the returned position.
+
+The M4 Max rates below are MiB/s of supplementary UTF-16 input.
+
+| Engine | Stock utf-as | Existing as-simd | Inline entry | Split entry | Mixed split entry | Native simdutf |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,179 | 1,240 | 9,202 | 9,154 | 11,329 | 3,872 |
+| JavaScriptCore | 1,529 | 12,050 | 12,133 | 12,032 | 17,176 | 3,863 |
+| Wago | 864 | 8,955 | 9,291 | 9,304 | 7,886 | |
+
+Both split schedules remain opt-in. The mixed schedule reached
+2.93× native simdutf on V8 and 4.45× on JavaScriptCore. On V8 it
+lost 6% on Twitter JSON and 11% on Chinese HTML against the
+existing profile. JavaScriptCore and Wago lost throughput on runs
+after ASCII or BMP headings because the entry-only schedule uses the
+ordinary encoder for late runs. The exhaustive check verified every
+supplementary code point, including both positions in the GP words,
+and compared malformed input, overlap, and memory traps.
+
+Build with `AS_SIMD_UTF_NATIVE_CANDIDATES=encode-entry-split` and
+measure with `--encode-entry-split` in the native harness. For Wago
+use `UTF_BENCH_NATIVE_BATCH=encode-hybrid` and select
+`stock leading-default-wago leading-entry-wago leading-entry-split-wago leading-entry-mixed-wago`.
+The Wago reporter takes the same `--encode-entry-split` flag. This
+capture used as-simd `9eccb4dc` on AC with background VM activity.
+[Samples and per-input rates](corpora/utf-as/native-simdutf/results/encode-entry-split).
+
 ### Hybrid supplementary encoder
 
 `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=hybrid` packs four surrogate pairs with
