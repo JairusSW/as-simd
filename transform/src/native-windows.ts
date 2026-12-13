@@ -55,11 +55,12 @@ export function nativeWindowSchedule() {
   const setting = process.env["AS_SIMD_NATIVE_WINDOWS"];
   const engine = process.env["AS_SIMD_ENGINE"];
   const target = simdTarget();
+  const armWago = target === "arm64" && engine === "wago";
   const profile =
     (target === "x64" && (engine === "v8" || engine === "wago")) ||
     (target === "arm64" && (!engine || engine === "v8" || engine === "jsc" || engine === "wago"));
   const adaptive = setting === "adaptive" || (setting === undefined && target === "arm64" && engine === "jsc");
-  const layout = setting === "adaptive" ? "roll4" : setting ?? (profile ? "roll4" : "");
+  const layout = setting === "adaptive" ? "roll4" : setting ?? (armWago ? "roll-stream4-index" : profile ? "roll4" : "");
   if (setting !== undefined && !["roll2", "roll4", "roll8", "reload4", "reload8", "overlap", "zero",
     "pairs4", "pairs8", "pairs-overlap", "tree2", "tree4", "tree-load4",
     "roll4-index", "roll-stream4-index", "pairs4-index", "pairs-stream4-index", "rows-roll-stream4-index",
@@ -72,7 +73,7 @@ export function nativeWindowSchedule() {
   const minimumOverride = [8, 16, 32, 64, 256].includes(requested) ? requested : undefined;
   const wide = setting === undefined && (target === undefined || target === "arm64" || target === "x64")
     ? {
-      layout: target === "arm64" && engine === "wago" ? "tree2" : "tree-load4",
+      layout: armWago ? "tree2" : "tree-load4",
       taps: target === "arm64" || (target === "x64" && (engine === "v8" || engine === "wago")) ? 5 : 7,
       minimum: minimumOverride ?? 64,
     } : undefined;
@@ -82,9 +83,9 @@ export function nativeWindowSchedule() {
   const rowLayouts: string[] = [];
   if (setting === undefined && (target === "arm64" || target === "x64") &&
       (engine === "v8" || engine === "jsc" || engine === "wago")) {
-    rowLayouts.push(target === "arm64" && engine === "wago" ? "rows-roll2" : "rows-roll4");
+    rowLayouts.push(armWago ? "rows-roll2" : "rows-roll4");
     if (target === "arm64" || engine === "v8" || engine === "jsc")
-      rowLayouts.push(target === "arm64" && engine === "wago" ? "rows-tree4-index" : "rows-tree4");
+      rowLayouts.push(armWago ? "rows-tree4-index" : "rows-tree4");
     if (engine === "wago") rowLayouts.push("rows-gradient2");
   }
   return {
@@ -167,9 +168,6 @@ export function reuseNativeWindows(
   if (rows && !extremaWidth.has(operation)) return 0;
   let { layout, minimum } = schedule;
   if (rows) layout = layout.slice("rows-".length);
-  const indexed = layout.endsWith("-index");
-  if (indexed) layout = layout.slice(0, -"-index".length);
-  const streamed = layout.includes("-stream") && !gradient;
 
   const maxTaps = rectangular ? 45 : rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
   const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
@@ -198,6 +196,9 @@ export function reuseNativeWindows(
     minimum = schedule.wide.minimum;
   }
   if (!layout) return 0;
+  const indexed = layout.endsWith("-index");
+  if (indexed) layout = layout.slice(0, -"-index".length);
+  const streamed = layout.includes("-stream") && !gradient;
   const paired = layout.startsWith("pairs");
   const tree = layout.startsWith("tree");
   const laneBytes = paired || tree || rows ? extremaWidth.get(operation) : 1;
