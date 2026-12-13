@@ -90,6 +90,7 @@ func main() {
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
 			os.Args[5] == "adler-scan" || os.Args[5] == "adler-word-group" || os.Args[5] == "adler-word-batch" || os.Args[5] == "zlib-forward")
+	flacPack := len(os.Args) == 6 && os.Args[5] == "flac-pack12"
 	constantDots := len(os.Args) == 6 &&
 		(os.Args[5] == "constant-byte-dots" || os.Args[5] == "constant-byte-dot-scratch" || os.Args[5] == "signed-byte-dots" ||
 			os.Args[5] == "native-byte-differences" || os.Args[5] == "constant-byte-pairs" || os.Args[5] == "word-constant-byte-pairs")
@@ -145,6 +146,9 @@ func main() {
 	if len(os.Args) == 6 {
 		suite := os.Args[5]
 		switch suite {
+		case "flac-pack12":
+			profiles = []string{"plain", "control", "auto", "hand"}
+			kernels = []string{"encodePackedFrame"}
 		case "channel-shuffle":
 			profiles = []string{"plain", "direct", "control", "hand", "auto"}
 			kernels = []string{"interleaveLow", "interleaveHigh", "extractStereoRight", "splitRedGreen"}
@@ -763,7 +767,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (strings.HasPrefix(suite, "float-formats") || suite == "word-midpoints" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "packed-lane-sentinel" ||
-			suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
+			suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)

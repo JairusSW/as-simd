@@ -1506,6 +1506,53 @@ For scalar x64 speed builds (`-O3`, shrink level zero), the transform inlines ge
 
 On the M4 Max the eight-residue CRC rewrite sped up the complete FLAC encoder by **4.52–13.81× on V8 and 3.60–15.72× on JavaScriptCore** over the original encoder, across the three PCM fixtures. Against the hand-striped SIMD checksum, the same encoder reached 1.00–1.04× on V8 and 1.00–1.06× on JavaScriptCore. The portable and ARM64 native SIMD profiles now select this rewrite by default. The build compares their Wasm with the measured binary byte for byte. [M4 V8 vs original](results/arm64-flac-parallel-node-plain-forward.jsonl), [M4 JSC vs original](results/arm64-flac-parallel-bun-plain-forward.jsonl), [M4 V8 vs hand SIMD](results/arm64-flac-parallel-node-striped-0-forward.jsonl), [M4 JSC vs hand SIMD](results/arm64-flac-parallel-bun-striped-0-forward.jsonl).
 
+#### Packing 12-bit verbatim FLAC samples
+
+The ARM64 transform recognizes the scalar shift-and-store bit writer.
+When the samples keep 12 bits and the writer has four pending bits,
+the SIMD loop emits eight samples in 12 bytes. A shuffle supplies each
+sample pair with the preceding pair's last nibble. Two stores write
+exactly 12 bytes, and the scalar loop resumes with its original
+accumulator bits. The SIMD path checks that the remaining input and
+output spans fit and are disjoint before combining loads or stores.
+
+Rates are complete-frame MiB/s of source PCM with four low sample bits
+cleared. Each cell gives plain AssemblyScript / as-simd with packing
+disabled / handwritten SIMD packing / automatic packing. All three
+as-simd profiles also use the CRC optimization. The plain encoder
+uses SIMD for sample analysis and has a byte-at-a-time checksum.
+
+| Runtime | 2,000 samples | 32,768 samples |
+| --- | ---: | ---: |
+| V8 | 426 / 1,824 / 5,122 / **5,105** | 425 / 1,664 / 5,229 / **5,133** |
+| JavaScriptCore | 402 / 1,380 / 5,696 / **5,694** | 389 / 1,355 / 5,498 / **5,591** |
+| Wago | 382 / 1,170 / 2,915 / **2,912** | 384 / 1,219 / 3,671 / **3,651** |
+
+Packing added **2.49–4.13×** over the prior transform. The automatic
+encoder stayed within 2% of handwritten. The capture used an M4 Max
+on AC power with a VM and Spotlight indexing active. JavaScript rates
+come from independent paired comparisons with a common control.
+[Raw samples, rates, and host snapshot](flac/pack12-results/arm64.tar.gz).
+
+All three ARM64 engine profiles select the transform at `-O3`.
+Use `AS_SIMD_PACKED_SAMPLES=0` to isolate it. The build compares
+complete files against FFmpeg decoding and checks the bit writer's live
+accumulator, unaligned spans, overlap, and writes before a trap.
+
+```sh
+npm run build:transform
+root=build/flac-pack12
+sh corpora/flac/pack12.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+AS_SIMD_HALFWORD_SUITE=flac-pack12 python3 ~/benchmark-lock.py --wait --planned-minutes 3 \
+  --owner 'as-simd: 12-bit FLAC frame throughput' -- \
+  sh corpora/dot/measure-halfword.sh arm64 "$root/pcm.bin" "$root/results" "$root/runner/wago" 4000 65536
+node corpora/stream-cursors/report-tiles.mjs "$root/pcm.bin" "$root/results"
+```
+
+For archive replay, extract the archive into `"$root"` after building
+the Wasm modules and run the reporter on its `results` directory.
+
 ### Encoding zlib stored blocks
 
 The complete zlib encoder copies input into DEFLATE stored blocks with ordinary AssemblyScript SIMD, computes Adler-32 and writes the trailer. The x64 transform recognizes the byte loop `a += load<u8>(p); b += a`. For each group of 16 bytes it computes a sum and a weighted sum in parallel SIMD lanes. At the end it combines them with the incoming scalar accumulators and handles the trailing bytes. The rule accepts arbitrary 32-bit seeds and respects wrapping arithmetic. [Encoder and handwritten SIMD implementation](zlib/encode.ts), [transform](../transform/src/weighted-sum.ts).

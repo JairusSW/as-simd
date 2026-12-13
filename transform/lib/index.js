@@ -12,6 +12,7 @@ import { packChaChaStream } from "./chacha20-stream.js";
 import { prepareChaChaPoly } from "./chacha20-poly1305.js";
 import { ShuffleWidener } from "./shuffle-widen.js";
 import { CopyChecksums } from "./copy-checksum.js";
+import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
@@ -385,6 +386,17 @@ export default class AsSimdTransform extends Transform {
             exposeLanePopcountInputs(module);
         module.updateMaps();
         let copiesFused = 0;
+        let samplesPacked = 0;
+        const packedSamples = process.env["AS_SIMD_PACKED_SAMPLES"] ?? (measuredRounds ? "1" : "0");
+        if (speedBuild && packedSamples === "1" && module.hasMemory() &&
+            !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
+            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything))) {
+            const packing = new PackedSamples(module);
+            packing.run();
+            samplesPacked = packing.rewrites;
+            if (debug && samplesPacked)
+                console.error(`[as-simd] packed ${samplesPacked} 12-bit sample loops`);
+        }
         if (weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true) && module.hasMemory() &&
             !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
@@ -594,7 +606,7 @@ export default class AsSimdTransform extends Transform {
             if (debug && byteReductions)
                 console.error(`[as-simd] batched ${byteReductions} packed byte count loops`);
         }
-        return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
+        return mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
             byteReductions +
             wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
     }
