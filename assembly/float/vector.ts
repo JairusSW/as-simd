@@ -89,12 +89,12 @@ import { FloatFormat } from "./formats";
   const normal = i32x4.add(i32x4.shr_u(i32x4.add(magnitude, roundedBias), shift),
     i32x4.splat((bias - 127) << fractionBits));
 
-  // Scale compact subnormals into integer units before rounding. Power
-  // of two scaling is exact throughout the range where these lanes matter.
+  // An FP32 ulp at this bias is one compact subnormal unit. The addition
+  // rounds directly to that grid, with the next code carrying into normals.
   const minNormal = i32x4.splat((128 - bias) << 23);
   const subnormal = i32x4.lt_u(magnitude, minNormal);
-  const scale = reinterpret<f32>(u32(126 + bias + fractionBits) << 23);
-  const fraction = i32x4.trunc_sat_f32x4_u(f32x4.nearest(f32x4.mul(magnitude, f32x4.splat(scale))));
+  const grid = i32x4.splat((151 - bias - fractionBits) << 23);
+  const fraction = i32x4.sub(f32x4.add(magnitude, grid), grid);
   const result = v128.bitselect(fraction, normal, subnormal);
 
   const lastCode = (1 << signPosition) - 1;

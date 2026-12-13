@@ -114,6 +114,44 @@ for (const path of process.argv.slice(2)) {
       }
     }
 
+    // Check ties and their adjacent FP32 inputs after selecting the block
+    // scale. Include scales where the original inputs are FP32 subnormals.
+    const neighbor = new DataView(new ArrayBuffer(4));
+    for (const exponent of [-127, -126, -97, 0, 40, 100, 127 - format.maxExp]) {
+      const factor = 2 ** exponent;
+      for (let code = 0; code < format.last; ++code) {
+        const midpoint = (element(code, format) + element(code + 1, format)) * factor / 2;
+        neighbor.setFloat32(0, midpoint, true);
+        const bits = neighbor.getUint32(0, true);
+        const values = new Array(32).fill(0);
+        values[31] = 2 ** format.maxExp * factor;
+        for (const offset of [-1, 0, 1]) {
+          neighbor.setUint32(0, bits + offset, true);
+          const value = neighbor.getFloat32(0, true);
+          values[2 * (offset + 1)] = value;
+          values[2 * (offset + 1) + 1] = -value;
+        }
+        values.forEach((value, i) => data.setFloat32(src + 4 * i, value, true));
+        const [scale, codes] = blockCodes(values, format);
+        api.encodeMX(a, aScales, src, 1, id);
+        assert.equal(raw[aScales], scale);
+        assert.deepEqual(raw.slice(a, a + stride), pack(codes, format.width));
+      }
+    }
+
+    // A missing source suffix traps before writing its scale. A short
+    // destination keeps the scale and the codes of the completed groups.
+    raw[aScales] = 0x6d;
+    assert.throws(() => api.encodeMX(a, aScales, raw.length - 124, 1, id), WebAssembly.RuntimeError);
+    assert.equal(raw[aScales], 0x6d);
+    const finiteInput = new Array(32).fill(1.25);
+    finiteInput.forEach((value, i) => data.setFloat32(src + 4 * i, value, true));
+    const [scale, codes] = blockCodes(finiteInput, format);
+    const partial = raw.length - stride / 2;
+    assert.throws(() => api.encodeMX(partial, aScales, src, 1, id), WebAssembly.RuntimeError);
+    assert.equal(raw[aScales], scale);
+    assert.deepEqual(raw.slice(partial), pack(codes, format.width).subarray(0, stride / 2));
+
     // Exhaust every possible scale and encoded element in full-sized blocks.
     const variants = 1 << format.width;
     for (let scale = 0; scale < 256; ++scale) {

@@ -79,22 +79,99 @@ export function mxBlockBytes(format: FloatFormat): usize {
   }
 }
 
+@inline function finiteBlockScale(magnitude: u32, maxExponent: i32): u8 {
+  // A biased binary32 exponent already represents floor(log2(maximum))
+  // plus 127. Subnormal inputs fall below the available scale range.
+  const exponent = i32(magnitude >> 23) - maxExponent;
+  return magnitude == 0 ? u8(127) : u8(exponent > 0 ? exponent : 0);
+}
+
+@inline function encodePair(dst: usize, x: v128, y: v128, factor: v128, format: FloatFormat): void {
+  const low = encodeFourFloats(f32x4.mul(x, factor), format, true);
+  const high = encodeFourFloats(f32x4.mul(y, factor), format, true);
+  const narrow = i16x8.narrow_i32x4_u(low, high);
+  const width = floatBits(format);
+  if (width == 8) {
+    const bytes = i8x16.shuffle(narrow, narrow, 0, 2, 4, 6, 8, 10, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0);
+    v128.store64_lane(dst, bytes, 0);
+  } else {
+    // Each 32-bit lane contains two adjacent codes in little-endian order.
+    const weights = i32x4.splat((1 << (16 + width)) | 1);
+    const pairs = i32x4.dot_i16x8_s(narrow, weights);
+    if (width == 4) {
+      const bytes = i8x16.shuffle(pairs, pairs, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+      v128.store32_lane(dst, bytes, 0);
+    } else {
+      // Each u64 initially holds a 12-bit pair at offsets 0 and 32.
+      const words = v128.or(pairs, i64x2.shr_u(pairs, 20));
+      const bytes = i8x16.shuffle(words, words, 0, 1, 2, 8, 9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+      v128.store32_lane(dst, bytes, 0);
+      v128.store16_lane(dst, bytes, 2, 4);
+    }
+  }
+}
+
+@inline function encodeVectorBlock(dst: usize, scales: usize, src: usize, format: FloatFormat,
+  stride: usize, maxExponent: i32): void {
+  const x0 = v128.load(src), x1 = v128.load(src, 16);
+  const x2 = v128.load(src, 32), x3 = v128.load(src, 48);
+  const x4 = v128.load(src, 64), x5 = v128.load(src, 80);
+  const x6 = v128.load(src, 96), x7 = v128.load(src, 112);
+  const mask = i32x4.splat(0x7fffffff);
+  const m0 = i32x4.max_u(v128.and(x0, mask), v128.and(x1, mask));
+  const m1 = i32x4.max_u(v128.and(x2, mask), v128.and(x3, mask));
+  const m2 = i32x4.max_u(v128.and(x4, mask), v128.and(x5, mask));
+  const m3 = i32x4.max_u(v128.and(x6, mask), v128.and(x7, mask));
+  const max = i32x4.max_u(i32x4.max_u(m0, m1), i32x4.max_u(m2, m3));
+  const magnitude = maxU32(maxU32(i32x4.extract_lane(max, 0), i32x4.extract_lane(max, 1)),
+    maxU32(i32x4.extract_lane(max, 2), i32x4.extract_lane(max, 3)));
+  if (magnitude >= 0x7f800000) {
+    store<u8>(scales, MX_NAN);
+    memory.fill(dst, 0, stride);
+    return;
+  }
+  const scale = finiteBlockScale(magnitude, maxExponent);
+  store<u8>(scales, scale);
+  const factor = f32x4.splat(decodeE8M0(u8(254 - scale)));
+  const step = stride >> 2;
+  encodePair(dst, x0, x1, factor, format);
+  encodePair(dst + step, x2, x3, factor, format);
+  encodePair(dst + 2 * step, x4, x5, factor, format);
+  encodePair(dst + 3 * step, x6, x7, factor, format);
+}
+
 /** Quantize FP32 into 32-element MX blocks with separate E8M0 scale bytes. */
 @inline export function encodeMX(
   dst: usize, scales: usize, src: usize, blocks: usize, format: FloatFormat,
 ): void {
   const stride = mxBlockBytes(format);
   const maxExponent = maxElementExponent(format);
+  if (ASC_FEATURE_SIMD && !ASC_FEATURE_THREADS && sizeof<usize>() == 4) {
+    const srcEnd = u64(src) + u64(blocks) * 128;
+    const dstEnd = u64(dst) + u64(blocks) * stride;
+    const scaleEnd = u64(scales) + blocks;
+    const limit = u64(memory.size()) << 16;
+    // A later read cannot observe packed stores on disjoint spans. A bounds
+    // check also preserves partial writes before traps on the original path.
+    if (srcEnd <= limit && dstEnd <= limit && scaleEnd <= limit &&
+        (srcEnd <= u64(dst) || dstEnd <= u64(src)) &&
+        (srcEnd <= u64(scales) || scaleEnd <= u64(src)) &&
+        (dstEnd <= u64(scales) || scaleEnd <= u64(dst))) {
+      for (let i: usize = 0; i < blocks; ++i) {
+        encodeVectorBlock(dst, scales + i, src, format, stride, maxExponent);
+        src += 128;
+        dst += stride;
+      }
+      return;
+    }
+  }
   for (let i: usize = 0; i < blocks; ++i) {
     const magnitude = largestMagnitude(src);
     if (magnitude >= 0x7f800000) {
       store<u8>(scales + i, MX_NAN);
       memory.fill(dst, 0, stride);
     } else {
-      // The f32 biased exponent already expresses floor(log2(maximum))
-      // plus 127. FP32 subnormals always fall below the available scale range.
-      const exponent = i32(magnitude >> 23) - maxExponent;
-      const scale = magnitude == 0 ? u8(127) : u8(exponent > 0 ? exponent : 0);
+      const scale = finiteBlockScale(magnitude, maxExponent);
       store<u8>(scales + i, scale);
       encodeScaledBlock(dst, src, format, decodeE8M0(u8(254 - scale)));
     }

@@ -88,7 +88,6 @@ export enum FloatFormat {
   return 0;
 }
 
-// The caller bounds the shift to the 24-bit source significand.
 @inline function roundRight(bits: u32, shift: i32): u32 {
   return (bits + ((1 << (shift - 1)) - 1) + ((bits >> shift) & 1)) >> shift;
 }
@@ -112,6 +111,12 @@ export enum FloatFormat {
   const exponent = i32(magnitude >> 23) - 127 + bias;
   const fraction = magnitude & 0x007fffff;
   if (exponent <= 0) {
+    // A binary32 ulp at this bias is one unit of the compact subnormal grid.
+    if (expBits < 4) {
+      const grid = u32(151 - bias - mantBits) << 23;
+      const rounded = reinterpret<u32>(reinterpret<f32>(magnitude) + reinterpret<f32>(grid)) - grid;
+      return u16(sign | rounded);
+    }
     const shift = 24 - mantBits - exponent;
     if (shift > 24) return u16(sign);
     return u16(sign | roundRight(fraction | 0x00800000, shift));
