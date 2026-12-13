@@ -11,6 +11,8 @@ candidate=simd
 input="$out/input.bin"
 round_bytes=33554432
 runtimes="node bun"
+fp4_pair_input=0
+profile_engines=0
 if [ "${2:-}" = swar ]; then
   suite=float-formats-swar
   modules="$out/decode"
@@ -62,7 +64,7 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
-  fp4-dot|fp4-dot-simd|fp4-dot-relaxed|fp4-dot-auto|fp4-dot-split)
+  fp4-dot|fp4-dot-simd|fp4-dot-relaxed|fp4-dot-auto|fp4-dot-split|fp4-pairs-*|fp4-batch-*)
     suite=float-formats-fp4-dot
     modules="$out/$2"
     results="$out/$2-results"
@@ -71,6 +73,8 @@ case "${2:-}" in
     input="$out/fp4-dot-input.bin"
     round_bytes=4194304
     case "$2" in fp4-dot-relaxed|fp4-dot-auto|fp4-dot-split) runtimes=node ;; esac
+    case "$2" in fp4-pairs-*|fp4-batch-*) fp4_pair_input=1 ;; esac
+    case "$2" in fp4-pairs-auto|fp4-batch-auto) profile_engines=1 ;; esac
     export AS_SIMD_BUFFER_PHASE=0
     ;;
   mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar)
@@ -116,13 +120,20 @@ esac
 mkdir -p "$results"
 node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' > "$results/host.json"
 for size in 65536 1048576; do
+  if [ "$fp4_pair_input" = 1 ]; then input="$out/fp4-pairs-input-$size.bin"; fi
   for order in forward reverse; do
     if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
     for runtime in $runtimes; do
-      "$runtime" corpora/applications/run.mjs "$modules/$1.wasm" "$modules/$2.wasm" "$input" "$size" "$round_bytes" \
+      runtime_modules="$modules"
+      if [ "$profile_engines" = 1 ]; then
+        case "$runtime" in node) runtime_modules="$modules/v8" ;; bun) runtime_modules="$modules/jsc" ;; esac
+      fi
+      "$runtime" corpora/applications/run.mjs "$runtime_modules/$1.wasm" "$runtime_modules/$2.wasm" "$input" "$size" "$round_bytes" \
         > "$results/$runtime-$order-$size.jsonl"
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$modules" "$input" "$order" \
+    runtime_modules="$modules"
+    if [ "$profile_engines" = 1 ]; then runtime_modules="$modules/wago"; fi
+    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$runtime_modules" "$input" "$order" \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/wago-$order-$size.jsonl"
   done
 done

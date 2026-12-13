@@ -916,3 +916,63 @@ to the report command to reproduce the summaries.
 [SIMD-free rates](results/arm64-fp16-encode-swar.jsonl),
 [conditional scalar rates](results/arm64-fp16-encode-branch-swar.jsonl),
 [raw samples and host snapshots](results/arm64-fp16-encode.tar.gz).
+
+### Paired FP4 lookups and SIMD accumulator batching
+
+For SIMD-free E2M1 and MXFP4 dots, `AS_SIMD_FP4_TABLE=compact` lets the
+transform combine two signed products in one table lookup. It moves
+each right-hand sign to its corresponding left nibble and drops the
+two redundant sign bits from the table index. The signed result still
+represents units of one quarter. `AS_SIMD_FP4_TABLE=direct` indexes all
+packed byte pairs with fewer instructions. Their static tables take
+32 KiB and 128 KiB respectively. Both are opt-in. The transform checks
+the library's dot routines before substituting the lookup.
+
+Standard SIMD now batches 32 vectors before widening their accumulated
+halfwords on the ARM64 JavaScriptCore and Wago speed profiles. At most
+four products of magnitude 144 contribute to a halfword per vector, so
+the partial sum fits in signed 16 bits. The FP4 result still rounds
+once to FP32. MXFP4 keeps its existing block boundaries and FP64
+reduction order. Use `AS_SIMD_FP4_BATCH=0` in the transform environment
+to select its control. Builds without the transform can test batching
+with `--use AS_SIMD_FP4_BATCH=1`, or use `=2` for two narrower
+accumulator chains.
+
+These are 1 MiB per-operand MiB/s on M4 Max. Each arrow is a
+paired comparison with the same transform profile.
+
+| Engine | SIMD-free FP4 | SIMD-free MXFP4 | Standard SIMD FP4 |
+| --- | ---: | ---: | ---: |
+| V8 | 2,427 → 2,819 | 2,528 → 3,053 | Default schedule |
+| JavaScriptCore | 2,506 → 2,959 | 1,667 → 2,408 | 17,208 → 18,492 |
+| Wago | 2,241 → 2,673 | 1,810 → 2,757 | 14,094 → 14,878 |
+
+At 1 MiB the handwritten direct lookup improved on its smaller-table
+control by 17–30% for FP4 and 27–84% for MXFP4. In the automatic
+compact MXFP4 comparison, JavaScriptCore gained 77% in forward
+order and 18% in reverse order. The capture ran on AC with a
+background VM and indexing. All rates count one input operand.
+[Automatic lookup](results/arm64-fp4-pairs-auto.jsonl) ·
+[Automatic SIMD](results/arm64-fp4-batch-auto.jsonl) ·
+[All raw samples](results/arm64-fp4-schedules.tar.gz)
+
+The suite checks all 65,536 packed byte pairs, exact reads at the end
+of memory, long positive and negative accumulations, and all 25 MX
+format combinations. The timing fixtures use separate scales and
+element bytes for each operand. Scale bytes stay finite and close to
+one, and the elements span all FP4 codes.
+
+```sh
+npm run build:transform
+sh corpora/float-formats/build-fp4-pairs.sh
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/fp4-dot-wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: FP4 schedules' -- sh -eu -c '
+root=build/float-formats
+for profile in fp4-pairs-compact fp4-pairs-direct fp4-batch-1 fp4-batch-2 fp4-pairs-auto fp4-batch-auto; do
+  sh corpora/float-formats/measure.sh "$root/fp4-dot-wago/wago" "$profile"
+done'
+for profile in fp4-pairs-compact fp4-pairs-direct fp4-batch-1 fp4-batch-2 fp4-pairs-auto fp4-batch-auto; do
+  node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+done
+```

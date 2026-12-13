@@ -14,7 +14,9 @@ const fp8Convert = /^fp8-convert(?:-simd|-swar)?$/.test(process.argv[4] ?? "");
 const fp4Auto = process.argv[4] === "fp4-dot-auto";
 const fp4Split = process.argv[4] === "fp4-dot-split";
 const fp4Relaxed = fp4Auto || fp4Split || process.argv[4] === "fp4-dot-relaxed";
-const fp4Dot = fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
+const fp4PairInput = /^fp4-(pairs|batch)-/.test(process.argv[4] ?? "");
+const profileEngines = ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]);
+const fp4Dot = fp4PairInput || fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
 const mxDecode = /^mx-decode-(?:simd|swar)$/.test(process.argv[4] ?? "");
@@ -28,9 +30,9 @@ const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
 const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16 || fp8Convert;
 const phaseZero = compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputHash = hash(join(out, fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
+const inputFile = fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
-const hashes = profiles.map(profile => hash(join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
+const moduleRoot = join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench");
 const divisor = new Map(fp8Convert ? [
   ["f16ToE4M3", 1], ["f16ToE5M2", 1], ["bf16ToE4M3", 1], ["bf16ToE5M2", 1],
 ] : compactDots ? [
@@ -87,9 +89,12 @@ function inputBytes(kernel, size, scale) {
 }
 
 for (const size of [65536, 1048576]) {
+  const inputHash = hash(join(out, fp4PairInput ? `fp4-pairs-input-${size}.bin` : inputFile));
   const calls = ((compactDots || fp4Dot || convert || mx || dotLookup || fp16 || fp8Convert ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
     if (fp4Relaxed && runtime === "bun") continue;
+    const dir = profileEngines ? join(moduleRoot, { node: "v8", bun: "jsc", wago: "wago" }[runtime]) : moduleRoot;
+    const hashes = profiles.map(profile => hash(join(dir, profile + ".wasm")));
     const orders = ["forward", "reverse"];
     const captures = orders.map(order => read(runtime, order, size));
     const wago = runtime === "wago";

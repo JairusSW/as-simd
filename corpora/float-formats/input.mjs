@@ -1,8 +1,10 @@
 import { writeFileSync } from "node:fs";
 
 // Finite FP32 and FP64 representations with varying mantissas.
-const input = Buffer.alloc(1048576);
 const fixture = process.argv[3];
+const pairSpan = fixture === "fp4-pairs" ? Number(process.argv[4]) : 0;
+if (fixture === "fp4-pairs" && ![65536, 1048576].includes(pairSpan)) throw Error("invalid FP4 pair span");
+const input = Buffer.alloc(pairSpan ? 2 * pairSpan + 16 : 1048576);
 let state = 0x46345038;
 for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;
@@ -32,6 +34,16 @@ for (let offset = 0; offset < input.length; offset += 4) {
   if (fixture === "fp4-dot") {
     // This byte range keeps both signed nibbles and finite, modest MX scales.
     for (let i = 0; i < 4; ++i) input[offset + i] = 80 + ((state >>> (8 * i)) & 255) % 96;
+    continue;
+  }
+  if (pairSpan) {
+    const scales = Math.floor(pairSpan / 17);
+    for (let i = 0; i < 4; ++i) {
+      const index = offset + i;
+      const byte = (state >>> (8 * i)) & 255;
+      const right = index - pairSpan - 16;
+      input[index] = index < scales || (right >= 0 && right < scales) ? 115 + byte % 24 : byte;
+    }
     continue;
   }
   if (fixture === "mx-encode") {
