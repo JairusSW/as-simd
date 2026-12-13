@@ -70,6 +70,14 @@ Apple Silicon. Timing for those builds still requires an AMD64 host.
 [ARM64 samples and manifest](results/qualification/c8e5f6a8/arm64),
 [AMD64-target build manifest](results/qualification/c8e5f6a8/x64/manifest.json).
 
+At `46caa32c`, rebuilding the nine profiles for each target with
+`AS_SIMD_COHORT_SWAR=1 node corpora/cohort/build.mjs <target>`
+reproduced both manifests' module SHA-256 values. Both target builds
+passed the full output comparison and the native overlap and trap
+suite on Apple Silicon. Replaying the ARM64 receipts against those
+modules reproduced every per-program throughput and all six
+summaries. This replay uses the original timing samples.
+
 To refresh just the changed profiles after rebuilding, initialize a
 results directory with the earlier V8 and JavaScriptCore `plain`,
 `hand`, and `polyfill` receipts. The hashes in those files must
