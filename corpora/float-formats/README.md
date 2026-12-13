@@ -440,3 +440,59 @@ point the report command at the extracted capture directories.
 [SIMD results](results/arm64-fp16-simd.jsonl),
 [SIMD-free results](results/arm64-fp16-swar.jsonl),
 [raw samples and host snapshots](results/arm64-fp16.tar.gz).
+
+### Binary16 encoding with independent rounding paths
+
+The encoder adds 0.5 to the magnitude of an FP32 value in the
+binary16 subnormal range. The FP32 spacing at 0.5 is exactly
+`2^-24`, one binary16 subnormal unit. The rounded sum therefore
+encodes the correct fraction, including ties to even and a carry
+into the smallest normal. The normal path adjusts the exponent
+bias and rounds away the low 13 bits. Integer selection restores
+signed zeros, clamps overflow to infinity, and emits the
+encoder's canonical quiet NaN.
+
+The SIMD-free default computes the FP32 addition and integer
+rounding independently, then selects the result. The experiment
+also measures an early branch around the subnormal path. Both
+schedules compare against the previous encoder at `b5489b87`,
+using separate paired runs. The fixture mixes magnitudes across
+the subnormal, normal, and overflow ranges and includes signed
+zeros, NaNs, infinities, and values around rounding boundaries.
+
+At 1 MiB on M4 Max, rates are FP32 input MiB/s. Multipliers use
+the previous encoder in the same build mode.
+
+| Schedule | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| SIMD | 8,982 (1.06×) | 14,047 (1.19×) | 9,576 (1.17×) |
+| SIMD-free, early branch | 1,549 (1.26×) | 1,599 (1.40×) | 1,352 (1.37×) |
+| SIMD-free, independent rounding | 4,880 (3.91×) | 4,680 (4.14×) | 3,655 (3.63×) |
+
+The independent SIMD-free schedule also gained 1.25–2.77×
+at 64 KiB. V8 and JavaScriptCore passed the exhaustive encoding
+oracle, including every finite midpoint and its two neighboring
+FP32 values. Wago matched the previous encoder on the mixed
+fixture in every timed comparison. The M4 ran on AC power
+with background VM and desktop activity.
+
+```sh
+npm run test:float
+root=build/float-formats
+sh corpora/float-formats/build-fp16.sh encode
+sh corpora/json-as/digit-runs/build-wago.sh "$root/fp16-wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: binary16 encoder schedule comparisons' -- sh -eu -c '
+root=build/float-formats
+for profile in fp16-encode-simd fp16-encode-swar fp16-encode-branch-swar; do
+  sh corpora/float-formats/measure.sh "$root/fp16-wago-build/wago" "$profile"
+  node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+done
+'
+```
+
+Extract the raw archive and pass the extracted capture directories
+to the report command to reproduce the summaries.
+[SIMD rates](results/arm64-fp16-encode-simd.jsonl),
+[SIMD-free rates](results/arm64-fp16-encode-swar.jsonl),
+[conditional scalar rates](results/arm64-fp16-encode-branch-swar.jsonl),
+[raw samples and host snapshots](results/arm64-fp16-encode.tar.gz).

@@ -8,6 +8,13 @@ for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;
   state ^= state >>> 17;
   state ^= state << 5;
+  if (fixture === "fp16-encode") {
+    // Bring the subnormal, normal, and overflow paths into the same buffer.
+    const exponent = 95 + ((state >>> 24) % 55);
+    const bits = (state & 0x807fffff) | (exponent << 23);
+    input.writeUInt32LE(bits >>> 0, offset);
+    continue;
+  }
   if (fixture === "fp16") {
     for (let lane = 0; lane < 2; ++lane) {
       const code = (state >>> (lane * 16)) & 0xffff;
@@ -31,5 +38,14 @@ for (let offset = 0; offset < input.length; offset += 4) {
     fixture === "convert" ? (state & 0x807fffff) | ((105 + (state >>> 27)) << 23) :
       0x3f800000 | (state & 0x003fffff);
   input.writeUInt32LE(bits >>> 0, offset);
+}
+if (fixture === "fp16-encode") {
+  const edges = [
+    0, 0x80000000, 1, 0x80000001, 0x7f800000, 0xff800000, 0x7f801234, 0xffc09876,
+    0x32ffffff, 0x33000000, 0x33000001, 0xb3000000, 0xb3000001,
+    0x387fdfff, 0x387fe000, 0x387fe001, 0x38800000,
+    0x477fefff, 0x477ff000, 0x477ff001, 0xc77fefff, 0xc77ff000, 0xc77ff001,
+  ];
+  edges.forEach((bits, i) => input.writeUInt32LE(bits, i * 4));
 }
 writeFileSync(process.argv[2], input);

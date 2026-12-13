@@ -18,13 +18,15 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
-  fp16-simd|fp16-swar)
-    suite=float-formats-fp16
+  fp16-simd|fp16-swar|fp16-encode-simd|fp16-encode-swar|fp16-encode-branch-swar)
+    fixture=${2%-*}
+    fixture=${fixture%-branch}
+    suite="float-formats-$fixture"
     modules="$out/$2"
     results="$out/$2-results"
     base=prior
     candidate=packed
-    input="$out/fp16-input.bin"
+    input="$out/$fixture-input.bin"
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
