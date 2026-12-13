@@ -73,7 +73,7 @@ func main() {
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
-	wideSignCounts := len(os.Args) == 6 && os.Args[5] == "wide-sign-counts"
+	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
@@ -378,6 +378,10 @@ func main() {
 			kernels = []string{"bitmapCardinality", "bitmapIntersection", "hammingDistance"}
 		case "wide-sign-counts":
 			profiles = []string{"plain", "control", "hand", "shuffle", "narrow", "swar"}
+			kernels = []string{"negativePcm32", "clippedFloat32"}
+			scalar = kernels
+		case "word-sign-loop":
+			profiles = []string{"plain", "control", "hand", "lanes", "end"}
 			kernels = []string{"negativePcm32", "clippedFloat32"}
 			scalar = kernels
 		case "word-popcount-shuffle":

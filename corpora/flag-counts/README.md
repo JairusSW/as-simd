@@ -11,7 +11,9 @@ sixteen signs before counting them. A scalar accumulator can precede the
 four counts. The transform preserves wrapping addition and the order of
 loads, traps, and effects within the original operands.
 
-The ARM64 speed profiles choose among three schedules.
+The ARM64 speed profiles choose among three schedules for individual
+groups. The streaming loop described below keeps those schedules for its
+fallback.
 
 - V8 gathers sign halfwords and bytes with shuffles before taking one byte mask.
 - JavaScriptCore gathers two groups of eight sign bytes in SIMD. It extracts
@@ -42,6 +44,38 @@ desktop, and media indexing activity recorded in the samples.
 [Rates at all sizes](wide-results/arm64-summary.jsonl) ·
 [Raw samples](wide-results/arm64.tar.gz).
 
+## Keep counts in SIMD across the loop
+
+When the four masks read consecutive vectors and the scalar count feeds
+only its own update, the transform can keep four independent vector
+accumulators and reduce them once when the loop ends. A full-word
+comparison already returns zero or all ones, so it feeds a vector
+subtraction directly. Raw sign bits are expanded before accumulation.
+The selected ARM64 schedule terminates at the final input address and
+leaves the remaining zero to three vectors to the original tail. Spans
+of at least 4 GiB use the original counted loop to avoid an ambiguous
+wrapped end address.
+
+The automatic results below use direct comparisons with handwritten
+SIMD at 64 KiB. Rates are MiB/s on M4 Max. The plain results come from
+separate pairs on JavaScript engines.
+
+| Runtime | Kernel | Plain SIMD | Handwritten SIMD | Automatic loop |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Negative PCM32 samples | 22,745 | 80,278 | **114,738** |
+| V8 | Float32 clipping | 22,273 | 69,940 | **114,801** |
+| JavaScriptCore | Negative PCM32 samples | 26,362 | 116,265 | **120,520** |
+| JavaScriptCore | Float32 clipping | 23,840 | 79,541 | **117,633** |
+| Wago | Negative PCM32 samples | 22,369 | 34,750 | **35,633** |
+| Wago | Float32 clipping | 20,817 | 35,647 | **35,849** |
+
+At 1 MiB the automatic float-clipping loop beat handwritten SIMD by 45%
+on V8 and 30% on JavaScriptCore. JavaScriptCore PCM32 stayed within
+1% of handwritten throughput. The host ran on AC with background
+Docker and filesystem indexing activity.
+[Rates at all sizes](wide-results/arm64-loop-summary.jsonl) ·
+[Raw samples](wide-results/arm64-loop.tar.gz).
+
 ## Reproduce
 
 Build against AssemblyScript 0.28.20. The corpus generates deterministic
@@ -64,3 +98,10 @@ Set `AS_SIMD_WIDE_SIGN_COUNTS=0` for the prior transform or set it to
 `shuffle`, `swar`, or `narrow` to choose a schedule. For archive replay,
 extract the raw samples into the reporter's results directory. It checks
 the input and module hashes before recomputing the rates.
+
+For the streaming-loop comparison, export `AS_SIMD_WIDE_SIGN_BATCH=1`
+before the build, default verification, and measurement commands above,
+and set `root=build/word-sign-loop`. The comparison uses the previous
+published schedule as its control and pairs both loop schedules directly
+with handwritten SIMD. Use `AS_SIMD_WORD_SIGN_LOOP=0` to keep per-group
+packing or `lanes` to accumulate with a decrementing block counter.

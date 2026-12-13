@@ -4,8 +4,15 @@ cd "$(dirname "$0")/../.."
 arch=$1
 action=$2
 suite=wide-sign-counts
-root="build/$suite"
 profiles="plain control hand shuffle narrow swar"
+if [ "${AS_SIMD_WIDE_SIGN_BATCH:-0}" = 1 ]; then
+  suite=word-sign-loop
+  profiles="plain control hand lanes end"
+fi
+root="build/$suite"
+profileForEngine() {
+  case "$1" in v8) echo shuffle ;; jsc) echo swar ;; wago) echo narrow ;; esac
+}
 case "$action" in
   build)
     for engine in v8 jsc wago; do
@@ -18,22 +25,41 @@ case "$action" in
           plain|hand) set -- ;;
           *) set -- --transform ./transform ;;
         esac
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WIDE_SIGN_COUNTS="$profile" \
+        packed=$profile
+        batch=0
+        if [ "$suite" = word-sign-loop ]; then
+          packed=$(profileForEngine "$engine")
+          batch=$profile
+        fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WIDE_SIGN_COUNTS="$packed" \
+          AS_SIMD_WORD_SIGN_LOOP="$batch" \
           node_modules/.bin/asc corpora/flag-counts/wide.ts --config none --enable simd --exportRuntime \
           -O3 --use HAND="$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
-      for profile in shuffle narrow; do
-        test "$(rg -c 'i8x16.bitmask' "$dir/$profile.wat")" -eq 2
-      done
-      test "$(rg -c 'i64.popcnt' "$dir/swar.wat")" -eq 2
-      node corpora/flag-counts/wide-check.mjs "$dir" "$root/pcm.bin"
+      if [ "$suite" = word-sign-loop ]; then
+        for profile in lanes end; do
+          test "$(rg -c '^ +loop .*as-simd-word-signs' "$dir/$profile.wat")" -eq 2
+        done
+      else
+        for profile in shuffle narrow; do
+          test "$(rg -c 'i8x16.bitmask' "$dir/$profile.wat")" -eq 2
+        done
+        test "$(rg -c 'i64.popcnt' "$dir/swar.wat")" -eq 2
+      fi
+      node corpora/flag-counts/wide-check.mjs "$dir" "$root/pcm.bin" $profiles
     done
     ;;
   verify-default)
     test "$arch" = arm64
     unset AS_SIMD_WIDE_SIGN_COUNTS
+    if [ "$suite" = word-sign-loop ]; then
+      unset AS_SIMD_WORD_SIGN_LOOP
+    else
+      export AS_SIMD_WORD_SIGN_LOOP=0
+    fi
     for engine in v8 jsc wago; do
-      case "$engine" in v8) profile=shuffle ;; jsc) profile=swar ;; wago) profile=narrow ;; esac
+      profile=$(profileForEngine "$engine")
+      if [ "$suite" = word-sign-loop ]; then profile=end; fi
       dir="$root/$arch/$engine"
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
         node_modules/.bin/asc corpora/flag-counts/wide.ts --config none --enable simd --exportRuntime \
@@ -51,9 +77,16 @@ case "$action" in
         for runtime in node bun; do
           case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
           dir="$root/$arch/$engine"
-          for profile in plain hand shuffle narrow swar; do
-            if [ "$order" = forward ]; then set -- control "$profile"
-            else set -- "$profile" control; fi
+          comparisons=$profiles
+          if [ "$suite" = word-sign-loop ]; then comparisons="$comparisons lanes-hand end-hand"; fi
+          for profile in $comparisons; do
+            if [ "$profile" = control ]; then continue; fi
+            case "$profile" in
+              *-hand) baseline=hand; candidate=${profile%-hand} ;;
+              *) baseline=control; candidate=$profile ;;
+            esac
+            if [ "$order" = forward ]; then set -- "$baseline" "$candidate"
+            else set -- "$candidate" "$baseline"; fi
             "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" \
               > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
           done

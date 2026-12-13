@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const [dir, fixture] = process.argv.slice(2);
+const [dir, fixture, ...profiles] = process.argv.slice(2);
 const input = Buffer.alloc(65536);
 let state = 37;
 for (let i = 0; i < input.length / 4; ++i) {
@@ -10,7 +10,7 @@ for (let i = 0; i < input.length / 4; ++i) {
   input.writeFloatLE(amplitude + (state / 0xffffffff - 0.5) * 0.1, i * 4);
 }
 writeFileSync(fixture, input);
-for (const profile of ["plain", "control", "hand", "shuffle", "narrow", "swar"]) {
+for (const profile of profiles.length ? profiles : ["plain", "control", "hand", "shuffle", "narrow", "swar"]) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(`${dir}/${profile}.wasm`), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
   });
@@ -32,5 +32,6 @@ for (const profile of ["plain", "control", "hand", "shuffle", "narrow", "swar"])
   }
   assert.throws(() => api.negativePcm32(data.byteLength - 63, 4), WebAssembly.RuntimeError, profile);
   assert.throws(() => api.clippedFloat32(data.byteLength - 64, 5), WebAssembly.RuntimeError, profile);
+  assert.throws(() => api.negativePcm32(data.byteLength - 64, 0x10000000), WebAssembly.RuntimeError, profile);
 }
 console.log("Packed word signs and clipping counts matched independent scalar oracles and traps.");
