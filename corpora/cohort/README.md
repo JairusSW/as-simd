@@ -36,6 +36,7 @@ own paired samples in both module orders.
 | JavaScriptCore | 64 KiB | 19,517 | 35,888 | 63,723 | 131 | 13,807 |
 | JavaScriptCore | 1 MiB | 18,609 | 27,446 | 49,433 | 137 | 14,214 |
 | Wago | 64 KiB | 12,701 | 24,531 | 34,095 | 92 | 9,135 |
+| Wago | 1 MiB | 13,196 | 26,487 | 37,987 | 93 | 9,453 |
 
 On V8, the SIMD profile reached 2.70× plain SIMD and 1.98× handwritten SIMD
 at 64 KiB, and 2.52× plain SIMD and 1.89× handwritten SIMD at 1 MiB.
@@ -53,11 +54,13 @@ SIMD at 64 KiB, and 19 did at 1 MiB. The remaining five at 1 MiB were
 within 1.1% of handwritten code. Optimized SWAR reached 105.36× the
 direct polyfill at 64 KiB and 103.22× at 1 MiB.
 
-On Wago at 64 KiB, the SIMD profile reached 2.68× plain SIMD and
-1.39× handwritten SIMD. All 24 programs exceeded plain SIMD by at least
-30% and matched or exceeded handwritten SIMD. Eighteen reached 1.5×
-plain SIMD. Optimized SWAR reached 99.38× the direct polyfill. The
-M4 Max ran on battery with the VM active.
+On Wago, the SIMD profile reached 2.68× plain SIMD and 1.39× handwritten
+SIMD at 64 KiB, and 2.88× plain SIMD and 1.43× handwritten SIMD at 1 MiB.
+All 24 programs exceeded plain SIMD by at least 30% and matched or exceeded
+handwritten SIMD at both sizes. Eighteen reached 1.5× plain SIMD at 64 KiB,
+and 23 did at 1 MiB. RAID parity reached 1.32× plain SIMD and 1.13×
+handwritten SIMD at 1 MiB. Optimized SWAR reached 99.38× the direct polyfill
+at 64 KiB and 101.57× at 1 MiB. The M4 Max ran on battery with the VM active.
 [Manifest, raw samples and per-program rates](results/settled-maps/arm64/phase-0).
 
 ### Equal-input shortcut
