@@ -453,6 +453,52 @@ done
 Extract the archive and point the reporter at each extracted results
 directory to replay the measurements.
 
+### Packed product lookup for SIMD-free FP4 dots
+
+The SIMD-free E2M1 dot packs pairs of input nibbles into byte indices.
+A 512-byte signed product table gives each product in quarter units.
+Independent 32-bit accumulators sum bounded groups before contributing
+to the exact 64-bit total. The dot converts that total to FP32 once.
+MXFP4 reuses the same product lookup for each 32-element block and
+applies the shared scales in its existing FP64 reduction.
+
+At about 1 MiB per operand on M4 Max, throughput in MiB/s was:
+
+| Runtime | Kernel | Previous SIMD-free | Packed lookup | Native SIMD |
+| --- | --- | ---: | ---: | ---: |
+| V8 | FP4 | 617 | 2,424 (3.93×) | 9,006 |
+| V8 | MXFP4 | 578 | 2,544 (4.40×) | 6,852 |
+| JavaScriptCore | FP4 | 712 | 2,486 (3.49×) | 17,487 |
+| JavaScriptCore | MXFP4 | 723 | 1,759 (2.43×) | 11,366 |
+| Wago | FP4 | 544 | 2,207 (4.06×) | 12,633 |
+| Wago | MXFP4 | 533 | 1,860 (3.49×) | 6,992 |
+
+The previous SIMD-free build is revision `17a894ae`. The native SIMD
+rates come from separate matched pairs. The oracle covers every
+input-code pair, exact tails at the memory boundary, and positive
+and negative dot products whose unscaled sum exceeds signed 32-bit
+range. The M4 ran on AC with background virtualization and desktop
+activity. [Both SIMD-free sizes](results/arm64-fp4-dot.jsonl),
+[native SIMD comparison](results/arm64-fp4-dot-simd.jsonl),
+[raw samples and module hashes](results/arm64-fp4-dot.tar.gz).
+
+```sh
+npm run test:float
+root=build/float-formats
+sh corpora/float-formats/build-fp4-dot.sh
+sh corpora/json-as/digit-runs/build-wago.sh "$root/fp4-dot-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: FP4 packed dot throughput' -- sh -eu -c '
+root=build/float-formats
+for profile in fp4-dot fp4-dot-simd; do
+  sh corpora/float-formats/measure.sh "$root/fp4-dot-wago/wago" "$profile"
+  node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+done
+'
+```
+
+Extract the archive and direct the reporter to the two extracted
+`*-results` directories to replay the measurements.
+
 ### Lookup widening for SIMD-free packed dots
 
 The SIMD-free FP6 and FP8 dot products use the same magnitude

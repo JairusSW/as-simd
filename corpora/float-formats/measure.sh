@@ -40,6 +40,16 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
+  fp4-dot|fp4-dot-simd)
+    suite=float-formats-fp4-dot
+    modules="$out/$2"
+    results="$out/$2-results"
+    base=prior
+    candidate=packed
+    input="$out/fp4-dot-input.bin"
+    round_bytes=4194304
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar)
     fixture=${2%-*}
     suite="float-formats-$fixture"

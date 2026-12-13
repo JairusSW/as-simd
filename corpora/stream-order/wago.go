@@ -523,6 +523,9 @@ func main() {
 		case "float-formats-lookup":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"e2m3Decode", "e3m2Decode", "e4m3Decode", "e5m2Decode"}
+		case "float-formats-fp4-dot":
+			profiles = []string{"prior", "packed"}
+			kernels = []string{"fp4Dot", "mxFp4Dot"}
 		case "float-formats-mx-encode":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"mxFp4Encode", "mxE2M3Encode", "mxE3M2Encode", "mxE4M3Encode", "mxE5M2Encode"}
@@ -729,7 +732,7 @@ func main() {
 	}
 	calls := 33554432 / length
 	if len(os.Args) == 6 && (os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||
-		os.Args[5] == "float-formats-lookup" || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" ||
+		os.Args[5] == "float-formats-lookup" || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" || os.Args[5] == "float-formats-fp4-dot" ||
 		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup") {
 		calls = 4194304 / length
 	}

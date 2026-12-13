@@ -24,6 +24,11 @@ for (let offset = 0; offset < input.length; offset += 4) {
     }
     continue;
   }
+  if (fixture === "fp4-dot") {
+    // This byte range keeps both signed nibbles and finite, modest MX scales.
+    for (let i = 0; i < 4; ++i) input[offset + i] = 80 + ((state >>> (8 * i)) & 255) % 96;
+    continue;
+  }
   if (fixture === "mx-encode") {
     // Vary the block scale as well as exponent distances within the block.
     const exponent = 30 + ((offset >>> 7) % 190) + ((state >>> 24) & 15);
