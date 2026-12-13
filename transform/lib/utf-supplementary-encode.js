@@ -35,6 +35,21 @@ const wordPack = `
   return first | second | thirdHi | thirdLo | fourth | 0x808080f0808080f0;
 }
 `;
+const wordPackMultiply = `
+@inline function __asSimdEncodeTwoSurrogates(input: u64): u64 {
+  // A multiply by 1 + 2^14 duplicates each payload at two bit offsets.
+  // The high payload is at most 11 bits after adding the U+10000 bias.
+  const high = (input + 0x0000004000000040) & 0x000007ff000007ff;
+  // Shift the low payload before multiplying so its selected fields stay
+  // within the word even for the second surrogate pair.
+  const low = (input >> 6) & 0x000ffc00000ffc00;
+  const firstTwo = ((high * 0x4001) >> 8) & 0x00003f0700003f07;
+  const lastTwo = (low * 0x4001) & 0x3f0f00003f0f0000;
+  // The masks discard copies that straddle a 32-bit lane boundary.
+  const thirdHi = (input << 20) & 0x0030000000300000;
+  return firstTwo | lastTwo | thirdHi | 0x808080f0808080f0;
+}
+`;
 function run(atEntry, mixed) {
     const group = mixed ? `
         const highLo = load<u64>(src + (<usize>i << 1), 16);
@@ -94,12 +109,13 @@ ${run(true, false)}
 }
 `;
 function sourceText(packing) {
+    const mixed = packing === "hybrid" || packing === "hybrid-mul";
     return `
 @inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
-${packing === "direct" || packing === "hybrid" ? direct : points}
+${packing === "direct" || mixed ? direct : points}
 }
-${packing === "hybrid" ? wordPack : ""}
-${packing === "entry" ? entryDispatch : inlineDispatch(packing === "hybrid")}
+${mixed ? (packing === "hybrid-mul" ? wordPackMultiply : wordPack) : ""}
+${packing === "entry" ? entryDispatch : inlineDispatch(mixed)}
 `;
 }
 export function scheduleUtfSupplementaryEncode(parser, owner, packing) {
@@ -114,14 +130,15 @@ export function scheduleUtfSupplementaryEncode(parser, owner, packing) {
         return false;
     const source = new Source(0, owner.normalizedPath, sourceText(packing));
     const tokenizer = new Tokenizer(source);
+    const mixed = packing === "hybrid" || packing === "hybrid-mul";
     const previous = parser.currentSource;
     parser.currentSource = owner;
     try {
         const pack = parser.parseTopLevelStatement(tokenizer);
-        const word = packing === "hybrid" ? parser.parseTopLevelStatement(tokenizer) : undefined;
+        const word = mixed ? parser.parseTopLevelStatement(tokenizer) : undefined;
         const dispatch = parser.parseTopLevelStatement(tokenizer);
         if (!(pack instanceof FunctionDeclaration) || !(dispatch instanceof FunctionDeclaration) ||
-            !(dispatch.body instanceof BlockStatement) || (packing === "hybrid" && !(word instanceof FunctionDeclaration)))
+            !(dispatch.body instanceof BlockStatement) || (mixed && !(word instanceof FunctionDeclaration)))
             return false;
         owner.statements.push(pack);
         if (word instanceof FunctionDeclaration)
