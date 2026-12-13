@@ -219,6 +219,54 @@ check above and `--encode-masks` to the measurement script and both
 reporters. Use `AS_SIMD_UTF_ENCODE_MASKS=0` to reproduce the ARM64
 encoder profiles in the earlier sections.
 
+### Grouped three-byte BMP encoding
+
+A scalar lookahead checks whether the input begins with a three-byte
+character. A bounds-checked SIMD loop then handles 16 or 32 code units
+at a time. It stops before a group containing a shorter code unit or
+a surrogate, so the existing encoder handles the remainder and emits
+errors as before. The grouped stores keep the original padding bytes.
+
+On M4 Max, the dense three-byte input reached these rates in MiB/s of
+UTF-16 input. Each rate combines the medians of both module orders.
+
+| Runtime | Stock utf-as | Prior default | BMP pairs | BMP quads | Native simdutf |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 4,428 | 6,094 | 11,248 | **12,031** | 9,083 |
+| JavaScriptCore | 5,029 | 5,862 | 14,924 | **15,496** | 9,140 |
+| Wago | 2,791 | 3,968 | **6,075** | 6,696 | |
+
+Wago selects pairs by default on ARM64 at `-O3`. The paired path
+gained **53%** on dense BMP and **4%** on Chinese HTML over the previous
+default. It lost **3.4%** on supplementary text. JavaScript engines
+keep their previous defaults. The grouped V8 builds lost about
+9% on Chinese HTML, and the JavaScriptCore builds lost about 47%
+on ASCII. Set `AS_SIMD_UTF_ENCODE_BMP=pair` or `quad` to select an
+experimental schedule, or `0` to disable BMP specialization. The
+ARM64 Wago shipping binary matched the timed pair candidate.
+
+The correctness checks exhaust all three-byte BMP code units and
+compare exact output bytes across mixed widths, surrogate pairs,
+malformed input, overlaps, and memory boundaries. The host was on AC
+power with active background VMs. [Raw samples, rates, and module hashes](corpora/utf-as/native-simdutf/results/bmp-groups-arm64)
+
+```sh
+npm run build:transform
+root=build/utf-as-v-simdutf
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --bmp-groups
+node corpora/utf-as/native-simdutf/check-bmp.mjs --bmp-groups
+sh corpora/json-as/digit-runs/build-wago.sh "$root/bmp-wago" corpora/utf-as/threshold/wago.go
+out="$root/bmp-entry-results"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped BMP UTF-16 encoding' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/bmp-wago/wago" --encode-bmp-groups
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-bmp-groups
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-bmp-groups
+```
+
+Build the native addon with the command below before the capture.
+To replay the archive, extract it and point both report commands at
+the directory containing the JSONL samples.
+
 ### UTF without Wasm SIMD on Apple M4 Max
 
 The opt-in packed SWAR schedule transcodes four supplementary

@@ -8,7 +8,8 @@ import { lateRuns } from "../late-runs.mjs";
 
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
-const encodeMasks = process.argv.includes("--encode-masks");
+const bmpGroups = process.argv.includes("--encode-bmp-groups");
+const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const bmp = encodeMasks || process.argv.includes("--encode-bmp");
 const encodeOnly = bmp || includeEntry || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
@@ -31,7 +32,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : scalar ? "scalar-transcode" :
-  encodeMasks ? "encode-masks" : bmp ? "encode-bmp" : current ? "default" : "optimized";
+  bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" : current ? "default" : "optimized";
 const baseline = groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
   bmp ? "bmp-control" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
@@ -39,6 +40,8 @@ if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
 if (bmp) files.push(["Handwritten BMP", "bmp-hand.wasm"], ["Automatic BMP", `bmp-auto-${engine}.wasm`]);
 if (encodeMasks) files.push(["Handwritten mask", "bmp-mask-hand.wasm"], ["Automatic mask", `bmp-mask-${engine}.wasm`],
   ["Mask with BMP", `bmp-mask-pack-${engine}.wasm`]);
+if (bmpGroups) files.push(["Previous default", `bmp-shipping-${engine}.wasm`],
+  ["BMP pairs", `bmp-pair-${engine}.wasm`], ["BMP quads", `bmp-quad-${engine}.wasm`]);
 if (encodeOnly && !bmp) files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 if (includeEntry) files.push(["GP probe + SIMD", `encode-entry-${engine}.wasm`]);
 if (supplementary) files.push(["SIMD code points", `supplementary-1-${engine}.wasm`],

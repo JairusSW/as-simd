@@ -5,7 +5,8 @@ import { gunzipSync } from "node:zlib";
 
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
-const encodeMasks = process.argv.includes("--encode-masks");
+const bmpGroups = process.argv.includes("--encode-bmp-groups");
+const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const bmp = encodeMasks || process.argv.includes("--encode-bmp");
 const encodeOnly = bmp || includeEntry || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
@@ -19,6 +20,7 @@ const names = ["simdutf validated", "simdutf valid input", "stock utf-as", scala
 if (scalar) names.push("Packed SWAR");
 if (bmp) names.push("Handwritten BMP", "Automatic BMP");
 if (encodeMasks) names.push("Handwritten mask", "Automatic mask", "Mask with BMP");
+if (bmpGroups) names.push("Previous default", "BMP pairs", "BMP quads");
 if (encodeOnly && !bmp) names.push("SIMD code points", "SIMD direct");
 if (includeEntry) names.push("GP probe + SIMD");
 if (supplementary) names.push("SIMD code points", "GP probe + SIMD", "Halfword dot + SIMD");
@@ -42,7 +44,8 @@ function read(engine, order) {
   if (scalar) assert.ok(rows.every(row => row.profile === "scalar-transcode" && /^[a-f0-9]{64}$/.test(row.packedSwarSha256)));
   if (groups) assert.ok(rows.every(row => row.profile === (split ? "decoder-group-split" : "decoder-groups")));
   if (bmp) assert.ok(rows.every(row =>
-    row.profile === (encodeMasks ? "encode-masks" : "encode-bmp") && row.bmpSha256?.length === (encodeMasks ? 5 : 2)));
+    row.profile === (bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
+      row.bmpSha256?.length === (bmpGroups ? 8 : encodeMasks ? 5 : 2)));
   return rows;
 }
 const median = values => {

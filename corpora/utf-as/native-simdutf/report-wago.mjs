@@ -7,7 +7,8 @@ import { gunzipSync } from "node:zlib";
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
-const encodeMasks = process.argv.includes("--encode-masks");
+const bmpGroups = process.argv.includes("--encode-bmp-groups");
+const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const bmp = encodeMasks || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
@@ -21,6 +22,7 @@ const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
 if (split) profiles.push("group-pair-mixed-wago", "group-pair-interleave-wago");
 if (encodeMasks) profiles.push("bmp-mask-hand", "bmp-mask-wago", "bmp-mask-pack-wago");
+if (bmpGroups) profiles.push("bmp-shipping-wago", "bmp-pair-wago", "bmp-quad-wago");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const moduleHashes = new Map(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
 const read = (dir, file) => {

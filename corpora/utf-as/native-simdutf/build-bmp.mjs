@@ -5,8 +5,9 @@ import { resolve } from "node:path";
 
 const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
-const masks = options.includes("--masks");
-const requested = options.filter(option => option !== "--masks");
+const groups = options.includes("--bmp-groups");
+const masks = groups || options.includes("--masks");
+const requested = options.filter(option => option !== "--masks" && option !== "--bmp-groups");
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -66,8 +67,29 @@ for (const engine of engines) {
     const wasm = readFileSync(`${root}/${profile}-${engine}.wasm`);
     assert.ok(!wasm.equals(readFileSync(`${root}/bmp-${bmp === "1" ? "auto" : "control"}-${engine}.wasm`)));
   }
-  build(root, `bmp-shipping-${engine}`, { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine });
+  const previousBmp = arch === "arm64" && engine === "v8" ? "1" : "0";
+  build(root, `bmp-shipping-${engine}`, {
+    AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_ENCODE_BMP: previousBmp,
+  });
+  if (groups) {
+    for (const width of ["pair", "quad"]) {
+      build(root, `bmp-${width}-${engine}`, {
+        AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_ENCODE_BMP: width,
+      });
+      assert.ok(!readFileSync(`${root}/bmp-${width}-${engine}.wasm`).equals(readFileSync(`${root}/bmp-shipping-${engine}.wasm`)));
+    }
+    if (engine === "v8") {
+      build(root, "bmp-quad-entry-v8", {
+        AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_ENCODE_BMP: "quad",
+        AS_SIMD_UTF_ENCODE_SUPPLEMENTARY: "entry",
+      });
+    }
+    build(root, `bmp-deployed-${engine}`, { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine });
+    const selected = arch === "arm64" && engine === "wago" ? "bmp-pair" : "bmp-shipping";
+    assert.deepEqual(readFileSync(`${root}/bmp-deployed-${engine}.wasm`),
+      readFileSync(`${root}/${selected}-${engine}.wasm`), `${arch}/${engine} default`);
+  }
   const picked = arch === "x64" ? "bmp-control" : engine === "v8" ? "bmp-mask-pack" : "bmp-mask";
   assert.deepEqual(readFileSync(`${root}/bmp-shipping-${engine}.wasm`), readFileSync(`${root}/${picked}-${engine}.wasm`),
-    `${arch}/${engine} must select a measured module`);
+    `${arch}/${engine} previous default must select a measured module`);
 }

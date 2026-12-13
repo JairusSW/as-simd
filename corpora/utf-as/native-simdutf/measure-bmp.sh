@@ -12,6 +12,8 @@ set -- stock bmp-control-wago bmp-hand bmp-auto-wago
 case "$mode" in
   --encode-bmp) batch=encode ;;
   --encode-masks) batch=encode-masks; set -- "$@" bmp-mask-hand bmp-mask-wago bmp-mask-pack-wago ;;
+  --encode-bmp-groups) batch=encode-masks; set -- "$@" bmp-mask-hand bmp-mask-wago bmp-mask-pack-wago \
+    bmp-shipping-wago bmp-pair-wago bmp-quad-wago ;;
   *) exit 2 ;;
 esac
 for order in forward reverse; do

@@ -2,9 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const dir = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-const masks = process.argv.includes("--masks");
+const groups = process.argv.includes("--bmp-groups");
+const masks = groups || process.argv.includes("--masks");
 const names = ["bmp-control-v8", "bmp-auto-v8"];
 if (masks) names.push("bmp-mask-v8", "bmp-mask-pack-v8");
+if (groups) {
+  for (const engine of ["v8", "jsc", "wago"])
+    names.push(`bmp-pair-${engine}`, `bmp-quad-${engine}`);
+  names.push("bmp-quad-entry-v8");
+}
 const automatic = names.length;
 names.push("bmp-hand");
 if (masks) names.push("bmp-mask-hand");
@@ -60,5 +66,21 @@ for (const [src, dst] of [[35, 35], [35, 40], [39, 35], [35, 65532], [35, 65516]
 for (const bad of ["\ud800", "\udfff"]) {
   const text = shifted + bad + shifted;
   compare(text, 35, 4097, text.length, undefined, false);
+}
+if (groups) {
+  const afterSupplementary = "🚀".repeat(80) + "世界".repeat(72);
+  compare(afterSupplementary, 35, 4097, afterSupplementary.length, Buffer.from(afterSupplementary), false);
+  for (let lane = 0; lane < 32; ++lane) {
+    for (const seam of ["a", "é", "\u07ff", "\u0800", "\ud7ff", "\ue000", "🚀"]) {
+      const text = "世".repeat(48 + lane) + seam + "界".repeat(73);
+      compare(text, 35, 4097, text.length, Buffer.from(text), false);
+    }
+  }
+  for (let units = 24; units <= 80; ++units) {
+    const text = "世".repeat(units);
+    compare(text, 35, 65536 - units * 3, units, Buffer.from(text));
+    compare(text, 65536 - units * 2, 35, units, Buffer.from(text));
+    compare(text, 35, 65535 - units * 3, units, Buffer.from(text));
+  }
 }
 console.log("Three-byte BMP, mixed text, malformed input, overlap, and boundary checks passed.");

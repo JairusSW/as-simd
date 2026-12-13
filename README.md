@@ -708,6 +708,8 @@ On ARM64, the V8 and JavaScriptCore profiles use mixed SIMD and GP registers for
 
 The ARM64 Wago speed profile uses SIMD dot products to decode supplementary UTF-8 and batches surrogate pairs when encoding UTF-16. Set `AS_SIMD_UTF_SUPPLEMENTARY=0` and `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0` to isolate the previous profile. [Batched Wago results](utf-as-v-simdutf.md#wago).
 
+The ARM64 Wago speed profile also packs runs of three-byte BMP characters that start at the UTF-16 input boundary. Set `AS_SIMD_UTF_ENCODE_BMP=0` to disable the specialization. [Throughput and reproduction](utf-as-v-simdutf.md#grouped-three-byte-bmp-encoding).
+
 The ARM64 JavaScriptCore speed profile also chooses between SIMD and GP continuation masks in mixed-width windows. Set `AS_SIMD_UTF_CONTINUATION=0` to isolate the previous profile. [Whole-document measurements](corpora/utf-as/fixed-width#continuation-masks-in-mixed-width-documents).
 
 The SIMD optimizer can accumulate byte-mask counts across 128 vectors before reducing them. Set `AS_SIMD_BATCH_SINGLE=0` to isolate the prior schedule. [Scanner benchmarks and build instructions](corpora/batch-single).
