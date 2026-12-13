@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { hostSnapshot } from "../../host-snapshot.mjs";
 import { lateRuns } from "../late-runs.mjs";
+import { twoByteProfiles } from "./two-byte-profiles.mjs";
 
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
@@ -18,9 +19,7 @@ const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
-const twoPrefix = process.argv.includes("--encode-two-prefix");
-const two = twoPrefix || process.argv.includes("--encode-two");
-const twoModes = twoPrefix ? ["entry", "prefix"] : ["fields", "entry", "resume", "compact"];
+const two = twoByteProfiles(process.argv);
 const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
 const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
@@ -43,7 +42,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : scalar ? "scalar-transcode" :
-  two ? twoPrefix ? "encode-two-prefix" : "encode-two" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
+  two ? two.name : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
   sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
   resumed ? "encode-entry-resume" : wrapped ? "encode-entry-wrap" :
   leading ? "encode-entry-split" :
@@ -52,7 +51,7 @@ const baseline = leading ? "leading-default" : groups ? "group-single" : supplem
   two ? "encode-two-control" : probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
-if (two) files.push(...twoModes.map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
+if (two) files.push(...two.modes.map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
 else if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
   ["Reused ASCII mask", `encode-probes-reuse-${engine}.wasm`]);
 else if (fields) files.push(["Handwritten fields", "bmp-fields-hand.wasm"], ["Automatic fields", `bmp-fields-auto-${engine}.wasm`]);

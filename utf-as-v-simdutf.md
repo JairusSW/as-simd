@@ -885,6 +885,13 @@ at different offsets, including when the suffix starts with an
 unpaired surrogate. The prefix wrapper is opt-in and its throughput
 has yet to be measured.
 
+`AS_SIMD_UTF_ENCODE_TWO_BYTES=prefix-mixed` uses the same entry wrapper
+and processes each 16-unit group with eight units in SIMD and two
+four-unit SWAR words. The word validator checks the upper bits and
+uses a packed addition to check the lower bound. The addition cannot
+carry between lanes for inputs below U+0800. The fixture places
+boundary values and malformed code units in every SWAR lane.
+
 ```sh
 export UTF_WASM_DIR=build/utf-two-prefix/arm64
 node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two-prefix
@@ -907,3 +914,7 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ARM64 t
 node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-prefix
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-prefix
 ```
+
+Use `--encode-two-mixed` with the same drivers to compare the two
+wrapped profiles. It keeps stock utf-as and the default transform
+in the run.

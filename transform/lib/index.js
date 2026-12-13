@@ -216,7 +216,8 @@ export default class AsSimdTransform extends Transform {
         const encodeProbes = probeSetting === "lazy" || probeSetting === "reuse" ? probeSetting : undefined;
         const shortEncodeSetting = process.env["AS_SIMD_UTF_ENCODE_TWO_BYTES"];
         const shortEncode = shortEncodeSetting === "entry" || shortEncodeSetting === "resume" ||
-            shortEncodeSetting === "fields" || shortEncodeSetting === "compact" || shortEncodeSetting === "prefix"
+            shortEncodeSetting === "fields" || shortEncodeSetting === "compact" || shortEncodeSetting === "prefix" ||
+            shortEncodeSetting === "prefix-mixed"
             ? shortEncodeSetting : undefined;
         if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode)) {
             if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule, encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp, decodeDispatch, encodeProbes, shortEncode) &&

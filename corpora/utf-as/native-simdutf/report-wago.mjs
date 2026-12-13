@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { twoByteProfiles } from "./two-byte-profiles.mjs";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
@@ -17,9 +18,7 @@ const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
-const twoPrefix = process.argv.includes("--encode-two-prefix");
-const two = twoPrefix || process.argv.includes("--encode-two");
-const twoModes = twoPrefix ? ["entry", "prefix"] : ["fields", "entry", "resume", "compact"];
+const two = twoByteProfiles(process.argv);
 const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
@@ -35,7 +34,7 @@ const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   wrapped ? ["stock", "leading-default-wago", "leading-entry-mixed-wago", "leading-entry-wrap-wago"] :
   leading ? ["stock", "leading-default-wago", "leading-entry-wago", "leading-entry-split-wago", "leading-entry-mixed-wago"] :
   hybrid ? ["stock", "optimized-wago", "encode-1-wago", "encode-direct-wago", "encode-hybrid-wago", "encode-hybrid-mul-wago"] :
-  two ? ["stock", ...["control", ...twoModes].map(mode => `encode-two-${mode}-wago`)] :
+  two ? ["stock", ...["control", ...two.modes].map(mode => `encode-two-${mode}-wago`)] :
   probes ? ["stock", "encode-probes-control-wago", "encode-probes-lazy-wago", "encode-probes-reuse-wago"] :
   fields ? ["stock", "bmp-fields-control-wago", "bmp-fields-hand", "bmp-fields-auto-wago"] :
   bmp ? ["stock", "bmp-control-wago", "bmp-hand", "bmp-auto-wago"] :

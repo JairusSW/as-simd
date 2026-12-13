@@ -4,8 +4,9 @@ import { join } from "node:path";
 
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const options = process.argv.slice(2);
-const modes = options.includes("--prefix") ? ["control", "prefix"] :
-  ["control", "fields", "entry", "resume", "compact", "prefix"];
+const prefixes = ["prefix", "prefix-mixed"];
+const modes = options.includes("--prefix") ? ["control", ...prefixes] :
+  ["control", "fields", "entry", "resume", "compact", ...prefixes];
 const requested = options.filter(option => option !== "--prefix");
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 for (const engine of engines) {
@@ -64,6 +65,15 @@ for (const engine of engines) {
     compare(text);
   }
   const run = alphabet.slice(0, 128);
+  // Place each boundary and malformed code unit in every lane of the
+  // second group. A rejected group must leave the suffix to the ordinary loop.
+  for (let lane = 8; lane < 16; ++lane) {
+    for (const unit of [0, 0x7f, 0x80, 0x7ff, 0x800, 0x807f, 0xd800, 0xdfff, 0xffff]) {
+      const at = 16 + lane;
+      compare(run.slice(0, at) + String.fromCharCode(unit) + run.slice(at + 1),
+        1, 8195, undefined, unit < 0xd800 || unit > 0xdfff);
+    }
+  }
   for (let units = 16; units < 65; ++units) {
     const prefix = alphabet.slice(0, units);
     compare(prefix + "a".repeat(64));

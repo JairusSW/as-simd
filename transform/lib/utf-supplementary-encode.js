@@ -482,8 +482,10 @@ export function scheduleUtfTwoByteEncode(parser, owner, schedule) {
     const encoder = utfEncoder(owner);
     if (!(encoder?.body instanceof BlockStatement))
         return false;
-    const exported = schedule === "prefix" ? owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === encoderName) : undefined;
-    if (schedule === "prefix" && !exported)
+    const mixed = schedule === "prefix-mixed";
+    const prefix = schedule === "prefix" || mixed;
+    const exported = prefix ? owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === encoderName) : undefined;
+    if (prefix && !exported)
         return false;
     const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
     if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
@@ -540,6 +542,13 @@ const s4 = i16x8.all_true(oneOrTwoMask)
   return v128.or(v128.or(lead, trail), i16x8.splat(<i16>0x8000));
 }
 
+${mixed ? `
+@inline function __asSimdEncodeTwoByteWord(input: u64): u64 {
+  const lead = (input >> 6) & 0x001f001f001f001f;
+  const trail = (input << 8) & 0x3f003f003f003f00;
+  return lead | trail | 0x80c080c080c080c0;
+}
+` : ""}
 function ${runName}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
   const srcEnd = <u64>src + <u64>len * 2;
   const dstEnd = <u64>dst + <u64>len * 3;
@@ -556,6 +565,21 @@ function ${runName}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
   while (len - i >= remaining) {
     const offset = <usize>i << 1;
     const a = v128.load(src + offset);
+    ${mixed ? `
+    const low = load<u64>(src + offset, 16);
+    const high = load<u64>(src + offset, 24);
+    const upper = (low | high) & 0xf800f800f800f800;
+    // When upper is zero, this addition cannot carry between lanes.
+    // The 0x7f80 bias sets bit 15 at U+0080.
+    const below = ~((low + 0x7f807f807f807f80) & (high + 0x7f807f807f807f80)) & 0x8000800080008000;
+    const first = i16x8.sub(a, i16x8.splat(0x80));
+    const invalid = v128.any_true(i16x8.ge_u(first, i16x8.splat(0x780)));
+    if (<u32>invalid | <u32>((upper | below) != 0)) break;
+    const out = dst + offset;
+    v128.store(out, __asSimdEncodeTwoBytes(a));
+    store<u64>(out, __asSimdEncodeTwoByteWord(low), 16);
+    store<u64>(out, __asSimdEncodeTwoByteWord(high), 24);
+    ` : `
     const b = v128.load(src + offset, 16);
     const first = i16x8.sub(a, i16x8.splat(0x80));
     const second = i16x8.sub(b, i16x8.splat(0x80));
@@ -564,6 +588,7 @@ function ${runName}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
     const out = dst + offset;
     v128.store(out, __asSimdEncodeTwoBytes(a));
     v128.store(out, __asSimdEncodeTwoBytes(b), 16);
+    `}
     // The final stock swizzle also writes eight zero padding bytes.
     store<u64>(out, 0, 32);
     i += 16;
@@ -585,12 +610,16 @@ ${dispatchText}
             return true;
         }
         const encode = parser.parseTopLevelStatement(tokenizer);
+        const word = mixed ? parser.parseTopLevelStatement(tokenizer) : undefined;
         const run = parser.parseTopLevelStatement(tokenizer);
         const dispatch = parser.parseTopLevelStatement(tokenizer);
-        if (!(encode instanceof FunctionDeclaration) || !(run instanceof FunctionDeclaration) ||
+        if (!(encode instanceof FunctionDeclaration) || (mixed && !(word instanceof FunctionDeclaration)) ||
+            !(run instanceof FunctionDeclaration) ||
             !(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement))
             return false;
         owner.statements.push(encode, run);
+        if (word instanceof FunctionDeclaration)
+            owner.statements.push(word);
         if (exported) {
             exported.name = Node.createIdentifierExpression(prefixFallback, exported.name.range);
             exported.flags &= ~2;

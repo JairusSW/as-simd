@@ -18,6 +18,7 @@ case "$mode" in
   --encode-probes) batch=encode-masks; set -- stock encode-probes-control-wago encode-probes-lazy-wago encode-probes-reuse-wago ;;
   --encode-two) batch=encode-two; set -- stock encode-two-control-wago encode-two-fields-wago encode-two-entry-wago encode-two-resume-wago encode-two-compact-wago ;;
   --encode-two-prefix) batch=encode-two; set -- stock encode-two-control-wago encode-two-entry-wago encode-two-prefix-wago ;;
+  --encode-two-mixed) batch=encode-two; set -- stock encode-two-control-wago encode-two-prefix-wago encode-two-prefix-mixed-wago ;;
   *) exit 2 ;;
 esac
 for order in forward reverse; do
