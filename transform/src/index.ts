@@ -423,7 +423,9 @@ export default class AsSimdTransform extends Transform {
     const v8InlineCounts = speedBuild && simdTarget() === "arm64" &&
       process.env["AS_SIMD_ENGINE"] === "v8" && process.env["AS_SIMD_PACKED_LANE_COUNT"] !== "ctz";
     const inlineCounts = (process.env["AS_SIMD_INLINE_CTZ64"] ?? (v8InlineCounts ? "1" : "0")) === "1";
-    const stats = optimizeSwarExpressions(module, undefined, inlineCounts);
+    const count32 = process.env["AS_SIMD_INLINE_CTZ32"];
+    const inlineCounts32 = count32 === "1" ? "all" : count32 === "halfword" ? "halfword" : undefined;
+    const stats = optimizeSwarExpressions(module, undefined, inlineCounts, inlineCounts32);
     module.runPasses(CLEANUP_PASSES);
     let wordScans = 0;
     const wordScanSchedule = wordScanSetting(speedBuild);

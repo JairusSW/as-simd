@@ -155,18 +155,51 @@ const wordCount = b.parseText(`(module
     (global.set $calls (i32.add (global.get $calls) (i32.const 1)))
     (i64.load (local.get $address)))
   (func (export "count") (param $word i64) (result i64) (i64.ctz (local.get $word)))
+  (func (export "count32") (param $word i32) (result i32) (i32.ctz (local.get $word)))
   (func (export "countAt") (param $address i32) (result i64) (i64.ctz (call $read (local.get $address))))
+  (func (export "countAt32") (param $address i32) (result i32) (i32.ctz (i32.wrap_i64 (call $read (local.get $address)))))
   (func (export "calls") (result i32) (global.get $calls)))`);
-assert.equal(optimizeSwarExpressions(wordCount, undefined, true).rewrites, 2);
+assert.equal(optimizeSwarExpressions(wordCount, undefined, true, "all").rewrites, 4);
 assert.ok(wordCount.validate());
 const { instance: { exports: counts } } = await WebAssembly.instantiate(wordCount.emitBinary());
 wordCount.dispose();
 assert.equal(counts.count(0n), 64n);
+assert.equal(counts.count32(0), 32);
 for (let bit = 0n; bit < 64n; bit++) {
   assert.equal(counts.count(1n << bit), bit);
   assert.equal(counts.count(-1n << bit), bit);
+}
+for (let bit = 0; bit < 32; bit++) {
+  assert.equal(counts.count32(1 << bit), bit);
+  assert.equal(counts.count32(-1 << bit), bit);
 }
 assert.equal(counts.countAt(0), 64n);
 assert.equal(counts.calls(), 1);
 assert.throws(() => counts.countAt(65530), WebAssembly.RuntimeError);
 assert.equal(counts.calls(), 2);
+assert.equal(counts.countAt32(0), 32);
+assert.equal(counts.calls(), 3);
+assert.throws(() => counts.countAt32(65530), WebAssembly.RuntimeError);
+assert.equal(counts.calls(), 4);
+
+const halfwordCount = b.parseText(`(module
+  (memory (export "memory") 1)
+  (func (export "halfword") (result i32) (local $mask i32)
+    (i32.add
+      (i32.ctz (local.tee $mask (i16x8.bitmask (v128.load (i32.const 0)))))
+      (local.get $mask)))
+  (func (export "byte") (result i32)
+    (i32.ctz (i8x16.bitmask (v128.load (i32.const 0)))))
+  (func (export "scalar") (param i32) (result i32) (i32.ctz (local.get 0))))`);
+halfwordCount.setFeatures(b.Features.SIMD128);
+assert.equal(optimizeSwarExpressions(halfwordCount, undefined, false, "halfword").rewrites, 1);
+assert.equal((halfwordCount.emitText().match(/i32\.ctz/g) ?? []).length, 2);
+assert.ok(halfwordCount.validate());
+const { instance: { exports: halfword } } = await WebAssembly.instantiate(halfwordCount.emitBinary());
+halfwordCount.dispose();
+const halfwordBytes = new Uint8Array(halfword.memory.buffer, 0, 16);
+for (let mask = 0; mask < 256; mask++) {
+  for (let lane = 0; lane < 8; lane++) halfwordBytes[2 * lane + 1] = ((mask >>> lane) & 1) * 128;
+  const first = mask ? 31 - Math.clz32(mask & -mask) : 32;
+  assert.equal(halfword.halfword(), first + mask);
+}

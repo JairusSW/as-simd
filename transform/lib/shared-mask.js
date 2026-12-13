@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-import { inlineCtz64 } from "./word-ctz.js";
+import { inlineCtz } from "./word-ctz.js";
 const raw = b;
 const predicates = new Map();
 for (const [type, width] of [
@@ -48,7 +48,7 @@ function packedLaneIndex(m, vector, width, leadingCountFunction = 0) {
             m.i16x8.narrow_i32x4_s(vector, zero);
     }
     const word = m.i64x2.extract_lane(compact, 0);
-    const position = leadingCountFunction ? inlineCtz64(m, leadingCountFunction, word) : m.i64.ctz(word);
+    const position = leadingCountFunction ? inlineCtz(m, leadingCountFunction, word, 64) : m.i64.ctz(word);
     return m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(width) - 1));
 }
 function firstMask(expr, vector, set) {

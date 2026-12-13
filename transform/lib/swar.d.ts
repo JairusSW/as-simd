@@ -6,6 +6,7 @@ export interface SwarOptimizationStats {
     rewrites: number;
 }
 type Width = 32 | 64;
-export declare function optimizeSwarExpressions(module: Module, functions?: ReadonlySet<number>, inlineCounts?: boolean): SwarOptimizationStats;
+export type Ctz32Schedule = "all" | "halfword";
+export declare function optimizeSwarExpressions(module: Module, functions?: ReadonlySet<number>, inlineCtz64?: boolean, inlineCtz32?: Ctz32Schedule): SwarOptimizationStats;
 export declare function integerConstantValue(expr: ExpressionRef, width: Width): bigint | null;
 export {};

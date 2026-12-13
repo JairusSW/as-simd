@@ -1,7 +1,7 @@
 import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { simdTarget } from "./target.js";
-import { inlineCtz64 } from "./word-ctz.js";
+import { inlineCtz } from "./word-ctz.js";
 
 type ExpressionRef = binaryen.ExpressionRef;
 type Module = binaryen.Module;
@@ -13,6 +13,7 @@ export interface SwarOptimizationStats {
 
 type Width = 32 | 64;
 type BinaryOp = number;
+export type Ctz32Schedule = "all" | "halfword";
 
 interface MaskedValue {
   value: ExpressionRef;
@@ -50,7 +51,7 @@ class SwarRewriter extends ExpressionRewriter {
     (process.env["AS_SIMD_SWAR_BOOLEAN_ZERO"] ??
       (simdTarget() === "arm64" || simdTarget() === "x64" ? "1" : "0")) === "1";
 
-  constructor(module: Module, private readonly inlineCounts: boolean) {
+  constructor(module: Module, private readonly inlineCtz32: Ctz32Schedule | undefined, private readonly inlineCtz64: boolean) {
     super(module);
   }
 
@@ -58,9 +59,10 @@ class SwarRewriter extends ExpressionRewriter {
     const nodeInfo = info(expr);
     if (nodeInfo.id === binaryen.UnaryId) {
       const node = nodeInfo as binaryen.UnaryInfo;
-      if (this.inlineCounts && node.op === binaryen.CtzInt64) {
+      if ((node.op === binaryen.CtzInt32 && this.inlineCount32(node.value)) ||
+          (node.op === binaryen.CtzInt64 && this.inlineCtz64)) {
         this.rewrites++;
-        return inlineCtz64(this.module, this.currentFunction, node.value);
+        return inlineCtz(this.module, this.currentFunction, node.value, node.op === binaryen.CtzInt32 ? 32 : 64);
       }
       if (node.op === binaryen.PopcntInt32)
         return this.countPackedSigns(node.value) || expr;
@@ -93,6 +95,13 @@ class SwarRewriter extends ExpressionRewriter {
       this.fuseBitselect(expr, op, width) ||
       expr
     );
+  }
+
+  private inlineCount32(value: ExpressionRef): boolean {
+    if (this.inlineCtz32 !== "halfword") return this.inlineCtz32 === "all";
+    const node = info(value) as binaryen.LocalSetInfo;
+    const mask = (node.id === binaryen.LocalSetId && node.isTee ? info(node.value) : node) as binaryen.UnaryInfo;
+    return mask.id === binaryen.UnaryId && mask.op === binaryen.BitmaskVecI16x8;
   }
 
   /** Recognize the parallel 2-, 4- and 8-bit sums, followed by a horizontal
@@ -856,7 +865,7 @@ function isLaneBroadcast(
 }
 
 export function optimizeSwarExpressions(
-  module: Module, functions?: ReadonlySet<number>, inlineCounts = false,
+  module: Module, functions?: ReadonlySet<number>, inlineCtz64 = false, inlineCtz32?: Ctz32Schedule,
 ): SwarOptimizationStats {
   let expressions = 0;
   let rewrites = 0;
@@ -867,7 +876,7 @@ export function optimizeSwarExpressions(
   // consumes the original ctz in one pass. The mask rewrites typically
   // converge in two sweeps; the cap guards against repeated matches.
   for (let pass = 0; pass < 8; pass++) {
-    const optimizer = new SwarRewriter(module, inlineCounts);
+    const optimizer = new SwarRewriter(module, inlineCtz32, inlineCtz64);
     if (functions) {
       for (const fn of functions) optimizer.runFunction(fn);
     } else optimizer.run();
