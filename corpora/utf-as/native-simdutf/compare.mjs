@@ -8,7 +8,8 @@ import { lateRuns } from "../late-runs.mjs";
 
 const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
-const leading = process.argv.includes("--encode-entry-split");
+const wrapped = process.argv.includes("--encode-entry-wrap");
+const leading = wrapped || process.argv.includes("--encode-entry-split");
 const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
@@ -37,7 +38,7 @@ const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : scalar ? "scalar-transcode" :
   probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
-  leading ? "encode-entry-split" : hybrid ? "encode-hybrid" : current ? "default" : "optimized";
+  wrapped ? "encode-entry-wrap" : leading ? "encode-entry-split" : hybrid ? "encode-hybrid" : current ? "default" : "optimized";
 const baseline = leading ? "leading-default" : groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
   probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
@@ -52,7 +53,10 @@ if (bmpGroups) files.push(["Previous default", `bmp-shipping-${engine}.wasm`],
   ["BMP pairs", `bmp-pair-${engine}.wasm`], ["BMP quads", `bmp-quad-${engine}.wasm`]);
 if (encodeOnly && !bmp && !leading)
   files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
-const leadingFiles = [
+const leadingFiles = wrapped ? [
+  ["Mixed split entry", `leading-entry-mixed-${engine}.wasm`],
+  ["Wrapped entry", `leading-entry-wrap-${engine}.wasm`],
+] : [
   ["Inline entry", `leading-entry-${engine}.wasm`],
   ["Split entry", `leading-entry-split-${engine}.wasm`],
   ["Mixed split entry", `leading-entry-mixed-${engine}.wasm`],

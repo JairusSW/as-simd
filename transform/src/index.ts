@@ -185,9 +185,10 @@ export default class AsSimdTransform extends Transform {
       continuation === "pairwise-adaptive" || continuation === "pairwise-gated"
       ? continuation : undefined;
     const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ??
-      (fastArmJsc || (armWago && speedProfile) ? "1" : "0");
+      (armJs && engine === "v8" && speedProfile ? "entry-wrap" :
+        fastArmJsc || (armWago && speedProfile) ? "1" : "0");
     const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ||
-      encodeSetting === "entry-split" || encodeSetting === "entry-mixed" ||
+      encodeSetting === "entry-split" || encodeSetting === "entry-mixed" || encodeSetting === "entry-wrap" ||
       encodeSetting === "hybrid" || encodeSetting === "hybrid-mul" ? encodeSetting
       : encodeSetting === "1" ? "points" : undefined;
     const defaultGroup = speedProfile && utfPrefixSetting === undefined

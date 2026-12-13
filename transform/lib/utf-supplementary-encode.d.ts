@@ -1,7 +1,7 @@
 import { Parser, Source } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
 export declare function preserveUtfLeadingHelper(module: b.Module): void;
-export type UtfEncodeSchedule = "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "hybrid" | "hybrid-mul";
+export type UtfEncodeSchedule = "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
 export declare function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, packing: UtfEncodeSchedule): boolean;
 export type UtfBmpSchedule = "single" | "pair" | "quad";

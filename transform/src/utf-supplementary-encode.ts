@@ -1,20 +1,25 @@
 import {
-  BlockStatement, FunctionDeclaration, IfStatement, Parser, Source, SourceKind, Tokenizer, VariableStatement, WhileStatement,
+  BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, Node, Parser, Source, SourceKind, Tokenizer,
+  VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
 
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
+const ordinaryEncoder = "__asSimdEncodeOrdinaryUtf16";
+const encoderName = "utf16le_to_utf8";
 
 /** Keep the cold loop out of the ordinary encoder, including during final emission. */
 export function preserveUtfLeadingHelper(module: b.Module): void {
-  const name = "~lib/utf-as/assembly/utf/utf8/" + leadingHelper;
-  if (!module.getFunction(name)) return;
-  const previous = b.getPassArgument("no-inline");
-  b.setPassArgument("no-inline", name);
-  try {
-    module.runPasses(["no-inline"]);
-  } finally {
-    b.setPassArgument("no-inline", previous);
+  for (const suffix of [leadingHelper, ordinaryEncoder]) {
+    const name = "~lib/utf-as/assembly/utf/utf8/" + suffix;
+    if (!module.getFunction(name)) continue;
+    const previous = b.getPassArgument("no-inline");
+    b.setPassArgument("no-inline", name);
+    try {
+      module.runPasses(["no-inline"]);
+    } finally {
+      b.setPassArgument("no-inline", previous);
+    }
   }
 }
 
@@ -73,7 +78,8 @@ const wordPackMultiply = `
 }
 `;
 
-export type UtfEncodeSchedule = "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "hybrid" | "hybrid-mul";
+export type UtfEncodeSchedule =
+  "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
 
 function run(atEntry: boolean, mixed: boolean): string {
@@ -125,8 +131,7 @@ ${run(false, mixed)}
 }
 `;
 
-const entryDispatch = (split: boolean, mixed: boolean) => `
-${split ? `
+const leadingRun = (mixed: boolean) => `
 function ${leadingHelper}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
   const batch = 16;
   let i = 0;
@@ -134,7 +139,30 @@ function ${leadingHelper}(src: usize, len: i32, dst: usize, remaining: i32): i32
 ${run(true, mixed)}
   return i;
 }
-` : ""}
+`;
+
+// The outer probe leaves the ordinary loop's initial cursors untouched.
+// A successful packed prefix ends at a complete surrogate pair boundary.
+const wrappedEntry = `
+export function ${encoderName}(src: usize, len: i32, dst: usize): i32 {
+  const remaining = 42;
+  // Bound the total by i32.MAX_VALUE so a negative continuation result
+  // always represents malformed input, even near the memory32 limit.
+  if (len >= remaining && len <= 0x2aaaaaaa &&
+      (load<u64>(src) & 0xfc00fc00fc00fc00) == 0xdc00d800dc00d800) {
+    const units = ${leadingHelper}(src, len, dst, remaining);
+    if (units != 0) {
+      const bytes = units << 1;
+      const tail = ${ordinaryEncoder}(src + <usize>bytes, len - units, dst + <usize>bytes);
+      return tail < 0 ? -1 : bytes + tail;
+    }
+  }
+  return ${ordinaryEncoder}(src, len, dst);
+}
+`;
+
+const entryDispatch = (split: boolean, mixed: boolean) => `
+${split ? leadingRun(mixed) : ""}
 function __asSimdEncodeDispatch(): void {
   const batch = 16;
   const remaining = batch + 16 + SAFE_MARGIN - 2;
@@ -149,23 +177,33 @@ ${split ? `
 }
 `;
 
+function mixedPacking(packing: UtfEncodeSchedule): boolean {
+  return packing === "hybrid" || packing === "hybrid-mul" || packing === "entry-mixed" || packing === "entry-wrap";
+}
+
+function utfEncoder(owner: Source): FunctionDeclaration | undefined {
+  return owner.statements.find((stmt): stmt is FunctionDeclaration =>
+    stmt instanceof FunctionDeclaration && stmt.name.text === ordinaryEncoder) ??
+    owner.statements.find((stmt): stmt is FunctionDeclaration =>
+      stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
+}
+
 function sourceText(packing: UtfEncodeSchedule): string {
-  const mixed = packing === "hybrid" || packing === "hybrid-mul" || packing === "entry-mixed";
+  const mixed = mixedPacking(packing);
   const entry = packing.startsWith("entry");
   return `
 @inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
 ${packing === "direct" || mixed ? direct : points}
 }
-${mixed ? (packing === "hybrid-mul" || packing === "entry-mixed" ? wordPackMultiply : wordPack) : ""}
-${entry ? entryDispatch(packing !== "entry", mixed) : inlineDispatch(mixed)}
+${mixed ? (packing !== "hybrid" ? wordPackMultiply : wordPack) : ""}
+${packing === "entry-wrap" ? leadingRun(true) + wrappedEntry :
+  entry ? entryDispatch(packing !== "entry", mixed) : inlineDispatch(mixed)}
 `;
 }
 
 /** Schedule runs inside the fingerprinted utf-as encoder. */
 export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, packing: UtfEncodeSchedule): boolean {
-  const encoder = owner.statements.find(
-    stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8",
-  );
+  const encoder = utfEncoder(owner);
   if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
   const loop = encoder.body.statements[5];
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
@@ -175,7 +213,7 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
   const source = new Source(SourceKind.User, owner.normalizedPath, sourceText(packing));
   const tokenizer = new Tokenizer(source);
   const entry = packing.startsWith("entry");
-  const mixed = packing === "hybrid" || packing === "hybrid-mul" || packing === "entry-mixed";
+  const mixed = mixedPacking(packing);
   const previous = parser.currentSource;
   parser.currentSource = owner;
   try {
@@ -188,7 +226,11 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
     owner.statements.push(pack);
     if (word instanceof FunctionDeclaration) owner.statements.push(word);
     if (leading instanceof FunctionDeclaration) owner.statements.push(leading);
-    if (entry) encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
+    if (packing === "entry-wrap") {
+      encoder.name = Node.createIdentifierExpression(ordinaryEncoder, encoder.name.range);
+      encoder.flags &= ~CommonFlags.Export;
+      owner.statements.push(dispatch);
+    } else if (entry) encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
     else surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
     return true;
   } finally {
@@ -200,9 +242,7 @@ export type UtfBmpSchedule = "single" | "pair" | "quad";
 
 /** Pack homogeneous three-byte BMP lanes before the generic table packing. */
 export function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean): boolean {
-  const encoder = owner.statements.find(
-    stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8",
-  );
+  const encoder = utfEncoder(owner);
   if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
   const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
@@ -307,8 +347,7 @@ ${store("inv", "out")}
 
 /** Combine the pinned encoder's two separately declared sign masks. */
 export function scheduleUtfEncodeMasks(parser: Parser, owner: Source, expose: boolean): boolean {
-  const encoder = owner.statements.find(stmt =>
-    stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8");
+  const encoder = utfEncoder(owner);
   if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
   const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
@@ -337,8 +376,7 @@ const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i
 /** Keep the zero-surrogate case out of the movemask path. Optionally carry the
  * per-lane ASCII classification through the existing one-vector handoff. */
 export function scheduleUtfEncodeProbes(parser: Parser, owner: Source, mode: UtfEncodeProbes): boolean {
-  const encoder = owner.statements.find(stmt =>
-    stmt instanceof FunctionDeclaration && stmt.name.text === "utf16le_to_utf8");
+  const encoder = utfEncoder(owner);
   if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement)) return false;
   const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
   if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;

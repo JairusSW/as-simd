@@ -8,7 +8,8 @@ const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
 const hybrid = process.argv.includes("--encode-hybrid");
-const leading = process.argv.includes("--encode-entry-split");
+const wrapped = process.argv.includes("--encode-entry-wrap");
+const leading = wrapped || process.argv.includes("--encode-entry-split");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
@@ -22,6 +23,7 @@ const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
   scalar ? ["stock", "scalar-control-wago", "scalar-packed-wago"] :
+  wrapped ? ["stock", "leading-default-wago", "leading-entry-mixed-wago", "leading-entry-wrap-wago"] :
   leading ? ["stock", "leading-default-wago", "leading-entry-wago", "leading-entry-split-wago", "leading-entry-mixed-wago"] :
   hybrid ? ["stock", "optimized-wago", "encode-1-wago", "encode-direct-wago", "encode-hybrid-wago", "encode-hybrid-mul-wago"] :
   probes ? ["stock", "encode-probes-control-wago", "encode-probes-lazy-wago", "encode-probes-reuse-wago"] :

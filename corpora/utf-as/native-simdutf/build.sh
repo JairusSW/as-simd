@@ -38,15 +38,34 @@ cd "$out"
 asc="$root/node_modules/.bin/asc"
 "$asc" batch.ts --config none -O3 --enable simd --exportRuntime -o stock.wasm
 for engine in $engines; do
-  if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-entry-split ]; then
-    for pack in default entry entry-split entry-mixed; do
+  leading=""
+  case "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" in
+    encode-entry-split) leading="default entry entry-split entry-mixed" ;;
+    encode-entry-wrap) leading="default entry-mixed entry-wrap" ;;
+  esac
+  if [ -n "$leading" ]; then
+    for pack in $leading; do
       (
         unset AS_SIMD_UTF_ENCODE_SUPPLEMENTARY
-        if [ "$pack" != default ]; then export AS_SIMD_UTF_ENCODE_SUPPLEMENTARY="$pack"; fi
+        if [ "$pack" != default ]; then
+          export AS_SIMD_UTF_ENCODE_SUPPLEMENTARY="$pack"
+        elif [ "$engine" = v8 ] && [ "$target" = arm64 ]; then
+          # Preserve the pre-wrapper control for replay of both entry captures.
+          export AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0
+        fi
         AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
           --exportRuntime --transform as-simd -o "leading-$pack-$engine.wasm"
       )
     done
+    if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-entry-wrap ] &&
+        [ "$engine" = v8 ] && [ "$target" = arm64 ]; then
+      (
+        unset AS_SIMD_UTF_ENCODE_SUPPLEMENTARY
+        AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
+          --exportRuntime --transform as-simd -o "leading-shipping-$engine.wasm"
+      )
+      cmp "leading-entry-wrap-$engine.wasm" "leading-shipping-$engine.wasm"
+    fi
     continue
   fi
   if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-hybrid ]; then
