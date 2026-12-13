@@ -117,3 +117,65 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float decoders' -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago swar
 node corpora/float-formats/report.mjs build/float-formats/swar-results arm64 swar
 ```
+
+### Packed FP6, FP8, FP16, and BF16 dot products
+
+The SIMD kernels decode four codes in vector lanes before multiplying
+and accumulating. The SIMD-free kernels fetch four packed codes per
+operand in a word and extract their lanes with shifts. Each kernel
+selects the format before entering its hot loop. Both builds retain the
+four FP32 partial sums and ordered tail of the previous implementation.
+The extra oracle exercises every interchange code through the dot path,
+including subnormals, signed zero, infinities, and NaNs.
+
+The comparison builds the old implementation at `513921f0` and the
+current implementation with the same AssemblyScript version and
+optimization level. It pairs SIMD with SIMD and SIMD-free with
+SIMD-free. The packed input fixture has varying signs and mantissas
+and finite values in all six formats. Rates count bytes in one packed
+input, rounded down to a complete three-byte group for FP6.
+
+#### M4 Max SIMD throughput
+
+Rates are MiB/s of one input at about 1 MiB per call. Each multiplier
+compares against the previous SIMD-enabled implementation.
+
+| Dot format | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP6 E2M3 | 1,119 (11.25×) | 1,471 (14.01×) | 697 (8.51×) |
+| FP6 E3M2 | 1,136 (8.72×) | 1,485 (10.60×) | 692 (6.84×) |
+| FP8 E4M3FN | 1,374 (4.35×) | 1,890 (6.80×) | 1,018 (6.22×) |
+| FP8 E5M2 | 1,329 (3.60×) | 1,772 (5.37×) | 895 (5.27×) |
+| FP16 | 2,753 (3.73×) | 3,544 (4.85×) | 1,873 (5.46×) |
+| BF16 | 11,355 (9.00×) | 10,283 (6.23×) | 7,641 (17.64×) |
+
+The six-kernel SIMD module shrank from 23,023 to 10,630 bytes.
+The SIMD-free module shrank from 22,655 to 14,050 bytes. The host
+was on AC power with background VM and desktop activity.
+
+#### M4 Max SIMD-free throughput
+
+The SIMD-free gains at the same input sizes were 1.50× on V8, 1.44×
+on JavaScriptCore, and 1.53× on Wago as geometric means across all six
+formats. BF16 reached 4,049 MiB/s, 4,234 MiB/s, and 2,424 MiB/s
+respectively. Every runtime and format improved at both tested sizes.
+[SIMD rates](results/arm64-dot.jsonl), [SIMD-free rates](results/arm64-dot-swar.jsonl),
+[raw samples and host snapshots](results/arm64-dot.tar.gz).
+
+#### Reproduce the dot comparison
+
+```sh
+npm run test:float
+sh corpora/float-formats/build-dot.sh
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float dots' -- sh -eu -c '
+for profile in dot dot-swar; do
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago "$profile"
+  node corpora/float-formats/report.mjs "build/float-formats/$profile-results" arm64 "$profile"
+done
+'
+```
+
+To replay the archive, build the modules, extract the archive into an
+empty directory, and pass its `dot-results` or `dot-swar-results`
+directory to the corresponding report command.

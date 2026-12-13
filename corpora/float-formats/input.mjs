@@ -7,6 +7,9 @@ for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;
   state ^= state >>> 17;
   state ^= state << 5;
-  input.writeUInt32LE(0x3f800000 | (state & 0x003fffff), offset);
+  // Clearing bit 6 keeps every 8- and 16-bit reading finite in the
+  // packed dot fixture. The original fixture contains ordinary FP32s.
+  input.writeUInt32LE(process.argv[3] === "dot"
+    ? (state & 0xbfbfbfbf) >>> 0 : 0x3f800000 | (state & 0x003fffff), offset);
 }
 writeFileSync(process.argv[2], input);

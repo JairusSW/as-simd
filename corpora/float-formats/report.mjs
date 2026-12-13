@@ -7,11 +7,14 @@ const out = "build/float-formats";
 const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
+const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar";
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputHash = hash(join(out, "input.bin"));
-const profiles = swar ? ["prior", "swar"] : ["plain", "simd"];
-const hashes = profiles.map(profile => hash(join(out, swar ? "decode" : "bench", profile + ".wasm")));
-const divisor = new Map([
+const inputHash = hash(join(out, dot ? "dot-input.bin" : "input.bin"));
+const profiles = dot ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
+const hashes = profiles.map(profile => hash(join(out, dot ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
+const divisor = new Map(dot ? [
+  ["e2m3Dot", 1], ["e3m2Dot", 1], ["e4m3Dot", 1], ["e5m2Dot", 1], ["fp16Dot", 1], ["bf16Dot", 1],
+] : [
   ["fp4Dot", 1], ["fp4Decode", 8], ["bf16Decode", 2], ["bf16Encode", 1],
   ["fp32Dot", 1], ["fp64Dot", 1],
 ]);
@@ -33,6 +36,7 @@ for (const size of [65536, 1048576]) {
     const wago = runtime === "wago";
     for (const rows of captures) assert.equal(rows.length, divisor.size * (wago ? 2 : 1));
     for (const [kernel, scale] of divisor) {
+      const bytes = kernel === "e2m3Dot" || kernel === "e3m2Dot" ? size - size % 3 : size / scale;
       const rates = profiles.map((profile, i) => {
         const times = captures.map((rows, j) => {
           if (wago) {
@@ -56,11 +60,12 @@ for (const size of [65536, 1048576]) {
           assert.equal(row.callsPerRound, calls);
           return median(row.samples.map(pair => pair[i ^ j]));
         });
-        return 1000 * size * calls / (scale * 1048576 * Math.sqrt(times[0] * times[1]));
+        return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
       });
       const [baseline, candidate] = rates;
-      const throughputs = swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
-      console.log(JSON.stringify({ arch, engine, kernel, bytes: size / scale,
+      const throughputs = dot ? { prior: baseline, packed: candidate } :
+        swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
+      console.log(JSON.stringify({ arch, engine, kernel, bytes,
         ...throughputs, speedup: candidate / baseline }));
     }
   }

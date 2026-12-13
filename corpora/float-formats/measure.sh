@@ -8,6 +8,7 @@ modules="$out/bench"
 results="$out/results"
 base=plain
 candidate=simd
+input="$out/input.bin"
 if [ "${2:-}" = swar ]; then
   suite=float-formats-swar
   modules="$out/decode"
@@ -15,16 +16,26 @@ if [ "${2:-}" = swar ]; then
   base=prior
   candidate=swar
 fi
+case "${2:-}" in
+  dot|dot-swar)
+    suite=float-formats-dot
+    modules="$out/$2"
+    results="$out/$2-results"
+    base=prior
+    candidate=packed
+    input="$out/dot-input.bin"
+    ;;
+esac
 mkdir -p "$results"
 node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' > "$results/host.json"
 for size in 65536 1048576; do
   for order in forward reverse; do
     if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
     for runtime in node bun; do
-      "$runtime" corpora/applications/run.mjs "$modules/$1.wasm" "$modules/$2.wasm" "$out/input.bin" "$size" \
+      "$runtime" corpora/applications/run.mjs "$modules/$1.wasm" "$modules/$2.wasm" "$input" "$size" \
         > "$results/$runtime-$order-$size.jsonl"
     done
-    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$modules" "$out/input.bin" "$order" \
+    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$modules" "$input" "$order" \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/wago-$order-$size.jsonl"
   done
 done
