@@ -53,6 +53,7 @@ const widths = new Map([
   [b.BitmaskVecI64x2, 64],
 ]);
 type Setter = (child: number) => void;
+export type FirstLaneSchedule = "branch" | "packed";
 
 // Follow only the first evaluation path. Crossing another assignment or any
 // opaque expression would require a fresh reaching-definition proof.
@@ -60,7 +61,7 @@ function firstMask(
   expr: number,
   vector: number,
   set: Setter,
-): { width: number; set: Setter } | undefined {
+): { width: number; set: Setter; ctz?: Setter } | undefined {
   if (!expr) return;
   const n = b.getExpressionInfo(expr);
   switch (n.id) {
@@ -94,10 +95,15 @@ function firstMask(
     case b.UnaryId: {
       const p = n as b.UnaryInfo;
       const width = widths.get(p.op);
-      if (!width)
-        return firstMask(p.value, vector, (x) =>
+      if (!width) {
+        const inner = firstMask(p.value, vector, (x) =>
           raw._BinaryenUnarySetValue(expr, x),
         );
+        const child = b.getExpressionInfo(p.value) as b.UnaryInfo;
+        if (inner && p.op === b.CtzInt32 && child.id === b.UnaryId && widths.has(child.op))
+          inner.ctz = set;
+        return inner;
+      }
       const local = b.getExpressionInfo(p.value) as b.LocalGetInfo;
       return local.id === b.LocalGetId && local.index === vector
         ? { width, set }
@@ -112,6 +118,7 @@ export function shareBranchMask(
   expr: number,
   func: number,
   previous = 0,
+  firstLane?: FirstLaneSchedule,
 ): boolean {
   const branch = b.getExpressionInfo(expr) as b.IfInfo;
   if (branch.id !== b.IfId) return false;
@@ -132,6 +139,36 @@ export function shareBranchMask(
     raw._BinaryenIfSetIfTrue(expr, x),
   );
   if (!use || uniformBits(def.value) < use.width) return false;
+  if (firstLane && use.ctz && use.width <= 32) {
+    const vector = () => m.local.get(def.index, b.v128);
+    if (firstLane === "packed") {
+      let compact;
+      if (use.width === 8) {
+        // Arithmetic shift maps each pair to 0, 15, -16 or -1. The
+        // narrowed byte retains one nibble per original byte lane.
+        const pairs = m.i16x8.shr_s(vector(), m.i32.const(4));
+        compact = m.i8x16.narrow_i16x8_s(pairs, m.v128.const(Array(16).fill(0)));
+      } else {
+        const zero = m.v128.const(Array(16).fill(0));
+        compact = use.width === 16 ? m.i8x16.narrow_i16x8_s(vector(), zero) :
+          m.i16x8.narrow_i32x4_s(vector(), zero);
+      }
+      const position = m.i64.ctz(m.i64x2.extract_lane(compact, 0));
+      use.ctz(m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(use.width) - 1)));
+      return true;
+    }
+    const slot = raw._BinaryenFunctionAddVar(func, b.i64);
+    const low = () => m.local.get(slot, b.i64);
+    const readLane = (lane: number) => m.i64x2.extract_lane(vector(), lane);
+    const first = m.i64.ctz(low());
+    const second = m.i64.add(m.i64.const(64), m.i64.ctz(readLane(1)));
+    // The true arm guarantees at least one nonzero lane. The sibling mask
+    // probe and the comparison's full-lane mask establish that guarantee.
+    const position = m.if(m.i64.eqz(m.local.tee(slot, readLane(0), b.i64)), second, first);
+    use.ctz(m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(use.width))));
+    return true;
+  }
+  if (firstLane) return false;
   const slot = raw._BinaryenFunctionAddVar(func, b.i32);
   const mask =
     use.width === 8

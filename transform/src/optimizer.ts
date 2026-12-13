@@ -30,6 +30,7 @@ import {
   firstLaneSentinel,
   shareBranchMask,
   shareComputedMask,
+  type FirstLaneSchedule,
 } from "./shared-mask.js";
 import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
@@ -192,6 +193,12 @@ export class VectorOptimizer extends ExpressionRewriter {
     process.env["AS_SIMD_SHARED_MASKS"] === "1" ||
     (simdTarget() === "x64" &&
       process.env["AS_SIMD_SHARED_MASKS"] !== "0");
+  private readonly firstLane = this.firstLaneSchedule();
+
+  private firstLaneSchedule(): FirstLaneSchedule | undefined {
+    const mode = process.env["AS_SIMD_FIRST_LANE_WORDS"];
+    return mode === "branch" || mode === "packed" ? mode : undefined;
+  }
   private readonly sentinel = process.env["AS_SIMD_MASK_SENTINEL"] !== "0";
   private readonly unroll = process.env["AS_SIMD_UNROLL"] !== "0";
   private readonly bytes = new ByteSetRewriter(this.module);
@@ -311,8 +318,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         break;
       case b.IfId:
         if (
-          this.sharedMasks &&
-          shareBranchMask(this.module, expr, this.currentFunction)
+          this.shareMask(expr)
         )
           this.rewrites++;
         break;
@@ -332,17 +338,12 @@ export class VectorOptimizer extends ExpressionRewriter {
         }
         if (this.byteSwaps && shuffleByteSwap(this.module, expr))
           this.rewrites++;
-        if (this.sharedMasks) {
+        if (this.sharedMasks || this.firstLane) {
           const { children } = b.getExpressionInfo(expr) as b.BlockInfo;
           for (let i = 1; i < children.length; i++)
             if (
               b.getExpressionId(children[i]) === b.IfId &&
-              shareBranchMask(
-                this.module,
-                children[i],
-                this.currentFunction,
-                children[i - 1],
-              )
+              this.shareMask(children[i], children[i - 1])
             )
               this.rewrites++;
         }
@@ -445,6 +446,11 @@ export class VectorOptimizer extends ExpressionRewriter {
       rewritten = scalarizeSignTest(this.module, expr);
     if (rewritten !== expr) this.rewrites++;
     return rewritten;
+  }
+
+  private shareMask(expr: number, previous?: number): boolean {
+    return Boolean(this.firstLane && shareBranchMask(this.module, expr, this.currentFunction, previous, this.firstLane)) ||
+      (this.sharedMasks && shareBranchMask(this.module, expr, this.currentFunction, previous));
   }
 }
 

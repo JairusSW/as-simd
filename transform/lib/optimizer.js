@@ -180,6 +180,11 @@ export class VectorOptimizer extends ExpressionRewriter {
     sharedMasks = process.env["AS_SIMD_SHARED_MASKS"] === "1" ||
         (simdTarget() === "x64" &&
             process.env["AS_SIMD_SHARED_MASKS"] !== "0");
+    firstLane = this.firstLaneSchedule();
+    firstLaneSchedule() {
+        const mode = process.env["AS_SIMD_FIRST_LANE_WORDS"];
+        return mode === "branch" || mode === "packed" ? mode : undefined;
+    }
     sentinel = process.env["AS_SIMD_MASK_SENTINEL"] !== "0";
     unroll = process.env["AS_SIMD_UNROLL"] !== "0";
     bytes = new ByteSetRewriter(this.module);
@@ -293,8 +298,7 @@ export class VectorOptimizer extends ExpressionRewriter {
                     this.rewrites++;
                 break;
             case b.IfId:
-                if (this.sharedMasks &&
-                    shareBranchMask(this.module, expr, this.currentFunction))
+                if (this.shareMask(expr))
                     this.rewrites++;
                 break;
             case b.BlockId:
@@ -315,11 +319,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                 }
                 if (this.byteSwaps && shuffleByteSwap(this.module, expr))
                     this.rewrites++;
-                if (this.sharedMasks) {
+                if (this.sharedMasks || this.firstLane) {
                     const { children } = b.getExpressionInfo(expr);
                     for (let i = 1; i < children.length; i++)
                         if (b.getExpressionId(children[i]) === b.IfId &&
-                            shareBranchMask(this.module, children[i], this.currentFunction, children[i - 1]))
+                            this.shareMask(children[i], children[i - 1]))
                             this.rewrites++;
                 }
                 break;
@@ -462,6 +466,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr)
             this.rewrites++;
         return rewritten;
+    }
+    shareMask(expr, previous) {
+        return Boolean(this.firstLane && shareBranchMask(this.module, expr, this.currentFunction, previous, this.firstLane)) ||
+            (this.sharedMasks && shareBranchMask(this.module, expr, this.currentFunction, previous));
     }
 }
 class InlinedLoopScheduler extends ExpressionRewriter {

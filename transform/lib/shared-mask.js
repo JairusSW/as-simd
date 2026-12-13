@@ -58,8 +58,13 @@ function firstMask(expr, vector, set) {
         case b.UnaryId: {
             const p = n;
             const width = widths.get(p.op);
-            if (!width)
-                return firstMask(p.value, vector, (x) => raw._BinaryenUnarySetValue(expr, x));
+            if (!width) {
+                const inner = firstMask(p.value, vector, (x) => raw._BinaryenUnarySetValue(expr, x));
+                const child = b.getExpressionInfo(p.value);
+                if (inner && p.op === b.CtzInt32 && child.id === b.UnaryId && widths.has(child.op))
+                    inner.ctz = set;
+                return inner;
+            }
             const local = b.getExpressionInfo(p.value);
             return local.id === b.LocalGetId && local.index === vector
                 ? { width, set }
@@ -68,7 +73,7 @@ function firstMask(expr, vector, set) {
     }
     return undefined;
 }
-export function shareBranchMask(m, expr, func, previous = 0) {
+export function shareBranchMask(m, expr, func, previous = 0, firstLane) {
     const branch = b.getExpressionInfo(expr);
     if (branch.id !== b.IfId)
         return false;
@@ -85,6 +90,34 @@ export function shareBranchMask(m, expr, func, previous = 0) {
         return false;
     const use = firstMask(branch.ifTrue, def.index, (x) => raw._BinaryenIfSetIfTrue(expr, x));
     if (!use || uniformBits(def.value) < use.width)
+        return false;
+    if (firstLane && use.ctz && use.width <= 32) {
+        const vector = () => m.local.get(def.index, b.v128);
+        if (firstLane === "packed") {
+            let compact;
+            if (use.width === 8) {
+                const pairs = m.i16x8.shr_s(vector(), m.i32.const(4));
+                compact = m.i8x16.narrow_i16x8_s(pairs, m.v128.const(Array(16).fill(0)));
+            }
+            else {
+                const zero = m.v128.const(Array(16).fill(0));
+                compact = use.width === 16 ? m.i8x16.narrow_i16x8_s(vector(), zero) :
+                    m.i16x8.narrow_i32x4_s(vector(), zero);
+            }
+            const position = m.i64.ctz(m.i64x2.extract_lane(compact, 0));
+            use.ctz(m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(use.width) - 1)));
+            return true;
+        }
+        const slot = raw._BinaryenFunctionAddVar(func, b.i64);
+        const low = () => m.local.get(slot, b.i64);
+        const readLane = (lane) => m.i64x2.extract_lane(vector(), lane);
+        const first = m.i64.ctz(low());
+        const second = m.i64.add(m.i64.const(64), m.i64.ctz(readLane(1)));
+        const position = m.if(m.i64.eqz(m.local.tee(slot, readLane(0), b.i64)), second, first);
+        use.ctz(m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(use.width))));
+        return true;
+    }
+    if (firstLane)
         return false;
     const slot = raw._BinaryenFunctionAddVar(func, b.i32);
     const mask = use.width === 8
