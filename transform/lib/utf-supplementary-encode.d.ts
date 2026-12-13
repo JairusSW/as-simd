@@ -1,5 +1,5 @@
 import { Parser, Source } from "assemblyscript/dist/assemblyscript.js";
-export type UtfEncodeSchedule = "direct" | "points" | "entry";
+export type UtfEncodeSchedule = "direct" | "points" | "entry" | "hybrid";
 export declare function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, packing: UtfEncodeSchedule): boolean;
 export type UtfBmpSchedule = "single" | "pair" | "quad";
 export declare function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean): boolean;

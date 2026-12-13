@@ -27,9 +27,40 @@ const direct = `
     i32x4.splat(0x808080f0));
 `;
 
-export type UtfEncodeSchedule = "direct" | "points" | "entry";
+const wordPack = `
+@inline function __asSimdEncodeTwoSurrogates(input: u64): u64 {
+  // Both lanes are validated surrogate pairs. Biasing each high surrogate
+  // cannot carry out of its 32-bit lane into the next pair.
+  const biased = input + 0x0000004000000040;
+  const first = (biased >> 8) & 0x0000000700000007;
+  const second = (biased << 6) & 0x00003f0000003f00;
+  const thirdHi = (input << 20) & 0x0030000000300000;
+  const thirdLo = (input >> 6) & 0x000f0000000f0000;
+  const fourth = (input << 8) & 0x3f0000003f000000;
+  return first | second | thirdHi | thirdLo | fourth | 0x808080f0808080f0;
+}
+`;
 
-function run(atEntry: boolean): string {
+export type UtfEncodeSchedule = "direct" | "points" | "entry" | "hybrid";
+
+function run(atEntry: boolean, mixed: boolean): string {
+  const group = mixed ? `
+        const highLo = load<u64>(src + (<usize>i << 1), 16);
+        const highHi = load<u64>(src + (<usize>i << 1), 24);
+        const wordMismatch = ((highLo ^ 0xdc00d800dc00d800) | (highHi ^ 0xdc00d800dc00d800)) & 0xfc00fc00fc00fc00;
+        const vectorMismatch = v128.and(v128.xor(low, i32x4.splat(0xdc00d800)), i32x4.splat(0xfc00fc00));
+        if (<u32>(wordMismatch != 0) | <u32>v128.any_true(vectorMismatch)) break;
+        v128.store(out, __asSimdEncodeFourSurrogates(low));
+        store<u64>(out, __asSimdEncodeTwoSurrogates(highLo), 16);
+        store<u64>(out, __asSimdEncodeTwoSurrogates(highHi), 24);
+  ` : `
+        const high = v128.load(src + (<usize>i << 1), 16);
+        const expected = i32x4.splat(0xdc00d800);
+        const mismatch = v128.or(v128.xor(low, expected), v128.xor(high, expected));
+        if (v128.any_true(v128.and(mismatch, i32x4.splat(0xfc00fc00)))) break;
+        v128.store(out, __asSimdEncodeFourSurrogates(low));
+        v128.store(out, __asSimdEncodeFourSurrogates(high), 16);
+  `;
   return `
     const srcEnd = <u64>src + <u64>len * 2;
     const dstEnd = <u64>dst + <u64>len * 3;
@@ -39,12 +70,7 @@ function run(atEntry: boolean): string {
       ${atEntry ? "" : "const start = i;"}
       let low = ${atEntry ? "v128.load(src)" : "inv"};
       while (true) {
-        const high = v128.load(src + (<usize>i << 1), 16);
-        const expected = i32x4.splat(0xdc00d800);
-        const mismatch = v128.or(v128.xor(low, expected), v128.xor(high, expected));
-        if (v128.any_true(v128.and(mismatch, i32x4.splat(0xfc00fc00)))) break;
-        v128.store(out, __asSimdEncodeFourSurrogates(low));
-        v128.store(out, __asSimdEncodeFourSurrogates(high), 16);
+${group}
         i += batch;
         out += 32;
         if (len - i < remaining) break;
@@ -55,13 +81,13 @@ function run(atEntry: boolean): string {
 `;
 }
 
-const inlineDispatch = `
+const inlineDispatch = (mixed: boolean) => `
 function __asSimdEncodeDispatch(): void {
   // Keep every pair inside the original vector loop, which can read ahead.
   const batch = 16;
   const remaining = batch + 16 + SAFE_MARGIN - 2;
   if (surrBits == 0xffff && len - i >= remaining) {
-${run(false)}
+${run(false, mixed)}
   }
 }
 `;
@@ -73,7 +99,7 @@ function __asSimdEncodeDispatch(): void {
   // At this length the original loop's first action is to load 16 bytes.
   // A word test rejects ordinary text before entering the checked SIMD loop.
   if (len >= remaining && (load<u64>(src) & 0xfc00fc00fc00fc00) == 0xdc00d800dc00d800) {
-${run(true)}
+${run(true, false)}
   }
 }
 `;
@@ -81,9 +107,10 @@ ${run(true)}
 function sourceText(packing: UtfEncodeSchedule): string {
   return `
 @inline function __asSimdEncodeFourSurrogates(input: v128): v128 {
-${packing === "direct" ? direct : points}
+${packing === "direct" || packing === "hybrid" ? direct : points}
 }
-${packing === "entry" ? entryDispatch : inlineDispatch}
+${packing === "hybrid" ? wordPack : ""}
+${packing === "entry" ? entryDispatch : inlineDispatch(packing === "hybrid")}
 `;
 }
 
@@ -104,10 +131,12 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
   parser.currentSource = owner;
   try {
     const pack = parser.parseTopLevelStatement(tokenizer);
+    const word = packing === "hybrid" ? parser.parseTopLevelStatement(tokenizer) : undefined;
     const dispatch = parser.parseTopLevelStatement(tokenizer);
     if (!(pack instanceof FunctionDeclaration) || !(dispatch instanceof FunctionDeclaration) ||
-        !(dispatch.body instanceof BlockStatement)) return false;
+        !(dispatch.body instanceof BlockStatement) || (packing === "hybrid" && !(word instanceof FunctionDeclaration))) return false;
     owner.statements.push(pack);
+    if (word instanceof FunctionDeclaration) owner.statements.push(word);
     if (packing === "entry") encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
     else surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
     return true;

@@ -164,7 +164,7 @@ export default class AsSimdTransform extends Transform {
             ? continuation : undefined;
         const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ??
             (fastArmJsc || (armWago && speedProfile) ? "1" : "0");
-        const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" ? encodeSetting
+        const encodeSupplementary = encodeSetting === "direct" || encodeSetting === "entry" || encodeSetting === "hybrid" ? encodeSetting
             : encodeSetting === "1" ? "points" : undefined;
         const defaultGroup = speedProfile && utfPrefixSetting === undefined
             ? armWago ? "pair" : armJs && engine === "v8" ? "pair-interleave" : "single"
