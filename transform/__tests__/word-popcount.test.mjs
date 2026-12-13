@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { optimizeSwarExpressions } from "../lib/swar.js";
-import { WordByteReduction } from "../lib/word-byte-reduction.js";
+import { BatchByteCounts, WordByteReduction } from "../lib/word-byte-reduction.js";
 
 for (const width of [32, 64]) for (const wrongMask of [false, true]) {
   const t = "i" + width, full = (1n << BigInt(width)) - 1n;
@@ -34,6 +34,51 @@ for (const width of [32, 64]) for (const wrongMask of [false, true]) {
     assert.equal(candidate.count(x), baseline.count(x));
     assert.equal(candidate.last.value, baseline.last.value);
     assert.equal(candidate.calls.value, Number(i + 1n));
+  }
+  m.dispose();
+}
+
+for (const width of [1, 4]) {
+  const body = `(module
+    (memory (export "memory") 1)
+    (func (export "scan") (param $cursor i32) (param $left i32) (result i32)
+      (local $previous i32) (local $sum i32) (local $scratch i64)
+      (loop $scan
+        (local.set $left (i32.sub (local.tee $previous (local.get $left)) (i32.const 1)))
+        (if (local.get $previous) (then
+          (local.set $sum (i32.add (local.get $sum)
+            (i32.sub (i32.const 16) (i32.wrap_i64
+              (i64.add
+                (i64.popcnt (i64.and (i64.load (local.get $cursor)) (i64.const 0x8080808080808080)))
+                (i64.popcnt (i64.and (local.tee $scratch (i64.load offset=8 (local.get $cursor)))
+                  (i64.const 0x8080808080808080))))))))
+          (local.set $cursor (i32.add (local.get $cursor) (i32.const 16)))
+          (br $scan))))
+      (i32.store (i32.const 0) (local.get $left))
+      (i32.store (i32.const 4) (local.get $previous))
+      (i32.store (i32.const 8) (local.get $cursor))
+      (i64.store (i32.const 12) (local.get $scratch))
+      (local.get $sum)))`;
+  const m = b.parseText(body);
+  const plain = (await WebAssembly.instantiate(m.emitBinary())).instance.exports;
+  const pass = new BatchByteCounts(m, width);
+  pass.run();
+  assert.equal(pass.rewrites, 1);
+  assert.ok(m.validate());
+  const optimized = (await WebAssembly.instantiate(m.emitBinary())).instance.exports;
+  for (const api of [plain, optimized]) {
+    const bytes = new Uint8Array(api.memory.buffer);
+    for (let i = 20; i < bytes.length; ++i) bytes[i] = i * 19 + 7;
+  }
+  for (const size of [0, 1, 63, 64, 65, 127, 128, 129]) {
+    const start = 65536 - Math.max(16, size * 16);
+    assert.equal(optimized.scan(start, size), plain.scan(start, size));
+    assert.deepEqual(new Uint8Array(optimized.memory.buffer, 0, 20),
+      new Uint8Array(plain.memory.buffer, 0, 20));
+    if (size > 0) {
+      assert.throws(() => optimized.scan(start + 1, size), WebAssembly.RuntimeError);
+      assert.throws(() => plain.scan(start + 1, size), WebAssembly.RuntimeError);
+    }
   }
   m.dispose();
 }

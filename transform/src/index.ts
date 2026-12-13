@@ -18,7 +18,7 @@ import { weightedBytesEnabled } from "./weighted-sum.js";
 import { simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
-import { WordByteReduction } from "./word-byte-reduction.js";
+import { BatchByteCounts, byteBatchSchedule, WordByteReduction } from "./word-byte-reduction.js";
 import { FieldAccessors, FieldCopies } from "./field-copy.js";
 import { Transform } from "assemblyscript/dist/transform.js";
 import { Feature, Parser, Program } from "assemblyscript/dist/assemblyscript.js";
@@ -578,11 +578,21 @@ export default class AsSimdTransform extends Transform {
       packedCounts = schedule.rewrites;
     }
     let byteReductions = 0;
-    if (process.env["AS_SIMD_WORD_BYTE_REDUCTION"] === "multiply" && !(module.getFeatures() & binaryen.Features.SIMD128)) {
+    const byteReduction = process.env["AS_SIMD_WORD_BYTE_REDUCTION"];
+    if (byteReduction === "multiply" && !(module.getFeatures() & binaryen.Features.SIMD128)) {
       const reduction = new WordByteReduction(module);
       reduction.run();
       byteReductions = reduction.rewrites;
       if (debug && byteReductions) console.error(`[as-simd] reduced ${byteReductions} packed byte counts with multiplication`);
+    }
+    const byteBatch = byteBatchSchedule(speedBuild);
+    if (byteBatch !== undefined && module.hasMemory() &&
+        !module.getMemoryInfo().shared &&
+        !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
+      const reduction = new BatchByteCounts(module, byteBatch);
+      reduction.run();
+      byteReductions = reduction.rewrites;
+      if (debug && byteReductions) console.error(`[as-simd] batched ${byteReductions} packed byte count loops`);
     }
     return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
       byteReductions +

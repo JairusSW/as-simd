@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 
 const files = process.argv.slice(2);
 const edges = files[0] === "--edges";
-if (edges) files.shift();
+const batches = files[0] === "--batches";
+if (edges || batches) files.shift();
 
 const letters = value => (value | 32) >= 97 && (value | 32) <= 122 && value < 128;
 const digit = value => value >= 48 && value <= 57;
@@ -25,8 +26,9 @@ for (const file of files) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const base = api.__pin(api.__new(1024, 1)) + 1;
-  const bytes = new Uint8Array(api.memory.buffer, base, 512);
+  const capacity = batches ? 16 * 257 : 512;
+  const base = api.__pin(api.__new(capacity + 1, 1)) + 1;
+  const bytes = new Uint8Array(api.memory.buffer, base, capacity);
   if (edges) {
     for (let byte = 0; byte < 256; byte++) {
       bytes.fill(byte, 0, 16);
@@ -55,6 +57,18 @@ for (const file of files) {
         assert.equal(api[name](base, 1), expected, `${file} ${name} ${value} at lane ${lane}`);
       }
     }
+    if (batches) {
+      const hit = bytes.findIndex((_, i) => i < 256 && test(i));
+      const miss = bytes.findIndex((_, i) => i < 256 && !test(i));
+      bytes.fill(hit);
+      for (const count of [63, 64, 65, 127, 128, 129, 257]) {
+        assert.equal(api[name](base, count), count * 16, name + " all hits");
+      }
+      for (let i = 0; i < bytes.length; i += 3) bytes[i] = miss;
+      for (const count of [63, 64, 65, 127, 128, 129, 257]) {
+        assert.equal(api[name](base, count), count * 16 - Math.ceil(count * 16 / 3), name + " mixed block");
+      }
+    }
   }
   api.memory.grow(1);
   const edge = api.memory.buffer.byteLength;
@@ -62,6 +76,12 @@ for (const file of files) {
   for (const [name, test] of Object.entries(classifiers)) {
     assert.equal(api[name](edge - 16, 1), 16 * Number(test(255)), name);
     assert.throws(() => api[name](edge - 15, 1), WebAssembly.RuntimeError, name);
+    if (batches) {
+      const start = edge - 64 * 16;
+      new Uint8Array(api.memory.buffer, start).fill(255);
+      assert.equal(api[name](start, 64), 64 * 16 * Number(test(255)), name + " exact batch");
+      assert.throws(() => api[name](start + 1, 64), WebAssembly.RuntimeError, name + " short batch");
+    }
   }
 }
 console.log(edges ? "Upper mask bits, narrowed masks, generic lanes and original load order matched." :

@@ -17,14 +17,14 @@ if [ "$mode" = factored-production ]; then
     for variant in value auto; do
       counts=direct
       if [ "$variant" = auto ]; then counts=factored; fi
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_COUNTS="$counts" \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_COUNTS="$counts" AS_SIMD_WORD_BYTE_REDUCTION=ordinary \
         "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd \
         --transform ./transform -o "$out/$engine/$variant.wasm" -t "$out/$engine/$variant.wat"
     done
     if [ "$arch" = arm64 ]; then
       (
         unset AS_SIMD_WORD_BYTE_COUNTS
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_REDUCTION=ordinary \
           "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd \
           --transform ./transform -o "$out/$engine/default.wasm"
       )

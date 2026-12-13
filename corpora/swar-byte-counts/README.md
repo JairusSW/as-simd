@@ -107,10 +107,11 @@ The factored suite compares `value` (the direct-load control) with
 `auto` (the factored lowering). JavaScript benchmarks this pair.
 Wago includes the other four reference profiles in its rotating batch.
 
-The ARM64 V8, JavaScriptCore, and Wago speed profiles now select the
-factored lowering. The production build keeps all other optimizer passes
-enabled, and its default modules match the timed factored modules byte
-for byte. Only the eleven classifier function bodies changed. A separate
+The ARM64 V8, JavaScriptCore, and Wago speed profiles select the
+factored lowering. The production comparison keeps the other optimizer
+passes enabled and fixes the reduction schedule to ordinary popcount
+to isolate the factoring change. Only the eleven classifier function
+bodies changed. A separate
 JSON and CSV statistics fixture retains one fused loop and two input
 loads for three counters.
 
@@ -174,3 +175,39 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed byte popcount versus
   sh corpora/swar-byte-counts/reduction.sh "$arch" measure "$input" "$runner"
 node corpora/swar-byte-counts/report-reduction.mjs "$arch" "$input"
 ```
+
+## Batching standalone byte counts
+
+The standalone loop optimizer collects 64 blocks of byte flags in two
+packed counters. It accumulates the two input words independently and
+does one horizontal sum per batch. The loop reads the same two words
+per block, in the original order. The ordinary loop handles up to 63
+remaining blocks and preserves the final postdecrement of the loop count.
+
+`AS_SIMD_WORD_BYTE_REDUCTION=batch` processes one block per inner
+iteration. `batch4` processes four. At 1 MiB, the eleven scanner
+geometric means were:
+
+| Runtime | Ordinary → one block, MiB/s | Ordinary → four blocks, MiB/s |
+| --- | ---: | ---: |
+| V8 | 10,932 → 10,978 (1.00×) | 10,966 → 13,892 (1.27×) |
+| JavaScriptCore | 12,701 → 13,201 (1.04×) | 12,906 → 14,215 (1.10×) |
+| Wago | 9,188 → 9,626 (1.05×) | 9,188 → 9,137 (0.99×) |
+
+V8 selects four blocks, raising the full 24-program geometric mean
+by 11% at 1 MiB. JavaScriptCore uses one block for larger predicates.
+Its URI classifier gains 1% with one block and loses 8% with four.
+Wago selects four blocks for small predicates. Its UTF-8 code point
+counter reaches 26,786 MiB/s from 16,294 MiB/s, or 1.64×. The default
+V8 module matches the timed four-block module byte for byte. The
+JavaScriptCore and Wago default function bodies match their selected
+candidates. The V8 four-block module grew from 9,966 to 23,340 bytes.
+The Mac ran on AC with an active VM and concurrent Node activity.
+[Samples and host snapshot](byte-batches-arm64.tar.gz).
+
+Run the same commands as for GP multiplication with
+`AS_SIMD_BYTE_REDUCTION_EXPERIMENT=batches` exported. The build
+compiles the one-block and four-block candidates, compares their
+outputs on either side of batch boundaries, and validates the Wasm
+with SIMD disabled. The report defaults to
+`build/byte-batches/arm64/results` for ARM64.
