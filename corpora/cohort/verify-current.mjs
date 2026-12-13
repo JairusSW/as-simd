@@ -24,6 +24,9 @@ const cases = [
     arch: "arm64", phase: 1, engine, receipts: join(archive, "settled-maps", "arm64", "phase-1"),
   })),
   ...engines.map(engine => ({
+    arch: "arm64", phase: 0, engine, receipts: join(archive, "qualification", "c8e5f6a8", "arm64"),
+  })),
+  ...engines.map(engine => ({
     arch: "x64", engine,
     receipts: join(archive, "deployment", engine === "wago" ? "ryzen-wago-current" : "a4da7f94", "x64"),
   })),
@@ -38,7 +41,7 @@ const dependencies = resolve("node_modules");
 
 for (const { arch, phase, engine, receipts } of cases) {
   const saved = records(readFileSync(join(receipts, `${engine}-summary.jsonl`), "utf8"));
-  const { commit, roundBytes } = saved[0];
+  const { commit, roundBytes, swarRoundBytes } = saved[0];
   const swar = saved[0].summary.swar !== undefined;
   assert.match(commit, /^[0-9a-f]{40}$/);
   assert.equal(git("rev-parse", `${commit}^{commit}`), commit);
@@ -48,20 +51,22 @@ for (const { arch, phase, engine, receipts } of cases) {
     assert.equal(record.engine, engine);
     assert.equal(record.bufferPhase, phase);
     assert.equal(record.roundBytes, roundBytes);
+    assert.equal(record.swarRoundBytes, swarRoundBytes);
     assert.equal(record.summary.swar !== undefined, swar);
   }
   const key = join(commit, arch);
   if (!captures.has(key)) captures.set(key, []);
-  captures.get(key).push({ arch, commit, phase, engine, receipts, saved, swar, roundBytes });
+  captures.get(key).push({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes });
 }
 
-function replay({ arch, commit, phase, engine, receipts, saved, swar, roundBytes }, modules) {
+function replay({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes }, modules) {
   const sizes = saved.map(record => String(record.size));
   const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine, ...sizes], {
     env: {
       ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0",
       ...(phase === undefined ? {} : { AS_SIMD_BUFFER_PHASE: String(phase) }),
       ...(roundBytes === undefined ? {} : { AS_SIMD_COHORT_ROUND_BYTES: String(roundBytes) }),
+      ...(swarRoundBytes === undefined ? {} : { AS_SIMD_COHORT_SWAR_ROUND_BYTES: String(swarRoundBytes) }),
     },
     encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
   });

@@ -23,6 +23,83 @@ handwritten, and Wago module hashes.
 
 ## M4 Max results
 
+### Qualification at `c8e5f6a8`
+
+All nine profiles rebuilt from this revision passed the 24-program
+output comparison. The native optimizer profiles also passed the
+overlap and trap suite. Plain SIMD, handwritten SIMD, the V8 and
+JavaScriptCore SIMD profiles, and the direct polyfill reproduced the
+`7df9c680` modules byte for byte. The V8 and JavaScriptCore native
+comparisons therefore reuse those receipts. The changed Wago SIMD
+and optimized SWAR profiles were recaptured on M4 Max.
+
+V8 and JavaScriptCore use 32 MiB per native round from the earlier
+capture and 4 MiB per SIMD-free round from the new one. Wago measures
+all five profiles together at 4 MiB per round. The reporter checks
+the byte counts and all Wasm hashes for each pair. All results below
+use buffers aligned to 64 bytes.
+
+Rates are geometric means in MiB/s of input across all 24 programs.
+The last two columns count kernels in the SIMD-enabled profile.
+
+| Runtime | Input | Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR | ≥1.5× plain | ≥ handwritten |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 20,039 | 27,448 | 54,161 | 109 | 14,934 | 11/24 | 22/24 |
+| V8 | 1 MiB | 18,792 | 25,399 | 47,324 | 112 | 15,353 | 11/24 | 24/24 |
+| JavaScriptCore | 64 KiB | 19,517 | 35,888 | 63,723 | 131 | 15,873 | 19/24 | 14/24 |
+| JavaScriptCore | 1 MiB | 18,609 | 27,446 | 49,433 | 137 | 15,541 | 11/24 | 19/24 |
+| Wago | 64 KiB | 12,475 | 24,052 | 33,285 | 92 | 10,136 | 18/24 | 24/24 |
+| Wago | 1 MiB | 12,834 | 25,279 | 36,175 | 90 | 10,236 | 22/24 | 24/24 |
+
+Wago reached at least 1.30× plain SIMD on all 24 programs at both
+sizes. At 1 MiB the weakest Wago SIMD case was RAID parity at
+1.37× plain SIMD. V8's luma blend reached 0.93× plain SIMD, and
+JavaScriptCore's PCM residual reached 0.99×. The JavaScript profiles
+each reached 1.30× on 11 programs at 1 MiB.
+
+At that size, optimized SWAR beat plain SIMD on 11 programs on
+each engine. Base64 alphabet counting ran at 11,068 MiB/s with SWAR
+and 3,538 MiB/s with plain SIMD on V8. The same comparison on
+JavaScriptCore was 11,626 versus 3,214 MiB/s. Wago's UTF-8
+code-point counter reached 22,844 versus 11,262 MiB/s.
+
+The fresh batch ran on AC with a VM, Docker, and Spotlight active.
+The archive contains both host snapshots and both execution orders.
+The AMD64-target Wasm builds also passed output and trap checks on
+Apple Silicon. Timing for those builds still requires an AMD64 host.
+[ARM64 samples and manifest](results/qualification/c8e5f6a8/arm64),
+[AMD64-target build manifest](results/qualification/c8e5f6a8/x64/manifest.json).
+
+To refresh just the changed profiles after rebuilding, initialize a
+results directory with the earlier V8 and JavaScriptCore `plain`,
+`hand`, and `polyfill` receipts. The hashes in those files must
+match the rebuilt modules. Measure the three new sets in one batch:
+
+```sh
+export AS_SIMD_COHORT_SWAR=1 AS_SIMD_BUFFER_PHASE=0
+export AS_SIMD_COHORT_DIR=build/current-cohort/arm64
+node corpora/cohort/build.mjs arm64
+out=build/current-cohort/results-arm64
+prior=corpora/cohort/results/settled-maps/arm64/phase-0
+mkdir -p "$out"
+for engine in v8 jsc; do
+  for pair in plain hand polyfill; do
+    cp "$prior/$engine-$pair-"*.jsonl.gz "$out/"
+  done
+done
+python3 ~/benchmark-lock.py --wait --planned-minutes 6 --owner 'as-simd: changed ARM64 cohort profiles' -- sh -ec '
+  for engine in v8 jsc; do
+    AS_SIMD_COHORT_SWAR_ONLY=1 AS_SIMD_COHORT_SWAR_ROUND_BYTES=4194304 \
+      sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$1" "$engine" "$2"
+  done
+  AS_SIMD_COHORT_ROUND_BYTES=4194304 sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$1" wago "$2"
+' sh "$out" "$WAGO_STREAM_RUNNER"
+for engine in v8 jsc; do
+  AS_SIMD_COHORT_SWAR_ROUND_BYTES=4194304 node corpora/cohort/report.mjs arm64 build/twitter.min.json "$out" "$engine"
+done
+AS_SIMD_COHORT_ROUND_BYTES=4194304 node corpora/cohort/report.mjs arm64 build/twitter.min.json "$out" wago
+```
+
 ### Settled-map revision
 
 The comparisons at `7df9c680` cover all 24 programs at phase zero.

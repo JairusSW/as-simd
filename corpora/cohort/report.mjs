@@ -9,6 +9,10 @@ assert.ok(["v8", "jsc", "wago"].includes(engine));
 const phaseText = process.env.AS_SIMD_BUFFER_PHASE;
 const roundBytes = Number(process.env.AS_SIMD_COHORT_ROUND_BYTES ?? 33554432);
 assert.ok(Number.isSafeInteger(roundBytes) && roundBytes >= 16 && roundBytes <= 1073741824);
+const swarRoundText = process.env.AS_SIMD_COHORT_SWAR_ROUND_BYTES;
+const swarRoundBytes = Number(swarRoundText ?? roundBytes);
+assert.ok(Number.isSafeInteger(swarRoundBytes) && swarRoundBytes >= 16 && swarRoundBytes <= 1073741824);
+assert.ok(swarRoundText === undefined || engine !== "wago", "Wago measures all profiles in the same rounds");
 const phase = phaseText === undefined ? undefined : Number(phaseText);
 assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase < 64 && String(phase) === phaseText));
 const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
@@ -52,8 +56,9 @@ const geo = values => Math.exp(values.reduce((acc, x) => acc + Math.log(x), 0) /
 for (const sizeText of stocks) {
   const size = Number(sizeText);
   const calls = Math.floor(roundBytes / size);
-  assert.ok(Number.isInteger(size) && size >= 16 && size % 16 === 0 && calls >= 1);
-  const throughput = (a, b, units) => size * calls * units / (1048576 * Math.sqrt(a * b));
+  const swarCalls = Math.floor(swarRoundBytes / size);
+  assert.ok(Number.isInteger(size) && size >= 16 && size % 16 === 0 && calls >= 1 && swarCalls >= 1);
+  const throughput = (a, b, units, repetitions = calls) => size * repetitions * units / (1048576 * Math.sqrt(a * b));
   let kernels;
   if (engine === "wago") {
     const rows = orders.map(order => read("wago-" + order + "-" + size));
@@ -99,7 +104,7 @@ for (const sizeText of stocks) {
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(row.inputSha256, inputSha256);
           assert.equal(row.length, size);
-          assert.equal(row.callsPerRound, calls);
+          assert.equal(row.callsPerRound, profile === "swar" ? swarCalls : calls);
           assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);
           assert.equal(row.outputPhases, undefined);
           assert.deepEqual(row.moduleSha256, i ? hashes.toReversed() : hashes);
@@ -110,7 +115,7 @@ for (const sizeText of stocks) {
     ]));
     const pair = (profile, name) => {
       const [a, b] = comparisons[profile].map(run => run.get(name));
-      return [0, 1].map(i => throughput(a[i], b[i], 1000));
+      return [0, 1].map(i => throughput(a[i], b[i], 1000, profile === "swar" ? swarCalls : calls));
     };
     kernels = names.map(name => {
       const [plain, automatic] = pair("plain", name);
@@ -129,6 +134,7 @@ for (const sizeText of stocks) {
   console.log(JSON.stringify({
     arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase,
     roundBytes: process.env.AS_SIMD_COHORT_ROUND_BYTES === undefined ? undefined : roundBytes,
+    swarRoundBytes: swarRoundText === undefined ? undefined : swarRoundBytes,
     summary: { ...summary,
       at130: kernels.filter(row => row.vsPlain >= 1.3).length,
       at150: kernels.filter(row => row.vsPlain >= 1.5).length,
