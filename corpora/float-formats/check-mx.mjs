@@ -93,6 +93,27 @@ for (const path of process.argv.slice(2)) {
     assert.equal(raw[a - 1], 0x6d);
     assert.equal(raw[a + stride * cases.length], 0x6d);
 
+    // MX 1.1 §6.3, with exponent adjustment zero.
+    for (const [maximum, expectedScale] of [
+      [2 ** (format.maxExp - 128), 0],
+      [2 ** (format.maxExp - 126), 1],
+      [2 ** format.maxExp, 127],
+      [2 ** 127, 254 - format.maxExp],
+    ]) {
+      raw.fill(0, src, src + 128);
+      data.setFloat32(src + 124, -maximum, true);
+      api.encodeMX(a, aScales, src, 1, id);
+      assert.equal(raw[aScales], expectedScale);
+    }
+    for (const exceptional of [Infinity, -Infinity, NaN]) {
+      for (let lane = 0; lane < 32; ++lane) {
+        raw.fill(0, src, src + 128);
+        data.setFloat32(src + 4 * lane, exceptional, true);
+        api.encodeMX(a, aScales, src, 1, id);
+        assert.equal(raw[aScales], 255);
+      }
+    }
+
     // Exhaust every possible scale and encoded element in full-sized blocks.
     const variants = 1 << format.width;
     for (let scale = 0; scale < 256; ++scale) {

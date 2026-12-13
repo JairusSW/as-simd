@@ -122,11 +122,28 @@ for (const path of process.argv.slice(2)) {
       bulk = values.map(value => [value, call("encodeFloat", value, id, sat)]);
       checkBulkEncode(sat);
     }
-    if (id >= 3) {
+    if (id === 3 || id === 4) {
+      // OFP8 1.1 Appendix A gives different tie outcomes at the two limits.
+      const [threshold, overflowAtTie] = id === 3 ? [464, false] : [61440, true];
+      for (const sat of [false, true]) {
+        for (const negative of [false, true]) {
+          for (const offset of [-1, 0, 1]) {
+            const magnitude = fromBits(toBits(threshold) + offset);
+            const input = negative ? -magnitude : magnitude;
+            const overflow = offset > 0 || offset === 0 && overflowAtTie;
+            const expected = (negative ? signBit : 0) | (overflow && !sat ? max + 1 : max);
+            exact(call("encodeFloat", input, id, sat), expected);
+            bulk.push([input, expected]);
+          }
+        }
+        checkBulkEncode(sat);
+      }
+    }
+    if (id >= 5) {
       const last = referenceDecode(max, spec);
       const overflow = last + (last - referenceDecode(max - 1, spec)) / 2;
       exact(call("encodeFloat", fromBits(toBits(overflow) - 1), id, false), max);
-      exact(call("encodeFloat", overflow, id, false), id === 3 ? max : max + 1);
+      exact(call("encodeFloat", overflow, id, false), max + 1);
       exact(call("encodeFloat", fromBits(toBits(overflow) + 1), id, false), max + 1);
     }
 

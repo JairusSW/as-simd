@@ -28,11 +28,13 @@ export function quantizedDot(lhs: usize, rhs: usize, a: usize, b: usize, count: 
 
 `encodeFloat` accepts FP32 and returns a right-aligned `u16` code.
 `decodeFloat` converts that code to FP32. Conversions round to nearest
-with ties to even. FP4 and FP6 have no NaN encoding and map NaN
-inputs to positive zero. NaNs in formats that can represent them
-are returned as quiet NaNs. The FP8 `saturate` argument selects
-the conversion policy for overflow and infinity. These are unscaled
-interchange values. [OCP MX specification](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf), [OCP FP8 specification](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-0-2023-12-01-pdf-1), [BF16 format reference](https://docs.riscv.org/reference/isa/extensions/bf16min/_attachments/riscv-bfloat16.pdf).
+with ties to even. For the implementation-defined FP4 and FP6 NaN
+conversion, as-simd returns positive zero. Formats with NaN encodings
+produce quiet NaNs. The FP8 `saturate` argument selects the conversion
+policy for overflow and infinity. Overflow is determined after
+rounding. For example, E4M3 rounds 464 to 448 in both modes, and
+non-saturating E5M2 rounds 61,440 to infinity.
+[OCP MX 1.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/), [OFP8 1.1, §5.2 and Appendix A](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-1-final-pdf/), [IEEE 754-2019](https://standards.ieee.org/ieee/754/6210/), [BF16 format reference](https://docs.riscv.org/reference/isa/extensions/bf16min/_attachments/riscv-bfloat16.pdf).
 
 `encodeFloats` and `decodeFloats` operate on buffers with an element
 count. Compact encodings are bit-packed in little-endian order, with
@@ -275,10 +277,13 @@ node corpora/float-formats/report.mjs build/float-formats/lookup-results arm64 l
 `encodeMX`, `decodeMX`, and `dotMX` handle the five floating-point
 MX formats. Each block has 32 elements in E2M1, E2M3, E3M2, E4M3FN,
 or E5M2. Use `mxBlockBytes(format)` bytes of packed elements and
-one E8M0 byte per block in separate buffers. The APIs take a block
+one UE8M0 scale byte per block in separate buffers. The scale decoder
+is exposed as `decodeE8M0`. Encoding uses the optional exponent
+adjustment of zero, scale one for an all-zero block, and scale
+`0xff` when any input is NaN or infinity. The APIs take a block
 count. Zero-pad a partial final block before encoding, and keep
 the source and destination spans disjoint.
-[OCP MX v1.0, sections 5 and 6](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf).
+[OCP MX 1.1, §§5–6](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/).
 
 ```ts
 import { FloatFormat, encodeMX, dotMX } from "as-simd/assembly/float";
