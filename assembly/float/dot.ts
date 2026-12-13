@@ -1,4 +1,5 @@
 import { FloatFormat, decodeFloat, floatBits, loadFourCodes } from "./formats";
+import { lookupFloatBits, smallFloatTable } from "./tables";
 import { loadFourFloats, loadFourFP4 } from "./vector";
 
 @inline function fp4Twice(code: u32): i32 {
@@ -76,18 +77,37 @@ export function dotFP4(a: usize, b: usize, count: usize): f32 {
 export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat): f32 {
   switch (format) {
     case FloatFormat.E2M1: return dotFP4(a, b, count);
-    case FloatFormat.E2M3: return dotFormats(a, b, count, FloatFormat.E2M3, FloatFormat.E2M3);
-    case FloatFormat.E3M2: return dotFormats(a, b, count, FloatFormat.E3M2, FloatFormat.E3M2);
-    case FloatFormat.E4M3FN: return dotFormats(a, b, count, FloatFormat.E4M3FN, FloatFormat.E4M3FN);
-    case FloatFormat.E5M2: return dotFormats(a, b, count, FloatFormat.E5M2, FloatFormat.E5M2);
-    case FloatFormat.F16: return dotFormats(a, b, count, FloatFormat.F16, FloatFormat.F16);
-    case FloatFormat.BF16: return dotFormats(a, b, count, FloatFormat.BF16, FloatFormat.BF16);
+    case FloatFormat.E2M3: return dotSameFormat(a, b, count, FloatFormat.E2M3);
+    case FloatFormat.E3M2: return dotSameFormat(a, b, count, FloatFormat.E3M2);
+    case FloatFormat.E4M3FN: return dotSameFormat(a, b, count, FloatFormat.E4M3FN);
+    case FloatFormat.E5M2: return dotSameFormat(a, b, count, FloatFormat.E5M2);
+    case FloatFormat.F16: return dotSameFormat(a, b, count, FloatFormat.F16);
+    case FloatFormat.BF16: return dotSameFormat(a, b, count, FloatFormat.BF16);
     default: unreachable();
   }
   return 0;
 }
 
-@inline export function dotFormats(a: usize, b: usize, count: usize, aFormat: FloatFormat, bFormat: FloatFormat): f32 {
+@inline export function dotTable(format: FloatFormat): usize {
+  if (ASC_FEATURE_SIMD) return 0;
+  const width = floatBits(format);
+  return width == 6 || width == 8 ? smallFloatTable(format) : 0;
+}
+
+@inline function dotSameFormat(a: usize, b: usize, count: usize, format: FloatFormat): f32 {
+  const table = dotTable(format);
+  return dotFormats(a, b, count, format, format, table, table);
+}
+
+@inline function dotLane(code: u16, format: FloatFormat, width: i32, table: usize): f32 {
+  if (width == 6 || width == 8) return reinterpret<f32>(lookupFloatBits(code, width, table));
+  if (format == FloatFormat.BF16) return reinterpret<f32>(u32(code) << 16);
+  return decodeFloat(code, format);
+}
+
+@inline export function dotFormats(
+  a: usize, b: usize, count: usize, aFormat: FloatFormat, bFormat: FloatFormat, aTable: usize, bTable: usize,
+): f32 {
   const aWidth = floatBits(aFormat), bWidth = floatBits(bFormat);
   const aBytes = usize(aWidth >> 1), bBytes = usize(bWidth >> 1);
   let left = a, right = b;
@@ -110,10 +130,13 @@ export function dotPacked(a: usize, b: usize, count: usize, format: FloatFormat)
     for (; count - i >= 4; i += 4) {
       const lo = loadFourCodes(left, aWidth), hi = loadFourCodes(right, bWidth);
       // Decoding ignores bits above the format width, including later lanes.
-      x += decodeFloat(u16(lo), aFormat) * decodeFloat(u16(hi), bFormat);
-      y += decodeFloat(u16(lo >> aWidth), aFormat) * decodeFloat(u16(hi >> bWidth), bFormat);
-      z += decodeFloat(u16(lo >> (2 * aWidth)), aFormat) * decodeFloat(u16(hi >> (2 * bWidth)), bFormat);
-      w += decodeFloat(u16(lo >> (3 * aWidth)), aFormat) * decodeFloat(u16(hi >> (3 * bWidth)), bFormat);
+      x += dotLane(u16(lo), aFormat, aWidth, aTable) * dotLane(u16(hi), bFormat, bWidth, bTable);
+      y += dotLane(u16(lo >> aWidth), aFormat, aWidth, aTable) *
+        dotLane(u16(hi >> bWidth), bFormat, bWidth, bTable);
+      z += dotLane(u16(lo >> (2 * aWidth)), aFormat, aWidth, aTable) *
+        dotLane(u16(hi >> (2 * bWidth)), bFormat, bWidth, bTable);
+      w += dotLane(u16(lo >> (3 * aWidth)), aFormat, aWidth, aTable) *
+        dotLane(u16(hi >> (3 * bWidth)), bFormat, bWidth, bTable);
       left += aBytes;
       right += bBytes;
     }

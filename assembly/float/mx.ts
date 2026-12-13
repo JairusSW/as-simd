@@ -1,5 +1,5 @@
 import { decodeFloats } from "./buffers";
-import { dotFormats, dotFP4Block } from "./dot";
+import { dotFormats, dotFP4Block, dotTable } from "./dot";
 import { FloatFormat, encodeFloat, floatBits } from "./formats";
 import { encodeFourFloats } from "./vector";
 
@@ -138,12 +138,13 @@ export function decodeMX(
   aFormat: FloatFormat, bFormat: FloatFormat,
 ): f32 {
   const aStride = mxBlockBytes(aFormat), bStride = mxBlockBytes(bFormat);
+  const aTable = dotTable(aFormat), bTable = aFormat == bFormat ? aTable : dotTable(bFormat);
   let total: f64 = 0;
   for (let i: usize = 0; i < blocks; ++i) {
     const left = load<u8>(aScales + i), right = load<u8>(bScales + i);
     if (left == MX_NAN || right == MX_NAN) return reinterpret<f32>(0x7fc00000);
     const product = aFormat == FloatFormat.E2M1 && bFormat == FloatFormat.E2M1
-      ? dotFP4Block(a, b) : dotFormats(a, b, MX_ELEMENTS, aFormat, bFormat);
+      ? dotFP4Block(a, b) : dotFormats(a, b, MX_ELEMENTS, aFormat, bFormat, aTable, bTable);
     // 1023 - 254 converts the sum of the E8M0 exponents into FP64 bias.
     const scale = reinterpret<f64>(u64(u32(left) + u32(right) + 769) << 52);
     total += f64(product) * scale;

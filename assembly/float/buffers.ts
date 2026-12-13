@@ -1,5 +1,5 @@
 import { FloatFormat, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
-import { smallFloatTable } from "./tables";
+import { lookupFloatBits, smallFloatTable } from "./tables";
 import { encodeFourFloats, loadFourFloats, quietNaNs } from "./vector";
 
 /** Convert packed little-endian interchange values to FP32. */
@@ -107,13 +107,6 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
   const lo = lookupFloatBits(codes, width, table);
   const hi = lookupFloatBits(codes >> width, width, table);
   return u64(lo) | (u64(hi) << 32);
-}
-
-@inline function lookupFloatBits(code: u32, width: i32, table: usize): u32 {
-  const signBit = 1 << (width - 1);
-  const magnitude = code & (signBit - 1);
-  const sign = (code & signBit) << (32 - width);
-  return (u32(load<u16>(table + 2 * usize(magnitude))) << 16) | sign;
 }
 
 /** Encode FP32 to packed little-endian interchange values. Tail padding is zero. */

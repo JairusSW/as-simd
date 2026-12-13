@@ -58,3 +58,10 @@ export function smallFloatTable(format: FloatFormat): usize {
   }
   return 0;
 }
+
+@inline export function lookupFloatBits(code: u32, width: i32, table: usize): u32 {
+  const signBit = 1 << (width - 1);
+  const magnitude = code & (signBit - 1);
+  const sign = (code & signBit) << (32 - width);
+  return (u32(load<u16>(table + 2 * usize(magnitude))) << 16) | sign;
+}
