@@ -1,6 +1,7 @@
 import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { simdTarget } from "./target.js";
+import { inlineCtz64 } from "./word-ctz.js";
 
 type ExpressionRef = binaryen.ExpressionRef;
 type Module = binaryen.Module;
@@ -49,10 +50,18 @@ class SwarRewriter extends ExpressionRewriter {
     (process.env["AS_SIMD_SWAR_BOOLEAN_ZERO"] ??
       (simdTarget() === "arm64" || simdTarget() === "x64" ? "1" : "0")) === "1";
 
+  constructor(module: Module, private readonly inlineCounts: boolean) {
+    super(module);
+  }
+
   protected rewrite(expr: ExpressionRef): ExpressionRef {
     const nodeInfo = info(expr);
     if (nodeInfo.id === binaryen.UnaryId) {
       const node = nodeInfo as binaryen.UnaryInfo;
+      if (this.inlineCounts && node.op === binaryen.CtzInt64) {
+        this.rewrites++;
+        return inlineCtz64(this.module, this.currentFunction, node.value);
+      }
       if (node.op === binaryen.PopcntInt32)
         return this.countPackedSigns(node.value) || expr;
       const width =
@@ -846,17 +855,19 @@ function isLaneBroadcast(
   return occupied === all;
 }
 
-export function optimizeSwarExpressions(module: Module, functions?: ReadonlySet<number>): SwarOptimizationStats {
+export function optimizeSwarExpressions(
+  module: Module, functions?: ReadonlySet<number>, inlineCounts = false,
+): SwarOptimizationStats {
   let expressions = 0;
   let rewrites = 0;
 
   // A replacement can expose a new outer pattern (for example, contracting a
   // full-lane broadcast first exposes its compact nonzero-lane detector).
-  // Resolve those pure expression islands to a fixed point, Valent-block
-  // style. Every rule removes operations, so convergence is normally reached
-  // in two sweeps; the cap is a defensive guard for future rules.
+  // Resolve those expression islands to a fixed point. The inline count
+  // consumes the original ctz in one pass. The mask rewrites typically
+  // converge in two sweeps; the cap guards against repeated matches.
   for (let pass = 0; pass < 8; pass++) {
-    const optimizer = new SwarRewriter(module);
+    const optimizer = new SwarRewriter(module, inlineCounts);
     if (functions) {
       for (const fn of functions) optimizer.runFunction(fn);
     } else optimizer.run();

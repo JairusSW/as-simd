@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { VectorOptimizer } from "../lib/optimizer.js";
+import { optimizeSwarExpressions } from "../lib/swar.js";
 
 process.env.AS_SIMD_TARGET = "x64";
 const input = "(v128.load (i32.const 0))";
@@ -146,3 +147,26 @@ for (const api of sentinelApis) {
   assert.equal(api.wrongMiss(), 99);
 }
 console.log("Packed lane sentinels preserved exact misses, reaching definitions and live vector locals.");
+
+const wordCount = b.parseText(`(module
+  (memory 1)
+  (global $calls (mut i32) (i32.const 0))
+  (func $read (param $address i32) (result i64)
+    (global.set $calls (i32.add (global.get $calls) (i32.const 1)))
+    (i64.load (local.get $address)))
+  (func (export "count") (param $word i64) (result i64) (i64.ctz (local.get $word)))
+  (func (export "countAt") (param $address i32) (result i64) (i64.ctz (call $read (local.get $address))))
+  (func (export "calls") (result i32) (global.get $calls)))`);
+assert.equal(optimizeSwarExpressions(wordCount, undefined, true).rewrites, 2);
+assert.ok(wordCount.validate());
+const { instance: { exports: counts } } = await WebAssembly.instantiate(wordCount.emitBinary());
+wordCount.dispose();
+assert.equal(counts.count(0n), 64n);
+for (let bit = 0n; bit < 64n; bit++) {
+  assert.equal(counts.count(1n << bit), bit);
+  assert.equal(counts.count(-1n << bit), bit);
+}
+assert.equal(counts.countAt(0), 64n);
+assert.equal(counts.calls(), 1);
+assert.throws(() => counts.countAt(65530), WebAssembly.RuntimeError);
+assert.equal(counts.calls(), 2);

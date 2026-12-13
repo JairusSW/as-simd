@@ -420,7 +420,10 @@ export default class AsSimdTransform extends Transform {
       mapsFused += maps.rewrites;
       if (debug && maps.rewrites) console.error(`[as-simd] combined ${maps.rewrites} packed byte maps`);
     }
-    const stats = optimizeSwarExpressions(module);
+    const v8InlineCounts = speedBuild && simdTarget() === "arm64" &&
+      process.env["AS_SIMD_ENGINE"] === "v8" && process.env["AS_SIMD_PACKED_LANE_COUNT"] !== "ctz";
+    const inlineCounts = (process.env["AS_SIMD_INLINE_CTZ64"] ?? (v8InlineCounts ? "1" : "0")) === "1";
+    const stats = optimizeSwarExpressions(module, undefined, inlineCounts);
     module.runPasses(CLEANUP_PASSES);
     let wordScans = 0;
     const wordScanSchedule = wordScanSetting(speedBuild);

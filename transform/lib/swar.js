@@ -1,17 +1,27 @@
 import binaryen from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { simdTarget } from "./target.js";
+import { inlineCtz64 } from "./word-ctz.js";
 const raw = binaryen;
 class SwarRewriter extends ExpressionRewriter {
+    inlineCounts;
     rewrites = 0;
     wordPopcount = process.env["AS_SIMD_WORD_POPCOUNT"] !== "0";
     flagCounts = process.env["AS_SIMD_FLAG_COUNTS"] !== "0";
     booleanZeroMasks = (process.env["AS_SIMD_SWAR_BOOLEAN_ZERO"] ??
         (simdTarget() === "arm64" || simdTarget() === "x64" ? "1" : "0")) === "1";
+    constructor(module, inlineCounts) {
+        super(module);
+        this.inlineCounts = inlineCounts;
+    }
     rewrite(expr) {
         const nodeInfo = info(expr);
         if (nodeInfo.id === binaryen.UnaryId) {
             const node = nodeInfo;
+            if (this.inlineCounts && node.op === binaryen.CtzInt64) {
+                this.rewrites++;
+                return inlineCtz64(this.module, this.currentFunction, node.value);
+            }
             if (node.op === binaryen.PopcntInt32)
                 return this.countPackedSigns(node.value) || expr;
             const width = node.op === binaryen.EqZInt32
@@ -511,11 +521,11 @@ function isLaneBroadcast(highMask, shift, laneMask, width) {
     }
     return occupied === all;
 }
-export function optimizeSwarExpressions(module, functions) {
+export function optimizeSwarExpressions(module, functions, inlineCounts = false) {
     let expressions = 0;
     let rewrites = 0;
     for (let pass = 0; pass < 8; pass++) {
-        const optimizer = new SwarRewriter(module);
+        const optimizer = new SwarRewriter(module, inlineCounts);
         if (functions) {
             for (const fn of functions)
                 optimizer.runFunction(fn);
