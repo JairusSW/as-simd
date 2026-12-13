@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -10,7 +11,11 @@ import (
 	"github.com/wago-org/wago"
 )
 
-const codes = 1 << 16
+type conversion struct {
+	Method          string
+	Args            []uint64
+	Input, Expected []byte
+}
 
 func must(err error) {
 	if err != nil {
@@ -22,24 +27,22 @@ func main() {
 	if len(os.Args) < 3 {
 		panic("usage: check-float-wago VECTORS WASM...")
 	}
-	want, err := os.ReadFile(os.Args[1])
+	raw, err := os.ReadFile(os.Args[1])
 	must(err)
-	if len(want) != 8*codes {
-		panic("expected eight OFP8 conversion tables")
-	}
-	input := make([]byte, 2*codes)
-	for i := 0; i < codes; i++ {
-		binary.LittleEndian.PutUint16(input[2*i:], uint16(i))
+	var vectors []conversion
+	must(json.Unmarshal(raw, &vectors))
+	if len(vectors) == 0 {
+		panic("conversion fixture is empty")
 	}
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	for _, path := range os.Args[2:] {
-		checkModule(rt, path, input, want)
-		fmt.Printf("%s matched all %d OFP8 conversion bytes, 256 FP4 products, and strict IEEE/MX cases on Wago\n", path, len(want))
+		checkModule(rt, path, vectors)
+		fmt.Printf("%s matched %d conversion cases, 256 FP4 products, and strict IEEE/MX cases on Wago\n", path, len(vectors))
 	}
 }
 
-func checkModule(rt *wago.Runtime, path string, input, want []byte) {
+func checkModule(rt *wago.Runtime, path string, vectors []conversion) {
 	wasm, err := os.ReadFile(path)
 	must(err)
 	module, err := rt.Compile(wasm)
@@ -51,35 +54,29 @@ func checkModule(rt *wago.Runtime, path string, input, want []byte) {
 	instance, err := rt.Instantiate(context.Background(), module, wago.WithImports(imports))
 	must(err)
 	defer instance.Close()
-	base, err := instance.Invoke("__new", 3*codes+16, 1)
+	var inputSize, outputSize int
+	for _, vector := range vectors {
+		inputSize = max(inputSize, len(vector.Input))
+		outputSize = max(outputSize, len(vector.Expected))
+	}
+	base, err := instance.Invoke("__new", uint64(inputSize+outputSize+1024), 1)
 	must(err)
 	_, err = instance.Invoke("__pin", base[0])
 	must(err)
 	src := base[0] + 1
-	dst := src + 2*codes + 2
-	if !instance.Write(uint32(src), input) {
-		panic("cannot write input")
-	}
-
-	row := 0
-	for _, source := range []uint64{5, 6} {
-		for _, format := range []uint64{3, 4} {
-			for _, saturate := range []uint64{1, 0} {
-				_, err := instance.Invoke("__setArgumentsLength", 6)
-				must(err)
-				_, err = instance.Invoke("convertFloat16BufferToFP8", dst, src, codes, source, format, saturate)
-				must(err)
-				actual, ok := instance.Read(uint32(dst), codes)
-				if !ok {
-					panic("cannot read output")
-				}
-				for i, byte := range actual {
-					if expected := want[row*codes+i]; byte != expected {
-						panic(fmt.Sprintf("%s source %d format %d saturation %d code %#04x: got %#02x, want %#02x",
-							path, source, format, saturate, i, byte, expected))
-					}
-				}
-				row++
+	dst := src + uint64(inputSize) + 2
+	for i, vector := range vectors {
+		writeMemory(instance, src, vector.Input)
+		args := append([]uint64{dst, src}, vector.Args...)
+		_, err = instance.Invoke("__setArgumentsLength", uint64(len(args)))
+		must(err)
+		_, err = instance.Invoke(vector.Method, args...)
+		must(err)
+		actual := readMemory(instance, dst, len(vector.Expected))
+		for offset, want := range vector.Expected {
+			if got := actual[offset]; got != want {
+				panic(fmt.Sprintf("%s case %d %s %v byte %d: got %#02x, want %#02x",
+					path, i, vector.Method, vector.Args, offset, got, want))
 			}
 		}
 	}

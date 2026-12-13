@@ -34,6 +34,11 @@ produce quiet NaNs. The FP8 `saturate` argument selects the conversion
 policy for overflow and infinity. Overflow is determined after
 rounding. For example, E4M3 rounds 464 to 448 in both modes, and
 non-saturating E5M2 rounds 61,440 to infinity.
+The compliance scope is the interchange encodings and the numerical
+results of the exposed operations. Rounding is fixed to nearest-even
+and the buffer API exposes no IEEE exception flags. The BF16 reference
+describes the interchange bits. as-simd preserves the representable
+sign and payload when quieting a BF16 NaN.
 [OCP MX 1.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/), [OFP8 1.1, §5.2 and Appendix A](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-1-final-pdf/), [IEEE 754-2019](https://standards.ieee.org/ieee/754/6210/), [BF16 format reference](https://docs.riscv.org/reference/isa/extensions/bf16min/_attachments/riscv-bfloat16.pdf).
 
 `convertFloat16ToFP8(code, source, destination, saturate)` accepts a
@@ -81,9 +86,12 @@ as-simd transform entry point. [WebAssembly Core Specification, numeric semantic
 
 The strict checks run in Node (V8) or Bun (JavaScriptCore). The Bun
 build used here supports standard SIMD. After the build, use this
-command sequence to compare Wago's packed conversion output directly
-with all 524,288 expected OFP8 bytes per module and check every pair
-of FP4 codes in a dot product. The Wago checks also cover FP32 and
+command sequence to compare Wago's packed conversions directly with
+the same independent reference bytes. This covers all 524,288 direct
+OFP8 conversion bytes per module, FP32 narrowing at every finite
+midpoint and its neighbors, and exact FP32 widening of every code,
+including signed zero and quieted NaN payloads. Wago also checks every
+pair of FP4 codes in a dot product and covers FP32 and
 FP64 halfway rounding, gradual underflow, signed zero, invalid
 operations, and separate multiply and add in vector bodies and
 scalar tails. The MXFP4 cases cover signed halfway rounding,
@@ -95,9 +103,9 @@ out=build/float-formats
 set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm"
 bun corpora/float-formats/check.mjs "$@"
 bun corpora/float-formats/check-mx.mjs "$@"
-AS_SIMD_OFP8_VECTORS="$out/ofp8-vectors.bin" node corpora/float-formats/check.mjs "$@"
+AS_SIMD_FLOAT_VECTORS="$out/conversions.json" node corpora/float-formats/check.mjs "$out/scalar.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-formats/check-wago.go
-"$out/wago-float/wago" "$out/ofp8-vectors.bin" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm"
+"$out/wago-float/wago" "$out/conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm"
 ```
 
 ## Benchmark
