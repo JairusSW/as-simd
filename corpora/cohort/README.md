@@ -67,13 +67,16 @@ At phase one, the V8 SIMD profile reached 2.48× plain SIMD at both
 buffer sizes. It matched or exceeded handwritten SIMD on 21 of 24
 programs at 64 KiB and 23 at 1 MiB. JavaScriptCore reached 3.01×
 plain SIMD at 64 KiB and matched or exceeded handwritten SIMD on
-21 programs. Thirteen programs reached 1.5× plain SIMD.
+21 programs. Thirteen programs reached 1.5× plain SIMD. At 1 MiB it
+reached 2.66× plain SIMD and matched or exceeded handwritten SIMD
+on 23 programs.
 
 | Runtime | Input | Plain SIMD | Handwritten SIMD | as-simd with SIMD | Direct polyfill | Optimized SWAR |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | V8 | 64 KiB | 19,790 | 24,970 | 48,985 | 109 | 11,936 |
 | V8 | 1 MiB | 18,866 | 22,660 | 46,724 | 114 | 12,409 |
 | JavaScriptCore | 64 KiB | 18,370 | 29,434 | 55,366 | 131 | 12,136 |
+| JavaScriptCore | 1 MiB | 17,764 | 26,031 | 47,271 | 136 | 13,428 |
 
 [Phase-one samples and per-program rates](results/settled-maps/arm64/phase-1).
 
