@@ -6,12 +6,25 @@ action=$2
 root="build/byte-reduction/$arch"
 suites="applications text-statistics"
 candidates=multiply
-case "${AS_SIMD_BYTE_REDUCTION_EXPERIMENT:-multiply}" in
+engines="v8 jsc wago"
+experiment=${AS_SIMD_BYTE_REDUCTION_EXPERIMENT:-multiply}
+case "$experiment" in
   multiply) ;;
   batches)
     root="build/byte-batches/$arch"
     suites=applications
     candidates="batch batch4"
+    ;;
+  compact)
+    root="build/byte-batches-compact/$arch"
+    suites=applications
+    candidates="compact compact2 compact4"
+    ;;
+  compact-wago)
+    root="build/byte-batches-compact-wago/$arch"
+    suites=applications
+    candidates="compact compact2 compact4"
+    engines=wago
     ;;
   *) exit 2 ;;
 esac
@@ -19,7 +32,7 @@ revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 
 case "$action" in
   build)
-    for engine in v8 jsc wago; do
+    for engine in $engines; do
       checks=node
       if [ "$engine" = jsc ]; then checks=bun; fi
       for suite in $suites; do
@@ -34,7 +47,10 @@ case "$action" in
         dir="$root/$engine/$suite"
         mkdir -p "$dir"
         for variant in ordinary $candidates; do
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_REDUCTION="$variant" AS_SIMD_OPTIMIZE_DEBUG=1 \
+          setting=$variant
+          if [ "$experiment" = compact ] && [ "$variant" = ordinary ]; then setting=batch4; fi
+          if [ "$experiment" = compact-wago ] && [ "$variant" = ordinary ]; then setting=batch-wago; fi
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_REDUCTION="$setting" AS_SIMD_OPTIMIZE_DEBUG=1 \
             node_modules/.bin/asc "$src" --config none --exportRuntime -O3 --disable simd --transform ./transform \
               -o "$dir/$variant.wasm" -t "$dir/$variant.wat" 2> "$dir/$variant.log" || {
                 cat "$dir/$variant.log" >&2
@@ -48,7 +64,7 @@ case "$action" in
           for variant in $candidates; do
             rg -Fq "batched $reductions packed byte count loops" "$dir/$variant.log"
           done
-          if [ "$arch" = arm64 ]; then
+          if [ "$arch" = arm64 ] && { [ "$experiment" = batches ] || [ "$experiment" = compact-wago ]; }; then
             (
               unset AS_SIMD_WORD_BYTE_REDUCTION
               AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
@@ -89,13 +105,17 @@ case "$action" in
       for suite in $suites; do
         runnerSuite=byte-reduction
         if [ "$suite" = text-statistics ]; then runnerSuite=word-text-reduction; fi
-        if [ "$candidates" != multiply ]; then runnerSuite=byte-batches; fi
+        case "$experiment" in
+          batches) runnerSuite=byte-batches ;;
+          compact|compact-wago) runnerSuite=byte-batches-compact ;;
+        esac
         if [ "$action" = check-wago ]; then
           AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago/$suite" "$input" check "$revision" "$runnerSuite"
           continue
         fi
         for order in forward reverse; do
-          for engine in v8 jsc; do
+          for engine in $engines; do
+            if [ "$engine" = wago ]; then continue; fi
             runtime=node
             if [ "$engine" = jsc ]; then runtime=bun; fi
             dir="$root/$engine/$suite"

@@ -211,3 +211,43 @@ compiles the one-block and four-block candidates, compares their
 outputs on either side of batch boundaries, and validates the Wasm
 with SIMD disabled. The report defaults to
 `build/byte-batches/arm64/results` for ARM64.
+
+### Sharing the full-batch and remainder body
+
+`compact`, `compact2`, and `compact4` process a short final batch
+with the same predicate code and horizontal reduction as a full
+batch. The two- and four-block bodies execute a single block whenever
+fewer than their usual group size remain. The final postdecrement
+still executes after the last load.
+
+Against the forced four-block schedule at 1 MiB, the eleven scanner
+geometric means changed as follows. The last column gives the V8
+application Wasm size.
+
+| Shared-body width | V8 | JavaScriptCore | Wago | V8 Wasm size |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 0.79× | 0.95× | 1.07× | 11,005 B |
+| 2 | 0.79× | 0.95× | 1.06× | 14,372 B |
+| 4 | 0.93× | 0.99× | 1.08× | 20,392 B |
+
+The forced four-block V8 module is 23,340 bytes. V8 and JavaScriptCore
+retain their previous speed schedules. Wago now selects compact
+four-block batches for medium predicates and one block for the largest
+predicates. Its simple sign classifiers retain the earlier four-block
+loop. Against Wago's prior default, the selected function bodies
+improved the eleven-scanner geometric mean from 9,595 to 10,118 MiB/s
+at 1 MiB. The JSON escape counter went from 10,642 to 12,327 MiB/s.
+These rates use the paired candidate samples for each selected
+function. The combined default was checked for identical function
+bodies and exact output. Its Wasm grew from 10,525 to 19,080 bytes.
+
+Both captures ran on AC. Compilation and a VM were active during the
+three-runtime sweep. The Wago default comparison recorded a VM and
+editor activity. [Three-runtime samples](byte-batches-compact-arm64.tar.gz).
+[Wago default comparison](byte-batches-compact-wago-arm64.tar.gz).
+
+To reproduce, export `AS_SIMD_BYTE_REDUCTION_EXPERIMENT=compact`
+for the three-runtime sweep or `compact-wago` for the Wago default
+comparison, then run the build, check, measurement, and report
+commands above. Extract either archive and pass its `results`
+directory as the third argument to `report-reduction.mjs`.

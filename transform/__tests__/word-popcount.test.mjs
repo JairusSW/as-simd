@@ -38,7 +38,7 @@ for (const width of [32, 64]) for (const wrongMask of [false, true]) {
   m.dispose();
 }
 
-for (const width of [1, 4]) {
+for (const width of [1, 4, "compact", "compact2", "compact4"]) {
   const body = `(module
     (memory (export "memory") 1)
     (func (export "scan") (param $cursor i32) (param $left i32) (result i32)

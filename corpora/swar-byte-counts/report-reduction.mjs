@@ -4,8 +4,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [arch, input, directory] = process.argv.slice(2);
-const batches = process.env.AS_SIMD_BYTE_REDUCTION_EXPERIMENT === "batches";
-const root = `build/${batches ? "byte-batches" : "byte-reduction"}/${arch}`;
+const experiment = process.env.AS_SIMD_BYTE_REDUCTION_EXPERIMENT ?? "multiply";
+assert.ok(["multiply", "batches", "compact", "compact-wago"].includes(experiment));
+const batches = experiment !== "multiply";
+const compact = experiment.startsWith("compact");
+const suiteRoot = compact ? "byte-batches-" + experiment : batches ? "byte-batches" : "byte-reduction";
+const root = `build/${suiteRoot}/${arch}`;
 const results = directory ?? join(root, "results");
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputHash = hash(input);
@@ -14,10 +18,11 @@ const median = samples => {
   return samples.toSorted((a, b) => a - b)[4];
 };
 const read = file => readFileSync(join(results, file), "utf8").trim().split("\n").map(JSON.parse);
-const cases = batches ? ["ordinary", "batch", "batch4"] : ["ordinary", "multiply"];
+const cases = compact ? ["ordinary", "compact", "compact2", "compact4"] :
+  batches ? ["ordinary", "batch", "batch4"] : ["ordinary", "multiply"];
 const suites = batches ? ["applications"] : ["applications", "text-statistics"];
 
-for (const engine of ["v8", "jsc", "wago"]) {
+for (const engine of experiment === "compact-wago" ? ["wago"] : ["v8", "jsc", "wago"]) {
   for (const suite of suites) {
     const modules = cases.map(name => join(root, engine, suite, name + ".wasm"));
     const hashes = modules.map(hash);

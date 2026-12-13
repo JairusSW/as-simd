@@ -79,7 +79,7 @@ func main() {
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
 			os.Args[5] == "fixed-point-maps" || os.Args[5] == "stable-average" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
-	swarByteCounts := len(os.Args) == 6 && (os.Args[5] == "swar-byte-counts" || os.Args[5] == "byte-reduction" || os.Args[5] == "byte-batches")
+	swarByteCounts := len(os.Args) == 6 && (os.Args[5] == "swar-byte-counts" || os.Args[5] == "byte-reduction" || os.Args[5] == "byte-batches" || os.Args[5] == "byte-batches-compact")
 	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
@@ -662,7 +662,7 @@ func main() {
 			}
 			kernels = []string{"bitmapDifference", "complexConjugate", "lumaBlend", "lumaBrightness", "pcmMagnitude",
 				"pcmMix", "pcmResidual", "thresholdImage", "vectorBias", "vectorGain"}
-		case "cohort", "current-cohort", "word-scratch-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "batch-single", "batch-single-refine":
+		case "cohort", "current-cohort", "word-scratch-cohort", "stream-sweep", "stream-pairs", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "byte-batches-compact", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
 				profiles = []string{"plain", "hand", "wago"}
@@ -684,6 +684,9 @@ func main() {
 			}
 			if suite == "byte-batches" {
 				profiles = []string{"ordinary", "batch", "batch4"}
+			}
+			if suite == "byte-batches-compact" {
+				profiles = []string{"ordinary", "compact", "compact2", "compact4"}
 			}
 			if suite == "batch-single" {
 				profiles = []string{"plain", "hand", "hand-batch", "control", "lanes2", "lanes4", "lanes8"}

@@ -138,16 +138,20 @@ function byteCounterLoop(expr: number) {
     operations, bias: bias ? Number(bias.value) : undefined };
 }
 
-type ByteBatchSchedule = 1 | 4 | "jsc" | "wago";
+type BatchLayout = 1 | 4 | "compact" | "compact2" | "compact4";
+type ByteBatchSchedule = BatchLayout | "jsc" | "wago" | "wago-compact";
 
 export function byteBatchSchedule(speedBuild: boolean): ByteBatchSchedule | undefined {
   const setting = process.env["AS_SIMD_WORD_BYTE_REDUCTION"];
   if (setting === "batch") return 1;
   if (setting === "batch4") return 4;
+  if (setting === "batch-wago") return "wago";
+  if (setting === "compact" || setting === "compact2" || setting === "compact4") return setting;
   if (setting !== undefined || !speedBuild || simdTarget() !== "arm64") return undefined;
   const engine = process.env["AS_SIMD_ENGINE"];
   if (engine === "v8") return 4;
-  return engine === "jsc" || engine === "wago" ? engine : undefined;
+  if (engine === "jsc") return "jsc";
+  return engine === "wago" ? "wago-compact" : undefined;
 }
 
 /** Count in byte fields for 64 blocks, then sum those fields once. */
@@ -162,11 +166,10 @@ export class BatchByteCounts extends ExpressionRewriter {
     if (b.getExpressionId(expr) !== b.LoopId) return expr;
     const loop = byteCounterLoop(expr);
     if (!loop) return expr;
-    // Wago gains from unrolling simple sign predicates. JavaScriptCore
-    // keeps the smaller loop for larger predicates.
-    if (this.schedule === "wago" && loop.operations > 14) return expr;
-    const width = this.schedule === "jsc" ? (loop.operations > 40 ? 1 : 4) :
-      this.schedule === "wago" ? 4 : this.schedule;
+    const layout = this.layout(loop.operations);
+    if (layout === undefined) return expr;
+    const compact = typeof layout === "string";
+    const width = layout === "compact" ? 1 : layout === "compact2" ? 2 : layout === "compact4" ? 4 : layout;
     const m = this.module;
     const lanes = 64;
     const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
@@ -179,33 +182,74 @@ export class BatchByteCounts extends ExpressionRewriter {
     const enough = () => m.i32.ge_u(get(loop.count), i(lanes));
     const label = loop.label + "-as-simd-byte-columns";
     const body = label + "-inner";
-    const steps = Array.from({ length: width }, () => [
+    const step = () => [
       m.copyExpression(loop.decrement),
       ...loop.pair.map((value, index) => m.local.set(banks[index], m.i64.add(word(banks[index]),
         m.i64.shr_u(m.copyExpression(value), m.i64.const(7))))),
       m.copyExpression(loop.next),
-    ]).flat();
+    ];
+    const steps = Array.from({ length: width - 1 }, step).flat();
     const sum = slot(b.i64);
     const alternating = () => m.i64.const(0x00ff00ff00ff00ffn);
     const even = m.i64.and(word(sum), alternating());
     const odd = m.i64.and(m.i64.shr_u(word(sum), m.i64.const(8)), alternating());
     const hits = m.i32.wrap(m.i64.shr_u(m.i64.mul(m.i64.add(even, odd),
       m.i64.const(0x0001000100010001n)), m.i64.const(48)));
-    const result = loop.bias === undefined ? hits : m.i32.sub(i(lanes * loop.bias), hits);
     this.rewrites++;
     // Each bank accumulates at most 64 per byte. Adding the banks keeps
     // every column at most 128, and the final halfword sum at most 1024.
+    const fold = (length: number) => [
+      m.local.set(sum, m.i64.add(word(banks[0]), word(banks[1]))),
+      m.local.set(loop.total, m.i32.add(get(loop.total),
+        loop.bias === undefined ? hits : m.i32.sub(m.i32.mul(length, i(loop.bias)), hits))),
+    ];
+    const clear = banks.map(bank => m.local.set(bank, m.i64.const(0)));
+    const repeat = m.br(body, m.i32.ne(get(loop.count), get(end)));
+    if (compact) {
+      const length = slot(b.i32);
+      const groupEnd = width === 1 ? undefined : slot(b.i32);
+      const first = groupEnd === undefined ? [] : [
+        m.local.set(groupEnd, m.i32.add(get(end), i(width))),
+      ];
+      const leading = groupEnd === undefined ? [] : [
+        m.if(m.i32.ge_u(get(loop.count), get(groupEnd)), m.block(null, steps)),
+      ];
+      // A short final batch uses the same masks and reduction. Its inner
+      // loop executes one step whenever fewer than width blocks remain.
+      return m.block(null, [
+        m.if(get(loop.count), m.loop(label, m.block(null, [
+          m.local.set(length, m.select(enough(), i(lanes), get(loop.count))),
+          m.local.set(end, m.i32.sub(get(loop.count), get(length))),
+          ...first, ...clear,
+          m.loop(body, m.block(null, [...leading, ...step(), repeat])),
+          ...fold(get(length)),
+          m.br(label, get(loop.count)),
+        ]))),
+        m.copyExpression(loop.decrement),
+      ]);
+    }
     // Reuse the original loop for the remainder and its final decrement.
     return m.block(null, [
       m.if(enough(), m.loop(label, m.block(null, [
         m.local.set(end, m.i32.sub(get(loop.count), i(lanes))),
-        ...banks.map(bank => m.local.set(bank, m.i64.const(0))),
-        m.loop(body, m.block(null, [...steps, m.br(body, m.i32.ne(get(loop.count), get(end)))])),
-        m.local.set(sum, m.i64.add(word(banks[0]), word(banks[1]))),
-        m.local.set(loop.total, m.i32.add(get(loop.total), result)),
+        ...clear,
+        m.loop(body, m.block(null, [...steps, ...step(), repeat])),
+        ...fold(i(lanes)),
         m.br(label, enough()),
       ]))),
       expr,
     ]);
+  }
+
+  private layout(operations: number): BatchLayout | undefined {
+    if (this.schedule === "jsc") return operations > 40 ? 1 : 4;
+    if (this.schedule === "wago") return operations <= 14 ? 4 : undefined;
+    if (this.schedule === "wago-compact") {
+      // Simple sign predicates benefit from the shorter hot backedge.
+      if (operations <= 14) return 4;
+      // Avoid expanding a large predicate four times in the compiled body.
+      return operations > 40 ? "compact" : "compact4";
+    }
+    return this.schedule;
   }
 }
