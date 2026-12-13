@@ -15,7 +15,7 @@ On M4 Max, the initial as-simd defaults beat simdutf’s valid-input API on ASCI
 
 - **Supplementary UTF-8 → UTF-16** reaches **11,646 MiB/s on V8** and **15,643 MiB/s on JavaScriptCore**, or **1.89×** and **2.52×** native simdutf. Against stock utf-as, the gains are **3.15×** and **3.81×**.
 - **ASCII UTF-16 → UTF-8** reaches **107,819 MiB/s on V8** and **99,540 MiB/s on JavaScriptCore**, or **1.79×** and **1.69×** native simdutf.
-- **Supplementary UTF-16 → UTF-8** reaches **11,995 MiB/s on JavaScriptCore** in the initial capture. The later V8 default reaches **11,089 MiB/s**, or **2.88×** native simdutf and **9.46×** stock utf-as. [Wrapped encoder results](#separate-dispatch-for-arm64-v8).
+- **Supplementary UTF-16 → UTF-8** reaches **11,995 MiB/s on JavaScriptCore** in the initial capture. The current ARM64 V8 default reaches **10,952 MiB/s** on supplementary-only input and **13,541 MiB/s** after an ASCII heading. Those are **2.90×** and **2.97×** native simdutf, respectively. [Sampled encoder results](#sampling-for-late-surrogate-runs).
 
 ### Apple M4 Max
 
@@ -653,15 +653,15 @@ capture used as-simd `9eccb4dc` on AC with background VM activity.
 
 ### Separate dispatch for ARM64 V8
 
-At `-O3` on ARM64 V8, as-simd now probes the first two surrogate pairs
+The previous `-O3` ARM64 V8 profile probes the first two surrogate pairs
 in GP registers before calling the mixed SIMD/GP leading-run encoder.
 The ordinary encoder has its own function and starts with the same
 cursor initialization as the previous profile. The batch ends on a
 complete surrogate pair, so the ordinary encoder can finish the
 remaining suffix. Set `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0` to select
-the previous V8 profile.
+the profile before the entry probe.
 
-| Input | Stock utf-as | Previous V8 profile | New V8 default | Native simdutf |
+| Input | Stock utf-as | Previous V8 profile | Wrapped entry | Native simdutf |
 | --- | ---: | ---: | ---: | ---: |
 | ASCII | 40,752 | 107,743 | 107,457 | 59,506 |
 | Supplementary | 1,172 | 1,236 | 11,089 | 3,844 |
@@ -677,9 +677,9 @@ retain their loop dispatch for late runs. The capture ran on AC with
 background desktop and VM activity.
 
 Build with `AS_SIMD_UTF_NATIVE_CANDIDATES=encode-entry-wrap` and use
-`--encode-entry-wrap` in the native harness and reporters. The build
-checks that the default ARM64 V8 module matches the measured explicit
-`entry-wrap` module byte for byte. For Wago use
+`--encode-entry-wrap` in the native harness and reporters. The
+published ARM64 V8 default for this capture matched the measured
+explicit `entry-wrap` module byte for byte. For Wago use
 `UTF_BENCH_NATIVE_BATCH=encode-hybrid` and select
 `stock leading-default-wago leading-entry-mixed-wago leading-entry-wrap-wago`.
 [Samples and per-input rates](corpora/utf-as/native-simdutf/results/encode-entry-wrap).
@@ -724,6 +724,46 @@ The second uses
 `stock leading-default-wago leading-entry-resume-wago leading-entry-resume-call-wago`.
 [Reentry samples](corpora/utf-as/native-simdutf/results/encode-entry-resume),
 [outlined branch samples](corpora/utf-as/native-simdutf/results/encode-entry-resume-call).
+
+### Sampling for late surrogate runs
+
+The ARM64 V8 `-O3` profile now samples the middle and end of UTF-16
+spans of at least 1,024 code units. A sample of four consecutive pairs
+selects a separate encoder that resumes packed SIMD/GP runs at existing
+surrogate checkpoints. A sample can start on either unit of the pair.
+The selector first proves the entire input span is readable. Each
+packed run still checks its own bounds, overlap, and surrogate order.
+
+The M4 Max rates are MiB/s of UTF-16 input. The previous profile uses
+the same leading-run encoder and only accelerates runs at entry.
+
+| Input | Previous V8 profile | Sampled V8 default | Native simdutf |
+| --- | ---: | ---: | ---: |
+| After an ASCII heading | 1,539 | 13,541 | 4,565 |
+| After a BMP heading | 1,338 | 10,781 | 3,972 |
+| Repeated runs | 2,244 | 15,883 | 6,270 |
+| Supplementary only | 10,970 | 10,952 | 3,780 |
+| ASCII | 104,481 | 105,271 | 58,751 |
+| Canada JSON | 71,081 | 70,072 | 59,643 |
+| Twitter JSON | 24,421 | 24,066 | 31,525 |
+| Chinese HTML | 22,804 | 23,189 | 28,709 |
+
+The two probes can miss a run that lies between the sampled windows.
+The duplicate loop adds 2,932 bytes to this V8 benchmark module.
+JavaScriptCore improved 43% on the ASCII-heading fixture and lost
+10% on Chinese HTML. Wago's sampled variant was slower than its
+existing default across all eight inputs. Both keep their previous
+profiles. The capture ran on AC with background VM and desktop activity.
+
+Set `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=entry-wrap` to restore the
+previous V8 profile. Rebuild the comparison with
+`AS_SIMD_UTF_NATIVE_CANDIDATES=encode-entry-sampled` and use
+`--encode-entry-sampled` with the native harness and both reporters.
+The build checks that the ARM64 V8 default matches the measured
+explicit sampled module byte for byte. For Wago use
+`UTF_BENCH_NATIVE_BATCH=encode-hybrid` with
+`stock leading-default-wago leading-entry-resume-wago leading-entry-sampled-wago`.
+[Samples and per-input rates](corpora/utf-as/native-simdutf/results/encode-entry-sampled).
 
 ### Hybrid supplementary encoder
 
