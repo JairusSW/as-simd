@@ -391,3 +391,56 @@ at phase 4. Use the same environment for replay.
 `AS_SIMD_ALIGNMENT_WIDTH=1` or `2` overrides the native group width.
 `AS_SIMD_ALIGN_IN_PLACE=1` enables the disjoint schedule alongside
 the exact-alias schedule for this V8 experiment.
+## Ordered stores with constant offsets
+
+An ordered group advances its cursors once per backedge. Each vector
+uses constant Wasm load and store offsets and completes its store before
+the next vector's loads. The complete-span check prevents address wrap.
+This schedule works with overlapping buffers because it keeps the
+original access order. Out-of-bounds spans run the original loop and
+preserve partial writes before the trap. The build checks ordered groups
+of four, eight, and sixteen vectors on all three runtime profiles.
+
+The standalone 13-program ARM64 sweep measured 1.34× and 1.11× the
+prior JavaScriptCore profile with four vectors at 64 KiB and 1 MiB.
+Eight and sixteen vectors were near parity on JavaScriptCore. All
+three widths were slower on V8 and close to parity on Wago.
+
+`AS_SIMD_ORDERED_STREAMS=1` selects the four-vector schedule on ARM64
+JavaScriptCore for PCM mix, PCM residual, luma blend, and bitmap
+difference at 64 KiB and above. The 24-program module's function
+comparison found exactly those four bodies changed. The table shows
+their geometric mean ratios in paired runs on M4 Max.
+
+| Input | vs. prior as-simd | vs. plain SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: |
+| 64 KiB | 1.01× | 1.32× | 0.97× |
+| 1 MiB | 1.03× | 1.00× | 1.00× |
+
+At 1 MiB, bitmap difference reached 40,375 MiB/s and 1.15× the prior
+transform. PCM residual and luma blend reached 0.96× and 0.98×.
+The schedule remains opt-in. The captures ran on AC with virtualization
+and Spotlight active. AMD64-target modules passed the same trap checks
+on ARM64. The timing receipts are ARM64.
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/ordered-streams
+sh corpora/buffer-addressing/ordered.sh "$arch" build
+sh corpora/buffer-addressing/ordered.sh "$arch" build-preset
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ordered SIMD streams' -- \
+  sh corpora/buffer-addressing/ordered.sh "$arch" measure build/twitter.min.json "$root/wago-build/wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ordered SIMD cohort' -- \
+  sh corpora/buffer-addressing/ordered.sh "$arch" measure-preset build/twitter.min.json
+node corpora/buffer-addressing/report-ordered.mjs "$arch" build/twitter.min.json
+node corpora/buffer-addressing/report-ordered.mjs "$arch" build/twitter.min.json \
+  "$root/results/$arch/preset" --preset
+```
+
+To replay, extract the sample archive and pass the extracted `arm64`
+and `arm64/preset` directories to the corresponding reporters.
+[Standalone rates](ordered-results/arm64.jsonl),
+[full cohort rates](ordered-results/preset.jsonl),
+[raw samples](ordered-results/arm64.tar.gz).
