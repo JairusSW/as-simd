@@ -18,6 +18,13 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
+  mx)
+    suite=float-formats-mx
+    modules="$out/mx"
+    results="$out/mx-results"
+    input="$out/mx-input.bin"
+    round_bytes=4194304
+    ;;
   dot|dot-swar)
     suite=float-formats-dot
     modules="$out/$2"

@@ -8,6 +8,14 @@ for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;
   state ^= state >>> 17;
   state ^= state << 5;
+  if (fixture === "mx") {
+    // Use finite raw FP8 codes and modest scales throughout both spans.
+    for (let i = 0; i < 4; ++i) {
+      const byte = 113 + ((state >>> (8 * i)) & 255) % 28;
+      input[offset + i] = byte === 127 ? 128 : byte;
+    }
+    continue;
+  }
   // Clearing bit 6 keeps every 8- and 16-bit reading finite in the
   // packed dot fixture. The original fixture contains ordinary FP32s.
   const bits = fixture === "dot" ? state & 0xbfbfbfbf :

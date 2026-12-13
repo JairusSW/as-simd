@@ -269,3 +269,77 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed float lookup' -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago lookup
 node corpora/float-formats/report.mjs build/float-formats/lookup-results arm64 lookup
 ```
+
+## OCP microscaling blocks
+
+`encodeMX`, `decodeMX`, and `dotMX` handle the five floating-point
+MX formats. Each block has 32 elements in E2M1, E2M3, E3M2, E4M3FN,
+or E5M2. Use `mxBlockBytes(format)` bytes of packed elements and
+one E8M0 byte per block in separate buffers. The APIs take a block
+count. Zero-pad a partial final block before encoding, and keep
+the source and destination spans disjoint.
+[OCP MX v1.0, sections 5 and 6](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf).
+
+```ts
+import { FloatFormat, encodeMX, dotMX } from "as-simd/assembly/float";
+
+export function quantizedScore(
+  packedA: usize, scalesA: usize, fp32A: usize,
+  packedB: usize, scalesB: usize, fp32B: usize, blocks: usize,
+): f32 {
+  encodeMX(packedA, scalesA, fp32A, blocks, FloatFormat.E2M1);
+  encodeMX(packedB, scalesB, fp32B, blocks, FloatFormat.E4M3FN);
+  return dotMX(packedA, scalesA, packedB, scalesB, blocks, FloatFormat.E2M1, FloatFormat.E4M3FN);
+}
+```
+
+`decodeE8M0` returns the scale as FP32. Code 0 represents
+2⁻¹²⁷, code 127 represents unity, and code 255 represents NaN.
+The quantizer chooses the power-of-two scale from the largest
+absolute finite value and the largest element exponent, clamps
+the scale to E8M0's range, then quantizes with ties-to-even rounding
+and finite saturation. An all-zero block uses unity and preserves
+the zero signs. A block containing a non-finite input uses scale
+255 and zero element bytes. A decoded NaN-scale block yields 32
+quiet NaNs. A decoded finite value that exceeds FP32 range yields
+signed infinity.
+
+`dotMX` uses an exact integer reduction within MXFP4 pairs and
+four FP32 partial sums for all other pairs. The two scales combine
+as an FP64 power of two. Scaled block products accumulate in FP64,
+and the final result rounds to FP32. This keeps scale combinations
+and intermediate block products outside FP32 range from overflowing
+before the block sum. A NaN scale produces a quiet NaN result.
+
+The MX oracle checks all E8M0 codes, every element encoding at every
+scale, signed-zero and non-finite quantization, cancellation at the
+largest scales, and all 25 format pairs in the three build modes.
+
+```sh
+npm run test:float
+sh corpora/float-formats/build-mx.sh
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX floating-point kernels' -- \
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago mx
+node corpora/float-formats/report.mjs build/float-formats/mx-results arm64 mx
+```
+
+### M4 Max MX throughput
+
+Rates count source MiB/s at the larger buffer setting. Dot rates
+count the first operand's packed elements and scale bytes. The mixed
+dot has an MXFP4 first operand and an MXFP8 E4M3FN second operand.
+Multipliers compare SIMD with the SIMD-free build of the same
+program and summation order.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| MXFP4 dot | 6,687 (10.45×) | 10,942 (15.22×) | 6,713 (12.25×) |
+| MXFP8 E4M3FN dot | 1,367 (8.29×) | 1,853 (11.44×) | 1,495 (9.87×) |
+| Mixed MXFP4/MXFP8 dot | 748 (5.07×) | 983 (6.83×) | 752 (6.33×) |
+| FP32 to MXFP4 | 6,178 (3.02×) | 6,670 (3.59×) | 3,675 (2.22×) |
+| MXFP4 to FP32 | 3,705 (5.84×) | 3,716 (5.13×) | 1,550 (3.25×) |
+
+The host was on AC power with background VM and desktop activity.
+[Rates for both buffer sizes](results/arm64-mx.jsonl),
+[raw samples and host snapshot](results/arm64-mx.tar.gz).

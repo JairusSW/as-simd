@@ -8,14 +8,17 @@ const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar";
+const mx = process.argv[4] === "mx";
 const lookup = process.argv[4] === "lookup";
 const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar" || lookup;
 const packed = dot || convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputHash = hash(join(out, convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
+const inputHash = hash(join(out, mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin"));
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
-const hashes = profiles.map(profile => hash(join(out, packed ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
-const divisor = new Map(convert ? [
+const hashes = profiles.map(profile => hash(join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench", profile + ".wasm")));
+const divisor = new Map(mx ? [
+  ["mxFp4Dot", 1], ["mxFp8Dot", 1], ["mxMixedDot", 1], ["mxFp4Encode", 1], ["mxFp4Decode", 128 / 17],
+] : convert ? [
   ["fp4Encode", 1], ["e2m3Encode", 1], ["e3m2Encode", 1], ["e4m3Encode", 1], ["e5m2Encode", 1], ["fp16Encode", 1],
   ["e2m3Decode", 16 / 3], ["e3m2Decode", 16 / 3], ["e4m3Decode", 4], ["e5m2Decode", 4], ["fp16Decode", 2],
 ] : dot ? [
@@ -35,16 +38,26 @@ function median(samples) {
 }
 const read = (runtime, order, size) =>
   readFileSync(join(results, `${runtime}-${order}-${size}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);
+function inputBytes(kernel, size, scale) {
+  switch (kernel) {
+    case "mxFp4Dot": return Math.floor(size / 17) * 17;
+    case "mxFp8Dot": return Math.floor(size / 33) * 33;
+    case "mxMixedDot": return Math.floor(size / 33) * 17;
+    case "e2m3Dot":
+    case "e3m2Dot": return size - size % 3;
+    default: return size / scale;
+  }
+}
 
 for (const size of [65536, 1048576]) {
-  const calls = ((convert ? 4 : 32) * 1048576) / size;
+  const calls = ((convert || mx ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
     const orders = ["forward", "reverse"];
     const captures = orders.map(order => read(runtime, order, size));
     const wago = runtime === "wago";
     for (const rows of captures) assert.equal(rows.length, divisor.size * (wago ? 2 : 1));
     for (const [kernel, scale] of divisor) {
-      const bytes = kernel === "e2m3Dot" || kernel === "e3m2Dot" ? size - size % 3 : size / scale;
+      const bytes = inputBytes(kernel, size, scale);
       const rates = profiles.map((profile, i) => {
         const times = captures.map((rows, j) => {
           if (wago) {
