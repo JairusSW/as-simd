@@ -4,6 +4,8 @@ export declare class VectorLoopUnroller {
     private readonly reverseBulk;
     private readonly forwardPatterns;
     private readonly reversePatterns;
+    private readonly equalInputs;
     constructor(module: b.Module, speedBuild?: boolean);
-    rewrite(expr: number, func: number, tail?: boolean, grouped?: boolean, reuseWindows?: boolean, endIndex?: boolean, sparse?: boolean, align?: boolean): number;
+    rewrite(expr: number, func: number): number;
+    private rewriteLoop;
 }

@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 
 const out = "build/bulk-memory-tests";
 mkdirSync(out, { recursive: true });
-function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true, reverseWords = true, forwardWords = false) {
+function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true, reverseWords = true,
+  forwardWords = false, equalInputs = false) {
   const path = out + "/" + name;
   execFileSync(
     "node_modules/.bin/asc",
@@ -26,13 +27,28 @@ function compile(name, flags, src = "corpora/bulk-memory/plain.ts", simd = true,
         AS_SIMD_BYTE_INDEX_BULK: "1", AS_SIMD_REVERSE_BULK: "1",
         AS_SIMD_REVERSE_WORD_BULK: reverseWords ? "1" : "0", AS_SIMD_PATTERN_FILL: "1",
         AS_SIMD_PATTERN_WORD_FILL: reverseWords ? "1" : "0",
-        AS_SIMD_FORWARD_WORD_BULK: forwardWords ? "1" : "0" },
+        AS_SIMD_FORWARD_WORD_BULK: forwardWords ? "1" : "0", AS_SIMD_BULK_EQUAL_INPUTS: equalInputs ? "1" : "0" },
     },
   );
   return readFileSync(path + ".wat", "utf8");
 }
 compile("plain", []);
 const flags = ["--transform", "./transform"];
+const equalFixture = "transform/__tests__/equal-input-fixture.ts";
+compile("equal-plain", [], equalFixture);
+assert.match(compile("equal-auto", flags, equalFixture, true, true, false, true), /memory\.fill/);
+for (const [name, extra] of [
+  ["equal-shared", ["--enable", "threads", "--sharedMemory", "--maximumMemory", "8"]],
+  ["equal-no-bulk", ["--disable", "bulk-memory"]],
+]) {
+  const options = [...flags, ...extra];
+  assert.equal(compile(name, options, equalFixture, true, true, false, true),
+    compile(name + "-control", options, equalFixture));
+}
+execFileSync(process.execPath, [
+  "corpora/stream-order/traps.mjs", "--large-groups", "--equal-inputs",
+  out + "/equal-plain.wasm", out + "/equal-auto.wasm",
+], { stdio: "inherit" });
 const forwardFixture = "corpora/bulk-memory/forward.ts";
 const allocatedFlags = [...flags, "--exportRuntime"];
 compile("forward-native", ["--exportRuntime"], forwardFixture);
