@@ -55,6 +55,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly widenedArithmetic: boolean;
   private readonly byteDifferences: boolean;
   private readonly constantBytePairs: boolean;
+  private readonly boxAverage: boolean;
   private readonly laneFields: boolean;
   private readonly narrowChannels: boolean;
   private readonly widenChannels: boolean;
@@ -78,6 +79,9 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
       unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
     const engine = process.env["AS_SIMD_ENGINE"];
+    const armBoxAverage = speedBuild && target === "arm64" &&
+      (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.boxAverage = (process.env["AS_SIMD_BOX_AVERAGE"] ?? (armBoxAverage ? "1" : "0")) === "1";
     this.wideSignCounts = wideSignSchedule(speedBuild && target === "arm64" ? engine : undefined);
     const tunedHorizontal = speedBuild && target === "arm64" &&
       process.env["AS_SIMD_LANE_POPCOUNT"] === undefined && process.env["AS_SIMD_POPCOUNT_LOADS"] === undefined;
@@ -437,7 +441,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.saturatingGain) rewritten = fuseSaturatingGain(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;
-        rewritten = fusePackedArithmetic(this.module, expr);
+        rewritten = fusePackedArithmetic(this.module, expr, this.boxAverage ? this.currentFunction : 0);
         if (rewritten !== expr) break;
         if (this.wrappingNarrow)
           rewritten = fuseWrappingNarrow(this.module, expr, this.currentFunction);

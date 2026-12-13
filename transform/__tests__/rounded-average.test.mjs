@@ -159,6 +159,36 @@ try {
   if (previousWeightedAverage === undefined) delete process.env.AS_SIMD_WEIGHTED_AVERAGE;
   else process.env.AS_SIMD_WEIGHTED_AVERAGE = previousWeightedAverage;
 }
+{
+  const lo = w.extend_low_i8x16_u;
+  const hi = w.extend_high_i8x16_u;
+  const bias = () => w.splat(m.i32.const(2));
+  const half = (extend, values, bias, shift = 2) => {
+    const [a, b, c, d] = values.map(extend);
+    return w.shr_u(w.add(w.add(a, b), w.add(w.add(c, d), bias)), m.i32.const(shift));
+  };
+  const original = m.i8x16.narrow_i16x8_u(
+    half(lo, [0, 1, 2, 3].map(get), tee(4, bias())),
+    half(hi, [3, 2, 1, 0].map(get), get(4)),
+  );
+  const func = m.addFunction("box", b.createType(Array(4).fill(b.v128)), b.v128, [b.v128], original);
+  assert.equal(fusePackedArithmetic(m, original), original);
+  const fused = fusePackedArithmetic(m, original, func);
+  assert.notEqual(fused, original);
+  const sequence = b.getExpressionInfo(fused);
+  assert.equal(sequence.id, b.BlockId);
+  assert.equal(b.getExpressionInfo(b.getExpressionInfo(sequence.children[0]).value).index, 4);
+  assert.equal(b.getExpressionInfo(sequence.children[1]).op, b.SubVecI8x16);
+
+  for (const invalid of [
+    m.i8x16.narrow_i16x8_u(half(lo, [0, 1, 2, 3].map(get), bias()), half(hi, [0, 1, 2, 2].map(get), bias())),
+    m.i8x16.narrow_i16x8_u(half(lo, [0, 1, 2, 3].map(get), bias()), half(hi, [0, 1, 2, 3].map(get), bias(), 1)),
+    m.i8x16.narrow_i16x8_u(half(lo, [get(0), tee(1, tee(0, get(2))), get(2), get(3)], bias()),
+      half(hi, [0, 1, 2, 3].map(get), bias())),
+    m.i8x16.narrow_i16x8_u(half(lo, [get(0), get(1), get(2), tee(3, tee(4, get(2)))], tee(4, bias())),
+      half(hi, [0, 1, 2, 3].map(get), get(3))),
+  ]) assert.equal(fusePackedArithmetic(m, invalid, func), invalid);
+}
 m.dispose();
 console.log(
   "Rounded-average fusion preserved local writes, lane widths and shift semantics.",

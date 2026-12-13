@@ -69,7 +69,7 @@ export function preservesLocal(expr, index) {
             return false;
     }
 }
-export function fusePackedArithmetic(m, expr) {
+export function fusePackedArithmetic(m, expr, func = 0) {
     const sub = b.getExpressionInfo(expr);
     const bytesOut = sub.op === b.NarrowUVecI16x8ToVecI8x16 ||
         sub.op === b.NarrowSVecI16x8ToVecI8x16;
@@ -151,6 +151,11 @@ export function fusePackedArithmetic(m, expr) {
                 return lane.avgr_u(low[0], m.v128.not(lane.avgr_u(m.v128.not(a), m.v128.not(low[1]))));
             }
         }
+        if (!signed && func) {
+            const average = fuseBoxAverage(m, func, sub, bytesOut);
+            if (average)
+                return average;
+        }
         const low = widenedHalf(m, sub.left, bytesOut, signed, false);
         if (!low)
             return expr;
@@ -188,6 +193,84 @@ export function fusePackedArithmetic(m, expr) {
     return sameInputs(union.left, union.right, diff.left, diff.right, true)
         ? (bytes ? m.i8x16 : m.i16x8).avgr_u(union.left, union.right)
         : expr;
+}
+function fuseBoxAverage(m, func, narrow, bytes) {
+    const add = bytes ? b.AddVecI16x8 : b.AddVecI32x4;
+    const shift = bytes ? b.ShrUVecI16x8 : b.ShrUVecI32x4;
+    const width = bytes ? 16 : 32;
+    const evaluation = [];
+    let biasLocal = -1;
+    function inputs(expr, high) {
+        const round = b.getExpressionInfo(expr);
+        if (round.id !== b.SIMDShiftId || round.op !== shift)
+            return;
+        const count = b.getExpressionInfo(round.shift);
+        if (count.id !== b.ConstId || count.value !== 2)
+            return;
+        const extend = bytes
+            ? high ? b.ExtendHighUVecI8x16ToVecI16x8 : b.ExtendLowUVecI8x16ToVecI16x8
+            : high ? b.ExtendHighUVecI16x8ToVecI32x4 : b.ExtendLowUVecI16x8ToVecI32x4;
+        const leaves = [];
+        let bias = false, budget = 9;
+        function collect(value) {
+            if (--budget < 0)
+                return false;
+            const n = b.getExpressionInfo(value);
+            const pair = n;
+            if (pair.id === b.BinaryId && pair.op === add) {
+                return collect(pair.left) && collect(pair.right);
+            }
+            const unary = n;
+            if (unary.id === b.UnaryId && unary.op === extend) {
+                const input = unary.value;
+                leaves.push(input);
+                if (!high)
+                    evaluation.push(input);
+                return true;
+            }
+            if (bias)
+                return false;
+            const binding = n;
+            if (!high && binding.id === b.LocalSetId && binding.isTee &&
+                integerSplat(m, binding.value, width) === 2) {
+                biasLocal = binding.index;
+                evaluation.push(value);
+            }
+            else if (!(high && n.id === b.LocalGetId && local(value) === biasLocal) &&
+                integerSplat(m, value, width) !== 2) {
+                return false;
+            }
+            bias = true;
+            return true;
+        }
+        if (collect(round.vec) && bias && leaves.length === 4)
+            return leaves;
+        return undefined;
+    }
+    const low = inputs(narrow.left, false), high = low && inputs(narrow.right, true);
+    if (!low || !high || high.some(x => b.getExpressionId(x) !== b.LocalGetId))
+        return 0;
+    const slots = low.map(local);
+    if (slots.some(x => x < 0) || new Set(slots).size !== 4 ||
+        slots.includes(biasLocal) || high.some(x => !slots.includes(local(x))) ||
+        new Set(high.map(local)).size !== 4)
+        return 0;
+    if (evaluation.some((value, i) => evaluation.slice(i + 1).some(x => !preservesLocal(x, local(value)))))
+        return 0;
+    const raw = b;
+    const left = raw._BinaryenFunctionAddVar(func, b.v128);
+    const right = raw._BinaryenFunctionAddVar(func, b.v128);
+    const lane = bytes ? m.i8x16 : m.i16x8;
+    const get = (slot) => m.local.get(slot, b.v128);
+    const [a, bInput, c, d] = slots;
+    const first = m.local.tee(left, lane.avgr_u(get(a), get(bInput)), b.v128);
+    const second = m.local.tee(right, lane.avgr_u(get(c), get(d)), b.v128);
+    const average = lane.avgr_u(first, second);
+    const innerOdd = m.v128.or(m.v128.xor(get(a), get(bInput)), m.v128.xor(get(c), get(d)));
+    const correction = m.v128.and(m.v128.and(innerOdd, m.v128.xor(get(left), get(right))), lane.splat(m.i32.const(1)));
+    const result = lane.sub(average, correction);
+    const effects = evaluation.filter(x => b.getExpressionId(x) === b.LocalSetId).map(value => m.drop(value));
+    return effects.length ? m.block(null, [...effects, result], b.v128) : result;
 }
 function weightedAverageEnabled() {
     const setting = process.env["AS_SIMD_WEIGHTED_AVERAGE"];

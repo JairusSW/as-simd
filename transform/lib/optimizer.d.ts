@@ -10,6 +10,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly widenedArithmetic;
     private readonly byteDifferences;
     private readonly constantBytePairs;
+    private readonly boxAverage;
     private readonly laneFields;
     private readonly narrowChannels;
     private readonly widenChannels;
