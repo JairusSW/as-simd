@@ -134,7 +134,9 @@ export function groupVectorStores(
   if (neutralUpdate) {
     const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
     const pcm = value.id === b.BinaryId && [b.AddSatSVecI16x8, b.SubVecI16x8].includes(value.op);
-    if (!pcm && (kind !== "neutral-update" || bitwiseLoads(store.value, true) !== 3)) return 0;
+    const bitmap = value.id === b.BinaryId && [b.AndNotVec128, b.OrVec128, b.XorVec128].includes(value.op) &&
+      b.getExpressionId(value.left) === b.LoadId && b.getExpressionId(value.right) === b.LoadId;
+    if (!pcm && (kind !== "neutral-update" || !bitmap && bitwiseLoads(store.value, true) !== 3)) return 0;
   }
   const resumableSparse = kind === "resumable-sparse" || neutralUpdate;
   const adaptiveSparse = kind === "adaptive-sparse" || resumableSparse;

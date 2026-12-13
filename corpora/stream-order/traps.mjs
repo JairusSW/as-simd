@@ -121,6 +121,12 @@ for (const name of Object.keys(variants[0]).filter(
     cases.push([[120, 120, 25000], 257, true], [[25000, 120, 25000], 257, true]);
     cases.push([[7000, 120, 25000], 257, "probes"]);
     if (largeGroups) cases.push([[1, 70003, 140005], 1027, "dense-tail"]);
+    if (largeGroups && ["bitmapDifference", "setBitmapBits", "toggleBitmapBits"].includes(name)) {
+      for (const layout of [true, "probes", "dense-tail"]) {
+        cases.push([[1, 1, 140005], 4097, layout], [[140005, 1, 140005], 4097, layout]);
+        cases.push([[1, 1, windowSize - 16 * 4097 + 1], 4097, layout]);
+      }
+    }
     for (const index of [0, 1, 2]) {
       const offsets = [7000, 120, 25000];
       offsets[index] = windowSize - length + 1;
