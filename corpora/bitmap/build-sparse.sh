@@ -12,13 +12,14 @@ case "$suite" in
   neutral-audio) candidates=resume; source_file=corpora/stream-order/neutral-audio.ts; kernel_count=2 ;;
   neutral-bitmap) candidates=auto; source_file=corpora/bitmap/neutral-bitmap.ts ;;
   neutral-intersection) candidates=auto; source_file=corpora/bitmap/intersection.ts; kernel_count=1 ;;
+  stable-average) candidates="equal rounded"; source_file=corpora/frame-blend/stable.ts; kernel_count=2 ;;
   fixed-point-maps) candidates=auto; source_file=corpora/bitmap/fixed-point-maps.ts ;;
   parity-update) candidates="hand adaptive resume auto"; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   parity-alias) candidates=auto; source_file=corpora/bitmap/parity-update.ts; kernel_count=2 ;;
   *) exit 2 ;;
 esac
 for arch in "$@"; do
-  if [ "$suite" = parity-alias ]; then [ "$arch" = arm64 ] || exit 2; fi
+  if [ "$suite" = parity-alias ] || [ "$suite" = stable-average ]; then [ "$arch" = arm64 ] || exit 2; fi
   for engine in ${AS_SIMD_BITWISE_ENGINES:-v8 jsc wago}; do
     dir="$modules/$arch/$engine"
     mkdir -p "$dir"
@@ -33,6 +34,7 @@ for arch in "$@"; do
         adaptive) group=; adaptive=1 ;;
         resume) group=; adaptive=2 ;;
         auto) group= ;;
+        equal|rounded) group= ;;
         *) group=$variant ;;
       esac
       if [ "$suite" = parity-update ]; then set -- "$@" --use "HAND=$hand"; fi
@@ -47,6 +49,10 @@ for arch in "$@"; do
         if [ "$suite" = neutral-audio ] && [ "$variant" = resume ] &&
             [ "${AS_SIMD_AUDIO_PROFILE:-experimental}" = selected ]; then unset AS_SIMD_SPARSE_UPDATES; fi
         if [ "$variant" = auto ]; then unset AS_SIMD_SPARSE_UPDATES; fi
+        if [ "$suite" = stable-average ]; then
+          unset AS_SIMD_SPARSE_UPDATES
+          export AS_SIMD_STABLE_AVERAGE="$variant"
+        fi
         if [ "$suite" = parity-alias ]; then
           unset AS_SIMD_SPARSE_UPDATES AS_SIMD_BULK_ALIAS_XOR
           if [ "$variant" = control ]; then export AS_SIMD_BULK_ALIAS_XOR=0; fi
@@ -60,19 +66,23 @@ for arch in "$@"; do
       width=${variant#sparse}
       label=as-simd-grouped-stores
       case "$variant" in
-        adaptive|resume|auto)
+        adaptive|resume|auto|equal|rounded)
           label=as-simd-sparse-$variant
-          if [ "$variant" = auto ]; then label=as-simd-sparse-resume; fi
+          if [ "$variant" != adaptive ]; then label=as-simd-sparse-resume; fi
           if [ "$engine" = wago ]; then width=8; else width=4; fi ;;
       esac
       if [ "$suite" = fixed-point-maps ]; then label=as-simd-fixed-point; width=8; fi
-      if ! awk -v width="$width" -v label="$label" -v kernels="$kernel_count" '
-        /loop / && $0 ~ (label "$") { active = 1; before = 0; stores = 0; tested = 0 }
+      averages_before=-1
+      if [ "$variant" = equal ]; then averages_before=0; fi
+      if [ "$variant" = rounded ]; then averages_before=$width; fi
+      if ! awk -v width="$width" -v label="$label" -v kernels="$kernel_count" -v expected="$averages_before" '
+        /loop / && $0 ~ (label "$") { active = 1; before = 0; stores = 0; tested = 0; averages = 0 }
         active && /v128.any_true/ { tested++ }
         active && !tested && /v128.store/ { before++ }
+        active && !tested && /avgr_u/ { averages++ }
         active && /v128.store/ { stores++ }
         /br_if / && $0 ~ (label "$") {
-          if (tested != 1 || before || stores != width) bad = 1
+          if (tested != 1 || before || stores != width || (expected >= 0 && averages != expected)) bad = 1
           active = 0
           groups++
         }
@@ -81,7 +91,7 @@ for arch in "$@"; do
         echo "Expected each sparse group to test its delta before storing for $arch-$engine-$variant" >&2
         exit 1
       fi
-      if [ "$variant" = resume ] || [ "$variant" = auto ]; then
+      if [ "$label" = as-simd-sparse-resume ] || [ "$suite" = fixed-point-maps ]; then
         rg -q "br(_if)? .*${label}-dense" "$dir/$variant.wat"
       fi
     done

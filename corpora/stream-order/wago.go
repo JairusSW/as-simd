@@ -78,7 +78,7 @@ func main() {
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
-			os.Args[5] == "fixed-point-maps" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
+			os.Args[5] == "fixed-point-maps" || os.Args[5] == "stable-average" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
 	swarByteCounts := len(os.Args) == 6 && os.Args[5] == "swar-byte-counts"
 	wideSignCounts := len(os.Args) == 6 && (os.Args[5] == "wide-sign-counts" || os.Args[5] == "word-sign-loop")
 	batchSingle := len(os.Args) == 6 && (os.Args[5] == "batch-single" || os.Args[5] == "batch-single-refine")
@@ -128,8 +128,9 @@ func main() {
 	parityAlias := len(os.Args) == 6 && os.Args[5] == "parity-alias"
 	neutralBitmap := len(os.Args) == 6 && (os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection")
 	fixedPoint := len(os.Args) == 6 && os.Args[5] == "fixed-point-maps"
+	stableAverage := len(os.Args) == 6 && os.Args[5] == "stable-average"
 	if outputAlias != "" && !(outputAlias == "final-input" && mapOutputs && !threeInputs) &&
-		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || fixedPoint || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
+		!(aliasFirst && (alignmentInPlace || alignmentSelected || alignmentWidth || parityAlias || neutralBitmap || fixedPoint || stableAverage || (len(os.Args) == 6 && os.Args[5] == "neutral-audio"))) {
 		panic("output alias layout is unavailable for this benchmark suite")
 	}
 	if alignmentInPlace && !aliasFirst {
@@ -629,6 +630,9 @@ func main() {
 		case "fixed-point-maps":
 			profiles = []string{"control", "auto"}
 			kernels = []string{"pcmMagnitude", "lumaBrightness", "thresholdImage"}
+		case "stable-average":
+			profiles = []string{"control", "equal", "rounded"}
+			kernels = []string{"lumaBlend", "blendStable16"}
 		case "parity-update":
 			profiles = []string{"plain", "hand", "control", "adaptive", "resume", "auto"}
 			kernels = []string{"parityUpdate", "parityUpdateLeft"}
@@ -749,7 +753,8 @@ func main() {
 		}
 	}
 	calls := 33554432 / length
-	if fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1" {
+	if (fixedPoint && os.Getenv("AS_SIMD_FIXED_POINT_SINGLE_PASS") == "1") ||
+		(stableAverage && os.Getenv("AS_SIMD_STABLE_AVERAGE_SINGLE_PASS") == "1") {
 		calls = 1
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||

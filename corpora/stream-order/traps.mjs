@@ -134,6 +134,13 @@ for (const name of Object.keys(variants[0]).filter(
           cases.push([[dst, left, right], 4097, layout]);
       }
     }
+    if (largeGroups && ["lumaBlend", "blendStable16"].includes(name)) {
+      for (const offsets of [[1, 1, 140005], [140005, 1, 140005], [1, 1, 17], [17, 17, 1],
+        [1, 1, windowSize - 16 * 4097 + 1]]) {
+        for (const layout of ["blend-equal", "blend-rounded", "blend-dense-tail"])
+          cases.push([offsets, 4097, layout]);
+      }
+    }
     if (largeGroups && ["pcmMagnitude", "lumaBrightness", "thresholdImage"].includes(name)) {
       cases.push([[1, 1, 140005], 4097, "fixed-point-tail"]);
       const end = windowSize - 4097 * 16;
@@ -181,6 +188,18 @@ for (const name of Object.keys(variants[0]).filter(
           region.fill(0, offset, offset + (count >>> 2) * 48);
       } else if (sparse === "fixed-point-tail") {
         region.fill(name === "lumaBrightness" ? 255 : 0, offsets[1], offsets[1] + (count >>> 3) * 112);
+      } else if (typeof sparse === "string" && sparse.startsWith("blend-")) {
+        const [dst, left, right] = offsets;
+        const other = dst === left ? right : left;
+        const neutralBytes = sparse === "blend-dense-tail" ? (count >>> 3) * 112 : count * 16;
+        const width = name === "blendStable16" ? 2 : 1;
+        const view = new DataView(region.buffer, region.byteOffset, region.byteLength);
+        for (let byte = 0; byte < neutralBytes && other + byte + width <= windowSize; byte += width) {
+          const value = width === 1 ? view.getUint8(dst + byte) : view.getUint16(dst + byte, true);
+          const next = sparse === "blend-rounded" ? Math.max(0, value - 1) : value;
+          if (width === 1) view.setUint8(other + byte, next);
+          else view.setUint16(other + byte, next, true);
+        }
       } else if (typeof sparse === "string" && sparse.startsWith("identity-mask")) {
         const mask = offsets[0] === offsets[1] ? offsets[2] : offsets[1];
         if (sparse === "identity-mask-probes") {

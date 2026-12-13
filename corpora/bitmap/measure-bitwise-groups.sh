@@ -17,6 +17,7 @@ case "$suite" in
   neutral-audio) variants="plain resume";;
   parity-update) variants="plain hand adaptive resume auto plain-auto hand-auto";;
   parity-alias|neutral-bitmap|neutral-intersection|fixed-point-maps) variants=auto;;
+  stable-average) variants="equal rounded";;
   *) exit 2;;
 esac
 mkdir -p "$output"
@@ -48,6 +49,7 @@ for order in forward reverse; do
         fi
         round_bytes=16777216
         if [ "$suite" = fixed-point-maps ] && [ "${AS_SIMD_FIXED_POINT_SINGLE_PASS:-0}" = 1 ]; then round_bytes=$length; fi
+        if [ "$suite" = stable-average ] && [ "${AS_SIMD_STABLE_AVERAGE_SINGLE_PASS:-0}" = 1 ]; then round_bytes=$length; fi
         "$runtime" corpora/applications/run.mjs "$first" "$second" "$input" "$length" "$round_bytes" \
           > "$prefix-$runtime-$variant-$order-$length.jsonl"
       done

@@ -147,3 +147,39 @@ timing, also run `node transform/__tests__/word-average.test.mjs`.
 To replay the timings, extract `arm64.tar.gz` into an empty directory
 and give the extracted `results/arm64` path to the reporter after
 building the modules.
+## Repeated in-place rounded averages
+
+Two experimental ARM64 schedules recognize the existing byte and halfword
+`avgr_u` loops when the destination aliases either input. The `equal`
+schedule tests the operands before averaging and skips groups of identical
+pixels. The `rounded` schedule tests the actual result before storing.
+It treats lanes where the other operand is one smaller as unchanged,
+since rounding up leaves the destination unchanged. A run of active groups
+resumes the ordinary loop. Bounds and forward overlap checks protect
+speculative reads, and the disjoint layout uses its ordinary schedule.
+
+Use `AS_SIMD_STABLE_AVERAGE=equal` or `AS_SIMD_STABLE_AVERAGE=rounded` to
+select either experimental schedule in an application. The corpus builds
+plain SIMD, the previous optimizer, and both variants. It checks exact
+aliases on either side, partial overlap, a dense tail, and writes before
+a trap. The Wago runner's `check` order compares outputs without timing.
+
+```sh
+root=build/stable-average
+size=1048576
+export AS_SIMD_BITWISE_SUITE=stable-average AS_SIMD_BUFFER_PHASE=0
+export AS_SIMD_OUTPUT_ALIAS=first-input
+npm run build:transform
+sh corpora/bitmap/build-sparse.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+input="$root/rounded-byte.bin"
+node corpora/frame-blend/stable-input.mjs "$input" "$size" 1 rounded
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: stable averages' -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$input" "$root/results" "$root/wago-build/wago" "$size"
+node corpora/bitmap/report-bitwise-groups.mjs arm64 "$input" "$root/results" "$size"
+```
+
+Generate the halfword input with width `2` and read the `blendStable16`
+row. Use `equal` for identical operands. For `dense` or `dense-tail`, set
+`AS_SIMD_STABLE_AVERAGE_SINGLE_PASS=1` when measuring and reporting so
+each timed call starts from the original frame.
