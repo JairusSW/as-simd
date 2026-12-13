@@ -1,6 +1,27 @@
 import { createHash } from "node:crypto";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const signature = "87919a4d1fa6fca7357928e5994281e38e344655fe8c9e90bb02131d91bd8863";
+function inPage(bytes) {
+    return `remaining >= ${bytes} && ((ptr - 1) & 65535) < ${65536 - bytes}`;
+}
+function pageProbe(pairs, once) {
+    return `
+    ${pairs ? `
+    ${once ? "if" : "while"} (${inPage(32)}) {
+      const ascii = i8x16.narrow_i16x8_u(v128.load(ptr), v128.load(ptr, 16));
+      const invalid = i8x16.gt_u(i8x16.sub(ascii, i8x16.splat(48)), i8x16.splat(9));
+      if (v128.any_true(invalid)) return ptr + usize(ctz(i8x16.bitmask(invalid)) << 1);
+      ptr += 32;
+      remaining -= 32;
+    }` : ""}
+    ${pairs && once ? "else " : ""}${pairs || once ? "if" : "while"} (${inPage(16)}) {
+      const invalid = i16x8.gt_u(i16x8.sub(v128.load(ptr), i16x8.splat(48)), i16x8.splat(9));
+      if (v128.any_true(invalid)) return ptr + usize(ctz(i16x8.bitmask(invalid)) << 1);
+      ptr += 16;
+      remaining -= 16;
+    }
+  `;
+}
 export function scheduleJsonDigitRuns(parser, schedule) {
     const stream = schedule === "stream" || schedule === "narrow-run";
     const narrow = schedule === "narrow-run";
@@ -16,6 +37,7 @@ export function scheduleJsonDigitRuns(parser, schedule) {
             return false;
         const source = new Source(0, owner.normalizedPath, `
 function __asSimdJsonDigits(): void {
+  ${schedule.startsWith("page") ? pageProbe(schedule.includes("pair"), schedule.endsWith("once")) : `
   // A declared end beyond memory must keep the original four-lane fault
   // order. Probe only if the new vector is actually readable.
   if (remaining >= 16 && u64(ptr) + 16 <= (u64(memory.size()) << 16)) {
@@ -44,6 +66,7 @@ function __asSimdJsonDigits(): void {
       }
     }` : ""}
   }
+`}
 }
 `);
         const previous = parser.currentSource;

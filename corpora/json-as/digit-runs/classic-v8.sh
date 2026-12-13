@@ -3,13 +3,16 @@ set -eu
 root=$(cd "${AS_SIMD_CLASSIC_DIR:-build/json-classic}" && pwd)
 upstream="$root/upstream"
 models="$root/models"
-digit="$root/digit-runs"
+default=hybrid
+if [ "${1:-}" = verify-default ]; then default=page-once; fi
+variant=${AS_SIMD_CLASSIC_DIGIT_VARIANT:-$default}
+case "$variant" in hybrid) digit="$root/digit-runs" ;; page-once) digit="$root/digit-runs-page-once" ;; *) exit 2 ;; esac
 inputs="$upstream/assembly/__benches__/payloads"
 mkdir -p "$digit"
 case "${1:-}" in
   build|verify-default)
     if [ "$1" = build ]; then
-      export AS_SIMD_JSON_DIGITS=hybrid
+      export AS_SIMD_JSON_DIGITS="$variant"
       suffix=
     else
       unset AS_SIMD_JSON_DIGITS
@@ -31,10 +34,12 @@ case "${1:-}" in
   measure)
     results=${2:?results directory}
     mkdir -p "$results"
+    if [ "$variant" = page-once ]; then priors="native hybrid"; else priors="native classic-v8"; fi
     for fixture in canada.min canada.pretty poet.min twitter.min; do
       name=${fixture%.*}
-      for profile in native classic-v8; do
+      for profile in $priors; do
         baseline="$models/$name-$profile.wasm"
+        if [ "$profile" = hybrid ]; then baseline="$root/digit-runs/$name.wasm"; fi
         candidate="$digit/$name.wasm"
         for order in forward reverse; do
           if [ "$order" = forward ]; then set -- "$baseline" "$candidate"

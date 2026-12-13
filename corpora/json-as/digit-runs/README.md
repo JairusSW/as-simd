@@ -46,10 +46,9 @@ separate pair.
 
 Against prior as-simd, typed parsing and owned serialization stayed
 within 2.5% on these four layouts. The capture ran on battery with an
-active background VM. The ARM64 V8 speed profile selects `hybrid` for
-the pinned json-as digit scanner. The defaults match the captured Wasm
-byte for byte. Set `AS_SIMD_JSON_DIGITS=0` to compare with the previous
-profile, or set it to `hybrid-mask` to try the alternate schedule.
+active background VM. The ARM64 V8 speed profile used `hybrid` in this
+capture. Set `AS_SIMD_JSON_DIGITS=hybrid` to replay it, `0` to disable
+digit scheduling, or `hybrid-mask` to try the alternate schedule.
 [Full-module rates](results/classic-v8-summary.jsonl),
 [full-module raw timings](results/classic-v8.tar.gz).
 
@@ -109,6 +108,55 @@ is elsewhere. The checker exhausts all UTF-16 code units in the word
 and vector positions and exercises odd byte spans, malformed number
 syntax, and trapping raw spans.
 
+## Page-bounded digit scans
+
+A successful four-unit GP probe establishes that the page containing
+its last byte is mapped. A following SIMD load can rely on that proof
+if its full byte range fits in the same 64 KiB page and within the
+declared input. The scanner resumes its original four-unit loop at
+page seams. This preserves first-delimiter positions and trap order
+on raw input, including declared spans that extend beyond memory.
+
+`page` checks eight UTF-16 units at a time. `page-pair` narrows
+two vectors together and checks sixteen units, with a single
+eight-unit probe when the wide load cannot fit. Their `-once`
+variants attempt a single SIMD probe per pass through the original
+GP loop. The checker exercises every UTF-16 code point at selected
+positions, every byte alignment immediately before a page seam, and
+JSON number grammar.
+
+On M4 Max, the looped sixteen-unit schedule reached **13,012 MiB/s
+on V8, 13,110 MiB/s on JavaScriptCore, and 12,159 MiB/s on Wago**
+for the synthetic long-integer document. That was **1.32×, 1.17×,
+and 1.22×** the current hybrid schedule. The same loop fell to
+0.75–0.83× on minified Canada. [Per-fixture rates](results/arm64-pages-summary.jsonl),
+[raw timings and host snapshots](results/arm64-pages.tar.gz).
+
+A single eight-unit page probe avoided the loop's regression.
+Rates below are MiB/s of UTF-16 input, comparing the hybrid schedule
+with `page-once`. Wago rotates all variants within a process. The
+JavaScript numbers come from paired comparisons in opposite orders.
+
+| Validation input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Canada minified | 4,311 → 4,609 | 4,511 → 4,588 | 3,609 → 3,615 |
+| Canada pretty | 4,800 → 4,941 | 5,429 → 5,459 | 4,158 → 4,204 |
+| Twitter minified | 6,596 → 6,823 | 7,222 → 7,470 | 4,356 → 4,336 |
+| Mixed numbers | 4,033 → 4,064 | 3,957 → 4,345 | 3,653 → 3,655 |
+| Long integers | 9,971 → 10,300 | 10,951 → 11,118 | 9,725 → 9,861 |
+
+Poet changed by at most 1.6% in either direction. A single
+sixteen-unit probe still regressed both Canada layouts. The M4 Max
+ran on AC with a VM and Spotlight indexing active.
+[Per-fixture rates](results/arm64-page-probes-summary.jsonl),
+[raw timings and host snapshots](results/arm64-page-probes.tar.gz).
+
+Use the same build, checker, and measurement commands above with
+`AS_SIMD_JSON_DIGIT_RUN_SWEEP=pages` and `root=build/json-digit-pages`
+for the looped schedules. Use `AS_SIMD_JSON_DIGIT_RUN_SWEEP=probes`
+and `root=build/json-digit-page-probes` for the single probes.
+Pass the relevant profile names explicitly to `check.mjs`.
+
 For the streaming sweep, set `AS_SIMD_JSON_DIGIT_RUN_SWEEP=1` on the
 build, fixture, measurement, and reporting commands. Use the
 `build/json-digit-streams` directory, and pass
@@ -123,9 +171,41 @@ For the full-module comparison, first prepare the
 
 ```sh
 sh corpora/json-as/digit-runs/classic-v8.sh build
-sh corpora/json-as/digit-runs/classic-v8.sh verify-default
 out=build/json-digits/classic-v8
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: classic digit runs' -- \
+  sh corpora/json-as/digit-runs/classic-v8.sh measure "$out"
+node corpora/json-as/digit-runs/report-classic-v8.mjs "$out"
+```
+
+### Classic models with the single page probe
+
+The V8 ARM64 speed profile selects `page-once` for the pinned
+json-as scanner. The classic build validates, parses, and serializes
+the actual typed models. Validation rates below count source UTF-8
+bytes. Each arrow gives a separately paired comparison.
+
+| Layout | json-as main → page probe | Hybrid → page probe |
+| --- | ---: | ---: |
+| Canada minified | 1,929 → **2,295 MiB/s** | 2,179 → **2,297 MiB/s** |
+| Canada pretty | 2,303 → **2,558 MiB/s** | 2,491 → **2,550 MiB/s** |
+| Poet minified | 8,002 → **7,427 MiB/s** | 6,879 → **6,974 MiB/s** |
+| Twitter minified | 3,717 → **4,045 MiB/s** | 3,998 → **4,016 MiB/s** |
+
+Typed parse stayed within 2.1% of hybrid on all four layouts.
+Twitter owned serialization measured 6.5% slower than hybrid
+in this batch. Disassembling the two modules showed one changed
+function, outside the 47 function bodies reachable by direct calls
+from the serializer. The model checks verified exact serialized
+bytes and used the upstream model oracle. [Full-module rates](results/classic-v8-page-once-summary.jsonl),
+[raw samples and host snapshots](results/classic-v8-page-once.tar.gz).
+
+```sh
+sh corpora/json-as/digit-runs/classic-v8.sh build
+export AS_SIMD_CLASSIC_DIGIT_VARIANT=page-once
+sh corpora/json-as/digit-runs/classic-v8.sh build
+sh corpora/json-as/digit-runs/classic-v8.sh verify-default
+out=build/json-classic/digit-page-once-results
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: classic JSON page probe' -- \
   sh corpora/json-as/digit-runs/classic-v8.sh measure "$out"
 node corpora/json-as/digit-runs/report-classic-v8.mjs "$out"
 ```

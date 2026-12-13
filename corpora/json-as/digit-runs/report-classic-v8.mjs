@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 const [dir] = process.argv.slice(2);
 const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
+const page = process.env.AS_SIMD_CLASSIC_DIGIT_VARIANT === "page-once";
 const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const median = samples => {
   assert.equal(samples.length, 9);
@@ -16,9 +17,10 @@ for (const fixture of ["canada.min", "canada.pretty", "poet.min", "twitter.min"]
   const input = join(root, "upstream/assembly/__benches__/payloads", fixture + ".json");
   const hash = digest(input);
   const size = readFileSync(input).length;
-  for (const prior of ["native", "classic-v8"]) {
-    const base = digest(join(root, "models", `${name}-${prior}.wasm`));
-    const candidate = digest(join(root, "digit-runs", name + ".wasm"));
+  for (const prior of ["native", page ? "hybrid" : "classic-v8"]) {
+    const base = digest(prior === "hybrid" ? join(root, "digit-runs", name + ".wasm") :
+      join(root, "models", `${name}-${prior}.wasm`));
+    const candidate = digest(join(root, page ? "digit-runs-page-once" : "digit-runs", name + ".wasm"));
     const rows = ["forward", "reverse"].map(order => readFileSync(join(dir, `${fixture}-${prior}-${order}.jsonl`), "utf8")
       .trim().split("\n").map(JSON.parse));
     for (const phase of ["parse", "serialize", "validate"]) {

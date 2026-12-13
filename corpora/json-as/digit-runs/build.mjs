@@ -8,8 +8,12 @@ const [arch] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 const corpus = "corpora/json-as/digit-runs";
 const sweep = process.env.AS_SIMD_JSON_DIGIT_RUN_SWEEP === "1";
-const out = resolve(sweep ? "build/json-digit-streams" : "build/json-digits");
-const profiles = sweep
+const pages = process.env.AS_SIMD_JSON_DIGIT_RUN_SWEEP === "pages";
+const probes = process.env.AS_SIMD_JSON_DIGIT_RUN_SWEEP === "probes";
+const out = resolve(probes ? "build/json-digit-page-probes" : pages ? "build/json-digit-pages" :
+  sweep ? "build/json-digit-streams" : "build/json-digits");
+const profiles = probes ? ["plain", "hybrid", "page-once", "page-pair-once"] :
+  pages ? ["plain", "hybrid", "page", "page-pair"] : sweep
   ? ["plain", "control", "hybrid", "stream", "narrow-run", "hand"]
   : ["plain", "control", "hybrid", "hybrid-mask", "hand"];
 const upstream = out + "/upstream";

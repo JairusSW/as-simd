@@ -41,6 +41,11 @@ A five-layout follow-up compared two ways to locate the first matching
 string lane in GP registers. The full-model results kept both schedules
 opt-in. [First-lane source and timings](../first-lane).
 
+The later ARM64 V8 digit-probe comparison measured Canada validation
+at 1.19× json-as main for minified input and 1.11× for pretty input.
+It covers four classic layouts, including a 0.93× result for Poet
+validation. [Page-probe full-model comparison](../digit-runs#classic-models-with-the-single-page-probe).
+
 ### Wago correctness follow-up
 
 Both failures reproduced in the baseline module built without as-simd.

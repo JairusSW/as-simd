@@ -112,9 +112,11 @@ export default class AsSimdTransform extends Transform {
                 console.error(`[as-simd] scheduled ChaCha20-Poly1305 seal with ${sealMode} work`);
         }
         const jsonDigits = process.env["AS_SIMD_JSON_DIGITS"] ??
-            (speedProfile && armJs && engine === "v8" ? "hybrid" : undefined);
+            (speedProfile && armJs && engine === "v8" ? "page-once" : undefined);
         if (canSpecialize && (jsonDigits === "hybrid" || jsonDigits === "hybrid-mask" ||
-            jsonDigits === "stream" || jsonDigits === "narrow-run") &&
+            jsonDigits === "stream" || jsonDigits === "narrow-run" ||
+            jsonDigits === "page" || jsonDigits === "page-pair" ||
+            jsonDigits === "page-once" || jsonDigits === "page-pair-once") &&
             scheduleJsonDigitRuns(parser, jsonDigits) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] scheduled SIMD checks after packed JSON digits");
         if (privateMemory && !canSpecialize && speedProfile && process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] === "1" &&

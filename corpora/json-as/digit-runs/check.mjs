@@ -29,6 +29,18 @@ for (const profile of profiles) {
     data.setUint16(end - 2, 50, true);
     assert.throws(() => api.digits(nearEnd, end + 30), WebAssembly.RuntimeError, profile);
   }
+  // Exercise all relative positions of a four-unit probe and following
+  // vectors at a page seam, including odd addresses.
+  const seam = end - 65536;
+  for (let before = 1; before <= 40; before++) {
+    const start = seam - before;
+    for (let i = 0; i < 48; i++) data.setUint16(start + 2 * i, 48 + i % 10, true);
+    for (let i = 0; i < 48; i++) {
+      data.setUint16(start + 2 * i, 44, true);
+      assert.equal(api.digits(start, start + 96), start + 2 * i, profile);
+      data.setUint16(start + 2 * i, 48 + i % 10, true);
+    }
+  }
   for (const [text, valid] of [
     ["[12.123456789012345,-1.1e+1234567890123,0]", true],
     ["[12345678901234,1234.567890123456789e-23456789012345]", true],

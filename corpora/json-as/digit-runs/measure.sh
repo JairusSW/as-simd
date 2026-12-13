@@ -13,6 +13,18 @@ if [ "${AS_SIMD_JSON_DIGIT_RUN_SWEEP:-0}" = 1 ]; then
   baseline=hybrid
   profiles="plain control stream narrow-run hand"
 fi
+if [ "${AS_SIMD_JSON_DIGIT_RUN_SWEEP:-0}" = pages ]; then
+  root=build/json-digit-pages
+  suite=json-structural-digit-pages
+  baseline=hybrid
+  profiles="plain page page-pair"
+fi
+if [ "${AS_SIMD_JSON_DIGIT_RUN_SWEEP:-0}" = probes ]; then
+  root=build/json-digit-page-probes
+  suite=json-structural-digit-probes
+  baseline=hybrid
+  profiles="plain page-once page-pair-once"
+fi
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 mkdir -p "$out"
 for order in forward reverse; do
