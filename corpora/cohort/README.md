@@ -157,20 +157,20 @@ Use the host's handoff interval between engine runs where required.
 Set `AS_SIMD_COHORT_DIR` for all three commands to compare a new build
 without replacing the modules used for the archived run.
 
-To verify the archived native-SIMD numbers from your current checkout,
-build both architectures with the later equal-input shortcut disabled
-and replay the timing samples without taking a benchmark lock. The
-replay checks the actual Wasm hashes, payload, and per-program
-measurements, then compares the results with the published summaries.
+To verify the archived native-SIMD numbers, replay the timing samples.
+The verifier reads each capture's revision from its saved summary, builds
+both target architectures as needed in temporary detached worktrees, and
+compares the recomputed summaries. It checks the original Wasm hashes,
+payload, placement, and per-program samples. Replay does not require the
+original hardware or a timing lock.
 
 ```sh
-AS_SIMD_BULK_EQUAL_INPUTS=0 node corpora/cohort/build.mjs arm64
-AS_SIMD_BULK_EQUAL_INPUTS=0 node corpora/cohort/build.mjs x64
 node corpora/cohort/verify-current.mjs build/twitter.min.json
 ```
 
-Pass the parent directory of alternate `arm64` and `x64` build folders
-as the second argument to `verify-current.mjs`.
+To use prebuilt modules, pass their parent directory as the second
+argument. Store the builds at `<root>/<full-revision>/<arch>` with their
+original `manifest.json`.
 
 Set `AS_SIMD_BUFFER_PHASE` to an integer from 0 through 63 for
 matched buffer placement. Both runners reserve room to start each

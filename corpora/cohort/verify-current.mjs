@@ -1,41 +1,93 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
-const [payload = "build/twitter.min.json", root = "build/current-cohort"] = process.argv.slice(2);
+const [payload = "build/twitter.min.json", prebuilt] = process.argv.slice(2);
 const archive = "corpora/cohort/results";
 const engines = ["v8", "jsc", "wago"];
 const cases = [
   ...[0, 1].flatMap(phase => engines.map(engine => ({
     arch: "arm64", phase, engine, receipts: join(archive, "shipping", "arm64", `phase-${phase}`),
   }))),
+  ...["v8", "jsc"].map(engine => ({
+    arch: "arm64", phase: 0, engine, receipts: join(archive, "equal-input-default", "arm64"),
+  })),
   ...engines.map(engine => ({
     arch: "x64", engine,
     receipts: join(archive, "deployment", engine === "wago" ? "ryzen-wago-current" : "a4da7f94", "x64"),
   })),
 ];
 
-function records(text) {
-  return text.trim().split("\n").map(line => {
-    const { commit, ...record } = JSON.parse(line);
-    return record;
-  });
-}
+const records = text => text.trim().split("\n").map(line => JSON.parse(line));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const captures = new Map();
+const dependencies = resolve("node_modules");
 
 for (const { arch, phase, engine, receipts } of cases) {
-  const env = { ...process.env, AS_SIMD_COHORT_DIR: join(root, arch), AS_SIMD_COHORT_SWAR: "0" };
-  delete env.AS_SIMD_BUFFER_PHASE;
-  if (phase !== undefined) env.AS_SIMD_BUFFER_PHASE = String(phase);
-  const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine], {
-    env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
-  });
-  const actual = records(printed);
   const saved = records(readFileSync(join(receipts, `${engine}-summary.jsonl`), "utf8"));
-  assert.deepEqual(actual, saved, `${arch}/${engine} archived summary`);
-  for (const { size, summary } of actual) {
+  const { commit } = saved[0];
+  assert.match(commit, /^[0-9a-f]{40}$/);
+  assert.equal(git("rev-parse", `${commit}^{commit}`), commit);
+  for (const record of saved) {
+    assert.equal(record.commit, commit);
+    assert.equal(record.arch, arch);
+    assert.equal(record.engine, engine);
+    assert.equal(record.bufferPhase, phase);
+  }
+  const key = join(commit, arch);
+  if (!captures.has(key)) captures.set(key, []);
+  captures.get(key).push({ arch, commit, phase, engine, receipts, saved });
+}
+
+function replay({ arch, commit, phase, engine, receipts, saved }, modules) {
+  const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine], {
+    env: {
+      ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: "0",
+      ...(phase === undefined ? {} : { AS_SIMD_BUFFER_PHASE: String(phase) }),
+    },
+    encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+  });
+  assert.deepEqual(records(printed), saved, `${receipts}/${engine} archived summary`);
+  for (const { size, summary } of saved) {
     const layout = phase === undefined ? "" : `, phase ${phase}`;
-    console.log(`${arch}/${engine}${layout}, ${size / 1024} KiB: ` +
+    console.log(`${commit.slice(0, 8)} ${arch}/${engine}${layout}, ${size / 1024} KiB: ` +
       `${summary.vsPlain.toFixed(2)}× plain SIMD, ${summary.vsHand.toFixed(2)}× handwritten SIMD`);
+  }
+}
+
+if (!prebuilt) {
+  const version = execFileSync(join(dependencies, ".bin", "asc"), ["--version"], { encoding: "utf8" }).trim();
+  assert.equal(version, "Version 0.28.20", "use AssemblyScript 0.28.20 to reproduce the archived modules");
+}
+for (const [key, runs] of captures) {
+  if (prebuilt) {
+    for (const run of runs) replay(run, resolve(prebuilt, key));
+    continue;
+  }
+  const temporary = mkdtempSync(join(tmpdir(), "as-simd-cohort-"));
+  const source = join(temporary, "source");
+  const modules = join(temporary, "modules");
+  const { commit, arch } = runs[0];
+  let checkedOut = false;
+  try {
+    git("worktree", "add", "--quiet", "--detach", source, commit);
+    checkedOut = true;
+    const packages = join(source, "node_modules");
+    mkdirSync(packages);
+    for (const name of readdirSync(dependencies)) {
+      if (name !== "as-simd") symlinkSync(join(dependencies, name), join(packages, name));
+    }
+    symlinkSync("..", join(packages, "as-simd"));
+    execFileSync(process.execPath, ["corpora/cohort/build.mjs", arch], {
+      cwd: source, env: { ...env, AS_SIMD_COHORT_DIR: modules }, stdio: ["ignore", "ignore", "inherit"],
+    });
+    for (const run of runs) replay(run, modules);
+  } finally {
+    if (checkedOut) git("worktree", "remove", "--force", source);
+    rmSync(temporary, { recursive: true, force: true });
   }
 }
