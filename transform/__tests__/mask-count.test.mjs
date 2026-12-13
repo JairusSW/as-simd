@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseMaskCounts } from "../lib/mask-count.js";
+import { fuseMaskCounts, fuseWideSignCounts } from "../lib/mask-count.js";
 
 import { packedPredicate } from "../lib/packed-predicate.js";
 import { fuseSelectedMasks } from "../lib/simd.js";
@@ -173,3 +173,51 @@ assert.throws(() => gates.ordered(16, 65522), WebAssembly.RuntimeError);
 assert.equal(buffer[0], 42);
 selected.dispose();
 console.log("Merged sign selections matched disjoint full and sparse masks at every lane width.");
+
+const wide = new b.Module();
+wide.setFeatures(b.Features.SIMD128);
+wide.setMemory(1, 1, "memory");
+for (const schedule of ["shuffle", "narrow", "swar"]) {
+  const wordCount = index => {
+    const ptr = wide.local.get(1, b.i32);
+    const load = wide.v128.load(index * 16, 1, ptr);
+    const observed = wide.block(null, [
+      wide.i32.store8(index, 1, wide.i32.const(0), wide.i32.const(index + 1)),
+      load,
+    ], b.v128);
+    return wide.i32.popcnt(wide.i32x4.bitmask(observed));
+  };
+  const [a, c, d, e] = [0, 1, 2, 3].map(wordCount);
+  const acc = wide.local.get(0, b.i32);
+  const left = wide.i32.add(a, c), right = wide.i32.add(d, e);
+  const original = wide.i32.add(acc, wide.i32.add(left, right));
+  const fused = fuseWideSignCounts(wide, original, schedule);
+  assert.notEqual(fused, original);
+  assert.equal(fuseWideSignCounts(wide, left, schedule), left);
+  const lateAccumulator = wide.i32.add(wide.i32.add(left, right), acc);
+  assert.equal(fuseWideSignCounts(wide, lateAccumulator, schedule), lateAccumulator);
+  wide.addFunction(schedule, b.createType([b.i32, b.i32]), b.i32, [], fused);
+  wide.addFunctionExport(schedule, schedule);
+}
+assert.ok(wide.validate());
+const { instance: { exports: packed } } = await WebAssembly.instantiate(wide.emitBinary());
+const samples = new DataView(packed.memory.buffer);
+for (const schedule of ["shuffle", "narrow", "swar"]) {
+  const count = packed[schedule];
+  for (let pattern = 0; pattern < 65536; ++pattern) {
+    let total = 0x7ffffff8;
+    for (let i = 0; i < 16; ++i) {
+      const negative = pattern >> i & 1;
+      const magnitude = Math.imul(pattern + i, 178183) & 0x7fffffff;
+      samples.setInt32(65 + 4 * i, negative ? ~magnitude : magnitude, true);
+      total += negative;
+    }
+    assert.equal(count(0x7ffffff8, 65), total | 0);
+  }
+  const progress = new Uint8Array(packed.memory.buffer, 0, 4);
+  progress.fill(0);
+  assert.throws(() => count(0, 65536 - 47), WebAssembly.RuntimeError);
+  assert.deepEqual([...progress], [1, 2, 3, 0]);
+}
+wide.dispose();
+console.log("Wide sign counts matched all sign patterns and preserved effects before a trapping load.");

@@ -37,7 +37,7 @@ import { narrowByteShift } from "./byte-shift.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
-import { fuseMaskCounts } from "./mask-count.js";
+import { fuseMaskCounts, fuseWideSignCounts, wideSignSchedule } from "./mask-count.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
@@ -74,6 +74,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
       unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
     const engine = process.env["AS_SIMD_ENGINE"];
+    this.wideSignCounts = wideSignSchedule(speedBuild && target === "arm64" ? engine : undefined);
     const tunedHorizontal = speedBuild && target === "arm64" &&
       process.env["AS_SIMD_LANE_POPCOUNT"] === undefined && process.env["AS_SIMD_POPCOUNT_LOADS"] === undefined;
     const horizontal = process.env["AS_SIMD_LANE_POPCOUNT_HORIZONTAL"] ??
@@ -176,6 +177,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly countMasks =
     simdTarget() === "x64" &&
     process.env["AS_SIMD_MASK_COUNTS"] !== "0";
+  private readonly wideSignCounts: ReturnType<typeof wideSignSchedule>;
   private readonly laneMagnitude = process.env["AS_SIMD_LANE_MAGNITUDE"] !== "0";
   private readonly foldedMagnitude = new Set<number>();
   private readonly wordRecurrences = process.env["AS_SIMD_WORD_RECURRENCES"] !== "0";
@@ -408,6 +410,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.mergeMasks) rewritten = this.masks.rewrite(expr);
         if (rewritten === expr && this.countMasks)
           rewritten = fuseMaskCounts(this.module, expr, this.currentFunction);
+        if (rewritten === expr && this.wideSignCounts)
+          rewritten = fuseWideSignCounts(this.module, expr, this.wideSignCounts);
         break;
       case b.LoopId:
         if (this.alternatingRounds || this.interleaved?.has(this.currentFunction))
