@@ -44,6 +44,7 @@ for engine in $engines; do
     encode-entry-wrap) leading="default entry-mixed entry-wrap" ;;
     encode-entry-resume) leading="default entry-wrap entry-resume" ;;
     encode-entry-resume-call) leading="default entry-resume entry-resume-call" ;;
+    encode-entry-sampled) leading="default entry-resume entry-sampled" ;;
   esac
   if [ -n "$leading" ]; then
     for pack in $leading; do
@@ -54,7 +55,7 @@ for engine in $engines; do
         elif [ "$engine" = v8 ] && [ "$target" = arm64 ]; then
           # Rebuild the exact control used by each archived comparison.
           case "$AS_SIMD_UTF_NATIVE_CANDIDATES" in
-            encode-entry-resume*) export AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=entry-wrap ;;
+            encode-entry-resume*|encode-entry-sampled) export AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=entry-wrap ;;
             *) export AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=0 ;;
           esac
         fi
@@ -62,14 +63,14 @@ for engine in $engines; do
           --exportRuntime --transform as-simd -o "leading-$pack-$engine.wasm"
       )
     done
-    if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-entry-wrap ] &&
+    if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = encode-entry-sampled ] &&
         [ "$engine" = v8 ] && [ "$target" = arm64 ]; then
       (
         unset AS_SIMD_UTF_ENCODE_SUPPLEMENTARY
         AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" "$asc" batch.ts --config none -O3 --enable simd \
           --exportRuntime --transform as-simd -o "leading-shipping-$engine.wasm"
       )
-      cmp "leading-entry-wrap-$engine.wasm" "leading-shipping-$engine.wasm"
+      cmp "leading-entry-sampled-$engine.wasm" "leading-shipping-$engine.wasm"
     fi
     continue
   fi

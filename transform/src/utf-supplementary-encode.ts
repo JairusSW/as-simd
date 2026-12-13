@@ -1,5 +1,5 @@
 import {
-  BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, Node, Parser, Source, SourceKind, Tokenizer,
+  ASTBuilder, BlockStatement, CommonFlags, FunctionDeclaration, IfStatement, Node, Parser, Source, SourceKind, Tokenizer,
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
@@ -7,11 +7,12 @@ import b from "assemblyscript/binaryen";
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
 const surrogateHelper = "__asSimdEncodeSurrogateBranch";
 const ordinaryEncoder = "__asSimdEncodeOrdinaryUtf16";
+const denseEncoder = "__asSimdEncodeDenseUtf16";
 const encoderName = "utf16le_to_utf8";
 
 /** Keep the cold loop out of the ordinary encoder, including during final emission. */
 export function preserveUtfLeadingHelper(module: b.Module): void {
-  for (const suffix of [leadingHelper, ordinaryEncoder, surrogateHelper]) {
+  for (const suffix of [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder]) {
     const name = "~lib/utf-as/assembly/utf/utf8/" + suffix;
     if (!module.getFunction(name)) continue;
     const previous = b.getPassArgument("no-inline");
@@ -81,7 +82,7 @@ const wordPackMultiply = `
 
 export type UtfEncodeSchedule =
   "direct" | "points" | "entry" | "entry-split" | "entry-mixed" | "entry-wrap" |
-  "entry-resume" | "entry-resume-call" | "hybrid" | "hybrid-mul";
+  "entry-resume" | "entry-resume-call" | "entry-sampled" | "hybrid" | "hybrid-mul";
 export type UtfEncodeProbes = "lazy" | "reuse";
 
 function run(atEntry: boolean, mixed: boolean): string {
@@ -175,6 +176,28 @@ function __asSimdResumeSurrogates(): void {
     }
   }
 }
+`;
+
+const sampledEntry = `
+@inline function __asSimdSurrogateSample(src: usize): bool {
+  const mask: u64 = 0xfc00fc00fc00fc00;
+  const tags = load<u64>(src) & mask;
+  // The sample may begin on either side of a surrogate pair.
+  return (tags == 0xdc00d800dc00d800 || tags == 0xd800dc00d800dc00) &&
+    (load<u64>(src, 8) & mask) == tags;
+}
+
+@inline function __asSimdEncodeSampledSuffix(src: usize, len: i32, dst: usize): i32 {
+  // A failed bounds check leaves all reads and partial writes to the
+  // ordinary encoder. A positive sample selects a validating loop.
+  if (len >= 1024 && <u64>src + <u64>len * 2 <= <u64>memory.size() << 16 &&
+      (__asSimdSurrogateSample(src + (<usize>(len - 8) << 1)) ||
+       __asSimdSurrogateSample(src + <usize>(len & ~1)))) {
+    return ${denseEncoder}(src, len, dst);
+  }
+  return ${ordinaryEncoder}(src, len, dst);
+}
+${wrappedEntry.replaceAll(ordinaryEncoder, "__asSimdEncodeSampledSuffix")}
 `;
 
 // Return both cursor advances in one GP result, leaving the complete
@@ -295,6 +318,49 @@ export function scheduleUtfSupplementaryEncode(parser: Parser, owner: Source, pa
         surrogates.ifTrue.statements.unshift(...resume.body.statements);
     } else if (entry) encoder.body.statements.splice(5, 0, ...dispatch.body.statements);
     else surrogates.ifTrue.statements.unshift(...dispatch.body.statements);
+    return true;
+  } finally {
+    parser.currentSource = previous;
+  }
+}
+
+/** Clone the fingerprinted encoder after its BMP and mask rewrites. A cold
+ * dispatch can then select surrogate reentry without changing its hot loop. */
+export function scheduleUtfSampledEncoder(parser: Parser, owner: Source): boolean {
+  const ordinary = utfEncoder(owner);
+  const wrapper = owner.statements.find(stmt =>
+    stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
+  if (!ordinary || ordinary.name.text !== ordinaryEncoder || !(wrapper instanceof FunctionDeclaration)) return false;
+  const source = new Source(SourceKind.User, owner.normalizedPath,
+    ASTBuilder.build(ordinary) + "\n" + resumeDispatch + sampledEntry);
+  const tokenizer = new Tokenizer(source);
+  const previous = parser.currentSource;
+  parser.currentSource = owner;
+  try {
+    const dense = parser.parseTopLevelStatement(tokenizer);
+    const resume = parser.parseTopLevelStatement(tokenizer);
+    const sample = parser.parseTopLevelStatement(tokenizer);
+    const suffix = parser.parseTopLevelStatement(tokenizer);
+    const entry = parser.parseTopLevelStatement(tokenizer);
+    if (!(dense instanceof FunctionDeclaration) || !(dense.body instanceof BlockStatement) ||
+        !(resume instanceof FunctionDeclaration) || !(resume.body instanceof BlockStatement) ||
+        !(sample instanceof FunctionDeclaration) || !(suffix instanceof FunctionDeclaration) ||
+        !(entry instanceof FunctionDeclaration) || !entry.body) return false;
+
+    const loop = dense.body.statements.find(stmt => stmt instanceof WhileStatement);
+    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement)) return false;
+    const declaresMask = (stmt: Node | undefined) => stmt instanceof VariableStatement &&
+      stmt.declarations.some(decl => decl.name.text === "surrBits");
+    const statements = loop.body.statements;
+    const mask = statements.findIndex(declaresMask);
+    // The lazy mask schedule declares surrBits inside the branch.
+    const guard = mask >= 0 ? statements[mask + 1] : statements.find(stmt =>
+      stmt instanceof IfStatement && stmt.ifTrue instanceof BlockStatement && declaresMask(stmt.ifTrue.statements[0]));
+    if (!(guard instanceof IfStatement) || !(guard.ifTrue instanceof BlockStatement)) return false;
+    guard.ifTrue.statements.splice(mask < 0 ? 1 : 0, 0, ...resume.body.statements);
+    dense.name = Node.createIdentifierExpression(denseEncoder, dense.name.range);
+    owner.statements.push(dense, sample, suffix);
+    wrapper.body = entry.body;
     return true;
   } finally {
     parser.currentSource = previous;

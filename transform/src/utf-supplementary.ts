@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch, type UtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import {
   scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode,
+  scheduleUtfSampledEncoder,
   type UtfBmpSchedule, type UtfEncodeSchedule, type UtfEncodeProbes,
 } from "./utf-supplementary-encode.js";
 import {
@@ -472,10 +473,12 @@ export function scheduleSupplementaryUtf(
       return false;
   }
   const owner = files.get("utf8")!;
-  const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
+  const sampled = encode === "entry-sampled";
+  const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, sampled ? "entry-wrap" : encode);
   const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
   const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
   const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
+  if (sampled && encoded) scheduleUtfSampledEncoder(parser, owner);
   if (placement === "off" && !fixedWidth && !continuation) {
     const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
     return pairedDecode || bmp || encoded || masks || probes;

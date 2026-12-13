@@ -8,10 +8,11 @@ const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
 const scalar = process.argv.includes("--scalar-transcode");
 const hybrid = process.argv.includes("--encode-hybrid");
+const sampled = process.argv.includes("--encode-entry-sampled");
 const coldResume = process.argv.includes("--encode-entry-resume-call");
 const resumed = process.argv.includes("--encode-entry-resume");
 const wrapped = process.argv.includes("--encode-entry-wrap");
-const leading = coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
+const leading = sampled || coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
@@ -25,6 +26,7 @@ const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
   scalar ? ["stock", "scalar-control-wago", "scalar-packed-wago"] :
+  sampled ? ["stock", "leading-default-wago", "leading-entry-resume-wago", "leading-entry-sampled-wago"] :
   coldResume ? ["stock", "leading-default-wago", "leading-entry-resume-wago", "leading-entry-resume-call-wago"] :
   resumed ? ["stock", "leading-default-wago", "leading-entry-wrap-wago", "leading-entry-resume-wago"] :
   wrapped ? ["stock", "leading-default-wago", "leading-entry-mixed-wago", "leading-entry-wrap-wago"] :

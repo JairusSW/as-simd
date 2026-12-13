@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { scheduleUtfDecodeDispatch } from "./utf-decode-dispatch.js";
-import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, } from "./utf-supplementary-encode.js";
+import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfEncodeProbes, scheduleUtfSupplementaryEncode, scheduleUtfSampledEncoder, } from "./utf-supplementary-encode.js";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const path = "~lib/utf-as/assembly/utf/";
 const recognized = new Map([
@@ -414,10 +414,13 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
             return false;
     }
     const owner = files.get("utf8");
-    const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
+    const sampled = encode === "entry-sampled";
+    const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, sampled ? "entry-wrap" : encode);
     const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
     const probes = encodeProbes !== undefined && scheduleUtfEncodeProbes(parser, owner, encodeProbes);
+    if (sampled && encoded)
+        scheduleUtfSampledEncoder(parser, owner);
     if (placement === "off" && !fixedWidth && !continuation) {
         const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
         return pairedDecode || bmp || encoded || masks || probes;

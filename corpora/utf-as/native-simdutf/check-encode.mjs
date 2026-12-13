@@ -17,7 +17,7 @@ const variants = [];
 const wordVariants = [];
 for (const enable of [
   "0", "1", "direct", "entry", "fields", "hybrid", "hybrid-mul",
-  "entry-split", "entry-mixed", "entry-wrap", "entry-resume", "entry-resume-call",
+  "entry-split", "entry-mixed", "entry-wrap", "entry-resume", "entry-resume-call", "entry-sampled",
 ]) {
   const file = dir + "/" + enable;
   execFileSync(resolve("node_modules/.bin/asc"), [
@@ -36,7 +36,7 @@ for (const enable of [
   assert.equal(text.includes("0x808080f0"), enable !== "0",
     "expected only the enabled encoder to pack the UTF-8 lead and continuation bytes");
   assert.equal(text.includes("i32x4.dot_i16x8_s"), enable === "fields", "expected the halfword pack to become a dot product");
-  const wrapped = enable === "entry-wrap" || enable.startsWith("entry-resume");
+  const wrapped = enable === "entry-wrap" || enable === "entry-sampled" || enable.startsWith("entry-resume");
   const mixed = enable.startsWith("hybrid") || enable === "entry-mixed" || wrapped;
   if (mixed) {
     assert.match(text, /i64\.load offset=16[\s\S]*i64\.load offset=24/);
@@ -47,6 +47,7 @@ for (const enable of [
   if (enable === "entry-split" || enable === "entry-mixed" || wrapped)
     assert.match(text, /call [^\n]*__asSimdEncodeLeadingSurrogates/);
   if (wrapped) assert.match(text, /call [^\n]*__asSimdEncodeOrdinaryUtf16/);
+  if (enable === "entry-sampled") assert.match(text, /call [^\n]*__asSimdEncodeDenseUtf16/);
   if (enable.startsWith("entry-resume")) {
     const ordinary = text.match(/^ \(func [^\n]*__asSimdEncodeOrdinaryUtf16 [\s\S]*?^ \)/m)?.[0];
     assert.ok(ordinary, "the ordinary loop should remain in a separate function");
@@ -125,4 +126,16 @@ compare(input, undefined, page, page + 1);
 points(run, page + 1, page);
 compare(Buffer.alloc(0), -1, page, page + 1, -1);
 compare(Buffer.alloc(0), 0, page, page + 1, 0);
+// Exercise both sample positions, both pair alignments, and a malformed
+// suffix after a qualifying sample.
+for (const prefix of ["A".repeat(800), "世".repeat(801)]) {
+  const dense = prefix + run.repeat(12);
+  points(dense);
+  points(dense + "z".repeat(701));
+  compare(Buffer.from(dense + "\ud800z", "utf16le"), -1);
+  const length = dense.length * 2;
+  points(dense, end - length, page);
+  compare(Buffer.from(dense, "utf16le"), "trap", end - length, page, dense.length + 1);
+  compare(Buffer.from(dense, "utf16le"), undefined, page + 35, page + 37);
+}
 console.log("Verified every supplementary code point, mixed runs, malformed input, overlap, and memory boundaries.");

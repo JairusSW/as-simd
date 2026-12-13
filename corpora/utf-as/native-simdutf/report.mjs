@@ -6,10 +6,11 @@ import { gunzipSync } from "node:zlib";
 
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
+const sampled = process.argv.includes("--encode-entry-sampled");
 const coldResume = process.argv.includes("--encode-entry-resume-call");
 const resumed = process.argv.includes("--encode-entry-resume");
 const wrapped = process.argv.includes("--encode-entry-wrap");
-const leading = coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
+const leading = sampled || coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
 const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
@@ -32,7 +33,8 @@ else if (bmp) names.push("Handwritten BMP", "Automatic BMP");
 if (encodeMasks) names.push("Handwritten mask", "Automatic mask", "Mask with BMP");
 if (bmpGroups) names.push("Previous default", "BMP pairs", "BMP quads");
 if (encodeOnly && !bmp && !leading) names.push("SIMD code points", "SIMD direct");
-if (coldResume) names.push("Resumed entry", "Outlined surrogate branch");
+if (sampled) names.push("Resumed entry", "Sampled entry");
+else if (coldResume) names.push("Resumed entry", "Outlined surrogate branch");
 else if (resumed) names.push("Wrapped entry", "Resumed entry");
 else if (wrapped) names.push("Mixed split entry", "Wrapped entry");
 else if (leading) names.push("Inline entry", "Split entry", "Mixed split entry");
@@ -87,12 +89,14 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
       for (const rows of data) for (const row of rows) assert.deepEqual(row.bmpSha256, hashes);
     }
     if (leading) {
-      const modes = coldResume ? ["entry-resume", "entry-resume-call"] : resumed ? ["entry-wrap", "entry-resume"] :
+      const modes = sampled ? ["entry-resume", "entry-sampled"] :
+        coldResume ? ["entry-resume", "entry-resume-call"] : resumed ? ["entry-wrap", "entry-resume"] :
         wrapped ? ["entry-mixed", "entry-wrap"] : ["entry", "entry-split", "entry-mixed"];
       const hashes = modes.map(mode => createHash("sha256")
         .update(readFileSync(join(modules, `leading-${mode}-${engine}.wasm`))).digest("hex"));
       for (const rows of data) for (const row of rows) {
-        assert.equal(row.profile, coldResume ? "encode-entry-resume-call" : resumed ? "encode-entry-resume" :
+        assert.equal(row.profile, sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
+          resumed ? "encode-entry-resume" :
           wrapped ? "encode-entry-wrap" : "encode-entry-split");
         assert.deepEqual(row.leadingSha256, hashes);
       }
