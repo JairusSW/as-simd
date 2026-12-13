@@ -106,8 +106,9 @@ export default class AsSimdTransform extends Transform {
         }
         const jsonDigits = process.env["AS_SIMD_JSON_DIGITS"] ??
             (speedProfile && armJs && engine === "v8" ? "hybrid" : undefined);
-        if (canSpecialize && (jsonDigits === "hybrid" || jsonDigits === "hybrid-mask") &&
-            scheduleJsonDigitRuns(parser, jsonDigits === "hybrid-mask") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+        if (canSpecialize && (jsonDigits === "hybrid" || jsonDigits === "hybrid-mask" ||
+            jsonDigits === "stream" || jsonDigits === "narrow-run") &&
+            scheduleJsonDigitRuns(parser, jsonDigits) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] scheduled SIMD checks after packed JSON digits");
         if (privateMemory && !canSpecialize && speedProfile && process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] === "1" &&
             scheduleUtfSwarTranscode(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {

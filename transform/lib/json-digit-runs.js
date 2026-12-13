@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const signature = "87919a4d1fa6fca7357928e5994281e38e344655fe8c9e90bb02131d91bd8863";
-export function scheduleJsonDigitRuns(parser, earlyMask) {
+export function scheduleJsonDigitRuns(parser, schedule) {
+    const stream = schedule === "stream" || schedule === "narrow-run";
+    const narrow = schedule === "narrow-run";
     for (const owner of parser.sources) {
         if (!owner.normalizedPath.endsWith("/assembly/util/scanDigits.ts") ||
             createHash("sha256").update(ASTBuilder.build(owner)).digest("hex") !== signature)
@@ -18,12 +20,29 @@ function __asSimdJsonDigits(): void {
   // order. Probe only if the new vector is actually readable.
   if (remaining >= 16 && u64(ptr) + 16 <= (u64(memory.size()) << 16)) {
     const invalid = i16x8.gt_u(i16x8.sub(v128.load(ptr), i16x8.splat(48)), i16x8.splat(9));
-    ${earlyMask ? `
+    ${schedule === "hybrid-mask" ? `
     const mask = i16x8.bitmask(invalid);
     if (mask) return ptr + usize(ctz(mask) << 1);` : `
     if (v128.any_true(invalid)) return ptr + usize(ctz(i16x8.bitmask(invalid)) << 1);`}
     ptr += 16;
     remaining -= 16;
+    ${stream ? `
+    // Check the remaining declared span once. The original loop still
+    // handles truncated memory, preserving early returns and trap order.
+    if (remaining >= ${narrow ? 32 : 16} && u64(ptr) + remaining <= (u64(memory.size()) << 16)) {
+      while (remaining >= ${narrow ? 32 : 16}) {
+        ${narrow ? `
+        // Unsigned narrowing saturates every non-ASCII value outside
+        // the digit range, including negative signed halfwords.
+        const ascii = i8x16.narrow_i16x8_u(v128.load(ptr), v128.load(ptr, 16));
+        const invalid = i8x16.gt_u(i8x16.sub(ascii, i8x16.splat(48)), i8x16.splat(9));
+        if (v128.any_true(invalid)) return ptr + usize(ctz(i8x16.bitmask(invalid)) << 1);` : `
+        const invalid = i16x8.gt_u(i16x8.sub(v128.load(ptr), i16x8.splat(48)), i16x8.splat(9));
+        if (v128.any_true(invalid)) return ptr + usize(ctz(i16x8.bitmask(invalid)) << 1);`}
+        ptr += ${narrow ? 32 : 16};
+        remaining -= ${narrow ? 32 : 16};
+      }
+    }` : ""}
   }
 }
 `);
