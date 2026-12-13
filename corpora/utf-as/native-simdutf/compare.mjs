@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { hostSnapshot } from "../../host-snapshot.mjs";
 import { lateRuns } from "../late-runs.mjs";
 
@@ -18,7 +18,9 @@ const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
-const two = process.argv.includes("--encode-two");
+const twoPrefix = process.argv.includes("--encode-two-prefix");
+const two = twoPrefix || process.argv.includes("--encode-two");
+const twoModes = twoPrefix ? ["entry", "prefix"] : ["fields", "entry", "resume", "compact"];
 const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
 const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
@@ -30,18 +32,18 @@ const groups = split || process.argv.includes("--decoder-groups");
 const decodeOnly = gates || groups;
 assert.ok([current, encodeOnly, supplementary, gates, groups, scalar].filter(Boolean).length <= 1);
 assert.ok(["forward", "reverse", "check"].includes(order));
-const root = "build/utf-as-v-simdutf";
+const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const utf = process.env.UTF_AS_DIR ?? "../utf-as";
 const json = process.env.JSON_PAYLOADS ?? "../json-as/assembly/__benches__/payloads";
 const require = createRequire(import.meta.url);
-const addonPath = "../../../" + root + "/simdutf.node";
+const addonPath = resolve("build/utf-as-v-simdutf/simdutf.node");
 const native = require(addonPath);
 const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : scalar ? "scalar-transcode" :
-  two ? "encode-two" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
+  two ? twoPrefix ? "encode-two-prefix" : "encode-two" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
   sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
   resumed ? "encode-entry-resume" : wrapped ? "encode-entry-wrap" :
   leading ? "encode-entry-split" :
@@ -50,7 +52,7 @@ const baseline = leading ? "leading-default" : groups ? "group-single" : supplem
   two ? "encode-two-control" : probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
-if (two) files.push(...["fields", "entry", "resume", "compact"].map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
+if (two) files.push(...twoModes.map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
 else if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
   ["Reused ASCII mask", `encode-probes-reuse-${engine}.wasm`]);
 else if (fields) files.push(["Handwritten fields", "bmp-fields-hand.wasm"], ["Automatic fields", `bmp-fields-auto-${engine}.wasm`]);
@@ -99,7 +101,7 @@ for (const [name, file] of files) {
 }
 const metadata = {
   ...hostSnapshot(), arch: process.arch, order, profile, nativeBackend: native.backend,
-  nativeSha256: hash(readFileSync(join(root, "simdutf.node"))),
+  nativeSha256: hash(readFileSync(addonPath)),
   stockSha256: variants.get("stock utf-as").sha256,
   optimizedSha256: variants.get(scalar ? "SWAR utf-as" : "optimized utf-as").sha256,
   packedSwarSha256: variants.get("Packed SWAR")?.sha256,

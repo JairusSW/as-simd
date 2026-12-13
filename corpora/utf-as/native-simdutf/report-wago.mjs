@@ -17,7 +17,9 @@ const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
-const two = process.argv.includes("--encode-two");
+const twoPrefix = process.argv.includes("--encode-two-prefix");
+const two = twoPrefix || process.argv.includes("--encode-two");
+const twoModes = twoPrefix ? ["entry", "prefix"] : ["fields", "entry", "resume", "compact"];
 const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
@@ -33,7 +35,7 @@ const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   wrapped ? ["stock", "leading-default-wago", "leading-entry-mixed-wago", "leading-entry-wrap-wago"] :
   leading ? ["stock", "leading-default-wago", "leading-entry-wago", "leading-entry-split-wago", "leading-entry-mixed-wago"] :
   hybrid ? ["stock", "optimized-wago", "encode-1-wago", "encode-direct-wago", "encode-hybrid-wago", "encode-hybrid-mul-wago"] :
-  two ? ["stock", ...["control", "fields", "entry", "resume", "compact"].map(mode => `encode-two-${mode}-wago`)] :
+  two ? ["stock", ...["control", ...twoModes].map(mode => `encode-two-${mode}-wago`)] :
   probes ? ["stock", "encode-probes-control-wago", "encode-probes-lazy-wago", "encode-probes-reuse-wago"] :
   fields ? ["stock", "bmp-fields-control-wago", "bmp-fields-hand", "bmp-fields-auto-wago"] :
   bmp ? ["stock", "bmp-control-wago", "bmp-hand", "bmp-auto-wago"] :

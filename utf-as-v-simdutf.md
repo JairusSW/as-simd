@@ -894,3 +894,16 @@ UTF_BENCH_NATIVE_BATCH=encode-two UTF_BENCH_WIKIPEDIA=../utf-as/assembly/__bench
   "$UTF_WASM_DIR/wago-build/wago" "$UTF_WASM_DIR" ../json-as/assembly/__benches__/payloads check \
   227dfd64ddb3760ae8547eb69a27da38c6cd8676 stock encode-two-control-wago encode-two-prefix-wago
 ```
+
+The paired comparison includes the inline `entry` shortcut, the
+prefix wrapper, the default profile, and stock utf-as on all three
+runtimes. Build the native simdutf addon as described above before
+collecting timings.
+
+```sh
+out=build/utf-two-prefix/results
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ARM64 two-byte UTF prefix comparison' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago-build/wago" --encode-two-prefix
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-prefix
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-prefix
+```

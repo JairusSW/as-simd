@@ -6,7 +6,7 @@ mode=${3:---encode-bmp}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 utf=${UTF_AS_DIR:-../utf-as}
 json=${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}
-wasm=build/utf-as-v-simdutf
+wasm=${UTF_WASM_DIR:-build/utf-as-v-simdutf}
 mkdir -p "$out"
 set -- stock bmp-control-wago bmp-hand bmp-auto-wago
 case "$mode" in
@@ -17,6 +17,7 @@ case "$mode" in
   --encode-fields) batch=encode-masks; set -- stock bmp-fields-control-wago bmp-fields-hand bmp-fields-auto-wago ;;
   --encode-probes) batch=encode-masks; set -- stock encode-probes-control-wago encode-probes-lazy-wago encode-probes-reuse-wago ;;
   --encode-two) batch=encode-two; set -- stock encode-two-control-wago encode-two-fields-wago encode-two-entry-wago encode-two-resume-wago encode-two-compact-wago ;;
+  --encode-two-prefix) batch=encode-two; set -- stock encode-two-control-wago encode-two-entry-wago encode-two-prefix-wago ;;
   *) exit 2 ;;
 esac
 for order in forward reverse; do

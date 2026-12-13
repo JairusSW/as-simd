@@ -47,7 +47,7 @@ export function packingRow(): usize { return PACK_123_PTR + (0xaa << 5); }
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));
     const modes = two ? ["control", "fields", "entry", "resume", "compact", "prefix"] :
-      prefix ? ["control", "prefix"] : ["compact"];
+      prefix ? ["control", "entry", "prefix"] : ["compact"];
     for (const mode of modes) {
       const flags = {
         AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
