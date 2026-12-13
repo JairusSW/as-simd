@@ -2,6 +2,43 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import binaryen from "assemblyscript/binaryen";
 import { localizeWordScratch, privatizeWordScratch } from "../lib/word-scratch.js";
+import { foldScalarRotations } from "../lib/swar.js";
+
+const rotateModule = binaryen.parseText(`(module
+  (memory (export "memory") 1)
+  (func (export "rotate32") (param i32) (result i32)
+    (i32.xor (i32.shr_u (local.get 0) (i32.const 40))
+      (i32.shl (local.get 0) (i32.const 24))))
+  (func (export "rotateLoad") (param i32) (result i64) (local i64)
+    (i64.add
+      (i64.or (i64.shl (local.tee 1 (i64.load (local.get 0))) (i64.const 31))
+        (i64.shr_u (local.get 1) (i64.const 33)))
+      (local.get 1)))
+  (func (export "differentValues") (param i64 i64) (result i64)
+    (i64.or (i64.shl (local.get 0) (i64.const 31))
+      (i64.shr_u (local.get 1) (i64.const 33))))
+  (func (export "arithmeticRight") (param i64) (result i64)
+    (i64.or (i64.shl (local.get 0) (i64.const 31))
+      (i64.shr_s (local.get 0) (i64.const 33))))
+  (func (export "zeroDistance") (param i64) (result i64)
+    (i64.xor (i64.shl (local.get 0) (i64.const 64))
+      (i64.shr_u (local.get 0) (i64.const 0)))))`);
+const rotateOriginal = rotateModule.emitBinary();
+assert.equal(foldScalarRotations(rotateModule), 2);
+assert.equal(foldScalarRotations(rotateModule), 0);
+assert.equal(rotateModule.validate(), 1);
+for (const code of [rotateOriginal, rotateModule.emitBinary()]) {
+  const { instance: { exports: api } } = await WebAssembly.instantiate(code);
+  const bits = 0xdeadbeef12345678n;
+  new DataView(api.memory.buffer).setBigUint64(3, bits, true);
+  assert.equal(api.rotate32(0x01020304), 0x04010203);
+  assert.equal(api.rotateLoad(3), BigInt.asIntN(64, ((bits << 31n) | (bits >> 33n)) + bits));
+  assert.throws(() => api.rotateLoad(65529), WebAssembly.RuntimeError);
+  assert.equal(api.differentValues(2n, bits), (2n << 31n) | (bits >> 33n));
+  assert.equal(api.arithmeticRight(bits), BigInt.asIntN(64, ((bits << 31n) | (BigInt.asIntN(64, bits) >> 33n))));
+  assert.equal(api.zeroDistance(bits), 0n);
+}
+rotateModule.dispose();
 
 const wasm = binaryen.parseText(`(module
   (import "env" "observe" (func $observe (result i64)))

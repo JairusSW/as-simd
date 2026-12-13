@@ -549,6 +549,55 @@ export function optimizeSwarExpressions(module, functions, inlineCtz64 = false, 
     }
     return { expressions, rewrites };
 }
+export function foldScalarRotations(module, normalize = false) {
+    class Rotations extends ExpressionRewriter {
+        rewrites = 0;
+        changedFunctions = new Set();
+        rewrite(expr) {
+            if (binaryen.getExpressionId(expr) !== binaryen.BinaryId)
+                return expr;
+            const { op, left, right } = binary(expr);
+            const width = widthOf(op);
+            if (!width || (op !== orOp(width) && op !== xorOp(width)))
+                return expr;
+            if (binaryen.getExpressionId(left) !== binaryen.BinaryId ||
+                binaryen.getExpressionId(right) !== binaryen.BinaryId)
+                return expr;
+            const first = binary(left), second = binary(right);
+            const leftFirst = first.op === shlOp(width);
+            if (leftFirst ? second.op !== shrUOp(width) :
+                first.op !== shrUOp(width) || second.op !== shlOp(width))
+                return expr;
+            const a = integerConstantValue(first.right, width);
+            const c = integerConstantValue(second.right, width);
+            if (a === null || c === null)
+                return expr;
+            const mask = BigInt(width - 1);
+            const count = a & mask;
+            if (count + (c & mask) !== BigInt(width))
+                return expr;
+            const input = info(first.left);
+            const repeated = info(second.left);
+            if ((input.id !== binaryen.LocalGetId && (input.id !== binaryen.LocalSetId || !input.isTee)) ||
+                repeated.id !== binaryen.LocalGetId || repeated.index !== input.index)
+                return expr;
+            const lane = width === 64 ? module.i64 : module.i32;
+            const rotate = leftFirst ? lane.rotl : lane.rotr;
+            ++this.rewrites;
+            this.changedFunctions.add(this.currentFunction);
+            return rotate(first.left, first.right);
+        }
+    }
+    const rotations = new Rotations(module);
+    rotations.run();
+    if (normalize) {
+        for (const fn of rotations.changedFunctions) {
+            module.optimizeFunction(fn);
+            rotations.runFunction(fn);
+        }
+    }
+    return rotations.rewrites;
+}
 function widthOf(op) {
     return op >= binaryen.AddInt32 && op <= binaryen.GeUInt32
         ? 32

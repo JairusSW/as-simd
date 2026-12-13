@@ -887,6 +887,54 @@ export function optimizeSwarExpressions(
   return { expressions, rewrites };
 }
 
+/** Contract full-word rotations after packed scratch accesses become locals. */
+export function foldScalarRotations(module: Module, normalize = false): number {
+  class Rotations extends ExpressionRewriter {
+    rewrites = 0;
+    readonly changedFunctions = new Set<number>();
+
+    protected rewrite(expr: ExpressionRef): ExpressionRef {
+      if (binaryen.getExpressionId(expr) !== binaryen.BinaryId) return expr;
+      const { op, left, right } = binary(expr);
+      const width = widthOf(op);
+      if (!width || (op !== orOp(width) && op !== xorOp(width))) return expr;
+      if (binaryen.getExpressionId(left) !== binaryen.BinaryId ||
+          binaryen.getExpressionId(right) !== binaryen.BinaryId) return expr;
+      const first = binary(left), second = binary(right);
+      const leftFirst = first.op === shlOp(width);
+      if (leftFirst ? second.op !== shrUOp(width) :
+        first.op !== shrUOp(width) || second.op !== shlOp(width)) return expr;
+      const a = integerConstantValue(first.right, width);
+      const c = integerConstantValue(second.right, width);
+      if (a === null || c === null) return expr;
+      const mask = BigInt(width - 1);
+      const count = a & mask;
+      if (count + (c & mask) !== BigInt(width)) return expr;
+      const input = info(first.left) as binaryen.LocalSetInfo;
+      const repeated = info(second.left) as binaryen.LocalGetInfo;
+      if ((input.id !== binaryen.LocalGetId && (input.id !== binaryen.LocalSetId || !input.isTee)) ||
+          repeated.id !== binaryen.LocalGetId || repeated.index !== input.index) return expr;
+      // Preserve the first operand's assignment and evaluation order.
+      const lane = width === 64 ? module.i64 : module.i32;
+      const rotate = leftFirst ? lane.rotl : lane.rotr;
+      ++this.rewrites;
+      this.changedFunctions.add(this.currentFunction);
+      return rotate(first.left, first.right);
+    }
+  }
+  const rotations = new Rotations(module);
+  rotations.run();
+  if (normalize) {
+    // A packed half can still carry redundant tees or a split shift after
+    // scratch localization. Revisit only functions where a rotation fired.
+    for (const fn of rotations.changedFunctions) {
+      module.optimizeFunction(fn);
+      rotations.runFunction(fn);
+    }
+  }
+  return rotations.rewrites;
+}
+
 function widthOf(op: BinaryOp): Width | null {
   return op >= binaryen.AddInt32 && op <= binaryen.GeUInt32
     ? 32

@@ -25,7 +25,7 @@ import { exposeLanePopcountInputs, PackedPopcountSchedule, popcountLoadSchedule 
 import { VectorOptimizer } from "./optimizer.js";
 import { interleaveRoundBlocks } from "./interleave-round-blocks.js";
 import { SparseCounts, optimizeSparseFunctions } from "./sparse-counts.js";
-import { optimizeSwarExpressions } from "./swar.js";
+import { foldScalarRotations, optimizeSwarExpressions } from "./swar.js";
 import { PackedByteMaps } from "./nibble-tables.js";
 import { StrictByteDots, strictByteDotSchedule } from "./dot-product.js";
 import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
@@ -526,6 +526,26 @@ export default class AsSimdTransform extends Transform {
             }
         }
         let packedCounts = 0;
+        let wordRotations = 0;
+        const rotateMode = process.env["AS_SIMD_SCALAR_ROTATES"];
+        if (!(module.getFeatures() & binaryen.Features.SIMD128) &&
+            (rotateMode === "1" || (rotateMode === undefined && speedBuild && scratch))) {
+            const level = binaryen.getOptimizeLevel();
+            const shrink = binaryen.getShrinkLevel();
+            try {
+                if (speedBuild && scratch) {
+                    binaryen.setOptimizeLevel(3);
+                    binaryen.setShrinkLevel(0);
+                }
+                wordRotations = foldScalarRotations(module, Boolean(speedBuild && scratch));
+            }
+            finally {
+                binaryen.setOptimizeLevel(level);
+                binaryen.setShrinkLevel(shrink);
+            }
+            if (debug && wordRotations)
+                console.error(`[as-simd] fused ${wordRotations} full-word rotations`);
+        }
         if (speedBuild && process.env["AS_SIMD_EARLY_BIT_COUNTS"] === "1" && module.hasMemory() &&
             !module.getMemoryInfo().shared &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything))) {
@@ -534,6 +554,6 @@ export default class AsSimdTransform extends Transform {
             packedCounts = schedule.rewrites;
         }
         return mapsFused + wordScans + copiesFused + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
-            wideKernels + scratch + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
+            wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
     }
 }
