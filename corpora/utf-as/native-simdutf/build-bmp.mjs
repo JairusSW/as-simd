@@ -6,8 +6,9 @@ import { resolve } from "node:path";
 const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 const groups = options.includes("--bmp-groups");
+const fields = options.includes("--fields");
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => option !== "--masks" && option !== "--bmp-groups");
+const requested = options.filter(option => option !== "--masks" && option !== "--bmp-groups" && option !== "--fields");
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -41,9 +42,17 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !ke
 const build = (dir, profile, flags = {}) => execFileSync(asc, [
   "batch.ts", ...args, ...(profile === "stock" || dir === hand ? [] : ["--transform", transform]),
   "-o", root + "/" + profile + ".wasm",
-], { cwd: dir, env: { ...env, ...flags }, stdio: "inherit" });
+], { cwd: dir, env: { ...env, ...(!fields && { AS_SIMD_LANE_FIELDS: "0" }), ...flags }, stdio: "inherit" });
 build(root, "stock");
-build(hand, "bmp-hand");
+if (fields) {
+  const start = original.indexOf("    const s0 = v128.shr<u16>(inv, 4);");
+  const stop = original.indexOf("    const s3 =", start);
+  assert.ok(generic < start && start < stop && stop < mask);
+  writeFileSync(path, original.slice(0, start) + readFileSync(fixture + "/fields-hand.ts", "utf8") + original.slice(stop));
+  build(hand, "bmp-fields-hand");
+} else {
+  build(hand, "bmp-hand");
+}
 if (masks) {
   const combined = `    const mask: u32 = <u32>i8x16.bitmask(
       v128.bitselect(oneByteMask, oneOrTwoMask, i16x8.splat(0x00ff)),
@@ -54,6 +63,20 @@ if (masks) {
 }
 for (const engine of engines) {
   assert.ok(["v8", "jsc", "wago"].includes(engine));
+  if (fields) {
+    for (const [name, mode] of [["control", "0"], ["auto", "1"]]) {
+      build(root, `bmp-fields-${name}-${engine}`, {
+        AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_LANE_FIELDS: mode,
+      });
+    }
+    assert.ok(!readFileSync(`${root}/bmp-fields-control-${engine}.wasm`).equals(
+      readFileSync(`${root}/bmp-fields-auto-${engine}.wasm`)), `${engine} generated fields`);
+    build(root, `bmp-fields-default-${engine}`, { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine });
+    const selected = arch === "arm64" ? "auto" : "control";
+    assert.deepEqual(readFileSync(`${root}/bmp-fields-default-${engine}.wasm`),
+      readFileSync(`${root}/bmp-fields-${selected}-${engine}.wasm`), `${arch}/${engine} default fields`);
+    continue;
+  }
   for (const [name, mode] of [["control", "0"], ["auto", "1"]])
     build(root, `bmp-${name}-${engine}`, {
       AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_ENCODE_BMP: mode, AS_SIMD_UTF_ENCODE_MASKS: "0",

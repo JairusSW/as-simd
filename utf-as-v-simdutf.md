@@ -267,6 +267,36 @@ Build the native addon with the command below before the capture.
 To replay the archive, extract it and point both report commands at
 the directory containing the JSONL samples.
 
+### Combining SIMD bit-field extraction
+
+The UTF-16 encoder extracts the middle and lead bytes from the same
+shifted halfword. The transform projects each mask directly onto its
+destination bits and emits one shift per field. This also applies to
+8-bit and 32-bit lanes. It preserves a trapping input load and keeps the
+original extraction if the shared intermediate has other readers.
+
+At `-O3`, the M4 Max profiles apply the rule by default on V8,
+JavaScriptCore, and Wago. Rates are prior default → automatic in
+MiB/s of UTF-16 input.
+
+| Input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Mixed BMP widths | 5,164 → 5,540 (+7.3%) | 5,782 → 6,051 (+4.7%) | 4,024 → 4,253 (+5.7%) |
+| Twitter JSON | 23,985 → 24,295 (+1.3%) | 25,017 → 25,298 (+1.1%) | 16,515 → 17,027 (+3.1%) |
+| Chinese HTML | 23,568 → 23,932 (+1.5%) | 25,453 → 26,499 (+4.1%) | 15,739 → 16,031 (+1.9%) |
+
+The complete encoder passed exact-output checks for all 6,561 sequences
+of eight ASCII, two-byte, and three-byte lanes, including the malformed,
+overlapping, and memory-boundary cases in the corpus. The capture ran
+on AC power with active background VMs. The 24-program application
+corpus compiled byte-identically with the rule on and off.
+[Rates, samples, and module hashes](corpora/utf-as/native-simdutf/results/fields-arm64)
+
+Set `AS_SIMD_LANE_FIELDS=0` to isolate the previous profile. Build the
+native addon and the Wago runner as above, then use the same measurement
+and report commands with `--encode-fields`. Use `--fields` in place
+of `--bmp-groups` in the build and correctness commands.
+
 ### UTF without Wasm SIMD on Apple M4 Max
 
 The opt-in packed SWAR schedule transcodes four supplementary

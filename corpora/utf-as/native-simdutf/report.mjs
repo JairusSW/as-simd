@@ -7,7 +7,8 @@ const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
-const bmp = encodeMasks || process.argv.includes("--encode-bmp");
+const fields = process.argv.includes("--encode-fields");
+const bmp = fields || encodeMasks || process.argv.includes("--encode-bmp");
 const encodeOnly = bmp || includeEntry || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
@@ -18,7 +19,8 @@ const decodeOnly = groups || gates;
 assert.ok([encodeOnly, supplementary, gates, groups, scalar].filter(Boolean).length <= 1);
 const names = ["simdutf validated", "simdutf valid input", "stock utf-as", scalar ? "SWAR utf-as" : "optimized utf-as"];
 if (scalar) names.push("Packed SWAR");
-if (bmp) names.push("Handwritten BMP", "Automatic BMP");
+if (fields) names.push("Handwritten fields", "Automatic fields");
+else if (bmp) names.push("Handwritten BMP", "Automatic BMP");
 if (encodeMasks) names.push("Handwritten mask", "Automatic mask", "Mask with BMP");
 if (bmpGroups) names.push("Previous default", "BMP pairs", "BMP quads");
 if (encodeOnly && !bmp) names.push("SIMD code points", "SIMD direct");
@@ -31,7 +33,7 @@ const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
 if (decodeOnly || scalar) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
 if (bmp) fixtures.push("Three-byte BMP");
-if (encodeMasks) fixtures.push("Mixed BMP widths");
+if (encodeMasks || fields) fixtures.push("Mixed BMP widths");
 const directions = decodeOnly ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
 function read(engine, order) {
   const path = join(directory, `${engine}-${order}.jsonl`);
@@ -44,7 +46,7 @@ function read(engine, order) {
   if (scalar) assert.ok(rows.every(row => row.profile === "scalar-transcode" && /^[a-f0-9]{64}$/.test(row.packedSwarSha256)));
   if (groups) assert.ok(rows.every(row => row.profile === (split ? "decoder-group-split" : "decoder-groups")));
   if (bmp) assert.ok(rows.every(row =>
-    row.profile === (bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
+    row.profile === (fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
       row.bmpSha256?.length === (bmpGroups ? 8 : encodeMasks ? 5 : 2)));
   return rows;
 }

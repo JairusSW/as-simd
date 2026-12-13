@@ -10,7 +10,8 @@ const [order] = process.argv.slice(2);
 const includeEntry = process.argv.includes("--encode-entry");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
-const bmp = encodeMasks || process.argv.includes("--encode-bmp");
+const fields = process.argv.includes("--encode-fields");
+const bmp = fields || encodeMasks || process.argv.includes("--encode-bmp");
 const encodeOnly = bmp || includeEntry || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
@@ -32,12 +33,13 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : scalar ? "scalar-transcode" :
-  bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" : current ? "default" : "optimized";
+  fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" : current ? "default" : "optimized";
 const baseline = groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
-  bmp ? "bmp-control" : profile;
+  fields ? "bmp-fields-control" : bmp ? "bmp-control" : profile;
 const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
 if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
-if (bmp) files.push(["Handwritten BMP", "bmp-hand.wasm"], ["Automatic BMP", `bmp-auto-${engine}.wasm`]);
+if (fields) files.push(["Handwritten fields", "bmp-fields-hand.wasm"], ["Automatic fields", `bmp-fields-auto-${engine}.wasm`]);
+else if (bmp) files.push(["Handwritten BMP", "bmp-hand.wasm"], ["Automatic BMP", `bmp-auto-${engine}.wasm`]);
 if (encodeMasks) files.push(["Handwritten mask", "bmp-mask-hand.wasm"], ["Automatic mask", `bmp-mask-${engine}.wasm`],
   ["Mask with BMP", `bmp-mask-pack-${engine}.wasm`]);
 if (bmpGroups) files.push(["Previous default", `bmp-shipping-${engine}.wasm`],
@@ -83,7 +85,7 @@ const fixtures = new Map([
 ]);
 if (decodeOnly || scalar) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
 if (bmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
-if (encodeMasks) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
+if (encodeMasks || fields) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 for (const [fixture, utf8] of fixtures) {
   const text = decoder.decode(utf8);
