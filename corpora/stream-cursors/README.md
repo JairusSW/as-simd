@@ -527,3 +527,34 @@ sh corpora/stream-cursors/build-tiles.sh x64 outline
 
 The driver checks all 24 program outputs, traps and preceding writes,
 unaligned and overlapping spans, and a negative case with live cursors.
+
+The M4 Max comparison used all 24 programs and both module orders.
+The table gives geometric-mean speedups over the default profile.
+Thirteen programs moved a loop into a helper on each runtime.
+
+| Engine | Input size | All 24 | 13 outlined | 11 without outlining |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 0.969× | 0.944× | 1.000× |
+| V8 | 1 MiB | 0.997× | 0.993× | 1.002× |
+| JavaScriptCore | 64 KiB | 1.000× | 0.998× | 1.003× |
+| JavaScriptCore | 1 MiB | 1.009× | 1.022× | 0.995× |
+| Wago | 64 KiB | 0.795× | 0.653× | 1.004× |
+| Wago | 1 MiB | 0.846× | 0.734× | 1.002× |
+
+Wago's luma blend went from 33,023 to 15,990 MiB/s at 64 KiB, with
+the same 0.484× ratio in each order. V8's vector gain fell from
+70,497 to 55,752 MiB/s at 64 KiB. The apparent gain for V8 PCM mix
+at 1 MiB varied from 1.00× to 1.26× between orders. JavaScriptCore
+vector gain at that size varied from 1.00× to 1.28×. The default
+profiles keep their original lowering. Host snapshots record AC
+power and background virtualization, Docker, and indexing activity.
+[Timing samples and summaries](outline-results-arm64.tar.gz).
+
+```sh
+out=build/stream-outlined/results
+runner=build/stream-outlined/wago-build
+sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 outlined SIMD fallbacks' -- \
+  sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json "$out" "$runner/wago" --outline
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
+```
