@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const root = "build/json-digits";
+const root = process.env.AS_SIMD_JSON_DIGIT_RUN_SWEEP === "1" ? "build/json-digit-streams" : "build/json-digits";
 mkdirSync(root + "/input", { recursive: true });
 const inputs = `${root}/upstream/assembly/__benches__/payloads`;
 const fixtures = [

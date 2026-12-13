@@ -7,7 +7,11 @@ import { resolve } from "node:path";
 const [arch] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 const corpus = "corpora/json-as/digit-runs";
-const out = resolve("build/json-digits");
+const sweep = process.env.AS_SIMD_JSON_DIGIT_RUN_SWEEP === "1";
+const out = resolve(sweep ? "build/json-digit-streams" : "build/json-digits");
+const profiles = sweep
+  ? ["plain", "control", "hybrid", "stream", "narrow-run", "hand"]
+  : ["plain", "control", "hybrid", "hybrid-mask", "hand"];
 const upstream = out + "/upstream";
 const checkout = resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
@@ -33,7 +37,6 @@ for (const engine of ["v8", "jsc", "wago"]) {
   const dir = `${out}/${arch}/${engine}`;
   mkdirSync(dir, { recursive: true });
   try {
-    const profiles = ["plain", "control", "hybrid", "hybrid-mask", "hand"];
     for (const profile of profiles) {
       const path = `${dir}/${profile}.wasm`;
       writeFileSync(scanner, profile === "hand" ? hand : original);

@@ -173,6 +173,9 @@ func main() {
 		case "json-structural-digits":
 			profiles = []string{"control", "plain", "hybrid", "hybrid-mask", "hand"}
 			kernels = []string{"scan"}
+		case "json-structural-digit-streams":
+			profiles = []string{"hybrid", "control", "plain", "stream", "narrow-run", "hand"}
+			kernels = []string{"scan"}
 		case "signed-blend":
 			profiles = []string{"plain", "hand", "shift", "auto"}
 			kernels = []string{"blend8", "blend16"}
