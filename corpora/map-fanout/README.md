@@ -855,12 +855,15 @@ on another target.
 
 #### Runtime gains and fingerprint rotations
 
-`AS_SIMD_MAP_RUNTIME_INPUTS=1` admits scalar broadcasts and shared
-shift counts that are invariant across the fused maps. The preview
-gain or PCM bias stays in SIMD. The fingerprint can use GP arithmetic
-and runtime rotates when the word schedule is selected. The fusion
-checks the scalar reads against the loop indices, offsets and
-reduction accumulators before merging the loops.
+ARM64 speed profiles automatically fuse independent output maps that
+share inputs when one output is SIMD arithmetic and the other has
+a packed integer multiply and runtime rotate chain. The preview gain
+or PCM bias stays in SIMD. The fingerprint uses GP multiplies and
+rotates. The fusion checks the scalar reads against the loop indices,
+offsets and reduction accumulators before merging the loops.
+`AS_SIMD_MAP_RUNTIME_INPUTS=0` disables the runtime input analysis.
+`AS_SIMD_MAP_RUNTIME_INPUTS=1` also admits invariant scalar broadcasts
+and shift counts when testing explicit map schedules.
 
 The fixture checks exact preview samples and fingerprint words against
 a scalar reference. The same source builds as native SIMD, a direct
@@ -877,8 +880,8 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: runtime fingerprint maps' -
 AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$AS_SIMD_ROTATED_FINGERPRINT_ROOT/results/arm64"
 ```
 
-On M4 Max, the automatic schedule produced these rates at 1 MiB per
-input stream. The plain and automatic rates are in MiB/s.
+On M4 Max, the initial runtime-input schedule produced these rates
+at 1 MiB per input stream. The plain and automatic rates are in MiB/s.
 
 | Runtime | Preview plain | Preview automatic | PCM plain | PCM automatic |
 | --- | ---: | ---: | ---: | ---: |
@@ -889,10 +892,46 @@ input stream. The plain and automatic rates are in MiB/s.
 At 64 KiB the speedups ranged from 1.35× for Wago PCM mix to 3.12×
 for V8 PCM mix. The handwritten preview reached 18,632 MiB/s in a
 separate JavaScriptCore pair at 1 MiB, and handwritten PCM reached
-9,116 MiB/s in Wago's rotating batch. The feature remains opt-in.
-The capture ran on AC power alongside an active VM and Docker.
+9,116 MiB/s in Wago's rotating batch. The capture ran on AC power
+alongside an active VM and Docker. Rebuild revision `3e55b191` to
+reproduce this initial schedule.
 Extract the archive and use its `arm64` directory as the report input.
 [Raw samples and host snapshot](runtime-fingerprint-arm64.tar.gz).
+
+The scheduler now selects shared SIMD loads and a four-block GP pipeline
+for the single-input preview on JavaScriptCore. Wago uses two blocks
+and starts each block's first GP operations alongside its SIMD work.
+For a PCM mix with two shared inputs, the SIMD subtraction provides the
+seed for the GP pipeline. V8 retains its qualified single-input schedule.
+
+The paired screen forced each candidate schedule against the initial
+runtime-input schedule, with both module orders and two input sizes.
+Throughput at 1 MiB was measured on AC power with an active background
+VM. Each rate is in MiB/s per input stream.
+
+| Runtime | Kernel | Initial schedule | Selected candidate | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| JavaScriptCore | Preview | 12,151 | 22,230 | 1.84× |
+| JavaScriptCore | PCM mix | 20,917 | 20,533 | 0.98× |
+| Wago | Preview | 9,474 | 10,541 | 1.11× |
+| Wago | PCM mix | 8,101 | 8,487 | 1.05× |
+
+The JavaScriptCore PCM comparison used the same four-block seeded
+algorithm with a different entry threshold. Wago's handwritten PCM
+loop remains ahead at 1 MiB. At 64 KiB, the selected preview candidates
+gained 29% on JavaScriptCore and 10% on Wago.
+[Raw paired samples and host snapshot](runtime-schedule-screen-arm64.tar.gz).
+
+Build the initial schedule at `3e55b191` into
+`build/map-runtime-fingerprint/arm64` or set
+`AS_SIMD_RUNTIME_SCHEDULE_PRIOR` to that build directory. Run the
+schedule screen from the current checkout.
+
+```sh
+sh corpora/map-fanout/screen-runtime-schedules.sh build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 mixed map schedule comparisons' -- \
+  sh corpora/map-fanout/screen-runtime-schedules.sh measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+```
 
 #### SIMD input arithmetic before GP extraction
 
