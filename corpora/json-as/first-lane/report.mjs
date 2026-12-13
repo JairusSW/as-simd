@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [receipts, revision] = process.argv.slice(2);
+assert.ok(receipts && revision);
+const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
+const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+const orders = ["forward", "reverse"];
+const phases = ["parse", "serialize", "validate"];
+const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+function median(values) {
+  assert.equal(values.length, 9);
+  assert.ok(values.every(value => Number.isFinite(value) && value > 0));
+  return values.toSorted((a, b) => a - b)[4];
+}
+function rate(a, b) {
+  return Math.sqrt(a * b);
+}
+for (const fixture of ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"]) {
+  const model = fixture.split(".")[0];
+  const payload = join(root, "upstream/assembly/__benches__/payloads", fixture + ".json");
+  const inputSha256 = digest(payload);
+  const size = readFileSync(payload).length;
+  const wasm = name => digest(join(root, "first-lane", `${model}-${name}.wasm`));
+  for (const engine of ["v8", "jsc"]) {
+    for (const [before, after] of [["native", "control"], ["control", "branch"], ["control", "packed"]]) {
+      const names = [before === "native" ? before : `${engine}-${before}`, `${engine}-${after}`];
+      const hashes = names.map(wasm);
+      const runs = orders.map(order => records(`${fixture}-${engine}-${before}-${after}-${order}`));
+      for (const rows of runs) assert.deepEqual(rows.map(row => row.phase), phases);
+      for (const [phaseIndex, phase] of phases.entries()) {
+        const speeds = runs.map((rows, order) => {
+          const row = rows[phaseIndex];
+          assert.equal(row.arch, "arm64");
+          assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
+          assert.equal(row.inputSha256, inputSha256);
+          assert.deepEqual(row.moduleSha256, order ? hashes.toReversed() : hashes);
+          assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
+          return [order, 1 - order].map(i => size * row.calls * 1000 / (1048576 * median(row.samples.map(pair => pair[i]))));
+        });
+        const [baselineMiBps, candidateMiBps] = [0, 1].map(i => rate(speeds[0][i], speeds[1][i]));
+        console.log(JSON.stringify({ fixture, engine, phase, before, after, baselineMiBps, candidateMiBps }));
+      }
+    }
+  }
+  const files = orders.map(order => `${fixture}-wago-${order}`);
+  if (files.some(file => existsSync(join(receipts, file + ".error")))) {
+    console.error(`Wago did not complete both orders for ${fixture}. See the archived errors.`);
+    continue;
+  }
+  const runs = files.map(records);
+  assert.ok(runs.every(rows => rows.length === 4 * phases.length));
+  for (const profile of ["native", "wago-control", "wago-branch", "wago-packed"]) {
+    for (const phase of phases) {
+      const speeds = runs.map((rows, i) => {
+        const row = rows.find(item => item.profile === profile && item.phase === phase);
+        assert.equal(row.order, orders[i]);
+        assert.equal(row.model, model);
+        assert.equal(row.engine, "Wago");
+        assert.equal(row.arch, "arm64");
+        assert.equal(row.revision, revision);
+        assert.equal(row.inputSha256, inputSha256);
+        assert.equal(row.moduleSha256, wasm(profile));
+        assert.equal(row.medianNS, median(row.samplesNS));
+        return size * row.calls * 1e9 / (1048576 * row.medianNS);
+      });
+      console.log(JSON.stringify({ fixture, engine: "wago", phase, profile, mibps: rate(...speeds) }));
+    }
+  }
+}
