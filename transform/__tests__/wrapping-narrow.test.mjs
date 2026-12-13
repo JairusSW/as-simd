@@ -91,6 +91,37 @@ function build(optimize) {
     }
   }
   if (optimize) {
+    for (const [name, narrow, low, high] of [
+      [
+        "signed saturation of a zero-extended value",
+        m.i16x8.narrow_i32x4_s,
+        wide.shr_u(lo(get(3)), m.i32.const(0)),
+        wide.shr_u(hi(get(3)), m.i32.const(0)),
+      ],
+      [
+        "unsigned saturation of a sign-extended value",
+        m.i16x8.narrow_i32x4_u,
+        wide.shr_s(wide.extend_low_i16x8_s(get(3)), m.i32.const(3)),
+        wide.shr_s(wide.extend_high_i16x8_s(get(3)), m.i32.const(3)),
+      ],
+      [
+        "logical shift of a negative wide lane",
+        m.i16x8.narrow_i32x4_s,
+        wide.shr_u(wide.extend_low_i16x8_s(get(3)), m.i32.const(3)),
+        wide.shr_u(wide.extend_high_i16x8_s(get(3)), m.i32.const(3)),
+      ],
+      [
+        "different shift counts",
+        m.i16x8.narrow_i32x4_u,
+        wide.shr_u(lo(get(3)), m.i32.const(6)),
+        wide.shr_u(hi(get(3)), m.i32.const(7)),
+      ],
+    ]) {
+      const input = narrow(low, high);
+      assert.equal(fuseWrappingNarrow(m, input), input, name);
+    }
+  }
+  if (optimize) {
     const rotate = (value, index) => m.v128.or(
       wide.shl(m.local.tee(index, value, b.v128), m.i32.const(3)),
       wide.shr_u(get(index), m.i32.const(13)),

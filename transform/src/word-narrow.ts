@@ -4,6 +4,7 @@ import {
   Node, PropertyAccessExpression, ReturnStatement, Token, UnaryPrefixExpression, VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
+import { narrowRightShift } from "./narrow-shift.js";
 
 function pureAddress(expr: Expression): boolean {
   return expr instanceof IdentifierExpression || expr instanceof IntegerLiteralExpression ||
@@ -143,9 +144,8 @@ function matchNarrowing(
   };
   const privateAliases = () => [...reads].every(([name, uses]) => references.get(name) === uses.size + 1);
   if (wrapping) {
-    if (signed) return;
     const inputs = new Set<string>();
-    const replacement = mergeWrappingHalves(root, width, call, operation, lane, shift, inputs);
+    const replacement = mergeWrappingHalves(root, width, call, operation, lane, shift, inputs, signed);
     if (replacement && privateAliases() && [...inputs].every(name => !reads.has(name)))
       return { replacement, used };
     return;
@@ -236,7 +236,7 @@ function matchNarrowing(
 function mergeWrappingHalves(
   root: CallExpression, width: number,
   resolve: (expr: Expression, record?: boolean) => CallExpression | undefined,
-  operation: Method, lane: Method, shift: Method, inputs: Set<string>,
+  operation: Method, lane: Method, shift: Method, inputs: Set<string>, signedResult: boolean,
 ) {
   const wide = width * 2;
   const type = "i" + width;
@@ -274,6 +274,26 @@ function mergeWrappingHalves(
     const value = i64_to_f64(expr.value);
     return value >= 0 && value <= 0x7fffffff ? value & (wide - 1) : -1;
   }
+  function rightShift(a: CallExpression, b: CallExpression, masked: boolean) {
+    if (a.args.length !== 2 || b.args.length !== 2) return;
+    const op = shift(a);
+    if ((op !== `shr<i${wide}>` && op !== `shr<u${wide}>`) || op !== shift(b)) return;
+    const n = count(a.args[1]);
+    if (n < 0 || n !== count(b.args[1])) return;
+    const lo = resolve(a.args[0]), hi = resolve(b.args[0]);
+    const first = lo && extended(lo, "low"), second = hi && extended(hi, "high");
+    if (!first || !second || first.signed !== second.signed) return;
+    const amount = masked ? (n < width ? n : undefined)
+      : narrowRightShift(width, n, first.signed, op === `shr<i${wide}>`, signedResult);
+    if (amount === undefined) return;
+    const input = sameInput(first, second);
+    if (!input || amount === 0) return input;
+    return make("shr", [input, Node.createIntegerLiteralExpression(i64_new(amount), root.range)],
+      first.signed ? type : "u" + width);
+  }
+  const first = resolve(root.args[0]), second = first && resolve(root.args[1]);
+  const shifted = first && second && rightShift(first, second, false);
+  if (shifted || signedResult) return shifted;
   let budget = 48, foundShift = false;
   function merge(a: Expression, b: Expression): Expression | undefined {
     if (--budget < 0) return;
@@ -292,16 +312,7 @@ function mergeWrappingHalves(
       if (shifted === `shl<i${wide}>` || shifted === `shl<u${wide}>`) {
         const input = merge(x, z);
         if (input) return make("shl", [input, amount], type);
-      } else if (shifted === `shr<i${wide}>` || shifted === `shr<u${wide}>`) {
-        const a = resolve(x), b = resolve(z);
-        const lo = a && extended(a, "low"), hi = b && extended(b, "high");
-        if (lo && hi && lo.signed === hi.signed) {
-          const input = sameInput(lo, hi);
-          // The surviving bits depend on extension, irrespective of the
-          // wide right shift's signedness.
-          if (input) return make("shr", [input, amount], lo.signed ? type : "u" + width);
-        }
-      }
+      } else return rightShift(lo, hi, true);
       return;
     }
     const bitwise = operation(lo);

@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
+import { narrowRightShift } from "./narrow-shift.js";
 function pureAddress(expr, remaining = 12) {
     if (!remaining)
         return false;
@@ -18,44 +19,20 @@ function pureAddress(expr, remaining = 12) {
 export function fuseWrappingNarrow(m, expr, func) {
     const narrow = b.getExpressionInfo(expr);
     let bits;
-    if (narrow.op === b.NarrowUVecI32x4ToVecI16x8)
+    const signed = narrow.op === b.NarrowSVecI32x4ToVecI16x8 ||
+        narrow.op === b.NarrowSVecI16x8ToVecI8x16;
+    if (narrow.op === b.NarrowUVecI32x4ToVecI16x8 || narrow.op === b.NarrowSVecI32x4ToVecI16x8)
         bits = 16;
-    else if (narrow.op === b.NarrowUVecI16x8ToVecI8x16)
+    else if (narrow.op === b.NarrowUVecI16x8ToVecI8x16 || narrow.op === b.NarrowSVecI16x8ToVecI8x16)
         bits = 8;
     else
         return expr;
     const wideBits = bits === 8 ? 16 : 32;
-    const mask = (1 << bits) - 1;
-    const masked = (value) => {
-        const n = b.getExpressionInfo(value);
-        return n.id === b.BinaryId && n.op === b.AndVec128 ? n : undefined;
-    };
-    const low = masked(narrow.left), high = masked(narrow.right);
-    if (!low || !high)
-        return expr;
-    let loMask = low.right, hiMask = high.right;
-    let left = low.left, right = high.left;
-    const untee = (value) => {
+    let maskTee;
+    function untee(value) {
         const n = b.getExpressionInfo(value);
         return n.id === b.LocalSetId && n.isTee ? n : undefined;
-    };
-    if (integerSplat(m, untee(loMask)?.value ?? loMask, wideBits) !== mask)
-        [left, loMask] = [loMask, left];
-    const maskTee = untee(loMask);
-    if (integerSplat(m, maskTee?.value ?? loMask, wideBits) !== mask)
-        return expr;
-    if (maskTee && left !== low.left)
-        return expr;
-    const highMask = (v) => {
-        if (!maskTee)
-            return integerSplat(m, v, wideBits) === mask;
-        const get = b.getExpressionInfo(v);
-        return get.id === b.LocalGetId && get.index === maskTee.index;
-    };
-    if (!highMask(hiMask))
-        [right, hiMask] = [hiMask, right];
-    if (!highMask(hiMask))
-        return expr;
+    }
     const seen = new Set();
     const small = bits === 8 ? m.i8x16 : m.i16x8;
     const leftShift = bits === 8 ? b.ShlVecI16x8 : b.ShlVecI32x4;
@@ -80,6 +57,14 @@ export function fuseWrappingNarrow(m, expr, func) {
     const highExtends = bits === 8
         ? [b.ExtendHighSVecI8x16ToVecI16x8, b.ExtendHighUVecI8x16ToVecI16x8]
         : [b.ExtendHighSVecI16x8ToVecI32x4, b.ExtendHighUVecI16x8ToVecI32x4];
+    let reads;
+    function countReads() {
+        if (!reads && func) {
+            reads = new LocalReadCounts(m);
+            reads.scan(func);
+        }
+        return reads;
+    }
     const reuse = (first, second) => {
         const lo = b.getExpressionInfo(first);
         const hi = b.getExpressionInfo(second);
@@ -100,6 +85,72 @@ export function fuseWrappingNarrow(m, expr, func) {
         seen.add(hi.index);
         return first;
     };
+    function rightShiftPair(a, c) {
+        if ((a.op !== logicalShift && a.op !== arithmeticShift) || a.op !== c.op)
+            return;
+        const n = count(a.shift);
+        if (n < 0 || n !== count(c.shift))
+            return;
+        const lo = b.getExpressionInfo(a.vec);
+        const hi = b.getExpressionInfo(c.vec);
+        if (lo.id !== b.UnaryId || hi.id !== b.UnaryId)
+            return;
+        const extension = lowExtends.indexOf(lo.op);
+        if (extension < 0 || hi.op !== highExtends[extension])
+            return;
+        return { n, signedInput: extension === 0, lo: lo.value, hi: hi.value };
+    }
+    const first = b.getExpressionInfo(narrow.left);
+    const second = b.getExpressionInfo(narrow.right);
+    if (first.id === b.SIMDShiftId && second.id === b.SIMDShiftId) {
+        const pair = rightShiftPair(first, second);
+        if (pair) {
+            const amount = narrowRightShift(bits, pair.n, pair.signedInput, first.op === arithmeticShift, signed);
+            if (amount !== undefined) {
+                let value = reuse(pair.lo, pair.hi);
+                if (value) {
+                    const tee = untee(value);
+                    if (tee) {
+                        const uses = countReads();
+                        if (uses?.complete && uses.counts.get(tee.index) === 1)
+                            value = tee.value;
+                    }
+                    if (amount === 0)
+                        return value;
+                    return (pair.signedInput ? small.shr_s : small.shr_u)(value, m.i32.const(amount));
+                }
+            }
+        }
+    }
+    if (signed)
+        return expr;
+    const mask = (1 << bits) - 1;
+    const masked = (value) => {
+        const n = b.getExpressionInfo(value);
+        return n.id === b.BinaryId && n.op === b.AndVec128 ? n : undefined;
+    };
+    const low = masked(narrow.left), high = masked(narrow.right);
+    if (!low || !high)
+        return expr;
+    let loMask = low.right, hiMask = high.right;
+    let left = low.left, right = high.left;
+    if (integerSplat(m, untee(loMask)?.value ?? loMask, wideBits) !== mask)
+        [left, loMask] = [loMask, left];
+    maskTee = untee(loMask);
+    if (integerSplat(m, maskTee?.value ?? loMask, wideBits) !== mask)
+        return expr;
+    if (maskTee && left !== low.left)
+        return expr;
+    const highMask = (v) => {
+        if (!maskTee)
+            return integerSplat(m, v, wideBits) === mask;
+        const get = b.getExpressionInfo(v);
+        return get.id === b.LocalGetId && get.index === maskTee.index;
+    };
+    if (!highMask(hiMask))
+        [right, hiMask] = [hiMask, right];
+    if (!highMask(hiMask))
+        return expr;
     const lowBytes = (expr) => {
         const value = b.getExpressionInfo(expr);
         if (value.id === b.ConstId && Array.isArray(value.value))
@@ -131,7 +182,6 @@ export function fuseWrappingNarrow(m, expr, func) {
             return;
         return { distance, assignment: a.vec, local: saved.index, input: from.value };
     }
-    let reads;
     function mergeRotate(lo, hi) {
         if (!func)
             return 0;
@@ -141,12 +191,9 @@ export function fuseWrappingNarrow(m, expr, func) {
         const input = b.getExpressionInfo(a.input);
         if ((input.id !== b.LocalGetId && input.id !== b.LocalSetId) || input.index === a.local)
             return 0;
-        if (!reads) {
-            reads = new LocalReadCounts(m);
-            reads.scan(func);
-        }
+        const uses = countReads();
         const consumed = c.local === input.index ? 2 : 1;
-        if (!reads.complete || reads.counts.get(c.local) !== consumed || !reuse(a.input, c.input))
+        if (!uses?.complete || uses.counts.get(c.local) !== consumed || !reuse(a.input, c.input))
             return 0;
         const read = () => m.local.get(input.index, b.v128);
         const value = m.block(null, [m.drop(a.assignment), read()], b.v128);
@@ -187,19 +234,11 @@ export function fuseWrappingNarrow(m, expr, func) {
                 const input = merge(a.vec, c.vec);
                 return input ? small.shl(input, m.i32.const(n)) : 0;
             }
-            if (a.op !== logicalShift && a.op !== arithmeticShift)
+            const pair = rightShiftPair(a, c);
+            if (!pair)
                 return 0;
-            const lowExtend = b.getExpressionInfo(a.vec);
-            const highExtend = b.getExpressionInfo(c.vec);
-            if (lowExtend.id !== b.UnaryId || highExtend.id !== b.UnaryId)
-                return 0;
-            const extension = lowExtends.indexOf(lowExtend.op);
-            if (extension < 0 || highExtend.op !== highExtends[extension])
-                return 0;
-            const input = reuse(lowExtend.value, highExtend.value);
-            if (!input)
-                return 0;
-            return (extension === 0 ? small.shr_s : small.shr_u)(input, m.i32.const(n));
+            const input = reuse(pair.lo, pair.hi);
+            return input ? (pair.signedInput ? small.shr_s : small.shr_u)(input, m.i32.const(n)) : 0;
         }
         if (lo.id === b.UnaryId &&
             lowExtends.includes(lo.op) &&
