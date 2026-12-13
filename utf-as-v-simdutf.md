@@ -836,6 +836,30 @@ The tests cover every two-byte code unit,
 all 256 ASCII/two-byte lane patterns, table edits, overlaps, malformed
 UTF-16, and page boundaries.
 
+On Apple M4 Max, the run shortcut roughly tripled throughput for
+dense two-byte text. The table shows input MiB/s for selected fixtures.
+The control uses the default as-simd profile and the simdutf column
+uses the native valid-input entry point.
+
+| Fixture and schedule | Runtime | Control | Schedule | simdutf |
+| --- | --- | ---: | ---: | ---: |
+| Two-byte text, `entry` | V8 | 5,476 | 16,172 (2.95×) | 15,508 |
+| Two-byte text, `entry` | JavaScriptCore | 7,206 | 24,853 (3.45×) | 15,773 |
+| Two-byte text, `entry` | Wago | 4,459 | 15,231 (3.42×) | |
+| Two-byte after ASCII, `resume` | V8 | 6,567 | 19,064 (2.90×) | 17,671 |
+| Two-byte after ASCII, `resume` | JavaScriptCore | 8,648 | 28,805 (3.33×) | 18,172 |
+| Two-byte after ASCII, `resume` | Wago | 5,187 | 16,843 (3.25×) | |
+| Russian HTML, `compact` | V8 | 10,904 | 11,074 (1.02×) | 16,871 |
+| Russian HTML, `compact` | JavaScriptCore | 11,599 | 12,351 (1.06×) | 17,259 |
+| Russian HTML, `compact` | Wago | 8,400 | 9,720 (1.16×) | |
+
+The schedules are opt-in. On V8, `compact` slowed Twitter JSON by
+12.5% and mixed BMP widths by 16.6%. The `resume` schedule slowed
+Russian HTML by 11–22% across the three runtimes. The M4 Max ran on
+AC power with background VM and system activity. The archive includes
+both timing orders, all ten fixtures, and the host snapshots.
+[Raw samples and summaries](corpora/utf-as/native-simdutf/results/encode-two-arm64.tar.gz).
+
 Build the native addon as described above, then use the pinned utf-as
 and Wago sources to reproduce the comparison.
 
