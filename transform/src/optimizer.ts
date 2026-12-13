@@ -35,6 +35,7 @@ import {
   type FirstLaneSchedule,
 } from "./shared-mask.js";
 import { narrowByteShift } from "./byte-shift.js";
+import { fuseLaneFields } from "./lane-fields.js";
 import { signThreshold } from "./sign-threshold.js";
 import { groupFirstMatch } from "./first-match.js";
 import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
@@ -54,6 +55,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly widenedArithmetic: boolean;
   private readonly byteDifferences: boolean;
   private readonly constantBytePairs: boolean;
+  private readonly laneFields: boolean;
   private readonly narrowChannels: boolean;
   private readonly widenChannels: boolean;
   private readonly quadChannels: boolean;
@@ -94,6 +96,7 @@ export class VectorOptimizer extends ExpressionRewriter {
       (tunedArmArithmetic && engine === "v8" ? "clz" : "ctz")) === "clz";
     const tunedX64Pairs = speedBuild && target === "x64" && (engine === "v8" || engine === "wago");
     this.widenedArithmetic = (process.env["AS_SIMD_WIDENED_ARITHMETIC"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
+    this.laneFields = (process.env["AS_SIMD_LANE_FIELDS"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
     this.byteDifferences = (process.env["AS_SIMD_BYTE_DIFFERENCES"] ??
       (tunedArmArithmetic || (tunedX64Pairs && engine === "wago") ? "1" : "0")) === "1";
     this.constantBytePairs = (process.env["AS_SIMD_CONSTANT_BYTE_PAIRS"] ??
@@ -396,6 +399,8 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (this.halfwordFields) rewritten = fuseHalfwordFields(this.module, expr);
         if (rewritten !== expr) break;
         if (this.narrowShifts) rewritten = narrowByteShift(this.module, expr);
+        if (rewritten !== expr) break;
+        if (this.laneFields) rewritten = fuseLaneFields(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;
         if (this.extractMasks) rewritten = fuseExtractMask(this.module, expr);
         if (rewritten !== expr) break;
