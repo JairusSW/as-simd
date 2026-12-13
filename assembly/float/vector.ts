@@ -105,6 +105,22 @@ import { FloatFormat } from "./formats";
   return v128.bitselect(i32x4.splat(nanCode), v128.or(clamped, signs), nan);
 }
 
+@inline function encodeHalfVector(values: v128): v128 {
+  const magnitude = v128.and(values, i32x4.splat(0x7fffffff));
+  const sign = v128.and(i32x4.shr_u(values, 16), i32x4.splat(0x8000));
+  const parity = v128.and(i32x4.shr_u(magnitude, 13), i32x4.splat(1));
+  const bias = i32x4.add(i32x4.splat(0x0fff - 0x38000000), parity);
+  const normal = i32x4.shr_u(i32x4.add(magnitude, bias), 13);
+  const bounded = i32x4.min_u(normal, i32x4.splat(0x7c00));
+
+  // Adding 0.5 rounds to the binary16 subnormal grid in one operation.
+  const fraction = i32x4.sub(f32x4.add(magnitude, f32x4.splat(0.5)), i32x4.splat(0x3f000000));
+  const tiny = i32x4.lt_u(magnitude, i32x4.splat(0x38800000));
+  const code = v128.or(v128.bitselect(fraction, bounded, tiny), sign);
+  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+  return v128.bitselect(i32x4.splat(0x7e00), code, nan);
+}
+
 /** Encode four FP32 lanes as right-aligned compact codes. */
 @inline export function encodeFourFloats(values: v128, format: FloatFormat, saturate: bool): v128 {
   switch (format) {
@@ -113,6 +129,6 @@ import { FloatFormat } from "./formats";
     case FloatFormat.E3M2: return encodeMiniFloats(values, 3, 2, 3, 0, true);
     case FloatFormat.E4M3FN: return encodeMiniFloats(values, 4, 3, 7, 1, saturate);
     case FloatFormat.E5M2: return encodeMiniFloats(values, 5, 2, 15, 2, saturate);
-    default: return encodeMiniFloats(values, 5, 10, 15, 2, false);
+    default: return encodeHalfVector(values);
   }
 }

@@ -120,6 +120,20 @@ export enum FloatFormat {
   return u16(sign | (rounded > maxFinite ? overflow : rounded));
 }
 
+@inline function encodeHalf(bits: u32): u16 {
+  const magnitude = bits & 0x7fffffff;
+  const sign = (bits >> 16) & 0x8000;
+  if (magnitude < 0x38800000) {
+    // A binary32 ulp at 0.5 is exactly one binary16 subnormal unit.
+    // The low bits of the sum are the rounded number of those units.
+    const fraction = u16(reinterpret<u32>(reinterpret<f32>(magnitude) + f32(0.5)));
+    return u16(sign | fraction);
+  }
+  const rounded = (magnitude + (0x0fff - 0x38000000) + ((magnitude >> 13) & 1)) >> 13;
+  const code = rounded < 0x7c00 ? rounded : 0x7c00;
+  return magnitude > 0x7f800000 ? 0x7e00 : u16(sign | code);
+}
+
 /** Encode with round-to-nearest, ties-to-even. Saturate controls FP8 overflow. */
 @inline export function encodeFloat(value: f32, format: FloatFormat, saturate: bool = true): u16 {
   const bits = reinterpret<u32>(value);
@@ -129,7 +143,7 @@ export enum FloatFormat {
     case FloatFormat.E3M2: return encode(bits, 3, 2, 3, 0, true);
     case FloatFormat.E4M3FN: return encode(bits, 4, 3, 7, 1, saturate);
     case FloatFormat.E5M2: return encode(bits, 5, 2, 15, 2, saturate);
-    case FloatFormat.F16: return encode(bits, 5, 10, 15, 2, false);
+    case FloatFormat.F16: return encodeHalf(bits);
     case FloatFormat.BF16:
       if ((bits & 0x7fffffff) > 0x7f800000) return u16((bits >> 16) | 0x40);
       return u16((bits + 0x7fff + ((bits >> 16) & 1)) >> 16);
