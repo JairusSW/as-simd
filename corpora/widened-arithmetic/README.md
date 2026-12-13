@@ -321,3 +321,53 @@ node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.
 
 Set `AS_SIMD_WORD_WEIGHTED_AVERAGE=0` to disable the SWAR fold,
 `=1` to enable it, or `=multiply` for the packed multiply experiment.
+
+## Rounded four-tap box filters
+
+The two-row box filters use `(a + b + c + d + 2) >> 2` for each unsigned
+byte or halfword. ARM64 speed profiles for V8, JavaScriptCore, and Wago
+recognize the widened sum and compute three rounded SIMD averages.
+The first two averages can each round up by half a unit. If the outer
+average also rounds up, the transform subtracts one when either inner
+average rounded up. It tests this condition from the operands' low bits.
+The rule verifies that the two widened halves read the same four input
+locals and preserves load and local-assignment order.
+
+The table gives MiB/s per input row for 1 MiB on an M4 Max. Each arrow
+compares the same as-simd profile with the rule off and on. Plain SIMD and
+the control agreed within 1.1% in separate paired runs.
+
+| Runtime | 8-bit filter | 16-bit filter |
+| --- | ---: | ---: |
+| V8 | 16,517 → 20,739 (1.26×) | 16,638 → 20,867 (1.25×) |
+| JavaScriptCore | 11,853 → 22,689 (1.91×) | 11,963 → 22,967 (1.92×) |
+| Wago | 9,375 → 11,154 (1.19×) | 9,295 → 11,202 (1.21×) |
+
+The automatic SIMD rates were within 1% of the handwritten SIMD rates
+at 1 MiB. The handwritten mixed loop alternates one vector operation
+with two packed integer words. It reached about half the automatic
+rate on the JS engines and 60–65% on Wago. The SIMD-free handwritten
+packed sum was slower on all three engines. The M4 ran on AC with
+a background VM and indexing.
+
+The corpus checks rounding against a scalar oracle, including nonaligned
+and overlapping rows and stores that trap. It also checks actual Wasm
+opcodes and validates the integer-word variant with SIMD disabled. The
+target defaults rebuild the measured ARM64 modules byte for byte. x64
+was checked for correctness with the pass enabled. All nine ARM64
+build profiles of the 24-program cohort also match the previously
+qualified modules byte for byte.
+[Rates](results/arm64-box-average.jsonl) · [Raw samples](results/arm64-box-average.tar.gz)
+
+```sh
+npm run build:transform
+sh corpora/widened-arithmetic/box-average.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh build/box-average/wago-build
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: four-tap box filters' -- \
+  sh corpora/widened-arithmetic/box-average.sh arm64 measure build/twitter.min.json build/box-average/wago-build/wago
+node corpora/saturating-mix/word-widened-mix-report.mjs arm64 build/twitter.min.json \
+  build/box-average/results/arm64 box-average
+```
+
+Set `AS_SIMD_BOX_AVERAGE=0` to isolate the pass or `=1` to try it on
+other targets. The reporter also accepts the extracted sample archive.

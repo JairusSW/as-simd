@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 
 const [arch, input, results, suite = "word-widened-mix"] = process.argv.slice(2);
 const quarter = suite === "quarter-swar";
-assert.ok(quarter || suite === "word-widened-mix");
+const box = suite === "box-average";
+assert.ok(quarter || box || suite === "word-widened-mix");
 const receipts = results ?? `build/${suite}/results/${arch}`;
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputSha256 = hash(input);
@@ -13,10 +14,17 @@ const median = samples => {
   assert.ok(samples.every(value => Number.isFinite(value) && value > 0));
   return samples.toSorted((a, b) => a - b)[4];
 };
-const profiles = ["plain", "native", "polyfill", "control", "hand", "auto"];
+const profiles = box ? ["plain", "control", "simd", "word", "mixed", "auto"] :
+  ["plain", "native", "polyfill", "control", "hand", "auto"];
 if (quarter) profiles.push("multiply");
-const kernels = quarter ? ["lumaBlendQuarter", "lumaBlendQuarter16"] :
+const kernels = box ? ["boxBlur8", "boxBlur16"] : quarter ? ["lumaBlendQuarter", "lumaBlendQuarter16"] :
   ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
+const pairs = box ? ["simd", "word", "mixed", "control", "auto"].map(profile =>
+  [profile, profile === "auto" ? "control" : "plain", profile]) : [
+  ["plain", "plain", "auto"], ["polyfill", "polyfill", "auto"], ["control", "control", "auto"],
+  ["hand", "hand", "auto"], ["native", "plain", "native"],
+  ...(quarter ? [["multiply", "auto", "multiply"]] : []),
+];
 const orders = ["forward", "reverse"];
 const read = (name, order, size) =>
   readFileSync(`${receipts}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
@@ -24,8 +32,9 @@ for (const engine of ["v8", "jsc", "wago"]) {
   const hashes = Object.fromEntries(profiles.map(profile =>
     [profile, hash(`build/${suite}/${arch}/${engine}/${profile}.wasm`)]));
   for (const size of [65536, 1048576]) {
-    const calls = 4194304 / size;
-    const rate = (unit, [a, b]) => 4 * unit / Math.sqrt(a * b);
+    const roundMiB = box ? 32 : 4;
+    const calls = roundMiB * 1048576 / size;
+    const rate = (unit, [a, b]) => roundMiB * unit / Math.sqrt(a * b);
     for (const kernel of kernels) {
       if (engine === "wago") {
         const rates = Object.fromEntries(profiles.map(profile => [profile, rate(1e9, orders.map(order => {
@@ -47,9 +56,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
         console.log(JSON.stringify({ arch, engine, size, kernel, rates }));
         continue;
       }
-      for (const pair of ["plain", "polyfill", "control", "hand", "native", ...(quarter ? ["multiply"] : [])]) {
-        const [base, next] = pair === "native" ? ["plain", "native"] :
-          pair === "multiply" ? ["auto", "multiply"] : [pair, "auto"];
+      for (const [pair, base, next] of pairs) {
         const times = orders.map(order => {
           const rows = read(`${engine}-${pair}`, order, size);
           assert.equal(rows.length, kernels.length);
