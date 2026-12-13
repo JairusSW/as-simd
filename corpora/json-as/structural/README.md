@@ -293,8 +293,8 @@ The fallback for malformed escape sequences still visits quotes and
 brackets in input order. A second schedule, `lut`, tags quotes, slashes,
 and brackets using two SIMD nibble tables.
 
-At `-O3`, ARM64 V8 and JavaScriptCore select `late`. Their measured
-modules match the defaults byte for byte. Each JavaScript cell gives
+The `late` experiment qualified the 64-unit loops used by the ARM64 V8
+and JavaScriptCore profiles at `-O3`. Each JavaScript cell gives
 the previous transform and `late` in MiB/s of UTF-16 input from the two
 opposite module orders.
 
@@ -334,4 +334,63 @@ node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/late-event
 Rebuild the pinned Wago runner for this suite. Set
 `AS_SIMD_JSON_STRUCTURAL=bits` to restore the previous ARM64 JavaScript
 profile. The `default.wasm` fixture in this build retains that paired
-control. The `shipping.wasm` fixture uses the current default.
+control. The `shipping.wasm` fixture uses the pre-short-tail defaults.
+
+## 32-unit tails
+
+The `half` experiment uses two packed SIMD vectors per 32 UTF-16 code
+units and computes the quote prefix with five integer XOR shifts. It
+nearly doubled V8 throughput on the 49-unit Twitter object, while Canada
+fell from 17,116 to 10,919 MiB/s. The `half-tail` schedule keeps the
+64-unit loop and applies the smaller window only to the remaining input.
+It checks the linear-memory bound before using the shorter loop, preserving
+the original trap order for an overlong supplied span.
+
+Each cell is the previous tuned profile → `half-tail`, in MiB/s of UTF-16
+input. The short objects are re-serialized child values from the pinned
+documents. These are structural scan measurements with the actual end
+supplied to the scanner. Typed deserialization and calling the scanner
+with the enclosing document's end can give different results.
+
+| Input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Canada | 17,581 → 17,439 | 14,941 → 14,824 | 13,645 → 14,112 |
+| CITM Catalog | 15,540 → 15,488 | 13,471 → 13,415 | 11,485 → 11,464 |
+| Twitter | 18,766 → 18,845 | 16,677 → 16,427 | 13,358 → 13,581 |
+| Escapes | 13,287 → 13,339 | 11,691 → 11,665 | 7,820 → 8,005 |
+| Dense brackets | 10,009 → 10,024 | 7,236 → 7,134 | 5,454 → 6,670 |
+| Canada child | 5,510 → 5,633 | 5,231 → 5,577 | 239 → 239 |
+| CITM Catalog child | 5,560 → 6,465 | 6,295 → 6,870 | 260 → 258 |
+| Twitter child | 2,732 → 5,254 | 4,234 → 5,762 | 301 → 303 |
+
+For the Twitter child, the separate plain-SIMD pairs measured 2,828 MiB/s
+on V8, 4,296 on JavaScriptCore, and 300 on Wago. The Wago short-object
+measurements include one host call per object. The M4 Max ran on AC
+with an active background VM and indexing. The captures pair opposite
+module orders. Differences near parity remain uncertain.
+[32-unit window capture](results/arm64-half.tar.gz),
+[32-unit tail capture](results/arm64-half-tail.tar.gz).
+
+ARM64 V8 selects `half-tail` at `-O3`. The default module matches the
+timed build byte for byte. To force the short tail on other profiles,
+set `AS_SIMD_JSON_STRUCTURAL=half-tail`.
+
+```sh
+npm run build:transform
+out=build/json-structural
+export JSON_STRUCTURAL_SWEEP=half-tail
+node corpora/json-as/structural/build.mjs arm64 "$JSON_STRUCTURAL_SWEEP"
+node corpora/json-as/structural/fixtures.mjs
+dir="$out/arm64/v8"
+node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
+  "$dir/plain.wasm" "$dir/shipping.wasm" "$dir/default.wasm"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/half-runner"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON short tails' -- \
+  sh corpora/json-as/structural/measure.sh arm64 "$out/input" "$out/replay" "$out/half-runner/wago"
+node corpora/json-as/structural/report.mjs arm64 "$out/input" "$out/replay"
+```
+
+To replay the archived results, extract the corresponding archive into
+`"$out/replay"` in place of the timing step. Set
+`JSON_STRUCTURAL_SWEEP=half` and pass `auto-half.wasm` to the checker in
+place of `default.wasm` to reproduce the fixed-window experiment.

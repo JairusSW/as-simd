@@ -52,6 +52,8 @@ execFileSync(resolve("node_modules/.bin/asc"), [
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "default-words"] :
   stage === "depth" ? ["plain", "auto-bits", "auto-depth"] :
+  stage === "half" ? ["plain", "shipping", "auto-half"] :
+  stage === "half-tail" ? ["plain", "shipping", "auto-half-tail", "default"] :
   stage === "late-events" ? ["plain", "default", "classify", "auto-late", "auto-lut", "shipping"] :
   stage === "classify" ? ["classify", "auto-classify"] :
   stage === "auto-sparse" ? ["plain", "control", "sparse", "auto-sparse", "default"] :
@@ -59,7 +61,7 @@ const profiles = stage === "words" ? ["words", "default-words"] :
   stage === "experiments" ? [...experiments, "polyfill"] : ["plain", "swar", "control", "escapes", "bits"];
 if (stage === "auto") {
   profiles.push("auto-escapes", "auto-bits", "default");
-  if (arch === "arm64") profiles.push("auto-sparse", "auto-late");
+  if (arch === "arm64") profiles.push("auto-sparse", "auto-late", "auto-half-tail");
 }
 try {
   for (const mode of profiles) {
@@ -82,8 +84,9 @@ try {
     for (const engine of common ? ["v8"] : ["v8", "jsc", "wago"]) {
       const dir = out + "/" + arch + "/" + engine;
       const previous = arch === "arm64" ? engine === "wago" ? "sparse" : "bits" : "0";
+      const wideDefault = arch === "arm64" ? engine === "wago" ? "sparse" : "late" : "0";
       const maskSchedule = stage === "late-events" && mode === "default" ? previous :
-        mode === "default" || mode === "default-words" || mode === "shipping" ? undefined :
+        mode === "shipping" ? wideDefault : mode === "default" || mode === "default-words" ? undefined :
           mode.startsWith("auto-") ? mode.slice(5) : mode === "words" ? "words" : "0";
       mkdirSync(dir, { recursive: true });
       execFileSync(resolve("node_modules/.bin/asc"), [
@@ -117,11 +120,17 @@ if (stage === "words") {
   assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
     arch + " must select the word scanner by default when SIMD is unavailable");
 }
-if (stage === "depth") {
+if (stage === "depth" || stage === "half" || stage === "half-tail") {
   for (const engine of ["v8", "jsc", "wago"]) {
     const dir = out + "/" + arch + "/" + engine;
-    assert.ok(!readFileSync(dir + "/auto-depth.wasm").equals(readFileSync(dir + "/auto-bits.wasm")),
-      arch + "/" + engine + " depth scheduler should change the scanner");
+    const baseline = stage === "depth" ? "auto-bits" : "shipping";
+    assert.ok(!readFileSync(dir + "/auto-" + stage + ".wasm").equals(readFileSync(dir + "/" + baseline + ".wasm")),
+      arch + "/" + engine + " " + stage + " scheduler should change the scanner");
+    if (stage === "half-tail") {
+      const selected = arch === "arm64" && engine === "v8" ? "auto-half-tail" : "shipping";
+      assert.deepEqual(readFileSync(dir + "/default.wasm"), readFileSync(dir + "/" + selected + ".wasm"),
+        arch + "/" + engine + " must emit the qualified default");
+    }
   }
 }
 if (stage === "late-events") {
@@ -144,7 +153,8 @@ if (stage === "classify" || stage === "auto" || stage === "auto-sparse") {
         arch + "/" + engine + " automatic " + mode + " should match handwritten Wasm");
     }
     if (stage === "auto" || (stage === "auto-sparse" && engine === "wago")) {
-      const selected = arch === "arm64" ? engine === "wago" ? "auto-sparse" : "auto-late" : "control";
+      const selected = arch === "arm64"
+        ? engine === "wago" ? "auto-sparse" : engine === "v8" ? "auto-half-tail" : "auto-late" : "control";
       assert.ok(readFileSync(dir + "/default.wasm").equals(readFileSync(dir + "/" + selected + ".wasm")),
         arch + "/" + engine + " must emit the qualified default");
     }

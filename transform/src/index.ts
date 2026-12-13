@@ -134,11 +134,12 @@ export default class AsSimdTransform extends Transform {
     const utfPrefix = utfPrefixSetting ??
       (armJs ? "hybrid-dot" : wagoSupplementary ? "dot" : "0");
     const jsonStructural = jsonStructuralSetting ??
-      (speedProfile ? armJs ? "late" : armWago ? "sparse" : undefined : undefined);
+      (speedProfile ? armJs ? engine === "v8" ? "half-tail" : "late" : armWago ? "sparse" : undefined : undefined);
     if (canSpecialize && (jsonStructural === "escapes" || jsonStructural === "bits" ||
         jsonStructural === "classify" || jsonStructural === "sparse" || jsonStructural === "depth" ||
-        jsonStructural === "late" || jsonStructural === "lut") &&
-        scheduleJsonStructural(parser, jsonStructural) &&
+        jsonStructural === "late" || jsonStructural === "lut" || jsonStructural === "half" ||
+        jsonStructural === "half-tail") &&
+        scheduleJsonStructural(parser, jsonStructural, armWago) &&
         process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
       console.error("[as-simd] carried SIMD JSON escape masks across windows");
     }

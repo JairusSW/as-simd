@@ -179,6 +179,9 @@ func main() {
 		case "json-structural-depth":
 			profiles = []string{"auto-bits", "plain", "auto-depth"}
 			kernels = []string{"scan"}
+		case "json-structural-half", "json-structural-half-tail":
+			profiles = []string{"shipping", "plain", "auto-" + strings.TrimPrefix(suite, "json-structural-")}
+			kernels = []string{"scan"}
 		case "json-structural-late-events":
 			profiles = []string{"default", "plain", "classify", "auto-late", "auto-lut"}
 			kernels = []string{"scan"}

@@ -5,7 +5,13 @@ inputs=$2
 out=$3
 wago=$4
 shift 4
-if [ "$#" -eq 0 ]; then set -- canada citm_catalog twitter escapes brackets; fi
+if [ "$#" -eq 0 ]; then
+  set -- canada citm_catalog twitter escapes brackets
+  case "${JSON_STRUCTURAL_SWEEP:-}" in
+    half) set -- "$@" twitter_child ;;
+    half-tail) set -- "$@" canada_child citm_catalog_child twitter_child ;;
+  esac
+fi
 fixtures="$*"
 root=build/json-structural/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -32,6 +38,11 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     control_mode=auto-bits
     trials="plain auto-depth"
     suite=json-structural-depth
+    ;;
+  half|half-tail)
+    control_mode=shipping
+    trials="plain auto-$JSON_STRUCTURAL_SWEEP"
+    suite=json-structural-$JSON_STRUCTURAL_SWEEP
     ;;
   late-events)
     control_mode=default
@@ -67,10 +78,12 @@ for order in forward reverse; do
   done
 done
 for order in forward reverse; do
-  if [ "$suite" = json-structural-late-events ]; then
-    node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
-      > "$out/wago-$order-host.json"
-  fi
+  case "$suite" in
+    json-structural-late-events|json-structural-half|json-structural-half-tail)
+      node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
+        > "$out/wago-$order-host.json"
+      ;;
+  esac
   for fixture in $fixtures; do
     input="$inputs/$fixture.utf16le"
     "$wago" "$root/wago" "$input" "$order" "$revision" "$suite" > "$out/wago-$fixture-$order.jsonl"

@@ -33,6 +33,22 @@ function __structuralInside(quotes: u64, previous: bool): u64 {
   return previous ? ~quotes : quotes;
 }
 `;
+const halfHelpers = `
+@inline function __structuralBits32(a: v128, b: v128): u64 {
+  return <u64><u32>(i8x16.bitmask(a) | (i8x16.bitmask(b) << 16));
+}
+
+@inline function __structuralInside32(quotes: u64, previous: bool): u64 {
+  let mask = <i32>quotes;
+  mask ^= mask << 1;
+  mask ^= mask << 2;
+  mask ^= mask << 4;
+  mask ^= mask << 8;
+  mask ^= mask << 16;
+  // Sign extension makes lane 31 the outgoing state, even with u64 events.
+  return <u64><i64>(previous ? ~mask : mask);
+}
+`;
 const depthHelpers = `
 @inline
 function __structuralBytePrefixes(bits: u64): u64 {
@@ -69,9 +85,10 @@ const depthDispatch = `
           }
         }
 `;
-const simdInput = `    const a = i8x16.narrow_i16x8_u(load<v128>(ptr), load<v128>(ptr, 16));
+const shortInput = `    const a = i8x16.narrow_i16x8_u(load<v128>(ptr), load<v128>(ptr, 16));
     const b = i8x16.narrow_i16x8_u(load<v128>(ptr, 32), load<v128>(ptr, 48));
-    const c = i8x16.narrow_i16x8_u(load<v128>(ptr, 64), load<v128>(ptr, 80));
+`;
+const simdInput = shortInput + `    const c = i8x16.narrow_i16x8_u(load<v128>(ptr, 64), load<v128>(ptr, 80));
     const d = i8x16.narrow_i16x8_u(load<v128>(ptr, 96), load<v128>(ptr, 112));
 `;
 const simdQuotes = simdInput + `    const quote = i8x16.splat(34);
@@ -134,26 +151,31 @@ const sparseBrackets = `      if (!escapedQuotes) {
       }
 `;
 function scannerLoop(mode) {
+    const half = mode === "half";
+    const step = half ? 64 : 128;
+    const mask = (lane) => half
+        ? `__structuralBits32(${lane("a")}, ${lane("b")})` : gather(lane);
     const words = mode === "words";
     const classify = mode === "classify";
     const lut = mode === "lut";
-    const late = mode === "late" || lut;
+    const late = mode === "late" || lut || half;
     const deferred = classify || late;
     const slashVectors = lut ? vectors.map(v => `      const s${v} = i8x16.shl(${v}Class, 1);\n`).join("") : `      const slash = i8x16.splat(92);
       const sa = i8x16.eq(a, slash), sb = i8x16.eq(b, slash);
-      const sc = i8x16.eq(c, slash), sd = i8x16.eq(d, slash);
-`;
-    const slashUnion = "v128.or(v128.or(sa,sb), v128.or(sc,sd))";
+` + (half ? "" : "      const sc = i8x16.eq(c, slash), sd = i8x16.eq(d, slash);\n");
+    const slashUnion = half ? "v128.or(sa,sb)" : "v128.or(v128.or(sa,sb), v128.or(sc,sd))";
     const slashPresent = lut ? `v128.and(${slashUnion}, i8x16.splat(<i8>0x80))` : slashUnion;
     const escapeCondition = words ? "carried || slashes" : `carried || v128.any_true(${slashPresent})`;
-    const closingCandidates = words ? "closingCandidates" : lut ? gather(v => `i8x16.shl(${v}Class, 2)`) : `__structuralBits(
-        i8x16.shl(a, 5), i8x16.shl(b, 5), i8x16.shl(c, 5), i8x16.shl(d, 5),
-      )`;
+    const closingCandidates = words ? "closingCandidates" :
+        mask(v => lut ? `i8x16.shl(${v}Class, 2)` : `i8x16.shl(${v}, 5)`);
     const initialEvents = deferred ? "    let outside: u64 = ~<u64>0;\n" :
         words ? jsonStructuralWordEvents : simdEvents;
-    const brackets = lut ? classBrackets : lateBrackets;
+    const brackets = lut ? classBrackets : half ? mask(v => `__structuralBracket(${v})`) : lateBrackets;
+    const quotes = half ? shortInput + `    const quote = i8x16.splat(34);
+    const quotes = ${mask(v => `i8x16.eq(${v}, quote)`)};
+` : simdQuotes;
     const lateEvents = `    if (!outside) {
-      ptr += 128;
+      ptr += ${step};
       continue;
     }
     let events = outside & ${brackets};
@@ -176,11 +198,10 @@ ${late ? lateEvents : classifiedEvents}` : `      events &= ~inside & ~quotes;
         else if (folded == BRACKET_RIGHT && --depth == 0) return eventPtr + 2;
       }
     }`;
-    return `
-function __structuralDispatch(): void {
-  while (ptr <= srcEnd128) {
-${words ? jsonStructuralWordQuotes : lut ? classQuotes : simdQuotes}    if (!quotes && inString) {
-      ptr += 128;
+    return `${half ? `  const srcEnd64 = srcEnd >= 64 && u64(srcEnd) <= (u64(memory.size()) << 16) ? srcEnd - 64 : 0;
+` : ""}  while (ptr <= srcEnd${step}) {
+${words ? jsonStructuralWordQuotes : lut ? classQuotes : quotes}    if (!quotes && inString) {
+      ptr += ${step};
       continue;
     }
 ${initialEvents}    if (quotes) {
@@ -194,9 +215,9 @@ ${words ? "      const slashes = __jsonWordField(a, b, c, d, 16);\n" : slashVect
       }
       let escapedQuotes: u64 = 0;
       if (${escapeCondition}) {
-${words ? "" : "        const slashes = __structuralBits(sa,sb,sc,sd);\n"}        escapedQuotes = quotes & __structuralOddFollowers(slashes, carried);
+${words ? "" : `        const slashes = ${mask(v => "s" + v)};\n`}        escapedQuotes = quotes & __structuralOddFollowers(slashes, carried);
       }
-${mode === "sparse" ? sparseBrackets : ""}      const inside = __structuralInside(quotes & ~escapedQuotes, inString);
+${mode === "sparse" ? sparseBrackets : ""}      const inside = __structuralInside${half ? "32" : ""}(quotes & ~escapedQuotes, inString);
       if ((escapedQuotes & ~inside) != 0) {
         // A stray backslash outside a string must not suppress an opening quote.
 ${late ? `        let events = quotes | ${brackets};\n` :
@@ -221,7 +242,7 @@ ${late ? `        let events = quotes | ${brackets};\n` :
             else if (folded == BRACKET_RIGHT && --depth == 0) return eventPtr + 2;
           }
         }
-        ptr += 128;
+        ptr += ${step};
         continue;
       }
       inString = <i64>inside < 0;
@@ -239,9 +260,8 @@ ${mode === "depth" ? depthDispatch : ""}
         }
       }
     }${deferred ? "" : sparseEvents}
-    ptr += 128;
+    ptr += ${step};
   }
-}
 `;
 }
 const wordTail = `
@@ -266,7 +286,7 @@ function loops(source, name) {
         return [];
     return declaration.body.statements.flatMap(node => node instanceof WhileStatement && node.body instanceof BlockStatement ? [node.body] : []);
 }
-export function scheduleJsonStructural(parser, mode) {
+export function scheduleJsonStructural(parser, mode, armWago = false) {
     for (const owner of parser.sources) {
         if (!owner.normalizedPath.endsWith("/assembly/util/scanValueEndSimd.ts"))
             continue;
@@ -280,9 +300,15 @@ export function scheduleJsonStructural(parser, mode) {
         if (wide < 0)
             return false;
         const words = mode === "words";
-        const source = new Source(0, owner.normalizedPath, (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers + (mode === "depth" ? depthHelpers :
-            mode === "late" ? lateHelpers : mode === "lut" ? classTable : "") +
-            scannerLoop(mode) + (words ? wordTail : ""));
+        const half = mode === "half";
+        const halfTail = mode === "half-tail";
+        const primary = halfTail ? armWago ? "sparse" : "late" : mode;
+        const source = new Source(0, owner.normalizedPath, (words ? jsonStructuralWordHelpers : simdHelpers) + parityHelpers +
+            (primary === "depth" ? depthHelpers : primary === "lut" ? classTable : "") +
+            (half || halfTail || primary === "late" ? lateHelpers : "") +
+            (half || halfTail ? halfHelpers : "") +
+            "function __structuralDispatch(): void {\n" + scannerLoop(primary) +
+            (halfTail ? scannerLoop("half") : "") + "}\n" + (words ? wordTail : ""));
         const tokenizer = new Tokenizer(source);
         const previous = parser.currentSource;
         parser.currentSource = owner;
@@ -294,7 +320,7 @@ export function scheduleJsonStructural(parser, mode) {
                 dispatch = parser.parseTopLevelStatement(tokenizer);
             }
             if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement) ||
-                !(dispatch.body.statements[0] instanceof WhileStatement))
+                !(dispatch.body.statements[half ? 1 : 0] instanceof WhileStatement))
                 return false;
             if (words) {
                 const quoteTail = loops(owner, "scanQuotedValueEnd_SIMD")[0];
@@ -313,7 +339,7 @@ export function scheduleJsonStructural(parser, mode) {
                 compositeTail.statements.splice(0, 1, composite.statements[0]);
                 scalarTail.statements.splice(0, 1, scalar.statements[0]);
             }
-            body[wide] = dispatch.body.statements[0];
+            body.splice(wide, half ? 0 : 1, ...dispatch.body.statements);
             owner.statements.push(...helpers);
             return true;
         }
