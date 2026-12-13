@@ -9,6 +9,7 @@ import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
+import { fp4Source, specializeFp4PairTable } from "./fp4.js";
 import { packPoly1305Words } from "./poly1305-words.js";
 import { packChaChaStream } from "./chacha20-stream.js";
 import { prepareChaChaPoly } from "./chacha20-poly1305.js";
@@ -330,6 +331,16 @@ export default class AsSimdTransform extends Transform {
             this.wordScratchPreset = "private";
         if (privateMemory && fallback.packedStoreScratch)
             this.wordScratchPreset ??= "private";
+        const fp4Table = process.env["AS_SIMD_FP4_TABLE"];
+        if (privateMemory && !canSpecialize && (fp4Table === "compact" || fp4Table === "direct")) {
+            const owner = fp4Source(parser);
+            if (owner)
+                specializeFp4PairTable(parser, owner, fp4Table === "compact");
+        }
+        if (speedProfile && canSpecialize && arm64 && (engine === "jsc" || engine === "wago") &&
+            process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Source(parser)) {
+            (options.globalAliases ??= new Map()).set("AS_SIMD_FP4_BATCH", "1");
+        }
     }
     afterInitialize(program) {
         if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))

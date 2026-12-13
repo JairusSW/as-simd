@@ -14,6 +14,14 @@ import {
   return i16x8.add(i16x8.extmul_low_i8x16_s(a, b), i16x8.extmul_high_i8x16_s(a, b));
 }
 
+@inline function fp4LaneSums(x: v128, y: v128, table: v128, mask: v128): v128 {
+  const xLo = i8x16.swizzle(table, v128.and(x, mask));
+  const yLo = i8x16.swizzle(table, v128.and(y, mask));
+  const xHi = i8x16.swizzle(table, i8x16.shr_u(x, 4));
+  const yHi = i8x16.swizzle(table, i8x16.shr_u(y, 4));
+  return i16x8.add(pairProducts(xLo, yLo), pairProducts(xHi, yHi));
+}
+
 @inline function accumulateByteProducts(a: v128, b: v128, acc: v128): v128 {
   if (isDefined(AS_SIMD_FP4_RELAXED) && AS_SIMD_FP4_RELAXED == 1)
     return i32x4.relaxed_dot_i8x16_i7x16_add_s(a, b, acc);
@@ -39,12 +47,12 @@ import {
     const yHi = i8x16.swizzle(magnitude, i8x16.shr_u(y, 4));
     return accumulateByteProducts(xHi, yHi, accumulateByteProducts(xLo, yLo, acc));
   }
-  const xLo = i8x16.swizzle(table, v128.and(x, mask));
-  const yLo = i8x16.swizzle(table, v128.and(y, mask));
-  const xHi = i8x16.swizzle(table, i8x16.shr_u(x, 4));
-  const yHi = i8x16.swizzle(table, i8x16.shr_u(y, 4));
-  const sums = i16x8.add(pairProducts(xLo, yLo), pairProducts(xHi, yHi));
-  return i32x4.add(acc, i32x4.extadd_pairwise_i16x8_s(sums));
+  return i32x4.add(acc, i32x4.extadd_pairwise_i16x8_s(fp4LaneSums(x, y, table, mask)));
+}
+
+@inline function sumFP4Lanes(acc: v128): i64 {
+  return i64(i32x4.extract_lane(acc, 0)) + i32x4.extract_lane(acc, 1)
+    + i32x4.extract_lane(acc, 2) + i32x4.extract_lane(acc, 3);
 }
 
 @inline function fp4LookupFour(codes: u32, table: usize): i32 {
@@ -79,6 +87,32 @@ import {
 export function dotFP4(a: usize, b: usize, count: usize): f32 {
   let total: i64 = 0;
   if (ASC_FEATURE_SIMD) {
+    if (isDefined(AS_SIMD_FP4_BATCH) && AS_SIMD_FP4_BATCH != 0 &&
+        !(ASC_FEATURE_RELAXED_SIMD && isDefined(AS_SIMD_FP4_RELAXED) && AS_SIMD_FP4_RELAXED != 0)) {
+      const table = i8x16(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
+      const mask = i8x16.splat(15);
+      while (count >= 1024) {
+        // 32 vectors contribute at most 32 * 4 * 144 = 18432 per i16 lane.
+        // Each i32 lane receives at most 8192 * 2 * 18432 per batch.
+        const batches = min<usize>(count >> 10, 8192);
+        let wide = i32x4.splat(0);
+        for (let batch: usize = 0; batch < batches; ++batch) {
+          let lo = i16x8.splat(0), hi = i16x8.splat(0);
+          for (let i = 0; i < 16; ++i) {
+            lo = i16x8.add(lo, fp4LaneSums(v128.load(a), v128.load(b), table, mask));
+            const next = fp4LaneSums(v128.load(a, 16), v128.load(b, 16), table, mask);
+            if (AS_SIMD_FP4_BATCH == 2) hi = i16x8.add(hi, next);
+            else lo = i16x8.add(lo, next);
+            a += 32;
+            b += 32;
+          }
+          const sums = AS_SIMD_FP4_BATCH == 2 ? i16x8.add(lo, hi) : lo;
+          wide = i32x4.add(wide, i32x4.extadd_pairwise_i16x8_s(sums));
+        }
+        total += sumFP4Lanes(wide);
+        count -= batches << 10;
+      }
+    }
     // Each i32 lane adds at most eight products of magnitude 144 per vector.
     while (count >= 32) {
       const groups = (count >> 5) < 262144 ? count >> 5 : 262144;
@@ -88,8 +122,7 @@ export function dotFP4(a: usize, b: usize, count: usize): f32 {
         a += 16;
         b += 16;
       }
-      total += i64(i32x4.extract_lane(acc, 0)) + i32x4.extract_lane(acc, 1)
-        + i32x4.extract_lane(acc, 2) + i32x4.extract_lane(acc, 3);
+      total += sumFP4Lanes(acc);
       count -= groups << 5;
     }
   } else {
