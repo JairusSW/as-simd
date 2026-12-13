@@ -297,6 +297,15 @@ native addon and the Wago runner as above, then use the same measurement
 and report commands with `--encode-fields`. Use `--fields` in place
 of `--bmp-groups` in the build and correctness commands.
 
+### Continuation masks on mixed-width documents
+
+The opt-in adaptive mask collector increased V8's UTF-8 → UTF-16
+throughput on M4 Max by 7% for Chinese HTML and 5% for Japanese and
+Russian HTML compared with the current production as-simd build.
+Twitter JSON stayed within 1%. The capture measured the Wasm pair
+directly. The native simdutf rates above come from separate captures.
+[Paired results and reproduction](corpora/utf-as/fixed-width#collecting-continuation-flags-in-simd).
+
 ### UTF without Wasm SIMD on Apple M4 Max
 
 The opt-in packed SWAR schedule transcodes four supplementary

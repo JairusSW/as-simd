@@ -169,9 +169,14 @@ export default class AsSimdTransform extends Transform {
       fixed === "two-mixed" || fixed === "two-window" || fixed === "two-window-mixed" ||
       fixed === "two-window-probe" ? fixed : undefined;
     const fastArmJsc = armJs && engine === "jsc" && options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
-    const continuation = process.env["AS_SIMD_UTF_CONTINUATION"] ?? (fastArmJsc ? "adaptive" : "0");
+    const continuationSetting = process.env["AS_SIMD_UTF_CONTINUATION"] ?? (fastArmJsc ? "adaptive" : "0");
+    // The scalar sparse path exceeds Wago ARM64's transient GP budget
+    // when combined with the pairwise SIMD path in the same function.
+    const continuation = armWago && continuationSetting === "pairwise-adaptive" ? "pairwise-gated" : continuationSetting;
     const continuationSchedule = continuation === "words" || continuation === "mixed" || continuation === "loads" ||
-      continuation === "mixed-loads" || continuation === "gate" || continuation === "load-gate" || continuation === "adaptive"
+      continuation === "mixed-loads" || continuation === "gate" || continuation === "load-gate" || continuation === "adaptive" ||
+      continuation === "pairwise" || continuation === "pairwise-mixed" || continuation === "pairwise-dot" ||
+      continuation === "pairwise-adaptive" || continuation === "pairwise-gated"
       ? continuation : undefined;
     const encodeSetting = process.env["AS_SIMD_UTF_ENCODE_SUPPLEMENTARY"] ??
       (fastArmJsc || (armWago && speedProfile) ? "1" : "0");

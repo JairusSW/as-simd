@@ -211,6 +211,70 @@ Use `arch=x64` for the first two sweeps on Hub. Measure and report
 `mask-loads mask-mixed-loads mask-gate mask-load-gate` for the follow-up.
 Build those profiles with the same names before timing them.
 
+### Collecting continuation flags in SIMD
+
+`AS_SIMD_UTF_CONTINUATION=pairwise` gives the four flags in each group
+weights of 1, 2, 4 and 8. Pairwise SIMD sums form each nibble. Two
+narrowing stages and a byte shuffle combine the nibbles into one
+64-bit mask. `pairwise-dot` forms the nibbles with a halfword dot
+product. `pairwise-mixed` collects the first 32 flags in SIMD and
+uses packed GP arithmetic for the other 32.
+
+`pairwise-adaptive` selects the SIMD collector when the first eight
+bytes are non-ASCII. V8 and JavaScriptCore use packed GP arithmetic
+for the other windows. Wago ARM64 uses `pairwise-gated`, which tests
+the first full vector and uses ordinary SIMD bitmasks for other
+windows. The scalar fallback alongside the pairwise branch exceeded
+the pinned Wago ARM64 compiler's transient register limit.
+
+At 1 MiB-class document sizes on M4 Max, the geometric means across
+the seven complete JSON and HTML inputs changed as follows. Each
+comparison uses the production decoder as its paired baseline.
+
+| Runtime | Pairwise SIMD | Adaptive |
+| --- | ---: | ---: |
+| V8 | 0.92× | 1.03× |
+| JavaScriptCore | 0.93× | 1.00× |
+| Wago | 0.98× | 1.00× |
+
+With adaptive collection, V8's Chinese HTML decoding went from 6,176
+to 6,606 MiB/s, Japanese HTML from 5,662 to 5,924 MiB/s, and Russian
+HTML from 4,135 to 4,343 MiB/s. Twitter JSON stayed within 1%.
+The synthetic ASCII-to-three-byte fixture lost about 5% on V8.
+JavaScriptCore's adaptive collector gained 13% on dense two-byte
+text and 14% on dense three-byte text. These schedules remain opt-in.
+Both captures ran on AC with an active VM and Spotlight indexing.
+[Pairwise samples](continuation-pairwise-arm64.tar.gz).
+[Adaptive samples](continuation-pairwise-adaptive-arm64.tar.gz).
+
+The differential checker covers malformed bytes, live lookup-table
+mutations, overlaps, traps, and composition with fixed-width decoding.
+The full-document checks compare all output bytes with the host
+decoders. Build the Wago runner against the pinned revision above.
+
+```sh
+npm run build:transform
+arch=arm64
+for engine in v8 jsc wago; do
+  node corpora/utf-as/fixed-width/build.mjs "$arch" "$engine" \
+    plain cont-default cont-pairwise cont-pairwise-mixed cont-pairwise-dot cont-pairwise-adaptive
+done
+node corpora/utf-as/fixed-width/build.mjs "$arch" v8 mask-test
+json=../json-as/assembly/__benches__/payloads
+wiki=../utf-as/assembly/__benches__/fixtures/simdutf
+out=build/utf-fixed-width/continuation-pairwise/results
+export UTF_FIXED_BASELINE=cont-default
+set -- plain cont-pairwise cont-pairwise-mixed cont-pairwise-dot
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: pairwise UTF-8 continuation masks' -- \
+  sh corpora/utf-as/fixed-width/measure-two.sh "$arch" "$json" "$wiki" "$out" "$WAGO_RUNNER" "$@"
+node corpora/utf-as/fixed-width/report.mjs "$arch" files "$json" "$out" '' "$@"
+node corpora/utf-as/fixed-width/report.mjs "$arch" wiki "$wiki" "$out" '' "$@"
+```
+
+For the adaptive capture, pass only `cont-pairwise-adaptive` as the
+candidate in the measurement and report commands. Extract either
+archive and point the reporter at its results directory to replay it.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and utf-as revision

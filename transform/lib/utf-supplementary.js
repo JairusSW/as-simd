@@ -250,7 +250,17 @@ function __asSimdUtfThreeDispatch(): void {
 }
 `;
 }
+const continuationWord = `
+@inline function __asSimdUtfContinuation(bytes: u64): u64 {
+  // Keep bit 7 when the two tag bits are 10. The multiply packs
+  // those eight independent bits into the most significant byte.
+  const flags = bytes & ~(bytes << 1) & 0x8080808080808080;
+  return (flags * 0x0002040810204081) >> 56;
+}
+`;
 function wordContinuation(schedule) {
+    if (schedule.startsWith("pairwise"))
+        return pairwiseContinuation(schedule);
     const vectorBlocks = schedule.startsWith("mixed") ? 2 : 0;
     const adaptive = schedule === "adaptive";
     const reload = schedule.endsWith("loads") || schedule === "load-gate" || adaptive;
@@ -264,19 +274,60 @@ function wordContinuation(schedule) {
         return `(__asSimdUtfContinuation(${word(0)}) | (__asSimdUtfContinuation(${word(1)}) << 8))`;
     };
     const collect = (chunk) => Array.from({ length: 4 }, (_, block) => block ? `(${chunk(block)} << ${16 * block})` : chunk(block)).join(" | ");
-    return `
-@inline function __asSimdUtfContinuation(bytes: u64): u64 {
-  // Keep bit 7 when the two tag bits are 10. The multiply packs
-  // those eight independent bits into the most significant byte.
-  const flags = bytes & ~(bytes << 1) & 0x8080808080808080;
-  return (flags * 0x0002040810204081) >> 56;
-}
-
+    return continuationWord + `
 function __asSimdUtfContinuationMask(): void {
   ${adaptive ? "const __asSimdUtfHead = load<u64>(basePtr);" : ""}
   const continuationMask: u64 = ${adaptive
         ? `(__asSimdUtfHead & 0x8080808080808080) == 0x8080808080808080 ? (${collect(vectorMask)}) : (${collect(mask)})`
         : collect(mask)};
+}
+`;
+}
+function pairwiseContinuation(schedule) {
+    const mixed = schedule === "pairwise-mixed", dot = schedule === "pairwise-dot";
+    const adaptive = schedule === "pairwise-adaptive" || schedule === "pairwise-gated";
+    const sparseWords = schedule === "pairwise-adaptive";
+    const weights = Array.from({ length: 16 }, (_, i) => 1 << (i & (dot ? 1 : 3))).join(", ");
+    const packing = dot ? "i32x4.dot_i16x8_s(pairs, i16x8(1, 4, 1, 4, 1, 4, 1, 4))" :
+        "i32x4.extadd_pairwise_i16x8_u(pairs)";
+    const collectWords = (start, len) => Array.from({ length: len }, (_, i) => {
+        const offset = start + 8 * i;
+        const word = sparseWords && !offset ? "__utfHead" : `load<u64>(basePtr, ${offset})`;
+        return offset ? `(__asSimdUtfContinuation(${word}) << ${offset})` : `__asSimdUtfContinuation(${word})`;
+    }).join(" | ");
+    const pairwise = `
+  const __utfLow = i16x8.narrow_i32x4_u(__asSimdUtfContinuationNibbles(b0), __asSimdUtfContinuationNibbles(b1));
+  ${mixed ? "" : "const __utfHigh = i16x8.narrow_i32x4_u(__asSimdUtfContinuationNibbles(b2), __asSimdUtfContinuationNibbles(b3));"}
+  const __utfNibbles = i8x16.narrow_i16x8_u(__utfLow, ${mixed ? "__utfLow" : "__utfHigh"});
+  // Each byte holds a nibble; shifting the odd nibbles down by four
+  // joins each pair in a low byte, and the shuffle collects those bytes.
+  const __utfJoined = v128.or(__utfNibbles, i16x8.shr_u(__utfNibbles, 4));
+  const __utfWord = <u64>i64x2.extract_lane(i8x16.shuffle(__utfJoined, __utfJoined,
+    0, 2, 4, 6, 8, 10, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0), 0);
+`;
+    const sparseMask = sparseWords ? collectWords(0, 8) : Array.from({ length: 4 }, (_, i) => `(<u64>i8x16.bitmask(i8x16.lt_s(b${i}, SPLAT_NEG64)) << ${i * 16})`).join(" | ");
+    return (mixed || sparseWords ? continuationWord : "") + `
+@inline function __asSimdUtfContinuationNibbles(bytes: v128): v128 {
+  const flags = v128.and(i8x16.lt_s(bytes, SPLAT_NEG64), u8x16(${weights}));
+  const pairs = i16x8.extadd_pairwise_i8x16_u(flags);
+  return ${packing};
+}
+
+function __asSimdUtfContinuationMask(): void {
+  ${adaptive ? `
+  ${sparseWords ? "const __utfHead = load<u64>(basePtr);" : ""}
+  let continuationMask: u64;
+  if (${sparseWords ? "(__utfHead & 0x8080808080808080) == 0x8080808080808080" :
+        "i8x16.all_true(i8x16.lt_s(b0, i8x16.splat(0)))"}) {
+    ${pairwise}
+    continuationMask = __utfWord;
+  } else {
+    continuationMask = ${sparseMask};
+  }
+  ` : `
+  ${pairwise}
+  const continuationMask: u64 = ${mixed ? "(__utfWord & 0xffffffff) | " + collectWords(32, 4) : "__utfWord"};
+  `}
 }
 `;
 }
@@ -379,6 +430,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     if (mask < 0)
         return false;
     const words = continuation !== undefined && continuation !== "gate";
+    const continuationHelpers = words ? (continuation === "pairwise-mixed" || continuation === "pairwise-adaptive" ? 2 : 1) : 0;
     const gate = continuation === "gate" || continuation === "load-gate";
     const earlyResume = placement === "probe";
     const firstComparison = continuation || earlyResume ? loopStatements.findIndex(stmt => stmt instanceof VariableStatement && stmt.declarations.some(declaration => declaration.name.text === "cont0")) : -1;
@@ -413,7 +465,8 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const declarations = [];
     parser.currentSource = owner;
     try {
-        const declarationCount = supplementaryCount + fixedHelpers + Number(!!fixedWidth) + (words ? 2 : 0) + Number(gate);
+        const declarationCount = supplementaryCount + fixedHelpers + Number(!!fixedWidth) +
+            continuationHelpers + Number(words) + Number(gate);
         for (let i = 0; i < declarationCount; i++) {
             const declaration = parser.parseTopLevelStatement(tokenizer);
             if (!(declaration instanceof FunctionDeclaration))
@@ -443,7 +496,8 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
         const count = mask - firstComparison + 1;
         loopStatements.splice(firstComparison, count, ...continuationBody.statements);
         maskDelta = continuationBody.statements.length - count;
-        owner.statements.push(declarations[declarations.length - 2 - Number(gate)]);
+        const start = declarations.length - 1 - Number(gate) - continuationHelpers;
+        owner.statements.push(...declarations.slice(start, start + continuationHelpers));
     }
     if (resumeBody instanceof BlockStatement) {
         const resumeAt = earlyResume ? firstComparison : mask + maskDelta + 1;

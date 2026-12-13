@@ -113,7 +113,8 @@ function compile(entry, profile, transform, fixed = "0", supplementary = "0", co
   const args = [entry, "--config", "none", "--enable", "simd", "--exportRuntime", "-O3",
     ...(transform ? ["--transform", "as-simd"] : []), "-o", profileDir + "/" + profile + ".wasm"];
   execFileSync(root + "/node_modules/.bin/asc", args, { cwd: dir, stdio: "inherit", env: {
-    ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_UTF_SUPPLEMENTARY: supplementary,
+    ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
+    ...(supplementary === "default" ? {} : { AS_SIMD_UTF_SUPPLEMENTARY: supplementary }),
     AS_SIMD_UTF_FIXED_WIDTH: fixed,
     ...(continuation === "default" ? {} : { AS_SIMD_UTF_CONTINUATION: continuation }),
   } });
@@ -144,11 +145,16 @@ if (selected.includes("two-test")) {
   execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir], { stdio: "inherit" });
 }
 const maskProfiles = ["mask-control", "mask-words", "mask-mixed", "mask-loads",
-  "mask-mixed-loads", "mask-gate", "mask-load-gate", "mask-adaptive"];
+  "mask-mixed-loads", "mask-gate", "mask-load-gate", "mask-adaptive",
+  "mask-pairwise", "mask-pairwise-mixed", "mask-pairwise-dot", "mask-pairwise-adaptive", "mask-pairwise-gated"];
 for (const profile of maskProfiles) {
   if (!selected.includes(profile)) continue;
   const mode = profile === "mask-control" ? "0" : profile.slice(5);
   compile("installed.ts", profile, true, "0", twoSupplementary, mode);
+}
+for (const mode of ["default", "pairwise", "pairwise-mixed", "pairwise-dot", "pairwise-adaptive"]) {
+  const profile = "cont-" + mode;
+  if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", mode);
 }
 if (selected.includes("mask-default")) {
   compile("installed.ts", "mask-default", true, "0", twoSupplementary, "default");
@@ -163,8 +169,9 @@ if (selected.includes("mask-test")) {
     compile("mask-observe.ts", "observe-" + profile, true, "0", twoSupplementary, mode);
   }
   compile("mask-observe.ts", "observe-mask-combined", true, "two-window", twoSupplementary, "load-gate");
+  compile("mask-observe.ts", "observe-mask-pairwise-combined", true, "two-window", twoSupplementary, "pairwise-adaptive");
   execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir,
-    ...maskProfiles, "mask-combined"],
+    ...maskProfiles, "mask-combined", "mask-pairwise-combined"],
     { stdio: "inherit" });
 }
 if (!selected.length) {
