@@ -684,6 +684,47 @@ checks that the default ARM64 V8 module matches the measured explicit
 `stock leading-default-wago leading-entry-mixed-wago leading-entry-wrap-wago`.
 [Samples and per-input rates](corpora/utf-as/native-simdutf/results/encode-entry-wrap).
 
+### Resuming packed surrogate runs inside the encoder
+
+`AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=entry-resume` reuses the mixed
+SIMD/GP helper when the original encoder reaches a window filled
+with surrogates. The helper validates both halves of every batch
+before writing and checks the remaining spans for bounds and overlap.
+`entry-resume-call` moves the entire surrogate branch out of line,
+including the original scalar path for isolated pairs and malformed
+input. It returns the input and output cursor advances together.
+
+The first comparison on M4 Max measured these V8 rates in MiB/s of
+UTF-16 input.
+
+| Input | Shipping as-simd | Reentry | Native simdutf |
+| --- | ---: | ---: | ---: |
+| After an ASCII heading | 1,541 | 13,331 | 4,576 |
+| After a BMP heading | 1,308 | 10,426 | 3,872 |
+| Repeated runs | 2,247 | 15,933 | 6,302 |
+
+Reentry lost about 8–9% on V8 Twitter JSON and Chinese HTML.
+JavaScriptCore gained 14–42% on the three late-run fixtures and lost
+about 11% on those two documents. Wago's reentry build was slower
+than its shipping profile. The second comparison found similar
+late-run throughput for the outlined branch and did not recover
+V8's document throughput. Both schedules stay opt-in.
+
+The differential check covers every supplementary code point, the
+two GP word positions, changes in run length, malformed input,
+overlap, and memory boundaries. The timing captures used AC power
+with background VM activity.
+
+Set `AS_SIMD_UTF_NATIVE_CANDIDATES=encode-entry-resume` or
+`encode-entry-resume-call` for the build and use the matching flag
+with `compare.mjs` and both reporters. For Wago use
+`UTF_BENCH_NATIVE_BATCH=encode-hybrid`. The first comparison uses
+`stock leading-default-wago leading-entry-wrap-wago leading-entry-resume-wago`.
+The second uses
+`stock leading-default-wago leading-entry-resume-wago leading-entry-resume-call-wago`.
+[Reentry samples](corpora/utf-as/native-simdutf/results/encode-entry-resume),
+[outlined branch samples](corpora/utf-as/native-simdutf/results/encode-entry-resume-call).
+
 ### Hybrid supplementary encoder
 
 `AS_SIMD_UTF_ENCODE_SUPPLEMENTARY=hybrid` packs four surrogate pairs with
