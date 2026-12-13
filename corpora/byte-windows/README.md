@@ -611,7 +611,7 @@ group boundary and on read and write traps. The timing harness checks the
 results and processes 16 MiB per round in both module orders. Use the
 [pinned Wago runner](#reproduce-native-schedules) for Wago measurements.
 
-The experimental `roll-stream4-index`, `pairs-stream4-index`, and
+The `roll-stream4-index`, `pairs-stream4-index`, and
 `rows-roll-stream4-index` profiles interleave each next load with the
 preceding store. A single byte index advances the SIMD group and
 updates the original cursors before the tail. The `roll4-index` and
@@ -626,7 +626,46 @@ sh corpora/byte-windows/build-streamed.sh "$arch"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/byte-windows/wago.go
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: streamed byte windows' -- \
   sh corpora/byte-windows/measure-streamed.sh "$arch" build/twitter.min.json "$out/receipts" "$out/wago-build/wago"
+node corpora/byte-windows/report-streamed.mjs "$arch" build/twitter.min.json "$out/receipts"
 ```
+
+Wago ARM64 now selects the streamed, indexed rolling loop for three-tap
+byte windows at the existing 1 KiB cutoff. The screen found a 7–11%
+gain across maximum, minimum, and XOR at 64 KiB and 1 MiB. At the
+cutoff, all three stayed within 3.2% of the previous schedule. At
+4 KiB, all three gained 2.0–2.4%. The three-row screen stayed within
+1.5% on Wago at the two larger sizes.
+
+In the full 24-program cohort, only `morphologyHorizontalMax` changed.
+Its throughput in input MiB/s was:
+
+| Buffer phase | Input | Previous optimizer | Indexed rolling | Gain |
+| --- | --- | ---: | ---: | ---: |
+| 0 | 64 KiB | 28,212 | 30,987 | 9.8% |
+| 0 | 1 MiB | 34,749 | 37,957 | 9.2% |
+| 1 | 64 KiB | 29,149 | 31,643 | 8.6% |
+| 1 | 1 MiB | 32,094 | 34,975 | 9.0% |
+
+Both the wider single-row and the multi-row modules rebuilt byte for
+byte. The timed M4 Max was on AC with an active background VM.
+[Screen, full-cohort summaries, and raw samples](streamed-results/arm64).
+
+To replay the full-cohort confirmation, use AssemblyScript 0.28.20
+and the [pinned Wago stream runner](../stream-order#reproduce).
+Build `corpora/applications/index.ts` with `--config none --enable
+simd -O3 --exportRuntime --transform ./transform` and
+`AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=wago`. Save the default as
+`wago.wasm`. Build `plain.wasm` with the same settings plus
+`AS_SIMD_NATIVE_WINDOWS=roll4 AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64`
+to restore the previous optimizer. Build `hand.wasm` from
+`corpora/handwritten/index.ts` with the same compiler flags and
+omit the transform. Extract the receipt archive, copy
+`qualification/receipts/manifest.json` beside the Wasm files, then run
+`corpora/cohort/report.mjs` against each phase's receipt directory.
+Set `AS_SIMD_COHORT_DIR` to the module directory,
+`AS_SIMD_COHORT_ROUND_BYTES=4194304`, and
+`AS_SIMD_BUFFER_PHASE` to the phase. In these confirmation receipts,
+the reporter's `plain` field represents the previous optimizer.
 
 On ARM64 JavaScriptCore the optimizer now selects four-vector pair reuse
 for 4–128 KiB of unsigned byte extrema. It uses the preceding rolling

@@ -10,6 +10,7 @@ modules=build/window-streamed/$arch
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 round_bytes=4194304
 mkdir -p "$out"
+node --input-type=module -e 'import { hostSnapshot } from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' > "$out/host.json"
 
 for size in 65536 1048576; do
   for order in forward reverse; do

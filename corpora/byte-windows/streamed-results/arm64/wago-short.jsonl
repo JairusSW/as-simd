@@ -1,0 +1,6 @@
+{"kernel":"maximum","size":1024,"previous":2981.8138268506013,"indexed":2974.148663177298,"speedup":0.9974293620868345}
+{"kernel":"minimum","size":1024,"previous":2916.5781558380077,"indexed":3008.8293221938534,"speedup":1.0316299311819195}
+{"kernel":"parity","size":1024,"previous":2955.838444399738,"indexed":3010.6792338641785,"speedup":1.0185533785069831}
+{"kernel":"maximum","size":4096,"previous":8586.285025717358,"indexed":8758.225739197811,"speedup":1.0200250414428897}
+{"kernel":"minimum","size":4096,"previous":8850.40196216451,"indexed":9067.160346608154,"speedup":1.0244913604342818}
+{"kernel":"parity","size":4096,"previous":9015.413264451601,"indexed":9231.66253020185,"speedup":1.0239866170753296}
