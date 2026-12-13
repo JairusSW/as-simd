@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [dir] = process.argv.slice(2);
-const inputs = ["plain", "control", "mask", "subtract", "predicted", "auto", "branch"];
+const [dir, ...extra] = process.argv.slice(2);
+const inputs = ["plain", "control", "mask", "subtract", "predicted", "auto", "branch", "split", "store", ...extra];
 const data = inputs.map(name => readFileSync(join(dir, name + ".wasm")));
 assert.notDeepEqual(data[1], data[5]);
 assert.notDeepEqual(data[5], data[6]);
+assert.notDeepEqual(data[5], data[7]);
+assert.notDeepEqual(data[6], data[8]);
 const variants = await Promise.all(data.map(async wasm => {
   const { instance } = await WebAssembly.instantiate(wasm, { env: { abort() { throw Error("abort"); } } });
   const e = instance.exports;

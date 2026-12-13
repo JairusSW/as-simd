@@ -10,3 +10,12 @@ for (let i = 0; i < loud.length; i += 2) {
 }
 writeFileSync(dir + "/tone.pcm", full);
 writeFileSync(dir + "/loud.pcm", loud);
+const noise = Buffer.alloc(full.length);
+let state = 0x70636d21;
+for (let i = 0; i < noise.length; i += 2) {
+  state ^= state << 13;
+  state ^= state >>> 17;
+  state ^= state << 5;
+  noise.writeUInt16LE(state & 0xffff, i);
+}
+writeFileSync(dir + "/noise.pcm", noise);

@@ -21,18 +21,32 @@ function median(samples) {
   assert.ok(samples.every(value => Number.isFinite(value) && value > 0));
   return samples.slice().sort((a, b) => a - b)[4];
 }
-for (const stem of ["tone", "loud"]) {
+for (const stem of ["tone", "loud", "noise"]) {
+  const native = join(results, prefix + `node-plain-${stem}-forward.jsonl`);
+  if (stem === "noise" && !existsSync(native) && !existsSync(native + ".gz")) continue;
   const inputHash = hash(readFileSync(join(input, stem + ".pcm")));
   for (const [engine, profile] of [["node", "v8"], ["bun", "jsc"]]) {
-    for (const mode of modes) {
+    const comparisons = [...modes];
+    const split = join(results, prefix + `${engine}-split-${stem}-forward.jsonl`);
+    if (existsSync(split) || existsSync(split + ".gz")) comparisons.push("split", "split-control");
+    const store = join(results, prefix + `${engine}-store-${stem}-forward.jsonl`);
+    if (existsSync(store) || existsSync(store + ".gz")) comparisons.push("store", "store-branch");
+    for (const mode of comparisons) {
       const [a, b] = orders.map(order => read(`${engine}-${mode}-${stem}-${order}`));
+      const baseline = mode === "split" ? "auto" : mode === "store-branch" ? "branch" : "control";
+      const candidate = mode === "split-control" ? "split" : mode === "store-branch" ? "store" : mode;
+      assert.equal(a.length, 4);
+      assert.equal(b.length, 4);
       for (const forward of a) {
         const reverse = b.find(row => row.name === forward.name);
         for (const [i, row] of [forward, reverse].entries()) {
           assert.ok(row);
           assert.equal(row.inputSha256, inputHash);
+          assert.equal(row.arch, arch);
+          assert.equal(row.engine, profile === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(row.length, 65536);
-          const files = [hashes(profile, "control"), hashes(profile, mode)];
+          assert.equal(row.callsPerRound, 256);
+          const files = [hashes(profile, baseline), hashes(profile, candidate)];
           assert.deepEqual(row.moduleSha256, i ? files.reverse() : files);
           assert.equal(row.median, median(row.samples.map(([x, y]) => x / y)));
         }
@@ -44,11 +58,18 @@ for (const stem of ["tone", "loud"]) {
   }
   if (runWago !== "wago") continue;
   const [a, b] = orders.map(order => read(`wago-${stem}-${order}`));
+  const keys = rows => new Set(rows.map(row => `${row.kernel}/${row.name}`));
+  assert.equal(keys(a).size, a.length);
+  assert.equal(keys(b).size, b.length);
+  assert.deepEqual(keys(a), keys(b));
   for (const forward of a) {
     const reverse = b.find(row => row.kernel === forward.kernel && row.name === forward.name);
     for (const [i, row] of [forward, reverse].entries()) {
       assert.ok(row);
       assert.equal(row.order, orders[i]);
+      assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
+      assert.equal(row.size, 65536);
+      assert.equal(row.calls, 512);
       assert.equal(row.inputSha256, inputHash);
       assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
       assert.equal(row.sha256, hashes("wago", row.name));

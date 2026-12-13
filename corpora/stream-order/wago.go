@@ -479,8 +479,11 @@ func main() {
 				profiles = append(profiles, "residual")
 			}
 			kernels = []string{"pcmGain", "colorResidual", "pcmBias"}
-		case "packed-saturation":
+		case "packed-saturation", "packed-saturation-experiments":
 			profiles = []string{"plain", "control", "mask", "subtract", "predicted", "auto", "branch"}
+			if suite == "packed-saturation-experiments" {
+				profiles = append(profiles, "split", "store")
+			}
 			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
 		case "xxh-stripe":
 			profiles = []string{"bench-plain", "bench-control", "bench-hand", "bench-preload", "bench-unroll2", "bench-unroll4", "bench-premultiply", "bench-gp-vector-load", "bench-auto", "bench-auto4"}

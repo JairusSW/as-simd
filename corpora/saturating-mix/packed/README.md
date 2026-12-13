@@ -86,3 +86,25 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: signed packed saturation' -
 node corpora/saturating-mix/packed/report.mjs x64 build/packed-saturation/pcm \
   build/packed-saturation/results '' wago
 ```
+
+## Store placement and random clipping
+
+The default ARM64 SIMD-free speed profiles select packed saturation
+without the experimental arithmetic flag. Eligible halfword addition
+stores branch directly to the write, avoiding a merge of the two
+result words. V8 and JavaScriptCore also use this shape for halfword
+subtraction. The byte operations and Wago halfword subtraction use
+the branchless clamp. The build checks that the default loop bodies
+match the timed variants. An additional seeded full-range PCM fixture
+checks frequent, irregular clipping.
+
+For 64 KiB halfword mixing on the tone input, the default reached
+11,939 MiB/s on V8, 12,715 MiB/s on JavaScriptCore, and 9,299 MiB/s on
+Wago. These were 1.49×, 1.51×, and 1.44× the previous SIMD-free path.
+On full-range random input the gains were 1.05×, 1.01×, and 1.08×.
+Wago's tone subtraction remained faster with the handwritten branch,
+while the default branchless clamp handled random clipping better.
+The opt-in split-sign schedule (`AS_SIMD_WORD_SIGNED_SATURATION=split`)
+was slower across the three runtimes. The host ran on AC power with
+active background work. [Per-kernel summary](store-results/arm64-summary.txt),
+[raw samples and host snapshot](store-results/arm64.tar.gz).

@@ -1,0 +1,348 @@
+node tone mix16 plain 7814.24 48306.74
+node tone difference16 plain 6583.06 47094.30
+node tone mix8 plain 7746.39 47915.23
+node tone difference8 plain 5711.31 46947.43
+node tone mix16 mask 7262.86 7489.00
+node tone difference16 mask 7485.88 7922.89
+node tone mix8 mask 7085.13 7562.19
+node tone difference8 mask 5641.93 7782.32
+node tone mix16 subtract 7766.68 7962.88
+node tone difference16 subtract 7219.26 7916.91
+node tone mix8 subtract 7597.42 7851.00
+node tone difference8 subtract 5404.72 7864.39
+node tone mix16 predicted 7924.46 11685.32
+node tone difference16 predicted 7480.54 11205.56
+node tone mix8 predicted 7829.51 8181.19
+node tone difference8 predicted 5648.07 8208.15
+node tone mix16 auto 7855.19 8144.05
+node tone difference16 auto 7669.05 8192.09
+node tone mix8 auto 7903.50 8282.19
+node tone difference8 auto 5893.95 8213.87
+node tone mix16 branch 7940.56 11805.74
+node tone difference16 branch 7703.28 11943.48
+node tone mix8 branch 8006.03 8248.77
+node tone difference8 branch 5886.53 8397.87
+node tone mix16 split 8239.08 7167.92
+node tone difference16 split 8270.88 6837.60
+node tone mix8 split 8271.45 7118.55
+node tone difference8 split 8268.64 6911.01
+node tone mix16 split-control 7687.30 7022.93
+node tone difference16 split-control 7305.94 6628.62
+node tone mix8 split-control 7923.52 7038.09
+node tone difference8 split-control 5806.52 6759.94
+node tone mix16 store 8006.94 11939.36
+node tone difference16 store 7482.04 11586.92
+node tone mix8 store 7845.09 8189.21
+node tone difference8 store 5726.24 8297.81
+node tone mix16 store-branch 11735.58 11810.66
+node tone difference16 store-branch 11894.36 11664.39
+node tone mix8 store-branch 8147.77 8219.18
+node tone difference8 store-branch 8461.07 8493.74
+bun tone mix16 plain 8707.35 50460.70
+bun tone difference16 plain 8454.63 50694.82
+bun tone mix8 plain 8752.96 51616.42
+bun tone difference8 plain 6373.45 51414.80
+bun tone mix16 mask 8569.11 8753.74
+bun tone difference16 mask 8168.86 8662.91
+bun tone mix8 mask 8512.46 8664.73
+bun tone difference8 mask 6232.72 8733.22
+bun tone mix16 subtract 8641.05 9151.98
+bun tone difference16 subtract 8358.09 9046.96
+bun tone mix8 subtract 8680.72 9177.86
+bun tone difference8 subtract 6286.98 9058.47
+bun tone mix16 predicted 8553.12 12912.82
+bun tone difference16 predicted 8382.33 13019.59
+bun tone mix8 predicted 8587.28 8849.53
+bun tone difference8 predicted 6305.45 9172.41
+bun tone mix16 auto 8308.95 8686.76
+bun tone difference16 auto 7757.83 8391.07
+bun tone mix8 auto 8567.21 9052.92
+bun tone difference8 auto 6337.32 9107.53
+bun tone mix16 branch 8716.11 13273.79
+bun tone difference16 branch 8396.87 13170.11
+bun tone mix8 branch 8559.08 8887.87
+bun tone difference8 branch 6233.68 9071.41
+bun tone mix16 split 8981.73 8023.24
+bun tone difference16 split 8922.23 7788.36
+bun tone mix8 split 9001.10 8025.79
+bun tone difference8 split 8843.24 7826.19
+bun tone mix16 split-control 8719.66 8197.63
+bun tone difference16 split-control 8305.41 7942.87
+bun tone mix8 split-control 8630.81 8174.77
+bun tone difference8 split-control 6334.45 7974.76
+bun tone mix16 store 8420.44 12714.81
+bun tone difference16 store 8281.84 13003.10
+bun tone mix8 store 8604.48 8954.91
+bun tone difference8 store 6344.74 9268.11
+bun tone mix16 store-branch 12838.53 12873.72
+bun tone difference16 store-branch 12881.33 12919.36
+bun tone mix8 store-branch 8779.36 8806.73
+bun tone difference8 store-branch 9000.85 9057.20
+wago tone mix16 plain 20985.88
+wago tone mix16 control 6454.46
+wago tone mix16 mask 6736.05
+wago tone mix16 subtract 7021.64
+wago tone mix16 predicted 9536.11
+wago tone mix16 auto 7038.68
+wago tone mix16 branch 8353.74
+wago tone mix16 split 6198.84
+wago tone mix16 store 9298.66
+wago tone difference16 plain 21089.46
+wago tone difference16 control 6582.75
+wago tone difference16 mask 6555.16
+wago tone difference16 subtract 6853.50
+wago tone difference16 predicted 8923.12
+wago tone difference16 auto 6793.50
+wago tone difference16 branch 7676.45
+wago tone difference16 split 6026.41
+wago tone difference16 store 8532.26
+wago tone mix8 plain 21017.99
+wago tone mix8 control 6617.95
+wago tone mix8 mask 6702.76
+wago tone mix8 subtract 6992.56
+wago tone mix8 predicted 7156.40
+wago tone mix8 auto 7109.59
+wago tone mix8 branch 6799.63
+wago tone mix8 split 6244.22
+wago tone mix8 store 7242.56
+wago tone difference8 plain 21058.70
+wago tone difference8 control 5214.03
+wago tone difference8 mask 6550.78
+wago tone difference8 subtract 6877.84
+wago tone difference8 predicted 7049.54
+wago tone difference8 auto 6858.48
+wago tone difference8 branch 6521.48
+wago tone difference8 split 5998.04
+wago tone difference8 store 7047.07
+node loud mix16 plain 7574.89 46305.22
+node loud difference16 plain 7579.54 47327.57
+node loud mix8 plain 7894.27 48364.58
+node loud difference8 plain 5742.59 46698.43
+node loud mix16 mask 7812.22 7960.57
+node loud difference16 mask 7468.83 7960.34
+node loud mix8 mask 7411.42 7809.89
+node loud difference8 mask 5706.06 7928.48
+node loud mix16 subtract 7786.33 7991.43
+node loud difference16 subtract 7346.57 7976.37
+node loud mix8 subtract 7765.61 8041.92
+node loud difference8 subtract 5858.22 8087.58
+node loud mix16 predicted 7851.90 11500.34
+node loud difference16 predicted 7642.79 8106.02
+node loud mix8 predicted 7908.10 8513.98
+node loud difference8 predicted 5849.80 8031.20
+node loud mix16 auto 7942.90 8287.81
+node loud difference16 auto 7529.19 8093.31
+node loud mix8 auto 7923.41 8177.88
+node loud difference8 auto 5819.07 8213.54
+node loud mix16 branch 7889.77 11737.84
+node loud difference16 branch 7441.50 7956.27
+node loud mix8 branch 7802.54 8539.64
+node loud difference8 branch 5741.02 7966.12
+node loud mix16 split 8236.05 7071.85
+node loud difference16 split 8177.99 6830.72
+node loud mix8 split 8255.50 7088.99
+node loud difference8 split 8204.83 6795.05
+node loud mix16 split-control 7916.16 7107.30
+node loud difference16 split-control 7513.26 6801.16
+node loud mix8 split-control 7746.78 6825.65
+node loud difference8 split-control 5827.06 6776.79
+node loud mix16 store 7887.74 11758.11
+node loud difference16 store 7756.25 8170.39
+node loud mix8 store 8037.31 8778.86
+node loud difference8 store 5897.53 8174.08
+node loud mix16 store-branch 11807.43 11927.80
+node loud difference16 store-branch 8019.40 8061.74
+node loud mix8 store-branch 8530.42 8540.15
+node loud difference8 store-branch 7945.62 8003.80
+bun loud mix16 plain 8765.85 51478.34
+bun loud difference16 plain 8481.83 51305.61
+bun loud mix8 plain 8702.30 51333.89
+bun loud difference8 plain 6391.54 51440.08
+bun loud mix16 mask 8396.20 8509.47
+bun loud difference16 mask 8133.49 8389.50
+bun loud mix8 mask 8598.74 8748.49
+bun loud difference8 mask 6265.68 8650.64
+bun loud mix16 subtract 8610.41 9162.39
+bun loud difference16 subtract 8359.51 8965.74
+bun loud mix8 subtract 8514.05 9067.52
+bun loud difference8 subtract 6209.75 8893.30
+bun loud mix16 predicted 8643.45 12983.42
+bun loud difference16 predicted 8328.79 8785.50
+bun loud mix8 predicted 8690.46 9489.82
+bun loud difference8 predicted 6334.93 8706.13
+bun loud mix16 auto 8724.73 9196.51
+bun loud difference16 auto 8412.11 9150.54
+bun loud mix8 auto 8712.27 9206.20
+bun loud difference8 auto 6368.54 9160.46
+bun loud mix16 branch 8634.02 13091.68
+bun loud difference16 branch 8240.70 8585.66
+bun loud mix8 branch 8490.34 9346.64
+bun loud difference8 branch 6263.63 8675.64
+bun loud mix16 split 9088.33 8105.98
+bun loud difference16 split 9156.67 7934.51
+bun loud mix8 split 9065.16 8003.93
+bun loud difference8 split 9095.26 7860.47
+bun loud mix16 split-control 8705.03 8193.76
+bun loud difference16 split-control 8370.36 8009.06
+bun loud mix8 split-control 8664.79 8166.99
+bun loud difference8 split-control 6370.05 8009.76
+bun loud mix16 store 8642.81 13049.52
+bun loud difference16 store 8422.76 8864.54
+bun loud mix8 store 8674.51 9495.12
+bun loud difference8 store 6156.04 8625.14
+bun loud mix16 store-branch 13137.42 13156.58
+bun loud difference16 store-branch 8774.02 8835.12
+bun loud mix8 store-branch 9497.21 9572.33
+bun loud difference8 store-branch 8864.48 8918.00
+wago loud mix16 plain 21294.83
+wago loud mix16 control 6624.20
+wago loud mix16 mask 6791.55
+wago loud mix16 subtract 7069.97
+wago loud mix16 predicted 9666.76
+wago loud mix16 auto 7140.19
+wago loud mix16 branch 8507.25
+wago loud mix16 split 6243.09
+wago loud mix16 store 9426.79
+wago loud difference16 plain 21078.19
+wago loud difference16 control 6453.33
+wago loud difference16 mask 6458.06
+wago loud difference16 subtract 6765.53
+wago loud difference16 predicted 6754.23
+wago loud difference16 auto 6767.03
+wago loud difference16 branch 6244.52
+wago loud difference16 split 5970.24
+wago loud difference16 store 6719.63
+wago loud mix8 plain 21025.57
+wago loud mix8 control 6599.42
+wago loud mix8 mask 6691.38
+wago loud mix8 subtract 7056.98
+wago loud mix8 predicted 7545.25
+wago loud mix8 auto 7073.42
+wago loud mix8 branch 7084.91
+wago loud mix8 split 6172.62
+wago loud mix8 store 7564.16
+wago loud difference8 plain 21126.66
+wago loud difference8 control 5230.85
+wago loud difference8 mask 6529.83
+wago loud difference8 subtract 6859.24
+wago loud difference8 predicted 6841.74
+wago loud difference8 auto 6811.71
+wago loud difference8 branch 6305.64
+wago loud difference8 split 6034.24
+wago loud difference8 store 6797.79
+node noise mix16 plain 7817.99 49421.51
+node noise difference16 plain 7517.52 48084.38
+node noise mix8 plain 7742.69 45732.95
+node noise difference8 plain 5628.19 47233.30
+node noise mix16 mask 7446.97 7856.62
+node noise difference16 mask 7286.33 7732.35
+node noise mix8 mask 7834.68 7980.22
+node noise difference8 mask 5415.70 7589.03
+node noise mix16 subtract 7946.86 8129.49
+node noise difference16 subtract 7493.08 8094.06
+node noise mix8 subtract 7675.13 7922.01
+node noise difference8 subtract 5747.68 8060.81
+node noise mix16 predicted 7911.59 8377.07
+node noise difference16 predicted 7567.76 8315.13
+node noise mix8 predicted 7673.48 7615.83
+node noise difference8 predicted 5803.24 7757.02
+node noise mix16 auto 7932.68 8215.57
+node noise difference16 auto 7580.78 8188.90
+node noise mix8 auto 7878.09 8260.40
+node noise difference8 auto 5921.41 8304.05
+node noise mix16 branch 7784.79 6623.40
+node noise difference16 branch 7627.75 6737.36
+node noise mix8 branch 7935.05 7707.84
+node noise difference8 branch 5849.07 7693.77
+node noise mix16 split 8211.68 7113.12
+node noise difference16 split 8235.55 6879.76
+node noise mix8 split 8299.84 7152.26
+node noise difference8 split 8214.12 6903.31
+node noise mix16 split-control 7885.77 7126.59
+node noise difference16 split-control 7702.71 6786.40
+node noise mix8 split-control 7607.21 6779.98
+node noise difference8 split-control 5864.70 6690.73
+node noise mix16 store 8015.04 8398.63
+node noise difference16 store 7560.73 8228.82
+node noise mix8 store 7787.22 7773.24
+node noise difference8 store 5782.71 7750.88
+node noise mix16 store-branch 6778.83 8205.70
+node noise difference16 store-branch 6734.28 8242.91
+node noise mix8 store-branch 7672.50 7866.95
+node noise difference8 store-branch 7626.74 7791.24
+bun noise mix16 plain 8681.64 50098.77
+bun noise difference16 plain 8310.36 50008.59
+bun noise mix8 plain 8548.81 49880.39
+bun noise difference8 plain 6222.18 49445.73
+bun noise mix16 mask 8555.09 8731.99
+bun noise difference16 mask 8257.97 8413.60
+bun noise mix8 mask 8577.80 8744.44
+bun noise difference8 mask 6273.19 8721.75
+bun noise mix16 subtract 8571.62 9094.57
+bun noise difference16 subtract 8380.56 9064.35
+bun noise mix8 subtract 8614.97 9072.84
+bun noise difference8 subtract 6338.34 9086.32
+bun noise mix16 predicted 8656.39 8635.62
+bun noise difference16 predicted 8397.13 8584.07
+bun noise mix8 predicted 8688.30 8386.33
+bun noise difference8 predicted 6241.75 8328.64
+bun noise mix16 auto 8630.96 9159.87
+bun noise difference16 auto 8402.23 9172.04
+bun noise mix8 auto 8373.98 8979.79
+bun noise difference8 auto 6113.80 8969.87
+bun noise mix16 branch 8368.72 8812.26
+bun noise difference16 branch 8194.29 8816.07
+bun noise mix8 branch 8584.58 8324.34
+bun noise difference8 branch 6223.92 8292.93
+bun noise mix16 split 9207.56 8220.03
+bun noise difference16 split 9150.72 7933.14
+bun noise mix8 split 9168.07 8183.60
+bun noise difference8 split 9064.38 7963.76
+bun noise mix16 split-control 8613.51 8156.19
+bun noise difference16 split-control 8318.14 7888.06
+bun noise mix8 split-control 8555.46 8124.17
+bun noise difference8 split-control 6235.61 7792.57
+bun noise mix16 store 8616.77 8732.54
+bun noise difference16 store 8169.01 8488.71
+bun noise mix8 store 8541.02 8387.21
+bun noise difference8 store 6138.27 8256.81
+bun noise mix16 store-branch 9060.74 8641.88
+bun noise difference16 store-branch 9055.86 8752.15
+bun noise mix8 store-branch 8445.06 8495.64
+bun noise difference8 store-branch 8547.98 8564.01
+wago noise mix16 plain 20863.19
+wago noise mix16 control 6603.83
+wago noise mix16 mask 6789.49
+wago noise mix16 subtract 7052.74
+wago noise mix16 predicted 7097.96
+wago noise mix16 auto 7095.53
+wago noise mix16 branch 6948.19
+wago noise mix16 split 6236.71
+wago noise mix16 store 7101.62
+wago noise difference16 plain 20605.28
+wago noise difference16 control 6431.71
+wago noise difference16 mask 6474.85
+wago noise difference16 subtract 6756.57
+wago noise difference16 predicted 6482.32
+wago noise difference16 auto 6795.11
+wago noise difference16 branch 6256.80
+wago noise difference16 split 5904.69
+wago noise difference16 store 6301.95
+wago noise mix8 plain 21021.90
+wago noise mix8 control 6552.25
+wago noise mix8 mask 6736.87
+wago noise mix8 subtract 7066.98
+wago noise mix8 predicted 6868.72
+wago noise mix8 auto 7086.52
+wago noise mix8 branch 6576.04
+wago noise mix8 split 6167.89
+wago noise mix8 store 6884.27
+wago noise difference8 plain 20898.18
+wago noise difference8 control 5183.36
+wago noise difference8 mask 6487.29
+wago noise difference8 subtract 6852.91
+wago noise difference8 predicted 6508.33
+wago noise difference8 auto 6814.58
+wago noise difference8 branch 6123.52
+wago noise difference8 split 5990.17
+wago noise difference8 store 6468.52
