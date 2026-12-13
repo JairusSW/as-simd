@@ -17,9 +17,14 @@ memory behavior. Set `AS_SIMD_MIXED_ROTATES=0` to isolate the rule or use
 
 ## Runtime rotate counts
 
-Set `AS_SIMD_MIXED_VARIABLE_ROTATES=1` to recognize complementary
+The ARM64 V8, JavaScriptCore, and Wago profiles recognize complementary
 64-bit shifts with a shared runtime count in an eligible SIMD loop.
-The GP schedule folds an OR of the shifted words into a rotate.
+The GP schedule folds an OR of the shifted words into a rotate. If a
+shift assigns its count to a local, each half starts from the original
+scalar state. After the store, the optimizer publishes the count
+updates for later instructions in the original function.
+Set `AS_SIMD_MIXED_VARIABLE_ROTATES=0` to isolate the scheduling change
+or `1` to try it on another supported profile.
 WebAssembly reduces both distances modulo 64, including zero and
 negative counts. XOR is excluded because it can clear a lane when both
 masked shifts are zero. [WebAssembly integer operations](https://webassembly.github.io/spec/core/exec/numerics.html#op-irotl).
@@ -34,11 +39,24 @@ MiB/s. Each JavaScript comparison uses its own paired samples.
 | Wago | 7,267 → 10,592 (1.46×) | 9,909 → 10,592 (1.07×) |
 
 The V8 permutation improved by 1.45× over the previous optimizer.
-The hash-round fixture includes a compiler-generated assignment in its
-shift count, so the matcher leaves those shifts in SIMD. The mixed
-handwritten hash-round loop leads on all three runtimes. The M4 ran
-on AC with background virtualization and desktop activity.
-[Paired and Wago samples](results/arm64-variable).
+This first capture predates support for the compiler-generated count
+assignment in the hash-round fixture. [Initial paired samples](results/arm64-variable).
+
+The follow-up capture measured the two hash rounds after adding support
+for the count assignment. The default profiles rebuild the measured
+automatic modules byte for byte.
+
+| Runtime | Previous optimizer → automatic | Handwritten mix → automatic |
+| --- | ---: | ---: |
+| V8 | 6,854 → 19,250 (2.81×) | 11,440 → 19,295 (1.69×) |
+| JavaScriptCore | 7,119 → 18,592 (2.61×) | 11,004 → 18,285 (1.66×) |
+| Wago | 6,201 → 9,672 (1.56×) | 8,257 → 9,672 (1.17×) |
+
+The 24-program application modules rebuilt byte for byte with the new
+rule on and off in each ARM64 profile. The count tests cover overlapping
+addresses, source and destination traps, and count locals read after
+the store. Both captures ran on AC with background VM and desktop
+activity. [Follow-up receipts and summary](results/arm64-variable-count-writes).
 
 ```sh
 npm run build:transform

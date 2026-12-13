@@ -167,3 +167,52 @@ for (const first of [-2147483648, -129, -65, -64, -1, ...Array.from({ length: 65
   }
 }
 console.log("Variable rotates preserved wrapped distances, overlap and memory traps.");
+
+process.env.AS_SIMD_MIXED_TWO_LOADS = "1";
+async function rotateWithCountWrite(active) {
+  const m = b.parseText(`(module (memory (export "memory") 1)
+    (func $kernel (export "kernel") (param $dst i32) (param $count i32) (param $scratch i32)
+      (result i32) (local $word v128)
+      (v128.store (i32.add (local.get $dst) (local.get $scratch))
+        (i64x2.add
+          (v128.or
+            (i64x2.shr_u
+              (local.tee $word
+                (v128.or
+                  (i64x2.shl (local.tee $word (v128.load (local.get $scratch)))
+                    (local.tee $scratch (local.get $count)))
+                  (i64x2.shr_u (local.get $word) (i32.sub (i32.const 64) (local.get $count)))))
+              (local.get $scratch))
+            (i64x2.shl (local.get $word) (i32.sub (i32.const 64) (local.get $scratch))))
+          (v128.load (local.get $scratch))))
+      (local.get $scratch)))`);
+  m.setFeatures(b.Features.SIMD128);
+  if (active) {
+    const func = m.getFunction("kernel");
+    const { body } = b.getFunctionInfo(func);
+    const plan = mixedLaneStore(m, func, b.getExpressionInfo(body).children[0]);
+    assert.equal(plan?.period, 1);
+    b._BinaryenBlockSetChildAt(body, 0, plan.body);
+  }
+  assert.ok(m.validate());
+  const { instance } = await WebAssembly.instantiate(m.emitBinary());
+  m.dispose();
+  return instance.exports;
+}
+const countWrites = await Promise.all([rotateWithCountWrite(false), rotateWithCountWrite(true)]);
+for (const [dst, count, scratch] of [[33, 1, 7], [2, 7, 1], [15, 0, 0], [4, 64, 7],
+  [3, 65526, 3], [65511, 7, 12], [33, -1, 15]]) {
+  const snapshots = countWrites.map(api => {
+    const bytes = new Uint8Array(api.memory.buffer);
+    for (let i = 0; i < 128; i++) bytes[i] = bytes[65535 - i] = (71 * i + 9) & 255;
+    let result;
+    try {
+      result = api.kernel(dst, count, scratch);
+    } catch (error) {
+      assert.ok(error instanceof WebAssembly.RuntimeError);
+    }
+    return [result, bytes.slice(0, 128), bytes.slice(-128)];
+  });
+  assert.deepEqual(...snapshots);
+}
+console.log("Scalar count assignments preserve the old destination, source loads and live-out locals.");

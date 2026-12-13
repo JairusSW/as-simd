@@ -96,16 +96,20 @@ function matchVariableRotate(value) {
     if (!shifts)
         return;
     const [first, second] = shifts;
-    const count = b.getExpressionInfo(first.shift);
+    const amount = b.getExpressionInfo(first.shift);
+    const assignment = amount.id === b.LocalSetId ? amount : undefined;
+    if (assignment && !assignment.isTee)
+        return;
+    const count = b.getExpressionInfo(assignment?.value ?? first.shift);
     const opposite = b.getExpressionInfo(second.shift);
     if (count.id !== b.LocalGetId || opposite.id !== b.BinaryId || opposite.op !== b.SubInt32)
         return;
     const base = b.getExpressionInfo(opposite.left);
     const read = b.getExpressionInfo(opposite.right);
     if (base.id !== b.ConstId || typeof base.value !== "number" || (base.value & 63) !== 0 ||
-        read.id !== b.LocalGetId || read.index !== count.index)
+        read.id !== b.LocalGetId || (read.index !== count.index && read.index !== assignment?.index))
         return;
-    return { input: first.vec, count: first.shift, right: first.op === b.ShrUVecI64x2 };
+    return { input: first.vec, count: assignment?.value ?? first.shift, right: first.op === b.ShrUVecI64x2, assignment };
 }
 export class LocalReadCounts extends ExpressionRewriter {
     counts = new Map();
@@ -152,8 +156,11 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const armRotates = tunedRotates && target === "arm64";
     const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
     const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
-    const variableRotates = process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] === "1";
+    const variableRotates = (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
     const rotates = new Map();
+    const scalarAssignments = new Set();
+    let foldedCountAssignment = false;
+    let hasVariableRotate = false;
     let reads;
     const temporary = (index) => {
         if (!reads) {
@@ -207,6 +214,15 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                     if (rotate) {
                         rotates.set(expr, rotate);
                         shifts += 2;
+                        if ("count" in rotate) {
+                            hasVariableRotate = true;
+                            if (rotate.assignment)
+                                scalarAssignments.add(rotate.assignment.index);
+                        }
+                        else if (variableRotates &&
+                            b.getExpressionId(b.getExpressionInfo(v.left).shift) === b.LocalSetId) {
+                            foldedCountAssignment = true;
+                        }
                         return supported(rotate.input);
                     }
                 }
@@ -227,7 +243,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                 return false;
         }
     }
-    if (!supported(store.value) || (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8 && rotates.size < 2))
+    if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) ||
+        (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8 && rotates.size < 2))
         return;
     if (defaultSchedule && rotates.size && multiplies < 2 && engine !== "jsc")
         return mixedLaneStore(m, func, expr, false);
@@ -267,6 +284,23 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     for (const i of defined)
         locals.set(i, newLocal());
     const upper = period === 1 ? new Map([...defined].map((i) => [i, newLocal()])) : locals;
+    const countSlots = new Map([...scalarAssignments].map(index => [
+        index, [raw._BinaryenFunctionAddVar(func, b.i32), raw._BinaryenFunctionAddVar(func, b.i32)],
+    ]));
+    const scalar = (expr, high) => {
+        if (!countSlots.size)
+            return m.copyExpression(expr);
+        const n = b.getExpressionInfo(expr);
+        if (n.id === b.LocalGetId) {
+            const index = n.index;
+            return m.local.get(countSlots.get(index)?.[Number(high)] ?? index, b.i32);
+        }
+        if (n.id === b.BinaryId) {
+            const { left, right } = n;
+            return m.i32.add(scalar(left, high), scalar(right, high));
+        }
+        return m.copyExpression(expr);
+    };
     function lane(expr, high) {
         const n = b.getExpressionInfo(expr);
         const slots = high ? upper : locals;
@@ -278,10 +312,10 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                 if (vectorLoad) {
                     sourceVector ??= raw._BinaryenFunctionAddVar(func, b.v128);
                     const vector = high ? m.local.get(sourceVector, b.v128) :
-                        m.local.tee(sourceVector, m.copyExpression(expr), b.v128);
+                        m.local.tee(sourceVector, m.v128.load(v.offset, v.align, scalar(v.ptr, high)), b.v128);
                     return m.i64x2.extract_lane(vector, high ? 1 : 0);
                 }
-                return m.i64.load(v.offset + (high ? 8 : 0), Math.min(v.align, 8), m.copyExpression(v.ptr));
+                return m.i64.load(v.offset + (high ? 8 : 0), Math.min(v.align, 8), scalar(v.ptr, high));
             }
             case b.LocalGetId:
                 return m.local.get(slots.get(n.index), b.i64);
@@ -316,8 +350,11 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                 const word = lane(rotate.input, high);
                 if ("distance" in rotate)
                     return m.i64.rotl(word, m.i64.const(rotate.distance));
-                const count = m.i64.extend_u(m.copyExpression(rotate.count));
-                return rotate.right ? m.i64.rotr(word, count) : m.i64.rotl(word, count);
+                let count = scalar(rotate.count, high);
+                if (rotate.assignment)
+                    count = m.local.tee(countSlots.get(rotate.assignment.index)[Number(high)], count, b.i32);
+                const distance = m.i64.extend_u(count);
+                return rotate.right ? m.i64.rotr(word, distance) : m.i64.rotl(word, distance);
             }
             default: {
                 const v = n;
@@ -337,11 +374,13 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     return {
         period,
         body: m.block(null, [
+            ...[...countSlots].flatMap(([index, copies]) => copies.map(copy => m.local.set(copy, m.local.get(index, b.i32)))),
             m.local.set(low, lowValue),
             ...(vectorStore ? [m.v128.store(store.offset, store.align, dst(), pack(lowWord(), highValue))] : [
                 m.i64.store(store.offset + 8, align, dst(), highValue),
                 m.i64.store(store.offset, align, dst(), lowWord()),
             ]),
+            ...[...countSlots].map(([index, [, upper]]) => m.local.set(index, m.local.get(upper, b.i32))),
             ...(period === 1
                 ? [...defined].map((i) => m.local.set(i, pack(m.local.get(locals.get(i), b.i64), m.local.get(upper.get(i), b.i64))))
                 : []),

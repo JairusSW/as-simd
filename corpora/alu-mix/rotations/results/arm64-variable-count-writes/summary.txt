@@ -1,0 +1,60 @@
+node rotateMix plain:mixed 7154.41 15040.01
+node hashRounds plain:mixed 5966.52 13354.76
+node rotateScramble plain:mixed 14333.75 23771.93
+node rotateMix control:mixed 7592.36 14914.11
+node hashRounds control:mixed 6878.18 13834.90
+node rotateScramble control:mixed 16053.06 23290.29
+node rotateMix control:gp 7152.55 14520.80
+node hashRounds control:gp 6408.37 16516.38
+node rotateScramble control:gp 15560.29 25283.96
+node rotateMix hand:gp 13611.23 15441.46
+node hashRounds hand:gp 11402.62 17270.69
+node rotateScramble hand:gp 18985.55 27044.86
+node rotateMix plain:auto 7273.90 15255.32
+node hashRounds plain:auto 6073.13 19362.69
+node rotateScramble plain:auto 14098.98 24192.11
+node rotateMix control:auto 7612.17 14944.44
+node hashRounds control:auto 6854.49 19250.14
+node rotateScramble control:auto 16760.96 24228.26
+node rotateMix hand:auto 13973.60 15238.22
+node hashRounds hand:auto 11439.52 19295.28
+node rotateScramble hand:auto 18311.73 23283.78
+bun rotateMix plain:mixed 8760.07 14047.34
+bun hashRounds plain:mixed 7097.44 11170.63
+bun rotateScramble plain:mixed 19498.59 25911.13
+bun rotateMix control:mixed 8414.48 13169.75
+bun hashRounds control:mixed 7038.00 10753.82
+bun rotateScramble control:mixed 18385.32 24767.51
+bun rotateMix control:gp 8773.82 16136.87
+bun hashRounds control:gp 7174.24 17254.56
+bun rotateScramble control:gp 18598.48 27193.65
+bun rotateMix hand:gp 13520.89 15690.75
+bun hashRounds hand:gp 10791.23 17199.66
+bun rotateScramble hand:gp 24959.46 27526.59
+bun rotateMix plain:auto 8656.11 17531.03
+bun hashRounds plain:auto 7100.01 18426.45
+bun rotateScramble plain:auto 19034.47 18859.27
+bun rotateMix control:auto 8783.97 17723.13
+bun hashRounds control:auto 7119.44 18592.07
+bun rotateScramble control:auto 19637.93 19397.62
+bun rotateMix hand:auto 13426.15 17050.33
+bun hashRounds hand:auto 11003.67 18285.11
+bun rotateScramble hand:auto 24857.52 18789.57
+wago rotateMix plain 6963.61
+wago rotateMix control 6941.64
+wago rotateMix mixed 10015.18
+wago rotateMix gp 10564.58
+wago rotateMix hand 9556.35
+wago rotateMix auto 10067.74
+wago hashRounds plain 5873.72
+wago hashRounds control 6201.48
+wago hashRounds mixed 9474.89
+wago hashRounds gp 9774.11
+wago hashRounds hand 8257.23
+wago hashRounds auto 9671.99
+wago rotateScramble plain 11339.69
+wago rotateScramble control 13594.71
+wago rotateScramble mixed 14169.71
+wago rotateScramble gp 13696.60
+wago rotateScramble hand 13097.71
+wago rotateScramble auto 13318.25
