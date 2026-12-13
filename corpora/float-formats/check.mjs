@@ -301,6 +301,35 @@ for (const [index, path] of paths.entries()) {
       decoded?.writeUInt32LE(bits, 4 * code);
     }
     record?.("decodeFloats", [codes.length, id], packed, decoded);
+    if (width === 6 || width === 8) {
+      const group = pack([1, 2, 3, 4, 5, 6, 7, 8], width);
+      const shortSrc = memory.length - width / 2;
+      memory.set(group.subarray(0, width / 2), shortSrc);
+      memory.fill(0xa5, dst, dst + 32);
+      assert.throws(() => call("decodeFloats", dst, shortSrc, 8, id), WebAssembly.RuntimeError);
+      for (let lane = 0; lane < 4; ++lane)
+        exact(data.getFloat32(dst + 4 * lane, true), referenceDecode(lane + 1, spec));
+      exact(memory[dst + 16], 0xa5);
+
+      const shortDst = memory.length - 16;
+      memory.set(group, src);
+      assert.throws(() => call("decodeFloats", shortDst, src, 8, id), WebAssembly.RuntimeError);
+      for (let lane = 0; lane < 4; ++lane)
+        exact(data.getFloat32(shortDst + 4 * lane, true), referenceDecode(lane + 1, spec));
+
+      // Put the only product in the upper half of an eight-code group.
+      // Cross every code with every other code, including zero × infinity.
+      const groups = codes.map(code => pack([0, 0, 0, 0, code, 0, 0, 0], width));
+      const values = codes.map(code => referenceDecode(code, spec));
+      for (const a of codes) {
+        memory.set(groups[a], src);
+        for (const b of codes) {
+          memory.set(groups[b], second);
+          const product = Math.fround(values[a] * values[b]);
+          exact(api.dotPacked(src, second, 8, id), product === 0 ? 0 : product);
+        }
+      }
+    }
 
     if (id !== 0) {
       // Exercise the widening used by dotPacked on every code, including

@@ -11,5 +11,5 @@ cp corpora/float-formats/bench-compact-dots.ts corpora/float-formats/bench-dot.t
 node_modules/.bin/asc "$previous/corpora/float-formats/bench-compact-dots.ts" --config none --enable simd -O3 \
   --exportRuntime -o "$dir/prior.wasm"
 node_modules/.bin/asc corpora/float-formats/bench-compact-dots.ts --config none --enable simd -O3 \
-  --exportRuntime -o "$dir/packed.wasm"
+  --exportRuntime --use AS_SIMD_COMPACT_PREPARED=0 -o "$dir/packed.wasm"
 node corpora/float-formats/input.mjs "$out/compact-dots-input.bin" mx-decode

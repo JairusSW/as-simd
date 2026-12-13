@@ -8,7 +8,8 @@ const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
-const compactDots = process.argv[4] === "compact-dots";
+const prepared = ["prepared-compact", "prepared-grouped"].includes(process.argv[4]);
+const compactDots = process.argv[4] === "compact-dots" || prepared;
 const fp8Convert = /^fp8-convert(?:-simd|-swar)?$/.test(process.argv[4] ?? "");
 const fp4Auto = process.argv[4] === "fp4-dot-auto";
 const fp4Split = process.argv[4] === "fp4-dot-split";
@@ -58,6 +59,13 @@ if (lookup)
 if (dotLookup) divisor.delete("fp16Dot");
 if (mxLookup)
   for (const key of divisor.keys()) if (key !== "mxFp8Dot" && key !== "mxMixedDot") divisor.delete(key);
+if (prepared) {
+  divisor.set("e5m2Dot", 1);
+  divisor.set("e2m3Decode", 16 / 3);
+  divisor.set("e3m2Decode", 16 / 3);
+  divisor.set("e4m3Decode", 4);
+  divisor.set("e5m2Decode", 4);
+}
 function median(samples) {
   assert.equal(samples.length, 9);
   assert.ok(samples.every(value => value > 0 && Number.isFinite(value)));

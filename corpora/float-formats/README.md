@@ -105,7 +105,7 @@ bun corpora/float-formats/check.mjs "$@"
 bun corpora/float-formats/check-mx.mjs "$@"
 AS_SIMD_FLOAT_VECTORS="$out/conversions.json" node corpora/float-formats/check.mjs "$out/scalar.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-formats/check-wago.go
-"$out/wago-float/wago" "$out/conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm"
+"$out/wago-float/wago" "$out/conversions.json" "$@" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/grouped.wasm"
 ```
 
 ## Benchmark
@@ -501,6 +501,56 @@ node corpora/float-formats/report.mjs "$root/compact-dots-results" arm64 compact
 
 Extract the archive and pass its `compact-dots-results` directory to
 the reporter to replay the measured rates.
+
+### Preparing eight compact dot lanes before widening
+
+The SIMD dot kernels prepare the signs, exponents, and fractions for
+eight codes in halfword lanes. They then widen each half to FP32 and
+apply an exact power-of-two scale. E4M3's reserved NaN and E5M2's
+infinities and NaNs are selected before widening. The dot kernels keep
+separate FP32 multiply and add operations and the previous reduction
+order. The exact oracle covers every pair of codes in each FP6 and FP8
+format, with each test product in the upper half of the SIMD batch.
+
+These rates use the roughly 1 MiB buffer setting on Apple M4 Max. Each
+cell gives the new rate in MiB/s of the first operand and the speedup
+over the previous as-simd SIMD implementation. The machine was on AC
+with virtualization and Spotlight indexing active.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP6 E2M3 dot | 1,928 (1.21×) | 2,408 (1.16×) | 1,372 (1.10×) |
+| FP6 E3M2 dot | 1,953 (1.22×) | 2,428 (1.15×) | 1,364 (1.09×) |
+| FP8 E4M3 dot | 2,716 (1.40×) | 3,536 (1.29×) | 2,383 (1.25×) |
+| FP8 E5M2 dot | 2,607 (1.43×) | 3,308 (1.33×) | 2,425 (1.52×) |
+| MXFP8 dot | 2,656 (1.39×) | 3,372 (1.27×) | 2,875 (1.32×) |
+| MXFP4 / MXFP8 dot | 1,317 (1.29×) | 1,686 (1.24×) | 1,305 (1.25×) |
+| MXFP6 / MXFP8 dot | 1,566 (1.16×) | 2,477 (1.21×) | 1,797 (1.23×) |
+| MXFP4 / MXFP6 dot | 1,280 (1.19×) | 1,664 (1.17×) | 1,119 (1.15×) |
+
+The same preparation with grouped decode stores stays experimental
+behind `AS_SIMD_COMPACT_GROUP_DECODE=1`. At the larger setting, decode
+throughput fell 14–32% in V8 and 21–38% in Wago. In JavaScriptCore, E2M3
+was effectively flat and the slowest conversion fell 33%. The
+experimental path also has exact NaN-bit and partial-write trap checks.
+[Dot-only results](results/arm64-prepared-compact.jsonl),
+[dot-only raw samples](results/arm64-prepared-compact.tar.gz),
+[grouped decode results](results/arm64-prepared-grouped.jsonl),
+[grouped decode raw samples](results/arm64-prepared-grouped.tar.gz).
+
+```sh
+root=build/float-formats
+suite=prepared-compact
+sh corpora/float-formats/build-prepared-compact.sh "$suite"
+sh corpora/json-as/digit-runs/build-wago.sh "$root/prepared-compact-runner"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: compact SIMD dot throughput' -- \
+  sh corpora/float-formats/measure.sh "$root/prepared-compact-runner/wago" "$suite"
+node corpora/float-formats/report.mjs "$root/$suite-results" arm64 "$suite"
+```
+
+Use `suite=prepared-grouped` for the grouped decode experiment. To replay
+either capture, extract the corresponding archive and give the
+reporter the extracted results directory.
 
 ### Widen and scale in one pass
 

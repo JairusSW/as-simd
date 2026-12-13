@@ -51,8 +51,9 @@ case "${2:-}" in
     round_bytes=4194304
     export AS_SIMD_BUFFER_PHASE=0
     ;;
-  compact-dots)
-    suite=float-formats-compact-dots
+  compact-dots|prepared-compact|prepared-grouped)
+    suite="float-formats-$2"
+    if [ "$2" = prepared-grouped ]; then suite=float-formats-prepared-compact; fi
     modules="$out/$2"
     results="$out/$2-results"
     base=prior

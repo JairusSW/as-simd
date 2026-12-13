@@ -80,6 +80,44 @@ import { FloatFormat } from "./formats";
   return i16x8.shr_u(i16x8.mul(pairs, offsets), 10);
 }
 
+// Compact values have at most three fraction bits, so their shifted
+// FP32 exponent and fraction fit entirely in the upper halfword.
+@inline export function prepareCompactCodes(codes: v128, format: FloatFormat, quiet: bool): v128 {
+  const fraction = format == FloatFormat.E2M1 ? 1 :
+    format == FloatFormat.E3M2 || format == FloatFormat.E5M2 ? 2 : 3;
+  const signBit = format == FloatFormat.E2M1 ? 3 :
+    format == FloatFormat.E2M3 || format == FloatFormat.E3M2 ? 5 : 7;
+  const magnitudeMask: i32 = (1 << signBit) - 1;
+  const magnitude = v128.and(codes, i16x8.splat(<i16>magnitudeMask));
+  const sign = v128.and(i16x8.shl(codes, 15 - signBit), i16x8.splat(<i16>0x8000));
+  const shifted = i16x8.shl(magnitude, 7 - fraction);
+  let bits = shifted;
+  if (format == FloatFormat.E4M3FN) {
+    // E4M3 reserves just the top magnitude for NaN.
+    bits = v128.bitselect(i16x8.splat(0x7fc0), shifted, i16x8.eq(magnitude, i16x8.splat(127)));
+  } else if (format == FloatFormat.E5M2) {
+    const limit = i16x8.splat(124);
+    let special = i16x8.add(shifted, i16x8.splat(0x7000));
+    if (quiet) special = v128.or(special, v128.and(i16x8.gt_u(magnitude, limit), i16x8.splat(0x40)));
+    bits = v128.bitselect(special, shifted, i16x8.ge_u(magnitude, limit));
+  }
+  return v128.or(bits, sign);
+}
+
+@inline export function widenPreparedCompact(bits: v128, high: bool, format: FloatFormat, preserveNaNBits: bool): v128 {
+  const bias = format == FloatFormat.E3M2 ? 3 : format == FloatFormat.E4M3FN ? 7 :
+    format == FloatFormat.E5M2 ? 15 : 1;
+  const raw = i32x4.shl(high ? i32x4.extend_high_i16x8_u(bits) : i32x4.extend_low_i16x8_u(bits), 16);
+  const scaled = f32x4.mul(raw, i32x4.splat((254 - bias) << 23));
+  // A dot product already performs arithmetic on every lane. A conversion
+  // returns selected NaN bits directly, including the original sign.
+  if (preserveNaNBits && (format == FloatFormat.E4M3FN || format == FloatFormat.E5M2)) {
+    const magnitude = v128.and(raw, i32x4.splat(0x7fffffff));
+    return v128.bitselect(raw, scaled, i32x4.ge_u(magnitude, i32x4.splat(0x7f800000)));
+  }
+  return scaled;
+}
+
 @inline export function widenCompactCodes(codes: v128, format: FloatFormat, quiet: bool = false): v128 {
   switch (format) {
     case FloatFormat.E2M1: return miniFloats(codes, 3, 1, 1, false);
