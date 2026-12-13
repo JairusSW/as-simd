@@ -30,6 +30,7 @@ import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfil
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
+import { foldWordAverages } from "./word-average.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation } from "./float-words.js";
 import { fuseWordMaps, wordMapCounts, wordMapOffset, type WordMapLoad, type WordMapStore } from "./word-map-fusion.js";
@@ -722,6 +723,9 @@ export function lowerWordExpressions(
   const uniformSaturation = uniformSaturationSetting === "1";
   const armSignedBias = uniformSaturationSetting === undefined && speedBuild && target === "arm64";
   const laneCall = (call: CallExpression) => laneOperation(call, injected, packedComparisons);
+  const tunedWordAverages = tunedByteRouting && target === "arm64";
+  const wordAverages = (process.env["AS_SIMD_WORD_ROUNDED_AVERAGE"] ??
+    (tunedWordAverages ? "1" : "0")) === "1" && source.text.includes("narrow");
   const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
     (packedCore ? "1" : "0")) === "1";
   const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
@@ -805,7 +809,10 @@ export function lowerWordExpressions(
   const recognizeStereo = stereoWordStores && source.text.includes("shuffle");
   let fusedStereoStores = false;
   let fusedHalfwordStereoStores = false;
+  let foldedWordAverages = false;
   for (const fn of functions) {
+    if (wordAverages && foldWordAverages(fn, injected, operation, laneMethod, call => wordShift(call, injected)))
+      foldedWordAverages = true;
     if (recognizeStereo && statement) {
       const fused = fuseStereoStores(fn, injected, operation, stereoHelper, statement, stereoWordStores === "halfwords");
       fusedStereoStores ||= fused.bytes;
@@ -1901,7 +1908,9 @@ export function lowerWordExpressions(
   const privateStateScratch = packedStateDefaults && process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
     definitions.some(def => def.includes(`${prefix}.lane.replace_lane<i64>`) ||
       def.includes(`${prefix}.lane.replace_lane<u64>`));
-  const privateWordScratch = privatePopcountScratch || privateStereoScratch ||
+  const privateAverageScratch = tunedWordAverages && foldedWordAverages &&
+    process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
+  const privateWordScratch = privatePopcountScratch || privateStereoScratch || privateAverageScratch ||
     privateStateScratch || (countWordMaps === "private" && fusedWordMapCount) ||
     [...privateScratchHelpers].some(key => helpers.has(key));
   const inlineAll = inlineHelpers === "all" ||

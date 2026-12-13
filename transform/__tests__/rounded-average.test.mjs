@@ -137,3 +137,4 @@ m.dispose();
 console.log(
   "Rounded-average fusion preserved local writes, lane widths and shift semantics.",
 );
+await import("./word-average.test.mjs");
