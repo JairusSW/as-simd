@@ -45,7 +45,7 @@ function local(expr) {
         return info.index;
     return -1;
 }
-function preservesLocal(expr, index) {
+export function preservesLocal(expr, index) {
     const n = b.getExpressionInfo(expr);
     switch (n.id) {
         case b.LocalGetId:

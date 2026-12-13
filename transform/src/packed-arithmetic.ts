@@ -43,7 +43,7 @@ function local(expr: number): number {
   return -1;
 }
 
-function preservesLocal(expr: number, index: number): boolean {
+export function preservesLocal(expr: number, index: number): boolean {
   const n = b.getExpressionInfo(expr);
   switch (n.id) {
     case b.LocalGetId:
