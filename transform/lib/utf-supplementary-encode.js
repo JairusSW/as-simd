@@ -475,6 +475,105 @@ const mask: u32 = <u32>i8x16.bitmask(v128.bitselect(oneByteMask, oneOrTwoMask, i
         parser.currentSource = previous;
     }
 }
+export function scheduleUtfTwoByteEncode(parser, owner, schedule) {
+    const encoder = utfEncoder(owner);
+    if (!(encoder?.body instanceof BlockStatement))
+        return false;
+    const loop = encoder.body.statements.find(stmt => stmt instanceof WhileStatement);
+    if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement))
+        return false;
+    const statements = loop.body.statements;
+    const find = (name) => statements.findIndex(stmt => stmt instanceof VariableStatement && stmt.declarations.some(decl => decl.name.text === name));
+    const index = find(schedule === "fields" ? "s4" : "surrMask");
+    if (index < 0)
+        return false;
+    const source = new Source(0, owner.normalizedPath, schedule === "fields" ? `
+const s4 = i16x8.all_true(oneOrTwoMask)
+  ? v128.or(v128.and(i16x8.shl(inv, 2), i16x8.splat(0x1f00)), SPLAT_C0E0)
+  : v128.xor(s3, m0);
+` : `
+@inline function __asSimdEncodeTwoBytes(input: v128): v128 {
+  const lead = v128.or(i16x8.shr_u(input, 6), i16x8.splat(0xc0));
+  const trail = v128.and(i16x8.shl(input, 8), i16x8.splat(0x3f00));
+  return v128.or(v128.or(lead, trail), i16x8.splat(<i16>0x8000));
+}
+
+function __asSimdRunTwoBytes(src: usize, len: i32, dst: usize, remaining: i32): i32 {
+  const srcEnd = <u64>src + <u64>len * 2;
+  const dstEnd = <u64>dst + <u64>len * 3;
+  const limit = <u64>memory.size() << 16;
+  const row = PACK_123_PTR + (0xaa << 5);
+  if (srcEnd > limit || dstEnd > limit || (srcEnd > <u64>dst && dstEnd > <u64>src) ||
+      (dstEnd > <u64>row && <u64>dst < <u64>row + 17)) return 0;
+  // The generic loop reads this row twice for a two-byte vector. Use its
+  // direct encoding only while the live length and shuffle row agree.
+  if (load<u8>(row) != 8 || v128.any_true(v128.xor(v128.load(row, 1),
+      i8x16(3, 1, 7, 5, 11, 9, 15, 13, -128, -128, -128, -128, -128, -128, -128, -128)))) return 0;
+
+  let i: i32 = 0;
+  while (len - i >= remaining) {
+    const offset = <usize>i << 1;
+    const a = v128.load(src + offset);
+    const b = v128.load(src + offset, 16);
+    const first = i16x8.sub(a, i16x8.splat(0x80));
+    const second = i16x8.sub(b, i16x8.splat(0x80));
+    const limit = i16x8.splat(0x780);
+    if (v128.any_true(v128.or(i16x8.ge_u(first, limit), i16x8.ge_u(second, limit)))) break;
+    const out = dst + offset;
+    v128.store(out, __asSimdEncodeTwoBytes(a));
+    v128.store(out, __asSimdEncodeTwoBytes(b), 16);
+    // The final stock swizzle also writes eight zero padding bytes.
+    store<u64>(out, 0, 32);
+    i += 16;
+  }
+  return i;
+}
+
+function __asSimdTwoByteDispatch(): void {
+  const remaining = 24 + SAFE_MARGIN;
+  ${schedule === "entry" ? `
+  if (i == 0 && len >= remaining && <u32>(<i32>load<u16>(src) - 0x80) < 0x780) {
+    i = __asSimdRunTwoBytes(src, len, out, remaining);
+    out += <usize>i << 1;
+  }` : `
+  if (len - i >= remaining && i16x8.all_true(v128.andnot(oneOrTwoMask, oneByteMask))) {
+    const units = __asSimdRunTwoBytes(src + (<usize>i << 1), len - i, out, remaining);
+    if (units != 0) {
+      i += units;
+      out += <usize>units << 1;
+      continue;
+    }
+  }`}
+}
+`);
+    const previous = parser.currentSource;
+    parser.currentSource = owner;
+    try {
+        const tokenizer = new Tokenizer(source);
+        if (schedule === "fields") {
+            const replacement = parser.parseTopLevelStatement(tokenizer);
+            if (!(replacement instanceof VariableStatement))
+                return false;
+            statements[index] = replacement;
+            return true;
+        }
+        const encode = parser.parseTopLevelStatement(tokenizer);
+        const run = parser.parseTopLevelStatement(tokenizer);
+        const dispatch = parser.parseTopLevelStatement(tokenizer);
+        if (!(encode instanceof FunctionDeclaration) || !(run instanceof FunctionDeclaration) ||
+            !(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement))
+            return false;
+        owner.statements.push(encode, run);
+        if (schedule === "entry")
+            encoder.body.statements.splice(encoder.body.statements.indexOf(loop), 0, ...dispatch.body.statements);
+        else
+            statements.splice(index, 0, ...dispatch.body.statements);
+        return true;
+    }
+    finally {
+        parser.currentSource = previous;
+    }
+}
 export function scheduleUtfEncodeProbes(parser, owner, mode) {
     const encoder = utfEncoder(owner);
     if (!(encoder instanceof FunctionDeclaration) || !(encoder.body instanceof BlockStatement))

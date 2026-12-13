@@ -221,9 +221,12 @@ export default class AsSimdTransform extends Transform {
     const probePreset = speedProfile && arm64 && (engine === "jsc" || engine === "wago") ? "lazy" : undefined;
     const probeSetting = process.env["AS_SIMD_UTF_ENCODE_PROBES"] ?? probePreset;
     const encodeProbes = probeSetting === "lazy" || probeSetting === "reuse" ? probeSetting : undefined;
-    if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes)) {
+    const shortEncodeSetting = process.env["AS_SIMD_UTF_ENCODE_TWO_BYTES"];
+    const shortEncode = shortEncodeSetting === "entry" || shortEncodeSetting === "resume" || shortEncodeSetting === "fields"
+      ? shortEncodeSetting : undefined;
+    if (canSpecialize && (supplementary !== "off" || fixedWidth || continuationSchedule || encodeSupplementary || bmpEncode || encodeMasks || decodeDispatch || encodeProbes || shortEncode)) {
       if (scheduleSupplementaryUtf(parser, supplementary, fixedWidth, packing, continuationSchedule,
-          encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp, decodeDispatch, encodeProbes) &&
+          encodeSupplementary, pairedUtf, bmpEncode, encodeMasks, bmpEncode === "single" || tunedBmp, decodeDispatch, encodeProbes, shortEncode) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled UTF transcoding runs");
     }
