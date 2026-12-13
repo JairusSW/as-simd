@@ -630,11 +630,11 @@ node corpora/byte-windows/report-streamed.mjs "$arch" build/twitter.min.json "$o
 ```
 
 Wago ARM64 now selects the streamed, indexed rolling loop for three-tap
-byte windows at the existing 1 KiB cutoff. The screen found a 7–11%
+byte windows at the existing 1 KiB cutoff. The screen found a 7–12%
 gain across maximum, minimum, and XOR at 64 KiB and 1 MiB. At the
 cutoff, all three stayed within 3.2% of the previous schedule. At
 4 KiB, all three gained 2.0–2.4%. The three-row screen stayed within
-1.5% on Wago at the two larger sizes.
+1.6% on Wago at the two larger sizes.
 
 In the full 24-program cohort, only `morphologyHorizontalMax` changed.
 Its throughput in input MiB/s was:
