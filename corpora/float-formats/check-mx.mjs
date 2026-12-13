@@ -132,6 +132,29 @@ for (const path of process.argv.slice(2)) {
     // A NaN scale supplies the whole result without reading packed elements.
     api.decodeMX(dst, raw.length, aScales, 1, id);
     for (let i = 0; i < 32; ++i) assert.ok(Number.isNaN(data.getFloat32(dst + 4 * i, true)));
+
+    // Traps expose the prefix written before scaling. The fused path must
+    // leave the same prefix as the two-pass decoder.
+    const finite = new Array(32).fill(1);
+    const encoded = pack(finite, format.width);
+    const partialSrc = raw.length - (id === 0 ? 8 : format.width / 2);
+    raw[aScales] = 129;
+    raw.set(encoded.subarray(0, raw.length - partialSrc), partialSrc);
+    assert.throws(() => api.decodeMX(dst, partialSrc, aScales, 1, id), WebAssembly.RuntimeError);
+    assert.equal(data.getFloat32(dst, true), element(1, format));
+    const partialDst = raw.length - 64;
+    raw.set(encoded, src);
+    assert.throws(() => api.decodeMX(partialDst, src, aScales, 1, id), WebAssembly.RuntimeError);
+    assert.equal(data.getFloat32(partialDst, true), element(1, format));
+
+    raw.set(encoded, src);
+    api.decodeFloats(src + 1, src, 32, id);
+    const overlap = Array.from({ length: 32 }, (_, i) => data.getFloat32(src + 1 + 4 * i, true));
+    raw.set(encoded, src);
+    api.decodeMX(src + 1, src, aScales, 1, id);
+    for (let i = 0; i < overlap.length; ++i)
+      assert.equal(data.getFloat32(src + 1 + 4 * i, true), f(overlap[i] * 4));
+
     api.encodeMX(raw.length, raw.length, raw.length, 0, id);
     assert.equal(api.dotMX(raw.length, raw.length, raw.length, raw.length, 0, id, id), 0);
   }

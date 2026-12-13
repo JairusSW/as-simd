@@ -31,36 +31,7 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
     if (count != 0) store<f32>(dst, decodeFloat(load<u16>(src), FloatFormat.BF16));
     return;
   }
-  if (format == FloatFormat.E2M1) {
-    if (ASC_FEATURE_SIMD) while (count >= 16) {
-      const input = v128.load64_zero(src);
-      const low = v128.and(input, i8x16.splat(15));
-      const high = i8x16.shr_u(input, 4);
-      const codes = i8x16.shuffle(low, high, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
-      const fractions = i8x16.swizzle(
-        i8x16(0, 0, -128, -64, 0, 64, -128, -64, 0, 0, -128, -64, 0, 64, -128, -64), codes);
-      const exponents = i8x16.swizzle(
-        i8x16(0, 63, 63, 63, 64, 64, 64, 64, -128, -65, -65, -65, -64, -64, -64, -64), codes);
-      const first = i8x16.shuffle(fractions, exponents, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
-      const second = i8x16.shuffle(fractions, exponents, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31);
-      v128.store(dst, i32x4.shl(i32x4.extend_low_i16x8_u(first), 16));
-      v128.store(dst, i32x4.shl(i32x4.extend_high_i16x8_u(first), 16), 16);
-      v128.store(dst, i32x4.shl(i32x4.extend_low_i16x8_u(second), 16), 32);
-      v128.store(dst, i32x4.shl(i32x4.extend_high_i16x8_u(second), 16), 48);
-      src += 8;
-      dst += 64;
-      count -= 16;
-    }
-    while (count >= 2) {
-      const word = load<u8>(src);
-      store<u64>(dst, u64(fp4FloatBits(word)) | (u64(fp4FloatBits(word >> 4)) << 32));
-      ++src;
-      dst += 8;
-      count -= 2;
-    }
-    if (count != 0) store<u32>(dst, fp4FloatBits(load<u8>(src)));
-    return;
-  }
+  if (format == FloatFormat.E2M1) { decodeFP4(dst, src, count, false, 1); return; }
 
   switch (format) {
     case FloatFormat.E2M3: decodeGroups(dst, src, count, FloatFormat.E2M3); return;
@@ -72,34 +43,109 @@ export function decodeFloats(dst: usize, src: usize, count: usize, format: Float
   }
 }
 
-@inline function decodeGroups(dst: usize, src: usize, count: usize, format: FloatFormat): void {
+@inline export function decodeScaledMXBlock(dst: usize, src: usize, format: FloatFormat, factor: f32): void {
+  switch (format) {
+    case FloatFormat.E2M1: decodeFP4(dst, src, 32, true, factor); return;
+    case FloatFormat.E2M3: decodeGroups(dst, src, 32, FloatFormat.E2M3, true, factor); return;
+    case FloatFormat.E3M2: decodeGroups(dst, src, 32, FloatFormat.E3M2, true, factor); return;
+    case FloatFormat.E4M3FN: decodeGroups(dst, src, 32, FloatFormat.E4M3FN, true, factor); return;
+    case FloatFormat.E5M2: decodeGroups(dst, src, 32, FloatFormat.E5M2, true, factor); return;
+    default: unreachable();
+  }
+}
+
+@inline function scaleFloatVector(values: v128, scaled: bool, scale: v128): v128 {
+  return scaled ? f32x4.mul(values, scale) : values;
+}
+
+@inline function storeFloatPair(dst: usize, lo: u32, hi: u32, scaled: bool, factor: f32): void {
+  if (scaled) {
+    store<f32>(dst, reinterpret<f32>(lo) * factor);
+    store<f32>(dst, reinterpret<f32>(hi) * factor, 4);
+  } else store<u64>(dst, u64(lo) | (u64(hi) << 32));
+}
+
+@inline function decodeFP4(dst: usize, src: usize, count: usize, scaled: bool, factor: f32): void {
+  if (ASC_FEATURE_SIMD) {
+    const scale = f32x4.splat(factor);
+    while (count >= 16) {
+      const input = v128.load64_zero(src);
+      const low = v128.and(input, i8x16.splat(15));
+      const high = i8x16.shr_u(input, 4);
+      const codes = i8x16.shuffle(low, high, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
+      const fractions = i8x16.swizzle(
+        i8x16(0, 0, -128, -64, 0, 64, -128, -64, 0, 0, -128, -64, 0, 64, -128, -64), codes);
+      const exponents = i8x16.swizzle(
+        i8x16(0, 63, 63, 63, 64, 64, 64, 64, -128, -65, -65, -65, -64, -64, -64, -64), codes);
+      const first = i8x16.shuffle(fractions, exponents, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
+      const second = i8x16.shuffle(fractions, exponents, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31);
+      v128.store(dst, scaleFloatVector(i32x4.shl(i32x4.extend_low_i16x8_u(first), 16), scaled, scale));
+      v128.store(dst, scaleFloatVector(i32x4.shl(i32x4.extend_high_i16x8_u(first), 16), scaled, scale), 16);
+      v128.store(dst, scaleFloatVector(i32x4.shl(i32x4.extend_low_i16x8_u(second), 16), scaled, scale), 32);
+      v128.store(dst, scaleFloatVector(i32x4.shl(i32x4.extend_high_i16x8_u(second), 16), scaled, scale), 48);
+      src += 8;
+      dst += 64;
+      count -= 16;
+    }
+  }
+  while (count >= 2) {
+    const word = load<u8>(src);
+    storeFloatPair(dst, fp4FloatBits(word), fp4FloatBits(word >> 4), scaled, factor);
+    ++src;
+    dst += 8;
+    count -= 2;
+  }
+  if (count != 0) {
+    const value = reinterpret<f32>(fp4FloatBits(load<u8>(src)));
+    store<f32>(dst, scaled ? value * factor : value);
+  }
+}
+
+@inline function decodeGroups(
+  dst: usize, src: usize, count: usize, format: FloatFormat, scaled: bool = false, factor: f32 = 1,
+): void {
   const width = floatBits(format);
   const bytes = usize(width >> 1);
-  const table = !ASC_FEATURE_SIMD && width < 16 ? smallFloatTable(format) : 0;
-  while (count >= 4) {
-    if (ASC_FEATURE_SIMD) v128.store(dst, loadFourFloats(src, format, true));
-    else if (width < 16) {
-      const word = u32(loadFourCodes(src, width));
-      store<u64>(dst, decodePair(word, width, table));
-      store<u64>(dst, decodePair(word >> (2 * width), width, table), 8);
-    } else {
-      const word = loadFourCodes(src, width);
-      store<f32>(dst, decodeFloat(u16(word), format));
-      store<f32>(dst, decodeFloat(u16(word >> width), format), 4);
-      store<f32>(dst, decodeFloat(u16(word >> (2 * width)), format), 8);
-      store<f32>(dst, decodeFloat(u16(word >> (3 * width)), format), 12);
+  if (ASC_FEATURE_SIMD) {
+    const scale = f32x4.splat(factor);
+    while (count >= 4) {
+      v128.store(dst, scaleFloatVector(loadFourFloats(src, format, true), scaled, scale));
+      src += bytes;
+      dst += 16;
+      count -= 4;
     }
-    src += bytes;
-    dst += 16;
-    count -= 4;
+  } else {
+    const table = width < 16 ? smallFloatTable(format) : 0;
+    while (count >= 4) {
+      const word = loadFourCodes(src, width);
+      if (scaled) {
+        storeFloatPair(dst, lookupFloatBits(u32(word), width, table),
+          lookupFloatBits(u32(word >> width), width, table), scaled, factor);
+        storeFloatPair(dst + 8, lookupFloatBits(u32(word >> (2 * width)), width, table),
+          lookupFloatBits(u32(word >> (3 * width)), width, table), scaled, factor);
+      } else if (width < 16) {
+        store<u64>(dst, decodePair(u32(word), width, table));
+        store<u64>(dst, decodePair(u32(word) >> (2 * width), width, table), 8);
+      } else {
+        store<f32>(dst, decodeFloat(u16(word), format));
+        store<f32>(dst, decodeFloat(u16(word >> width), format), 4);
+        store<f32>(dst, decodeFloat(u16(word >> (2 * width)), format), 8);
+        store<f32>(dst, decodeFloat(u16(word >> (3 * width)), format), 12);
+      }
+      src += bytes;
+      dst += 16;
+      count -= 4;
+    }
   }
   if (width == 16) {
     for (let i: usize = 0; i < count; ++i)
       store<f32>(dst + 4 * i, decodeFloat(load<u16>(src + 2 * i), format));
   } else if (count != 0) {
     const word = loadTail(src, count, width);
-    for (let i = 0; i < i32(count); ++i)
-      store<f32>(dst + usize(4 * i), decodeFloat(u16(word >> (i * width)), format));
+    for (let i = 0; i < i32(count); ++i) {
+      const value = decodeFloat(u16(word >> (i * width)), format);
+      store<f32>(dst + usize(4 * i), scaled ? value * factor : value);
+    }
   }
 }
 

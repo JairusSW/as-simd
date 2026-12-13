@@ -1,4 +1,4 @@
-import { decodeFloats } from "./buffers";
+import { decodeFloats, decodeScaledMXBlock } from "./buffers";
 import { dotFormats, dotFP4Block, dotTable } from "./dot";
 import { FloatFormat, encodeFloat, floatBits } from "./formats";
 import { encodeFourFloats } from "./vector";
@@ -108,11 +108,20 @@ export function decodeMX(
   dst: usize, src: usize, scales: usize, blocks: usize, format: FloatFormat,
 ): void {
   const stride = mxBlockBytes(format);
+  // The two-pass path leaves the original unscaled prefix if a load or
+  // store traps partway through a block. Keep that path for unchecked spans.
+  const srcEnd = u64(src) + u64(blocks) * stride;
+  const dstEnd = u64(dst) + u64(blocks) * 128;
+  const limit = u64(memory.size()) << 16;
+  const fused = sizeof<usize>() == 4 && srcEnd <= limit && dstEnd <= limit &&
+    (srcEnd <= u64(dst) || dstEnd <= u64(src));
   for (let i: usize = 0; i < blocks; ++i) {
     const code = load<u8>(scales + i);
     if (code == MX_NAN) {
       for (let offset: usize = 0; offset < 128; offset += 4)
         store<u32>(dst + offset, 0x7fc00000);
+    } else if (code != 127 && fused) {
+      decodeScaledMXBlock(dst, src, format, decodeE8M0(code));
     } else {
       decodeFloats(dst, src, MX_ELEMENTS, format);
       if (code != 127) {

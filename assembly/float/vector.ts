@@ -35,12 +35,15 @@ import { FloatFormat } from "./formats";
   return v128.or(decoded, signs);
 }
 
-@inline function widenHalfVector(codes: v128, quiet: bool): v128 {
-  const magnitude = v128.and(codes, i32x4.splat(0x7fff));
-  const sign = i32x4.shl(v128.and(codes, i32x4.splat(0x8000)), 16);
-  const shifted = i32x4.shl(magnitude, 13);
+// E5M2 has the same exponent field as binary16, with eight fewer
+// fraction bits. Both can widen by multiplying the shifted magnitude
+// by an exact power of two, with separate handling for exponent 31.
+@inline function widenHalfVector(codes: v128, quiet: bool, missingBits: i32 = 0): v128 {
+  const magnitude = v128.and(codes, i32x4.splat(0x7fff >> missingBits));
+  const sign = i32x4.shl(v128.and(codes, i32x4.splat(0x8000 >> missingBits)), 16 + missingBits);
+  const shifted = i32x4.shl(magnitude, 13 + missingBits);
   const finite = f32x4.mul(shifted, i32x4.splat(0x77800000));
-  const limit = i32x4.splat(0x7c00);
+  const limit = i32x4.splat(0x7c00 >> missingBits);
   let special = i32x4.add(shifted, i32x4.splat(0x70000000));
   if (quiet) {
     const nan = i32x4.gt_u(magnitude, limit);
@@ -67,7 +70,7 @@ import { FloatFormat } from "./formats";
   }
   if (format == FloatFormat.E4M3FN || format == FloatFormat.E5M2) {
     const codes = i32x4.extend_low_i16x8_u(i16x8.extend_low_i8x16_u(v128.load32_zero(src)));
-    return format == FloatFormat.E4M3FN ? miniFloats(codes, 4, 3, 7, 1, quiet) : miniFloats(codes, 5, 2, 15, 2, quiet);
+    return format == FloatFormat.E4M3FN ? miniFloats(codes, 4, 3, 7, 1, quiet) : widenHalfVector(codes, quiet, 8);
   }
   const packed = u32(load<u16>(src)) | (u32(load<u8>(src, 2)) << 16);
   const codes = i32x4(packed, packed >> 6, packed >> 12, packed >> 18);
