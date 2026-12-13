@@ -34,6 +34,7 @@ own paired samples in both module orders.
 | V8 | 64 KiB | 20,039 | 27,448 | 54,161 | 109 | 12,471 |
 | V8 | 1 MiB | 18,792 | 25,399 | 47,324 | 112 | 12,737 |
 | JavaScriptCore | 64 KiB | 19,517 | 35,888 | 63,723 | 131 | 13,807 |
+| JavaScriptCore | 1 MiB | 18,609 | 27,446 | 49,433 | 137 | 14,214 |
 
 On V8, the SIMD profile reached 2.70× plain SIMD and 1.98× handwritten SIMD
 at 64 KiB, and 2.52× plain SIMD and 1.89× handwritten SIMD at 1 MiB.
@@ -43,11 +44,14 @@ all 24 at 1 MiB. Luma blend reached 0.93× plain SIMD at 1 MiB.
 Optimized SWAR reached 115.47× the direct polyfill at 64 KiB and
 113.69× at 1 MiB.
 
-On JavaScriptCore at 64 KiB, the SIMD profile reached 3.26× plain SIMD
-and 1.78× handwritten SIMD. Nineteen programs reached 1.5× plain SIMD,
-and 14 matched or exceeded handwritten SIMD. The lowest ratio against
-handwritten SIMD was 0.982× for vector gain. Optimized SWAR reached
-105.36× the direct polyfill. The M4 Max ran on battery with the VM active.
+On JavaScriptCore, the SIMD profile reached 3.26× plain SIMD and 1.78×
+handwritten SIMD at 64 KiB, and 2.66× plain SIMD and 1.77× handwritten
+SIMD at 1 MiB. Nineteen programs reached 1.5× plain SIMD at 64 KiB and
+eleven reached it at 1 MiB. Fourteen matched or exceeded handwritten
+SIMD at 64 KiB, and 19 did at 1 MiB. The remaining five at 1 MiB were
+within 1.1% of handwritten code. Optimized SWAR reached 105.36× the
+direct polyfill at 64 KiB and 103.22× at 1 MiB. The M4 Max ran on
+battery with the VM active.
 [Manifest, raw samples and per-program rates](results/settled-maps/arm64/phase-0).
 
 ### Equal-input shortcut
