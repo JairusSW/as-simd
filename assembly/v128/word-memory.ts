@@ -314,6 +314,22 @@ export { v128_swar as lane } from "./fallback";
   return publishLanePair<T>(saturatingSubtractWord<T>(aLo, bLo), saturatingSubtractWord<T>(aHi, bHi));
 }
 
+@inline function absoluteDifferenceWord<T>(a: u64, b: u64): u64 {
+  const top = laneTop<T>();
+  const different = a ^ b;
+  const difference = (a | top) - (b & ~top);
+  const wrapped = difference ^ (~different & top);
+  const less = ((different & (isSigned<T>() ? a : b)) | (~different & ~difference)) & top;
+  const increment = less >> (sizeof<T>() * 8 - 1);
+  // On a strictly smaller lane the wrapped difference is nonzero.
+  // Its complement plus one cannot carry into an adjacent lane.
+  return (wrapped ^ ((less << 1) - increment)) + increment;
+}
+
+@inline export function absoluteDifference<T>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
+  return publishLanePair<T>(absoluteDifferenceWord<T>(aLo, bLo), absoluteDifferenceWord<T>(aHi, bHi));
+}
+
 @inline export function laneExtremum<T, Max>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const lowDifference = (a | top) - (b & ~top);

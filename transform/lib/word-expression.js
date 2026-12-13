@@ -3,7 +3,7 @@ import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfil
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
-import { foldWordAverages } from "./word-average.js";
+import { foldWordNarrowing } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation } from "./float-words.js";
 import { fuseWordMaps, wordMapCounts, wordMapOffset } from "./word-map-fusion.js";
@@ -627,6 +627,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const tunedWordAverages = tunedByteRouting && target === "arm64";
     const wordAverages = (process.env["AS_SIMD_WORD_ROUNDED_AVERAGE"] ??
         (tunedWordAverages ? "1" : "0")) === "1" && source.text.includes("narrow");
+    const wordDifferences = process.env["AS_SIMD_WORD_ABS_DIFF"] === "1";
     const saturatingAdds = (process.env["AS_SIMD_WORD_SATURATING_ADDS"] ??
         (packedCore ? "1" : "0")) === "1";
     const signedSaturation = process.env["AS_SIMD_WORD_SIGNED_SATURATION"] ??
@@ -719,7 +720,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let fusedHalfwordStereoStores = false;
     let foldedWordAverages = false;
     for (const fn of functions) {
-        if (wordAverages && foldWordAverages(fn, injected, operation, laneMethod, call => wordShift(call, injected)))
+        if ((wordAverages || (wordDifferences && source.text.includes("narrow"))) &&
+            foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), wordAverages, wordDifferences))
             foldedWordAverages = true;
         if (recognizeStereo && statement) {
             const fused = fuseStereoStores(fn, injected, operation, stereoHelper, statement, stereoWordStores === "halfwords");
@@ -1235,6 +1237,28 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    if (wordDifferences && (method === "sub<i8>" || method === "sub<i16>")) {
+                        const [maximum, minimum] = expr.args;
+                        if (maximum instanceof CallExpression && minimum instanceof CallExpression &&
+                            maximum.args.length === 2 && minimum.args.length === 2) {
+                            const type = /^max<([iu](?:8|16))>$/.exec(laneMethod(maximum) ?? "")?.[1];
+                            const [a, b] = maximum.args, [c, d] = minimum.args;
+                            if (type?.slice(1) === method.slice(5, -1) && laneMethod(minimum) === `min<${type}>` &&
+                                a instanceof IdentifierExpression && b instanceof IdentifierExpression &&
+                                c instanceof IdentifierExpression && d instanceof IdentifierExpression &&
+                                ((a.text === c.text && b.text === d.text) || (a.text === d.text && b.text === c.text))) {
+                                const left = match(a, bindings);
+                                const right = left && match(b, bindings);
+                                if (!left || !right)
+                                    return;
+                                floats?.publish();
+                                const name = "w" + steps.length;
+                                steps.push(`const ${name}lo = ${prefix}.absoluteDifference<${type}>(${left}lo, ${left}hi, ${right}lo, ${right}hi); ` +
+                                    `const ${name}hi = ${prefix}.lane.take_hi();`);
+                                return name;
+                            }
+                        }
+                    }
                     const floating = floats && floatOperation(method);
                     const constructors = injected.includes("i16x8") && process.env["AS_SIMD_WORD_CONSTRUCTORS"] !== "0" && !bindings;
                     const dotWeights = (candidate) => candidate instanceof CallExpression

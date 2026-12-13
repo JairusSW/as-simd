@@ -13,11 +13,12 @@ function pureAddress(expr: Expression): boolean {
 
 type Method = (expr: CallExpression) => string | undefined;
 
-/** Replace widening midpoints before SIMD-free locals become boxed values. */
-export function foldWordAverages(
+/** Fold widened maps before SIMD-free locals become boxed values. */
+export function foldWordNarrowing(
   fn: FunctionDeclaration, injected: readonly string[], operation: Method, lane: Method, shift: Method,
+  averages: boolean, differences: boolean,
 ): boolean {
-  let changed = false;
+  let foldedAverage = false;
   const references = new Map<string, number>();
   walk(fn.body!, expr => {
     if (expr instanceof IdentifierExpression)
@@ -39,12 +40,12 @@ export function foldWordAverages(
       const store = expr instanceof CallExpression && operation(expr) === "store" && expr.args.length === 2 &&
         pureAddress(expr.args[0]) ? expr : undefined;
       const value = store ? store.args[1] : statement instanceof ReturnStatement ? statement.value : null;
-      const folded = value && matchAverage(value, aliases, references, lane, shift);
+      const folded = value && matchNarrowing(value, aliases, references, lane, shift, averages, differences);
       aliases.clear();
       if (!folded) continue;
       const { bytes, signed, rounding, inputs, used } = folded;
       const ns = bytes ? "i8x16" : "i16x8";
-      if (!injected.includes(ns) || ((signed || !rounding) && !injected.includes("v128"))) continue;
+      if (!injected.includes(ns) || (rounding !== undefined && (signed || !rounding) && !injected.includes("v128"))) continue;
       if (!block.statements.slice(index - used.size, index).every(stmt => used.has(stmt))) continue;
       const range = value!.range;
       const id = (name: string) => Node.createIdentifierExpression(name, range);
@@ -61,21 +62,28 @@ export function foldWordAverages(
             : Node.createIntegerLiteralExpression(i64_new(bias), range),
         ])])
         : value;
-      const average = adjust(call(ns, "avgr_u", inputs.map(adjust)));
-      if (store) store.args[1] = average;
-      else (statement as ReturnStatement).value = average;
+      const suffix = signed ? "s" : "u";
+      const result = rounding === undefined
+        ? call(ns, "sub", [
+          call(ns, "max_" + suffix, inputs),
+          call(ns, "min_" + suffix, inputs.map(input => id(input.text))),
+        ])
+        : adjust(call(ns, "avgr_u", inputs.map(adjust)));
+      if (store) store.args[1] = result;
+      else (statement as ReturnStatement).value = result;
       block.statements.splice(index - used.size, used.size);
       index -= used.size;
-      changed = true;
+      foldedAverage ||= rounding !== undefined;
     }
   });
-  return changed;
+  return foldedAverage;
 }
 
-function matchAverage(
+function matchNarrowing(
   expr: Expression,
   aliases: ReadonlyMap<string, { value: Expression; statement: VariableStatement }>,
   references: ReadonlyMap<string, number>, lane: Method, shift: Method,
+  averages: boolean, differences: boolean,
 ) {
   const reads = new Map<string, Set<IdentifierExpression>>();
   const used = new Set<Node>();
@@ -101,27 +109,40 @@ function matchAverage(
     const op = call(expr);
     return op && op.args.length === 2 && lane(op) === method ? op.args : undefined;
   };
+  function operands(terms: Expression[], part: string) {
+    const left = call(terms[0]), right = call(terms[1]);
+    if (!left || !right || left.args.length !== 1 || right.args.length !== 1) return;
+    const [a] = left.args, [b] = right.args;
+    const signed = lane(left) === `extend_${part}<i${width}>`;
+    const extend = `extend_${part}<${signed ? "i" : "u"}${width}>`;
+    if (lane(left) !== extend || lane(right) !== extend ||
+        !(a instanceof IdentifierExpression) || !(b instanceof IdentifierExpression)) return;
+    return { a, b, signed };
+  }
   function half(expr: Expression, part: string) {
-    const divided = call(expr);
-    if (!divided || shift(divided) !== `shr<${signedness}${wide}>` || !one(divided.args[1])) return;
-    const sum = pair(divided.args[0], `add<i${wide}>`);
+    const outer = call(expr);
+    if (!outer) return;
+    if (differences && signedness === "u" && lane(outer) === `abs<i${wide}>` && outer.args.length === 1) {
+      // The widest difference is 2^width - 1. Both the wide abs and
+      // unsigned narrow are exact for either signedness of the inputs.
+      const terms = pair(outer.args[0], `sub<i${wide}>`);
+      const inputs = terms && operands(terms, part);
+      if (inputs) return { ...inputs, rounding: undefined };
+      return;
+    }
+    if (!averages || shift(outer) !== `shr<${signedness}${wide}>` || !one(outer.args[1])) return;
+    const sum = pair(outer.args[0], `add<i${wide}>`);
     if (!sum) return;
     const bias = call(sum[1]);
     const rounding = bias?.args.length === 1 && lane(bias) === `splat<i${wide}>` && one(bias.args[0]);
     const terms = rounding ? pair(sum[0], `add<i${wide}>`) : sum;
-    if (!terms) return;
-    const left = call(terms[0]), right = call(terms[1]);
-    const extend = `extend_${part}<${signedness}${width}>`;
-    if (!left || !right || lane(left) !== extend || lane(right) !== extend ||
-        left.args.length !== 1 || right.args.length !== 1) return;
-    const [a] = left.args, [b] = right.args;
-    if (!(a instanceof IdentifierExpression) || !(b instanceof IdentifierExpression)) return;
-    return { a, b, rounding: !!rounding };
+    const inputs = terms && operands(terms, part);
+    return inputs && inputs.signed === signed ? { ...inputs, rounding: !!rounding } : undefined;
   }
   const low = half(root.args[0], "low"), high = half(root.args[1], "high");
-  if (!low || !high || low.rounding !== high.rounding ||
+  if (!low || !high || low.rounding !== high.rounding || low.signed !== high.signed ||
       !((low.a.text === high.a.text && low.b.text === high.b.text) ||
         (low.a.text === high.b.text && low.b.text === high.a.text))) return;
   if ([...reads].some(([name, uses]) => references.get(name) !== uses.size + 1)) return;
-  return { bytes, signed, rounding: low.rounding, inputs: [low.a, low.b], used };
+  return { bytes, signed: low.signed, rounding: low.rounding, inputs: [low.a, low.b], used };
 }
