@@ -3,9 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [dir] = process.argv.slice(2);
+const [dir, ...selected] = process.argv.slice(2);
+assert.ok(dir && (selected.length === 0 || selected.length === 2), "usage: check.mjs DIR [CONTROL CANDIDATE]");
+const names = selected.length ? selected : ["plain", "current", "gp", "mixed", "packed32", "layout"];
 const hashes = new Set();
-const variants = await Promise.all(["plain", "current", "gp", "mixed", "packed32", "layout"].map(async name => {
+const variants = await Promise.all(names.map(async name => {
   const wasm = readFileSync(join(dir, "dtoa-" + name + ".wasm"));
   hashes.add(createHash("sha256").update(wasm).digest("hex"));
   const { instance } = await WebAssembly.instantiate(wasm, {
@@ -59,12 +61,12 @@ for (let i = 0; i < 50000; i++) {
   seed = BigInt.asUintN(64, seed * 0x5851f42d4c957f2dn + 0x14057b7ef767814fn);
   check(fromBits(seed));
 }
-const current = variants.find(([name]) => name === "current")[2];
-const layout = variants.find(([name]) => name === "layout")[2];
+const [current, layout] = selected.length ? variants :
+  ["current", "layout"].map(name => variants.find(([variant]) => variant === name));
 for (const value of [-123.0123456789101, 98.01234567891013, 19.512341234, 100.5111111111112]) {
   for (let available = 16; available <= 56; available++) {
-    assert.deepEqual(layout(value, available), current(value, available), value + " with " + available + " bytes");
+    assert.deepEqual(layout[2](value, available), current[2](value, available), value + " with " + available + " bytes");
   }
 }
 console.log("All binary64 formatter outputs matched across exponent boundaries and 50,000 random bit patterns.");
-console.log("The decimal layout preserved destination bytes and partial writes before bounds traps.");
+console.log("The two compared formatters wrote identical destination bytes, including partial writes before bounds traps.");

@@ -43,6 +43,23 @@ traps against the existing formatter. [V8 mixed](../../results/hub-json-float-no
 [JavaScriptCore mixed](../../results/hub-json-float-bun-mixed-forward.jsonl),
 [Wago forward](../../results/hub-json-float-wago-forward.jsonl).
 
+## Final decimal digit
+
+`AS_SIMD_XJB_DECIMAL_CARRY=1` specializes the final digit's high-word
+multiply-add by ten in the recognized xjb-as sources. It uses two
+32-bit limbs with one carry between them and preserves the exact
+unsigned 64-bit result. The transform checks the sources and rewrites
+both matching calls in the binary64 formatter. This option is an
+experiment with performance measurements pending. Both typed Lottie
+layouts matched the control in V8 and JavaScriptCore. On Wago ARM64
+revision `40aa8e2f`, the candidate still exhausted GP registers when
+compiling Lottie's serializer with RailIR and X8 pinning disabled.
+
+```sh
+npm run build:transform
+sh corpora/json-as/float-digits/build-carry.sh
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and a sibling json-as checkout with dependencies

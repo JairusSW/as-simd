@@ -6,6 +6,7 @@ import { schedulePackedJsonStrings } from "./packed-json-strings.js";
 import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-words.js";
 import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
+import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
 import { packPoly1305Words } from "./poly1305-words.js";
 import { packChaChaStream } from "./chacha20-stream.js";
 import { prepareChaChaPoly } from "./chacha20-poly1305.js";
@@ -84,6 +85,10 @@ export default class AsSimdTransform extends Transform {
         !options.sharedMemory && !options.globalAliases?.size;
     const canSpecialize = privateMemory && options.hasFeature(Feature.Simd);
     const speedProfile = options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;
+    if (privateMemory && speedProfile && process.env["AS_SIMD_XJB_DECIMAL_CARRY"] === "1" &&
+        specializeXjbDecimalCarry(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+      console.error("[as-simd] specialized the final xjb-as decimal digit");
+    }
     const polyWords = process.env["AS_SIMD_POLY1305_WORDS"] ?? (speedProfile && armJs ? "1" : "0");
     const chachaStream = process.env["AS_SIMD_CHACHA20_STREAM"] ?? (speedProfile && armJs ? "1" : "0");
     const bulkMemory = options.hasFeature(Feature.BulkMemory);
