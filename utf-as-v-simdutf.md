@@ -306,6 +306,12 @@ Twitter JSON stayed within 1%. The capture measured the Wasm pair
 directly. The native simdutf rates above come from separate captures.
 [Paired results and reproduction](corpora/utf-as/fixed-width#collecting-continuation-flags-in-simd).
 
+Looking up two mixed-width groups ahead reduced complete-document
+throughput across the three runtimes. Deferring surrogate arithmetic
+kept complete-document geometric means within 1.2% of the production
+decoder and saved 54 Wasm bytes. Both alternatives remain experimental.
+[Decoder dispatch measurements](corpora/utf-as/fixed-width#pairing-mixed-width-table-decodes).
+
 ### UTF without Wasm SIMD on Apple M4 Max
 
 The opt-in packed SWAR schedule transcodes four supplementary

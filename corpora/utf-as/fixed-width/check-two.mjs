@@ -37,14 +37,17 @@ function observe(api, input, src, dst, mutation) {
   const region = new Uint8Array(api.memory.buffer, end - 16384, 16384);
   const bytes = new Uint8Array(api.memory.buffer);
   const table = new DataView(api.memory.buffer);
-  const entry = Number(api.UTF8_BIG_INDEX_PTR.value) + 2 * 0xaaa;
-  const shuffle = Number(api.SHUF_UTF8_PTR.value) + 16 * 63;
+  const mask = typeof mutation === "object" ? mutation.mask : 0xaaa;
+  const kind = typeof mutation === "object" ? mutation.kind : mutation;
+  const entry = Number(api.UTF8_BIG_INDEX_PTR.value) + 2 * mask;
   const savedEntry = table.getUint16(entry, true);
+  const shuffle = Number(api.SHUF_UTF8_PTR.value) + 16 * (savedEntry & 255);
   const savedRow = bytes.slice(shuffle, shuffle + 16);
   region.fill(0xb9);
   bytes.set(input.subarray(0, end - src), src);
-  if (mutation === "entry") table.setUint16(entry, 0x0cd1, true);
-  if (mutation === "row") bytes[shuffle] = 5;
+  if (kind === "entry") table.setUint16(entry, 0x0cd1, true);
+  if (kind === "length") table.setUint16(entry, (17 << 8) | (savedEntry & 255), true);
+  if (kind === "row") bytes[shuffle] = 5;
   let returned, trapped = false;
   try {
     returned = api.utf8_to_utf16le(src, input.length, dst);
@@ -65,7 +68,7 @@ function compare(input, srcBack, dstBack, mutation) {
     return observe(api, input, end - srcBack, dst, mutation);
   });
   for (const [i, result] of results.slice(1).entries())
-    assert.deepEqual(result, results[0], profiles[1 + i] + " " + srcBack + "/" + dstBack + "/" + mutation);
+    assert.deepEqual(result, results[0], profiles[1 + i] + " " + srcBack + "/" + dstBack + "/" + JSON.stringify(mutation));
 }
 
 const data = Buffer.from("ПриветмирЗдравствуй".repeat(9));
@@ -89,6 +92,23 @@ if (selection.length) {
       compare(mixed, 7001, 4003);
     }
     mixed[offset] = point;
+  }
+}
+if (profiles.includes("pair-plan")) {
+  const mixed = Buffer.from("界aé好 xyê文-ü世界Z".repeat(23));
+  const maskAt = start => {
+    let mask = 0;
+    for (let i = 0; i < 12; ++i) if ((mixed[start + i + 1] & 0xc0) !== 0x80) mask |= 1 << i;
+    return mask;
+  };
+  const table = new DataView(variants[0].memory.buffer);
+  const base = Number(variants[0].UTF8_BIG_INDEX_PTR.value);
+  const first = maskAt(0);
+  const step = table.getUint16(base + 2 * first, true) >> 8;
+  for (const mask of [first, maskAt(step)]) {
+    assert.ok(mask !== 0xaaa && mask !== 0x924 && mask !== 0xfff);
+    assert.ok((table.getUint16(base + 2 * mask, true) & 255) < 145);
+    for (const kind of ["entry", "row", "length"]) compare(mixed, 7001, 4003, { mask, kind });
   }
 }
 console.log("Decoder schedules matched Node and preserved permissive results, scratch writes, mutable tables and traps.");

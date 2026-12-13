@@ -1,3 +1,4 @@
+import { type UtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import { type UtfBmpSchedule, type UtfEncodeSchedule } from "./utf-supplementary-encode.js";
 import { Parser } from "assemblyscript/dist/assemblyscript.js";
 export type SupplementaryPacking = "packed" | "dot" | "hybrid" | "hybrid-dot" | "half" | "words";
@@ -5,4 +6,4 @@ export declare const wordCodePoints = "\n@inline function __asSimdUtfWordPoints(
 export type SupplementaryGroup = "pair" | "pair-mixed" | "pair-interleave";
 export type UtfFixedWidth = "reuse" | "reload" | "two" | "two-mixed" | "two-window" | "two-window-mixed" | "two-window-probe";
 export type ContinuationSchedule = "words" | "mixed" | "loads" | "mixed-loads" | "gate" | "load-gate" | "adaptive" | "pairwise" | "pairwise-mixed" | "pairwise-dot" | "pairwise-adaptive" | "pairwise-gated";
-export declare function scheduleSupplementaryUtf(parser: Parser, placement?: "entry" | "reentry" | "adaptive" | "fused" | "probe" | "off", fixedWidth?: UtfFixedWidth, packing?: SupplementaryPacking, continuation?: ContinuationSchedule, encode?: UtfEncodeSchedule, paired?: SupplementaryGroup, bmpEncode?: UtfBmpSchedule, encodeMasks?: "expose" | "fused", bmpSingle?: boolean): boolean;
+export declare function scheduleSupplementaryUtf(parser: Parser, placement?: "entry" | "reentry" | "adaptive" | "fused" | "probe" | "off", fixedWidth?: UtfFixedWidth, packing?: SupplementaryPacking, continuation?: ContinuationSchedule, encode?: UtfEncodeSchedule, paired?: SupplementaryGroup, bmpEncode?: UtfBmpSchedule, encodeMasks?: "expose" | "fused", bmpSingle?: boolean, decodeDispatch?: UtfDecodeDispatch): boolean;

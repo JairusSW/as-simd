@@ -275,6 +275,62 @@ For the adaptive capture, pass only `cont-pairwise-adaptive` as the
 candidate in the measurement and report commands. Extract either
 archive and point the reporter at its results directory to replay it.
 
+## Pairing mixed-width table decodes
+
+`AS_SIMD_UTF_DECODE_DISPATCH=plan` looks up two consecutive decode
+descriptors before writing either group. `loads` also reads both
+input vectors ahead of the stores. `pack` combines the two stores
+when each group produces four UTF-16 units. The guard checks input
+bounds and keeps the paired stores clear of the input and both live
+lookup tables. The ordered decoder handles supplementary table rows,
+malformed descriptors and short windows.
+
+`table-compact` keeps the original dispatch and delays supplementary
+arithmetic until the surrogate mask is nonzero. It packs the two
+payload fields and fixed surrogate tags with bitwise OR.
+`table-shared` also shares a shuffle across the three table cases and
+rejects an invalid table index before reading a shuffle row. These
+table variants preserve the original load and store order.
+
+Geometric means on the seven complete JSON and HTML documents compare
+each candidate with the production decoder on M4 Max.
+
+| Schedule | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Two descriptors | 0.986× | 0.974× | 0.931× |
+| Two input loads | 0.979× | 0.973× | 0.946× |
+| Coupled narrowing and store | 0.951× | 0.984× | 0.922× |
+| Deferred surrogate arithmetic | 1.005× | 0.996× | 0.988× |
+| Shared table shuffle | 0.997× | 0.982× | 0.969× |
+
+The shipped decoder keeps its previous dispatch. The table variants
+save 54 and 92 Wasm bytes, respectively, across all three runtime
+profiles. The Wago and JS checks compare whole documents against Go
+and the host decoders. The differential fixture also mutates the
+first and second lookup entries, changes the shuffle rows, and
+compares malformed results, overlap and writes before traps.
+The captures ran on AC with an active VM, Docker and indexing.
+[Pairing samples](paired-dispatch-arm64.tar.gz).
+[Table-dispatch samples](table-dispatch-arm64.tar.gz).
+
+Use the same commands as for continuation masks with these profiles.
+
+```sh
+npm run build:transform
+arch=arm64
+for engine in v8 jsc wago; do
+  node corpora/utf-as/fixed-width/build.mjs "$arch" "$engine" \
+    plain cont-default pair-plan pair-loads pair-pack table-compact table-shared
+done
+node corpora/utf-as/fixed-width/build.mjs "$arch" v8 pair-test
+export UTF_FIXED_BASELINE=cont-default
+```
+
+For the paired capture use `plain pair-plan pair-loads pair-pack`
+as the candidates. For the table capture use
+`table-compact table-shared`. Extract either archive and give
+`report.mjs` the resulting directory.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and utf-as revision

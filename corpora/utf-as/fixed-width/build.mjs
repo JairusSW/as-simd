@@ -109,13 +109,14 @@ const variants = new Map([
   ["ascii-long", source.replace(before, ascii(true) + before)],
   ["ascii-head", source.replace(before, ascii(false) + before)],
 ]);
-function compile(entry, profile, transform, fixed = "0", supplementary = "0", continuation = "0") {
+function compile(entry, profile, transform, fixed = "0", supplementary = "0", continuation = "0", decodeDispatch = "0") {
   const args = [entry, "--config", "none", "--enable", "simd", "--exportRuntime", "-O3",
     ...(transform ? ["--transform", "as-simd"] : []), "-o", profileDir + "/" + profile + ".wasm"];
   execFileSync(root + "/node_modules/.bin/asc", args, { cwd: dir, stdio: "inherit", env: {
     ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
     ...(supplementary === "default" ? {} : { AS_SIMD_UTF_SUPPLEMENTARY: supplementary }),
     AS_SIMD_UTF_FIXED_WIDTH: fixed,
+    AS_SIMD_UTF_DECODE_DISPATCH: decodeDispatch,
     ...(continuation === "default" ? {} : { AS_SIMD_UTF_CONTINUATION: continuation }),
   } });
 }
@@ -155,6 +156,25 @@ for (const profile of maskProfiles) {
 for (const mode of ["default", "pairwise", "pairwise-mixed", "pairwise-dot", "pairwise-adaptive"]) {
   const profile = "cont-" + mode;
   if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", mode);
+}
+const decodePairProfiles = ["pair-plan", "pair-loads", "pair-pack"];
+for (const profile of decodePairProfiles) {
+  if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", "default", profile.slice(5));
+}
+const decodeTableProfiles = ["table-compact", "table-shared"];
+for (const profile of decodeTableProfiles) {
+  if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", "default", profile);
+}
+if (selected.includes("pair-test")) {
+  writeFileSync(dir + "/pair-observe.ts", prefix +
+    'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
+  compile("pair-observe.ts", "observe-pair-control", true, "0", "default", "default");
+  for (const profile of decodePairProfiles)
+    compile("pair-observe.ts", "observe-" + profile, true, "0", "default", "default", profile.slice(5));
+  for (const profile of decodeTableProfiles)
+    compile("pair-observe.ts", "observe-" + profile, true, "0", "default", "default", profile);
+  execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir,
+    "pair-control", ...decodePairProfiles, ...decodeTableProfiles], { stdio: "inherit" });
 }
 if (selected.includes("mask-default")) {
   compile("installed.ts", "mask-default", true, "0", twoSupplementary, "default");

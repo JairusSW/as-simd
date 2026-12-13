@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { scheduleUtfDecodeDispatch } from "./utf-decode-dispatch.js";
 import { scheduleUtfEncodeMasks, scheduleUtfBmpEncode, scheduleUtfSupplementaryEncode } from "./utf-supplementary-encode.js";
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 const path = "~lib/utf-as/assembly/utf/";
@@ -403,7 +404,7 @@ function __asSimdUtfTwoDispatch(): void {
 }
 `;
 }
-export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true) {
+export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth, packing, continuation, encode, paired, bmpEncode, encodeMasks, bmpSingle = true, decodeDispatch) {
     const files = new Map(parser.sources
         .filter(source => source.internalPath.startsWith(path))
         .map(source => [source.internalPath.slice(path.length), source]));
@@ -416,8 +417,10 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     const encoded = encode !== undefined && scheduleUtfSupplementaryEncode(parser, owner, encode);
     const bmp = bmpEncode !== undefined && scheduleUtfBmpEncode(parser, owner, bmpEncode, bmpSingle);
     const masks = encodeMasks !== undefined && scheduleUtfEncodeMasks(parser, owner, encodeMasks === "expose");
-    if (placement === "off" && !fixedWidth && !continuation)
-        return bmp || encoded || masks;
+    if (placement === "off" && !fixedWidth && !continuation) {
+        const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
+        return pairedDecode || bmp || encoded || masks;
+    }
     const decoder = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "utf8_to_utf16le");
     if (!(decoder instanceof FunctionDeclaration) || !(decoder.body instanceof BlockStatement))
         return false;
@@ -518,5 +521,7 @@ export function scheduleSupplementaryUtf(parser, placement = "entry", fixedWidth
     }
     if (supplementary)
         owner.statements.push(...declarations.slice(0, helperCount));
+    if (decodeDispatch !== undefined)
+        scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
     return true;
 }
