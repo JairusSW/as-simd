@@ -310,6 +310,7 @@ export default class AsSimdTransform extends Transform {
       if (engine === "v8" && fallback.automaticWordStores) this.wordScratchPreset = "1";
     }
     if (fallback.privateWordScratch) this.wordScratchPreset = "private";
+    if (privateMemory && fallback.packedStoreScratch) this.wordScratchPreset ??= "private";
   }
 
   afterInitialize(program: Program): void {

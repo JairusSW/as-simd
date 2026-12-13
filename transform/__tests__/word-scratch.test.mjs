@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import binaryen from "assemblyscript/binaryen";
 import { localizeWordScratch, privatizeWordScratch } from "../lib/word-scratch.js";
 
@@ -122,3 +123,14 @@ for (const candidate of [before, opts.emitBinary()]) {
   assert.equal(api.afterBranch(0), 39n);
 }
 console.log("Scratch privatization moved local pairs and preserved reads across calls and branches.");
+
+execFileSync("node_modules/.bin/asc", [
+  "corpora/applications/index.ts", "--config", "none", "--disable", "simd",
+  "--transform", "./transform", "-O3", "--noEmit",
+], {
+  env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8",
+    AS_SIMD_OPTIMIZE: "1", AS_SIMD_WORD_SCRATCH: "private", AS_SIMD_INLINE_WORDS: "1",
+    AS_SIMD_WORD_BYTE_COUNTS: "direct" },
+  stdio: "inherit",
+});
+console.log("Scratch privatization compiles with already-inline packed-count helpers.");

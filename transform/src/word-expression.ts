@@ -546,7 +546,8 @@ export function lowerWordExpressions(
   countWordMaps: boolean | "private" = false,
   defaultPairwisePopcount = false,
   stereoWordStores: false | "all" | "halfwords" = false,
-): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean } {
+): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
+  packedStoreScratch: boolean } {
   const reserved = new Set([
     ...injected,
     "usize",
@@ -636,7 +637,8 @@ export function lowerWordExpressions(
       )
         shadowed = true;
     });
-  if (shadowed) return { helpers: [], automaticWordStores: false, fusedWordMaps: false, privateWordScratch: false };
+  if (shadowed) return { helpers: [], automaticWordStores: false, fusedWordMaps: false,
+    privateWordScratch: false, packedStoreScratch: false };
   const wordOffset = (expr: Expression): number | undefined => {
     if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression)) return undefined;
     const offset = i64_to_f64(expr.value);
@@ -697,6 +699,9 @@ export function lowerWordExpressions(
   const engine = process.env["AS_SIMD_ENGINE"];
   const tunedByteRouting = speedBuild && (target === "arm64" || target === "x64") &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
+  const tunePackedStores = tunedByteRouting && target === "arm64" &&
+    process.env["AS_SIMD_WORD_SCRATCH"] === undefined && process.env["AS_SIMD_PACKED_STORE_SCRATCH"] !== "0";
+  let packedStoreScratch = false;
   const tunedMultiplyRouting = tunedByteRouting && (engine === "wago" || (target === "arm64" && engine === "jsc"));
   const routingMode = process.env["AS_SIMD_WORD_BYTE_ROUTING"] ??
     (tunedMultiplyRouting ? "mul" : tunedByteRouting ? "1" : "0");
@@ -1817,6 +1822,7 @@ export function lowerWordExpressions(
         mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction,
           result, signedSaturation: mapSignedSaturation });
       if (store && automaticHelpers && expandedVectorHelper) automaticWordStores = true;
+      if (tunePackedStores && store && vectorOps) packedStoreScratch = true;
     };
     if (declarations && statement && fn.body instanceof BlockStatement) {
       const candidates = new Map<string, WordLocal>();
@@ -1913,10 +1919,13 @@ export function lowerWordExpressions(
   const privateWordScratch = privatePopcountScratch || privateStereoScratch || privateAverageScratch ||
     privateStateScratch || (countWordMaps === "private" && fusedWordMapCount) ||
     [...privateScratchHelpers].some(key => helpers.has(key));
+  packedStoreScratch &&= !automaticWordStores && !mapDefinitions.length;
   const inlineAll = inlineHelpers === "all" ||
-    (privateWordScratch && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
+    ((privateWordScratch || packedStoreScratch) && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
   return {
-    helpers: [...(inlineAll ? definitions.map((definition) => "@inline " + definition) : definitions),
+    helpers: [...(inlineAll
+      ? definitions.map(definition => definition.startsWith("@inline ") ? definition : "@inline " + definition)
+      : definitions),
       ...mapDefinitions, ...(fusedStereoStores ? [
         `@inline function ${stereoHelper}(d: usize, e: usize, a: usize, b: usize, oddFirst: bool, ` +
         `laneFirst: bool, laneSecond: bool): void { ${prefix}.splitStereoWords(d, e, a, b, oddFirst, laneFirst, laneSecond); }`,
@@ -1928,5 +1937,6 @@ export function lowerWordExpressions(
     automaticWordStores,
     fusedWordMaps: mapDefinitions.length > 0,
     privateWordScratch,
+    packedStoreScratch,
   };
 }

@@ -295,6 +295,8 @@ export default class AsSimdTransform extends Transform {
         }
         if (fallback.privateWordScratch)
             this.wordScratchPreset = "private";
+        if (privateMemory && fallback.packedStoreScratch)
+            this.wordScratchPreset ??= "private";
     }
     afterInitialize(program) {
         if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))

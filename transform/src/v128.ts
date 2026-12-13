@@ -73,11 +73,13 @@ export function injectPortableVectors(
   countWordMaps: boolean | "private" = false,
   defaultPairwisePopcount = false,
   stereoWordStores: false | "all" | "halfwords" = false,
-): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean } {
+): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
+  packedStoreScratch: boolean } {
   let rewritten = 0;
   let automaticWordStores = false;
   let fusedWordMaps = false;
   let privateWordScratch = false;
+  let packedStoreScratch = false;
   const sources = parser.sources.filter(
     (source) =>
       !(
@@ -265,6 +267,7 @@ export function injectPortableVectors(
       automaticWordStores ||= lowered.automaticWordStores;
       fusedWordMaps ||= lowered.fusedWordMaps;
       privateWordScratch ||= lowered.privateWordScratch;
+      packedStoreScratch ||= lowered.packedStoreScratch;
       if (helpers.length) {
         if (process.env["AS_SIMD_REUSE_LOADS"] !== "0")
           reuseLoopLoads(source, alias, helpers.length, (text) =>
@@ -329,7 +332,7 @@ export function injectPortableVectors(
     );
     rewritten++;
   }
-  return { rewritten, automaticWordStores, fusedWordMaps, privateWordScratch };
+  return { rewritten, automaticWordStores, fusedWordMaps, privateWordScratch, packedStoreScratch };
 }
 
 function returnsVectorArray(program: Program, type: Type | null, defaults: Map<Element, string>): boolean {

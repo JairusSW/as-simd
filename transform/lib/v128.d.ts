@@ -9,5 +9,6 @@ export declare function injectPortableVectors(parser: Parser, injectV128: boolea
     automaticWordStores: boolean;
     fusedWordMaps: boolean;
     privateWordScratch: boolean;
+    packedStoreScratch: boolean;
 };
 export declare function initializeVectorDefaults(program: Program, baseDir: string, accessors: FieldAccessors): void;

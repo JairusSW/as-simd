@@ -35,6 +35,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
     let automaticWordStores = false;
     let fusedWordMaps = false;
     let privateWordScratch = false;
+    let packedStoreScratch = false;
     const sources = parser.sources.filter((source) => !(source.internalPath.startsWith(libraryPrefix) &&
         Object.hasOwn(libraryFiles, source.internalPath.slice(libraryPrefix.length))) && !isAsSimdSource(source.normalizedPath, baseDir));
     const entry = sources.find((source) => source.sourceKind === 1);
@@ -154,6 +155,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             automaticWordStores ||= lowered.automaticWordStores;
             fusedWordMaps ||= lowered.fusedWordMaps;
             privateWordScratch ||= lowered.privateWordScratch;
+            packedStoreScratch ||= lowered.packedStoreScratch;
             if (helpers.length) {
                 if (process.env["AS_SIMD_REUSE_LOADS"] !== "0")
                     reuseLoopLoads(source, alias, helpers.length, (text) => parseStatement(parser, text, source));
@@ -194,7 +196,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
         source.statements.unshift(parseImport(parser, `import { ${needed.join(", ")} } from "${specifier}";`, importOwner));
         rewritten++;
     }
-    return { rewritten, automaticWordStores, fusedWordMaps, privateWordScratch };
+    return { rewritten, automaticWordStores, fusedWordMaps, privateWordScratch, packedStoreScratch };
 }
 function returnsVectorArray(program, type, defaults) {
     let cls = type?.getClass();
