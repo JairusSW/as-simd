@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { maskedRecordSchedule, packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
@@ -103,6 +103,40 @@ function operation(expr) {
         property.expression.text === "v128")
         return property.property.text;
     return undefined;
+}
+function splitConditionalWordStores(fn, prefix, lane) {
+    let addresses = 0;
+    const vectorCall = (expr) => {
+        if (!(expr instanceof CallExpression))
+            return false;
+        const op = operation(expr);
+        return op === "load" || operations.has(op ?? "") || !!lane(expr);
+    };
+    walk(fn.body, node => {
+        if (!(node instanceof BlockStatement))
+            return;
+        for (const [index, statement] of node.statements.entries()) {
+            if (!(statement instanceof ExpressionStatement) || !(statement.expression instanceof CallExpression))
+                continue;
+            const call = statement.expression;
+            const [address, value, offset] = call.args;
+            if (operation(call) !== "store" || call.args.length > 3 ||
+                (offset && !(offset instanceof IntegerLiteralExpression)) ||
+                !(value instanceof TernaryExpression) || !vectorCall(value.ifThen) || !vectorCall(value.ifElse))
+                continue;
+            const range = statement.range;
+            const id = (name) => Node.createIdentifierExpression(name, range);
+            const local = prefix + "StoreAddress" + addresses++;
+            const type = Node.createNamedType(Node.createSimpleTypeName("usize", range), null, false, range);
+            const capture = Node.createVariableStatement(null, [
+                Node.createVariableDeclaration(id(local), null, 8, type, address, range),
+            ], range);
+            const store = (branch) => Node.createExpressionStatement(Node.createCallExpression(Node.createPropertyAccessExpression(id("v128"), id("store"), range), null, [id(local), branch, ...(offset ? [Node.createIntegerLiteralExpression(offset.value, offset.range)] : [])], range));
+            node.statements[index] = Node.createBlockStatement([
+                capture, Node.createIfStatement(value.condition, store(value.ifThen), store(value.ifElse), value.range),
+            ], range);
+        }
+    });
 }
 function wordLoadConstructor(expr) {
     const target = expr.expression;
@@ -1017,7 +1051,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
     const foldSaturatedBias = !observableScratch && source.text.includes("_sat") &&
         process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
+    const splitConditionalStores = !observableScratch && source.text.includes("?") &&
+        process.env["AS_SIMD_WORD_CONDITIONAL_STORES"] !== "0";
     for (const fn of functions) {
+        if (splitConditionalStores)
+            splitConditionalWordStores(fn, prefix, laneCall);
         if (foldSaturatedThreshold)
             foldWordSaturatedThresholds(fn, laneMethod);
         if (foldSaturatedBias)

@@ -20,6 +20,7 @@ import {
   PropertyAccessExpression,
   Source,
   Statement,
+  TernaryExpression,
   Token,
   VariableDeclaration,
   VariableStatement,
@@ -146,6 +147,43 @@ function operation(expr: Expression): string | undefined {
   )
     return property.property.text;
   return undefined;
+}
+
+function splitConditionalWordStores(fn: FunctionDeclaration, prefix: string, lane: LaneCall): void {
+  let addresses = 0;
+  const vectorCall = (expr: Expression): boolean => {
+    if (!(expr instanceof CallExpression)) return false;
+    const op = operation(expr);
+    return op === "load" || operations.has(op ?? "") || !!lane(expr);
+  };
+  walk(fn.body!, node => {
+    if (!(node instanceof BlockStatement)) return;
+    for (const [index, statement] of node.statements.entries()) {
+      if (!(statement instanceof ExpressionStatement) || !(statement.expression instanceof CallExpression)) continue;
+      const call = statement.expression;
+      const [address, value, offset] = call.args;
+      if (operation(call) !== "store" || call.args.length > 3 ||
+          (offset && !(offset instanceof IntegerLiteralExpression)) ||
+          !(value instanceof TernaryExpression) || !vectorCall(value.ifThen) || !vectorCall(value.ifElse)) continue;
+      const range = statement.range;
+      const id = (name: string) => Node.createIdentifierExpression(name, range);
+      const local = prefix + "StoreAddress" + addresses++;
+      const type = Node.createNamedType(Node.createSimpleTypeName("usize", range), null, false, range);
+      // Capture the address before the condition. The untaken arm must not
+      // load memory or execute calls, even when both arms produce packed words.
+      const capture = Node.createVariableStatement(null, [
+        Node.createVariableDeclaration(id(local), null, CommonFlags.Const, type, address, range),
+      ], range);
+      const store = (branch: Expression) => Node.createExpressionStatement(Node.createCallExpression(
+        Node.createPropertyAccessExpression(id("v128"), id("store"), range), null,
+        [id(local), branch, ...(offset ? [Node.createIntegerLiteralExpression(offset.value, offset.range)] : [])],
+        range,
+      ));
+      node.statements[index] = Node.createBlockStatement([
+        capture, Node.createIfStatement(value.condition, store(value.ifThen), store(value.ifElse), value.range),
+      ], range);
+    }
+  });
 }
 
 function wordLoadConstructor(expr: CallExpression) {
@@ -1112,7 +1150,10 @@ export function lowerWordExpressions(
     process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
   const foldSaturatedBias = !observableScratch && source.text.includes("_sat") &&
     process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
+  const splitConditionalStores = !observableScratch && source.text.includes("?") &&
+    process.env["AS_SIMD_WORD_CONDITIONAL_STORES"] !== "0";
   for (const fn of functions) {
+    if (splitConditionalStores) splitConditionalWordStores(fn, prefix, laneCall);
     if (foldSaturatedThreshold) foldWordSaturatedThresholds(fn, laneMethod);
     if (foldSaturatedBias) foldWordSaturatedBiases(fn, laneMethod);
     if (foldNibblePopcount)
