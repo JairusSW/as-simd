@@ -800,6 +800,29 @@ done
 For archive replay, extract the samples and pass each extracted suite
 directory to the reporter in place of the corresponding results directory.
 
+### Disjoint pairs in the three-tap SWAR loop
+
+`AS_SIMD_WORD_WINDOWS=pairs` first computes extrema for disjoint pairs of
+adjacent pixels. Each output then uses one of those extrema and its third
+pixel. Even output lanes use the current pair and odd output lanes use
+the next pair. The fast path carries a word and its pair extrema into
+the next iteration. It uses the existing full-span guard and ordered
+tail. The build checks unsigned byte filters, signed byte and halfword
+filters, and a shifted 32-bit minimum with live cursors. This schedule
+is opt-in pending a throughput comparison.
+
+```sh
+arch=arm64
+root=build/word-window-pairs
+input=build/twitter.min.json
+sh corpora/byte-windows/stream-swar.sh "$arch" build-pairs
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/byte-windows/wago.go
+sh corpora/byte-windows/stream-swar.sh "$arch" check-pairs "$input" "$root/wago-build/wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired SWAR extrema' -- \
+  sh corpora/byte-windows/stream-swar.sh "$arch" measure-pairs "$input" "$root/wago-build/wago"
+node corpora/byte-windows/report-native.mjs "$root/three" "$input" "$root/three/results" wide-swar-pairs
+```
+
 ## Reproduce
 
 Build from the repository root with the pinned compiler and payload described in the [corpus instructions](../README.md#build-the-24-standalone-programs). Substitute `arm64` for `x64` and a suitable receipt prefix for `hub` on the M4.

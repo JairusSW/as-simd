@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-pairs", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
@@ -46,6 +46,7 @@ for (const file of readdirSync(receipts)) {
       "wide-swar": ["native", "fallback", "packed", "hand", "tree", "seeded"],
       "wide-swar-borrow": ["native", "fallback", "packed", "hand", "borrow", "shift"],
       "wide-swar-stream": ["native", "control", "hand", "stream"],
+      "wide-swar-pairs": ["native", "control", "hand", "stream", "pairs"],
       "binary-morphology": ["native", "control", "hand", "one", "two", "four"],
       "native-binary-morphology": ["native", "control", "hand", "roll4", "stream4", "stream8", "mask4"],
       rows: ["plain", "hand", "current", "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"],

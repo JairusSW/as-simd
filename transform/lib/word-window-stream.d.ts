@@ -8,4 +8,4 @@ export type WordWindow = {
     start: number;
     taps: number;
 };
-export declare function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
+export declare function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement, paired?: boolean): WordStreamSetup[];

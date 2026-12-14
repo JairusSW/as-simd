@@ -615,6 +615,7 @@ export function lowerWordExpressions(
       wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
     : offsetSetting === "1";
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
+  const pairedWindows = windowMode === "pairs";
   const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
   const streamDefault = windowMode === undefined && streamArm;
@@ -634,7 +635,7 @@ export function lowerWordExpressions(
   let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
   let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
-  let streamWindows = (windowMode === "stream" || streamDefault) &&
+  let streamWindows = (windowMode === "stream" || pairedWindows || streamDefault) &&
     allowStream;
   let windows = windowMode === "1" || windowMode === "direct" ||
     windowMode === "wide-tree" || windowMode === "wide-load";
@@ -1114,7 +1115,7 @@ export function lowerWordExpressions(
         if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2) return;
         const window = widerWordWindow(call.args[1], injected, 3);
         return window && (!streamDefault || selectedStreamWindow(window, engine)) ? window : undefined;
-      }, definitions, statement) : [];
+      }, definitions, statement, pairedWindows) : [];
     const chooseSaturation = ({ bits, subtract }: { bits: number; subtract: boolean }) =>
       saturationSchedule ?? (bits === 8 || (engine === "wago" && subtract) ? "always" : "pair");
     if (streamSaturation && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseSaturation, call => {

@@ -7,27 +7,37 @@ root=build/word-window-stream
 round_bytes=4194304
 profiles="native control hand stream"
 asc=node_modules/.bin/asc
+case "$action" in
+  *-pairs) root=build/word-window-pairs; profiles="$profiles pairs" ;;
+esac
 
 case "$action" in
-  build)
-    for suite in three wide live; do
+  build|build-pairs)
+    suites="three wide live"
+    lowering="control hand stream"
+    if [ "$action" = build-pairs ]; then
+      suites="three live"
+      lowering="$lowering pairs"
+    fi
+    for suite in $suites; do
       case "$suite" in
-        three) src=index; hand=hand; set -- ;;
-        wide) src=wide; hand=wide-swar-hand; set -- --wide ;;
-        live) src=stream-swar-live; set -- --wide ;;
+        three) src=index; hand=hand ;;
+        wide) src=wide; hand=wide-swar-hand ;;
+        live) src=stream-swar-live ;;
       esac
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
         mkdir -p "$dir"
         "$asc" "corpora/byte-windows/$src.ts" --config none --enable simd -O3 --use HAND=0 --exportRuntime \
           -o "$dir/native.wasm"
-        for profile in control hand stream; do
+        for profile in $lowering; do
           input=$src
           schedule=0
           case "$profile:$suite" in
             hand:live) continue ;;
             hand:*) input=$hand ;;
             stream:*) schedule=stream ;;
+            pairs:*) schedule=pairs ;;
           esac
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_WINDOWS="$schedule" \
             "$asc" "corpora/byte-windows/$input.ts" --config none --disable simd -O3 --use HAND=0 \
@@ -35,11 +45,18 @@ case "$action" in
           wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
         done
         rg -q '__as_simd_wordsWindow[0-9]+' "$dir/stream.wat"
-        if [ "$suite" = live ]; then
-          node corpora/byte-windows/check-native.mjs "$@" "$dir/native.wasm" "$dir/control.wasm" "$dir/stream.wasm"
-        else
-          node corpora/byte-windows/check-native.mjs "$@" "$dir/native.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/stream.wasm"
+        set --
+        if [ "$suite" != three ]; then set -- --wide; fi
+        set -- "$@" "$dir/native.wasm" "$dir/control.wasm" "$dir/stream.wasm"
+        if [ "$suite" != live ]; then set -- "$@" "$dir/hand.wasm"; fi
+        if [ "$action" = build-pairs ]; then
+          if cmp -s "$dir/stream.wasm" "$dir/pairs.wasm"; then
+            echo "Expected the paired schedule to change $arch/$engine/$suite" >&2
+            exit 1
+          fi
+          set -- "$@" "$dir/pairs.wasm"
         fi
+        node corpora/byte-windows/check-native.mjs "$@"
       done
     done
     ;;
@@ -59,16 +76,22 @@ case "$action" in
       done
     done
     ;;
-  check|measure)
+  check|measure|check-pairs|measure-pairs)
     input=${3:?payload}
     wago=${4:?Wago window runner}
-    for suite in three wide; do
+    suites="three wide"
+    trial=stream
+    controls="native control hand"
+    case "$action" in
+      *-pairs) suites=three; trial=pairs; controls="$controls stream" ;;
+    esac
+    for suite in $suites; do
       out="$root/$suite/results"
       mkdir -p "$out"
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
         case "$engine" in v8) runtime=node ;; jsc) runtime=bun ;; esac
-        if [ "$action" = check ]; then
+        if [ "$action" = check ] || [ "$action" = check-pairs ]; then
           if [ "$engine" = wago ]; then
             AS_SIMD_WINDOW_SUITE="$suite" "$wago" "$dir" "$input" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 $profiles
           fi
@@ -81,10 +104,10 @@ case "$action" in
                 "$wago" "$dir" "$input" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 $profiles \
                 > "$out/$arch-$engine-$order-$size.jsonl"
             else
-              for base in native control hand; do
-                if [ "$order" = forward ]; then set -- "$base" stream; else set -- stream "$base"; fi
+              for base in $controls; do
+                if [ "$order" = forward ]; then set -- "$base" "$trial"; else set -- "$trial" "$base"; fi
                 "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" "$round_bytes" \
-                  > "$out/$arch-$engine-$base-to-stream-$order-$size.jsonl"
+                  > "$out/$arch-$engine-$base-to-$trial-$order-$size.jsonl"
               done
             fi
           done

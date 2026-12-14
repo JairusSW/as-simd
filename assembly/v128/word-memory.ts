@@ -436,6 +436,25 @@ export namespace FloatOps {
   return publishLanePair<T>(borrowExtremum<T, Max, ShiftMask>(aLo, bLo), borrowExtremum<T, Max, ShiftMask>(aHi, bHi));
 }
 
+@inline export function adjacentLanePairs<T, Max>(word: u64): u64 {
+  const shift = sizeof<T>() * 8;
+  const even: u64 = sizeof<T>() == 1 ? 0x00ff00ff00ff00ff :
+    sizeof<T>() == 2 ? 0x0000ffff0000ffff : 0x00000000ffffffff;
+  const sign: u64 = isSigned<T>() ? laneTop<T>() : 0;
+  const centered = word ^ sign;
+  const odd = (centered >> shift) & even;
+  const guard = (even << 1) & ~even;
+  // Each guard keeps the subtraction within a pair. Keep the difference
+  // only where the even lane is at least as large as the odd lane.
+  const difference = (centered | guard) - odd;
+  const ge = difference & guard;
+  const nonnegative = difference & (ge - (ge >> shift));
+  // Neither applying nor undoing a nonnegative difference can carry into
+  // another pair: the result is one of the two original centered lanes.
+  const result = isBoolean<Max>() ? odd + nonnegative : (centered - nonnegative) & even;
+  return result ^ (sign & even);
+}
+
 @inline function unsignedGreaterFlags(x: u64, bound: u64, top: u64): u64 {
   // Add the distance from the bound to the low-bit ceiling. The guard bit
   // carries exactly where the low bits exceed the bound's low bits.

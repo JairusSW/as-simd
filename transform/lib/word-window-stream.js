@@ -1,9 +1,5 @@
 import { wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
-function streamBody(window, helper, prefix, borrow) {
-    const { lane, laneBytes, max, start, taps } = window;
-    const ordering = max ? "bool" : "i32";
-    const combine = borrow ? `borrowExtremum<${lane}, ${ordering}, ${borrow}>` :
-        lane === "u8" ? `byteExtremum<${ordering}>` : `laneExtremum<${lane}, ${ordering}>`;
+function rollingSteps({ laneBytes, taps }, combine) {
     const sizes = [taps];
     while (sizes[0] > 1)
         sizes.unshift(Math.ceil(sizes[0] / 2));
@@ -21,7 +17,7 @@ function streamBody(window, helper, prefix, borrow) {
                 const bits = (sizes[level] - sizes[level - 1]) * laneBytes * 8;
                 const left = slot(level - 1, word), right = slot(level - 1, word + 1);
                 const shifted = bits === 64 ? right : `((${left} >> ${bits}) | (${right} << ${64 - bits}))`;
-                value = `${prefix}.${combine}(${left}, ${shifted})`;
+                value = `${combine}(${left}, ${shifted})`;
             }
             if (word < saved) {
                 seed.push(`let ${output} = ${value};`);
@@ -32,6 +28,39 @@ function streamBody(window, helper, prefix, borrow) {
             }
         }
     }
+    return { seed, loop, carry, lo: slot(levels, 0), hi: slot(levels, 1) };
+}
+function pairedSteps({ lane, laneBytes, max }, prefix, combine) {
+    const bits = laneBytes * 8;
+    const pair = `${prefix}.adjacentLanePairs<${lane}, ${max ? "bool" : "i32"}>`;
+    const even = laneBytes === 1 ? "0x00ff00ff00ff00ff" :
+        laneBytes === 2 ? "0x0000ffff0000ffff" : "0x00000000ffffffff";
+    const loop = [
+        "const middle = load<u64>(src, 8);",
+        "const next = load<u64>(src, 16);",
+        `const middlePairs = ${pair}(middle);`,
+        `const nextPairs = ${pair}(next);`,
+    ];
+    for (const [name, word, following, pairs, nextPairs] of [
+        ["lo", "word", "middle", "pairs", "middlePairs"],
+        ["hi", "middle", "next", "middlePairs", "nextPairs"],
+    ]) {
+        const joint = bits === 32 ? following : `((${word} >> ${2 * bits}) | (${following} << ${64 - 2 * bits}))`;
+        const singles = `((${word} & ~<u64>${even}) | (${joint} & ${even}))`;
+        const adjacent = `(${pairs} | (${pairs} >> ${bits}) | (${nextPairs} << ${64 - bits}))`;
+        loop.push(`const ${name} = ${combine}(${singles}, ${adjacent});`);
+    }
+    return { seed: ["let word = load<u64>(src);", `let pairs = ${pair}(word);`], loop,
+        carry: ["word = next;", "pairs = nextPairs;"], lo: "lo", hi: "hi" };
+}
+function streamBody(window, helper, prefix, borrow, paired) {
+    const { lane, laneBytes, max, start, taps } = window;
+    const ordering = max ? "bool" : "i32";
+    const operation = borrow ? `borrowExtremum<${lane}, ${ordering}, ${borrow}>` :
+        lane === "u8" ? `byteExtremum<${ordering}>` : `laneExtremum<${lane}, ${ordering}>`;
+    const combine = `${prefix}.${operation}`;
+    const { seed, loop, carry, lo, hi } = paired && taps === 3 && laneBytes <= 4
+        ? pairedSteps(window, prefix, combine) : rollingSteps(window, combine);
     return `
     function ${helper}(dst: usize, src: usize, blocks: u32): u32 {
       if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 8) return 0;
@@ -47,7 +76,7 @@ function streamBody(window, helper, prefix, borrow) {
       ${seed.join("\n")}
       while (dst != stop) {
         ${loop.join("\n")}
-        ${prefix}.write(dst, ${slot(levels, 0)}, ${slot(levels, 1)});
+        ${prefix}.write(dst, ${lo}, ${hi});
         ${carry.join("\n")}
         src += 16;
         dst += 16;
@@ -56,7 +85,7 @@ function streamBody(window, helper, prefix, borrow) {
     }
   `;
 }
-export function streamWordWindows(fn, prefix, borrow, match, definitions, statement) {
+export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired = false) {
     const result = [];
     for (const stream of wordStreamLoops(fn, 2)) {
         const window = match(stream.call);
@@ -64,7 +93,7 @@ export function streamWordWindows(fn, prefix, borrow, match, definitions, statem
             Math.floor(window.taps / 2) * window.laneBytes > 8)
             continue;
         const helper = `${prefix}Window${definitions.length}`;
-        definitions.push(streamBody(window, helper, prefix, borrow));
+        definitions.push(streamBody(window, helper, prefix, borrow, paired));
         result.push(wordStreamSetup(stream, [window.source], helper, statement));
     }
     return result;
