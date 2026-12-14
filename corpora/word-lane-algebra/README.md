@@ -55,6 +55,23 @@ loop has three allocation call sites. The fingerprint loop has
 eleven calls to an allocator or an allocating helper. The optimized
 loops have zero such calls.
 
+At 1 MiB, the four optimized kernels ran 57–292× faster than the
+previous allocating SIMD-free lowering across the three engines. Plain
+SIMD still led byte and PCM residuals and tag masks in all three.
+The fingerprint comparison on M4 Max follows. Rates are input MiB/s.
+
+| Engine | Optimized SWAR | Plain SIMD | SWAR / SIMD | SWAR / previous fallback |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 4,067 | 10,813 | 0.38× | 77.90× |
+| JavaScriptCore | 18,462 | 12,469 | 1.48× | 292.20× |
+| Wago | 6,683 | 10,231 | 0.65× | 150.22× |
+
+JavaScript compares the native and fallback baselines in separate paired
+runs. The host ran on AC with background desktop and VM activity.
+The archive includes both sizes, both module orders, host snapshots,
+per-kernel rates, source revisions, and input and module hashes.
+[Raw samples and comparison manifest](results/arm64-generic-unsigned.tar.gz).
+
 ```sh
 npm run build:transform
 sh corpora/word-lane-algebra/generic-unsigned.sh build
