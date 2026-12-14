@@ -293,11 +293,20 @@ The original paths handle shared memory and explicit scratch readers.
 packed loads. Both schedules are opt-in.
 [WebAssembly memory semantics](https://www.w3.org/TR/wasm-core/).
 
+On M4 Max, V8 TurboFan emits 13 GP/FP register-transfer `fmov`
+instructions in the complete quantizer with the existing optimizer.
+It emits nine with typed stores and one with typed loads and stores.
+These are static instruction counts. The listing is reproducible with
+the signal memory builds and `--register-transfers`.
+[Native instruction counts and Wasm hashes](results/arm64-signal-memory-codegen.json).
+
 ```sh
 for engine in v8 jsc wago; do
   sh corpora/float-formats/build-signal.sh arm64 "$engine" memory
 done
 root=build/float-formats/signal-memory
+node corpora/alu-mix/native-instructions.mjs --register-transfers \
+  "$root/arm64/v8/auto.wasm" "$root/arm64/v8/direct-store.wasm" "$root/arm64/v8/direct-memory.wasm"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar floating-point memory' -- \
   sh corpora/float-formats/measure.sh "$root/wago-build/wago" signal-memory

@@ -9,8 +9,15 @@ const flags = [
   "--no-wasm-lazy-compilation",
   "--print-wasm-code",
 ];
+const args = process.argv.slice(2);
+const registerTransfers = args.includes("--register-transfers");
+if (registerTransfers && process.arch !== "arm64")
+  throw Error("Register-transfer counting supports ARM64 V8 disassembly");
+const pathArgs = args.filter(arg => arg !== "--register-transfers");
+const gpRegister = /^(?:[wx]\d+|[wx]zr)$/;
+const floatRegister = /^[bhsdq]\d+$/;
 const modules = [];
-for (const path of process.argv.slice(2)) {
+for (const path of pathArgs) {
   const bytes = readFileSync(path);
   const m = b.readBinary(bytes);
   const names = new Map();
@@ -45,11 +52,21 @@ for (const path of process.argv.slice(2)) {
       counts[match[1]] = (counts[match[1]] ?? 0) + 1;
     if (!Object.keys(counts).length)
       throw Error("Missing instruction listing for " + name);
+    const transfers = { gpToFloat: 0, floatToGp: 0 };
+    if (registerTransfers) {
+      for (const [, dst, src] of section.matchAll(
+        /^0x\w+\s+[a-f\d]+\s+[a-f\d]+\s+fmov\s+(\w+),\s*(\w+)\s*$/gm,
+      )) {
+        if (floatRegister.test(dst) && gpRegister.test(src)) transfers.gpToFloat++;
+        if (gpRegister.test(dst) && floatRegister.test(src)) transfers.floatToGp++;
+      }
+    }
     functions.push({
       name,
       index,
       compiler: section.match(/^compiler: (\w+)$/m)[1],
       counts,
+      ...(registerTransfers ? { transfers } : {}),
     });
   }
   if (functions.length !== names.size)

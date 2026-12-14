@@ -1,0 +1,239 @@
+{
+  "asSimd": "48f18fdc443cf6d786d480946a1f0cb7303fcb3a",
+  "cpu": "Apple M4 Max",
+  "arch": "arm64",
+  "node": "v26.4.0",
+  "v8": "14.6.202.34-node.21",
+  "flags": [
+    "--no-liftoff",
+    "--no-wasm-lazy-compilation",
+    "--print-wasm-code"
+  ],
+  "modules": [
+    {
+      "profile": "auto",
+      "sha256": "98575fb534bd3d76d660d2f1fac1a80f6191d94c3ffabb25e93c91c5538476a6",
+      "functions": [
+        {
+          "name": "quantizeEnvelope32",
+          "index": 17,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 2,
+            "stp": 2,
+            "add": 7,
+            "sub": 2,
+            "ldur": 1,
+            "b": 2,
+            "mov": 5,
+            "ldr": 9,
+            "fmov": 13,
+            "fabs": 4,
+            "fsqrt": 4,
+            "fmul": 4,
+            "movi": 1,
+            "fmax": 4,
+            "fmin": 4,
+            "frintn": 4,
+            "lsr": 4,
+            "orr": 2,
+            "str": 7,
+            "ldurb": 1,
+            "cbnz": 2,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 1,
+            "nop": 1
+          },
+          "transfers": {
+            "gpToFloat": 9,
+            "floatToGp": 4
+          }
+        },
+        {
+          "name": "gridOverlap64",
+          "index": 19,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 1,
+            "stp": 2,
+            "add": 25,
+            "sub": 5,
+            "ldur": 1,
+            "movi": 2,
+            "b": 2,
+            "ldr": 30,
+            "frintp": 8,
+            "frintm": 8,
+            "fsub": 8,
+            "fneg": 8,
+            "frintz": 8,
+            "fmax": 8,
+            "str": 14,
+            "cbz": 3,
+            "mov": 4,
+            "ldurb": 1,
+            "cbnz": 2,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 1,
+            "nop": 1
+          },
+          "transfers": {
+            "gpToFloat": 0,
+            "floatToGp": 0
+          }
+        }
+      ]
+    },
+    {
+      "profile": "direct-store",
+      "sha256": "21eeee9dd47f4b6f59dcbd9feac496260009b6e57b5ef4625f074621301d9861",
+      "functions": [
+        {
+          "name": "quantizeEnvelope32",
+          "index": 17,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 2,
+            "stp": 2,
+            "add": 7,
+            "sub": 2,
+            "ldur": 1,
+            "b": 2,
+            "mov": 5,
+            "ldr": 9,
+            "lsr": 4,
+            "fmov": 9,
+            "fabs": 4,
+            "fsqrt": 4,
+            "fmul": 4,
+            "movi": 1,
+            "fmax": 4,
+            "fmin": 4,
+            "frintn": 4,
+            "str": 9,
+            "ldurb": 1,
+            "cbnz": 2,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 1,
+            "nop": 1
+          },
+          "transfers": {
+            "gpToFloat": 9,
+            "floatToGp": 0
+          }
+        },
+        {
+          "name": "gridOverlap64",
+          "index": 19,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 1,
+            "stp": 2,
+            "add": 25,
+            "sub": 5,
+            "ldur": 1,
+            "movi": 2,
+            "b": 2,
+            "ldr": 30,
+            "frintp": 8,
+            "frintm": 8,
+            "fsub": 8,
+            "fneg": 8,
+            "frintz": 8,
+            "fmax": 8,
+            "str": 14,
+            "cbz": 3,
+            "mov": 4,
+            "ldurb": 1,
+            "cbnz": 2,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 1,
+            "nop": 1
+          },
+          "transfers": {
+            "gpToFloat": 0,
+            "floatToGp": 0
+          }
+        }
+      ]
+    },
+    {
+      "profile": "direct-memory",
+      "sha256": "0c8af0221011beb8e22e49f1400d73558ad77a4177fa370eae18343dc9e4f93a",
+      "functions": [
+        {
+          "name": "quantizeEnvelope32",
+          "index": 17,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 2,
+            "stp": 2,
+            "add": 7,
+            "sub": 2,
+            "ldur": 1,
+            "b": 2,
+            "mov": 5,
+            "ldr": 13,
+            "fabs": 4,
+            "fsqrt": 4,
+            "fmul": 4,
+            "movi": 1,
+            "fmax": 4,
+            "fmov": 1,
+            "fmin": 4,
+            "frintn": 4,
+            "str": 9,
+            "ldurb": 1,
+            "cbnz": 2,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 1,
+            "nop": 1
+          },
+          "transfers": {
+            "gpToFloat": 1,
+            "floatToGp": 0
+          }
+        },
+        {
+          "name": "gridOverlap64",
+          "index": 19,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 1,
+            "stp": 2,
+            "add": 25,
+            "sub": 5,
+            "ldur": 1,
+            "movi": 2,
+            "b": 2,
+            "ldr": 22,
+            "frintp": 8,
+            "frintm": 8,
+            "fsub": 8,
+            "fneg": 8,
+            "frintz": 8,
+            "fmax": 8,
+            "str": 14,
+            "cbz": 3,
+            "mov": 4,
+            "ldurb": 1,
+            "cbnz": 2,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 1,
+            "nop": 1
+          },
+          "transfers": {
+            "gpToFloat": 0,
+            "floatToGp": 0
+          }
+        }
+      ]
+    }
+  ]
+}
