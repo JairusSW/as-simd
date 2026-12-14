@@ -30,27 +30,39 @@ function mix(vector, scalar) {
         return [...vector.slice(first, end), line];
     });
 }
-function groupSchedule(chacha, step, serial) {
+function groupSchedule(chacha, auth, serial, groups) {
     const [columns, diagonals] = chacha.rounds;
-    const cipher = serial ? [...columns, ...diagonals] : [
-        ...mix(columns, step),
-        ...diagonals,
-        "if (round < 6) {", ...step, "}",
-    ];
+    const { step, pairStep } = auth;
+    const round = (count, body) => [`for (let round = 0; round < ${count}; ++round) {`, ...body, "}"];
+    let work;
+    if (serial) {
+        work = [...round(10, [...columns, ...diagonals]), "for (let block = 0; block < 16; ++block) {", ...step, "}"];
+    }
+    else if (groups === "split") {
+        work = [...round(6, [...mix(columns, step), "{", ...mix(diagonals, step), "}"]),
+            ...round(4, [...mix(columns, step), ...diagonals])];
+    }
+    else if (groups === "pair") {
+        work = [...round(8, mix([...columns, ...diagonals], pairStep)), ...round(2, [...columns, ...diagonals])];
+    }
+    else {
+        work = round(10, [
+            ...mix(columns, step),
+            ...diagonals,
+            "if (round < 6) {", ...step, "}",
+        ]);
+    }
     return [
         "const out = outBuf + offset;",
         "const payload = inBuf + offset;",
         "const counter = <i32>(start + (offset >> 6));",
         ...chacha.load,
-        "for (let round = 0; round < 10; ++round) {",
-        ...cipher,
-        "}",
-        ...(serial ? ["for (let block = 0; block < 16; ++block) {", ...step, "}"] : []),
+        ...work,
         ...chacha.save,
     ];
 }
-function openKernel(chacha, mode, factorWrap) {
-    const auth = poly1305Schedule(factorWrap);
+function openKernel(chacha, mode, factorWrap, groups) {
+    const auth = poly1305Schedule(factorWrap, mode !== "serial" && groups === "pair");
     const withTail = mode === "interleave-tail";
     return [
         "export function __asSimdChaChaPolyOpen(ciphertext: usize, length: u32, inBuf: usize, outBuf: usize, key: usize, input: usize): bool {",
@@ -64,7 +76,7 @@ function openKernel(chacha, mode, factorWrap) {
         "const high: u64 = 1 << 24;",
         ...auth.load,
         `for (let offset: u32 = 0; offset < ${withTail ? "full" : "length"}; offset += 256) {`,
-        ...groupSchedule(chacha, auth.step, mode === "serial"),
+        ...groupSchedule(chacha, auth, mode === "serial", groups),
         "}",
         ...(withTail ? [
             "const end = poly1305InputPtr + (length & ~u32(15));",
@@ -77,8 +89,8 @@ function openKernel(chacha, mode, factorWrap) {
         "}",
     ].join("\n");
 }
-function sealKernel(chacha, mode, factorWrap) {
-    const auth = poly1305Schedule(factorWrap);
+function sealKernel(chacha, mode, factorWrap, groups) {
+    const auth = poly1305Schedule(factorWrap, mode !== "serial" && groups === "pair");
     return [
         "export function __asSimdChaChaPolySeal(plaintext: usize, length: u32, inBuf: usize, outBuf: usize, key: usize, input: usize): bool {",
         "if (_finished || _fin || _leftover != 0 || length < 512 || length > u32(DATA_CHUNK_LENGTH)) return false;",
@@ -93,7 +105,7 @@ function sealKernel(chacha, mode, factorWrap) {
         "const high: u64 = 1 << 24;",
         ...auth.load,
         "for (let offset: u32 = 256; offset < full; offset += 256) {",
-        ...groupSchedule(chacha, auth.step, mode === "serial"),
+        ...groupSchedule(chacha, auth, mode === "serial", groups),
         "}",
         "const end = outBuf + (length & ~u32(15));",
         "while (ptr < end) {", ...auth.step, "}",
@@ -150,7 +162,7 @@ function __asSimdChaChaPolySealDispatch(): void {
 }
 `;
 }
-export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap, dispatch = "inner") {
+export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap, dispatch = "inner", groups = "legacy") {
     const ciphers = new Map([...matchingChainSafeSources(parser, "chacha20", chacha20Digest)].map(source => [source.internalPath, source]));
     const authenticators = new Map([...matchingChainSafeSources(parser, "poly1305", poly1305Digest)].map(source => [source.internalPath, source]));
     const installed = new Set();
@@ -170,10 +182,10 @@ export function prepareChaChaPoly(parser, openMode, sealMode, factorWrap, dispat
             continue;
         const kernel = parse(parser, poly, [
             'import { load32 } from "./util";',
-            ...(openMode ? [openKernel(plan, openMode, factorWrap)] : []),
+            ...(openMode ? [openKernel(plan, openMode, factorWrap, groups)] : []),
             ...(sealMode ? [
                 'import { chacha20StreamXORUpdate, __asSimdChaChaOpenTail } from "./chacha20";',
-                sealKernel(plan, sealMode, factorWrap),
+                sealKernel(plan, sealMode, factorWrap, groups),
             ] : []),
             ...chachaRotateHelpers(),
         ]);

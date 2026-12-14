@@ -287,3 +287,45 @@ commands above. The build checks the generated ARM64 default artifacts
 against the measured bulk staging artifacts. Correctness checks exercise
 both operations across chunk boundaries and preserve the published buffers
 and partial output on counter overflow.
+
+## Pairing Poly1305 blocks
+
+The transform precomputes `r² mod (2¹³⁰ − 5)` and updates the accumulator
+with `(h + m₀)r² + m₁r`. This replaces two 16-byte updates with one
+carry reduction. The single-block update handles an odd final block.
+The `auth` suite builds without Wasm SIMD and checks tags against an
+independent BigInt oracle. [Poly1305 recurrence and block encoding](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.5.1).
+
+These M4 Max rates are MiB/s at 64 KiB, including initialization, update,
+and digest. Each rate combines medians from both execution orders.
+
+| Runtime | Upstream | Previous packed words | Packed pairs | Gain over packed words |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 455 | 2,699 | 4,691 | 1.74× |
+| JavaScriptCore | 282 | 2,366 | 2,934 | 1.24× |
+| Wago | 370 | 2,346 | 4,134 | 1.76× |
+
+The ARM64 V8 speed profile uses pairs from 128 bytes. JavaScriptCore uses
+them from 1,024 bytes, following a 7% loss at 128 bytes with the lower
+cutoff. Use `AS_SIMD_POLY1305_WORDS=pair` for the 128-byte cutoff,
+`pair-large` for the 1,024-byte cutoff, or `1` for the single-block loop.
+Wago can opt in on the pinned runner revision.
+
+The `auth-tuned` build checks that the default on V8 and JavaScriptCore
+matches the explicit measured preset byte for byte. The cutoff comparison
+at 64 KiB reached 4,758 MiB/s on V8 and 2,671 MiB/s on JavaScriptCore,
+gains of 78% and 23% over their previous packed loops. Wago with
+`pair-large` reached 4,134 MiB/s, a gain of 78%. [Standalone samples](results/auth-arm64), [Selected cutoff samples](results/auth-tuned-arm64).
+
+The `groups` suite tests both `AS_SIMD_AEAD_GROUPS=split`, which divides
+the cipher rounds into two loops of six and four iterations, and
+`AS_SIMD_AEAD_GROUPS=pair`, which interleaves eight paired authentication
+updates with the cipher. At 64 KiB both alternatives stayed within 3%
+of the established fused loop. The default keeps that fused schedule.
+With the selected standalone authenticator for fallback work, seal and
+open stayed within 1% at 64 KiB on all three engines. [Fused schedule samples](results/groups-arm64), [Default AEAD samples](results/groups-tuned-arm64).
+
+Substitute `auth`, `auth-tuned`, `groups`, or `groups-tuned` in the build,
+measurement, and report commands above. The fused schedule checks cover
+all 256 suffix lengths, segmented messages, counter overflow, and OpenSSL
+fixtures with all-zero and all-ones ciphertext.

@@ -1,25 +1,33 @@
 import { BlockStatement, FunctionDeclaration, Source, Tokenizer, } from "assemblyscript/dist/assemblyscript.js";
 import { matchingChainSafeSources } from "./chainsafe-source.js";
 export const poly1305Digest = "2a2f477fa93d8e0067cc539cbcdab70d31b6aa395ffcb4b141e3acec805e9dbf";
-export function poly1305Schedule(factorWrap) {
-    const limbs = [0, 1, 2, 3, 4];
+const limbs = [0, 1, 2, 3, 4];
+function limbProduct(i, left, right, weighted, factorWrap) {
+    const direct = limbs.slice(0, i + 1).map(j => `${left}${j} * ${right}${i - j}`).join(" + ");
+    const wrapped = limbs.slice(i + 1).map(j => `${left}${j} * ${factorWrap ? right : weighted}${i + 5 - j}`).join(" + ");
+    return direct + (wrapped ? (factorWrap ? ` + (${wrapped}) * 5` : " + " + wrapped) : "");
+}
+function carryProducts() {
+    return [
+        ...limbs.slice(0, -1).map(i => `d${i + 1} += d${i} >> 26; h${i} = d${i} & mask;`),
+        "h4 = d4 & mask;",
+        "h0 += (d4 >> 26) * 5;",
+        "h1 += h0 >> 26;",
+        "h0 &= mask;",
+    ];
+}
+export function poly1305Schedule(factorWrap, pairBlocks = false) {
     const pair = (name, ptr, limb) => `
     const ${name}Pair${limb} = load<u32>(${ptr}, ${4 * limb});
     ${name === "h" ? "let" : "const"} ${name}${limb} = u64(${name}Pair${limb} & 0xffff) +
       u64((${name}Pair${limb} & 0xffff0000) >> 3);`;
-    const products = limbs.map(i => {
-        const direct = limbs.slice(0, i + 1).map(j => `h${j} * r${i - j}`).join(" + ");
-        const wrapped = limbs.slice(i + 1).map(j => `h${j} * ${factorWrap ? "r" : "q"}${i + 5 - j}`).join(" + ");
-        const tail = wrapped ? (factorWrap ? ` + (${wrapped}) * 5` : " + " + wrapped) : "";
-        return `let d${i} = ${direct}${tail};`;
-    });
     const load = [
         "const mask: u64 = 0x3ffffff;",
         ...limbs.map(i => pair("h", "_h", i)),
         ...limbs.map(i => pair("r", "_r", i)),
         ...(factorWrap ? [] : limbs.slice(1).map(i => `const q${i} = r${i} * 5;`)),
     ];
-    const step = [
+    const absorb = [
         "const lo = load<u64>(ptr);",
         "const hi = load<u64>(ptr, 8);",
         "h0 += lo & mask;",
@@ -27,12 +35,11 @@ export function poly1305Schedule(factorWrap) {
         "h2 += ((lo >> 52) | (hi << 12)) & mask;",
         "h3 += (hi >> 14) & mask;",
         "h4 += (hi >> 40) | high;",
-        ...products,
-        ...limbs.slice(0, -1).map(i => `d${i + 1} += d${i} >> 26; h${i} = d${i} & mask;`),
-        "h4 = d4 & mask;",
-        "h0 += (d4 >> 26) * 5;",
-        "h1 += h0 >> 26;",
-        "h0 &= mask;",
+    ];
+    const step = [
+        ...absorb,
+        ...limbs.map(i => `let d${i} = ${limbProduct(i, "h", "r", "q", factorWrap)};`),
+        ...carryProducts(),
         "ptr += 16;",
     ];
     const save = [
@@ -41,13 +48,28 @@ export function poly1305Schedule(factorWrap) {
         "h4 &= mask;",
         ...limbs.map(i => `store<u32>(_h, u32(h${i} & 0x1fff) | (u32(h${i} >> 13) << 16), ${4 * i});`),
     ];
-    return { load, step, save };
+    const pairStep = [];
+    if (pairBlocks) {
+        load.push(...limbs.map(i => `let s${i}: u64;`), "{", ...limbs.map(i => `let h${i}: u64;`), ...limbs.map(i => `let d${i} = ${limbProduct(i, "r", "r", "q", factorWrap)};`), ...carryProducts(), ...limbs.map(i => `s${i} = h${i};`), "}", ...(factorWrap ? [] : limbs.slice(1).map(i => `const t${i} = s${i} * 5;`)));
+        pairStep.push(...absorb, "const secondLo = load<u64>(ptr, 16);", "const secondHi = load<u64>(ptr, 24);", "const m0 = secondLo & mask;", "const m1 = (secondLo >> 26) & mask;", "const m2 = ((secondLo >> 52) | (secondHi << 12)) & mask;", "const m3 = (secondHi >> 14) & mask;", "const m4 = (secondHi >> 40) | high;", ...limbs.map(i => `let d${i} = (${limbProduct(i, "h", "s", "t", factorWrap)}) + (${limbProduct(i, "m", "r", "q", factorWrap)});`), ...carryProducts(), "ptr += 32;");
+    }
+    return { load, step, pairStep, save };
 }
-function packedBlocks(factorWrap) {
-    const { load, step, save } = poly1305Schedule(factorWrap);
+function packedBlocks(factorWrap, pairMinimum) {
+    const { load, step, pairStep, save } = poly1305Schedule(factorWrap, pairMinimum > 0);
+    const paired = pairMinimum ? `
+    for (let i: u32 = 0; i < (blocks & ~u32(1)); i += 2) {
+      ${pairStep.join("\n")}
+    }
+    if ((blocks & 1) != 0) {
+      ${step.join("\n")}
+    }` : `
+    for (let i: u32 = 0; i < blocks; ++i) {
+      ${step.join("\n")}
+    }`;
     return `
 function __asSimdPoly1305Words(): void {
-  if (!_finished && m == poly1305InputPtr && bytes >= 32 &&
+  if (!_finished && m == poly1305InputPtr && bytes >= ${pairMinimum || 32} &&
       u64(mpos) + bytes <= u64(POLY1305_INPUT_LENGTH) &&
       u64(m) + mpos + bytes <= (u64(memory.size()) << 16)) {
     const mask: u64 = 0x3ffffff;
@@ -55,29 +77,32 @@ function __asSimdPoly1305Words(): void {
     ${load.slice(1).join("\n")}
     let ptr = m + mpos;
     const blocks = bytes >> 4;
-    for (let i: u32 = 0; i < blocks; ++i) {
-      ${step.join("\n")}
-    }
+    ${paired}
     ${save.join("\n")}
     return;
   }
 }
 `;
 }
-export function packPoly1305Words(parser, factorWrap) {
+export function packPoly1305Words(parser, factorWrap, pairMinimum = 0) {
     let changed = 0;
     for (const source of matchingChainSafeSources(parser, "poly1305", poly1305Digest)) {
         const fn = source.statements.find(node => node instanceof FunctionDeclaration && node.name.text === "_blocks");
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
             continue;
-        const synthetic = new Source(0, source.normalizedPath, packedBlocks(factorWrap));
         const previous = parser.currentSource;
         try {
             parser.currentSource = source;
-            const replacement = parser.parseTopLevelStatement(new Tokenizer(synthetic));
-            if (!(replacement instanceof FunctionDeclaration) || !(replacement.body instanceof BlockStatement))
+            const minimums = pairMinimum ? [pairMinimum, 0] : [0];
+            const replacements = minimums.map(minimum => {
+                const synthetic = new Source(0, source.normalizedPath, packedBlocks(factorWrap, minimum));
+                const replacement = parser.parseTopLevelStatement(new Tokenizer(synthetic));
+                return replacement instanceof FunctionDeclaration && replacement.body instanceof BlockStatement
+                    ? replacement.body.statements : undefined;
+            });
+            if (replacements.some(statements => !statements))
                 continue;
-            fn.body.statements.unshift(...replacement.body.statements);
+            fn.body.statements.unshift(...replacements.flatMap(statements => statements));
             changed++;
         }
         finally {

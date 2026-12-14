@@ -3,10 +3,12 @@ import { createCipheriv, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostSnapshot } from "../host-snapshot.mjs";
-import { profiles, sizes } from "./profiles.mjs";
+import { operations, profiles, sizes } from "./profiles.mjs";
 
 const [dir, mode, oracleFile, suite = "manual"] = process.argv.slice(2);
 const lengths = sizes(suite);
+const authOnly = suite.startsWith("auth");
+const groupSuite = suite.startsWith("groups");
 assert.ok(["check", "forward", "reverse", "oracle"].includes(mode));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const data = (length, seed) => Buffer.from(Uint8Array.from({ length }, (_, i) => (i * 29 + (i >> 4) + seed) % 251));
@@ -15,16 +17,23 @@ function inputFor(size, aadLength = 32, seed = 13) {
   const aad = data(aadLength, seed + 3);
   return { message, key, nonce, aad };
 }
-function oracle(size, aadLength = 32, seed = 13) {
-  const { message, key, nonce, aad } = inputFor(size, aadLength, seed);
+function sealFixture({ message, key, nonce, aad }) {
   const cipher = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
-  cipher.setAAD(aad, { plaintextLength: size });
+  cipher.setAAD(aad, { plaintextLength: message.length });
   const sealed = Buffer.concat([cipher.update(message), cipher.final()]);
   return { message, sealed, tag: cipher.getAuthTag(), key, nonce, aad };
+}
+function oracle(size, aadLength = 32, seed = 13) {
+  return sealFixture(inputFor(size, aadLength, seed));
 }
 
 if (mode === "oracle") {
   for (const size of lengths) {
+    if (authOnly) {
+      const { message, key } = inputFor(size);
+      console.log(JSON.stringify({ size, plain: sha256(message), tag: poly1305(key, message).toString("hex") }));
+      continue;
+    }
     const { message, sealed, tag } = oracle(size);
     console.log(JSON.stringify({ size, plain: sha256(message), seal: sha256(sealed),
       ciphertext: sealed.toString("base64"), tag: tag.toString("hex") }));
@@ -138,8 +147,22 @@ if (mode === "check") {
         assert.deepEqual(result, results[0], `counter ${counter} at ${length} bytes`);
     }
   }
-  const aeadOperations = suite === "dispatch" ? ["open", "seal"] : [suite === "seal" ? "seal" : "open"];
-  if (["pipeline", "tails", "seal", "dispatch"].includes(suite)) for (const operation of aeadOperations) {
+  const bothOperations = suite === "dispatch" || groupSuite;
+  const aeadOperations = bothOperations ? ["open", "seal"] : [suite === "seal" ? "seal" : "open"];
+  if (groupSuite) {
+    // Use ciphertext with every packed message limb at its maximum or
+    // zero. OpenSSL provides the keystream and an independent tag.
+    for (const length of [512, 513, 16385]) for (const byte of [0, 255]) {
+      const fixture = inputFor(length, 32, 73);
+      fixture.message.fill(0);
+      const stream = sealFixture(fixture).sealed;
+      fixture.message = Buffer.from(stream.map(value => value ^ byte));
+      const test = sealFixture(fixture);
+      assert.deepEqual(test.sealed, Buffer.alloc(length, byte));
+      for (const v of variants) for (const operation of aeadOperations) compare(v, test, operation);
+    }
+  }
+  if (bothOperations || ["pipeline", "tails", "seal"].includes(suite)) for (const operation of aeadOperations) {
     const test = oracle(1537, 17);
     const states = variants.map(v => {
       setup(v, test);
@@ -158,7 +181,7 @@ if (mode === "check") {
     for (const state of states.slice(1)) assert.deepEqual(state, states[0]);
     for (const v of variants) assert.deepEqual(v.get("mac", 16), test.tag);
   }
-  if (["tails", "seal", "dispatch"].includes(suite)) for (const operation of aeadOperations) {
+  if (bothOperations || ["tails", "seal"].includes(suite)) for (const operation of aeadOperations) {
     for (let residue = 0; residue < 256; residue++) {
       const test = oracle(512 + residue, residue % 33, residue);
       for (const v of variants) {
@@ -206,22 +229,42 @@ const fixtures = new Map(readFileSync(oracleFile, "utf8").trim().split("\n").map
 }));
 for (const size of lengths) {
   const row = fixtures.get(size);
-  const test = { ...inputFor(size), sealed: Buffer.from(row.ciphertext, "base64"), tag: Buffer.from(row.tag, "hex") };
+  const test = { ...inputFor(size), tag: Buffer.from(row.tag, "hex"),
+    sealed: authOnly ? undefined : Buffer.from(row.ciphertext, "base64") };
   assert.equal(sha256(test.message), row.plain);
-  assert.equal(sha256(test.sealed), row.seal);
-  for (const operation of ["seal", "open"]) {
+  if (test.sealed) assert.equal(sha256(test.sealed), row.seal);
+  for (const operation of operations(suite)) {
     for (const v of variants) {
-      compare(v, test, operation);
-      v.put("input", operation === "seal" ? test.message : test.sealed);
+      if (operation === "auth") {
+        v.put("polyKey", test.key);
+        v.put("polyInput", test.message);
+        v.api.poly1305Init();
+        v.api.poly1305Update(size);
+        v.api.poly1305Digest();
+        assert.deepEqual(v.get("mac", 16), test.tag);
+      } else {
+        compare(v, test, operation);
+        v.put("input", operation === "seal" ? test.message : test.sealed);
+      }
     }
     const calls = Math.ceil(2097152 / size);
     const samples = variants.map(() => []);
     for (let round = 0; round < 11; round++) {
       for (let i = 0; i < variants.length; i++) {
         const index = (i + round) % variants.length;
-        const fn = variants[index].api[operation + "Update"];
+        const api = variants[index].api;
         const start = performance.now();
-        for (let call = 0; call < calls; call++) fn(1, 1, size, size, 32);
+        if (operation === "auth") {
+          const { poly1305Init, poly1305Update, poly1305Digest } = api;
+          for (let call = 0; call < calls; call++) {
+            poly1305Init();
+            poly1305Update(size);
+            poly1305Digest();
+          }
+        } else {
+          const fn = api[operation + "Update"];
+          for (let call = 0; call < calls; call++) fn(1, 1, size, size, 32);
+        }
         if (round >= 2) samples[index].push(performance.now() - start);
       }
     }

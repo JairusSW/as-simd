@@ -63,9 +63,18 @@ func (v variant) run(method string, length int) {
 	must(err)
 }
 
+func (v variant) auth(length int) {
+	_, err := v.instance.Invoke("poly1305Init")
+	must(err)
+	_, err = v.instance.Invoke("poly1305Update", uint64(length))
+	must(err)
+	_, err = v.instance.Invoke("poly1305Digest")
+	must(err)
+}
+
 func main() {
 	if len(os.Args) < 5 || len(os.Args) > 6 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
-		panic("usage: aead-wago WASM_DIR ORACLE forward|reverse|check WAGO_REVISION [manual|auto|pipeline|tails|seal|dispatch]")
+		panic("usage: aead-wago WASM_DIR ORACLE forward|reverse|check WAGO_REVISION [manual|auto|pipeline|tails|seal|dispatch|groups[-tuned]|auth[-tuned]]")
 	}
 	dir, order, revision := os.Args[1], os.Args[3], os.Args[4]
 	profiles := []string{"stock", "plain-simd", "control", "words", "scalar-words", "simd4", "words4"}
@@ -83,6 +92,21 @@ func main() {
 	}
 	if len(os.Args) == 6 && os.Args[5] == "dispatch" {
 		profiles = []string{"auto-both", "aead-inner", "aead-guard", "aead-copy"}
+	}
+	if len(os.Args) == 6 && os.Args[5] == "groups" {
+		profiles = []string{"groups-legacy", "groups-split", "groups-pair"}
+	}
+	if len(os.Args) == 6 && os.Args[5] == "groups-tuned" {
+		profiles = []string{"groups-legacy", "groups-selected"}
+	}
+	auth := len(os.Args) == 6 && (os.Args[5] == "auth" || os.Args[5] == "auth-tuned")
+	operations := []string{"seal", "open"}
+	if auth {
+		profiles = []string{"stock", "scalar-words", "scalar-pair"}
+		if os.Args[5] == "auth-tuned" {
+			profiles = []string{"scalar-words", "scalar-selected"}
+		}
+		operations = []string{"auth"}
 	}
 	if order == "reverse" {
 		slices.Reverse(profiles)
@@ -105,14 +129,22 @@ func main() {
 		must(err)
 		defer instance.Close()
 		v := variant{profile, fmt.Sprintf("%x", sha256.Sum256(wasm)), instance, make(map[string]uint32)}
-		for _, name := range []string{"key", "nonce", "aad", "input", "output", "mac"} {
+		names := []string{"key", "nonce", "aad", "input", "output", "mac"}
+		if auth {
+			names = []string{"polyKey", "polyInput", "mac"}
+		}
+		for _, name := range names {
 			ptr, err := instance.Invoke(name + "Ptr")
 			must(err)
 			v.pointers[name] = uint32(ptr[0])
 		}
-		v.put("key", data(32, 14))
-		v.put("nonce", data(12, 15))
-		v.put("aad", data(32, 16))
+		if auth {
+			v.put("polyKey", data(32, 14))
+		} else {
+			v.put("key", data(32, 14))
+			v.put("nonce", data(12, 15))
+			v.put("aad", data(32, 16))
+		}
 		variants = append(variants, v)
 	}
 
@@ -127,16 +159,21 @@ func main() {
 			break
 		}
 		must(err)
-		for _, operation := range []string{"seal", "open"} {
+		for _, operation := range operations {
 			input, wanted := data(test.Size, 13), test.Seal
 			if operation == "open" {
 				input, wanted = test.Ciphertext, test.Plain
 			}
 			method := operation + "Update"
 			for _, v := range variants {
-				v.put("input", input)
-				v.run(method, test.Size)
-				if fmt.Sprintf("%x", sha256.Sum256(v.get("output", test.Size))) != wanted ||
+				if auth {
+					v.put("polyInput", input)
+					v.auth(test.Size)
+				} else {
+					v.put("input", input)
+					v.run(method, test.Size)
+				}
+				if (!auth && fmt.Sprintf("%x", sha256.Sum256(v.get("output", test.Size))) != wanted) ||
 					hex.EncodeToString(v.get("mac", 16)) != test.Tag {
 					panic(fmt.Sprintf("%s %s failed for %d bytes", v.profile, operation, test.Size))
 				}
@@ -151,8 +188,14 @@ func main() {
 				for i := range variants {
 					index := (i + round) % len(variants)
 					start := time.Now()
-					for j := 0; j < calls; j++ {
-						variants[index].run(method, test.Size)
+					if auth {
+						for j := 0; j < calls; j++ {
+							variants[index].auth(test.Size)
+						}
+					} else {
+						for j := 0; j < calls; j++ {
+							variants[index].run(method, test.Size)
+						}
 					}
 					if round >= 2 {
 						samples[index] = append(samples[index], time.Since(start).Nanoseconds())

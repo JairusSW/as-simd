@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { profiles, sizes } from "./profiles.mjs";
+import { operations, profiles, sizes } from "./profiles.mjs";
 
 const [arch, results, wagoRevision, suite = "manual"] = process.argv.slice(2);
 const root = join("build/chacha20-poly1305", suite === "manual" ? arch : suite + "-" + arch);
 const names = profiles(suite);
 const lengths = sizes(suite);
-const operations = ["seal", "open"];
+const ops = operations(suite);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const key = (size, operation, profile) => `${size}/${operation}/${profile}`;
 
@@ -26,7 +26,7 @@ for (const engine of ["v8", "jsc", "wago"]) {
       assert.equal(row.arch, arch === "x64" && engine === "wago" ? "amd64" : arch);
       if (engine === "wago") assert.equal(row.wagoRevision, wagoRevision);
       else assert.equal(row.engine, engineName);
-      assert.ok(lengths.includes(row.size) && operations.includes(row.operation) && wasm.has(row.profile));
+      assert.ok(lengths.includes(row.size) && ops.includes(row.operation) && wasm.has(row.profile));
       assert.equal(row.sha256, wasm.get(row.profile));
       assert.equal(row.calls, Math.ceil(2097152 / row.size));
       const samples = row.samplesNS ?? row.samples;
@@ -38,10 +38,10 @@ for (const engine of ["v8", "jsc", "wago"]) {
       assert.ok(!found.has(name));
       found.set(name, row.size * row.calls / 1048576 * (engine === "wago" ? 1e9 : 1e3) / median);
     }
-    assert.equal(found.size, lengths.length * operations.length * names.length);
+    assert.equal(found.size, lengths.length * ops.length * names.length);
     return found;
   });
-  for (const size of lengths) for (const operation of operations) for (const profile of names) {
+  for (const size of lengths) for (const operation of ops) for (const profile of names) {
     const name = key(size, operation, profile);
     const rate = Math.sqrt(paired[0].get(name) * paired[1].get(name));
     console.log(JSON.stringify({ arch, engine, size, operation, profile, rate }));
