@@ -59,7 +59,7 @@ case "${1:?build or measure}" in
             ;;
         esac
         if [ "$suite" = conditional-gates ]; then
-          export AS_SIMD_WORD_CONDITIONAL_STORES="$rule"
+          export AS_SIMD_WORD_CONDITIONAL_STORES="$rule" AS_SIMD_WORD_CONDITIONAL_LOCALS="$rule"
         else
           set -- --use "HAND=$hand" "$@"
         fi

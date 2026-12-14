@@ -9,7 +9,7 @@ const bias = process.argv.includes("--bias") || maps;
 const root = process.argv.slice(2).find(arg => !arg.startsWith("--")) ??
   (conditional ? "build/conditional-gates" : gates ? "build/difference-gates" :
     maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
-const kernels = conditional ? ["lumaGate", "pcmGate"] :
+const kernels = conditional ? ["lumaGate", "pcmGate", "lumaLocal", "pcmLocal"] :
   gates ? ["lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"] : bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
   ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
 const profiles = conditional ? ["plain", "swar-control", "swar"] : ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];

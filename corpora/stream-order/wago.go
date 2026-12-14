@@ -826,7 +826,7 @@ func main() {
 			kernels = []string{"pcmGain2", "pcmGain4", "lumaGain3", "pcmInvertGain2"}
 		case "conditional-gates":
 			profiles = []string{"plain", "swar-control", "swar"}
-			kernels = []string{"lumaGate", "pcmGate"}
+			kernels = []string{"lumaGate", "pcmGate", "lumaLocal", "pcmLocal"}
 		case "difference-gates":
 			profiles = []string{"plain", "hand", "native", "swar-control", "swar-hand", "swar"}
 			kernels = []string{"lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"}

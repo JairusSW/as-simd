@@ -1088,10 +1088,7 @@ export function lowerWordExpressions(
   const addressType = (type: Node | undefined) =>
     simpleType(type, "usize") ||
     (integerIndices && (simpleType(type, "i32") || simpleType(type, "u32")));
-  const vectorDeclaration = (declaration: VariableDeclaration, equalityInput = false) => {
-    const { type, initializer } = declaration;
-    if (simpleType(type ?? undefined, "v128")) return true;
-    if (type || !(initializer instanceof CallExpression)) return false;
+  const vectorInitializer = (initializer: CallExpression, equalityInput = false): boolean => {
     const op = operation(initializer);
     const target = initializer.expression;
     if (equalityInput && op && operations.has(op)) return true;
@@ -1104,6 +1101,9 @@ export function lowerWordExpressions(
         /^i(?:8x16|16x8|32x4|64x2)$/.test(target.text))
     ));
   };
+  const vectorDeclaration = ({ type, initializer }: VariableDeclaration, equalityInput = false) =>
+    simpleType(type ?? undefined, "v128") ||
+    (!type && initializer instanceof CallExpression && vectorInitializer(initializer, equalityInput));
   const unsignedHalfwordBound = (expr: Expression | undefined): number | undefined => {
     if (!(expr instanceof CallExpression)) return;
     const method = laneCall(expr)?.[0];
@@ -1152,6 +1152,8 @@ export function lowerWordExpressions(
     process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
   const splitConditionalStores = !observableScratch && source.text.includes("?") &&
     process.env["AS_SIMD_WORD_CONDITIONAL_STORES"] !== "0";
+  const splitConditionalLocals = !observableScratch && !!statement && speedBuild &&
+    source.text.includes("?") && localsMode !== "0" && process.env["AS_SIMD_WORD_CONDITIONAL_LOCALS"] !== "0";
   for (const fn of functions) {
     if (splitConditionalStores) splitConditionalWordStores(fn, prefix, laneCall);
     if (foldSaturatedThreshold) foldWordSaturatedThresholds(fn, laneMethod);
@@ -1179,6 +1181,7 @@ export function lowerWordExpressions(
     const inferredPointers = new Map<string, Node[]>();
     const otherBindings = new Set(fn.signature.parameters.map(param => param.name.text));
     const vectors = new Set<string>();
+    const conditionalLocals: VariableDeclaration[] = [];
     const scalars = new Map<string, string>();
     const halfwords = new Map<string, { scope: Node; declared: Node }>();
     const seen = new Set<string>();
@@ -1210,7 +1213,7 @@ export function lowerWordExpressions(
       const input = widePopcounts?.get(node) ?? groupedWordPopcount(node, laneMethod)?.input;
       if (input instanceof IdentifierExpression) popcountLocals.add(input.text);
     });
-    const declarations = splitLocals || splitCaptures || popcountLocals.size || counterLocals.size
+    const declarations = splitLocals || splitCaptures || splitConditionalLocals || popcountLocals.size || counterLocals.size
       ? new Map<string, VariableDeclaration>() : undefined;
     const equalityCaptures = new Set<string>();
     if (declarations && equalityHelpers?.size && localsMode !== "0") walk(fn.body!, node => {
@@ -1246,11 +1249,13 @@ export function lowerWordExpressions(
       if (n instanceof VariableDeclaration) {
         const name = n.name.text;
         const init = n.initializer;
+        const conditional = splitConditionalLocals && init instanceof TernaryExpression;
+        if (conditional) conditionalLocals.push(n);
         const constructor = init instanceof CallExpression && loadConstructor(init);
         if (constructor) constructorLocals.add(name);
         if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
             init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text)) counterLocals.add(name);
-        if (splitLocals || popcountLocals.has(name) || counterLocals.has(name) ||
+        if (splitLocals || conditional || popcountLocals.has(name) || counterLocals.has(name) ||
             (n.flags & CommonFlags.Const && equalityCaptures.has(name)) ||
             (n.flags & CommonFlags.Const && init instanceof CallExpression &&
               (operation(init) === "load" || constructor)))
@@ -1328,6 +1333,19 @@ export function lowerWordExpressions(
       const scope = vectorScopes.get(original.text);
       if (scope && original.range.start >= scope.range.start &&
           original.range.end <= scope.range.end) vectors.add(name);
+    }
+    const conditionalVector = (expr: Expression, depth = 0): boolean => {
+      if (expr instanceof TernaryExpression)
+        return depth < 8 && conditionalVector(expr.ifThen, depth + 1) && conditionalVector(expr.ifElse, depth + 1);
+      if (expr instanceof CallExpression)
+        return vectorInitializer(expr) || !!laneCall(expr) || operations.has(operation(expr) ?? "");
+      if (!(expr instanceof IdentifierExpression) || !vectors.has(expr.text)) return false;
+      const scope = vectorScopes.get(expr.text);
+      return !!scope && expr.range.start >= scope.range.start && expr.range.end <= scope.range.end;
+    };
+    for (const declaration of conditionalLocals) {
+      if (!declaration.type && !ambiguous.has(declaration.name.text) && conditionalVector(declaration.initializer!))
+        vectors.add(declaration.name.text);
     }
     const unshadowed = (target: IdentifierExpression, bindings?: ReadonlyMap<string, string>) =>
       !(bindings ? bindings.has(target.text) : seen.has(target.text));
@@ -2596,6 +2614,7 @@ export function lowerWordExpressions(
               if (Number(helper.slice(prefix.length)) >= count) helpers.delete(key);
           };
         },
+        splitConditionalLocals,
         scalarReads && predicateCounters && process.env["AS_SIMD_WORD_COUNTER_SUMS"] !== "0"
           ? packed => foldWordHorizontalSums(block, packed, prefix, injected, laneMethod) : undefined,
       );

@@ -1,4 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, Node, PropertyAccessExpression, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
+import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, FunctionDeclaration, IdentifierExpression, Node, PropertyAccessExpression, TernaryExpression, VariableDeclaration, VariableStatement, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
 export function separateShadowedVectors(body, parameters, prefix, isVector, distinguishSiblings) {
     const parents = new WeakMap();
@@ -74,7 +74,7 @@ export function separateShadowedVectors(body, parameters, prefix, isVector, dist
             rename(name, group[i], inner);
     }
 }
-export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoint, prepare) {
+export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoint, conditionalWrites, prepare) {
     walk(body, (node, parent) => {
         if (!(node instanceof IdentifierExpression))
             return;
@@ -95,7 +95,16 @@ export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoi
         const undo = prepare?.(locals) ?? [];
         const failed = new Set();
         const declarations = new Set();
-        const write = (local, input, initializer) => {
+        const write = (local, input, initializer, depth = 0) => {
+            if (conditionalWrites && input instanceof TernaryExpression) {
+                if (depth === 8)
+                    return;
+                const yes = write(local, input.ifThen, initializer, depth + 1);
+                const no = yes && write(local, input.ifElse, initializer, depth + 1);
+                return yes && no
+                    ? Node.createTernaryExpression(input.condition, yes, no, input.range)
+                    : undefined;
+            }
             const range = input.range;
             const id = (name) => Node.createIdentifierExpression(name, range);
             const prop = (receiver, name) => Node.createPropertyAccessExpression(receiver, id(name), range);

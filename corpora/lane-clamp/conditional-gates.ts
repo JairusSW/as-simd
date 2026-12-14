@@ -17,3 +17,5 @@ export function pcmGate(dst: usize, a: usize, b: usize, blocks: u32): void {
     b += 16;
   }
 }
+
+export { lumaLocal, pcmLocal } from "./conditional-locals";

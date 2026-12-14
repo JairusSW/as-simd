@@ -8,6 +8,7 @@ mkdirSync(dir, { recursive: true });
 const file = dir + "/fixture.ts";
 writeFileSync(file, `
 export { lumaGate, pcmGate } from "../../corpora/lane-clamp/conditional-gates";
+export { lumaLocal, pcmLocal } from "../../corpora/lane-clamp/conditional-locals";
 
 let trace = 0;
 function mark(ptr: usize, digit: i32): usize {
@@ -22,9 +23,16 @@ export function selectBlock(dst: usize, a: usize, b: usize, which: bool): void {
     ? i8x16.add_sat_u(v128.load(a), i8x16.splat(24))
     : i8x16.sub_sat_u(v128.load(b), i8x16.splat(24)), 16);
 }
+
+export function selectLocal(dst: usize, a: usize, b: usize, which: bool): void {
+  trace = 0;
+  const selected = mark(usize(which), 1) != 0 ? v128.load(a) : v128.load(b);
+  v128.store(mark(dst, 2), i8x16.add_sat_u(selected, i8x16.splat(24)));
+}
 `);
 
 const exports = [];
+const kernels = ["lumaGate", "pcmGate", "lumaLocal", "pcmLocal"];
 for (const [name, feature, lowering] of [
   ["native", "--enable", "0"],
   ["prior", "--disable", "0"],
@@ -36,14 +44,15 @@ for (const [name, feature, lowering] of [
     "node_modules/assemblyscript/bin/asc.js", file, "--config", "none",
     feature, "simd", "-O3", "--exportRuntime", "--transform", "./transform", "-o", wasm, "-t", wat,
   ], { env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8",
-    AS_SIMD_WORD_CONDITIONAL_STORES: lowering, AS_SIMD_WORD_IMMEDIATE_OFFSETS: "1" } });
+    AS_SIMD_WORD_CONDITIONAL_STORES: lowering, AS_SIMD_WORD_CONDITIONAL_LOCALS: lowering,
+    AS_SIMD_WORD_IMMEDIATE_OFFSETS: "1" } });
   const { instance } = await WebAssembly.instantiate(readFileSync(wasm), {
     env: { abort() { throw Error("abort"); } },
   });
   exports.push(instance.exports);
   if (name === "native") continue;
   const text = readFileSync(wat, "utf8");
-  for (const gate of ["lumaGate", "pcmGate"]) {
+  for (const gate of kernels) {
     const body = new RegExp(`^ \\(func \\$\\S*/${gate} [^]*?\\n \\)`, "m").exec(text)?.[0] ?? "";
     assert.ok(body, gate);
     if (name === "prior") assert.match(body, /call \S*\/__new/, gate);
@@ -60,7 +69,7 @@ const snapshots = exports.map(api => {
   let bytes = new Uint8Array(api.memory.buffer);
   for (let i = 0; i < 512; i++) bytes[space + i] = i * 109 + (i >> 2);
   const result = [];
-  for (const gate of ["lumaGate", "pcmGate"]) {
+  for (const gate of kernels) {
     api[gate](dst, a, b, 7);
     bytes = new Uint8Array(api.memory.buffer);
     result.push(bytes.slice(dst, dst + 112));
@@ -87,6 +96,12 @@ const snapshots = exports.map(api => {
     assert.equal(api.effects(), 12);
     bytes = new Uint8Array(api.memory.buffer);
     assert.deepEqual(bytes.slice(guard), before);
+    api.selectLocal(dst, choose ? a : oob, choose ? oob : b, choose);
+    bytes = new Uint8Array(api.memory.buffer);
+    assert.equal(api.effects(), 12);
+    result.push(bytes.slice(dst, dst + 16));
+    assert.throws(() => api.selectLocal(dst, oob, oob, choose), WebAssembly.RuntimeError);
+    assert.equal(api.effects(), 1);
   }
   return result;
 });
@@ -109,7 +124,7 @@ for (const name of ["prior", "packed"]) {
     });
     const bytes = 65536;
     const start = api.__pin(api.__new(bytes * 3, 1));
-    for (const gate of ["lumaGate", "pcmGate"]) {
+    for (const gate of kernels) {
       const before = api.allocations.value;
       api[gate](start + bytes * 2, start, start + bytes, bytes / 16);
       const count = api.allocations.value - before;

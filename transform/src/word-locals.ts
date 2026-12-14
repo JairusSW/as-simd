@@ -10,6 +10,7 @@ import {
   Node,
   PropertyAccessExpression,
   Statement,
+  TernaryExpression,
   Token,
   VariableDeclaration,
   VariableStatement,
@@ -126,6 +127,7 @@ export function lowerWordLocals(
   statement: (text: string) => Statement,
   lower: (call: CallExpression, locals: WordLocals, input?: Expression) => void,
   checkpoint: () => () => void,
+  conditionalWrites: boolean,
   prepare?: (locals: WordLocals) => (() => void)[],
 ): Iterable<string> {
   walk(body, (node, parent) => {
@@ -153,7 +155,18 @@ export function lowerWordLocals(
       local: WordLocal,
       input: Expression,
       initializer: boolean,
-    ) => {
+      depth = 0,
+    ): Expression | undefined => {
+      if (conditionalWrites && input instanceof TernaryExpression) {
+        if (depth === 8) return;
+        const yes = write(local, input.ifThen, initializer, depth + 1);
+        const no = yes && write(local, input.ifElse, initializer, depth + 1);
+        // Each arm captures both words before the next expression can reuse
+        // scratch. Evaluating the condition must not evaluate the other arm.
+        return yes && no
+          ? Node.createTernaryExpression(input.condition, yes, no, input.range)
+          : undefined;
+      }
       const range = input.range;
       const id = (name: string) => Node.createIdentifierExpression(name, range);
       const prop = (receiver: Expression, name: string) =>
