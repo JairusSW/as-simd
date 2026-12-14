@@ -36,6 +36,13 @@ export function gain32(dst: usize, a: usize, b: usize): void {
   v128.store(dst, f32x4.mul(v128.load(a), f32x4.splat(0.75)));
 }
 
+export function narrowRawUnsigned(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, i16x8.narrow_i32x4_u(
+    i32x4.trunc_sat_f32x4_u(v128.load(a)),
+    i32x4.trunc_sat_f32x4_u(v128.load(b)),
+  ));
+}
+
 export function bias64(dst: usize, a: usize, b: usize): void {
   v128.store(dst, v128.add<f64>(v128.load(a), v128.splat<f64>(1.25)));
 }
@@ -260,5 +267,14 @@ for (const bytes of [
     return Array.from({ length: 4 }, (_, lane) => view.getUint32(2 + lane * 4, true));
   });
   for (const value of values.slice(1)) assert.deepEqual(value, values[0]);
+}
+for (const { api, base } of [native, profileV8, profileJsc, profileWago]) {
+  const view = new DataView(api.memory.buffer, base);
+  [NaN, -Infinity, -1, 65536, 2 ** 31 - 128, 2 ** 31, 2 ** 32, Infinity].forEach((value, i) =>
+    view.setFloat32(4 * i, value, true));
+  api.narrowRawUnsigned(base + 40, base, base + 16);
+  // Unsigned narrowing interprets the source's integer bits as signed.
+  assert.deepEqual(Array.from({ length: 8 }, (_, i) => view.getUint16(40 + 2 * i, true)),
+    [0, 0, 0, 65535, 65535, 0, 0, 0]);
 }
 console.log("Scalar float lanes preserve finite values, signed zeros, NaNs, pseudo-extrema bits, overlap, and scratch on traps.");

@@ -740,6 +740,9 @@ func main() {
 		case "float-formats-quantize-signed":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"signedImageBytes", "audioPCM8", "audioPCM16"}
+		case "float-formats-quantize-words":
+			profiles = []string{"plain", "native", "polyfill", "control", "hand", "auto"}
+			kernels = []string{"audioPCM16", "lumaBytes", "depthU16"}
 		case "float-formats-bf16-encode":
 			profiles = []string{"scalar", "swar", "carry", "simd", "mixed", "shuffle"}
 			kernels = []string{"bf16Encode"}

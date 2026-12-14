@@ -196,6 +196,12 @@ export { v128_swar as lane } from "./fallback";
 }
 
 export namespace FloatOps {
+  @inline export function narrowCode<T>(code: i32): u64 {
+    const sign = isSigned<T>();
+    const limit = sizeof<T>() == 1 ? (sign ? 127 : 255) : (sign ? 32767 : 65535);
+    const narrowed = min<i32>(max<i32>(code, sign ? -limit - 1 : 0), limit);
+    return sign ? u64(u32(narrowed) & (sizeof<T>() == 1 ? 255 : 65535)) : u64(narrowed);
+  }
   @inline export function minLane<T>(a: T, b: T): T { return min<T>(a, b); }
   @inline export function maxLane<T>(a: T, b: T): T { return max<T>(a, b); }
   @inline export function pminLane<T>(a: T, b: T): T { return select<T>(b, a, b < a); }

@@ -170,3 +170,6 @@ The float-to-pixel corpus exercises native SIMD quantization to
 unsigned bytes and 16-bit depth. [Clamp fusion results and reproduction](quantize.md).
 The same transform handles signed image bytes and PCM8 and PCM16 audio.
 [Signed quantization results and reproduction](quantize-signed.md).
+The same source patterns can pack quantized values directly into
+integer words on SIMD-free runtimes.
+[SIMD-free quantization results and reproduction](quantize-words.md).

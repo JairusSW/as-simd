@@ -35,6 +35,7 @@ import { wordLanes } from "./word-lanes.js";
 import { foldWordNarrowing } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
 import { FloatWords, floatOperation, hasFloatArithmetic, type FloatMemoryMode } from "./float-words.js";
+import { floatNarrowPack } from "./word-float-narrow.js";
 import { fuseWordMaps, wordMapCounts, wordMapOffset, type WordMapLoad, type WordMapStore } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
 import {
@@ -710,6 +711,8 @@ export function lowerWordExpressions(
   const saturationDefault = saturationMode === undefined && streamArm &&
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
+  const floatNarrow = allowStream && (process.env["AS_SIMD_WORD_FLOAT_NARROW"] ??
+    (streamArm ? "1" : "0")) === "1";
   const extremaMode = process.env["AS_SIMD_WORD_HORIZONTAL_EXTREMA"] ?? (streamArm ? "direct32" : undefined);
   const floatDotOption = process.env["AS_SIMD_WORD_FLOAT_DOT"];
   const floatDotWidth = Number(floatDotOption);
@@ -1484,6 +1487,7 @@ export function lowerWordExpressions(
       let usedPrior = false;
       let namedByteDot = false;
       let routedShuffle = false;
+      let usedFloatNarrow = false;
       const scalarSeed = new Set<CallExpression>();
       const scalarLocal = (operand: Expression) =>
         operand instanceof IdentifierExpression && seen.has(operand.text) &&
@@ -1781,6 +1785,33 @@ export function lowerWordExpressions(
           if (!lane) return;
           const [method, arity, scalar] = lane;
           if (arity !== expr.args.length) return;
+          if (floatNarrow && floats && method.startsWith("narrow<")) {
+            const plan = floatNarrowPack(expr, laneMethod, call => findHelper(call, vectorHelpers, bindings));
+            if (plan) {
+              const codes: string[] = [];
+              for (const { value, fromUnsigned, round, binding } of plan.conversions) {
+                const words = binding ? bindHelper(binding.helper, binding.call, bindings) : bindings;
+                if (binding && !words) return;
+                const result = match(value, words, true);
+                if (!result) return;
+                for (const input of floats.lanes(result, "f32")) {
+                  const rounded = round && round !== "trunc" ? `${round}<f32>(${input})` : input;
+                  const code = fromUnsigned ? `i32(u32(${rounded}))` : `i32(${rounded})`;
+                  codes.push(`${prefix}.FloatOps.narrowCode<${plan.type}>(${code})`);
+                }
+              }
+              floats.reusedArithmetic = true;
+              floats.publish();
+              usedFloatNarrow = true;
+              const name = "w" + steps.length;
+              const lanes = 64 / plan.width;
+              const pack = (start: number) => codes.slice(start, start + lanes)
+                .map((code, i) => `(${code} << ${i * plan.width})`).join(" | ");
+              steps.push(`const ${name}lo = ${pack(0)}; const ${name}hi = ${pack(lanes)}; ${prefix}.remember(${name}hi);`);
+              vectorOps++;
+              return name;
+            }
+          }
           const counter = predicateCounters && counterUpdate(expr, laneCall);
           if (counter) {
             const { predicateFirst, predicate, width, increment } = counter;
@@ -2340,6 +2371,10 @@ export function lowerWordExpressions(
       }
       if ((!result && !saturatingStore) || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
           (previous && !usedPrior)) return;
+      if (usedFloatNarrow && memoryMode === "profile") {
+        rewrite(node, previous, reuse, packed, pairInput, scalarFloats, "direct");
+        return;
+      }
       if (result && floatLoads) {
         const type = floats?.memoryChainType(result, floatLoads);
         const selected = type === "f64" || (type === "f32" && engine === "wago") ? "direct" :

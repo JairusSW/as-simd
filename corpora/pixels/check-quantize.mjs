@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const [root, ...args] = process.argv.slice(2);
-const signed = args[0] === "--signed";
+const words = args[0] === "--words";
+const signed = args[0] === "--signed" || words;
 const paths = signed ? args.slice(1) : args;
 const edge = [
   0x80000000, 0, 0x80000001, 1, 0x7f800000, 0xff800000, 0x7f800001, 0xffc81234,
@@ -39,7 +40,8 @@ for (const [fixture, scale] of fixtures) {
   writeFileSync(`${root}/${fixture}.bin`, bytes);
 }
 
-const kernels = signed ? [["signedImageBytes", 1], ["audioPCM8", 1], ["audioPCM16", 2]]
+const kernels = words ? [["audioPCM16", 2], ["lumaBytes", 1], ["depthU16", 2]]
+  : signed ? [["signedImageBytes", 1], ["audioPCM8", 1], ["audioPCM16", 2]]
   : [["imageBytes", 1], ["normalizedBytes", 1], ["depthU16", 2]];
 const nearestEven = value => {
   const lower = Math.floor(value);
@@ -49,18 +51,19 @@ for (const path of paths) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const page = api.memory.grow(1) * 65536;
-  const bytes = new Uint8Array(api.memory.buffer, page, 65536);
-  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const page = words ? api.__pin(api.__new(65536, 1)) : api.memory.grow(1) * 65536;
   for (const [kernel, width] of kernels) {
-    const lower = signed ? width === 1 ? -128 : -32768 : 0;
-    const upper = signed ? -lower - 1 : width === 1 ? 255 : 65535;
-    const round = width === 1 || signed ? nearestEven : Math.trunc;
-    const read = signed ? width === 1 ? "getInt8" : "getInt16" : width === 1 ? "getUint8" : "getUint16";
+    const signedOutput = signed && (!words || kernel === "audioPCM16");
+    const lower = signedOutput ? width === 1 ? -128 : -32768 : 0;
+    const upper = signedOutput ? -lower - 1 : width === 1 ? 255 : 65535;
+    const round = width === 1 || signedOutput ? nearestEven : Math.trunc;
+    const read = signedOutput ? width === 1 ? "getInt8" : "getInt16" : width === 1 ? "getUint8" : "getUint16";
     for (const [src, dst] of [[3, 25005], [3, 3], [13, 3]]) {
+      const bytes = new Uint8Array(api.memory.buffer, page, 65536);
       bytes.fill(0xa5);
       bytes.set(special, src);
       api[kernel](page + dst, page + src, 0, sweep.length / 4);
+      const data = new DataView(api.memory.buffer, page, 65536);
       for (let i = 0; i < sweep.length; ++i) {
         const value = special.readFloatLE(4 * i);
         let input = value;
@@ -68,12 +71,13 @@ for (const path of paths) {
         if (kernel === "signedImageBytes") input = Math.fround(Math.fround(value * 255) - 128);
         if (kernel === "audioPCM8") input = Math.fround(value * 128);
         if (kernel === "audioPCM16") input = Math.fround(value * 32768);
+        if (kernel === "lumaBytes") input = Math.fround(value * 255);
         const bounded = Number.isNaN(input) ? 0 : Math.min(Math.max(input, lower), upper);
         const expected = round(bounded);
         const actual = data[read](dst + width * i, true);
         assert.equal(actual, expected, `${path} ${kernel} input 0x${sweep[i].toString(16)}`);
       }
-      if (dst > src) assert.equal(bytes[dst + sweep.length * width], 0xa5);
+      if (dst > src) assert.equal(data.getUint8(dst + sweep.length * width), 0xa5);
     }
   }
 }
