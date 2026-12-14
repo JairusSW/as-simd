@@ -33,6 +33,36 @@ integer min/max against a constant splat. The resulting lane mask selects
 the bound or the input. The checks cover signed and unsigned bounds,
 both operand orders, overlap and trapping spans.
 
+### Accumulating packed predicates
+
+`AS_SIMD_WORD_PREDICATE_COUNTERS=1` fuses wrapping integer additions
+and subtractions of comparison masks in SIMD-free builds. It keeps a
+single high bit per 8-, 16-, or 32-bit lane through Boolean combinations,
+then uses guarded arithmetic to update the counters by one. Signed and
+unsigned comparisons keep their original order, including comparisons
+against literal splats. The pass is opt-in.
+
+For the ARM64 V8 speed profile, TurboFan's static instruction count
+went from 92 to 78 for line-break counters, 88 to 77 for clipped PCM,
+and 102 to 97 for unsigned 32-bit range counters. The independent oracle
+and plain SIMD match with unaligned and overlapping buffers, counter
+wraparound, and traps. Wago's output checks cover the three profiles at
+64 KiB and 1 MiB.
+
+```sh
+node transform/__tests__/word-predicate-counters.test.mjs
+arch=arm64
+sh corpora/word-lane-algebra/build.sh "$arch" counters
+out=build/word-predicate-counters
+node corpora/alu-mix/native-instructions.mjs \
+  "$out/$arch/v8/control.wasm" "$out/$arch/v8/auto.wasm"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed predicate counters' -- \
+  env AS_SIMD_HALFWORD_SUITE=word-predicate-counters AS_SIMD_BUFFER_PHASE=0 \
+  sh corpora/dot/measure-halfword.sh "$arch" build/twitter.min.json "$out/results/$arch" "$out/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results/$arch"
+```
+
 `AS_SIMD_WORD_UNIFORM_SATURATION=1` specializes unsigned byte and halfword
 saturating add/subtract against a constant splat. The bound's top bit
 selects the carry or borrow formula for the whole word. The edge fixture

@@ -30,6 +30,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   widened-words) suite=widened-words ;;
   signed-uniform-saturation) suite=signed-uniform-saturation ;;
   uniform-clamp-levels) suite=uniform-clamp-levels ;;
+  word-predicate-counters) suite=word-predicate-counters ;;
   adler-pairwise) suite=adler-pairwise ;;
   adler-pair-weights) suite=adler-pair-weights ;;
   adler-scan) suite=adler-scan ;;
@@ -62,6 +63,7 @@ case "$suite" in
   flac-pack-crc-copy-split) profiles="words split"; spans=2 ;;
   flac-word-reduce) profiles="simd auto crc"; spans=2 ;;
   signed-uniform-saturation|uniform-clamp-levels) profiles="plain auto" ;;
+  word-predicate-counters) profiles="auto-plain auto" ;;
   adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;
   adler-word-locals|adler-bounded-dot|adler-scan|adler-word-batch) prefix=app-; spans=2 ;;
   adler-word-group) profiles="plain hand auto deferred mix-control mixed"; prefix=app-; spans=2 ;;
@@ -84,6 +86,7 @@ for size do
           esac
         fi
         if [ "$suite/$profile" = adler-word-group/mixed ]; then base=mix-control; fi
+        if [ "$suite/$profile" = word-predicate-counters/auto-plain ]; then base=plain; candidate=auto; fi
         set -- "$dir/$prefix$base.wasm" "$dir/$prefix$candidate.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
         "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 33554432 "$spans" \

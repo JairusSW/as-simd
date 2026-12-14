@@ -6,14 +6,17 @@ dir="build/word-lane-algebra/$arch"
 asc=node_modules/.bin/asc
 mkdir -p "$dir"
 suite=${2:-}
-if [ "$suite" = signed-bias ] || [ "$suite" = clamp-levels ]; then
+if [ "$suite" = signed-bias ] || [ "$suite" = clamp-levels ] || [ "$suite" = counters ]; then
   source="corpora/word-lane-algebra/$suite.ts"
   if [ "$suite" = signed-bias ]; then
     directory=signed-uniform-saturation
     option=AS_SIMD_WORD_UNIFORM_SATURATION
-  else
+  elif [ "$suite" = clamp-levels ]; then
     directory=uniform-clamp-levels
     option=AS_SIMD_WORD_UNIFORM_CLAMP
+  else
+    directory=word-predicate-counters
+    option=AS_SIMD_WORD_PREDICATE_COUNTERS
   fi
   for engine in v8 jsc wago; do
     out="build/$directory/$arch/$engine"
@@ -22,8 +25,11 @@ if [ "$suite" = signed-bias ] || [ "$suite" = clamp-levels ]; then
     for enabled in 0 1; do
       profile=control
       if [ "$enabled" = 1 ]; then profile=auto; fi
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_SIGNED_SATURATION=1 \
-        AS_SIMD_WORD_UNIFORM_EXTREMA=1 env "$option=$enabled" "$asc" "$source" --config none --disable simd \
+      set -- "$option=$enabled"
+      if [ "$suite" != counters ]; then
+        set -- "$@" AS_SIMD_WORD_SIGNED_SATURATION=1 AS_SIMD_WORD_UNIFORM_EXTREMA=1
+      fi
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" env "$@" "$asc" "$source" --config none --disable simd \
         --exportRuntime -O3 --transform ./transform -o "$out/$profile.wasm" -t "$out/$profile.wat"
     done
     if cmp -s "$out/control.wasm" "$out/auto.wasm"; then

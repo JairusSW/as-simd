@@ -504,6 +504,9 @@ func main() {
 		case "word-midpoints":
 			profiles = []string{"plain", "polyfill", "control", "hand", "auto"}
 			kernels = []string{"blend8", "blend16", "pcmMidpoint8", "pcmMidpoint16"}
+		case "word-predicate-counters":
+			profiles = []string{"plain", "control", "auto"}
+			kernels = []string{"countLineBreaks", "decrementClippedSamples", "countDifferentInRange"}
 		case "word-sign-loop":
 			profiles = []string{"plain", "control", "hand", "lanes", "end"}
 			kernels = []string{"negativePcm32", "clippedFloat32"}
@@ -1082,6 +1085,9 @@ func main() {
 				return []uint64{v.args[0], v.args[0] + uint64(length), v.args[0] + uint64(2*length), v.args[1], v.args[2], v.args[3]}
 			}
 			if mapFusion || textStatistics || rangeShifts || horizontalExtrema {
+				return []uint64{v.args[0], v.args[1], v.args[3]}
+			}
+			if kernel == "countLineBreaks" || kernel == "decrementClippedSamples" {
 				return []uint64{v.args[0], v.args[1], v.args[3]}
 			}
 			if slices.Contains(scalar, kernel) {
