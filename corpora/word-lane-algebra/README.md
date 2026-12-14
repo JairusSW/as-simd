@@ -40,14 +40,19 @@ and subtractions of comparison masks in SIMD-free builds. It keeps a
 single high bit per 8-, 16-, or 32-bit lane through Boolean combinations,
 then uses guarded arithmetic to update the counters by one. Signed and
 unsigned comparisons keep their original order, including comparisons
-against literal splats. The pass is opt-in.
+against literal splats. The pass also keeps self-updating vector locals
+and their pairwise widening reductions in word locals when all reads and
+writes can use that representation. It is opt-in.
 
 For the ARM64 V8 speed profile, TurboFan's static instruction count
 went from 92 to 78 for line-break counters, 88 to 77 for clipped PCM,
-and 102 to 97 for unsigned 32-bit range counters. The independent oracle
-and plain SIMD match with unaligned and overlapping buffers, counter
-wraparound, and traps. Wago's output checks cover the three profiles at
-64 KiB and 1 MiB.
+and 102 to 97 for unsigned 32-bit range counters. The UTF-8 leading-byte
+counter went from 1,728 to 208 static instructions against the previous
+SIMD-free build, with zero calls or global accesses in the Wasm function.
+Plain SIMD emits 111 static instructions for that function. The oracle
+and plain SIMD match for unaligned and overlapping buffers, wraparound,
+UTF-8 accumulator flushes, and traps. Wago's output checks cover the three
+profiles at 64 KiB and 1 MiB.
 
 ```sh
 node transform/__tests__/word-predicate-counters.test.mjs

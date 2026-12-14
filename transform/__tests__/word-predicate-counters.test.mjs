@@ -22,12 +22,16 @@ async function build(profile) {
 }
 
 const [native, previous, candidate] = await Promise.all(["native", "0", "1"].map(build));
+function body(wat, name) {
+  return wat.split(/^ \(func /m).find(section => section.startsWith(`$corpora/word-lane-algebra/counters/${name} `));
+}
 function logicCount(wat, name) {
-  const body = wat.split(/^ \(func /m).find(section => section.startsWith(`$corpora/word-lane-algebra/counters/${name} `));
-  return body.match(/\bi64\.(?:add|sub|mul|and|or|xor|shl|shr_u)\b/g)?.length ?? 0;
+  return body(wat, name).match(/\bi64\.(?:add|sub|mul|and|or|xor|shl|shr_u)\b/g)?.length ?? 0;
 }
 assert.ok(logicCount(candidate.wat, "countLineBreaks") < logicCount(previous.wat, "countLineBreaks"));
 assert.ok(logicCount(candidate.wat, "decrementClippedSamples") < logicCount(previous.wat, "decrementClippedSamples"));
+assert.match(body(previous.wat, "countUtf8LeadingBytes"), /\bcall \$.*__new\b/);
+assert.doesNotMatch(body(candidate.wat, "countUtf8LeadingBytes"), /\b(?:call|global\.(?:get|set))\b/);
 
 const blocks = 16;
 const span = blocks * 16;
@@ -105,5 +109,26 @@ for (const name of ["countLineBreaks", "decrementClippedSamples", "countDifferen
     });
     assert.deepEqual(results[2], results[0]);
   }
+}
+
+for (const blocks of [0, 1, 127, 128, 129, 256, 257, 513]) {
+  for (const pattern of ["all-leading", "all-continuation", "mixed"]) {
+    const bytes = new Uint8Array(blocks * 16);
+    let expected = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      const lane = (i * 129 + (i >> 4)) & 255;
+      bytes[i] = pattern === "all-leading" ? 0x61 : pattern === "all-continuation" ? 0x82 : lane;
+      expected += Number((bytes[i] & 0xc0) !== 0x80);
+    }
+    for (const { exports, ptr, data } of [native, previous, candidate]) {
+      data.set(bytes, ptr);
+      assert.equal(exports.countUtf8LeadingBytes(ptr, blocks), expected, `${blocks} ${pattern}`);
+      assert.deepEqual(data.slice(ptr, ptr + bytes.length), bytes);
+    }
+  }
+}
+for (const { exports, data } of [native, previous, candidate]) {
+  assert.equal(exports.countUtf8LeadingBytes(data.length, 0), 0);
+  assert.throws(() => exports.countUtf8LeadingBytes(data.length - 16 * 128, 129), WebAssembly.RuntimeError);
 }
 console.log("Packed predicate counters matched SIMD and the scalar oracle for wraparound, overlap, and traps.");

@@ -72,6 +72,21 @@ function counterPredicate(expr, width, lane, depth = 3) {
     }
     return { operation: op, children };
 }
+function counterUpdate(call, lane) {
+    const update = /^(add|sub)<[iu](8|16|32)>$/.exec(lane(call)?.[0] ?? "");
+    if (!update || call.args.length !== 2)
+        return;
+    const [left, right] = call.args;
+    const width = update[2];
+    const increment = update[1] === "sub";
+    const onRight = counterPredicate(right, width, lane);
+    if (onRight)
+        return { width, increment, predicate: onRight, value: left, predicateFirst: false };
+    const onLeft = !increment && counterPredicate(left, width, lane);
+    if (onLeft)
+        return { width, increment, predicate: onLeft, value: right, predicateFirst: true };
+    return undefined;
+}
 function operation(expr) {
     if (!(expr instanceof CallExpression) || expr.typeArguments?.length)
         return;
@@ -569,7 +584,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         allowStream;
     let windows = windowMode === "1" || windowMode === "direct" ||
         windowMode === "wide-tree" || windowMode === "wide-load";
-    const scalarDefault = packedStateDefaults ? "1" :
+    const predicateCounters = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_PREDICATE_COUNTERS"] === "1";
+    const scalarDefault = packedStateDefaults || predicateCounters ? "1" :
         speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
     let scalarReads = (process.env["AS_SIMD_WORD_SCALAR_READS"] ?? scalarDefault) === "1";
     for (const statement of source.statements)
@@ -719,7 +735,6 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
     const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
     const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
-    const predicateCounters = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_PREDICATE_COUNTERS"] === "1";
     const packedPairwiseSums = (process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] ??
         (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
     const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
@@ -897,6 +912,18 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const byteDotLocals = new Map();
         const halfwordSplats = new Map();
         const popcountLocals = new Set();
+        const counterLocals = new Set();
+        if (predicateCounters && localsMode === undefined && process.env["AS_SIMD_WORD_VALUES"] !== "0")
+            walk(fn.body, node => {
+                if (!(node instanceof ExpressionStatement) || !(node.expression instanceof BinaryExpression))
+                    return;
+                const { left, right, operator } = node.expression;
+                if (operator !== 101 || !(left instanceof IdentifierExpression) || !(right instanceof CallExpression))
+                    return;
+                const input = counterUpdate(right, laneCall)?.value;
+                if (input instanceof IdentifierExpression && input.text === left.text)
+                    counterLocals.add(left.text);
+            });
         if (splitPopcountLocals && localsMode === undefined)
             walk(fn.body, node => {
                 if (!(node instanceof CallExpression))
@@ -905,7 +932,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (input instanceof IdentifierExpression)
                     popcountLocals.add(input.text);
             });
-        const declarations = splitLocals || splitCaptures || popcountLocals.size
+        const declarations = splitLocals || splitCaptures || popcountLocals.size || counterLocals.size
             ? new Map() : undefined;
         for (const p of fn.signature.parameters) {
             seen.add(p.name.text);
@@ -931,7 +958,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 nested = true;
             if (n instanceof VariableDeclaration) {
                 const name = n.name.text;
-                if (splitLocals || popcountLocals.has(name) ||
+                const init = n.initializer;
+                if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
+                    init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text))
+                    counterLocals.add(name);
+                if (splitLocals || popcountLocals.has(name) || counterLocals.has(name) ||
                     (n.flags & 8 && n.initializer && operation(n.initializer) === "load"))
                     declarations?.set(name, n);
                 if (seen.has(name))
@@ -955,7 +986,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     vectorAliases.set(name, n.initializer);
                 if (scope)
                     vectorScopes.set(name, scope);
-                if (vectorDeclaration(n))
+                if (vectorDeclaration(n) || (!n.type && counterLocals.has(name) && init instanceof CallExpression && laneMethod(init)))
                     vectors.add(name);
                 if (shiftBroadcast && scope && n.flags & 8 && n.initializer instanceof CallExpression &&
                     laneCall(n.initializer)?.[0] === "splat<i16>")
@@ -1499,26 +1530,23 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
-                    const counter = predicateCounters && /^(add|sub)<[iu](8|16|32)>$/.exec(method);
+                    const counter = predicateCounters && counterUpdate(expr, laneCall);
                     if (counter) {
-                        const [left, right] = expr.args;
-                        const width = counter[2];
-                        const increment = counter[1] === "sub";
-                        const rightPredicate = counterPredicate(right, width, laneCall);
-                        const leftPredicate = !rightPredicate && !increment && counterPredicate(left, width, laneCall);
-                        if (leftPredicate || rightPredicate) {
-                            const first = leftPredicate ? emitPredicate(leftPredicate, width, bindings) : match(left, bindings);
-                            const second = first && (rightPredicate ? emitPredicate(rightPredicate, width, bindings) : match(right, bindings));
-                            if (!first || !second)
-                                return;
-                            const value = leftPredicate ? second : first;
-                            const flags = leftPredicate ? first : second;
-                            const name = "w" + steps.length;
-                            floats?.publish();
-                            steps.push(`const ${name}lo = ${prefix}.accumulateLaneFlags<u${width}, ${increment ? "bool" : "i32"}>` +
-                                `(${value}lo, ${value}hi, ${flags}lo, ${flags}hi); const ${name}hi = ${prefix}.lane.take_hi();`);
-                            return name;
-                        }
+                        const { predicateFirst, predicate, width, increment } = counter;
+                        let flags = predicateFirst ? emitPredicate(predicate, width, bindings) : undefined;
+                        if (predicateFirst && !flags)
+                            return;
+                        const value = match(counter.value, bindings);
+                        if (!value)
+                            return;
+                        flags ??= emitPredicate(predicate, width, bindings);
+                        if (!flags)
+                            return;
+                        const name = "w" + steps.length;
+                        floats?.publish();
+                        steps.push(`const ${name}lo = ${prefix}.accumulateLaneFlags<u${width}, ${increment ? "bool" : "i32"}>` +
+                            `(${value}lo, ${value}hi, ${flags}lo, ${flags}hi); const ${name}hi = ${prefix}.lane.take_hi();`);
+                        return name;
                     }
                     if (method === "swizzle" && !bindings && injected.includes("i8x16") && !seen.has("i8x16") &&
                         process.env["AS_SIMD_WORD_NIBBLE_LOOKUP"] !== "0") {

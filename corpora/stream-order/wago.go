@@ -506,7 +506,8 @@ func main() {
 			kernels = []string{"blend8", "blend16", "pcmMidpoint8", "pcmMidpoint16"}
 		case "word-predicate-counters":
 			profiles = []string{"plain", "control", "auto"}
-			kernels = []string{"countLineBreaks", "decrementClippedSamples", "countDifferentInRange"}
+			kernels = []string{"countLineBreaks", "decrementClippedSamples", "countDifferentInRange", "countUtf8LeadingBytes"}
+			scalar = []string{"countUtf8LeadingBytes"}
 		case "word-sign-loop":
 			profiles = []string{"plain", "control", "hand", "lanes", "end"}
 			kernels = []string{"negativePcm32", "clippedFloat32"}

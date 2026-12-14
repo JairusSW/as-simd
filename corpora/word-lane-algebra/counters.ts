@@ -29,3 +29,23 @@ export function countDifferentInRange(dst: usize, a: usize, b: usize, blocks: u3
     b += 16;
   }
 }
+
+// UTF-8 code-point count for a complete, already validated vector prefix.
+export function countUtf8LeadingBytes(src: usize, blocks: u32): u32 {
+  let result: u32 = 0;
+  while (blocks) {
+    const batch = min<u32>(blocks, 128);
+    let counter = i8x16.splat(0);
+    for (let i: u32 = 0; i < batch; i++) {
+      const bytes = v128.load(src);
+      counter = i8x16.sub(counter, i8x16.ne(v128.and(bytes, i8x16.splat(-64)), i8x16.splat(-128)));
+      src += 16;
+    }
+    const shortCounts = i16x8.extadd_pairwise_i8x16_u(counter);
+    const counts = i32x4.extadd_pairwise_i16x8_u(shortCounts);
+    result += u32(i32x4.extract_lane(counts, 0)) + u32(i32x4.extract_lane(counts, 1)) +
+      u32(i32x4.extract_lane(counts, 2)) + u32(i32x4.extract_lane(counts, 3));
+    blocks -= batch;
+  }
+  return result;
+}
