@@ -202,6 +202,49 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: json-as whole-document chec
   "$AS_SIMD_COMPARE_DIR/json-$engine-grouped.wasm" build/twitter.min.json
 ```
 
+## ASCII and flag scans
+
+The pass also groups early-exit loops that use SIMD sign-bit masks or
+test selected bits against zero. It ORs four loads, applies the mask once,
+and tests the result. The original loop locates the exact hit. Signed
+index loops enter the grouped path only with nonnegative bounds. The
+correctness checks cover all four sign-bit widths, a runtime mask,
+negative lengths, low bits that must be ignored, and memory traps.
+
+These M4 Max rates count MiB/s of the scanned input. Parentheses give
+the speedup over stock SIMD on matching 1 MiB spans.
+
+| Runtime | UTF-8 ASCII | UTF-16 ASCII | Flagged records |
+| --- | ---: | ---: | ---: |
+| V8 | 88,577 (2.79×) | 95,273 (2.00×) | 92,856 (1.92×) |
+| JavaScriptCore | 98,140 (3.40×) | 98,071 (1.91×) | 98,249 (1.87×) |
+| Wago | 95,507 (4.09×) | 88,891 (3.04×) | 88,623 (2.93×) |
+
+The 1 MiB automatic loops reached 0.98–1.01× handwritten throughput
+on V8 and JavaScriptCore, and 1.88–2.05× on Wago. The 64-byte cases
+reached 0.89–1.00× stock SIMD. The host was on AC power with active
+virtualization and desktop processes. The tested utf-as transcoder at
+`ed2a0b277ac90850c644b6d5f99c4f6c139a0345` emitted byte-identical modules
+with the pass enabled and disabled on all three profiles. Its ASCII and
+multilingual outputs matched in both directions.
+[Raw samples and module hashes](arm64-bit-test-samples.tar.gz).
+
+```sh
+npm run build:transform
+sh corpora/compare-scan/build.sh bit-test
+export AS_SIMD_COMPARE_DIR=build/compare-scan-bit-test AS_SIMD_COMPARE_HIT=high-bit
+node corpora/compare-scan/check-constant.mjs "$AS_SIMD_COMPARE_DIR" bit-test
+node corpora/compare-scan/check-bit-widths.mjs
+export AS_SIMD_COMPARE_PROFILES='plain control hand auto auto-wago'
+bun corpora/compare-scan/check-constant.mjs "$AS_SIMD_COMPARE_DIR" bit-test
+node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.alloc(65536, Buffer.from([32, 0])))' "$AS_SIMD_COMPARE_DIR/ascii.bin"
+rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+runner="$AS_SIMD_COMPARE_DIR/wago-build"
+sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped ASCII and flag scans' -- \
+  sh corpora/compare-scan/measure.sh "$AS_SIMD_COMPARE_DIR/ascii.bin" "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
+```
+
 ## Reproduction
 
 ```sh
