@@ -52,6 +52,56 @@ function expectedNaN(bits, id) {
   return 0;
 }
 
+function checkFloat16Boundaries(call, data, memory, src, dst, record) {
+  // Literal binary32 halfway values and their two adjacent destination
+  // codes. Test both signs and the immediately neighboring binary32 values.
+  const boundaries = [
+    [5, [
+      [0x33000000, 0x0000, 0x0001], // Zero / least subnormal
+      [0x33c00000, 0x0001, 0x0002], // Odd subnormal rounds up at the tie
+      [0x387fe000, 0x03ff, 0x0400], // Largest subnormal / least normal
+      [0x3f801000, 0x3c00, 0x3c01], // Even normal rounds down at the tie
+      [0x3f803000, 0x3c01, 0x3c02], // Odd normal rounds up at the tie
+      [0x477ff000, 0x7bff, 0x7c00], // Largest finite / infinity
+    ]],
+    [6, [
+      [0x00008000, 0x0000, 0x0001],
+      [0x00018000, 0x0001, 0x0002],
+      [0x007f8000, 0x007f, 0x0080],
+      [0x3f808000, 0x3f80, 0x3f81],
+      [0x3f818000, 0x3f81, 0x3f82],
+      [0x7f7f8000, 0x7f7f, 0x7f80],
+    ]],
+  ];
+  for (const [format, rows] of boundaries) {
+    const cases = rows.flatMap(([mid, lower, upper]) => {
+      const tie = lower & 1 ? upper : lower;
+      return [[mid - 1, lower], [mid, tie], [mid + 1, upper]].flatMap(([bits, code]) =>
+        [[bits, code], [bits | 0x80000000, code | 0x8000]]);
+    });
+    // Leave a scalar tail after the mixed vector groups and check -0 bits.
+    cases.push([0x80000000, 0x8000]);
+    const expected = Buffer.alloc(cases.length * 2);
+    for (const [lane, [bits, code]] of cases.entries()) {
+      data.setUint32(src + 4 * lane, bits, true);
+      expected.writeUInt16LE(code, 2 * lane);
+    }
+    for (const saturate of [0, 1]) {
+      for (const [bits, code] of cases) {
+        assert.equal(call("encodeFloat", fromBits(bits), format, saturate), code,
+          `${formats[format][0]} scalar rounding at 0x${(bits >>> 0).toString(16)}`);
+      }
+      const args = [cases.length, format, saturate];
+      const end = memory.length - expected.length;
+      memory[end - 1] = 0xa5;
+      call("encodeFloats", end, src, ...args);
+      assert.deepEqual(memory.subarray(end), Uint8Array.from(expected), `${formats[format][0]} boundary codes`);
+      exact(memory[end - 1], 0xa5);
+      record?.("encodeFloats", args, memory.subarray(src, src + 4 * cases.length), expected);
+    }
+  }
+}
+
 function checkOFP8Boundaries(call, data, memory, src, dst, record) {
   // OFP8 1.1 Appendix A and Table 3. These codes are independent of the
   // search oracle below. Each row covers the same boundary in FP32, F16,
@@ -345,6 +395,7 @@ for (const [index, path] of paths.entries()) {
       exact(memory[last - 1], 0xa5);
     }
   }
+  checkFloat16Boundaries(call, data, memory, src, dst, record);
   checkOFP8Boundaries(call, data, memory, src, dst, record);
   checkFP8Conversions(call, data, memory, src, dst, record);
   for (const [id, spec] of formats.entries()) {

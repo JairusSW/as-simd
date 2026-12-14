@@ -81,6 +81,11 @@ both saturation modes. A separate bit-pattern fixture checks OFP8
 Appendix A's 464 and 61,440 overflow ties and their neighbors in FP32,
 binary16, and bfloat16, along with signed zero, subnormal rounding,
 and infinity. Both the scalar and buffer entry points use these cases.
+Fixed binary32 inputs also check narrowing to binary16 and bfloat16 at
+the zero/subnormal, subnormal/normal, and largest finite/infinity ties.
+Each fixture includes the adjacent binary32 values, both signs, and both
+settings of the shared conversion API's `saturate` argument. Binary16 and
+bfloat16 round overflow to signed infinity in both settings.
 The oracle also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
