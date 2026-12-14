@@ -722,3 +722,5 @@ The ARM64 Wago speed profile also packs runs of three-byte BMP characters that s
 The ARM64 JavaScriptCore speed profile also chooses between SIMD and GP continuation masks in mixed-width windows. Set `AS_SIMD_UTF_CONTINUATION=0` to isolate the previous profile. [Whole-document measurements](corpora/utf-as/fixed-width#continuation-masks-in-mixed-width-documents).
 
 The SIMD optimizer can accumulate byte-mask counts across 128 vectors before reducing them. Set `AS_SIMD_BATCH_SINGLE=0` to isolate the prior schedule. [Scanner benchmarks and build instructions](corpora/batch-single).
+
+With Wasm SIMD disabled, the ARM64 speed profiles reuse partial extrema across iterations of supported horizontal filters. Seven-tap byte and signed halfword filters reached 1.72–2.18× the prior SWAR schedule at 1 MiB. Set `AS_SIMD_WORD_WINDOWS=0` to isolate the rule. [Filter sources, handwritten comparisons, and timing samples](corpora/byte-windows#streaming-packed-extrema-without-wasm-simd).

@@ -655,6 +655,62 @@ done
 Set `AS_SIMD_WORD_EXTREMA_BORROW=0` for guarded lanes, `1` for
 multiplication, or `shift` for shift-and-subtract mask expansion.
 
+### Streaming packed extrema without Wasm SIMD
+
+The transform recognizes consecutive min or max windows in counted loops
+over a source and a destination cursor. It builds wider windows from
+overlapping smaller windows and carries partial results across loop
+iterations. The loop loads two new 64-bit words per output vector and
+checks the complete spans once. It uses the original loop for the tail,
+unproven bounds, and overlap where earlier stores can affect later loads.
+The live-cursor fixtures cover a shifted 32-bit window and a nine-tap
+signed byte maximum at the memory boundary.
+
+M4 Max rates at 1 MiB in MiB/s of input. Parentheses give speedup over
+the previous SIMD-free optimizer. JavaScript used separate pairs against
+each control. Wago rotated all four profiles together.
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Three-tap byte maximum | 6,008 (1.11×) | 6,481 (1.08×) | 5,347 (1.18×) |
+| Three-tap byte minimum | 5,994 (1.11×) | 6,142 (1.03×) | 5,618 (1.25×) |
+| Five-tap byte minimum | 3,569 (1.22×) | 3,566 (1.14×) | 3,494 (1.44×) |
+| Seven-tap byte maximum | 3,681 (1.88×) | 3,694 (1.72×) | 3,394 (2.11×) |
+| Seven-tap signed 16-bit maximum | 3,572 (1.88×) | 3,668 (1.74×) | 3,506 (2.18×) |
+
+For those five kernels, the generated schedule reached 1.13–1.79×
+handwritten SWAR at 1 MiB. Plain SIMD still led, with the new SWAR
+rates at 0.12–0.57× plain SIMD across the three engines. The selected
+filters improved at both buffer sizes in each module order. The host
+was on AC with background compiler, indexing, and VM activity.
+[Raw samples, module hashes, and per-kernel comparisons](stream-swar-results).
+
+The ARM64 V8, JavaScriptCore, and Wago speed profiles enable the rule
+for the measured five- and seven-tap layouts. V8 and Wago also select
+the three-tap unsigned byte minimum and maximum. Set
+`AS_SIMD_WORD_WINDOWS=0` to disable the rule or `stream` to try more
+consecutive windows, including signed and wider lanes. The build
+checks memory boundaries, overlap, and preceding writes before traps.
+Wago also checks output against an independent filter implementation.
+
+```sh
+npm run build:transform
+root=build/word-window-stream
+input=build/twitter.min.json
+sh corpora/byte-windows/stream-swar.sh arm64 build
+sh corpora/byte-windows/stream-swar.sh arm64 verify-default
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/byte-windows/wago.go
+sh corpora/byte-windows/stream-swar.sh arm64 check "$input" "$root/wago-build/wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: streaming SWAR extrema' -- \
+  sh corpora/byte-windows/stream-swar.sh arm64 measure "$input" "$root/wago-build/wago"
+for suite in three wide; do
+  node corpora/byte-windows/report-native.mjs "$root/$suite" "$input" "$root/$suite/results" wide-swar-stream
+done
+```
+
+For archive replay, extract the samples and pass each extracted suite
+directory to the reporter in place of the corresponding results directory.
+
 ## Reproduce
 
 Build from the repository root with the pinned compiler and payload described in the [corpus instructions](../README.md#build-the-24-standalone-programs). Substitute `arm64` for `x64` and a suitable receipt prefix for `hub` on the M4.
