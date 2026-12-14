@@ -68,3 +68,21 @@ To replay the samples, unpack the archive and use the extracted
 `results/arm64` directory in the report command above.
 [Both sizes and all rates](results/arm64.jsonl),
 [raw samples and module hashes](results/arm64.tar.gz).
+
+## Opposite saturated differences
+
+[The alternative source](saturated.ts) ORs the two directions of
+unsigned saturating subtraction. At most one direction is nonzero in
+each lane, so the transform computes one packed absolute difference.
+It also recognizes the shared sign-bit XOR that puts signed PCM inputs
+into unsigned order and handles it directly in the signed word helper.
+
+On ARM64 with the V8 profile, the new fusion cuts the 64-bit arithmetic
+and bitwise instructions in each loop from 62 to 34 for unsigned input
+and from 66 to 34 for signed input. The four optimized loops have no
+calls. The corpus checks the stock SIMD, unfused SWAR, handwritten SWAR,
+and automatic SWAR implementations against the same scalar oracle.
+
+Use `AS_SIMD_RESIDUAL_SATURATED=1` with both the build and measurement
+commands above. This selects the saturated-difference source and
+writes the modules and measurements under `build/word-residuals-saturated`.

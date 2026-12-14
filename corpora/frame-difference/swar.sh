@@ -5,13 +5,18 @@ arch=$1
 action=$2
 suite=word-residuals
 root="build/$suite"
+source=corpora/frame-difference/swar.ts
+if [ "${AS_SIMD_RESIDUAL_SATURATED:-0}" = 1 ]; then
+  source=corpora/frame-difference/saturated.ts
+  root="build/$suite-saturated"
+fi
 case "$action" in
   build)
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
       for profile in plain polyfill control hand auto; do
-        src=corpora/frame-difference/swar.ts
+        src=$source
         simd=--disable
         fold=0
         optimize=1
