@@ -575,7 +575,10 @@ export class VectorLoopUnroller {
             if (fast)
                 return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
         }
-        const extremaWidth = Number(process.env["AS_SIMD_HORIZONTAL_EXTREMA"]);
+        const extremaMode = process.env["AS_SIMD_HORIZONTAL_EXTREMA"];
+        const extremaPreset = target === "arm64" ? engine === "wago" ? 2 :
+            (engine === "v8" || engine === "jsc") ? 4 : 0 : 0;
+        const extremaWidth = extremaMode === undefined ? extremaPreset : Number(extremaMode);
         if ([1, 2, 4].includes(extremaWidth) && !tail && this.speedBuild) {
             const extrema = deferHorizontalExtrema(this.module, func, lanes => this.rewriteLoop(expr, func, true, false, false, false, false, false, lanes), guard.ifTrue, guard.condition, body, counterIndex, savedIndex, extremaWidth);
             if (extrema)

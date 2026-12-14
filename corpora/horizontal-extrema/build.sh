@@ -3,9 +3,20 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
 root=build/horizontal-extrema
+action=${2:-build}
 for engine in v8 jsc wago; do
   out="$root/$arch/$engine"
   mkdir -p "$out"
+  if [ "$action" = verify-default ]; then
+    test "$arch" = arm64
+    reference=four
+    if [ "$engine" = wago ]; then reference=two; fi
+    env -u AS_SIMD_HORIZONTAL_EXTREMA AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      node_modules/.bin/asc corpora/horizontal-extrema/index.ts --config none --enable simd -O3 --exportRuntime \
+        --use HAND=0 --transform ./transform -o "$out/default.wasm"
+    cmp "$out/$reference.wasm" "$out/default.wasm"
+    continue
+  fi
   for mode in plain control hand one two four; do
     set -- --transform ./transform
     enabled=0
