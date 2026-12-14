@@ -11,6 +11,47 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Rebuild and replay at `8dbaed9b`
+
+The five portable ARM64 modules reproduced the archived binaries byte
+for byte. The tuned native ARM64 and x64 modules also matched their
+respective measured archives, including the plain and handwritten
+SIMD controls. Replaying the raw samples with the rebuilt modules gave
+the same per-kernel rates. The tuned ARM64 SIMD-free modules have
+different hashes and require their own timing capture. All 24 programs
+agreed across block tails, unaligned pointers and overlapping spans
+on V8 and JavaScriptCore. Wago matched reference results at 64 KiB and
+1 MiB. The x64 configurations were built and checked on Apple Silicon.
+Their timing samples came from the original Ryzen capture.
+[Portable ARM64](results/default/arm64) ·
+[Tuned ARM64](results/qualification/c8e5f6a8/arm64) ·
+[Tuned x64 V8 and JavaScriptCore](results/deployment/a4da7f94/x64) ·
+[Tuned x64 Wago](results/deployment/ryzen-wago-current/x64)
+
+Tuned native SIMD rates at 1 MiB are geometric means over the 24
+programs. The last two columns give counts of individual kernels.
+
+| Host | Engine | as-simd MiB/s | vs. plain SIMD | vs. handwritten SIMD | ≥1.5× plain | ≥ handwritten |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| M4 Max | V8 | 47,324 | 2.52× | 1.89× | 11 | 24 |
+| M4 Max | JavaScriptCore | 49,433 | 2.66× | 1.77× | 11 | 19 |
+| M4 Max | Wago | 36,175 | 2.82× | 1.43× | 22 | 24 |
+| Ryzen 7 7800X3D | V8 | 40,441 | 1.98× | 1.61× | 15 | 22 |
+| Ryzen 7 7800X3D | JavaScriptCore | 41,021 | 2.02× | 1.16× | 14 | 18 |
+| Ryzen 7 7800X3D | Wago | 31,042 | 2.03× | 1.15× | 23 | 22 |
+
+Rebuild the three configurations and compare the module hashes against
+the corresponding `manifest.json` in the archives above.
+
+```sh
+root=build/cohort-8dbaed9b
+AS_SIMD_COHORT_DIR="$root/arm64/portable" AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_PORTABLE=1 \
+  node corpora/cohort/build.mjs arm64
+for arch in arm64 x64; do
+  AS_SIMD_COHORT_DIR="$root/$arch/tuned" AS_SIMD_COHORT_SWAR=1 node corpora/cohort/build.mjs "$arch"
+done
+```
+
 ## Default transform on M4 Max
 
 `AS_SIMD_COHORT_PORTABLE=1` tests the default a consumer gets by adding
