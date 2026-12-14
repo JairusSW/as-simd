@@ -512,6 +512,7 @@ export function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule
   if (!(encoder?.body instanceof BlockStatement)) return false;
   const mixed = schedule === "prefix-mixed";
   const prefix = schedule === "prefix" || mixed;
+  const deferPadding = prefix && process.env["AS_SIMD_UTF_DEFER_PADDING"] === "1";
   const exported = prefix ? owner.statements.find((stmt): stmt is FunctionDeclaration =>
     stmt instanceof FunctionDeclaration && stmt.name.text === encoderName) : undefined;
   if (prefix && !exported) return false;
@@ -615,10 +616,14 @@ function ${runName}(src: usize, len: i32, dst: usize, remaining: i32): i32 {
     v128.store(out, __asSimdEncodeTwoBytes(a));
     v128.store(out, __asSimdEncodeTwoBytes(b), 16);
     `}
-    // The final stock swizzle also writes eight zero padding bytes.
-    store<u64>(out, 0, 32);
+    ${deferPadding ? "" : "store<u64>(out, 0, 32);"}
     i += 16;
   }
+  ${deferPadding ? `
+  // Later groups overwrite earlier padding. Preserve the final eight
+  // bytes before entering the ordinary encoder with the remaining input.
+  if (i != 0) store<u64>(dst + (<usize>i << 1), 0);
+  ` : ""}
   return i;
 }
 

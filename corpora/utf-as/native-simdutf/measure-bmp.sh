@@ -19,6 +19,7 @@ case "$mode" in
   --encode-two) batch=encode-two; set -- stock encode-two-control-wago encode-two-fields-wago encode-two-entry-wago encode-two-resume-wago encode-two-compact-wago ;;
   --encode-two-prefix) batch=encode-two; set -- stock encode-two-control-wago encode-two-entry-wago encode-two-prefix-wago ;;
   --encode-two-mixed) batch=encode-two; set -- stock encode-two-control-wago encode-two-prefix-wago encode-two-prefix-mixed-wago ;;
+  --encode-two-padding) batch=encode-two; set -- stock encode-two-control-wago encode-two-prefix-wago +    encode-two-prefix-deferred-wago encode-two-prefix-mixed-wago encode-two-prefix-mixed-deferred-wago ;;
   *) exit 2 ;;
 esac
 for order in forward reverse; do

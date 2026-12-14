@@ -918,3 +918,26 @@ node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-
 Use `--encode-two-mixed` with the same drivers to compare the two
 wrapped profiles. It keeps stock utf-as and the default transform
 in the run.
+
+`AS_SIMD_UTF_DEFER_PADDING=1` moves the eight-byte padding store out of
+either prefix loop. A full group writes over the preceding group's
+padding. The wrapper writes the final padding once before calling the
+ordinary encoder. The bounds, disjoint spans, and private memory checks
+keep this write order unobservable within the prefix loop.
+
+On ARM64 V8, the change cuts stores per 16 code units from three to two
+in the SIMD loop and from four to three in the mixed loop. Both retain
+the final padding store on exit. Hardware throughput for these variants
+is still pending.
+
+```sh
+npm run build:transform
+export UTF_WASM_DIR=build/utf-two-padding/arm64
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --two-padding
+node corpora/utf-as/native-simdutf/check-two.mjs --padding
+out="$UTF_WASM_DIR/results"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 deferred UTF prefix padding' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" build/utf-as-v-simdutf/two-wago/wago --encode-two-padding
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-two-padding
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --encode-two-padding
+```

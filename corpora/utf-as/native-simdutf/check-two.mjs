@@ -5,9 +5,10 @@ import { join } from "node:path";
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const options = process.argv.slice(2);
 const prefixes = ["prefix", "prefix-mixed"];
-const modes = options.includes("--prefix") ? ["control", ...prefixes] :
+const modes = options.includes("--padding") ? ["control", ...prefixes, ...prefixes.map(mode => mode + "-deferred")] :
+  options.includes("--prefix") ? ["control", ...prefixes] :
   ["control", "fields", "entry", "resume", "compact", ...prefixes];
-const requested = options.filter(option => option !== "--prefix");
+const requested = options.filter(option => option !== "--prefix" && option !== "--padding");
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 for (const engine of engines) {
   const apis = await Promise.all(modes.map(async mode => {

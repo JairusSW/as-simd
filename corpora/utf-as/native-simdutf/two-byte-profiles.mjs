@@ -1,4 +1,6 @@
 export function twoByteProfiles(args) {
+  if (args.includes("--encode-two-padding"))
+    return { name: "encode-two-padding", modes: ["prefix", "prefix-deferred", "prefix-mixed", "prefix-mixed-deferred"] };
   if (args.includes("--encode-two-mixed"))
     return { name: "encode-two-mixed", modes: ["prefix", "prefix-mixed"] };
   if (args.includes("--encode-two-prefix"))
