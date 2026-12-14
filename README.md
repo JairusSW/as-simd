@@ -113,7 +113,8 @@ both v256 and v512 in SWAR and SIMD builds.
 `as-simd/assembly/float` provides conversions and packed dot products for
 OCP FP4, FP6, and FP8, IEEE binary16, and bfloat16. It also provides OCP
 MX block conversion and dot products, plus FP32 and FP64 buffer kernels.
-Conversions use round-to-nearest, ties-to-even. The documented overflow
+Scalar inputs can be narrowed directly from FP32 or FP64 with
+round-to-nearest, ties-to-even. The documented overflow
 and special-value policies apply to both SIMD and scalar builds.
 [Format policies and conformance checks](corpora/float-formats#formats-and-arithmetic).
 

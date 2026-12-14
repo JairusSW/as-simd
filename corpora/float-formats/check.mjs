@@ -53,6 +53,72 @@ function expectedNaN(bits, id) {
   return 0;
 }
 
+function checkFloat64Narrowing(call, memory, src, dst, record) {
+  const scratch64 = new DataView(new ArrayBuffer(8));
+  const bitsOf = value => {
+    scratch64.setFloat64(0, value);
+    return scratch64.getBigUint64(0);
+  };
+  const sign64 = 1n << 63n;
+  const infinity64 = 0x7ff0000000000000n;
+  for (const [id, spec] of formats.entries()) {
+    const [name, exponentBits, fractionBits, , kind] = spec;
+    const sign = 1 << (exponentBits + fractionBits);
+    const max = kind === "ieee" ? sign - (1 << fractionBits) - 1 : kind === "fn" ? sign - 2 : sign - 1;
+    const maxValue = referenceDecode(max, spec);
+    const nextValue = maxValue + (maxValue - referenceDecode(max - 1, spec));
+    for (const saturate of [false, true]) {
+      const overflow = kind === "finite" || saturate && (id === 3 || id === 4) ? max : max + 1;
+      const cases = [];
+      const addSigns = (bits, code) => cases.push([bits, code], [bits | sign64, code | sign]);
+      for (let lower = 0; lower <= max; ++lower) {
+        const low = referenceDecode(lower, spec);
+        const high = lower === max ? nextValue : referenceDecode(lower + 1, spec);
+        const mid = bitsOf((low + high) / 2);
+        const upper = lower === max ? overflow : lower + 1;
+        addSigns(mid - 1n, lower);
+        addSigns(mid, lower & 1 ? upper : lower);
+        addSigns(mid + 1n, upper);
+      }
+      addSigns(0n, 0);
+      addSigns(1n, 0);
+      addSigns(0x000fffffffffffffn, 0);
+      addSigns(infinity64 - 1n, overflow);
+      addSigns(infinity64, overflow);
+      for (const bits of [infinity64 | 1n, infinity64 | (0x25n << 45n), infinity64 | (0x67n << 45n)]) {
+        if (id === 6) addSigns(bits, 0x7fc0 | Number((bits >> 45n) & 0x3fn));
+        else cases.push([bits, expectedNaN(0x7f800001, id)], [bits | sign64, expectedNaN(0x7f800001, id)]);
+      }
+      // Keep each batch within the check harness's disjoint scratch spans.
+      for (let start = 0; start < cases.length; start += 8192) {
+        const batch = cases.slice(start, start + 8192);
+        const input = Buffer.alloc(batch.length * 8);
+        const output = Buffer.alloc(batch.length * 2);
+        for (const [i, [bits, code]] of batch.entries()) {
+          input.writeBigUInt64LE(bits, 8 * i);
+          output.writeUInt16LE(code, 2 * i);
+        }
+        const args = [batch.length, id, +saturate];
+        memory.set(input, src);
+        memory[dst - 1] = memory[dst + output.length] = 0xa5;
+        call("checkFloat64Codes", dst, src, ...args);
+        const actual = Buffer.from(memory.subarray(dst, dst + output.length));
+        if (!actual.equals(output)) {
+          const lane = batch.findIndex(([, code], i) => actual.readUInt16LE(2 * i) !== code);
+          const [bits, code] = batch[lane];
+          assert.equal(actual.readUInt16LE(2 * lane), code, `${name} from binary64 0x${bits.toString(16)}`);
+        }
+        exact(memory[dst - 1], 0xa5);
+        exact(memory[dst + output.length], 0xa5);
+        record?.("checkFloat64Codes", args, input, output);
+      }
+    }
+  }
+  // Just above 0.25 rounds up directly, while demoting to FP32 lands on the tie.
+  exact(call("encodeFloat64", 0.25 + 2 ** -54, 0), 1);
+  exact(call("encodeFloat", Math.fround(0.25 + 2 ** -54), 0), 0);
+}
+
 function checkFloat16Boundaries(call, data, memory, src, dst, record) {
   // Literal binary32 halfway values and their two adjacent destination
   // codes. Test both signs and the immediately neighboring binary32 values.
@@ -433,6 +499,7 @@ for (const [index, path] of paths.entries()) {
     }
   }
   checkFloat16Boundaries(call, data, memory, src, dst, record);
+  checkFloat64Narrowing(call, memory, src, dst, record);
   checkBF16BufferRounding(call, data, memory, src, dst);
   checkOFP8Boundaries(call, data, memory, src, dst, record);
   checkFP8Conversions(call, data, memory, src, dst, record);
@@ -690,7 +757,7 @@ for (const [index, path] of paths.entries()) {
   longInput[chunkElements] = 0x12;
   longInput[bytes + chunkElements] = 0x01;
   exact(api.dotFP4(a, a + bytes, longCount), 0.75);
-  console.log(path + " matched all encodings, FP32 rounding boundaries and mixed lanes, all 16-bit inputs to FP8, bit-packed tails, and ordered FP32/FP64 arithmetic.");
+  console.log(path + " matched all encodings, FP32 and FP64 rounding boundaries, all 16-bit inputs to FP8, bit-packed tails, and ordered FP32/FP64 arithmetic.");
 }
 if (vectorsPath && paths.length) writeFileSync(vectorsPath, JSON.stringify(vectorsToWrite));
 

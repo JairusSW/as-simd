@@ -41,6 +41,11 @@ NaN to binary16 produces a canonical quiet NaN. Narrowing to BF16
 preserves the representable sign and payload while quieting the NaN.
 [OCP MX 1.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/), [OFP8 1.1, §5.2 and Appendix A](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-1-final-pdf/), [IEEE 754-2019](https://standards.ieee.org/ieee/754/6210/), [BF16 format reference](https://docs.riscv.org/reference/isa/extensions/bf16min/_attachments/riscv-bfloat16.pdf).
 
+`encodeFloat64` accepts binary64 and rounds directly to the selected format
+using the same overflow and NaN policies. For example, the binary64 value
+immediately above 0.25 rounds up to the FP4 code for 0.5. Converting that
+value to FP32 first lands on the tie at 0.25, which rounds to zero.
+
 `convertFloat16ToFP8(code, source, destination, saturate)` accepts a
 binary16 or bfloat16 interchange code and produces one FP8 byte.
 `convertFloat16BufferToFP8(dst, src, count, source, destination, saturate)`
@@ -86,6 +91,9 @@ the zero/subnormal, subnormal/normal, and largest finite/infinity ties.
 Each fixture includes the adjacent binary32 values, both signs, and both
 settings of the shared conversion API's `saturate` argument. Binary16 and
 bfloat16 round overflow to signed infinity in both settings.
+Binary64 narrowing tests every destination midpoint and its two immediate
+binary64 neighbors, with both signs, both saturation settings, and raw
+binary64 NaN payloads.
 The oracle also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, and unaligned spans. The exact FP4 dot tests cross SIMD accumulator

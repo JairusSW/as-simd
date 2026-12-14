@@ -9,6 +9,47 @@ export enum FloatFormat {
   BF16,
 }
 
+@inline function roundRight64(bits: u64, shift: i32): u64 {
+  return (bits + ((u64(1) << (shift - 1)) - 1) + ((bits >> shift) & 1)) >> shift;
+}
+
+@inline function narrowFloat64(bits: u64, fraction: i32, bias: i32,
+  signBit: u16, max: u16, overflow: u16, nan: u16): u16 {
+  const sign = (bits >> 63) != 0 ? signBit : 0;
+  const magnitude = bits & 0x7fffffffffffffff;
+  const exponent = i32(magnitude >> 52) - 1023;
+  if (magnitude > 0x7ff0000000000000) return nan;
+  if (exponent >= 1 - bias) {
+    const rounded = roundRight64(magnitude, 52 - fraction) - (u64(1023 - bias) << fraction);
+    return sign | (rounded <= max ? u16(rounded) : overflow);
+  }
+  // The target subnormal unit is 2^(1-bias-fraction). At half of
+  // that unit the source significand needs a 53-bit right shift.
+  const shift = 53 - bias - fraction - exponent;
+  if (shift > 53) return sign;
+  const significand = (magnitude & 0x000fffffffffffff) | 0x0010000000000000;
+  return sign | u16(roundRight64(significand, shift));
+}
+
+/** Encode binary64 directly with round-to-nearest, ties-to-even. Saturate controls FP8 overflow. */
+@inline export function encodeFloat64(value: f64, format: FloatFormat, saturate: bool = true): u16 {
+  const bits = reinterpret<u64>(value);
+  switch (format) {
+    case FloatFormat.E2M1: return narrowFloat64(bits, 1, 1, 0x8, 0x7, 0x7, 0);
+    case FloatFormat.E2M3: return narrowFloat64(bits, 3, 1, 0x20, 0x1f, 0x1f, 0);
+    case FloatFormat.E3M2: return narrowFloat64(bits, 2, 3, 0x20, 0x1f, 0x1f, 0);
+    case FloatFormat.E4M3FN: return narrowFloat64(bits, 3, 7, 0x80, 0x7e, saturate ? 0x7e : 0x7f, 0x7f);
+    case FloatFormat.E5M2: return narrowFloat64(bits, 2, 15, 0x80, 0x7b, saturate ? 0x7b : 0x7c, 0x7e);
+    case FloatFormat.F16: return narrowFloat64(bits, 10, 15, 0x8000, 0x7bff, 0x7c00, 0x7e00);
+    case FloatFormat.BF16: {
+      const nan = u16((bits >> 48) & 0x8000) | 0x7fc0 | u16((bits >> 45) & 0x3f);
+      return narrowFloat64(bits, 7, 127, 0x8000, 0x7f7f, 0x7f80, nan);
+    }
+    default: unreachable();
+  }
+  return 0;
+}
+
 /** Convert an IEEE binary16 or bfloat16 code to an OCP FP8 code. */
 @inline export function convertFloat16ToFP8(
   code: u16, source: FloatFormat, destination: FloatFormat, saturate: bool = true,
