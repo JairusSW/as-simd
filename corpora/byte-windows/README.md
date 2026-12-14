@@ -243,9 +243,9 @@ vectors. At 1 MiB on M4 Max, the direct Wago comparisons were:
 | 32 bits | 12,959 | 21,433 | 26,532 | 2.05× | 1.24× |
 
 All rates count MiB/s of one output span. At 64 KiB the four-vector
-schedule reached 1.89–1.92× plain SIMD in Wago. At 1 MiB it reached
-0.87× plain SIMD on V8 and 0.92–0.93× on JavaScriptCore, so those
-profiles retain their existing schedules. The machine ran on AC
+schedule reached 1.89–1.92× plain SIMD in Wago. At 1 MiB the rolling
+schedule reached 0.87× plain SIMD on V8 and 0.92–0.93× on JavaScriptCore.
+The machine ran on AC
 with background VM activity. The
 [archive](horizontal-gradient-results) includes both execution orders,
 the host snapshots, and all three group widths at all three sizes.
@@ -271,6 +271,33 @@ after the default changed and passed the span-boundary checks.
 To replay the original samples, extract
 `horizontal-gradient-results/samples.tar.gz` and pass the extracted
 directory as the reporter's third argument.
+
+#### Shifted loads on ARM64 V8
+
+The V8 `-O3` profile now loads the three overlapping vectors for each
+of four output vectors before computing their minima and maxima.
+This removes both shuffles from the rolling schedule. It uses the
+same bounds and overlap checks and leaves the final iteration to
+the original loop, which also refreshes any vector locals used
+after the loop. The live-out fixture returns the last loaded pixel
+and covers the exact end of a full group.
+
+At 1 MiB the selected schedule measured **41,774–45,597 MiB/s**
+on V8, **1.15–1.16× plain SIMD** and **1.15–1.17× the previous
+V8 transform** in separate direct pairs. At 1 KiB it reached
+**1.15–1.20× plain SIMD**. On JavaScriptCore the same schedule
+reached **42,403–42,944 MiB/s**, within 2% of the existing
+transform at 1 MiB. Wago's shifted-load schedule reached
+**14,743–14,805 MiB/s** at 1 MiB. Wago's rolling schedule reached
+**24,763–25,059 MiB/s** in the same batch, so Wago keeps it.
+The host ran on AC with background VM and Docker activity.
+
+Repeat the commands above with `AS_SIMD_ROWS_PROFILE=loads` and
+`AS_SIMD_ROWS_DIR=build/horizontal-gradient-loads-tail`. Replace
+the output directory and use `rows-gradient-horizontal-loads` as
+the reporter mode. The build checks that the shipped V8 and Wago
+profiles emit the same Wasm as their measured schedules.
+[Raw samples and module hashes](horizontal-gradient-load-results).
 
 ## Wider min and max windows
 
