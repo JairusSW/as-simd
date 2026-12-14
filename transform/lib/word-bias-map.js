@@ -3,11 +3,29 @@ import { saturatedBias } from "./saturated-bias.js";
 import { simpleType, walk } from "./source-tree.js";
 import { wordFor, wordMapOffset } from "./word-map-fusion.js";
 import { wordBiasChain } from "./word-saturated-bias.js";
+import { biasMeter } from "./word-bias-meter.js";
 const name = (expr) => expr instanceof IdentifierExpression ? expr.text : undefined;
 function call(expr, method, count) {
     return expr instanceof CallExpression && !expr.typeArguments?.length && expr.args.length === count &&
         expr.expression instanceof PropertyAccessExpression && name(expr.expression.expression) === "v128" &&
         expr.expression.property.text === method ? expr : undefined;
+}
+function address(expr, pointers, index, offset) {
+    while (expr instanceof ParenthesizedExpression)
+        expr = expr.expression;
+    if (!(expr instanceof BinaryExpression) || expr.operator !== 81)
+        return;
+    for (const [base, delta] of [[expr.left, expr.right], [expr.right, expr.left]]) {
+        const pointer = name(base);
+        if (!pointer || !pointers.has(pointer))
+            continue;
+        let shift = delta;
+        while (shift instanceof ParenthesizedExpression)
+            shift = shift.expression;
+        if (offset !== undefined ? name(shift) === offset : wordMapOffset(shift, index))
+            return pointer;
+    }
+    return undefined;
 }
 function biasMap(loop, pointers, counts, method) {
     const form = wordFor(loop, true);
@@ -29,28 +47,14 @@ function biasMap(loop, pointers, counts, method) {
     const load = chain && call(chain.input, "load", 1);
     if (!chain || !load)
         return;
-    const address = (expr) => {
-        while (expr instanceof ParenthesizedExpression)
-            expr = expr.expression;
-        if (!(expr instanceof BinaryExpression) || expr.operator !== 81)
-            return;
-        for (const [base, delta] of [[expr.left, expr.right], [expr.right, expr.left]]) {
-            const pointer = name(base);
-            if (!pointer || !pointers.has(pointer))
-                continue;
-            let shift = delta;
-            while (shift instanceof ParenthesizedExpression)
-                shift = shift.expression;
-            if (offset !== undefined ? name(shift) === offset : wordMapOffset(shift, form.i))
-                return pointer;
-        }
-        return undefined;
-    };
-    const src = address(load.args[0]), dst = address(store.args[0]);
+    const src = address(load.args[0], pointers, form.i, offset);
+    const dst = address(store.args[0], pointers, form.i, offset);
     return src && dst ? { ...chain, src, dst, blocks: form.blocks } : undefined;
 }
-function body(first, plan, prefix, helper, width) {
+function body(first, plan, prefix, helper, width, meter) {
     const { bits, signed, type } = first;
+    const predicate = meter?.predicate;
+    const ordered = predicate && !("constant" in predicate) ? predicate : undefined;
     const spread = (value) => {
         const unit = 0xffffffffffffffffn / ((1n << BigInt(bits)) - 1n);
         return `u64(0x${(unit * BigInt.asUintN(bits, BigInt(value))).toString(16)})`;
@@ -76,33 +80,62 @@ function body(first, plan, prefix, helper, width) {
         return signed ? `(${result} ^ ${top})` : result;
     };
     const emit = (count) => {
-        const loads = [], stores = [];
+        const loads = [], operations = [];
         for (let i = 0; i < count; i++) {
             const offset = 16 * i;
+            const lo = `lo${i}`, hi = `hi${i}`;
             if (!("constant" in plan))
-                loads.push(`const lo${i} = ${prefix}.low(src + ${offset}); const hi${i} = ${prefix}.high(src + ${offset});`);
-            stores.push(`${prefix}.write(dst + ${offset}, ${program(`lo${i}`)}, ${program(`hi${i}`)});`);
+                loads.push(`const ${lo} = ${prefix}.low(src + ${offset}); const ${hi} = ${prefix}.high(src + ${offset});`);
+            let outLo = program(lo), outHi = program(hi);
+            if (ordered && !ordered.source) {
+                operations.push(`const outLo${i} = ${outLo}; const outHi${i} = ${outHi};`);
+                outLo = `outLo${i}`;
+                outHi = `outHi${i}`;
+            }
+            operations.push(`${prefix}.write(dst + ${offset}, ${outLo}, ${outHi});`);
+            if (ordered) {
+                const [a, b] = ordered.source ? [lo, hi] : [outLo, outHi];
+                operations.push(`bins += ${prefix}.meterPair<${ordered.type}, ${ordered.equal ? "bool" : "i32"}, i32>(` +
+                    `${a}, ${b}, ${spread(ordered.bound)});`);
+            }
         }
-        return [...loads, ...stores].join("\n");
+        return [...loads, ...operations].join("\n");
     };
-    return `@noinline function ${helper}(dst: usize, src: usize, blocks: u32): bool {
+    const loops = (remaining) => `
+    ${width > 1 ? `while (${remaining} >= ${width}) {
+      ${emit(width)}
+      dst += ${16 * width}; src += ${16 * width}; ${remaining} -= ${width};
+    }` : ""}
+    while (${remaining} != 0) {
+      ${emit(1)}
+      dst += 16; src += 16; --${remaining};
+    }`;
+    const count = ordered ? `
+    let total: u32 = 0;
+    ${ordered.invert ? `const lanes = blocks * ${128 / bits};` : ""}
+    while (blocks != 0) {
+      let pending = blocks < 64 ? blocks : 64;
+      blocks -= pending;
+      let bins: u64 = 0;
+      ${loops("pending")}
+      total += ${prefix}.sumMeter<${ordered.type}, bool>(bins);
+    }
+    return i64(${ordered.invert ? "lanes - total" : "total"});
+  ` : `
+    ${predicate && "constant" in predicate && predicate.constant ? `const hits = blocks * ${128 / bits};` : ""}
+    ${loops("blocks")}
+    return ${meter ? predicate && "constant" in predicate && predicate.constant ? "i64(hits)" : "0" : "true"};
+  `;
+    return `@noinline function ${helper}(dst: usize, src: usize, blocks: u32): ${meter ? "i64" : "bool"} {
     const bytes = u64(blocks) << 4;
     const limit = u64(memory.size()) << 16;
     const inputEnd = u64(src) + bytes;
     if (inputEnd > limit || u64(dst) + bytes > limit ||
-        (dst > src && u64(dst) < inputEnd)) return false;
-    ${width > 1 ? `while (blocks >= ${width}) {
-      ${emit(width)}
-      dst += ${16 * width}; src += ${16 * width}; blocks -= ${width};
-    }` : ""}
-    while (blocks != 0) {
-      ${emit(1)}
-      dst += 16; src += 16; --blocks;
-    }
-    return true;
+        (dst > src && u64(dst) < inputEnd)) return ${meter ? "-1" : "false"};
+    ${count}
   }`;
 }
-export function fuseWordBiasMaps(fn, prefix, definitions, parse, method, width) {
+export function fuseWordBiasMaps(fn, prefix, definitions, parse, method, width, meters) {
     if (!(fn.body instanceof BlockStatement))
         return;
     const pointers = new Set(fn.signature.parameters.filter(p => simpleType(p.type, "usize")).map(p => p.name.text));
@@ -127,13 +160,25 @@ export function fuseWordBiasMaps(fn, prefix, definitions, parse, method, width) 
                 break;
             offsets.unshift(...next.offsets);
         }
-        if (end === start + 1)
+        const meter = meters && biasMeter(statements[end], statements[end + 1], first, offsets, method, (expr, index) => address(expr, pointers, index), meters);
+        if (!meter && end === start + 1)
             continue;
-        const plan = saturatedBias(first.bits, first.signed, offsets);
+        const plan = saturatedBias(first.bits, first.signed, offsets, meter ? 3 : undefined);
         if (!plan)
             continue;
         const helper = `${prefix}BiasMap${definitions.length}`;
-        definitions.push(body(first, plan, prefix, helper, width));
+        definitions.push(body(first, plan, prefix, helper, width, meter || undefined));
+        if (meter) {
+            const result = helper + "Hits";
+            const block = parse(`{
+        const ${result} = ${helper}(${first.dst}, ${first.src}, ${first.blocks});
+        if (${result} >= 0) { ${meter.total} += u32(${result}); } else {}
+      }`);
+            const branch = block.statements[1];
+            branch.ifFalse = Node.createBlockStatement([...statements.slice(start, end), statements[end + 1]], statements[start].range);
+            statements.splice(start, end + 2 - start, statements[end], block);
+            continue;
+        }
         const branch = parse(`if (!${helper}(${first.dst}, ${first.src}, ${first.blocks})) {}`);
         branch.ifTrue = Node.createBlockStatement(statements.slice(start, end), statements[start].range);
         statements.splice(start, end - start, branch);

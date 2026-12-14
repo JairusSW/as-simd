@@ -630,6 +630,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const biasMapWidth = Number(process.env["AS_SIMD_WORD_BIAS_MAP"] ?? "4");
     let streamBias = allowStream && fuseStores && [1, 4].includes(biasMapWidth) &&
         process.env["AS_SIMD_SATURATED_BIAS"] !== "0" && source.text.includes("_sat");
+    let biasMeterAllowed = streamBias && !globalAliases?.has("popcnt");
     const floatNarrow = allowStream && (process.env["AS_SIMD_WORD_FLOAT_NARROW"] ??
         (streamArm ? "1" : "0")) === "1";
     const packedMeter = floatNarrow && countWordMaps === "private" && process.env["AS_SIMD_WORD_PACKED_METER"] !== "0";
@@ -678,11 +679,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 functions.push(node);
             if (counterAllowed && !hasCounter && node instanceof CallExpression && counterUpdate(node, counterLane))
                 hasCounter = true;
-            if ((rangePopcount || countWordMaps) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && node.name.text === "popcnt") ||
+            if ((rangePopcount || countWordMaps || biasMeterAllowed) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && node.name.text === "popcnt") ||
                 (node instanceof ImportStatement && (node.namespaceName?.text === "popcnt" ||
                     node.declarations?.some(decl => decl.name.text === "popcnt"))))) {
                 rangePopcount = false;
                 countWordMaps = false;
+                biasMeterAllowed = false;
             }
             if (scalarReadNames && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 scalarReadBuiltins.has(node.name.text)) ||
@@ -761,13 +763,22 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
     };
     const floatingArithmetic = hasFloatArithmetic(source.text);
+    const mapDefinitions = [];
+    if (streamBias && statement) {
+        const meterMode = process.env["AS_SIMD_WORD_BIAS_METER"] ??
+            (target === "arm64" && engine === "wago" ? "arm64-wago" : "source");
+        const meters = biasMeterAllowed && (meterMode === "source" || meterMode === "output" || meterMode === "arm64-wago")
+            ? meterMode : undefined;
+        const lane = (call) => laneOperation(call, injected, true)?.[0];
+        for (const fn of functions)
+            fuseWordBiasMaps(fn, prefix, mapDefinitions, statement, lane, biasMapWidth, meters);
+    }
     const packedMeters = packedMeter && countWordMaps && floatingArithmetic
         ? new Map(functions.map(fn => [fn, wordMapCounts(fn, injected, new Map(), new Set(), true)])) : undefined;
     const definitions = ["1", "direct", "pack", "factored", "factored-xor", "factored-wrap"].includes(byteCounts)
         ? lowerWordByteCounts(source, prefix, injected, byteCounts)
         : [];
     const extremaHelpers = streamExtrema ? wordExtremaHelpers(source, injected) : undefined;
-    const mapDefinitions = [];
     const privateScratchHelpers = new Set();
     const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
     const reuseSlots = statement && wordStateProfile("AS_SIMD_WORD_REUSE_RESULTS");
@@ -1009,8 +1020,6 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     for (const fn of functions) {
         if (foldSaturatedThreshold)
             foldWordSaturatedThresholds(fn, laneMethod);
-        if (streamBias && statement)
-            fuseWordBiasMaps(fn, prefix, mapDefinitions, statement, laneMethod, biasMapWidth);
         if (foldSaturatedBias)
             foldWordSaturatedBiases(fn, laneMethod);
         if (foldNibblePopcount)

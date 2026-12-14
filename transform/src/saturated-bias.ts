@@ -37,8 +37,9 @@ type Step = { op: "add_sat" | "sub_sat" | "min" | "max" | "add"; value: number }
 type Plan = { steps: Step[] } | { constant: number };
 
 /** Compose the clipped translations from the innermost operation out. */
-export function saturatedBias(bits: 8 | 16, signed: boolean, offsets: readonly number[]): Plan | undefined {
-  if (offsets.length < 2) return;
+export function saturatedBias(bits: 8 | 16, signed: boolean, offsets: readonly number[],
+  maximumOperations = offsets.length - 1): Plan | undefined {
+  if (!offsets.length || maximumOperations < 1) return;
   const sign = 2 ** (bits - 1);
   const min = signed ? -sign : 0;
   const max = (signed ? sign : 2 * sign) - 1;
@@ -65,7 +66,7 @@ export function saturatedBias(bits: 8 | 16, signed: boolean, offsets: readonly n
   if (lower - delta > min) steps.push({ op: "max", value: lower - delta });
   if (upper - delta < max) steps.push({ op: "min", value: upper - delta });
   if (delta !== 0) steps.push({ op: "add", value: delta });
-  return steps.length < offsets.length ? { steps } : undefined;
+  return steps.length <= maximumOperations ? { steps } : undefined;
 }
 
 export function foldSaturatedBias(m: b.Module, expr: number): number {

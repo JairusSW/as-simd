@@ -22,8 +22,11 @@ for (const path of modules) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const base = api.memory.grow(6) * 65536;
-  const memory = Buffer.from(api.memory.buffer);
+  const base = api.__pin(api.__new(6 * 65536, 1));
+  let memory = Buffer.from(api.memory.buffer);
+  const refresh = () => {
+    if (memory.buffer !== api.memory.buffer) memory = Buffer.from(api.memory.buffer);
+  };
   const src = base + 1;
   const dst = src + input.length + 2;
   for (const [name, width, render, test, always, never] of cases) {
@@ -34,11 +37,12 @@ for (const path of modules) {
     };
     const expected = Buffer.alloc(input.length);
     for (let i = 0; i < input.length; i += width) write(expected, i, width, render(read(input, i, width)));
-    for (const blocks of [0, 3, 7, 8, 9, 123, 124, 125, 127, 128, 129, 257, input.length / 16]) {
+    for (const blocks of [0, 3, 7, 8, 9, 63, 64, 65, 123, 124, 125, 127, 128, 129, 257, input.length / 16]) {
       const bytes = blocks * 16;
       memory.set(input.subarray(0, bytes), src);
       memory.fill(0xa5, dst - 1, dst + bytes + 1);
       assert.equal(api[name](dst, src, 0, blocks), count(expected.subarray(0, bytes)), `${path} ${name} ${blocks}`);
+      refresh();
       assert.deepEqual(memory.subarray(dst, dst + bytes), expected.subarray(0, bytes));
       assert.equal(memory[dst - 1], 0xa5);
       assert.equal(memory[dst + bytes], 0xa5);
@@ -48,6 +52,7 @@ for (const path of modules) {
       for (let i = 0; i < 16 * 373; i += width) write(memory, src + i, width, value);
       const hits = value === always ? 16 * 373 / width : 0;
       assert.equal(api[name](dst, src, 0, 373), hits, `${path} ${name} dense ${value}`);
+      refresh();
     }
     for (const shift of [-3, 0, 3]) {
       const region = Buffer.alloc(512, 0xa5);
@@ -60,13 +65,18 @@ for (const path of modules) {
       }
       assert.equal(api[name](base + 8 + shift, base + 8, 0, 19),
         count(region.subarray(8 + shift, 8 + shift + 16 * 19)));
+      refresh();
       assert.deepEqual(memory.subarray(base, base + region.length), region);
     }
-    const end = memory.length;
-    for (const [read, write] of [[end - 16, dst], [src, end - 16]]) {
+    for (const sourceTrap of [true, false]) {
+      api.memory.grow(1);
+      refresh();
+      const end = memory.length;
+      const [read, write] = sourceTrap ? [end - 16, dst] : [src, end - 16];
       memory.set(input.subarray(0, 16), read);
       memory.fill(0xa5, write - 1, write + 16);
       assert.throws(() => api[name](write, read, 0, 9), WebAssembly.RuntimeError);
+      refresh();
       assert.deepEqual(memory.subarray(write, write + 16), expected.subarray(0, 16));
       assert.equal(memory[write - 1], 0xa5);
     }

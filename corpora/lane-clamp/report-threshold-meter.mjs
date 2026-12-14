@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const root = process.argv[2] ?? "build/threshold-meter";
+const words = process.argv.includes("--words");
+const root = process.argv.slice(2).find(arg => arg !== "--words") ??
+  (words ? "build/threshold-meter-words" : "build/threshold-meter");
 const kernels = ["highlightMeter", "shadowMeter", "pcmGateMeter", "pcmFloorMeter"];
-const profiles = ["plain", "hand", "control", "simd", "mixed"];
-const pairs = ["plain-control", "control-simd", "control-mixed", "hand-mixed", "simd-mixed"];
+const profiles = ["plain", "hand", "control", ...(words ? ["output", "source"] : ["simd", "mixed"])];
+const pairs = words ? ["control-source", "output-source", "hand-source", "plain-source"] :
+  ["plain-control", "control-simd", "control-mixed", "hand-mixed", "simd-mixed"];
 const orders = ["forward", "reverse"];
 const read = file => readFileSync(`${root}/${file}`);
 const sha = file => createHash("sha256").update(read(file)).digest("hex");

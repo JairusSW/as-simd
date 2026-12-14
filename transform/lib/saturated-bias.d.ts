@@ -21,6 +21,6 @@ type Plan = {
 } | {
     constant: number;
 };
-export declare function saturatedBias(bits: 8 | 16, signed: boolean, offsets: readonly number[]): Plan | undefined;
+export declare function saturatedBias(bits: 8 | 16, signed: boolean, offsets: readonly number[], maximumOperations?: number): Plan | undefined;
 export declare function foldSaturatedBias(m: b.Module, expr: number): number;
 export {};

@@ -37,6 +37,7 @@ type MapCount = {
     mask?: string;
     lanes?: LaneCount;
 };
+export declare function wordCall(expr: Expression | null, ns: string, method: string, args: number): CallExpression | undefined;
 export declare function wordMapCounts(fn: FunctionDeclaration, injected: readonly string[], helpers: ReadonlyMap<string, WordHelper>, bindings: ReadonlySet<string>, packedCounts: boolean): Map<Statement, MapCount>;
 export declare function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallExpression, WordMapStore>, prefix: string, definitions: string[], parse: (text: string) => Statement, counts?: ReadonlyMap<Statement, MapCount>, joinMaps?: boolean): boolean;
 export {};

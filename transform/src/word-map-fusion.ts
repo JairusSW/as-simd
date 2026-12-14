@@ -134,7 +134,7 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
 type LaneCount = { width: 8 | 16; equal: boolean; absolute: boolean; bound: string };
 type MapCount = { blocks: string; pointer: string; total: string; mask?: string; lanes?: LaneCount };
 
-function wordCall(expr: Expression | null, ns: string, method: string, args: number): CallExpression | undefined {
+export function wordCall(expr: Expression | null, ns: string, method: string, args: number): CallExpression | undefined {
   if (expr instanceof CallExpression && !expr.typeArguments?.length && expr.args.length === args &&
       expr.expression instanceof PropertyAccessExpression && name(expr.expression.expression) === ns &&
       expr.expression.property.text === method) return expr;

@@ -29,8 +29,8 @@ export function saturatedOffset(m, expr, lane) {
     return { input: right === undefined ? value.right : value.left, amount: subtract ? -offset : offset,
         immediate, subtract };
 }
-export function saturatedBias(bits, signed, offsets) {
-    if (offsets.length < 2)
+export function saturatedBias(bits, signed, offsets, maximumOperations = offsets.length - 1) {
+    if (!offsets.length || maximumOperations < 1)
         return;
     const sign = 2 ** (bits - 1);
     const min = signed ? -sign : 0;
@@ -60,7 +60,7 @@ export function saturatedBias(bits, signed, offsets) {
         steps.push({ op: "min", value: upper - delta });
     if (delta !== 0)
         steps.push({ op: "add", value: delta });
-    return steps.length < offsets.length ? { steps } : undefined;
+    return steps.length <= maximumOperations ? { steps } : undefined;
 }
 export function foldSaturatedBias(m, expr) {
     const lane = saturating.get(b.getExpressionInfo(expr).op);

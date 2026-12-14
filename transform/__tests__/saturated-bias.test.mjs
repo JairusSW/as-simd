@@ -3,6 +3,7 @@ import b from "assemblyscript/binaryen";
 import { FunctionDeclaration, Parser } from "assemblyscript/dist/assemblyscript.js";
 import { foldSaturatedBias, laneValue, saturatedBias } from "../lib/saturated-bias.js";
 import { fuseWordBiasMaps } from "../lib/word-bias-map.js";
+import { biasMeter } from "../lib/word-bias-meter.js";
 import { wordLanes } from "../lib/word-lanes.js";
 
 function check(bits, signed, offsets, inputs) {
@@ -60,6 +61,7 @@ function parse(source) {
   parser.parseFile(source, "test.ts", true);
   return parser.sources[0].statements;
 }
+const method = call => wordLanes.get(call.expression.expression?.text + "." + call.expression.property?.text)?.[0];
 function pass(output, input, bias) {
   return `for (let i: u32 = 0; i < blocks; ++i) {
     const offset = usize(i) << 4;
@@ -78,9 +80,46 @@ for (const [output, input, expected] of [
   assert.ok(fn instanceof FunctionDeclaration);
   const original = fn.body.statements.slice();
   const definitions = [];
-  fuseWordBiasMaps(fn, "__testWords", definitions, text => parse(text)[0], call =>
-    wordLanes.get(call.expression.expression?.text + "." + call.expression.property?.text)?.[0], 4);
+  fuseWordBiasMaps(fn, "__testWords", definitions, text => parse(text)[0], method, 4);
   assert.equal(definitions.length, Number(expected));
   if (expected) assert.deepEqual(fn.body.statements[0].ifTrue.statements, original);
   else assert.deepEqual(fn.body.statements, original);
 }
+
+for (const [test, offsets, bits, signed, expected] of [
+  [`i8x16.ge_u(i8x16.splat(32), INPUT)`, [-32], 8, false,
+    { type: "u8", equal: false, bound: 64, invert: true, source: true }],
+  [`i16x8.eq(INPUT, i16x8.splat(-32768))`, [-7000], 16, true,
+    { type: "i16", equal: false, bound: -25768, invert: true, source: true }],
+  [`i16x8.ne(INPUT, i16x8.splat(100))`, [24], 16, true,
+    { type: "i16", equal: true, bound: 76, invert: true, source: true }],
+  [`i8x16.gt_u(INPUT, i8x16.splat(-6))`, [-240], 8, false, { constant: false }],
+  [`i8x16.ge_u(INPUT, i8x16.splat(0))`, [200, 200], 8, false, { constant: true }],
+  [`i16x8.gt_u(INPUT, i16x8.splat(22))`, [7000], 16, true,
+    { type: "u16", equal: false, bound: 22, invert: false, source: false }],
+]) {
+  const ns = bits === 8 ? "i8x16" : "i16x8";
+  const [seed, loop] = parse(`let count: u32 = 0;
+    for (let i: u32 = 0; i < blocks; ++i)
+      count += popcnt(${ns}.bitmask(${test.replace("INPUT", "v128.load(dst + (usize(i) << 4))")}));`);
+  const result = biasMeter(seed, loop, { bits, signed, dst: "dst", blocks: "blocks" }, offsets, method,
+    expr => expr.left?.text, "source");
+  assert.deepEqual(result?.predicate, expected, test);
+}
+
+const [meterMap] = parse(`function run(dst: usize, src: usize, blocks: u32): u32 {
+  ${pass("dst", "src", 16)}
+  ${pass("dst", "dst", 32)}
+  let count: u32 = 0;
+  for (let i: u32 = 0; i < blocks; ++i)
+    count += popcnt(i8x16.bitmask(i8x16.gt_u(v128.load(dst + (usize(i) << 4)), i8x16.splat(-56))));
+  return count;
+}`);
+const originalPasses = meterMap.body.statements.slice();
+const meterDefinitions = [];
+fuseWordBiasMaps(meterMap, "__testWords", meterDefinitions, text => parse(text)[0], method, 4, "source");
+assert.equal(meterDefinitions.length, 1);
+assert.match(meterDefinitions[0], /meterPair<u8, i32, i32>\(lo0, hi0, u64\(0x9898989898989898\)\)/);
+assert.equal(meterMap.body.statements[0], originalPasses[2]);
+assert.deepEqual(meterMap.body.statements[1].statements[1].ifFalse.statements,
+  [originalPasses[0], originalPasses[1], originalPasses[3]]);

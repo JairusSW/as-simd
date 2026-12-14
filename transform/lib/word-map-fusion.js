@@ -122,7 +122,7 @@ function mapLoop(loop, pointers, bounds, stores, packedBounds = bounds) {
         return;
     return { blocks, dst, store, sources, scalars, inputShift };
 }
-function wordCall(expr, ns, method, args) {
+export function wordCall(expr, ns, method, args) {
     if (expr instanceof CallExpression && !expr.typeArguments?.length && expr.args.length === args &&
         expr.expression instanceof PropertyAccessExpression && name(expr.expression.expression) === ns &&
         expr.expression.property.text === method)
