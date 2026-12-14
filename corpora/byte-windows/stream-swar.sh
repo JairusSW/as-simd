@@ -43,6 +43,22 @@ case "$action" in
       done
     done
     ;;
+  verify-default)
+    test "$arch" = arm64
+    for suite in three wide; do
+      src=wide
+      if [ "$suite" = three ]; then src=index; fi
+      for engine in v8 jsc wago; do
+        dir="$root/$suite/$arch-$engine"
+        reference=stream
+        if [ "$suite:$engine" = three:jsc ]; then reference=control; fi
+        env -u AS_SIMD_WORD_WINDOWS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 --exportRuntime \
+            --transform ./transform -o "$dir/default.wasm"
+        cmp "$dir/$reference.wasm" "$dir/default.wasm"
+      done
+    done
+    ;;
   check|measure)
     input=${3:?payload}
     wago=${4:?Wago window runner}

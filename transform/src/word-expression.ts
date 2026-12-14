@@ -442,6 +442,13 @@ function widerWordWindow(expr: Expression, injected: readonly string[], minTaps 
   return { source, lane, laneBytes, max: op === "max", start, taps: offsets.length };
 }
 
+function selectedStreamWindow(window: WordWindow, engine: string | undefined): boolean {
+  const { lane, taps, max } = window;
+  if (taps === 3) return lane === "u8" && engine !== "jsc";
+  if (taps === 5) return lane === "u8" && !max;
+  return taps === 7 && max && (lane === "u8" || lane === "i16");
+}
+
 function widerWindowStore(
   window: NonNullable<ReturnType<typeof widerWordWindow>>,
   prefix: string, result: string, store: string, seeded: boolean, borrow: string | undefined,
@@ -601,7 +608,10 @@ export function lowerWordExpressions(
       wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
     : offsetSetting === "1";
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
-  let streamWindows = windowMode === "stream" && speedBuild && !observableScratch && injected.includes("v128");
+  const streamDefault = windowMode === undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  let streamWindows = (windowMode === "stream" || streamDefault) &&
+    speedBuild && !observableScratch && injected.includes("v128");
   let windows = windowMode === "1" || windowMode === "direct" ||
     windowMode === "wide-tree" || windowMode === "wide-load";
   const scalarDefault = packedStateDefaults ? "1" :
@@ -1054,10 +1064,11 @@ export function lowerWordExpressions(
     });
     const slots = new Map<string, string>();
     const windowLoops = streamWindows && statement
-      ? streamWordWindows(fn, prefix, borrow, call =>
-        operation(call) === "store" && !call.typeArguments?.length && call.args.length === 2
-          ? widerWordWindow(call.args[1], injected, 3) : undefined,
-        definitions, statement) : [];
+      ? streamWordWindows(fn, prefix, borrow, call => {
+        if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2) return;
+        const window = widerWordWindow(call.args[1], injected, 3);
+        return window && (!streamDefault || selectedStreamWindow(window, engine)) ? window : undefined;
+      }, definitions, statement) : [];
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
     const mapStores = fuseStores || mapCounts?.size ? new Map<CallExpression, WordMapStore>() : undefined;
     const useSlot = (local: string, call: CallExpression): Expression =>
