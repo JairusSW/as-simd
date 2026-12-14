@@ -136,7 +136,7 @@ func main() {
 	threeInputs := len(os.Args) == 6 && os.Args[5] == "three-channel-fingerprint"
 	floatFallback := len(os.Args) == 6 && (os.Args[5] == "float-fallback" || os.Args[5] == "float-lanes" || os.Args[5] == "float-fused" || os.Args[5] == "float-scratch")
 	mapOutputs := stereoStores || rotatedFingerprint || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
-		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
+		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-helpers" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
 		os.Args[5] == "float-fingerprint" || strings.HasPrefix(os.Args[5], "map-forward-windows") || strings.HasPrefix(os.Args[5], "map-output-fingerprint"))
 	mapDiamond := len(os.Args) == 6 && os.Args[5] == "map-outputs-diamond"
@@ -403,6 +403,9 @@ func main() {
 			kernels = []string{"recoverTwo"}
 		case "map-fingerprint-rotations":
 			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"previewFingerprint", "mixFingerprint"}
+		case "map-fingerprint-helpers":
+			profiles = []string{"plain", "prior", "packed"}
 			kernels = []string{"previewFingerprint", "mixFingerprint"}
 		case "map-fingerprint":
 			profiles = []string{"plain", "hand4", "hand-words", "grouped", "words2", "words", "word-pack"}

@@ -50,3 +50,6 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: conditional store compariso
   sh corpora/lane-clamp/saturated-threshold.sh measure conditional-gates
 node corpora/lane-clamp/report-saturated-threshold.mjs --conditional
 ```
+
+The [fingerprint helper study](../map-fanout/helper-branches.md) follows
+the same pipeline through its compile-time-selected hash helpers.

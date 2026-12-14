@@ -6,7 +6,7 @@ input=$3
 out=$4
 shift 4
 mode=${1:-}
-case "$mode" in --direct|--preset|--join|--diamond|--statistics|--fingerprint|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline|--fingerprint-float|--fingerprint-fallback|--fingerprint-lanes|--fingerprint-fused|--fingerprint-scratch|--fingerprint-three-channel) shift ;; esac
+case "$mode" in --direct|--preset|--join|--diamond|--statistics|--fingerprint|--fingerprint-helpers|--fingerprint-default|--fingerprint-sources|--fingerprint-sources-default|--fingerprint-shared-compare|--fingerprint-pipeline|--fingerprint-float|--fingerprint-fallback|--fingerprint-lanes|--fingerprint-fused|--fingerprint-scratch|--fingerprint-three-channel) shift ;; esac
 candidate=grouped
 suite=map-outputs
 outputs=2
@@ -28,6 +28,9 @@ elif [ "$mode" = --statistics ]; then
 elif [ "$mode" = --fingerprint ] || [ "$mode" = --fingerprint-default ]; then
   suite=map-fingerprint
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint}/$arch-$engine
+elif [ "$mode" = --fingerprint-helpers ]; then
+  suite=map-fingerprint-helpers
+  dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint-helpers}/$arch-$engine
 elif [ "$mode" = --fingerprint-pipeline ]; then
   suite=map-fingerprint-pipeline
   dir=${AS_SIMD_FINGERPRINT_MODULES:-build/map-fanout/fingerprint-pipeline}/$arch-$engine
@@ -95,6 +98,9 @@ for size in "$@"; do
     if [ "$mode" = --fingerprint-default ]; then
       pairs="plain:default"
       if [ "$size" -ge 1024 ]; then pairs="$pairs grouped:default hand-words:default"; fi
+      round=33554432
+    elif [ "$mode" = --fingerprint-helpers ]; then
+      pairs="plain:packed prior:packed"
       round=33554432
     elif [ "$mode" = --fingerprint ]; then
       pairs="plain:grouped plain:words hand4:grouped grouped:words2 grouped:words grouped:word-pack hand-words:words"
