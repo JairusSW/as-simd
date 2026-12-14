@@ -15,6 +15,12 @@ if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = adaptive ]; then
   profiles="plain control adaptive"
   comparisons="plain adaptive plain-adaptive"
 fi
+if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = units ]; then
+  root="$root-units"
+  suite=packed-saturation-units
+  profiles="plain control vector bound hybrid wago-adaptive"
+  comparisons="plain vector bound hybrid"
+fi
 
 case "$action" in
   build)
@@ -29,13 +35,17 @@ case "$action" in
         case "$profile" in
           plain) set -- --enable simd ;;
           predicted) set -- --disable simd; entry=index; packed=3 ;;
-          control) if [ "$suite" = packed-saturation-adaptive ]; then schedule=current; fi ;;
+          control) if [ "$suite" != packed-saturation-stream ]; then schedule=current; fi ;;
+          wago-adaptive) if [ "$engine" = wago ]; then schedule=default; else schedule=$profile; fi ;;
           *) schedule=$profile ;;
         esac
         (
-          if [ "$schedule" = current ]; then
+          if [ "$schedule" = current ] || [ "$schedule" = default ]; then
             unset AS_SIMD_WORD_SAT_STREAM
-            export AS_SIMD_WORD_SAT_ADAPTIVE=0
+            if [ "$suite" = packed-saturation-adaptive ]; then export AS_SIMD_WORD_SAT_ADAPTIVE=0; fi
+            if [ "$suite" = packed-saturation-units ] && [ "$engine" = wago ]; then
+              if [ "$schedule" = current ]; then export AS_SIMD_WORD_SAT_ADAPTIVE=0; else unset AS_SIMD_WORD_SAT_ADAPTIVE; fi
+            fi
           else export AS_SIMD_WORD_SAT_STREAM="$schedule"; fi
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
             "$asc" "corpora/saturating-mix/packed/$entry.ts" --config none "$@" -O3 --exportRuntime \
@@ -47,9 +57,13 @@ case "$action" in
         if [ "$schedule" != 0 ]; then rg -q '__as_simd_wordsSatStream[0-9]+' "$out/$profile.wat"; fi
       done
       if [ "$suite" = packed-saturation-adaptive ] && [ "$arch" = arm64 ]; then
-        env -u AS_SIMD_WORD_SAT_STREAM -u AS_SIMD_WORD_SAT_ADAPTIVE AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-          "$asc" corpora/saturating-mix/packed/plain.ts --config none --disable simd --transform ./transform -O3 \
-            --exportRuntime --use PACKED_MODE=0 -o "$out/default.wasm"
+        (
+          unset AS_SIMD_WORD_SAT_STREAM AS_SIMD_WORD_SAT_ADAPTIVE
+          if [ "$engine" = wago ]; then export AS_SIMD_WORD_SAT_ADAPTIVE=0; fi
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            "$asc" corpora/saturating-mix/packed/plain.ts --config none --disable simd --transform ./transform -O3 \
+              --exportRuntime --use PACKED_MODE=0 -o "$out/default.wasm"
+        )
         selected=adaptive
         if [ "$engine" = wago ]; then selected=control; fi
         cmp "$out/$selected.wasm" "$out/default.wasm"

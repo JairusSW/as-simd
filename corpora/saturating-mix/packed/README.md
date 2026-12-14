@@ -196,7 +196,8 @@ mixing stayed within 1.1% of the previous schedule. Loud difference gained
 3.7–5.4%. ARM64 `-O3` now selects the measured schedule on both engines.
 Keeping both loops added 1,400 bytes to the V8 and JavaScriptCore test
 modules.
-Wago keeps the previous default after losing 6.3% on the 1 MiB loud mix.
+That schedule lost 6.3% on the 1 MiB loud mix on Wago. The Wago profile
+uses the separate schedule below.
 On full-range noise at 1 MiB, adaptive SWAR reached 30–39% of stock SIMD
 throughput for the 16-bit mix. Set `AS_SIMD_WORD_SAT_STREAM=adaptive` to
 test it explicitly, or `AS_SIMD_WORD_SAT_ADAPTIVE=0` to restore the prior
@@ -218,4 +219,53 @@ done
 
 Extract the archive into `"$root"` to replay the two reports. The build
 checks that V8 and JavaScriptCore's default modules match the measured
-adaptive modules byte-for-byte and that Wago's default matches its control.
+adaptive modules byte-for-byte, and checks Wago with adaptive saturation
+disabled for this comparison.
+
+## Wago packed halfword clipping
+
+The ARM64 Wago transform samples four staggered vectors after proving
+bounds and overlap. For frequently clipped adds it expands packed
+overflow flags into a lane mask and constructs the signed limits
+directly. For subtracts where all samples are unclipped it tests for
+overflow per vector. Below 1 KiB it uses the prior clamp without sampling.
+The original store order is preserved on spans that could trap or where
+an earlier store could change a later input.
+
+These are input MiB/s on M4 Max at 1 MiB. Each rate combines the medians
+from both profile orders.
+
+| 16-bit operation | Input | Plain SIMD | Previous SWAR | Adaptive SWAR |
+| --- | --- | ---: | ---: | ---: |
+| Mix | Full-range noise | 24,578 | 8,058 | 9,456 |
+| Difference | Quiet tone | 24,163 | 8,279 | 9,419 |
+
+The gains at 64 KiB were 8.7% for the noise mix and 19.2% for the quiet
+difference. Across both sizes, the other four halfword cases ranged
+from 0.984× to 1.054× of the previous optimizer. The build checked all
+65,536 byte pairs and 128,000 halfword pairs, including unaligned inputs,
+and checked partial writes on trapping and overlapping spans.
+
+The mixed GP and floating-point experiment used one exact binary64
+addition or subtraction over 48 packed bits and GP arithmetic for
+the remaining lanes. It preserved the same integer results. On the
+1 MiB noise mix it reached only 0.78–0.81× the previous SWAR throughput
+across V8, JavaScriptCore, and Wago. The Wasm adds two integer-to-float
+conversions and one float-to-integer conversion around each packed
+floating-point operation.
+[Verified rates and raw samples](stream-results/units-arm64.tar.gz).
+
+```sh
+npm run build:transform
+out=build/packed-saturation-stream-units
+export AS_SIMD_SAT_EXPERIMENT=units
+sh corpora/saturating-mix/packed/stream.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: packed PCM schedules' -- \
+  sh corpora/saturating-mix/packed/stream.sh arm64 measure "$out/wago-build/wago"
+for size in 65536 1048576; do
+  node corpora/saturating-mix/packed/report.mjs arm64 "$out/pcm" "$out/results-$size" '' wago "$size" units
+done
+```
+
+Set `AS_SIMD_WORD_SAT_ADAPTIVE=0` to restore the previous Wago loop.

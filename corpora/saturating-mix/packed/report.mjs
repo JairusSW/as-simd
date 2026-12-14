@@ -7,10 +7,13 @@ import { gunzipSync } from "node:zlib";
 const [arch, input, results, prefix = "", runWago, streamSize, experiment] = process.argv.slice(2);
 const streaming = streamSize !== undefined;
 const adaptive = experiment === "adaptive";
+const units = experiment === "units";
 const size = streaming ? Number(streamSize) : 65536;
-const modes = adaptive ? ["plain", "adaptive", "plain-adaptive"] : streaming ? ["plain", "predicted", "pair", "quad", "carry", "always"] :
+const modes = adaptive ? ["plain", "adaptive", "plain-adaptive"] : units ? ["plain", "vector", "bound", "hybrid"] :
+  streaming ? ["plain", "predicted", "pair", "quad", "carry", "always"] :
   ["plain", "mask", "subtract", "predicted", "auto", "branch"];
-const moduleRoot = adaptive ? "build/packed-saturation-stream-adaptive" : streaming ? "build/packed-saturation-stream" : "build/packed-saturation";
+const moduleRoot = adaptive || units ? "build/packed-saturation-stream-" + experiment :
+  streaming ? "build/packed-saturation-stream" : "build/packed-saturation";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hashes = (engine, mode) =>
   hash(readFileSync(join(moduleRoot, arch + "-" + engine, mode + ".wasm")));
@@ -66,6 +69,7 @@ for (const stem of ["tone", "loud", "noise"]) {
   const keys = rows => new Set(rows.map(row => `${row.kernel}/${row.name}`));
   if (streaming) {
     const profiles = adaptive ? ["plain", "control", "adaptive"] : [...modes, "control"];
+    if (units) profiles.push("wago-adaptive");
     const expected = new Set(["mix16", "difference16", "mix8", "difference8"]
       .flatMap(kernel => profiles.map(profile => `${kernel}/${profile}`)));
     assert.deepEqual(keys(a), expected);

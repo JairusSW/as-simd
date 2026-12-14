@@ -1,5 +1,5 @@
 import { wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
-export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive"];
+export const saturationSchedules = ["pair", "quad", "carry", "always", "adaptive", "vector", "bound", "hybrid", "wago-adaptive"];
 function rawWord(a, b, subtract) {
     return subtract ? `(${a} | top) - (${b} & ~top)` : `(${a} & ~top) + (${b} & ~top)`;
 }
@@ -8,26 +8,49 @@ function saturationLoop(bits, subtract, prefix, width, schedule) {
     const wrappedStores = [];
     const clampedStores = [];
     const flags = [];
+    const body = [];
+    const flush = () => {
+        body.push(...prepare);
+        if (schedule === "always" || schedule === "bound" || schedule === "hybrid") {
+            body.push(...clampedStores);
+        }
+        else {
+            body.push(`if ((${flags.join(" | ")}) == 0) {
+        ${wrappedStores.join("\n")}
+      } else {
+        ${clampedStores.join("\n")}
+      }`);
+        }
+        prepare.length = wrappedStores.length = clampedStores.length = flags.length = 0;
+    };
     for (let word = 0; word < width * 2; ++word) {
         const offset = word * 8;
         const a = `a${word}`, b = `b${word}`, raw = `raw${word}`, signs = `signs${word}`;
         const wrapped = `w${word}`, overflow = `ov${word}`;
         const other = schedule === "carry" ? `(${b} ^ ${raw})` : signs;
         const flip = schedule === "carry" ? subtract : !subtract;
-        prepare.push(`const ${a} = load<u64>(src, ${offset});`, `const ${b} = load<u64>(mix, ${offset});`, `const ${raw} = ${rawWord(a, b, subtract)};`, `const ${signs} = ${a} ^ ${b};`, `const ${wrapped} = ${raw} ^ (${subtract ? "~" : ""}${signs} & top);`, `const ${overflow} = (${a} ^ ${raw}) & ${flip ? "~" : ""}${other} & top;`);
+        let rawSum = rawWord(a, b, subtract);
+        if (schedule === "hybrid" && word % 2 === 0) {
+            const mask = "0x0000ffffffffffff";
+            const left = subtract ? `(${a} | top)` : `(${a} & ~top)`;
+            const right = `(${b} & ~top)`;
+            const low = `u64(f64(${left} & ${mask}) ${subtract ? "-" : "+"} f64(${right} & ${mask}))`;
+            rawSum = `(${low} | ((${rawSum}) & ~<u64>${mask}))`;
+        }
+        prepare.push(`const ${a} = load<u64>(src, ${offset});`, `const ${b} = load<u64>(mix, ${offset});`, `const ${raw} = ${rawSum};`, `const ${signs} = ${a} ^ ${b};`, `const ${wrapped} = ${raw} ^ (${subtract ? "~" : ""}${signs} & top);`, `const ${overflow} = (${a} ^ ${raw}) & ${flip ? "~" : ""}${other} & top;`);
         flags.push(overflow);
         wrappedStores.push(`store<u64>(dst, ${wrapped}, ${offset});`);
-        clampedStores.push(`store<u64>(dst, ${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1}), ${offset});`);
+        const clamp = schedule === "bound"
+            ? `((${wrapped} & ~((${overflow} << 1) - (${overflow} >> ${bits - 1}))) | (${overflow} - ((${overflow} & ~${a}) >> ${bits - 1})))`
+            : `${prefix}.clampSignedWord(${wrapped}, ${a}, ${overflow}, ${bits - 1})`;
+        clampedStores.push(`store<u64>(dst, ${clamp}, ${offset});`);
+        if (schedule === "vector" && word % 2 === 1)
+            flush();
     }
-    const stores = schedule === "always" ? clampedStores.join("\n") :
-        `if ((${flags.join(" | ")}) == 0) {
-      ${wrappedStores.join("\n")}
-    } else {
-      ${clampedStores.join("\n")}
-    }`;
+    if (prepare.length)
+        flush();
     return `while (dst != stop) {
-        ${prepare.join("\n")}
-        ${stores}
+        ${body.join("\n")}
         dst += ${width * 16};
         src += ${width * 16};
         mix += ${width * 16};
@@ -37,28 +60,30 @@ function streamBody(saturation, helper, prefix, schedule) {
     const { bits, subtract } = saturation;
     const width = schedule === "quad" ? 4 : 2;
     const top = bits === 8 ? "0x8080808080808080" : "0x8000800080008000";
+    const wago = schedule === "wago-adaptive";
     let loop;
-    if (schedule === "adaptive" && bits === 16) {
+    if ((schedule === "adaptive" || wago) && bits === 16) {
         const overflow = (a, b) => `(${a} ^ (${rawWord(a, b, subtract)})) & ${subtract ? "" : "~"}(${a} ^ ${b}) & top`;
         loop = `
-      let clipped: u32 = 0;
-      const stride = usize(blocks >> 2) << 4;
+      let clipped: u32 = ${wago && subtract ? "u32(blocks < 64)" : "0"};
+      const stride = usize(${wago ? "(blocks >> 2) + 1" : "blocks >> 2"}) << 4;
+      const probes: usize = ${wago ? "blocks < 64 ? 0 : 4" : "4"};
       // Sample complete vectors at quarters of the proven input spans.
-      for (let i: usize = 0; i < 4; ++i) {
+      for (let i: usize = 0; i < probes; ++i) {
         const a = src + i * stride, b = mix + i * stride;
         const a0 = load<u64>(a), b0 = load<u64>(b);
         const a1 = load<u64>(a, 8), b1 = load<u64>(b, 8);
         clipped += u32(((${overflow("a0", "b0")}) | (${overflow("a1", "b1")})) != 0);
       }
-      if (clipped >= 3) {
-        ${saturationLoop(bits, subtract, prefix, width, "always")}
+      if (${wago && subtract ? "clipped != 0" : "clipped >= 3"}) {
+        ${saturationLoop(bits, subtract, prefix, width, wago && !subtract ? "bound" : "always")}
       } else {
-        ${saturationLoop(bits, subtract, prefix, width, "pair")}
+        ${saturationLoop(bits, subtract, prefix, width, wago && subtract ? "vector" : "pair")}
       }
       return done;`;
     }
     else {
-        loop = `${saturationLoop(bits, subtract, prefix, width, schedule === "adaptive" ? "always" : schedule)}
+        loop = `${saturationLoop(bits, subtract, prefix, width, schedule === "adaptive" || wago ? "always" : schedule)}
       return done;`;
     }
     return `
