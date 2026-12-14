@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkExactArithmetic } from "./exact-arithmetic.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const formats = [
@@ -375,6 +376,7 @@ for (const [index, path] of paths.entries()) {
     vectorsToWrite.push({ method, args, input: Buffer.from(input).toString("base64"),
       expected: Buffer.from(expected).toString("base64") });
   } : undefined;
+  checkExactArithmetic(api, memory, src, second, dst, record);
   checkONNXPacking(call, data, memory, src, dst, record);
   for (const [format, prefix] of [[0, [0x2a, 0x2a]], [1, [0x28, 0x82, 0x22]], [2, [0x2c, 0xc3, 0x32]],
     [3, [0xb8, 0x38, 0xb8, 0x38]],

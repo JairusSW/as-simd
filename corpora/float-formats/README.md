@@ -100,7 +100,13 @@ Both saturation settings use independent expected bytes for the scalar
 and SIMD paths. FP32 and FP64 cases cover adjacent ties, rounding across
 the normal/subnormal boundary, overflow at the signed halfway point,
 signed zero, invalid operations, and dot products that would change with
-fused multiply-add or a reordered reduction. The build checks SIMD-free
+fused multiply-add or a reordered reduction. An integer-only oracle also
+checks 4,581 operand pairs for each precision through addition and
+multiplication. It compares raw result bits for signed zeros, finite
+values, and infinities. It checks the quiet bit and WebAssembly's
+canonical-payload rule for arithmetic NaNs. The operand pairs include
+raw signaling NaNs and exercise both the vector body and the scalar tail.
+The build checks SIMD-free
 modules with SIMD features disabled in the validator and exercises the
 as-simd transform entry point. [WebAssembly Core Specification, numeric semantics](https://www.w3.org/TR/wasm-core/).
 [ECMAScript binary16 conversion](https://tc39.es/ecma262/multipage/structured-data.html#sec-dataview.prototype.setfloat16).
@@ -113,7 +119,7 @@ OFP8 conversion bytes per module, FP32 narrowing at every finite
 midpoint and its neighbors, and exact FP32 widening of every code,
 including signed zero and quieted NaN payloads. Wago also checks every
 pair of FP4 codes in a dot product, preserves a quarter through native
-accumulator flushes, and covers FP32 and
+accumulator flushes, replays the integer-oracle arithmetic fixtures, and covers FP32 and
 FP64 halfway rounding, gradual underflow, signed zero, invalid
 operations, and separate multiply and add in vector bodies and
 scalar tails. The MXFP4 cases cover signed halfway rounding,
