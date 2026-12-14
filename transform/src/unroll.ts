@@ -368,11 +368,13 @@ function decrementingCounter(header: b.BlockInfo, guard: b.IfInfo): { counter: n
   return { counter: counter.index, saved: saved.index };
 }
 
+type MaskedRecordSchedule = "factor" | "unfactored";
+
 /** Count several complete record comparisons under one backedge. */
 function batchRecordEquality(m: b.Module, loop: number, label: string, body: number[],
-  counter: number, saved: number, width: number,
+  counter: number, saved: number, width: number, masked?: MaskedRecordSchedule,
 ): number {
-  if (body.length !== 3) return 0;
+  if (body.length !== 3 && !(masked && body.length === 2)) return 0;
   const update = node<b.LocalSetInfo>(body[0], b.LocalSetId);
   const sum = update && node<b.BinaryInfo>(update.value, b.BinaryId);
   if (!update || update.isTee || sum?.op !== b.AddInt32) return 0;
@@ -390,7 +392,7 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
         node<b.ConstInfo>(add.right, b.ConstId)?.value !== 16) return 0;
     cursors.push(advance.index);
   }
-  if (new Set([...cursors, update.index, saved, counter]).size !== 5) return 0;
+  if (new Set([...cursors, update.index, saved, counter]).size !== cursors.length + 3) return 0;
   const aliases = new Map<number, number>();
   const address = (expr: number) => {
     const get = index(expr);
@@ -403,9 +405,24 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
     return source;
   };
   const words: { a: b.LoadInfo; b: b.LoadInfo; left: number; right: number }[] = [];
+  const literals: { load: b.LoadInfo; mask: bigint; value: bigint }[] = [];
   for (const expr of [or.left, or.right]) {
     const xor = node<b.BinaryInfo>(expr, b.BinaryId);
     if (xor?.op !== b.XorInt64) return 0;
+    if (cursors.length === 1) {
+      const literal = (a: number, c: number) => {
+        const value = integerConstantValue(c, 64);
+        return value === null ? undefined : { input: a, value };
+      };
+      const tagged = literal(xor.left, xor.right) ?? literal(xor.right, xor.left);
+      if (!tagged) return 0;
+      const and = node<b.BinaryInfo>(tagged.input, b.BinaryId);
+      const field = and?.op === b.AndInt64 && (literal(and.left, and.right) ?? literal(and.right, and.left));
+      const load = node<b.LoadInfo>(field ? field.input : tagged.input, b.LoadId);
+      if (!load || load.type !== b.i64 || load.bytes !== 8 || load.isAtomic || address(load.ptr) !== cursors[0]) return 0;
+      literals.push({ load, mask: field ? field.value : -1n, value: tagged.value });
+      continue;
+    }
     const a = node<b.LoadInfo>(xor.left, b.LoadId), bWord = node<b.LoadInfo>(xor.right, b.LoadId);
     if (!a || !bWord || a.type !== b.i64 || bWord.type !== b.i64 || a.bytes !== 8 || bWord.bytes !== 8 ||
         a.isAtomic || bWord.isAtomic || a.offset !== bWord.offset) return 0;
@@ -414,8 +431,8 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
         !cursors.includes(left) || !cursors.includes(right)) return 0;
     words.push({ a, b: bWord, left, right });
   }
-  if (words[0].a.offset + words[1].a.offset !== 8 ||
-      !words.every(({ a }) => a.offset === 0 || a.offset === 8)) return 0;
+  const halfOffsets = literals.length ? literals.map(({ load }) => load.offset) : words.map(({ a }) => a.offset);
+  if (halfOffsets[0] === halfOffsets[1] || !halfOffsets.every(offset => offset === 0 || offset === 8)) return 0;
 
   const get = (i: number) => m.local.get(i, b.i32);
   const bytes = () => m.i64.shl(m.i64.extend_u(get(counter)), m.i64.const(4));
@@ -427,6 +444,17 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
     return m.i32.add(reduce(items.slice(0, half)), reduce(items.slice(half)));
   };
   const tests = Array.from({ length: width }, (_, i) => {
+    if (literals.length) {
+      const read = (load: b.LoadInfo) => m.i64.load(load.offset + 16 * i, load.align, get(cursors[0]));
+      const common = literals[0].mask;
+      const factor = masked === "factor" && literals.every(({ mask, value }) => mask === common && (value & ~mask) === 0n);
+      const [lo, hi] = literals.map(({ load, mask, value }) => m.i64.xor(
+        factor || mask === -1n ? read(load) : m.i64.and(read(load), m.i64.const(BigInt.asIntN(64, mask))),
+        m.i64.const(BigInt.asIntN(64, value)),
+      ));
+      const merged = m.i64.or(lo, hi);
+      return m.i64.eqz(factor && common !== -1n ? m.i64.and(merged, m.i64.const(BigInt.asIntN(64, common))) : merged);
+    }
     const [lo, hi] = words.map(({ a, b, left, right }) => m.i64.xor(
       m.i64.load(a.offset + 16 * i, a.align, get(left)),
       m.i64.load(b.offset + 16 * i, b.align, get(right)),
@@ -443,14 +471,14 @@ function batchRecordEquality(m: b.Module, loop: number, label: string, body: num
     m.local.set(counter, m.i32.sub(get(counter), m.i32.const(width))),
     m.br(label, enough()),
   ]));
-  const fullSpan = m.i32.and(withinMemory(cursors[0]), withinMemory(cursors[1]));
+  const fullSpan = literals.length ? withinMemory(cursors[0]) : m.i32.and(withinMemory(cursors[0]), withinMemory(cursors[1]));
   const enter = m.if(enough(), fullSpan, m.i32.const(0));
   return m.block(null, [m.if(enter, m.block(null, [grouped, ...restore])), loop]);
 }
 
 export class RecordEqualityBatches extends ExpressionRewriter {
   rewrites = 0;
-  constructor(module: b.Module, private readonly width: number) {
+  constructor(module: b.Module, private readonly width: number, private readonly masked?: MaskedRecordSchedule) {
     super(module);
   }
 
@@ -464,7 +492,7 @@ export class RecordEqualityBatches extends ExpressionRewriter {
     const jump = block && node<b.BreakInfo>(block.children.at(-1) ?? 0, b.BreakId);
     if (!control || !block || jump?.name !== loop.name || jump.condition || jump.value) return expr;
     const batch = batchRecordEquality(this.module, expr, loop.name + "-as-simd-record-batch", block.children.slice(0, -1),
-      control.counter, control.saved, this.width);
+      control.counter, control.saved, this.width, this.masked);
     if (batch) this.rewrites++;
     return batch || expr;
   }

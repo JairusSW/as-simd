@@ -15,6 +15,14 @@ export function wordProfileEnabled(option: string): boolean {
   return (process.env[option] ?? process.env["AS_SIMD_WORD_ARITHMETIC"]) === "1";
 }
 
+export function maskedRecordSchedule(speedBuild: boolean): "scratch" | "unfactored" | "factor" | undefined {
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const tuned = speedBuild && simdTarget() === "arm64" &&
+    (engine === "v8" || engine === "jsc" || engine === "wago");
+  const mode = process.env["AS_SIMD_WORD_MASKED_RECORDS"] ?? (tuned ? "factor" : "");
+  return mode === "scratch" || mode === "unfactored" || mode === "factor" ? mode : undefined;
+}
+
 export function packedArithmeticSchedule(): { add32?: string; rotate32?: string } {
   const explicitAdd = process.env["AS_SIMD_WORD_ADD32"];
   const explicitRotate = process.env["AS_SIMD_WORD_ROTATE32"];

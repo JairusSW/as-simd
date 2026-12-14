@@ -1,5 +1,5 @@
 import { BinaryExpression, BlockStatement, ForStatement, CallExpression, DeclarationStatement, DoStatement, ExpressionStatement, FunctionDeclaration, IntegerLiteralExpression, FloatLiteralExpression, IdentifierExpression, ImportStatement, ParameterNode, NamedTypeNode, ReturnStatement, Node, PropertyAccessExpression, VariableDeclaration, VariableStatement, UnaryPrefixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
-import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { maskedRecordSchedule, packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
 import { boundedPredicateCounters } from "./word-counter-bound.js";
@@ -591,6 +591,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (engine === "v8" || engine === "jsc" || engine === "wago");
     const lowerEqualityHelpers = !observableScratch && fullMaskMode !== "0" &&
         (helperEqualityMode === "1" || helperEqualityMode === undefined && tuneEqualityHelpers);
+    const privateRecordScratch = !observableScratch && process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
+        maskedRecordSchedule(speedBuild) !== undefined;
     const tunedWords = speedBuild && (target === "arm64" || target === "x64");
     const packedStateDefaults = speedBuild && (tunedWords || target === undefined) &&
         process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined &&
@@ -2367,6 +2369,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 scalarType ?? countType ?? (helperReduce ? maskHelper?.returnType : undefined) ?? reductionType;
             const key = (resultType === "u32" ? "u32:" : "") + argTypes.join(",") + body;
             if ((tuneByteDotScratch && store && namedByteDot) || (tuneRoutingScratch && routedShuffle))
+                privateScratchHelpers.add(key);
+            if (privateRecordScratch && equality?.some(operand => operand instanceof CallExpression &&
+                /^splat<[iu](8|16|32|64)>$/.test(laneCall(operand)?.[0] ?? "")))
                 privateScratchHelpers.add(key);
             let helper = helpers.get(key);
             if (!helper) {

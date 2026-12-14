@@ -24,7 +24,7 @@ import { PackedSamples } from "./packed-samples.js";
 import { VectorMapFusion } from "./map-fusion.js";
 import { foldDecimalDigits } from "./decimal-digits.js";
 import { weightedBytesEnabled } from "./weighted-sum.js";
-import { simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
+import { maskedRecordSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { rewriteScalarByteLoops } from "./scalar-byte-loops.js";
 import { WordScanFusion, wordScanSetting } from "./word-scan-fusion.js";
 import { BatchByteCounts, byteBatchSchedule, WordByteReduction } from "./word-byte-reduction.js";
@@ -732,7 +732,9 @@ export default class AsSimdTransform extends Transform {
             module.hasMemory() && !module.getMemoryInfo().shared &&
             !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 |
                 binaryen.Features.MultiMemory | binaryen.Features.CustomPageSizes))) {
-            const batches = new RecordEqualityBatches(module, recordWidth);
+            const maskedRecords = maskedRecordSchedule(speedBuild);
+            const masked = maskedRecords === "factor" || maskedRecords === "unfactored" ? maskedRecords : undefined;
+            const batches = new RecordEqualityBatches(module, recordWidth, masked);
             batches.run();
             recordBatches = batches.rewrites;
             if (debug && recordBatches)

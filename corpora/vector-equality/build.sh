@@ -6,6 +6,8 @@ mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 case "${1:-}" in
   --swar-full|--swar-helpers|--swar-batch[248]|--swar-batch16)
+  # Keep the original two-input comparison sweeps reproducible.
+  export AS_SIMD_WORD_MASKED_RECORDS=0
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}
   profile_set=${1#--swar-}

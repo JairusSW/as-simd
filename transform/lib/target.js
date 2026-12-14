@@ -11,6 +11,13 @@ export function targetScheduleEnabled(setting, portable) {
 export function wordProfileEnabled(option) {
     return (process.env[option] ?? process.env["AS_SIMD_WORD_ARITHMETIC"]) === "1";
 }
+export function maskedRecordSchedule(speedBuild) {
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const tuned = speedBuild && simdTarget() === "arm64" &&
+        (engine === "v8" || engine === "jsc" || engine === "wago");
+    const mode = process.env["AS_SIMD_WORD_MASKED_RECORDS"] ?? (tuned ? "factor" : "");
+    return mode === "scratch" || mode === "unfactored" || mode === "factor" ? mode : undefined;
+}
 export function packedArithmeticSchedule() {
     const explicitAdd = process.env["AS_SIMD_WORD_ADD32"];
     const explicitRotate = process.env["AS_SIMD_WORD_ROTATE32"];

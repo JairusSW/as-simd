@@ -627,6 +627,8 @@ The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four bloc
 
 Whole-record equality counts in the ARM64 speed profile pack each group's matches into SIMD lanes and reduce the counters after the loop. Set `AS_SIMD_NATIVE_RECORD_COUNT=0` to disable the pass. [Record count benchmarks](corpora/vector-equality/native.md).
 
+The ARM64 SIMD-free profiles for V8, JavaScriptCore, and Wago batch masked record comparisons and share masks across both halves of a record. Set `AS_SIMD_WORD_MASKED_RECORDS=0` to disable the pass. [Masked SWAR benchmarks](corpora/vector-equality/masked.md).
+
 The ARM64 and x64 profiles simplify packed lane equality tests consumed by a Boolean OR reduction. They retain exact masks wherever an individual lane is observable. [Byte and halfword scan throughput](corpora/packed-zero).
 
 In SIMD-free builds, as-simd recognizes the utf-as validator and lowers complete 64-byte input blocks to packed integer words. On ARM64, V8 and JavaScriptCore replace eligible lookback shifts with direct loads, while Wago shares the ED and F4 continuation check. The original validator handles the tail and potentially trapping spans. The ordinary SIMD source compiles through the same transform entry point. [Full-document throughput on V8, JavaScriptCore, and Wago](corpora/utf-as/packed-words).

@@ -1,9 +1,11 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+type MaskedRecordSchedule = "factor" | "unfactored";
 export declare class RecordEqualityBatches extends ExpressionRewriter {
     private readonly width;
+    private readonly masked?;
     rewrites: number;
-    constructor(module: b.Module, width: number);
+    constructor(module: b.Module, width: number, masked?: MaskedRecordSchedule | undefined);
     protected rewrite(expr: number): number;
 }
 export declare class VectorLoopUnroller {
@@ -21,3 +23,4 @@ export declare class VectorLoopUnroller {
     private outlineOrderedTail;
     private rewriteLoop;
 }
+export {};
