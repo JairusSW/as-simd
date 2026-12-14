@@ -58,8 +58,8 @@ export function packNibbles(group: u64, shift: i32): u64 { return __jsonWordPack
 execFileSync(resolve("node_modules/.bin/asc"), [
   oracleSource, "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
-const profiles = stage === "words" ? ["words", "default-words"] :
-  stage === "words-packed" ? ["plain", "words", "words-packed"] :
+const profiles = stage === "words" ? ["words", "words-packed", "default-words"] :
+  stage === "words-packed" ? ["plain", "words", "words-packed", "default-words"] :
   stage === "depth" ? ["plain", "auto-bits", "auto-depth"] :
   stage === "half" ? ["plain", "shipping", "auto-half"] :
   stage === "half-tail" ? ["plain", "shipping", "auto-half-tail", "default"] :
@@ -76,7 +76,8 @@ if (stage === "auto") {
 }
 try {
   for (const mode of profiles) {
-    const forceScanner = mode === "polyfill" || mode === "words" || mode === "default-words" || mode === "words-packed";
+    const wordDefault = mode === "default-words";
+    const forceScanner = mode === "polyfill" || mode === "words" || wordDefault || mode === "words-packed";
     const noSimd = mode === "swar" || forceScanner;
     writeFileSync(dispatcherPath, forceScanner ?
       originalDispatcher.replace(simdDispatch, "if (true) return scanValueEnd_SIMD<T>(ptr, srcEnd);") :
@@ -91,13 +92,13 @@ try {
     writeFileSync(path, handMode ?
       original.slice(0, begin) + body + original.slice(end) + "\n" + hand + (oneSubtract ? "\n" + subtract : "") :
       original);
-    const common = mode === "plain" || noSimd;
+    const common = mode === "plain" || noSimd && !wordDefault;
     for (const engine of common ? ["v8"] : ["v8", "jsc", "wago"]) {
       const dir = out + (childStage ? "/prefix/" : "/") + arch + "/" + engine;
       const previous = arch === "arm64" ? engine === "wago" ? "sparse" : "bits" : "0";
       const wideDefault = arch === "arm64" ? engine === "wago" ? "sparse" : "late" : "0";
       const maskSchedule = stage === "late-events" && mode === "default" ? previous :
-        mode === "shipping" ? wideDefault : mode === "default" || mode === "default-words" ? undefined :
+        mode === "shipping" ? wideDefault : mode === "default" || wordDefault ? undefined :
           mode.startsWith("auto-") ? mode.slice(5) : forceScanner && mode !== "polyfill" ? mode : "0";
       mkdirSync(dir, { recursive: true });
       execFileSync(resolve("node_modules/.bin/asc"), [
@@ -126,10 +127,11 @@ try {
   writeFileSync(dispatcherPath, originalDispatcher);
   writeFileSync(path, original);
 }
-if (stage === "words") {
-  const dir = out + "/" + arch + "/v8";
-  assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
-    arch + " must select the word scanner by default when SIMD is unavailable");
+if (stage === "words" || stage === "words-packed") {
+  const dir = `${out}/${arch}/v8`;
+  const expected = arch === "arm64" ? "words-packed" : "words";
+  assert.deepEqual(readFileSync(`${dir}/default-words.wasm`), readFileSync(`${dir}/${expected}.wasm`),
+    `${arch}/v8 must select ${expected} by default when SIMD is unavailable`);
 }
 if (stage === "words-packed") {
   const dir = out + "/" + arch + "/v8";

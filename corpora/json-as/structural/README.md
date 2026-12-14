@@ -241,7 +241,17 @@ and closing masks with one multiplication per 64-bit input word. It packs
 the masks into four nibbles and extracts each class when the scanner needs
 it. The generated ARM64 profile contains 37 `i64.mul` instructions, down
 from 69 with the separate gathers. The fit is exact for all UTF-16 inputs,
-including unpaired surrogates. The schedule is opt-in.
+including unpaired surrogates.
+
+On M4 Max, V8 gained 9.8–14.3% against the separate gathers across the
+five fixtures. Twitter rose from 4,489 to 5,081 MiB/s of UTF-16 input.
+The same Wasm gained 3.5–7.4% on Wago and ranged from −3.7% to +0.4%
+on JavaScriptCore. ARM64 V8 selects this SIMD-free schedule at `-O3`.
+Its default module matches the measured build byte for byte. The host
+ran on AC with background virtualization and desktop activity.
+[Verified rates](results/arm64-packed-words.jsonl),
+[samples and host snapshots](results/arm64-packed-words.tar.gz),
+[build and input hashes](results/arm64-packed-words-manifest.txt).
 
 ```sh
 export JSON_STRUCTURAL_SWEEP=words-packed

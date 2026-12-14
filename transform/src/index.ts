@@ -312,8 +312,9 @@ export default class AsSimdTransform extends Transform {
     const injectV128 =
       process.env["AS_SIMD_V128_FALLBACK"] !== "0" &&
       !this.program.options.hasFeature(Feature.Simd);
-    const jsonWordStructural = jsonStructuralSetting ?? (speedProfile ? "words" : "0");
     const jsonWordTarget = simdTarget();
+    const packedJsonWords = jsonWordTarget === "arm64" && engine === "v8";
+    const jsonWordStructural = jsonStructuralSetting ?? (speedProfile ? packedJsonWords ? "words-packed" : "words" : "0");
     const jsonStringWords = process.env["AS_SIMD_JSON_STRING_WORDS"] ??
       (speedProfile && (jsonWordTarget === undefined || jsonWordTarget === "arm64") ? "escape-tiered" : "0");
     if (injectV128 && privateMemory && isJsonStringWordSchedule(jsonStringWords) &&
