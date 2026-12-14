@@ -15,6 +15,7 @@ import { groupVectorStores } from "./grouped-stores.js";
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
+import { batchNativeRecordCount, type RecordCountSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
@@ -475,12 +476,16 @@ export class VectorLoopUnroller {
   private readonly reversePatterns: boolean;
   private readonly equalInputs: boolean;
   private readonly outlineTail: boolean;
+  private readonly recordCount?: RecordCountSchedule;
 
   constructor(private readonly module: b.Module, private readonly speedBuild = false) {
     const engine = process.env["AS_SIMD_ENGINE"];
+    const arm64 = simdTarget() === "arm64";
+    const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
+    if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4") this.recordCount = recordCount;
     this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
       !!(module.getFeatures() & b.Features.SIMD128);
-    const tunedReverse = speedBuild && simdTarget() === "arm64" &&
+    const tunedReverse = speedBuild && arm64 &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
     const tunedEqual = tunedReverse && (engine === "v8" || engine === "jsc");
     this.equalInputs = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
@@ -605,6 +610,11 @@ export class VectorLoopUnroller {
     if (range?.op === b.GeUInt32) return expr;
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
+    if (this.speedBuild && header && grouped && !tail && this.recordCount) {
+      const fast = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-native-record-count", this.recordCount);
+      if (fast) return this.module.block(null, [fast, expr]);
+    }
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
     const widenPreset = target === "arm64" && groupOption === undefined &&
       process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&

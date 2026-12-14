@@ -15,6 +15,7 @@ import { groupVectorStores } from "./grouped-stores.js";
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
+import { batchNativeRecordCount } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
@@ -415,13 +416,18 @@ export class VectorLoopUnroller {
     reversePatterns;
     equalInputs;
     outlineTail;
+    recordCount;
     constructor(module, speedBuild = false) {
         this.module = module;
         this.speedBuild = speedBuild;
         const engine = process.env["AS_SIMD_ENGINE"];
+        const arm64 = simdTarget() === "arm64";
+        const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
+        if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4")
+            this.recordCount = recordCount;
         this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
             !!(module.getFeatures() & b.Features.SIMD128);
-        const tunedReverse = speedBuild && simdTarget() === "arm64" &&
+        const tunedReverse = speedBuild && arm64 &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         const tunedEqual = tunedReverse && (engine === "v8" || engine === "jsc");
         this.equalInputs = process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
@@ -541,6 +547,11 @@ export class VectorLoopUnroller {
             return expr;
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        if (this.speedBuild && header && grouped && !tail && this.recordCount) {
+            const fast = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-native-record-count", this.recordCount);
+            if (fast)
+                return this.module.block(null, [fast, expr]);
+        }
         const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
         const widenPreset = target === "arm64" && groupOption === undefined &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&

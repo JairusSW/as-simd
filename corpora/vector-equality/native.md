@@ -1,0 +1,77 @@
+# SIMD counters for matching records
+
+The ARM64 speed profile keeps whole-record equality counts in vector
+lanes. Four comparisons produce four vectors of all-zero or all-one
+32-bit lane masks. Signed narrowing packs each record's four masks into
+one 32-bit lane. Comparing that packed lane with all ones tests all
+16 bytes. The loop accumulates the resulting masks in SIMD and reduces
+the four counters only after the grouped loop finishes.
+
+The transform supports full integer comparison masks and zero tests on
+vector XOR. It checks the complete input spans before grouping and
+keeps the original loop for tails, unsafe spans, and shared memory.
+It preserves both pointers and the final post-decrement count. The
+corpus also checks invalid UTF-16 surrogate tags, single-bit differences
+in both halves of each record, overflow of an existing scalar count,
+and traps from nonzero load offsets.
+
+## Apple M4 Max
+
+Rates are geometric means across the four integer record exports and
+count bytes from one input. Plain SIMD means AssemblyScript without
+the transform. The previous optimizer uses its native default with
+this pass disabled. Handwritten SIMD packs two records with a shuffle.
+
+| Runtime | Input | Auto MiB/s | vs. plain SIMD | vs. previous optimizer | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 67,368 | 2.75× | 1.63× | 1.19× |
+| JavaScriptCore | 64 KiB | 76,420 | 3.13× | 1.74× | 1.28× |
+| Wago | 64 KiB | 31,222 | 2.01× | 1.23× | 1.11× |
+| V8 | 1 MiB | 54,654 | 2.06× | 1.20× | 1.01× |
+| JavaScriptCore | 1 MiB | 54,729 | 2.24× | 1.21× | 1.00× |
+| Wago | 1 MiB | 38,042 | 2.04× | 1.22× | 1.14× |
+
+On the UTF-16 surrogate-tag fixture at 1 MiB, the same pass reached
+2.27×, 2.69×, and 2.31× plain SIMD on V8, JavaScriptCore, and Wago.
+The four-record narrowing schedule improved whole-record performance
+over both shuffle widths at 64 KiB. Its advantage at 1 MiB was clearest
+on Wago. Input placement and benchmark settings were kept consistent
+within each comparison. The host ran on AC with a background VM.
+[Raw samples and per-kernel throughput](native-record-arm64.tar.gz).
+
+The default ARM64 builds reproduce the three measured narrowing modules
+byte for byte. All five native builds for the existing 24-program
+cohort remained byte-identical, and their output checks passed.
+
+## Reproduction
+
+Use AssemblyScript 0.28.20 and the pinned Twitter input. The benchmark
+compares four- and eight-record shuffle schedules with four-record
+narrowing. The `direct` receipt profile uses whole-vector zero tests
+with loop unrolling disabled.
+
+```sh
+npm run build:transform
+AS_SIMD_RECORD_VERIFY_DEFAULT=1 sh corpora/vector-equality/build-native.sh
+node corpora/vector-equality/native-check.mjs
+bun corpora/vector-equality/native-check.mjs
+root=build/corpora/vector-equality
+rev=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__benches__/payloads/twitter.min.json > "$root/twitter.min.json"
+sh corpora/json-as/digit-runs/build-wago.sh "$root/full-wago-runner" corpora/stream-order/wago.go "$rev"
+node corpora/vector-equality/full-input.mjs "$root/twitter.min.json" "$root/full-input.bin" 65536
+node corpora/vector-equality/full-input.mjs "$root/twitter.min.json" "$root/full-input-1m.bin" 1048576
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD record counts' -- sh -ec '
+  for schedule in pairs4 pairs8 narrow4; do
+    for size in 65536 1048576; do
+      fixture="$1/full-input.bin"
+      if [ "$size" = 1048576 ]; then fixture="$1/full-input-1m.bin"; fi
+      out="$1/native-record-results/$schedule-$size"
+      sh corpora/vector-equality/measure-full.sh arm64 "$fixture" "$out" "$size" "native-$schedule"
+      node corpora/vector-equality/report-full.mjs arm64 "$fixture" "$out" "native-$schedule" > "$out/summary.jsonl"
+    done
+  done
+' sh "$root"
+```
+
+Set `AS_SIMD_NATIVE_RECORD_COUNT=0` to disable the pass.
