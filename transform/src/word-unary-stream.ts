@@ -56,23 +56,53 @@ function unaryMap(expr: CallExpression, prefix: string, vector: (call: CallExpre
 
 const floatOperators = { add: "+", sub: "-", mul: "*", div: "/" } as const;
 const floatBinary = /^(add|sub|mul|div)<(f32|f64)>$/;
+const floatSign = /^(abs|neg)<(f32|f64)>$/;
+type Sign = "keep" | "flip" | "clear" | "set";
+type PackedFloat = { shift: number; sign: Sign };
+
+const flipSign: Record<Sign, Sign> = { keep: "flip", flip: "keep", clear: "set", set: "clear" };
+
+function applySign(word: string, type: string, sign: Sign): string {
+  const mask = type === "f32" ? "0x8000000080000000" : "0x8000000000000000";
+  switch (sign) {
+    case "flip": return `(${word}) ^ u64(${mask})`;
+    case "clear": return `(${word}) & ~u64(${mask})`;
+    case "set": return `(${word}) | u64(${mask})`;
+    case "keep": return word;
+  }
+}
 
 function floatMap(expr: CallExpression, vector: (call: CallExpression) => string | undefined,
   lane: (call: CallExpression) => string | undefined) {
-  const outer = floatBinary.exec(lane(expr) ?? "");
+  const fuseSigns = process.env["AS_SIMD_WORD_FLOAT_SIGN"] !== "0";
+  const method = lane(expr) ?? "";
+  const outer = floatBinary.exec(method) ?? (fuseSigns ? floatSign.exec(method) : null);
   if (!outer) return;
   const [, , type] = outer;
   function constant(value: Expression): string | undefined {
     if (!(value instanceof CallExpression) || lane(value) !== `splat<${type}>` || value.args.length !== 1) return;
     return floatStreamLiteral(value.args[0], type);
   }
-  function chain(value: Expression, depth: number): { src: string; apply: (word: string) => string } | undefined {
+  function chain(value: Expression, depth: number):
+    { src: string; apply: (word: string) => string; packed?: PackedFloat } | undefined {
     if (!(value instanceof CallExpression) || depth > 3) return;
     if (vector(value) === "load" && !value.typeArguments?.length && value.args.length === 1) {
       const src = wordStreamName(value.args[0]);
-      return src ? { src, apply: word => word } : undefined;
+      return src ? { src, apply: word => word, packed: { shift: 0, sign: "keep" } } : undefined;
     }
-    const op = floatBinary.exec(lane(value) ?? "");
+    const method = lane(value) ?? "";
+    const sign = fuseSigns ? floatSign.exec(method) : null;
+    if (sign?.[2] === type && value.args.length === 1) {
+      const input = chain(value.args[0], depth + 1);
+      if (!input) return;
+      const negative = sign[1] === "neg";
+      return {
+        src: input.src,
+        apply: word => negative ? `(-${input.apply(word)})` : `abs<${type}>(${input.apply(word)})`,
+        packed: input.packed && { shift: input.packed.shift, sign: negative ? flipSign[input.packed.sign] : "clear" },
+      };
+    }
+    const op = floatBinary.exec(method);
     if (op?.[2] !== type || value.args.length !== 2) return;
     const left = constant(value.args[0]);
     const right = left === undefined ? constant(value.args[1]) : undefined;
@@ -80,22 +110,19 @@ function floatMap(expr: CallExpression, vector: (call: CallExpression) => string
     const input = chain(value.args[left === undefined ? 0 : 1], depth + 1);
     if (!input) return;
     const symbol = floatOperators[op[1] as keyof typeof floatOperators];
-    return { src: input.src, apply: word => `(${left ?? input.apply(word)} ${symbol} ${right ?? input.apply(word)})` };
+    let packed: PackedFloat | undefined;
+    const literal = op[1] === "mul" ? left ?? right : op[1] === "div" ? right : undefined;
+    if (type === "f32" && input.packed?.shift === 0 && literal !== undefined) {
+      const factor = Math.fround(Number(literal.slice(4, -1)));
+      const power = Math.log2(Math.abs(factor));
+      if ((fuseSigns || factor > 0) && power !== 0 && Math.abs(power) <= 63 &&
+          2 ** power === Math.abs(factor) && Number.isInteger(power))
+        packed = { shift: op[1] === "div" ? -power : power, sign: factor < 0 ? flipSign[input.packed.sign] : input.packed.sign };
+    }
+    return { src: input.src, apply: word => `(${left ?? input.apply(word)} ${symbol} ${right ?? input.apply(word)})`, packed };
   }
   const result = chain(expr, 0);
-  let exponent: number | undefined;
-  if (result && type === "f32" && (outer[1] === "mul" || outer[1] === "div")) {
-    const left = outer[1] === "mul" ? constant(expr.args[0]) : undefined;
-    const literal = left ?? constant(expr.args[1]);
-    const operand = expr.args[left === undefined ? 0 : 1];
-    if (literal && operand instanceof CallExpression && vector(operand) === "load") {
-      const factor = Math.fround(Number(literal.slice(4, -1)));
-      const power = Math.log2(factor);
-      if (power !== 0 && Math.abs(power) <= 63 && 2 ** power === factor && Number.isInteger(power))
-        exponent = outer[1] === "div" ? -power : power;
-    }
-  }
-  return result && { ...result, type, exponent };
+  return result && { ...result, type };
 }
 
 const scaleMask = "0x4000000040000000";
@@ -103,14 +130,14 @@ const exponentWindow = (word: string) => `(${word} ^ (${word} << 1))`;
 
 /** Exponents 64 through 191 can absorb any shift of at most 63 in either
  * direction. Their two high exponent bits differ in both packed lanes. */
-function emitScale(prefix: string, apply: (word: string) => string, exponent: number, width: number): string {
+function emitScale(prefix: string, apply: (word: string) => string, { shift, sign }: PackedFloat, width: number): string {
   const words = Array.from({ length: width * 2 }, (_, index) => "word" + index);
-  const bias = (BigInt(Math.abs(exponent)) << 23n) * 0x100000001n;
-  const op = exponent < 0 ? "-" : "+";
+  const bias = (BigInt(Math.abs(shift)) << 23n) * 0x100000001n;
+  const op = shift < 0 ? "-" : "+";
   const declarations = words.map((word, index) => `const ${word} = load<u64>(src, ${index * 8});`);
   const stores = (value: (word: string) => string) =>
     words.map((word, index) => `store<u64>(dst, ${value(word)}, ${index * 8});`).join("\n");
-  const fast = stores(word => `${word} ${op} u64(0x${bias.toString(16)})`);
+  const fast = stores(word => applySign(`${word} ${op} u64(0x${bias.toString(16)})`, "f32", sign));
   const fallback = stores(word =>
     `${prefix}.packFloat32(${apply(`${prefix}.float32(${word}, 0)`)}, ${apply(`${prefix}.float32(${word}, 32)`)})`);
   return `
@@ -155,15 +182,19 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const name = `${prefix}${binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
     const params = binary ? ["src", "mix"] : ["src"];
     const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
-    const scale = float && scaleSchedule && float.exponent !== undefined
-      ? emitScale(prefix, float.apply, float.exponent, width) : undefined;
+    const scale = float && scaleSchedule && float.packed?.shift
+      ? emitScale(prefix, float.apply, float.packed, width) : undefined;
+    const sign = float?.packed?.shift === 0 ? float.packed.sign : undefined;
     function emit(inputs: readonly string[], dst: string, bytes: number, backwards: boolean): string {
       const computes: string[] = [];
       const stores: string[] = [];
       const apply = (args: string[], temp: string) => binary ? binary.emit(args, temp, computes) : unary!.apply(args[0]);
-      for (let offset = 0; offset < bytes; offset += packed ? 8 : stride) {
+      for (let offset = 0; offset < bytes; offset += packed || sign ? 8 : stride) {
         const lane = `${name}Lane${offset}`;
-        if (packed) {
+        if (sign) {
+          computes.push(`const ${lane} = ${applySign(`load<u64>(${inputs[0]}, ${offset})`, type, sign)};`);
+          stores.push(`store<u64>(${dst}, ${lane}, ${offset});`);
+        } else if (packed) {
           const words = inputs.map((src, i) => {
             const raw = `${lane}Word${i || ""}`;
             computes.push(`const ${raw} = load<u64>(${src}, ${offset});`);

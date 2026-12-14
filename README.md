@@ -117,6 +117,9 @@ Scalar inputs can be narrowed directly from FP32 or FP64 with
 round-to-nearest, ties-to-even. The documented overflow
 and special-value policies apply to both SIMD and scalar builds.
 [Format policies and conformance checks](corpora/float-formats#formats-and-arithmetic).
+The SIMD-free ARM64 transform can combine sign changes and eligible
+power-of-two scaling in ordinary SIMD loops.
+[Packed sign benchmarks](corpora/float-mix/sign.md).
 
 ## Usage
 

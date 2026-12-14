@@ -19,6 +19,8 @@ const floatOperations = {
   gainBias: "f32x4.add(f32x4.mul(v128.load(src), f32x4.splat(1.0000001192092896)), f32x4.splat(-1.0))",
   reciprocal: "f32x4.div(f32x4.splat(2.0), v128.load(src))",
   zeroGain: "f64x2.mul(v128.load(src), f64x2.splat(-0.0))",
+  negativeMagnitude64: "f64x2.neg(f64x2.abs(v128.load(src)))",
+  rectifiedGain: "f32x4.abs(f32x4.mul(v128.load(src), f32x4.splat(2.0)))",
 };
 writeFileSync(source, Object.entries({ ...operations, ...floatOperations }).map(([name, value]) => `
   export function ${name}(dst: usize, src: usize, unused: usize, blocks: u32): void {
@@ -43,6 +45,7 @@ const text = readFileSync(wat, "utf8");
 const loops = kind => text.match(new RegExp(`^ *(?:block .*${kind}Stream\\d+\\||\\(func .*${kind}Stream\\d+ \\(param)`, "gm"));
 assert.equal(loops("Unary")?.length, Object.keys(operations).length);
 assert.equal(loops("Float")?.length, Object.keys(floatOperations).length);
+assert.match(text, /i64\.const -9223372036854775808\s+i64\.or/);
 for (const test of ["corpora/check.mjs", "corpora/stream-order/traps.mjs"]) {
   execFileSync(process.execPath, [test, baseline, candidate], { stdio: "inherit" });
 }
