@@ -23,7 +23,7 @@ export function floatOperation(method: string) {
 export class FloatWords {
   private readonly values = new Map<string, FloatVector>();
   private readonly unpacked = new Map<string, string[]>();
-  private readonly loads = new Map<string, { step: number; ptr: string }>();
+  private readonly loads = new Map<string, { step: number; ptr: string; offset: number }>();
   private pending: string | undefined;
   reusedArithmetic = false;
 
@@ -50,21 +50,21 @@ export class FloatWords {
     return name;
   }
 
-  load(ptr: string, low: string, high: string): string {
+  load(ptr: string, offset: number, low: string, high: string): string {
     const name = "w" + this.steps.length;
-    this.loads.set(name, { step: this.steps.length, ptr });
+    this.loads.set(name, { step: this.steps.length, ptr, offset });
     this.steps.push(`const ${name}lo = ${low}; const ${name}hi = ${high}; ${this.prefix}.remember(${name}hi);`);
     return name;
   }
 
-  store(name: string, ptr: string): string | undefined {
+  store(name: string, ptr: string, offset: number): string | undefined {
     const value = this.values.get(name);
     if (!value) return;
     const { type, lanes } = value;
     const stride = type === "f32" ? 4 : 8;
     // Check the final byte before changing memory, just as the original
     // high-word store does. Immediate offsets cannot wrap the address.
-    return lanes.map((lane, i) => `store<${type}>(${ptr}, ${lane}, ${stride * i});`).reverse().join("\n");
+    return lanes.map((lane, i) => `store<${type}>(${ptr}, ${lane}, ${offset + stride * i});`).reverse().join("\n");
   }
 
   lanes(name: string, type: FloatLane): string[] {
@@ -84,7 +84,7 @@ export class FloatWords {
       // The consumer supplies the lane type, but the loads still run at
       // the source expression's position, before later arguments.
       this.steps[load.step] = lanes.map((lane, i) =>
-        `const ${lane} = load<${type}>(${load.ptr}, ${stride * i});`).join("\n");
+        `const ${lane} = load<${type}>(${load.ptr}, ${load.offset + stride * i});`).join("\n");
       this.values.set(name, { type, lanes, halves: [false, false], arithmetic: false });
       return lanes;
     }

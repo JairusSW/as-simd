@@ -615,6 +615,7 @@ export function lowerWordExpressions(
     ? packedStateDefaults || (target === "x64" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
       wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
     : offsetSetting === "1";
+  let directFloatMemory = floatMemory;
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
   const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
@@ -707,6 +708,11 @@ export function lowerWordExpressions(
         immediateOffsets = false;
         windows = false;
       }
+      if (directFloatMemory && (
+        ((node instanceof DeclarationStatement || node instanceof ParameterNode) && memoryNames.has(node.name.text)) ||
+        (node instanceof ImportStatement && (memoryNames.has(node.namespaceName?.text ?? "") ||
+          node.declarations?.some(decl => memoryNames.has(decl.name.text))))
+      )) directFloatMemory = undefined;
       if (
         (node as FunctionDeclaration).typeParameters?.some((p) =>
           reserved.has(p.name.text),
@@ -716,8 +722,8 @@ export function lowerWordExpressions(
     });
   if (shadowed) return { helpers: [], automaticWordStores: false, fusedWordMaps: false,
     privateWordScratch: false, packedStoreScratch: false };
-  const wordOffset = (expr: Expression): number | undefined => {
-    if (!immediateOffsets || !(expr instanceof IntegerLiteralExpression)) return undefined;
+  const wordOffset = (expr: Expression, forFloatMemory = false): number | undefined => {
+    if ((!immediateOffsets && !forFloatMemory) || !(expr instanceof IntegerLiteralExpression)) return undefined;
     const offset = i64_to_f64(expr.value);
     return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
   };
@@ -732,6 +738,7 @@ export function lowerWordExpressions(
   const standaloneValues = wordStateProfile("AS_SIMD_WORD_VALUES");
   const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
   const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
+  const maxFloatOffset = 0xffffffff - 12;
   const floatingArithmetic = hasFloatArithmetic(source.text);
   fuseStores &&= speedBuild;
   const populationHelpers = countWordMaps && speedBuild ? wordHelpers(source, ["u32"]) : undefined;
@@ -1176,7 +1183,8 @@ export function lowerWordExpressions(
         }
       }
       if (!(node instanceof CallExpression)) return;
-      const storeOffset = node.args.length === 3 ? wordOffset(node.args[2]) : undefined;
+      const floatMemoryAllowed = scalarFloats && !observableScratch && !!directFloatMemory;
+      const storeOffset = node.args.length === 3 ? wordOffset(node.args[2], floatMemoryAllowed) : undefined;
       const offsetStore =
         storeOffset !== undefined ||
         (packed && node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression);
@@ -1237,7 +1245,8 @@ export function lowerWordExpressions(
       const steps: string[] = [];
       let mapLoads: WordMapLoad[] | undefined = mapStores && store && !offsetStore && !wide ? [] : undefined;
       let mapSignedSaturation = false;
-      const directFloatStore = store && scalarFloats && !observableScratch && !offsetStore && !!floatMemory;
+      const directFloatStore = store && floatMemoryAllowed &&
+        (!offsetStore || storeOffset !== undefined && storeOffset <= maxFloatOffset);
       const floats = store && scalarFloats ? new FloatWords(steps, prefix, directFloatStore) : undefined;
       const products = affineFusion
         ? new Map<Expression, { index: number; operands: string[] }>() : undefined;
@@ -1429,15 +1438,11 @@ export function lowerWordExpressions(
             args.push(ptr);
             argTypes.push("usize");
           }
-          if (floats && directFloatStore && floatMemory === "direct" && !wide && expr.args.length === 1) {
-            floats.publish();
-            mapLoads = undefined;
-            return floats.load(base, low, high);
-          }
+          let immediate: number | undefined = 0;
           if (expr.args.length === 2) {
             const offset = expr.args[1];
             if (!(offset instanceof IntegerLiteralExpression)) return;
-            const immediate = wordOffset(offset);
+            immediate = wordOffset(offset, directFloatStore && directFloatMemory === "direct");
             if (immediate !== undefined) {
               low = `ASC_FEATURE_THREADS ? ${prefix}.lane.load(${base}, ${immediate}) : load<u64>(${base}, ${immediate})`;
               high = `ASC_FEATURE_THREADS ? ${prefix}.lane.take_hi() : load<u64>(${base}, ${immediate + 8})`;
@@ -1447,6 +1452,12 @@ export function lowerWordExpressions(
               args.push(offset);
               argTypes.push("usize");
             }
+          }
+          if (floats && directFloatStore && directFloatMemory === "direct" && !wide &&
+              immediate !== undefined && immediate <= maxFloatOffset) {
+            floats.publish();
+            mapLoads = undefined;
+            return floats.load(base, immediate, low, high);
           }
         } else if (insert) {
           mapLoads = undefined;
@@ -2054,12 +2065,12 @@ export function lowerWordExpressions(
         rewrite(node, previous, reuse, packed, pairInput, false);
         return;
       }
-      const floatStore = result && directFloatStore ? floats?.store(result, "p0") : undefined;
+      const floatStore = result && directFloatStore ? floats?.store(result, "p0", storeOffset ?? 0) : undefined;
       if (result && directFloatStore && !floatStore) floats?.pack(result);
       if (floatStore) mapLoads = undefined;
       floats?.publish();
       let storeInstruction = floatStore ?? saturatingStore ?? `${prefix}.write(p0, ${result}lo, ${result}hi);`;
-      if (store && offsetStore) {
+      if (store && offsetStore && !floatStore) {
         if (storeOffset !== undefined) {
           // The high store must pass before the low half can change. Both
           // effective addresses use Wasm offsets rather than wrapping adds.

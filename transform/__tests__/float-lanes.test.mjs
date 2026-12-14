@@ -28,6 +28,10 @@ export function mix64(dst: usize, a: usize, b: usize): void {
   ));
 }
 
+export function mixOffset(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, f32x4.add(f32x4.sqrt(v128.load(a, 3)), v128.load(b, 5)), 7);
+}
+
 export function pseudoExtrema(dst: usize, a: usize, b: usize): void {
   const x = v128.load(a), y = v128.load(b);
   v128.store(dst, f32x4.pmin(x, y));
@@ -91,6 +95,9 @@ for (const [name, bits] of [["mix32", 32], ["mix64", 64]]) {
   assert.doesNotMatch(body(directMemory, name), /i64\.(?:load|store)|reinterpret/);
   assert.equal(body(observable, name), body(lanes, name));
 }
+assert.match(body(directMemory, "mixOffset"), /f32\.load offset=3/);
+assert.match(body(directMemory, "mixOffset"), /f32\.load offset=5/);
+assert.match(body(directMemory, "mixOffset"), /f32\.store offset=19[\s\S]*f32\.store offset=7/);
 for (const [name, bits, ops] of [
   ["quantizeEnvelope32", 32, ["abs", "sqrt", "min", "max", "nearest"]],
   ["gridOverlap64", 64, ["ceil", "floor", "neg", "trunc", "max"]],
@@ -179,14 +186,31 @@ for (const { api, base } of [packed, lanes, automatic, observable]) {
 for (const { api, base } of [directStore, directMemory]) {
   const data = new Uint8Array(api.memory.buffer);
   const end = data.length;
-  for (const name of ["mix32", "mix64"]) {
+  for (const [name, aOffset, bOffset, dstOffset] of [["mix32", 0, 0, 0], ["mix64", 0, 0, 0], ["mixOffset", 3, 5, 7]]) {
+    if (name === "mixOffset") {
+      const view = new DataView(data.buffer);
+      for (let lane = 0; lane < 4; lane++) {
+        view.setFloat32(base + aOffset + 4 * lane, lane ** 2, true);
+        view.setFloat32(base + 32 + bOffset + 4 * lane, 2 * lane, true);
+      }
+      api[name](base + 64, base, base + 32);
+      assert.deepEqual(Array.from({ length: 4 }, (_, lane) => view.getFloat32(base + 64 + dstOffset + 4 * lane, true)),
+        [0, 3, 6, 9]);
+      // Each nonzero offset would wrap to address zero in a wasm32 add.
+      const before = data.slice(0, base + 96);
+      assert.throws(() => api[name](-dstOffset, base, base + 32), WebAssembly.RuntimeError);
+      assert.throws(() => api[name](base + 64, -aOffset, base + 32), WebAssembly.RuntimeError);
+      assert.throws(() => api[name](base + 64, base, -bOffset), WebAssembly.RuntimeError);
+      assert.deepEqual(data.slice(0, base + 96), before);
+    }
     for (let missing = 1; missing < 16; missing++) {
       data.fill(0x6a, end - 32);
-      assert.throws(() => api[name](end - 16 + missing, base, base + 16), WebAssembly.RuntimeError);
+      assert.throws(() => api[name](end - 16 - dstOffset + missing, base, base + 32), WebAssembly.RuntimeError);
       assert.deepEqual(data.slice(end - 32), new Uint8Array(32).fill(0x6a));
-      data.fill(0x64, base, base + 48);
-      assert.throws(() => api[name](base + 32, base, end - 16 + missing), WebAssembly.RuntimeError);
-      assert.deepEqual(data.slice(base + 32, base + 48), new Uint8Array(16).fill(0x64));
+      data.fill(0x64, base, base + 96);
+      assert.throws(() => api[name](base + 64, base, end - 16 - bOffset + missing), WebAssembly.RuntimeError);
+      const dst = base + 64 + dstOffset;
+      assert.deepEqual(data.slice(dst, dst + 16), new Uint8Array(16).fill(0x64));
     }
   }
 }

@@ -48,19 +48,19 @@ export class FloatWords {
         this.pending = name;
         return name;
     }
-    load(ptr, low, high) {
+    load(ptr, offset, low, high) {
         const name = "w" + this.steps.length;
-        this.loads.set(name, { step: this.steps.length, ptr });
+        this.loads.set(name, { step: this.steps.length, ptr, offset });
         this.steps.push(`const ${name}lo = ${low}; const ${name}hi = ${high}; ${this.prefix}.remember(${name}hi);`);
         return name;
     }
-    store(name, ptr) {
+    store(name, ptr, offset) {
         const value = this.values.get(name);
         if (!value)
             return;
         const { type, lanes } = value;
         const stride = type === "f32" ? 4 : 8;
-        return lanes.map((lane, i) => `store<${type}>(${ptr}, ${lane}, ${stride * i});`).reverse().join("\n");
+        return lanes.map((lane, i) => `store<${type}>(${ptr}, ${lane}, ${offset + stride * i});`).reverse().join("\n");
     }
     lanes(name, type) {
         const value = this.values.get(name);
@@ -77,7 +77,7 @@ export class FloatWords {
             this.loads.delete(name);
             const stride = type === "f32" ? 4 : 8;
             const lanes = Array.from({ length: 16 / stride }, (_, i) => `${name}lane${i}`);
-            this.steps[load.step] = lanes.map((lane, i) => `const ${lane} = load<${type}>(${load.ptr}, ${stride * i});`).join("\n");
+            this.steps[load.step] = lanes.map((lane, i) => `const ${lane} = load<${type}>(${load.ptr}, ${load.offset + stride * i});`).join("\n");
             this.values.set(name, { type, lanes, halves: [false, false], arithmetic: false });
             return lanes;
         }

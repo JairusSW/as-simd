@@ -17,8 +17,8 @@ export declare class FloatWords {
     get hasValues(): boolean;
     evaluate(type: FloatLane, operation: string, values: string[]): string;
     write(type: FloatLane, arithmetic: boolean, lane: (i: number) => string): string;
-    load(ptr: string, low: string, high: string): string;
-    store(name: string, ptr: string): string | undefined;
+    load(ptr: string, offset: number, low: string, high: string): string;
+    store(name: string, ptr: string, offset: number): string | undefined;
     lanes(name: string, type: FloatLane): string[];
     pack(name: string): void;
     publish(): void;

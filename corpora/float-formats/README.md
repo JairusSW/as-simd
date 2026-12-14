@@ -288,10 +288,13 @@ FP32 quantizer it replaces four `i64.load`, two `i64.store`, and twelve
 reinterpret instructions with eight `f32.load` and four `f32.store`
 instructions. The arithmetic stays in scalar float locals. The last lane
 is stored first, so a short destination traps before any lane changes.
+Both profiles support constant store offsets. The `direct` profile also
+supports constant load offsets. Those offsets retain Wasm's non-wrapping
+effective address semantics.
 The original paths handle shared memory and explicit scratch readers.
 `AS_SIMD_WORD_FLOAT_MEMORY=store` uses the typed stores with the original
 packed loads. Both schedules are opt-in.
-[WebAssembly memory semantics](https://www.w3.org/TR/wasm-core/).
+[WebAssembly memory semantics](https://webassembly.github.io/spec/core/exec/instructions.html#memory-instructions).
 
 On M4 Max, V8 TurboFan emits 13 GP/FP register-transfer `fmov`
 instructions in the complete quantizer with the existing optimizer.
