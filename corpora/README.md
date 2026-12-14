@@ -1586,6 +1586,54 @@ node corpora/vector-equality/report-full.mjs arm64 "$root/full-input.bin" "$root
 Use the same fixture and Wago runner as above. To replay the archived
 results, extract the samples into `"$root/helpers-results"` and run the reporter.
 
+### Grouping allocation-free record comparisons
+
+The ARM64 `-O3` SIMD-free profiles now group eight record comparisons per
+backedge. The loop combines the eight booleans in a balanced sum. A span
+check lets it use immediate load offsets and leaves the original loop in
+charge of short tails and potentially trapping or wrapping inputs. Tests
+also check the last loaded pointer and the final post-decrement value.
+
+The batch compared four- and eight-record groups at 64 KiB and 1 MiB on
+M4 Max. Eight records won overall across the three engines. At 1 MiB,
+geometric means across the four record exports were as follows. Each ratio
+uses its own paired comparison. Per-kernel rates varied with background
+VM and desktop activity. [Raw samples and per-kernel rates](vector-equality/batch-record-arm64.tar.gz).
+
+| Runtime | Stock SIMD MiB/s | Automatic SWAR MiB/s | vs. stock | vs. ungrouped SWAR | vs. handwritten GP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 25,166 | 33,403 | 1.33× | 1.28× | 1.04× |
+| JavaScriptCore | 23,696 | 34,795 | 1.47× | 1.30× | 1.01× |
+| Wago | 17,302 | 31,978 | 1.85× | 1.57× | 1.24× |
+
+At 64 KiB, the eight-record schedule reached 1.47×, 1.64×, and 1.79×
+stock SIMD on V8, JavaScriptCore, and Wago. The default builds reproduce
+the measured eight-record Wasm byte-for-byte. Set `AS_SIMD_WORD_EQUALITY_BATCH=0`
+to restore the ungrouped loop.
+
+```sh
+for width in 4 8; do
+  for engine in v8 jsc wago; do
+    sh corpora/vector-equality/build.sh --swar-batch"$width" arm64 "$engine"
+  done
+done
+node corpora/vector-equality/full-input.mjs build/twitter.min.json "$root/full-input-1m.bin" 1048576
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: record equality batch widths' -- sh -eu -c '
+  root=$1
+  for width in 4 8; do
+    for size in 65536 1048576; do
+      fixture="$root/full-input.bin"
+      if [ "$size" = 1048576 ]; then fixture="$root/full-input-1m.bin"; fi
+      sh corpora/vector-equality/measure-full.sh arm64 "$fixture" "$root/batch-results/$width-$size" "$size" "batch$width"
+    done
+  done
+' sh "$root"
+node corpora/vector-equality/report-full.mjs arm64 "$root/full-input-1m.bin" "$root/batch-results/8-1048576" batch8
+```
+
+The fixture for 64 KiB and the Wago runner come from the earlier build.
+Extract the archive into `"$root/batch-results"` to replay either size.
+
 ### Horizontal integer sums and grayscale image comparison
 
 Scalar extraction of every lane moves data out of SIMD registers inside the loop. For an integer sum, each vector lane can accumulate across iterations and the loop can sum the lanes once on exit. The transform widens signed and unsigned byte and halfword inputs before adding. It retains 32- or 64-bit wraparound at the original scalar width, preserves observable scratch values, and checks that other operations and the loop guard are independent of each delayed sum. It can defer multiple independent sums in the same loop. [Optimizer](../transform/src/horizontal-sum.ts), [AssemblyScript kernels](horizontal-sum/index.ts), [narrow and 64-bit inputs](horizontal-sum/lanes.ts).

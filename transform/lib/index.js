@@ -43,6 +43,7 @@ import { lowerUtfValidatorWords, mergeUtfValidatorChunks, shareUtfValidatorNibbl
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
 import { FullMaskTests, SignTests } from "./threshold-reduction.js";
+import { RecordEqualityBatches } from "./unroll.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import { insertJSONEscapeCopyIntrinsic, insertWideIntrinsicKernels, } from "./wide-intrinsics.js";
 const CLEANUP_PASSES = [
@@ -709,8 +710,22 @@ export default class AsSimdTransform extends Transform {
             if (debug && byteReductions)
                 console.error(`[as-simd] batched ${byteReductions} packed byte count loops`);
         }
+        let recordBatches = 0;
+        const tuneRecordBatches = simdTarget() === "arm64" &&
+            (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago");
+        const recordWidth = Number(process.env["AS_SIMD_WORD_EQUALITY_BATCH"] ?? (tuneRecordBatches ? 8 : 0));
+        if (speedBuild && process.env["AS_SIMD_UNROLL"] !== "0" && [2, 4, 8, 16].includes(recordWidth) &&
+            module.hasMemory() && !module.getMemoryInfo().shared &&
+            !(module.getFeatures() & (binaryen.Features.SIMD128 | binaryen.Features.Memory64 |
+                binaryen.Features.MultiMemory | binaryen.Features.CustomPageSizes))) {
+            const batches = new RecordEqualityBatches(module, recordWidth);
+            batches.run();
+            recordBatches = batches.rewrites;
+            if (debug && recordBatches)
+                console.error(`[as-simd] batched ${recordBatches} whole-record comparison loops`);
+        }
         return mapsFused + wordScans + copiesFused + samplesPacked + vectors.rewrites + widenedShuffles + stats.rewrites + loops + constants +
-            byteReductions +
+            byteReductions + recordBatches +
             wideKernels + scratch + wordRotations + signRewrites + transitions + decimalFolds + packedCounts + (interleaved?.size ?? 0) > 0;
     }
 }

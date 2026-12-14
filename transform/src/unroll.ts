@@ -366,6 +366,108 @@ function decrementingCounter(header: b.BlockInfo, guard: b.IfInfo): { counter: n
   return { counter: counter.index, saved: saved.index };
 }
 
+/** Count several complete record comparisons under one backedge. */
+function batchRecordEquality(m: b.Module, loop: number, label: string, body: number[],
+  counter: number, saved: number, width: number,
+): number {
+  if (body.length !== 3) return 0;
+  const update = node<b.LocalSetInfo>(body[0], b.LocalSetId);
+  const sum = update && node<b.BinaryInfo>(update.value, b.BinaryId);
+  if (!update || update.isTee || sum?.op !== b.AddInt32) return 0;
+  const index = (expr: number) => node<b.LocalGetInfo>(expr, b.LocalGetId)?.index;
+  const countExpr = index(sum.left) === update.index ? sum.right :
+    index(sum.right) === update.index ? sum.left : 0;
+  const zero = node<b.UnaryInfo>(countExpr, b.UnaryId);
+  const or = zero && node<b.BinaryInfo>(zero.value, b.BinaryId);
+  if (zero?.op !== b.EqZInt64 || or?.op !== b.OrInt64) return 0;
+  const cursors: number[] = [];
+  for (const expr of body.slice(1)) {
+    const advance = node<b.LocalSetInfo>(expr, b.LocalSetId);
+    const add = advance && node<b.BinaryInfo>(advance.value, b.BinaryId);
+    if (!advance || advance.isTee || add?.op !== b.AddInt32 || index(add.left) !== advance.index ||
+        node<b.ConstInfo>(add.right, b.ConstId)?.value !== 16) return 0;
+    cursors.push(advance.index);
+  }
+  if (new Set([...cursors, update.index, saved, counter]).size !== 5) return 0;
+  const aliases = new Map<number, number>();
+  const address = (expr: number) => {
+    const get = index(expr);
+    if (get !== undefined) return aliases.get(get) ?? get;
+    const tee = node<b.LocalSetInfo>(expr, b.LocalSetId);
+    const source = tee?.isTee ? index(tee.value) : undefined;
+    if (!tee || source === undefined || !cursors.includes(source) ||
+        aliases.has(tee.index) || [counter, saved, update.index, ...cursors].includes(tee.index)) return;
+    aliases.set(tee.index, source);
+    return source;
+  };
+  const words: { a: b.LoadInfo; b: b.LoadInfo; left: number; right: number }[] = [];
+  for (const expr of [or.left, or.right]) {
+    const xor = node<b.BinaryInfo>(expr, b.BinaryId);
+    if (xor?.op !== b.XorInt64) return 0;
+    const a = node<b.LoadInfo>(xor.left, b.LoadId), bWord = node<b.LoadInfo>(xor.right, b.LoadId);
+    if (!a || !bWord || a.type !== b.i64 || bWord.type !== b.i64 || a.bytes !== 8 || bWord.bytes !== 8 ||
+        a.isAtomic || bWord.isAtomic || a.offset !== bWord.offset) return 0;
+    const left = address(a.ptr), right = address(bWord.ptr);
+    if (left === undefined || right === undefined || left === right ||
+        !cursors.includes(left) || !cursors.includes(right)) return 0;
+    words.push({ a, b: bWord, left, right });
+  }
+  if (words[0].a.offset + words[1].a.offset !== 8 ||
+      !words.every(({ a }) => a.offset === 0 || a.offset === 8)) return 0;
+
+  const get = (i: number) => m.local.get(i, b.i32);
+  const bytes = () => m.i64.shl(m.i64.extend_u(get(counter)), m.i64.const(4));
+  const withinMemory = (i: number) => m.i64.le_u(m.i64.add(m.i64.extend_u(get(i)), bytes()),
+    m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)));
+  const reduce = (items: number[]): number => {
+    if (items.length === 1) return items[0];
+    const half = items.length / 2;
+    return m.i32.add(reduce(items.slice(0, half)), reduce(items.slice(half)));
+  };
+  const tests = Array.from({ length: width }, (_, i) => {
+    const [lo, hi] = words.map(({ a, b, left, right }) => m.i64.xor(
+      m.i64.load(a.offset + 16 * i, a.align, get(left)),
+      m.i64.load(b.offset + 16 * i, b.align, get(right)),
+    ));
+    return m.i64.eqz(m.i64.or(lo, hi));
+  });
+  const enough = () => m.i32.ge_u(get(counter), m.i32.const(width));
+  // Keep the original access order for potentially trapping or wrapping spans.
+  // A tee'd pointer can remain live after the original loop exits.
+  const restore = [...aliases].map(([alias, cursor]) => m.local.set(alias, m.i32.sub(get(cursor), m.i32.const(16))));
+  const grouped = m.loop(label, m.block(null, [
+    m.local.set(update.index, m.i32.add(get(update.index), reduce(tests))),
+    ...cursors.map(i => m.local.set(i, m.i32.add(get(i), m.i32.const(width * 16)))),
+    m.local.set(counter, m.i32.sub(get(counter), m.i32.const(width))),
+    m.br(label, enough()),
+  ]));
+  const fullSpan = m.i32.and(withinMemory(cursors[0]), withinMemory(cursors[1]));
+  const enter = m.if(enough(), fullSpan, m.i32.const(0));
+  return m.block(null, [m.if(enter, m.block(null, [grouped, ...restore])), loop]);
+}
+
+export class RecordEqualityBatches extends ExpressionRewriter {
+  rewrites = 0;
+  constructor(module: b.Module, private readonly width: number) {
+    super(module);
+  }
+
+  protected rewrite(expr: number): number {
+    const loop = node<b.LoopInfo>(expr, b.LoopId);
+    if (!loop || loop.type !== b.none) return expr;
+    const header = node<b.BlockInfo>(loop.body, b.BlockId);
+    const guard = header && node<b.IfInfo>(header.children[1], b.IfId);
+    const control = header && guard && decrementingCounter(header, guard);
+    const block = guard && node<b.BlockInfo>(guard.ifTrue, b.BlockId);
+    const jump = block && node<b.BreakInfo>(block.children.at(-1) ?? 0, b.BreakId);
+    if (!control || !block || jump?.name !== loop.name || jump.condition || jump.value) return expr;
+    const batch = batchRecordEquality(this.module, expr, loop.name + "-as-simd-record-batch", block.children.slice(0, -1),
+      control.counter, control.saved, this.width);
+    if (batch) this.rewrites++;
+    return batch || expr;
+  }
+}
+
 export class VectorLoopUnroller {
   private readonly reverseBulk: boolean;
   private readonly forwardPatterns: boolean;

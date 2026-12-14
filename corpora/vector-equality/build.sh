@@ -4,15 +4,15 @@ cd "$(dirname "$0")/../.."
 out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
-if [ "${1:-}" = --swar-full ] || [ "${1:-}" = --swar-helpers ]; then
+case "${1:-}" in
+  --swar-full|--swar-helpers|--swar-batch[248]|--swar-batch16)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}
-  profile_set=full
-  if [ "$1" = --swar-helpers ]; then profile_set=helpers; fi
+  profile_set=${1#--swar-}
   out="$out/$profile_set-$target-$engine"
   mkdir -p "$out"
   for profile in plain direct control auto hand; do
-    simd=--disable; optimize=1; full=0; hand=0; helpers=0
+    simd=--disable; optimize=1; full=0; hand=0; helpers=0; batch=0
     set -- --transform ./transform
     case "$profile" in
       plain) simd=--enable; set -- ;;
@@ -26,13 +26,23 @@ if [ "${1:-}" = --swar-full ] || [ "${1:-}" = --swar-helpers ]; then
         auto) helpers=1 ;;
       esac
     fi
+    case "$profile_set/$profile" in
+      batch*/control) full=1; helpers=1 ;;
+      batch*/auto) helpers=1; batch=${profile_set#batch} ;;
+    esac
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_FULL_MASKS="$full" \
-      AS_SIMD_WORD_EQUALITY_HELPERS="$helpers" \
+      AS_SIMD_WORD_EQUALITY_HELPERS="$helpers" AS_SIMD_WORD_EQUALITY_BATCH="$batch" \
       node_modules/.bin/asc corpora/vector-equality/index.ts --config none "$simd" simd -O3 --use HAND="$hand" \
       --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
     if [ "$profile" != plain ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"; fi
   done
   if [ "$profile_set/$target" = helpers/arm64 ]; then
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_EQUALITY_BATCH=0 \
+      node_modules/.bin/asc corpora/vector-equality/index.ts --config none --disable simd -O3 --use HAND=0 \
+      --exportRuntime --transform ./transform -o "$out/default.wasm"
+    cmp "$out/auto.wasm" "$out/default.wasm"
+  fi
+  if [ "$profile_set/$target" = batch8/arm64 ]; then
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
       node_modules/.bin/asc corpora/vector-equality/index.ts --config none --disable simd -O3 --use HAND=0 \
       --exportRuntime --transform ./transform -o "$out/default.wasm"
@@ -40,7 +50,8 @@ if [ "${1:-}" = --swar-full ] || [ "${1:-}" = --swar-helpers ]; then
   fi
   node corpora/check.mjs "$out/plain.wasm" "$out/direct.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
   exit
-fi
+  ;;
+esac
 for mode in plain off on hand late combined gp mix vectors; do
   hand=0; on=0; late=0
   set -- --transform ./transform

@@ -99,12 +99,27 @@ export function partial(a: usize, b: usize, kind: i32): bool {
 export function effectful(a: usize, b: usize, dst: usize): bool {
   return equalRecords(v128.load(a), v128.load(b), writeSelector(dst));
 }
+
+export function countRecords(a: usize, b: usize, blocks: u32): u64 {
+  let count: u32 = 0;
+  let previous: usize = 99;
+  while (blocks--) {
+    const lo = load<u64>(previous = a) ^ load<u64>(b);
+    const hi = load<u64>(previous, 8) ^ load<u64>(b, 8);
+    count += u32((lo | hi) == 0);
+    a += 16;
+    b += 16;
+  }
+  return (u64(previous) << 32) | u64(count + blocks);
+}
 `);
 
 async function build(profile, engine = "v8", simd = true) {
   const file = `${dir}/${profile}-${engine}-${simd ? "native" : "scalar"}`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_GROUP_SCANS: "0" };
   if (!simd) env.AS_SIMD_WORD_IMMEDIATE_OFFSETS = "1";
+  if (profile === "default") delete env.AS_SIMD_WORD_EQUALITY_BATCH;
+  else env.AS_SIMD_WORD_EQUALITY_BATCH = profile === "batch" ? "4" : "0";
   if (profile === "full" || profile === "helpers") env.AS_SIMD_FULL_MASKS = "1";
   else if (profile === "0") env.AS_SIMD_FULL_MASKS = "0";
   else delete env.AS_SIMD_FULL_MASKS;
@@ -126,6 +141,7 @@ const [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalar
   build("0"), build("lazy-if"), build("default"), build("default", "jsc"), build("default", "wago"), build("full"),
   build("0", "v8", false), build("full", "v8", false), build("helpers", "v8", false), build("default", "v8", false),
 ]);
+const scalarBatch = await build("batch", "v8", false);
 const body = ({ wat }, name) => new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 assert.doesNotMatch(body(control, "conditional"), /v128\.any_true/);
 assert.match(body(lazyIf, "conditional"), /v128\.any_true[\s\S]*i8x16\.bitmask/);
@@ -154,6 +170,8 @@ assert.match(body(scalarHelpers, "boxedTags"), /i64\.and[\s\S]*i64\.xor[\s\S]*i6
 assert.doesNotMatch(body(scalarHelpers, "boxedTags"), /call.*__new/);
 assert.match(body(scalarHelpers, "partial"), /call.*__new/);
 assert.equal(body(scalarDefault, "boxed"), body(scalarHelpers, "boxed"));
+assert.match(body(scalarBatch, "countRecords"), /as-simd-record-batch/);
+assert.match(body(scalarDefault, "countRecords"), /as-simd-record-batch/);
 
 for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalarFull, scalarHelpers, scalarDefault]) {
   const bytes = new Uint8Array(api.memory.buffer);
@@ -209,5 +227,22 @@ for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago
   data.setUint16(src + 14, 0xdbff, true);
   assert.equal(api.boxedTags(src), 0);
   assert.throws(() => api.boxedTags(bytes.length - 15), WebAssembly.RuntimeError);
+}
+
+for (const { api, base } of [control, scalar, scalarBatch, scalarDefault]) {
+  const bytes = new Uint8Array(api.memory.buffer);
+  const a = base + 1, b = base + 321;
+  bytes.fill(0, a, b + 17 * 16);
+  for (let i = 0; i < 17; i++) if (i % 2 === 0) bytes[b + 16 * i + (i % 16)] = 1;
+  for (let blocks = 0; blocks <= 17; blocks++) {
+    const last = blocks ? a + 16 * (blocks - 1) : 99;
+    const count = (Math.floor(blocks / 2) - 1) >>> 0;
+    assert.equal(api.countRecords(a, b, blocks), (BigInt(last) << 32n) | BigInt(count));
+    assert.equal(api.countRecords(a, a, blocks), (BigInt(last) << 32n) | BigInt((blocks - 1) >>> 0));
+  }
+  assert.doesNotThrow(() => api.countRecords(a, bytes.length - 64, 4));
+  assert.throws(() => api.countRecords(a, bytes.length - 63, 4), WebAssembly.RuntimeError);
+  assert.throws(() => api.countRecords(a, bytes.length - 16, -1), WebAssembly.RuntimeError);
+  assert.throws(() => api.countRecords(a, -8, 4), WebAssembly.RuntimeError);
 }
 console.log("SIMD mask reductions preserve hit and miss values, lane widths, and trapping loads.");

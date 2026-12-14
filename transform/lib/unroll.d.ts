@@ -1,4 +1,11 @@
 import b from "assemblyscript/binaryen";
+import { ExpressionRewriter } from "./visitor.js";
+export declare class RecordEqualityBatches extends ExpressionRewriter {
+    private readonly width;
+    rewrites: number;
+    constructor(module: b.Module, width: number);
+    protected rewrite(expr: number): number;
+}
 export declare class VectorLoopUnroller {
     private readonly module;
     private readonly speedBuild;
