@@ -66,3 +66,50 @@ From the stage prepared by the decoder's build script, compile
 --exportRuntime`. Set `AS_SIMD_WORD_LOAD_CONSTRUCTORS=0` for the control.
 Pass the native and SIMD-free Wasm paths to
 `node corpora/utf-as/decode-prefix/check.mjs` from the repository root.
+
+## Pairing native widening loads
+
+The ARM64 Wago profile shares a 16-byte SIMD load between neighboring
+8-byte widening iterations. The low and high halves feed the original
+arithmetic and stores in groups of eight. JavaScriptCore uses four-wide
+groups for unsigned byte replication. The shuffle duplicates each byte
+and a single halfword shift keeps the desired high bits. These schedules
+take the fast path for disjoint, fully in-bounds spans. The original load
+and store order handles overlaps, short inputs, and accesses that can trap.
+
+`native-streams.ts` also exercises signed PCM widening and unsigned
+depth expansion. Rates are input MiB/s at 1 MiB on M4 Max. The JavaScriptCore
+row shows medians from separate pairs against stock SIMD and the previous
+transform. Wago combines per-process median rates in two module orders.
+
+| Runtime | Kernel | Stock SIMD | Previous transform | Paired schedule | vs stock SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| JavaScriptCore | Luma 8 → 10 | 24,997 | 29,144 | 38,392 | 1.54× |
+| Wago | Luma 8 → 10 | 13,041 | 16,201 | 18,981 | 1.46× |
+| Wago | PCM 8 → 16 | 12,926 | 19,042 | 21,043 | 1.63× |
+| Wago | Depth 16 → 32 | 12,963 | 17,313 | 20,234 | 1.56× |
+
+At 64 KiB, the corresponding stock-to-paired ratios were 2.32×, 1.44×,
+1.63×, and 1.54×. The V8 paired-load variants gained up to 5% on luma at
+1 MiB. TurboFan lowered the byte-replication shuffle to `tbl`, and the
+shuffle variant lost 33% in the direct V8 comparison. V8 keeps its
+existing schedule. The M4 was on AC power with background indexing and
+virtualization. [Raw samples and host snapshots](arm64-native-results.tar.gz).
+
+The default Wago module matched the measured eight-wide pairing module.
+JavaScriptCore's generated luma function matched the measured four-wide
+shuffle function. Its two other conversion functions matched the previous
+profile. The 24-program application modules rebuilt byte for byte with
+the change enabled or disabled on V8, JavaScriptCore, and Wago.
+
+```sh
+npm run build:transform
+sh corpora/pixels/native.sh build arm64
+sh corpora/json-as/digit-runs/build-wago.sh build/native-widen/wago-runner
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired widening loads' -- \
+  sh corpora/pixels/native.sh measure arm64
+```
+
+Set `AS_SIMD_WIDEN_STREAM=0` to disable this schedule. The comparison uses
+`pairs2`, `pairs4`, and `pairs8` for the load-only change, and `zip4` and
+`zip8` to also try the byte-duplication rewrite.

@@ -15,6 +15,7 @@ import { groupVectorStores } from "./grouped-stores.js";
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
+import { scheduleWideningStream } from "./widen-stream.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -605,6 +606,19 @@ export class VectorLoopUnroller {
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+    const widenPreset = target === "arm64" && groupOption === undefined &&
+      process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+      process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined
+      ? engine === "wago" ? "pairs8" : engine === "jsc" ? "repeat4" : "" : "";
+    const widen = /^(pairs|zip|repeat)(2|4|8)$/.exec(process.env["AS_SIMD_WIDEN_STREAM"] ?? widenPreset);
+    if (this.speedBuild && header && grouped && !tail && widen) {
+      const duplication = widen[1] === "repeat" ? "require" : widen[1] === "zip" ? "try" : "off";
+      const fast = scheduleWideningStream(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-widen-pairs", Number(widen[2]), duplication);
+      if (fast) return this.module.block(null, [
+        fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align),
+      ]);
+    }
     const pipeline = process.env["AS_SIMD_MIXED_PIPELINE"];
     // The bit-rotate mixer gained over its matched serial control at
     // both measured sizes. Leave the denser hash and shuffle chains on

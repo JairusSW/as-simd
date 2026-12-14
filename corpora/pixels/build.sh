@@ -6,6 +6,8 @@ engine=${2:?set engine to v8, jsc or wago}
 out=build/pixels-widen/$engine
 mkdir -p "$out"
 export AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine"
+# Keep the native schedule used in the archived SIMD-free comparison.
+export AS_SIMD_WIDEN_STREAM=0
 for profile in plain simd hand control auto; do
   entry=corpora/pixels/expand.ts
   feature=--enable
