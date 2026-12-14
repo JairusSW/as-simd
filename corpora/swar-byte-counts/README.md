@@ -107,8 +107,8 @@ The factored suite compares `value` (the direct-load control) with
 `auto` (the factored lowering). JavaScript benchmarks this pair.
 Wago includes the other four reference profiles in its rotating batch.
 
-The ARM64 V8, JavaScriptCore, and Wago speed profiles select the
-factored lowering. The production comparison keeps the other optimizer
+The ARM64 V8, JavaScriptCore, and Wago speed profiles use the factored
+lowering. The original production comparison keeps the other optimizer
 passes enabled and fixes the reduction schedule to ordinary popcount
 to isolate the factoring change. Only the eleven classifier function
 bodies changed. A separate
@@ -139,6 +139,67 @@ Set `out=build/swar-byte-counts-factored-production/results` and
 for the same measurement command.
 Extract either sample archive and pass its `results` directory to
 `report.mjs` after rebuilding the corresponding Wasm modules.
+
+### Packed interval tests
+
+A byte interval has two ordered boundaries. In the XOR schedule,
+two independent additions set bit seven at those boundaries. XOR
+keeps the bytes between them. In the modular schedule, a carry-free
+addition and a seven-bit mask move the lower bound to zero. One
+upper-bound test then selects the interval. Both reuse the existing
+sign test and the batched population count. The ARM64 V8 and
+JavaScriptCore speed profiles select XOR. ARM64 Wago selects modular
+subtraction. The explicit `factored` setting selects the earlier
+arithmetic.
+
+The table gives the paired comparison over 1 MiB inputs. Throughput
+is MiB/s in the pair with the previous SWAR transform. The SIMD
+columns give speedups measured in their respective direct pairs.
+
+| Runtime | Classifier | Previous SWAR | Selected SWAR | vs plain SIMD | vs handwritten SIMD |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Hex digits | 13,003 | 14,689 | 3.13× | 1.23× |
+| V8 | Base64 alphabet | 10,651 | 11,720 | 3.31× | 0.89× |
+| V8 | URI unreserved | 7,814 | 8,329 | 2.95× | 0.65× |
+| V8 | JSON whitespace | 13,040 | 13,683 | 2.07× | 0.82× |
+| JavaScriptCore | Hex digits | 13,818 | 15,333 | 3.86× | 1.15× |
+| JavaScriptCore | Base64 alphabet | 11,290 | 12,594 | 4.09× | 0.98× |
+| JavaScriptCore | URI unreserved | 8,128 | 8,774 | 3.41× | 0.67× |
+| JavaScriptCore | JSON whitespace | 13,286 | 14,091 | 2.41× | 0.86× |
+| Wago | Hex digits | 7,793 | 9,563 | 2.00× | 0.42× |
+| Wago | Base64 alphabet | 5,845 | 6,324 | 1.78× | 0.31× |
+| Wago | URI unreserved | 4,814 | 5,043 | 1.77× | 0.24× |
+| Wago | JSON whitespace | 9,867 | 10,559 | 1.47× | 0.29× |
+
+The four changed classifiers gained 8.8%, 8.9%, and 10.5% in geometric
+mean on V8, JavaScriptCore, and Wago. Across all 24 programs the
+respective gains were 1.5%, 0.6%, and 1.9%. The machine ran on AC
+with background VM activity. The corrected build checks that the
+intended classifiers actually use different packed arithmetic,
+and the shipped defaults match the timed modules byte for byte.
+The conformance checks cover every byte in every lane, page edges,
+batched counts, and a masked interval formed from disjoint ranges.
+[Both schedules, host snapshots, and verified reports](interval-results).
+
+```sh
+npm run build:transform
+runner=build/swar-byte-counts-interval-wago/wago
+sh corpora/json-as/digit-runs/build-wago.sh "$(dirname "$runner")"
+for mode in xor wrap; do
+  sh corpora/swar-byte-counts/build.sh arm64 "interval-$mode"
+done
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: packed intervals' -- sh -ec '
+  for mode in xor wrap; do
+    export AS_SIMD_BYTE_COUNTS_SUITE="swar-byte-counts-interval-$mode"
+    sh corpora/swar-byte-counts/measure.sh arm64 build/twitter.min.json "build/$AS_SIMD_BYTE_COUNTS_SUITE/results" "$1" 65536 1048576
+  done
+' sh "$runner"
+for mode in xor wrap; do
+  node corpora/swar-byte-counts/report.mjs build/twitter.min.json "build/swar-byte-counts-interval-$mode/results"
+done
+```
+For sample replay, extract `interval-results/samples.tar.gz` and pass
+its `xor` or `wrap` directory to `report.mjs` after building that profile.
 
 ## Reducing byte flags with GP multiplication
 

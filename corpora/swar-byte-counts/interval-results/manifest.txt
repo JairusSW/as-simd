@@ -1,0 +1,36 @@
+measured as-simd ae79c532d5bca5c98c7ba2e017d13a068c941497
+identical selected defaults as-simd e1501f332706360d16bdf241d0fae4cae8753d5a
+Wago 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+Version 0.28.20
+584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392  build/twitter.min.json
+2ae1922c08671ddc490ef67f9464f8c31a6b737d1afe99dc1253560c6487fa16  swar-byte-counts-interval-xor/arm64/v8/auto.wasm
+2ae1922c08671ddc490ef67f9464f8c31a6b737d1afe99dc1253560c6487fa16  swar-byte-counts-interval-xor/arm64/v8/default.wasm
+ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084  swar-byte-counts-interval-xor/arm64/v8/hand.wasm
+5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818  swar-byte-counts-interval-xor/arm64/v8/plain.wasm
+78d6cb21b2da24240049c97da0a32f3e4cd0ec4b07165749046b60581f57a01d  swar-byte-counts-interval-xor/arm64/v8/value.wasm
+0a0b15bbefb299aa91dc590d8f49623a678c82a3ea3cc9b8918532ae68e76f1c  swar-byte-counts-interval-xor/arm64/jsc/auto.wasm
+0a0b15bbefb299aa91dc590d8f49623a678c82a3ea3cc9b8918532ae68e76f1c  swar-byte-counts-interval-xor/arm64/jsc/default.wasm
+ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084  swar-byte-counts-interval-xor/arm64/jsc/hand.wasm
+5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818  swar-byte-counts-interval-xor/arm64/jsc/plain.wasm
+2b6c06707b802e0c7672ba8b29219b999137cdcb056982626a7cc5b66b7d16c0  swar-byte-counts-interval-xor/arm64/jsc/value.wasm
+df4ad8c83a64c638bf079fc555499034ff77b27c4cec119736c2c09348598286  swar-byte-counts-interval-xor/arm64/wago/auto.wasm
+314492a79f609eaf51184b9eac9c85e72fe03accc81a5e52bbdcb27b33f3dec5  swar-byte-counts-interval-xor/arm64/wago/control.wasm
+ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084  swar-byte-counts-interval-xor/arm64/wago/hand.wasm
+5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818  swar-byte-counts-interval-xor/arm64/wago/plain.wasm
+785b5fd1f260970598e818baac7d3bf6d74e14865e8354f370ea9015674857ea  swar-byte-counts-interval-xor/arm64/wago/prior.wasm
+d7e77424c0ffaaca7081d85ee1b7bde214e8dc9751fe0f2aef5fc561286f5b3a  swar-byte-counts-interval-xor/arm64/wago/value.wasm
+cd1a90c6d3a0c5b8699d06d2fce2fb150a0571e7109870fd4723a16f697e2f79  swar-byte-counts-interval-wrap/arm64/v8/auto.wasm
+ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084  swar-byte-counts-interval-wrap/arm64/v8/hand.wasm
+5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818  swar-byte-counts-interval-wrap/arm64/v8/plain.wasm
+78d6cb21b2da24240049c97da0a32f3e4cd0ec4b07165749046b60581f57a01d  swar-byte-counts-interval-wrap/arm64/v8/value.wasm
+e2d4a06a3594fb4ff17ebe333e09fcb71a28a2dff62203c5f69d56097b4dd2ae  swar-byte-counts-interval-wrap/arm64/jsc/auto.wasm
+ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084  swar-byte-counts-interval-wrap/arm64/jsc/hand.wasm
+5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818  swar-byte-counts-interval-wrap/arm64/jsc/plain.wasm
+2b6c06707b802e0c7672ba8b29219b999137cdcb056982626a7cc5b66b7d16c0  swar-byte-counts-interval-wrap/arm64/jsc/value.wasm
+d8aff1c2001c4ac130957217a6ff8b147b362319151dbb6aa241483c86b124a3  swar-byte-counts-interval-wrap/arm64/wago/auto.wasm
+314492a79f609eaf51184b9eac9c85e72fe03accc81a5e52bbdcb27b33f3dec5  swar-byte-counts-interval-wrap/arm64/wago/control.wasm
+d8aff1c2001c4ac130957217a6ff8b147b362319151dbb6aa241483c86b124a3  swar-byte-counts-interval-wrap/arm64/wago/default.wasm
+ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084  swar-byte-counts-interval-wrap/arm64/wago/hand.wasm
+5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818  swar-byte-counts-interval-wrap/arm64/wago/plain.wasm
+785b5fd1f260970598e818baac7d3bf6d74e14865e8354f370ea9015674857ea  swar-byte-counts-interval-wrap/arm64/wago/prior.wasm
+d7e77424c0ffaaca7081d85ee1b7bde214e8dc9751fe0f2aef5fc561286f5b3a  swar-byte-counts-interval-wrap/arm64/wago/value.wasm
