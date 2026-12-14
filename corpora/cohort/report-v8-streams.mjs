@@ -21,6 +21,7 @@ const names = new Set(WebAssembly.Module.exports(new WebAssembly.Module(readFile
   .filter(({ kind, name }) => kind === "function" && !name.startsWith("__")).map(({ name }) => name));
 assert.equal(names.size, 24);
 const unary = new Set(["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias", "complexConjugate", "packedByteSwap"]);
+const binary = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
 const median = samples => {
   assert.equal(samples.length, 9);
   assert.ok(samples.every(sample => Number.isFinite(sample) && sample > 0));
@@ -71,8 +72,15 @@ for (const tier of suite === "hand" || suite === "jsc" ? ["default"] : ["default
       });
       const singleInput = kernels.filter(row => unary.has(row.name));
       assert.equal(singleInput.length, unary.size);
+      let twoInput;
+      if (suite === "binary-cursor") {
+        const pairedInputs = kernels.filter(row => binary.has(row.name));
+        assert.equal(pairedInputs.length, binary.size);
+        twoInput = geo(pairedInputs.map(row => row.ratio));
+      }
       console.log(JSON.stringify({ tier, size, before, after,
-        overall: geo(kernels.map(row => row.ratio)), singleInput: geo(singleInput.map(row => row.ratio)), kernels }));
+        overall: geo(kernels.map(row => row.ratio)), singleInput: geo(singleInput.map(row => row.ratio)),
+        twoInput, kernels }));
     }
   }
 }

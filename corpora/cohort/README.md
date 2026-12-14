@@ -726,7 +726,23 @@ loop handles short buffers and the final partial group. The build
 verifies that the four changed programs are PCM mix and residual,
 luma blend, and bitmap difference. The tests cover the cutoff,
 partial groups, overlaps, and traps after earlier writes.
-The experiment remains opt-in pending throughput measurements.
+
+The four affected kernels lost throughput at 1 MiB in both module
+orders and both V8 tiers. With normal tiering, the loss was 3.8%
+against the current default. With TurboFan forced it was 6.2%, with
+more variation in bitmap difference. The grouped cursor remains
+opt-in. The M4 Max ran on AC power with background VM and media
+analysis activity.
+
+| V8 tier | Four kernels vs. default | Four kernels vs. plain SIMD | Four kernels vs. handwritten | 24-program cohort vs. plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| Normal tiering | 0.962× | 0.929× | 1.001× | 2.474× |
+| TurboFan | 0.938× | 0.933× | 1.007× | 2.486× |
+
+Each column at 1 MiB is a separately paired geometric mean. The
+24-program results include optimizations unrelated to this cursor.
+[Per-program MiB/s and ratios](results/v8-streams-binary-cursor/summary.jsonl),
+[raw samples and build manifest](results/v8-streams-binary-cursor/arm64.tar.gz).
 
 ```sh
 npm run build:transform
@@ -736,3 +752,6 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 V
   sh corpora/cohort/measure-v8-streams.sh build/twitter.min.json "$out" binary-cursor
 node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" binary-cursor
 ```
+
+Extract the archived samples and pass the extracted directory as
+`"$out"` to replay the report against the rebuilt modules.
