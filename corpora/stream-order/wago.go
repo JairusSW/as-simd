@@ -35,7 +35,7 @@ func main() {
 		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [SUITE]")
 	}
 	order, revision := os.Args[3], os.Args[4]
-	horizontalExtrema := len(os.Args) == 6 && os.Args[5] == "horizontal-extrema"
+	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
 	equalInputMaps := len(os.Args) == 6 && os.Args[5] == "equal-input-maps"
 	inputAlias := os.Getenv("AS_SIMD_INPUT_ALIAS")
 	if inputAlias != "" && (!equalInputMaps || inputAlias != "equal") {
@@ -607,8 +607,11 @@ func main() {
 				profiles = append(profiles, "split", "store")
 			}
 			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
-		case "horizontal-extrema":
+		case "horizontal-extrema", "horizontal-extrema-swar":
 			profiles = []string{"plain", "control", "hand", "one", "two", "four"}
+			if suite == "horizontal-extrema-swar" {
+				profiles = []string{"plain", "simd", "control", "hand", "packed", "banks", "scalar32", "direct", "direct32"}
+			}
 			kernels = []string{"minimumDepth", "pcmPeak", "maximumLuma"}
 		case "packed-saturation-stream":
 			profiles = []string{"plain", "control", "predicted", "pair", "quad", "carry", "always"}

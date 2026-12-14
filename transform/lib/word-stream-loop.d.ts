@@ -1,4 +1,4 @@
-import { CallExpression, Expression, FunctionDeclaration, Statement, WhileStatement } from "assemblyscript/dist/assemblyscript.js";
+import { BlockStatement, CallExpression, Expression, FunctionDeclaration, Statement, WhileStatement } from "assemblyscript/dist/assemblyscript.js";
 export declare function wordStreamName(expr: Expression): string | undefined;
 type WordStream = {
     loop: WhileStatement;
@@ -10,6 +10,8 @@ type WordStream = {
 export type WordStreamSetup = {
     loop: WhileStatement;
     setup: Statement;
+    parent?: BlockStatement;
+    replace?: boolean;
 };
 export declare function wordStreamLoops(fn: FunctionDeclaration, count: number): WordStream[];
 export declare function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement): WordStreamSetup;

@@ -9,7 +9,7 @@ export function wordStreamName(expr: Expression): string | undefined {
 }
 
 type WordStream = { loop: WhileStatement; call: CallExpression; dst: string; cursors: string[]; blocks: string };
-export type WordStreamSetup = { loop: WhileStatement; setup: Statement };
+export type WordStreamSetup = { loop: WhileStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
 
 export function wordStreamLoops(fn: FunctionDeclaration, count: number): WordStream[] {
   if (!(fn.body instanceof BlockStatement)) return [];
