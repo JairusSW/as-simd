@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
+const [suite = "sweep"] = process.argv.slice(2);
+assert.ok(suite === "sweep" || suite === "selected");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
@@ -30,25 +32,36 @@ function bodies(bytes) {
   }
 }
 
-for (const engine of ["v8", "jsc", "wago"]) {
-  const before = bodies(readFileSync(`${out}/${engine}.wasm`));
-  const candidates = [];
-  for (const schedule of schedules) {
-    const name = `${schedule}-${engine}`;
-    const file = `${out}/${name}.wasm`;
-    run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
-      "-O3", "--exportRuntime", "--transform", "./transform", "-o", file], {
-      AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule,
-    });
-    const bytes = readFileSync(file);
-    const after = bodies(bytes);
+function variant(engine, schedule, name = `${schedule}-${engine}`) {
+  const file = `${out}/${name}.wasm`;
+  run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
+    "-O3", "--exportRuntime", "--transform", "./transform", "-o", file], {
+    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule,
+  });
+  manifest.sha256[name] = createHash("sha256").update(readFileSync(file)).digest("hex");
+  return file;
+}
+
+function verify(control, candidates) {
+  const before = bodies(readFileSync(control));
+  for (const file of candidates) {
+    const after = bodies(readFileSync(file));
     assert.deepEqual(new Set(after.keys()), new Set(before.keys()));
     assert.deepEqual(new Set([...after].filter(([kernel, body]) => before.get(kernel) !== body)
-      .map(([kernel]) => kernel)), expected, name);
-    manifest.sha256[name] = createHash("sha256").update(bytes).digest("hex");
-    candidates.push(file);
+      .map(([kernel]) => kernel)), expected, file);
   }
   run(process.execPath, ["corpora/check.mjs", `${out}/plain.wasm`, ...candidates]);
   run(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups", `${out}/plain.wasm`, ...candidates]);
+}
+
+const wagoControl = variant("wago", "0", "unary-control-wago");
+if (suite === "selected") {
+  variant("wago", "pipe4");
+  assert.equal(manifest.sha256.wago, manifest.sha256["pipe4-wago"]);
+  verify(wagoControl, [`${out}/wago.wasm`]);
+} else {
+  for (const engine of ["v8", "jsc", "wago"])
+    verify(engine === "wago" ? wagoControl : `${out}/${engine}.wasm`,
+      schedules.map(schedule => variant(engine, schedule)));
 }
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");

@@ -655,16 +655,6 @@ export class VectorLoopUnroller {
       if (fast) return this.module.block(null, [fast, expr]);
     }
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
-    const unarySchedule = /^(end|pipe)(4|8)$/.exec(process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] ?? "");
-    if (this.speedBuild && header && grouped && !tail && body.length && groupOption === undefined && unarySchedule) {
-      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-unary-stream", Number(unarySchedule[2]),
-        unarySchedule[1] === "pipe" ? "end-pipeline" : "end-pairs-desc",
-        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
-        "single-input", undefined, 4096);
-      if (fast) return this.module.block(null, [fast,
-        this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
-    }
     const widenPreset = target === "arm64" && groupOption === undefined &&
       process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
       process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined
@@ -727,6 +717,21 @@ export class VectorLoopUnroller {
       if (fast) return this.module.block(null, [
         fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
       ]);
+    }
+    const unaryPreset = target === "arm64" && engine === "wago" &&
+      process.env["AS_SIMD_STREAM_PRESET"] !== "0" && process.env["AS_SIMD_END_INDEX"] !== "0" &&
+      process.env["AS_SIMD_END_PIPELINE"] !== "0" && process.env["AS_SIMD_GROUP_CURSOR"] !== "1" &&
+      process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
+    const unarySchedule = /^(end|pipe)(4|8)$/.exec(
+      process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] ?? (unaryPreset ? "pipe4" : ""));
+    if (this.speedBuild && header && grouped && !tail && body.length && groupOption === undefined && unarySchedule) {
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-unary-stream", Number(unarySchedule[2]),
+        unarySchedule[1] === "pipe" ? "end-pipeline" : "end-pairs-desc",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        "single-input", undefined, 4096);
+      if (fast) return this.module.block(null, [fast,
+        this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
     }
     const laneAlignment = process.env["AS_SIMD_ALIGN_LANE_MAPS"];
     const alignment = laneAlignment ?? process.env["AS_SIMD_ALIGN_BYTE_MAPS"];
