@@ -83,12 +83,50 @@ function floatMap(expr: CallExpression, vector: (call: CallExpression) => string
     return { src: input.src, apply: word => `(${left ?? input.apply(word)} ${symbol} ${right ?? input.apply(word)})` };
   }
   const result = chain(expr, 0);
-  return result && { ...result, type };
+  let exponent: number | undefined;
+  if (result && type === "f32" && (outer[1] === "mul" || outer[1] === "div")) {
+    const left = outer[1] === "mul" ? constant(expr.args[0]) : undefined;
+    const literal = left ?? constant(expr.args[1]);
+    const operand = expr.args[left === undefined ? 0 : 1];
+    if (literal && operand instanceof CallExpression && vector(operand) === "load") {
+      const factor = Math.fround(Number(literal.slice(4, -1)));
+      const power = Math.log2(factor);
+      if (power !== 0 && Math.abs(power) <= 63 && 2 ** power === factor && Number.isInteger(power))
+        exponent = outer[1] === "div" ? -power : power;
+    }
+  }
+  return result && { ...result, type, exponent };
+}
+
+const scaleMask = "0x4000000040000000";
+const exponentWindow = (word: string) => `(${word} ^ (${word} << 1))`;
+
+/** Exponents 64 through 191 can absorb any shift of at most 63 in either
+ * direction. Their two high exponent bits differ in both packed lanes. */
+function emitScale(prefix: string, apply: (word: string) => string, exponent: number, width: number): string {
+  const words = Array.from({ length: width * 2 }, (_, index) => "word" + index);
+  const bias = (BigInt(Math.abs(exponent)) << 23n) * 0x100000001n;
+  const op = exponent < 0 ? "-" : "+";
+  const declarations = words.map((word, index) => `const ${word} = load<u64>(src, ${index * 8});`);
+  const stores = (value: (word: string) => string) =>
+    words.map((word, index) => `store<u64>(dst, ${value(word)}, ${index * 8});`).join("\n");
+  const fast = stores(word => `${word} ${op} u64(0x${bias.toString(16)})`);
+  const fallback = stores(word =>
+    `${prefix}.packFloat32(${apply(`${prefix}.float32(${word}, 0)`)}, ${apply(`${prefix}.float32(${word}, 32)`)})`);
+  return `
+    ${declarations.join("\n")}
+    if ((${words.map(exponentWindow).join(" & ")} & ${scaleMask}) == ${scaleMask}) {
+      ${fast}
+    } else {
+      ${fallback}
+    }
+  `;
 }
 
 /** Guard whole spans once, then run independent lanes with bounded unrolling. */
 export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number,
   pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined,
+  scaleSchedule: string | undefined,
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   resolveHelper: (call: CallExpression) => WordHelper | undefined,
   definitions: string[], statement: (text: string) => Statement): WordStreamSetup[] {
@@ -117,6 +155,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const name = `${prefix}${binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
     const params = binary ? ["src", "mix"] : ["src"];
     const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
+    const scale = float && scaleSchedule && float.exponent !== undefined
+      ? emitScale(prefix, float.apply, float.exponent, width) : undefined;
     function emit(inputs: readonly string[], dst: string, bytes: number, backwards: boolean): string {
       const computes: string[] = [];
       const stores: string[] = [];
@@ -147,6 +187,40 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       }
       return [...computes, ...(backwards ? stores.reverse() : stores)].join("\n");
     }
+    const loop = (body: string) => `while (dst != stop) {
+      ${body}
+      ${params.map(src => `${src} += ${16 * width};`).join("\n")}
+      dst += ${16 * width};
+    }`;
+    const normalLoop = loop(emit(params, "dst", width * 16, false));
+    const sampled = scaleSchedule === "sample";
+    const fastLoop = !scale ? normalLoop : sampled ? `
+      if (blocks >= 64) {
+        let eligible = 0;
+        const stride = (usize(done) >> 2) << 4;
+        for (let i: usize = 0; i < 4; ++i) {
+          // Shift the phase of successive probes so periodic data does not
+          // lead each probe to the same pair of samples.
+          const word = load<u64>(src + i * (stride + 8));
+          eligible += i32((${exponentWindow("word")} & ${scaleMask}) == ${scaleMask});
+        }
+        const last = load<u64>(src + (usize(done) << 4) - 8);
+        if (eligible + i32((${exponentWindow("last")} & ${scaleMask}) == ${scaleMask}) >= 4) {
+          ${loop(scale)}
+          return done;
+        }
+      }
+      ${normalLoop}
+    ` : scaleSchedule !== "probe" ? loop(scale) : `
+      const first = load<u64>(src);
+      const middle = load<u64>(src + ((usize(done) >> 1) << 4));
+      const last = load<u64>(src + (usize(done) << 4) - 8);
+      if ((${["first", "middle", "last"].map(exponentWindow).join(" & ")} & ${scaleMask}) == ${scaleMask}) {
+        ${loop(scale)}
+      } else {
+        ${normalLoop}
+      }
+    `;
     definitions.push(`
       function ${name}(dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32): u32 {
         if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
@@ -156,11 +230,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
             ${params.map(src => `(dst > ${src} && u64(dst) < ${src}End)`).join(" || ")}) return 0;
         const done = blocks & ${~(width - 1)};
         const stop = dst + (usize(done) << 4);
-        while (dst != stop) {
-          ${emit(params, "dst", width * 16, false)}
-          ${params.map(src => `${src} += ${16 * width};`).join("\n")}
-          dst += ${16 * width};
-        }
+        ${fastLoop}
         return done;
       }
     `);

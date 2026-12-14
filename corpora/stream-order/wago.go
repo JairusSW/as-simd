@@ -716,6 +716,9 @@ func main() {
 		case "float-formats-fp16-encode":
 			profiles = []string{"prior", "packed"}
 			kernels = []string{"fp16Encode"}
+		case "float-formats-fp32-scale":
+			profiles = []string{"plain", "control", "hand", "bucket", "probe", "sample"}
+			kernels = []string{"audioGain", "hdrAttenuation", "normalizePower"}
 		case "float-formats-bf16-encode":
 			profiles = []string{"scalar", "swar", "carry", "simd", "mixed", "shuffle"}
 			kernels = []string{"bf16Encode"}
@@ -1016,7 +1019,7 @@ func main() {
 	}
 	if len(os.Args) == 6 && (quarterSwar || orderedStreams || widenedMix || os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||
 		os.Args[5] == "float-formats-lookup" || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" || os.Args[5] == "float-formats-fp4-dot" || os.Args[5] == "float-formats-compact-dots" ||
-		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-bf16-encode" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert" || os.Args[5] == "float-formats-prepared-compact" || strings.HasSuffix(os.Args[5], "strict-dot")) {
+		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-bf16-encode" || os.Args[5] == "float-formats-fp32-scale" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert" || os.Args[5] == "float-formats-prepared-compact" || strings.HasSuffix(os.Args[5], "strict-dot")) {
 		calls = 4194304 / length
 	}
 	if value := os.Getenv("AS_SIMD_COHORT_ROUND_BYTES"); value != "" && len(os.Args) == 6 && (os.Args[5] == "current-cohort" || os.Args[5] == "end-tiles-cohort" || os.Args[5] == "word-scratch-cohort" || os.Args[5] == "word-unary-stream") {

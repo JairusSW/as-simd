@@ -637,6 +637,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
     let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
     const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
+    const floatScale = process.env["AS_SIMD_WORD_FLOAT_SCALE"] ?? (streamArm ? "sample" : undefined);
+    const scaleSchedule = floatScale === "bucket" || floatScale === "probe" || floatScale === "sample" ? floatScale : undefined;
     let streamFloatUnary = allowStream && [2, 4, 8].includes(floatUnaryWidth);
     const floatBinaryOption = process.env["AS_SIMD_WORD_FLOAT_BINARY_STREAM"];
     const floatBinaryPreset = floatBinaryOption === undefined && streamArm && (engine === "v8" || engine === "wago")
@@ -1247,7 +1249,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         if (binaryMorphology && statement)
             streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
         if ((streamUnary || streamFloatUnary || streamFloatBinary) && statement)
-            streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement));
+            streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement));
         const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
         const mapStores = fuseStores || mapCounts?.size ? new Map() : undefined;
         const useSlot = (local, call) => Node.createBinaryExpression(101, Node.createIdentifierExpression(slots.get(local), call.range), call, call.range);
