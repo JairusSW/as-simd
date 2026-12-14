@@ -10,6 +10,11 @@ wasm=${UTF_WASM_DIR:-build/utf-as-v-simdutf}
 mkdir -p "$out"
 set -- stock bmp-control-wago bmp-hand bmp-auto-wago
 case "$mode" in
+  --swar-bmp)
+    batch=scalar-bmp
+    set -- stock scalar-control scalar-packed scalar-bmp
+    export UTF_BENCH_LATE_RUNS=1
+    ;;
   --encode-bmp) batch=encode ;;
   --encode-masks) batch=encode-masks; set -- "$@" bmp-mask-hand bmp-mask-wago bmp-mask-pack-wago ;;
   --encode-bmp-groups) batch=encode-masks; set -- "$@" bmp-mask-hand bmp-mask-wago bmp-mask-pack-wago \

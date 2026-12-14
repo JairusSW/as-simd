@@ -7,7 +7,8 @@ import { twoByteProfiles } from "./two-byte-profiles.mjs";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
-const scalar = process.argv.includes("--scalar-transcode");
+const swarBmp = process.argv.includes("--swar-bmp");
+const scalar = swarBmp || process.argv.includes("--scalar-transcode");
 const hybrid = process.argv.includes("--encode-hybrid");
 const sampled = process.argv.includes("--encode-entry-sampled");
 const coldResume = process.argv.includes("--encode-entry-resume-call");
@@ -27,6 +28,7 @@ assert.ok(arch === "arm64" || arch === "x64");
 const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
+  swarBmp ? ["stock", "scalar-control", "scalar-packed", "scalar-bmp"] :
   scalar ? ["stock", "scalar-control-wago", "scalar-packed-wago"] :
   sampled ? ["stock", "leading-default-wago", "leading-entry-resume-wago", "leading-entry-sampled-wago"] :
   coldResume ? ["stock", "leading-default-wago", "leading-entry-resume-wago", "leading-entry-resume-call-wago"] :
@@ -55,7 +57,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, two ? 10 : encodeMasks || fields || probes ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
+assert.equal(expected.size, swarBmp ? 20 : two ? 10 : encodeMasks || fields || probes ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

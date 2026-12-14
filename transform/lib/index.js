@@ -143,9 +143,11 @@ export default class AsSimdTransform extends Transform {
         if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
             scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] located JSON indentation ends from existing loads");
-        if (privateMemory && !canSpecialize && speedProfile && process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] === "1" &&
-            scheduleUtfSwarTranscode(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
-            console.error("[as-simd] batched strict UTF supplementary points into GP words");
+        const utfWords = process.env["AS_SIMD_UTF_SWAR_TRANSCODE"];
+        if (privateMemory && !canSpecialize && speedProfile && (utfWords === "1" || utfWords === "bmp") &&
+            scheduleUtfSwarTranscode(parser, utfWords === "bmp" ? "bmp" : "supplementary") &&
+            process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
+            console.error("[as-simd] batched strict UTF transcoding into GP words");
         }
         const jsonStructuralSetting = process.env["AS_SIMD_JSON_STRUCTURAL"];
         const armWago = simdTarget() === "arm64" && engine === "wago";

@@ -75,8 +75,9 @@ func main() {
 	}
 
 	batch := os.Getenv("UTF_BENCH_NATIVE_BATCH")
+	swarBMP := batch == "scalar-bmp"
 	encodeOnly := batch == "encode" || batch == "encode-masks" || batch == "encode-hybrid" || batch == "encode-two"
-	batched := batch == "1" || batch == "decode" || encodeOnly
+	batched := batch == "1" || batch == "decode" || encodeOnly || swarBMP
 	inputs := []fixture{
 		{"ascii", []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1024))},
 		{"mixed", []byte(strings.Repeat("Здравствуй! 你好世界! 🎵🎶 Hello, mixed text. ", 1024))},
@@ -121,10 +122,10 @@ func main() {
 		input, err := os.ReadFile(filepath.Join(os.Getenv("UTF_BENCH_WIKIPEDIA"), "chinese.html"))
 		must(err)
 		inputs = append(inputs, fixture{"Chinese HTML", input})
-		if encodeOnly && batch != "encode-hybrid" {
+		if (encodeOnly && batch != "encode-hybrid") || swarBMP {
 			inputs = append(inputs, fixture{"Three-byte BMP", []byte(strings.Repeat("世界漢字中文東京京都。", 1024))})
 		}
-		if batch == "encode-masks" || batch == "encode-two" {
+		if batch == "encode-masks" || batch == "encode-two" || swarBMP {
 			inputs = append(inputs, fixture{"Mixed BMP widths", []byte(strings.Repeat("a世Жéb界ø語", 1024))})
 		}
 	}

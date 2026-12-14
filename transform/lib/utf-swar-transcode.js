@@ -6,14 +6,15 @@ const signatures = {
     utf8: "17da1511bb203190bd69b20daf901638dc0ff6ac7f9b97b20a1ffb720212ec59",
     utf8_swar: "752dcc196f6e9b44612d5fbb7247e64de0c77e3d4073342a164905eae34b2ab4",
 };
-const helpers = wordCodePoints + `
+const disjoint = `
 @inline function __asSimdUtfDisjoint(src: usize, read: u64, dst: usize, write: u64): bool {
   const limit = <u64>memory.size() << 16;
   const srcEnd = <u64>src + read;
   const dstEnd = <u64>dst + write;
   return srcEnd <= limit && dstEnd <= limit && (srcEnd <= dst || dstEnd <= src);
 }
-
+`;
+const supplementary = wordCodePoints + disjoint + `
 function __asSimdUtfDecodeWords(src: usize, len: i32, dst: usize, a: u64, b: u64): i32 {
   if (!__asSimdUtfDisjoint(src, <u64>len, dst, <u64>len * 2)) return 0;
   let offset = 0;
@@ -77,6 +78,91 @@ function encodeDispatch(): void {
   }
 }
 `;
+const bmp = disjoint + `
+@inline function __asSimdUtfDecodeTripletPair(word: u64): u64 {
+  if ((word & 0xc0c0f0c0c0f0) != 0x8080e08080e0) return ~<u64>0;
+  // Separate two packed triplets into 32-bit lanes.
+  const lanes = (word & 0xffffff) | ((word & 0xffffff000000) << 8);
+  const points = ((lanes & 0x0000000f0000000f) << 12) |
+    ((lanes >> 2) & 0x00000fc000000fc0) | ((lanes >> 16) & 0x0000003f0000003f);
+  const low = <u32>points, high = <u32>(points >> 32);
+  if (min(low, high) < 0x800 || (low & 0xf800) == 0xd800 || (high & 0xf800) == 0xd800)
+    return ~<u64>0;
+  return low | (<u64>high << 16);
+}
+
+function __asSimdUtfDecodeTriplets(src: usize, len: i32, dst: usize, a: u64, b: u64): i32 {
+  if (!__asSimdUtfDisjoint(src, <u64>len, dst, <u64>len * 2)) return 0;
+  let consumed = 0, written: usize = 0;
+  while (true) {
+    const low = __asSimdUtfDecodeTripletPair(a);
+    const high = __asSimdUtfDecodeTripletPair((a >> 48) | (b << 16));
+    if ((low | high) >> 32 != 0) break;
+    store<u64>(dst + written, low | (high << 32));
+    consumed += 12;
+    written += 8;
+    if (len - consumed < 16) break;
+    a = load<u64>(src + <usize>consumed);
+    b = load<u64>(src + <usize>consumed, 8);
+  }
+  return consumed;
+}
+
+@inline function __asSimdUtfEmptyHalfword(word: u64): bool {
+  return ((word - 0x0001000100010001) & ~word & 0x8000800080008000) != 0;
+}
+
+@inline function __asSimdUtfEncodeTripletPair(word: u64): u64 {
+  const lanes = (word & 0xffff) | ((word & 0xffff0000) << 16);
+  const bytes = 0x008080e0008080e0 | ((lanes >> 12) & 0x0000000f0000000f) |
+    ((lanes << 2) & 0x00003f0000003f00) | ((lanes << 16) & 0x003f0000003f0000);
+  return (bytes & 0xffffff) | ((bytes >> 8) & 0xffffff000000);
+}
+
+function __asSimdUtfEncodeTriplets(src: usize, len: i32, dst: usize, a: u64, b: u64): i32 {
+  if (!__asSimdUtfDisjoint(src, <u64>len * 2, dst, <u64>len * 3)) return 0;
+  let consumed = 0, written: usize = 0;
+  const field = 0xf800f800f800f800, surrogate = 0xd800d800d800d800;
+  while (true) {
+    const x = a & field, y = b & field;
+    if (__asSimdUtfEmptyHalfword(x) || __asSimdUtfEmptyHalfword(y) ||
+        __asSimdUtfEmptyHalfword(x ^ surrogate) || __asSimdUtfEmptyHalfword(y ^ surrogate)) break;
+    const p = __asSimdUtfEncodeTripletPair(a), q = __asSimdUtfEncodeTripletPair(a >> 32);
+    const r = __asSimdUtfEncodeTripletPair(b), s = __asSimdUtfEncodeTripletPair(b >> 32);
+    store<u64>(dst + written, p | (q << 48));
+    store<u64>(dst + written, (q >> 16) | (r << 32), 8);
+    store<u64>(dst + written, (r >> 32) | (s << 16), 16);
+    consumed += 8;
+    written += 24;
+    if (len - consumed < 8) break;
+    a = load<u64>(src + (<usize>consumed << 1));
+    b = load<u64>(src + (<usize>consumed << 1), 8);
+  }
+  return consumed;
+}
+
+function decodeDispatch(): void {
+  if ((w0 & 0xf0) == 0xe0 && len <= 0x3fffffff) {
+    const bytes = __asSimdUtfDecodeTriplets(src + <usize>pos, len - pos, out, w0, w1);
+    if (bytes != 0) {
+      pos += bytes;
+      out += <usize>(bytes / 3) * 2;
+      continue;
+    }
+  }
+}
+
+function encodeDispatch(): void {
+  if ((w0 & 0xf800) != 0 && len <= 0x3fffffff) {
+    const units = __asSimdUtfEncodeTriplets(base, len - i, out, w0, w1);
+    if (units != 0) {
+      i += units;
+      out += <usize>units * 3;
+      continue;
+    }
+  }
+}
+`;
 function firstLoop(source, name) {
     const declaration = source.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === name);
     if (!(declaration instanceof FunctionDeclaration) || !(declaration.body instanceof BlockStatement))
@@ -86,7 +172,7 @@ function firstLoop(source, name) {
         return loop.body;
     return undefined;
 }
-export function scheduleUtfSwarTranscode(parser) {
+export function scheduleUtfSwarTranscode(parser, mode) {
     for (const [name, hash] of Object.entries(signatures)) {
         const source = parser.sources.find(source => source.internalPath === path + name);
         if (!source || createHash("sha256").update(ASTBuilder.build(source)).digest("hex") !== hash)
@@ -98,6 +184,7 @@ export function scheduleUtfSwarTranscode(parser) {
     if (!decode || !encode)
         return false;
     const previous = parser.currentSource;
+    const helpers = mode === "bmp" ? bmp : supplementary;
     const tokenizer = new Tokenizer(new Source(0, owner.normalizedPath, helpers));
     const declarations = [];
     parser.currentSource = owner;

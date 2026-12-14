@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 
 const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
+const swarBmp = options.includes("--swar-bmp");
 const groups = options.includes("--bmp-groups");
 const fields = options.includes("--fields");
 const probes = options.includes("--probes");
@@ -14,7 +15,7 @@ const prefix = options.includes("--two-prefix");
 const padding = options.includes("--two-padding");
 const short = two || compact || prefix || padding;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--two", "--two-compact", "--two-prefix", "--two-padding"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--two", "--two-compact", "--two-prefix", "--two-padding", "--swar-bmp"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -31,6 +32,21 @@ const asc = resolve("node_modules/.bin/asc");
 const transform = resolve("transform/lib/index.js");
 const args = ["--config", "none", "-O3", "--enable", "simd", "--exportRuntime"];
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
+if (swarBmp) {
+  copyFileSync(fixture + "/batch-swar.ts", root + "/batch-swar.ts");
+  const profiles = [["stock", "batch.ts", "0"], ["scalar-control", "batch-swar.ts", "0"],
+    ["scalar-packed", "batch-swar.ts", "1"], ["scalar-bmp", "batch-swar.ts", "bmp"]];
+  for (const [name, entry, mode] of profiles) {
+    const stock = name === "stock";
+    execFileSync(asc, [entry, "--config", "none", "-O3", stock ? "--enable" : "--disable", "simd", "--exportRuntime",
+      ...(stock ? [] : ["--transform", transform]), "-o", root + "/" + name + ".wasm"], {
+      cwd: root, env: { ...env, AS_SIMD_UTF_SWAR_TRANSCODE: mode }, stdio: "inherit",
+    });
+  }
+  assert.equal(new Set(profiles.map(([name]) => readFileSync(root + "/" + name + ".wasm").toString("base64"))).size,
+    profiles.length);
+  process.exit(0);
+}
 const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc, [
   entry, ...args, ...(profile === "stock" || dir === hand ? [] : ["--transform", transform]),
   "-o", root + "/" + profile + ".wasm",

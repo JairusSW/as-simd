@@ -1,2 +1,2 @@
 import { Parser } from "assemblyscript/dist/assemblyscript.js";
-export declare function scheduleUtfSwarTranscode(parser: Parser): boolean;
+export declare function scheduleUtfSwarTranscode(parser: Parser, mode: "supplementary" | "bmp"): boolean;

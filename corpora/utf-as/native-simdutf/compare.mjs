@@ -25,7 +25,8 @@ const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.incl
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
-const scalar = process.argv.includes("--scalar-transcode");
+const swarBmp = process.argv.includes("--swar-bmp");
+const scalar = swarBmp || process.argv.includes("--scalar-transcode");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
 const decodeOnly = gates || groups;
@@ -41,7 +42,7 @@ const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
 const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
-  supplementary ? "supplementary" : scalar ? "scalar-transcode" :
+  supplementary ? "supplementary" : swarBmp ? "swar-bmp" : scalar ? "scalar-transcode" :
   two ? two.name : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
   sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
   resumed ? "encode-entry-resume" : wrapped ? "encode-entry-wrap" :
@@ -49,8 +50,9 @@ const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gate
   hybrid ? "encode-hybrid" : current ? "default" : "optimized";
 const baseline = leading ? "leading-default" : groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
   two ? "encode-two-control" : probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
-const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", `${baseline}-${engine}.wasm`]];
-if (scalar) files.push(["Packed SWAR", `scalar-packed-${engine}.wasm`]);
+const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", swarBmp ? "scalar-control.wasm" : `${baseline}-${engine}.wasm`]];
+if (scalar) files.push(["Packed SWAR", swarBmp ? "scalar-packed.wasm" : `scalar-packed-${engine}.wasm`]);
+if (swarBmp) files.push(["Packed BMP", "scalar-bmp.wasm"]);
 if (two) files.push(...two.modes.map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
 else if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
   ["Reused ASCII mask", `encode-probes-reuse-${engine}.wasm`]);
@@ -104,6 +106,7 @@ const metadata = {
   stockSha256: variants.get("stock utf-as").sha256,
   optimizedSha256: variants.get(scalar ? "SWAR utf-as" : "optimized utf-as").sha256,
   packedSwarSha256: variants.get("Packed SWAR")?.sha256,
+  packedBmpSha256: variants.get("Packed BMP")?.sha256,
   pointsSha256: variants.get("SIMD code points")?.sha256,
   directSha256: variants.get("SIMD direct")?.sha256,
   entrySha256: variants.get("GP probe + SIMD")?.sha256,
@@ -124,8 +127,8 @@ const fixtures = new Map([
   ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
 ]);
 if (decodeOnly || scalar || hybrid || leading) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
-if (bmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
-if (encodeMasks || fields || probes || two) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
+if (bmp || swarBmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
+if (encodeMasks || fields || probes || two || swarBmp) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
 if (two) {
   const cyrillic = "ПриветмирЗдравствуй".repeat(1024);
   fixtures.set("Two-byte text", Buffer.from(cyrillic));
