@@ -1030,6 +1030,7 @@ export function lowerWordExpressions(
   const packedByteProducts = speedBuild && !observableScratch && source.text.includes("dot");
   const pairedSquares = packedByteProducts && process.env["AS_SIMD_WORD_BYTE_SQUARES"] !== "0";
   const pairedProducts = packedByteProducts && process.env["AS_SIMD_WORD_BYTE_PRODUCTS"] === "1";
+  const inlineByteProducts = process.env["AS_SIMD_WORD_BYTE_PRODUCTS_INLINE"] === "1";
   const quarterOption = process.env["AS_SIMD_WORD_WEIGHTED_AVERAGE"] ??
     (tunedWordNarrowing ? "1" : undefined);
   const wordQuarter = !observableScratch && (quarterOption === "1" || quarterOption === "multiply");
@@ -2677,7 +2678,8 @@ export function lowerWordExpressions(
         helpers.set(key, helper);
         const params = args.map((_, i) => "p" + i + ": " + argTypes[i]);
         const inline =
-          helperEquality || bitwise || inlineHelpers === "masks" && reduce?.startsWith("bitmask")
+          helperEquality || bitwise || inlineHelpers === "masks" && reduce?.startsWith("bitmask") ||
+            inlineByteProducts && body.includes(prefix + ".pairedByteProducts(")
             ? "@inline "
             : "";
         definitions.push(
