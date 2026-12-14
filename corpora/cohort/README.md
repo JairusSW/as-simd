@@ -96,6 +96,64 @@ for engine in v8 jsc wago; do
 done
 ```
 
+### Size-gated single-input loops
+
+The default transform uses four-vector groups for seven light single-input
+maps. We compared it with two portable schedules that keep those groups up
+to 256 KiB and switch to one vector per iteration for larger buffers. The
+first uses the original count-controlled loop for large buffers. The
+second branches on the destination end pointer while advancing the source
+and destination independently. Both keep load and store order and change
+only the seven intended exports.
+
+The ratios below are geometric means against the unchanged default across
+the seven maps in both execution orders. V8 and JavaScriptCore use 16 MiB
+per round and Wago uses 32 MiB. The M4 Max was on AC power with a VM and
+Spotlight indexing active.
+
+| Large-buffer schedule | Input | V8 | JavaScriptCore | Wago |
+| --- | --- | ---: | ---: | ---: |
+| Count-controlled | 64 KiB | 0.990× | 0.985× | 0.998× |
+| Destination end pointer | 64 KiB | 1.043× | 1.000× | 0.971× |
+| Count-controlled | 256 KiB | 1.002× | 0.996× | 1.001× |
+| Destination end pointer | 256 KiB | 0.997× | 1.001× | 1.002× |
+| Count-controlled | 512 KiB | 1.105× | 0.979× | 0.736× |
+| Destination end pointer | 512 KiB | 1.101× | 1.000× | 0.756× |
+| Count-controlled | 1 MiB | 1.116× | 0.993× | 0.731× |
+| Destination end pointer | 1 MiB | 1.116× | 0.995× | 0.752× |
+
+At 1 MiB on Wago, four-vector groups reached 36,399 MiB/s, close to
+handwritten SIMD at 36,090 MiB/s. Both single-vector schedules fell back
+to roughly the plain SIMD rate of 26,671 MiB/s. This happened in both
+execution orders. V8's gain was similar with either backedge, so the
+result supports the size-based choice already used by the ARM64 V8
+profile. The portable default keeps four-vector groups.
+[Module digests, paired samples, and per-program rates](results/portable-unary).
+
+Replay the archive from the current checkout:
+
+```sh
+archive=corpora/cohort/results/portable-unary
+node corpora/cohort/report-portable-unary.mjs build/twitter.min.json "$archive" "$archive"
+```
+
+The experimental implementation and its build script are in `fb212a31`.
+Rebuild there with AssemblyScript 0.28.20 and the pinned Twitter fixture.
+The build checks tails, unaligned and overlapping spans, exact boundary
+and trapping accesses around the 256 KiB cutoff, and the two large
+iteration counts that exercise the wrapping-cursor guard.
+
+```sh
+git worktree add --detach ../as-simd-portable-unary fb212a31
+cd ../as-simd-portable-unary
+npm install --no-save --package-lock=false assemblyscript@0.28.20 typescript@5.9.3
+npm run build:transform
+payload=../as-simd/build/twitter.min.json
+sh corpora/cohort/portable-unary.sh build "$payload"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: portable unary schedules' -- \
+  sh corpora/cohort/portable-unary.sh measure "$payload"
+```
+
 ## Engine and architecture profiles
 
 The 24 programs rebuilt at `3e4f1346` match every timed native module

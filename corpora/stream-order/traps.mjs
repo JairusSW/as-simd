@@ -7,8 +7,6 @@ const largeGroups = files[0] === "--large-groups";
 if (largeGroups) files.shift();
 const largeCursor = files[0] === "--large-cursor";
 if (largeCursor) files.shift();
-const largeUnary = files[0] === "--large-unary";
-if (largeUnary) files.shift();
 const sparseInputs = files[0] === "--sparse-inputs";
 if (sparseInputs) files.shift();
 const equalInputs = files[0] === "--equal-inputs";
@@ -19,7 +17,7 @@ if (!files.length)
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
-const windowSize = largeCursor || largeUnary ? 1048576 : largeGroups ? 262144 : 16384;
+const windowSize = largeCursor ? 1048576 : largeGroups ? 262144 : 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -40,18 +38,7 @@ for (const name of Object.keys(variants[0]).filter(
     !n.startsWith("__"),
 )) {
   if (largeCursor && !["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"].includes(name)) continue;
-  if (largeUnary && !["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain",
-    "vectorBias", "complexConjugate", "packedByteSwap"].includes(name)) continue;
-  const cases = largeUnary ? [
-    ...[16383, 16384, 16385, 32769].flatMap(count =>
-      [[1, 524305, 0], [21, 21, 0], [17, 1, 0], [1, 17, 0]].map(offsets => [offsets, count])),
-    ...[-1, 0, 1].flatMap(delta => {
-      const edge = windowSize - 16 * 16385 + delta;
-      return [[[1, edge, 0], 16385], [[edge, 1, 0], 16385]];
-    }),
-    [[1, windowSize - 49, 0], 0xffffffff],
-    [[windowSize - 49, 1, 0], 0x10000000],
-  ] : largeCursor ? [
+  const cases = largeCursor ? [
     ...[16383, 16384, 16385].map(count => [[1, 262177, 524355], count]),
     [[1, 262177, 524000], 32769],
     [[1, 17, 524355], 16385],

@@ -1,0 +1,5 @@
+12c0f32b91d17399a94261cab8fdf9121708a6cf667c4e429345f7938bcdfa17  build/portable-unary/adaptive-end.wasm
+e8d9d2c60e54691cd4788ebec52f9e884fcbf9839498abfa4cd3b04fea5adf5e  build/portable-unary/adaptive.wasm
+ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084  build/portable-unary/hand.wasm
+5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818  build/portable-unary/plain.wasm
+1e1211005a86c643392c3179810057c60549c32d482310490f46e527fae732b3  build/portable-unary/portable.wasm
