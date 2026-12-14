@@ -281,9 +281,20 @@ function packedLoadSum(m: b.Module, func: number, ptr: number, offset: number): 
     return l.add(l.and(m.local.tee(slot, load, b.i64), mask()),
       l.and(l.shr_u(m.local.get(slot, b.i64), l.const(8)), mask()));
   };
-  const partial = l.add(word(0), word(8));
-  return m.i32.wrap(l.shr_u(l.mul(partial, l.const(0x0001000100010001n)), l.const(48)));
+  return l.add(word(0), word(8));
 }
+
+export function sumPackedByteLanes(m: b.Module, packed: number): number {
+  const l = m.i64;
+  return m.i32.wrap(l.shr_u(l.mul(packed, l.const(0x0001000100010001n)), l.const(48)));
+}
+
+export type PackedByteSum = {
+  statement: number;
+  effects: number;
+  packed: number;
+  sum: number;
+};
 
 // Modular addition and bitwise AND, OR and XOR can be regrouped across records.
 // Keep each vector expression at its original position so subsequent loads,
@@ -291,13 +302,13 @@ function packedLoadSum(m: b.Module, func: number, ptr: number, offset: number): 
 export function deferHorizontalSum(
   m: b.Module,
   func: number,
-  schedule: () => number,
+  schedule: (batch?: PackedByteSum) => number,
   work: number,
   guard: number,
   body: number[],
   counter: number,
   saved: number,
-  mixedByteSum: false | "auto" | "late" | "early",
+  mixedByteSum: false | "auto" | "late" | "early" | "batch",
 ): number {
   if (body.length > 64) return 0;
   const updates = body.flatMap((expr, index) => {
@@ -345,10 +356,12 @@ export function deferHorizontalSum(
   const init: number[] = [],
     flush: number[] = [];
   let early: { index: number; value: number } | undefined;
+  let batch: PackedByteSum | undefined;
   for (const { index, sum, source, wide, reduction } of updates) {
     if (mixed.length === 1 && mixed[0].index === index) {
       const { ptr, offset, at } = mixed[0];
-      const total = packedLoadSum(m, func, ptr, offset);
+      const packed = packedLoadSum(m, func, ptr, offset);
+      const total = sumPackedByteLanes(m, packed);
       if (mixedByteSum === "early" && at + 1 < index && b.getExpressionId(source.input) === b.LocalSetId) {
         // The full-width load has already completed and no operation
         // between it and the original sum changes the address or data.
@@ -360,7 +373,9 @@ export function deferHorizontalSum(
       // Keep the original tee for any users outside the reduction.
       const keep = m.i32.and(m.i32x4.extract_lane(source.input, 0), m.i32.const(0));
       const increment = m.i32.add(keep, total);
-      raw._BinaryenBlockSetChildAt(work, index, m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment)));
+      const statement = m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment));
+      raw._BinaryenBlockSetChildAt(work, index, statement);
+      if (mixedByteSum === "batch") batch = { statement, effects: m.drop(m.copyExpression(source.input)), packed, sum };
       continue;
     }
     const acc = raw._BinaryenFunctionAddVar(func, b.v128);
@@ -431,5 +446,5 @@ export function deferHorizontalSum(
     );
   }
   if (early) raw._BinaryenBlockInsertChildAt(work, early.index, early.value);
-  return m.block(null, [...init, schedule(), ...flush]);
+  return m.block(null, [...init, schedule(batch), ...flush]);
 }

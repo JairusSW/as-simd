@@ -274,8 +274,11 @@ function packedLoadSum(m, func, ptr, offset) {
         const mask = () => l.const(0x00ff00ff00ff00ffn);
         return l.add(l.and(m.local.tee(slot, load, b.i64), mask()), l.and(l.shr_u(m.local.get(slot, b.i64), l.const(8)), mask()));
     };
-    const partial = l.add(word(0), word(8));
-    return m.i32.wrap(l.shr_u(l.mul(partial, l.const(0x0001000100010001n)), l.const(48)));
+    return l.add(word(0), word(8));
+}
+export function sumPackedByteLanes(m, packed) {
+    const l = m.i64;
+    return m.i32.wrap(l.shr_u(l.mul(packed, l.const(0x0001000100010001n)), l.const(48)));
 }
 export function deferHorizontalSum(m, func, schedule, work, guard, body, counter, saved, mixedByteSum) {
     if (body.length > 64)
@@ -315,10 +318,12 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
     }) : [];
     const init = [], flush = [];
     let early;
+    let batch;
     for (const { index, sum, source, wide, reduction } of updates) {
         if (mixed.length === 1 && mixed[0].index === index) {
             const { ptr, offset, at } = mixed[0];
-            const total = packedLoadSum(m, func, ptr, offset);
+            const packed = packedLoadSum(m, func, ptr, offset);
+            const total = sumPackedByteLanes(m, packed);
             if (mixedByteSum === "early" && at + 1 < index && b.getExpressionId(source.input) === b.LocalSetId) {
                 early = { index: at + 1, value: m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), total)) };
                 const tee = b.getExpressionInfo(source.input);
@@ -327,7 +332,10 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
             }
             const keep = m.i32.and(m.i32x4.extract_lane(source.input, 0), m.i32.const(0));
             const increment = m.i32.add(keep, total);
-            raw._BinaryenBlockSetChildAt(work, index, m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment)));
+            const statement = m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment));
+            raw._BinaryenBlockSetChildAt(work, index, statement);
+            if (mixedByteSum === "batch")
+                batch = { statement, effects: m.drop(m.copyExpression(source.input)), packed, sum };
             continue;
         }
         const acc = raw._BinaryenFunctionAddVar(func, b.v128);
@@ -382,5 +390,5 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
     }
     if (early)
         raw._BinaryenBlockInsertChildAt(work, early.index, early.value);
-    return m.block(null, [...init, schedule(), ...flush]);
+    return m.block(null, [...init, schedule(batch), ...flush]);
 }

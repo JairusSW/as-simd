@@ -1,4 +1,4 @@
-import { deferHorizontalSum } from "./horizontal-sum.js";
+import { deferHorizontalSum, sumPackedByteLanes, type PackedByteSum } from "./horizontal-sum.js";
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
@@ -593,7 +593,7 @@ export class VectorLoopUnroller {
 
   private rewriteLoop(
     expr: number, func: number, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true,
-    align = true, banks?: ReadonlyMap<number, readonly number[]>,
+    align = true, banks?: ReadonlyMap<number, readonly number[]>, packedSum?: PackedByteSum,
   ): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
@@ -914,9 +914,10 @@ export class VectorLoopUnroller {
     if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
       const mixedSum = process.env["AS_SIMD_MIXED_BYTE_SUM"];
       const reduced = deferHorizontalSum(this.module, func,
-        () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewriteLoop(expr, func, tail) : expr,
+        batch => process.env["AS_SIMD_SUM_UNROLL"] !== "0"
+          ? this.rewriteLoop(expr, func, tail, true, true, true, true, true, undefined, batch) : expr,
         guard.ifTrue, guard.condition, body, counterIndex, savedIndex,
-        this.speedBuild && (mixedSum === "early" ? "early" : mixedSum === "1" ? "late" :
+        this.speedBuild && (mixedSum === "early" || mixedSum === "batch" ? mixedSum : mixedSum === "1" ? "late" :
           mixedSum === undefined && target === "arm64" && engine === "jsc" && "auto"));
       if (reduced) return reduced;
     }
@@ -1243,11 +1244,23 @@ export class VectorLoopUnroller {
       process.env["AS_SIMD_MIXED_LANES"] !== "0"
         ? mixedLaneStore(m, func, template[0])
         : undefined);
+    // A full block contributes at most 4080 to the final horizontal sum.
+    // Up to 16 blocks fit in the 16-bit result, and each lane fits too.
+    const batch = packedSum && factor <= 16 && !mixed && template.includes(packedSum.statement) ? packedSum : undefined;
+    const packedAcc = batch ? (b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number })
+      ._BinaryenFunctionAddVar(func, b.i64) : undefined;
     for (let i = 0; i < factor; i++) {
       const offsets = new InductionOffsets(m, strides, i, banks);
-      for (const x of mixed && i % mixed.period === 0 ? [mixed.body] : template)
-        copies.push(offsets.copy(x));
+      for (const x of mixed && i % mixed.period === 0 ? [mixed.body] : template) {
+        if (batch && x === batch.statement) {
+          copies.push(offsets.copy(batch.effects));
+          const packed = offsets.copy(batch.packed);
+          copies.push(m.local.set(packedAcc!, i ? m.i64.add(m.local.get(packedAcc!, b.i64), packed) : packed));
+        } else copies.push(offsets.copy(x));
+      }
     }
+    if (batch) copies.push(m.local.set(batch.sum, m.i32.add(m.local.get(batch.sum, b.i32),
+      sumPackedByteLanes(m, m.local.get(packedAcc!, b.i64)))));
     for (const [index, stride] of strides)
       copies.push(
         m.local.set(

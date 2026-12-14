@@ -6,7 +6,7 @@ const out = "build/raster-mixed-auto/check";
 mkdirSync(out, { recursive: true });
 const modules = [];
 const kernels = ["readOnly", "writesMemory", "changesPointer"];
-for (const mode of ["0", "1", "early"]) {
+for (const mode of ["0", "1", "early", "batch"]) {
   const wasm = out + "/" + mode + ".wasm";
   const wat = out + "/" + mode + ".wat";
   execFileSync("node_modules/.bin/asc", [
@@ -35,11 +35,14 @@ const base = size - 65536;
 for (const name of kernels) {
   const cases = [[base + 1, base + 256, base + 513, 0],
     [base + 1, base + 256, base + 513, 11], [base + 1, base + 9, base + 9, 11],
+    [base + 1, base + 1024, base + 2048, 16, true],
+    [base + 1, base + 1024, base + 2048, 17, true],
     [size - 33, base + 256, base + 513, 3], [base + 1, size - 33, base + 513, 3]];
-  for (const [a, b, dst, blocks] of cases) {
+  for (const [a, b, dst, blocks, maximum] of cases) {
     const result = modules.map(api => {
       const page = new Uint8Array(api.memory.buffer, base);
-      for (let i = 0; i < page.length; ++i) page[i] = i * 113 + (i >> 4);
+      if (maximum) page.fill(255);
+      else for (let i = 0; i < page.length; ++i) page[i] = i * 113 + (i >> 4);
       let trapped = false;
       try { api[name](dst, a, b, blocks); }
       catch (error) {

@@ -22,6 +22,10 @@ elif [ "${AS_SIMD_RASTER_AUTO_MIXED:-0}" = early ]; then
   suite=raster-auto-early
   root="build/$suite"
   profiles="plain auto hand auto-mixed auto-early auto-early-single"
+elif [ "${AS_SIMD_RASTER_AUTO_MIXED:-0}" = batch ]; then
+  suite=raster-auto-batch
+  root="build/$suite"
+  profiles="plain auto hand auto-mixed gp-batch auto-batch"
 fi
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export AS_SIMD_BUFFER_PHASE=0
@@ -38,12 +42,14 @@ case "$action" in
         hand) hand=1 ;;
         auto|swar|polyfill) engines="v8 jsc wago"; set -- --transform ./transform ;;
         auto-mixed) engines="v8 jsc wago"; mixed=1; set -- --transform ./transform ;;
+        auto-batch) engines="v8 jsc wago"; mixed=batch; set -- --transform ./transform ;;
         auto-early|auto-early-single)
           engines="v8 jsc wago"; mixed=early; set -- --transform ./transform
           if [ "$profile" = auto-early-single ]; then sum_unroll=0; fi
           ;;
         gp-extract) gp=1 ;;
         gp-load) gp=2 ;;
+        gp-batch) gp=3 ;;
         sparse) skip=1 ;;
         packed|inline)
           engines="v8 jsc wago"; simd=--disable; products=1; set -- --transform ./transform
@@ -96,6 +102,7 @@ case "$action" in
               case "$profile" in
                 plain) continue ;;
                 gp-extract|gp-load|sparse) base=hand ;;
+                gp-batch|auto-batch) base=auto-mixed ;;
                 auto-mixed) base=auto ;;
                 auto-mixed-hand) base=hand; candidate=auto-mixed ;;
                 auto-early|auto-early-single) base=auto-mixed ;;
