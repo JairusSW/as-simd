@@ -90,8 +90,15 @@ if [ "$action" = verify-default ]; then
     dir="$root/$arch-$engine"
     reference=four
     if [ "$engine" = wago ]; then reference=two; fi
-    env -u AS_SIMD_WORD_BINARY_MORPHOLOGY AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
-      "$asc" corpora/byte-windows/binary-morphology.ts --config none --disable simd -O3 \
+    simd=--disable
+    if [ "$native_only" = 1 ]; then
+      simd=--enable
+      reference=stream4
+      if [ "$engine" = wago ]; then reference=roll4; fi
+    fi
+    env -u AS_SIMD_WORD_BINARY_MORPHOLOGY -u AS_SIMD_NATIVE_BINARY_MORPHOLOGY \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      "$asc" corpora/byte-windows/binary-morphology.ts --config none "$simd" simd -O3 \
       --exportRuntime --transform ./transform -o "$dir/default.wasm"
     cmp "$dir/$reference.wasm" "$dir/default.wasm"
   done

@@ -28,6 +28,14 @@ for (const [input, mode] of [
   if (mode === "mask4") assert.match(lowered, /i8x16\.bitmask/);
   execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", nativeBinary, wasm], { stdio: "inherit" });
 }
+const differingThreshold = dir + "/binary-differing-threshold.ts";
+writeFileSync(differingThreshold, readFileSync(binarySource, "utf8").replace("splat(63)", "splat(62)"));
+const differingWasm = dir + "/binary-differing-threshold.wasm";
+const differingWat = dir + "/binary-differing-threshold.wat";
+execFileSync("node_modules/.bin/asc", [differingThreshold, "--config", "none", "--enable", "simd", "-O3",
+  "--transform", "./transform", "-o", differingWasm, "-t", differingWat],
+{ env: { ...process.env, AS_SIMD_NATIVE_BINARY_MORPHOLOGY: "stream4" } });
+assert.equal(readFileSync(differingWat, "utf8").match(/loop .*as-simd-native-windows/g)?.length, 1);
 
 const source = dir + "/input.ts";
 writeFileSync(

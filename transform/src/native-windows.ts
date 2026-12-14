@@ -64,7 +64,10 @@ function binaryWindow(m: b.Module, expr: number, outer: b.BinaryInfo): BinaryMas
 }
 
 export function nativeBinaryWindowSchedule(speedBuild: boolean): ReturnType<typeof nativeWindowSchedule> {
-  const setting = process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"] ?? "";
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const tuned = simdTarget() === "arm64" && process.env["AS_SIMD_NATIVE_WINDOWS"] !== "0";
+  const preset = !tuned ? "" : engine === "wago" ? "roll4" : engine === "v8" || engine === "jsc" ? "stream4" : "";
+  const setting = process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"] ?? preset;
   if (!speedBuild || !/^(?:roll|stream|mask)(?:2|4|8)$/.test(setting)) return;
   const layout = setting.startsWith("stream") ? "roll-" + setting : setting;
   return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide: undefined, rowLayouts: [], rowMinimum: 8 };
