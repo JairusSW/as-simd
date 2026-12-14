@@ -42,7 +42,10 @@ jobs:
         run: npm run test:float
 
       - name: Packed nibble lookup conformance
-        run: AS_SIMD_NIBBLE_ENGINES=v8 sh corpora/nibble-lookup/build.sh x64
+        run: |
+          export AS_SIMD_NIBBLE_ENGINES=v8
+          sh corpora/nibble-lookup/build.sh x64
+          sh corpora/nibble-lookup/build-distance.sh x64
 
       - name: Latest Wago and Wide integration
         run: npm run test:wago-wide

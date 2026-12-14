@@ -57,7 +57,7 @@ import { wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology } from "./word-binary-morphology.js";
-import { packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
+import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
@@ -931,7 +931,11 @@ export function lowerWordExpressions(
   let fusedStereoStores = false;
   let fusedHalfwordStereoStores = false;
   let foldedWordAverages = false;
+  const foldNibblePopcount = speedBuild && !observableScratch && injected.includes("i8x16") &&
+    source.text.includes("swizzle") && process.env["AS_SIMD_WORD_NIBBLE_POPCOUNT"] !== "0";
   for (const fn of functions) {
+    if (foldNibblePopcount)
+      foldWordNibblePopcounts(fn, laneMethod, operation, call => wordShift(call, injected));
     if (floatDot && statement) lowerWordFloatDot(fn, prefix, injected, floatDotWidths, statement);
     if ((wordAverages || (wordDifferences && source.text.includes("narrow"))) &&
         foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected),

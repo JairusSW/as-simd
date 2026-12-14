@@ -61,6 +61,26 @@ pass. `polyfill.wasm` uses `AS_SIMD_OPTIMIZE=0` for the direct polyfill.
 `hand.wasm` uses explicitly packed GP code. `plain.wasm` uses native SIMD
 without the transform. Pass `x64` to the build script for the AMD64 profile.
 
+## SIMD-free Hamming distance
+
+The SIMD-free transform also recognizes adjacent, private popcount-table
+lookups that count the low and high nibbles of the same input. It folds
+their sum to one packed byte-popcount operation. In the Hamming-distance
+fixture the bitwise combination of the original input loads stays packed
+through the store. The Wago-targeted ARM64 loop drops all ten allocation
+or swizzle call sites. `AS_SIMD_WORD_NIBBLE_POPCOUNT=0` isolates the fusion.
+
+```sh
+npm run build:transform
+sh corpora/nibble-lookup/build-distance.sh arm64
+```
+
+The build checks that the output contains no SIMD instructions, that the
+fused byte-distance loop contains no allocation or swizzle calls, and
+that its result matches an independent oracle with shifted overlap and
+short source and destination spans. Use `AS_SIMD_NIBBLE_ENGINES=v8` for a
+single profile or pass `x64` for an AMD64-targeted build.
+
 ## Native SIMD Hamming distance
 
 The native corpus also computes per-byte Hamming distance between two
