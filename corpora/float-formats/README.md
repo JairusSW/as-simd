@@ -179,28 +179,16 @@ sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-form
 
 ### Independent binary16 reference
 
-The same conversion fixtures can be checked against Berkeley SoftFloat
-3e. The adapter compares exact interchange bits for all finite values,
+CI also checks the conversion fixtures against a checksum-verified
+Berkeley SoftFloat 3e release. The adapter compares exact interchange bits for all finite values,
 signed zeros, and infinities, and requires a quiet NaN from both
 implementations for NaN results. It covers widening every binary16
 code and narrowing binary32 and binary64 around every binary16
 rounding midpoint. [Berkeley SoftFloat 3e](https://www.jhauser.us/arithmetic/SoftFloat.html).
 
-```bash
-out=build/float-formats/softfloat
-mkdir -p "$out"
-curl -fLsS https://www.jhauser.us/arithmetic/SoftFloat-3e.zip -o "$out/SoftFloat-3e.zip"
-echo "21130ce885d35c1fe73fc1e1bf2244178167e05c6747cad5f450cc991714c746  $out/SoftFloat-3e.zip" | shasum -a 256 -c
-unzip -qo "$out/SoftFloat-3e.zip" -d "$out"
-sf="$out/SoftFloat-3e"
-src="$sf/source"
-cc -std=c99 -O2 -DSOFTFLOAT_FAST_INT64 -DINLINE_LEVEL=5 \
-  -I"$sf/build/Linux-x86_64-GCC" -I"$src/include" -I"$src/8086-SSE" \
-  corpora/float-formats/softfloat-f16.c \
-  "$src"/{f16_to_f32,f32_to_f16,f64_to_f16,s_normSubnormalF16Sig,s_roundPackToF16,softfloat_state}.c \
-  "$src/8086-SSE"/{s_f16UIToCommonNaN,s_f32UIToCommonNaN,s_f64UIToCommonNaN,s_commonNaNToF16UI,s_commonNaNToF32UI,softfloat_raiseFlags}.c \
-  -o "$out/softfloat-f16"
-node corpora/float-formats/check-softfloat-f16.mjs "$out/softfloat-f16" build/float-formats/conversions.json
+```sh
+AS_SIMD_FLOAT_VECTORS=build/float-formats/conversions.json npm run test:float
+sh corpora/float-formats/verify-softfloat-f16.sh build/float-formats/conversions.json
 ```
 
 ## Benchmark

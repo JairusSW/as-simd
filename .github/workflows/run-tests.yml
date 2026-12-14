@@ -39,7 +39,12 @@ jobs:
           version: "1.260.0"
 
       - name: Floating-point conformance
+        env:
+          AS_SIMD_FLOAT_VECTORS: build/float-formats/conversions.json
         run: npm run test:float
+
+      - name: Berkeley SoftFloat binary16 reference
+        run: sh corpora/float-formats/verify-softfloat-f16.sh build/float-formats/conversions.json
 
       - name: Packed nibble lookup conformance
         run: |
