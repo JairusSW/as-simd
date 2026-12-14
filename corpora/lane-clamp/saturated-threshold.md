@@ -50,6 +50,9 @@ The [render-and-meter corpus](threshold-meter.md) uses the same cutoff
 translation for a separate scan over rendered output, including equality
 to the clipping rails.
 
+The [saturating render corpus](saturated-bias.md) collapses successive
+offsets when the rendered values are required.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the local Wago checkout containing the pinned
