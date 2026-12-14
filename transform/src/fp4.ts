@@ -16,10 +16,12 @@ export function fp4Source(parser: Parser): Source | undefined {
     source.internalPath === "~lib/as-simd/assembly/float/dot");
 }
 
-export function fp4PairSource(compact: boolean): string {
-  const magnitudes = [0, 1, 2, 3, 4, 6, 8, 12];
-  const value = (code: number) => magnitudes[code & 7] * (code & 8 ? -1 : 1);
-  const stride = compact ? 64 : 256;
+const magnitudes = [0, 1, 2, 3, 4, 6, 8, 12];
+const value = (code: number) => magnitudes[code & 7] * (code & 8 ? -1 : 1);
+
+export function fp4PairSource(compact: boolean, foldHigh = false): string {
+  const indexBits = compact ? 6 : foldHigh ? 7 : 8;
+  const stride = 1 << indexBits;
   const table = Array.from({ length: 256 * stride }, (_, i) => {
     const x = Math.floor(i / stride);
     const packedY = i % stride;
@@ -30,14 +32,14 @@ export function fp4PairSource(compact: boolean): string {
     "    " + table.slice(32 * i, 32 * (i + 1)).join(", ") + ",");
   return `
 @inline function fp4WordDot(x: u32, y: u32, table: usize): i32 {
-  const left = ${compact ? "x ^ (y & 0x88888888)" : "x"};
+  const left = ${compact ? "x ^ (y & 0x88888888)" : foldHigh ? "x ^ (y & 0x80808080)" : "x"};
   const right = ${compact ? "(y & 0x07070707) | ((y & 0x70707070) >> 1)" : "y"};
   return fp4Pair(left, right, table) + fp4Pair(left >> 8, right >> 8, table) +
     fp4Pair(left >> 16, right >> 16, table) + fp4Pair(left >> 24, right >> 24, table);
 }
 
 @inline function fp4Pair(x: u32, y: u32, table: usize): i32 {
-  const index = ((x & 255) << ${compact ? 6 : 8}) | (y & ${stride - 1});
+  const index = ((x & 255) << ${indexBits}) | (y & ${stride - 1});
   return load<i16>(table + (index << 1));
 }
 
@@ -49,7 +51,45 @@ ${rows.join("\n")}
 `.trim();
 }
 
-export function specializeFp4PairTable(parser: Parser, owner: Source, compact: boolean): boolean {
+function fp4RadixSource(): string {
+  // Two signed digits in each lookup. The second table reverses the
+  // nibble order so the polynomial product's center is a dot product.
+  const table = Array.from({ length: 512 }, (_, i) => {
+    const x = value(i & 15), y = value((i >> 4) & 15);
+    return i < 256 ? x + 65536 * y : y + 65536 * x;
+  });
+  const rows = Array.from({ length: 32 }, (_, i) =>
+    "    " + table.slice(16 * i, 16 * (i + 1)).join(", ") + ",");
+  // Each of the two products uses radix 2^16. The combined lower
+  // coefficients have magnitude less than half the place of the dot
+  // coefficient, so rounding extracts that coefficient exactly. The
+  // eight products sum to at most 1152, which fits in its signed field.
+  return `
+@inline function fp4WordDot(x: u32, y: u32, table: usize): i32 {
+  const lo = fp4Pair(x, y, table);
+  const hi = fp4Pair(x >> 16, y >> 16, table);
+  return i32(i64(lo + hi + 0x800000000000) >> 48);
+}
+
+@inline function fp4Pair(x: u32, y: u32, table: usize): u64 {
+  const a = u64(i64(load<i32>(table + ((x & 255) << 2)))) +
+    (u64(i64(load<i32>(table + (((x >> 8) & 255) << 2)))) << 32);
+  const reversed = table + 1024;
+  const b = u64(i64(load<i32>(reversed + (((y >> 8) & 255) << 2)))) +
+    (u64(i64(load<i32>(reversed + ((y & 255) << 2)))) << 32);
+  return a * b;
+}
+
+function fp4PairProductTable(): usize {
+  return memory.data<i32>([
+${rows.join("\n")}
+  ]);
+}
+`.trim();
+}
+
+export function specializeFp4PairTable(parser: Parser, owner: Source,
+  mode: "compact" | "direct" | "radix" | "sign-fold"): boolean {
   const matched = [];
   for (const [name, fingerprint] of Object.entries(fingerprints)) {
     const index = owner.statements.findIndex(node => node instanceof FunctionDeclaration && node.name.text === name);
@@ -70,7 +110,8 @@ export function specializeFp4PairTable(parser: Parser, owner: Source, compact: b
   if (owner.statements.some(node => node instanceof FunctionDeclaration &&
       (node.name.text === "fp4Pair" || node.name.text === "fp4PairProductTable"))) return false;
   const previous = parser.currentSource;
-  const tokenizer = new Tokenizer(new Source(SourceKind.User, owner.normalizedPath, fp4PairSource(compact)));
+  const replacement = mode === "radix" ? fp4RadixSource() : fp4PairSource(mode === "compact", mode === "sign-fold");
+  const tokenizer = new Tokenizer(new Source(SourceKind.User, owner.normalizedPath, replacement));
   const generated: FunctionDeclaration[] = [];
   parser.currentSource = owner;
   try {

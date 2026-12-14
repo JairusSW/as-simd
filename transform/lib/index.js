@@ -403,11 +403,13 @@ export default class AsSimdTransform extends Transform {
             this.wordScratchPreset = "private";
         if (privateMemory && fallback.packedStoreScratch)
             this.wordScratchPreset ??= "private";
-        const fp4Table = process.env["AS_SIMD_FP4_TABLE"];
-        if (privateMemory && !canSpecialize && (fp4Table === "compact" || fp4Table === "direct")) {
+        const fp4Table = process.env["AS_SIMD_FP4_TABLE"] ??
+            (speedProfile && arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? "sign-fold" : undefined);
+        if (privateMemory && !canSpecialize &&
+            (fp4Table === "compact" || fp4Table === "direct" || fp4Table === "radix" || fp4Table === "sign-fold")) {
             const owner = fp4Source(parser);
             if (owner)
-                specializeFp4PairTable(parser, owner, fp4Table === "compact");
+                specializeFp4PairTable(parser, owner, fp4Table);
         }
         if (speedProfile && canSpecialize && arm64 && (engine === "jsc" || engine === "wago") &&
             process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Source(parser)) {

@@ -21,6 +21,21 @@ for (const path of process.argv.slice(2)) {
       memory[a + lane] = memory[b + lane] = 0;
     }
   }
+  // Exercise carries between polynomial coefficients with every sign
+  // pattern across eight maximum-magnitude products.
+  const signedBytes = Array.from({ length: 256 }, (_, signs) => {
+    let data = 0;
+    for (let lane = 0; lane < 8; lane++) data |= (7 | ((signs >> lane & 1) << 3)) << (4 * lane);
+    return data;
+  });
+  const view = new DataView(memory.buffer);
+  for (let x = 0; x < 256; x++) for (let y = 0; y < 256; y++) {
+    view.setUint32(a, signedBytes[x], true);
+    view.setUint32(b, signedBytes[y], true);
+    let hits = 0;
+    for (let lane = 0; lane < 8; lane++) hits += (x ^ y) >> lane & 1;
+    assert.equal(api.dotFP4(a, b, 16), 36 * (8 - 2 * hits), `${path} signed products ${x},${y}`);
+  }
   for (const count of [31, 32, 33, 1023, 1024, 1025, 2047, 2048, 2049]) {
     const bytes = Math.ceil(count / 2);
     const right = memory.length - bytes;

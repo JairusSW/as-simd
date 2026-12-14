@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/float-formats
 mkdir -p "$out"
-for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped bf16-v8 bf16-jsc; do (
+for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped bf16-v8 bf16-jsc fp4-sign-fold; do (
   simd=--disable
   set --
   case "$mode" in
@@ -14,6 +14,7 @@ for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped bf
     transformed) set -- --transform ./transform ;;
     transformed-simd) simd=--enable; set -- --transform ./transform ;;
     bf16-*) simd=--enable; export AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="${mode#bf16-}"; set -- --transform ./transform ;;
+    fp4-sign-fold) export AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=wago; set -- --transform ./transform ;;
   esac
   AS_SIMD_BYTE_DOT=1 node_modules/.bin/asc corpora/float-formats/index.ts --config none "$simd" simd -O3 --exportRuntime \
     "$@" -o "$out/$mode.wasm"
@@ -24,7 +25,7 @@ for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped bf
   esac
 ) done
 set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/transformed.wasm" "$out/transformed-simd.wasm" "$out/grouped.wasm" \
-  "$out/bf16-v8.wasm" "$out/bf16-jsc.wasm"
+  "$out/bf16-v8.wasm" "$out/bf16-jsc.wasm" "$out/fp4-sign-fold.wasm"
 node corpora/float-formats/check.mjs "$@"
 node corpora/float-formats/check-mx.mjs "$@"
 sh corpora/float-formats/build-strict-dot.sh
