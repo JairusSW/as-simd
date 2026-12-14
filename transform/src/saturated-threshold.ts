@@ -18,9 +18,48 @@ const families = [
 ] as const;
 
 const comparisons = new Map<number, { family: typeof families[number]; high: boolean }>();
+const differences = new Map(families.map(family => [family.sub, family] as const));
+const relations = ["gt", "le", "ge", "lt"] as const;
 for (const family of families) {
   for (const op of family.high) comparisons.set(op, { family, high: true });
   for (const op of family.low) comparisons.set(op, { family, high: false });
+}
+
+export type SaturatedRelation = typeof relations[number] | "eq" | "ne";
+const reverseRelation = { gt: "lt", le: "ge", ge: "le", lt: "gt", eq: "eq", ne: "ne" } as const;
+
+/** Signed saturation preserves zero and sign. Unsigned subtraction reaches
+ * zero for the entire half-line x <= y. */
+export function saturatedDifferenceRelation(relation: SaturatedRelation, signed: boolean,
+  reversed: boolean): SaturatedRelation | undefined {
+  const order = reversed ? reverseRelation[relation] : relation;
+  if (signed) return order;
+  if (order === "eq" || order === "le") return "le";
+  if (order === "ne" || order === "gt") return "gt";
+  return undefined;
+}
+
+function compareDifferenceWithZero(m: b.Module, expr: number): number | undefined {
+  const cmp = b.getExpressionInfo(expr) as b.BinaryInfo;
+  const family = comparisons.get(cmp.op)?.family;
+  const equality = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
+  const inequality = cmp.op === b.NeVecI8x16 || cmp.op === b.NeVecI16x8;
+  if (!family && !equality && !inequality) return;
+  const bits = family?.bits ?? (cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16 ? 8 : 16);
+  const left = b.getExpressionInfo(cmp.left) as b.BinaryInfo;
+  const reversed = left.id !== b.BinaryId || !differences.has(left.op);
+  const diff = reversed ? b.getExpressionInfo(cmp.right) as b.BinaryInfo : left;
+  if (diff.id !== b.BinaryId) return;
+  const lanes = differences.get(diff.op);
+  if (!lanes || lanes.bits !== bits || (family && family !== lanes) ||
+      integerSplat(m, reversed ? cmp.left : cmp.right, bits) !== 0) return;
+  const ordered = [...lanes.high, ...lanes.low];
+  const relation = equality ? "eq" : inequality ? "ne" : relations[ordered.indexOf(cmp.op)];
+  const direct = saturatedDifferenceRelation(relation, lanes.signed, reversed);
+  if (!direct) return;
+  const op = direct === "eq" || direct === "ne" ? cmp.op : ordered[relations.indexOf(direct)];
+  // The operands still evaluate left to right, including trapping loads and tees.
+  return raw._BinaryenBinary(m.ptr, op, diff.left, diff.right);
 }
 
 export function translateSaturatedThreshold(bits: 8 | 16, signed: boolean,
@@ -106,6 +145,8 @@ export function saturatedThreshold(m: b.Module, expr: number, forwarded?: number
 }
 
 export function foldSaturatedThreshold(m: b.Module, expr: number): number {
+  const difference = compareDifferenceWithZero(m, expr);
+  if (difference !== undefined) return difference;
   const plan = saturatedThreshold(m, expr);
   return plan ? plan.compare(plan.input) : expr;
 }

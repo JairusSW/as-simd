@@ -13,11 +13,49 @@ const families = [
         high: [b.GtUVecI16x8, b.LeUVecI16x8], low: [b.GeUVecI16x8, b.LtUVecI16x8] },
 ];
 const comparisons = new Map();
+const differences = new Map(families.map(family => [family.sub, family]));
+const relations = ["gt", "le", "ge", "lt"];
 for (const family of families) {
     for (const op of family.high)
         comparisons.set(op, { family, high: true });
     for (const op of family.low)
         comparisons.set(op, { family, high: false });
+}
+const reverseRelation = { gt: "lt", le: "ge", ge: "le", lt: "gt", eq: "eq", ne: "ne" };
+export function saturatedDifferenceRelation(relation, signed, reversed) {
+    const order = reversed ? reverseRelation[relation] : relation;
+    if (signed)
+        return order;
+    if (order === "eq" || order === "le")
+        return "le";
+    if (order === "ne" || order === "gt")
+        return "gt";
+    return undefined;
+}
+function compareDifferenceWithZero(m, expr) {
+    const cmp = b.getExpressionInfo(expr);
+    const family = comparisons.get(cmp.op)?.family;
+    const equality = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
+    const inequality = cmp.op === b.NeVecI8x16 || cmp.op === b.NeVecI16x8;
+    if (!family && !equality && !inequality)
+        return;
+    const bits = family?.bits ?? (cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16 ? 8 : 16);
+    const left = b.getExpressionInfo(cmp.left);
+    const reversed = left.id !== b.BinaryId || !differences.has(left.op);
+    const diff = reversed ? b.getExpressionInfo(cmp.right) : left;
+    if (diff.id !== b.BinaryId)
+        return;
+    const lanes = differences.get(diff.op);
+    if (!lanes || lanes.bits !== bits || (family && family !== lanes) ||
+        integerSplat(m, reversed ? cmp.left : cmp.right, bits) !== 0)
+        return;
+    const ordered = [...lanes.high, ...lanes.low];
+    const relation = equality ? "eq" : inequality ? "ne" : relations[ordered.indexOf(cmp.op)];
+    const direct = saturatedDifferenceRelation(relation, lanes.signed, reversed);
+    if (!direct)
+        return;
+    const op = direct === "eq" || direct === "ne" ? cmp.op : ordered[relations.indexOf(direct)];
+    return raw._BinaryenBinary(m.ptr, op, diff.left, diff.right);
 }
 export function translateSaturatedThreshold(bits, signed, crossesAbove, cutoff, offset, subtract) {
     const half = 2 ** (bits - 1);
@@ -97,6 +135,9 @@ export function saturatedThreshold(m, expr, forwarded) {
     };
 }
 export function foldSaturatedThreshold(m, expr) {
+    const difference = compareDifferenceWithZero(m, expr);
+    if (difference !== undefined)
+        return difference;
     const plan = saturatedThreshold(m, expr);
     return plan ? plan.compare(plan.input) : expr;
 }

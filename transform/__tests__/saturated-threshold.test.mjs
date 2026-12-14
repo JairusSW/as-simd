@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { foldSaturatedThreshold, saturatedThreshold, translateSaturatedThreshold } from "../lib/saturated-threshold.js";
+import { VectorMapFusion } from "../lib/map-fusion.js";
+import { VectorOptimizer } from "../lib/optimizer.js";
 
 // For monotone predicates, checking both endpoints and both sides of the
 // adjusted boundary covers every input. Sweep all byte cutoffs and biases.
@@ -39,6 +41,28 @@ for (const [expression, folds] of [
   wasm.dispose();
 }
 
+const x = "(local.get 0)", y = "(local.get 1)";
+for (const [instruction, sign, reverse, expected] of [
+  ["ne", "u", true, "gt_u"],
+  ["eq", "u", false, "le_u"],
+  ["gt_u", "u", true, undefined],
+  ["le_u", "s", false, undefined],
+  ["eq", "s", false, "eq"],
+  ["ne", "s", true, "ne"],
+  ["gt_s", "s", true, "lt_s"],
+  ["le_s", "s", true, "ge_s"],
+  ["lt_s", "u", false, undefined],
+]) {
+  const difference = `(i8x16.sub_sat_${sign} ${x} ${y})`;
+  const operands = reverse ? `${splat(0)} ${difference}` : `${difference} ${splat(0)}`;
+  const wasm = b.parseText(`(module (func $gate (param v128 v128) (result v128) (i8x16.${instruction} ${operands})))`);
+  const { body } = b.getFunctionInfo(wasm.getFunction("gate"));
+  const result = foldSaturatedThreshold(wasm, body);
+  if (expected) assert.match(b.emitText(result), new RegExp(`i8x16\\.${expected}\\b`));
+  else assert.equal(result, body, operands);
+  wasm.dispose();
+}
+
 const module = b.parseText(`(module (memory 1)
   (func $render (param i32) (result v128)
     (i8x16.sub_sat_u (v128.load (local.get 0)) ${splat(32)}))
@@ -52,3 +76,44 @@ assert.equal(plan.greater, false);
 assert.equal(b.getExpressionId(plan.input), b.LoadId);
 assert.equal(saturatedThreshold(module, gate, gate), undefined);
 module.dispose();
+
+// The map optimizer forwards the residual into the mask before the
+// difference rule runs. Only the original overlap path needs to clip.
+const stagedAddress = pointer => `(i32.add (local.get $${pointer}) (i32.shl (local.get $i) (i32.const 4)))`;
+const stagedLoad = pointer => `(v128.load ${stagedAddress(pointer)})`;
+const stage = (label, value) => `
+  (local.set $i (i32.const 0))
+  (loop $${label} (if (i32.lt_u (local.get $i) (local.get $n))
+    (then
+      (v128.store ${stagedAddress("dst")} ${value})
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $${label}))))`;
+const staged = b.parseText(`(module (memory (export "memory") 1)
+  (func (export "gate") (param $dst i32) (param $a i32) (param $b i32) (param $n i32) (local $i i32)
+    ${stage("difference", `(i8x16.sub_sat_u ${stagedLoad("a")} ${stagedLoad("b")})`)}
+    ${stage("predicate", `(i8x16.ne ${stagedLoad("dst")} ${splat(0)})`)}))`);
+staged.setFeatures(b.Features.SIMD128);
+const plain = staged.emitBinary();
+const map = new VectorMapFusion(staged, true);
+map.run();
+assert.equal(map.rewrites, 1);
+new VectorOptimizer(staged, true).run();
+assert.ok(staged.validate());
+assert.match(staged.emitText(), /i8x16\.gt_u/);
+assert.equal(staged.emitText().match(/i8x16\.sub_sat_u/g).length, 1);
+const loadModule = async source => (await WebAssembly.instantiate(source)).instance.exports;
+const implementations = [await loadModule(plain), await loadModule(staged.emitBinary())];
+for (const args of [[1024, 128, 512, 16], [129, 128, 512, 16], [1024, 65520, 512, 16]]) {
+  const runs = implementations.map(api => {
+    const memory = new Uint8Array(api.memory.buffer);
+    for (let i = 0; i < memory.length; i++) memory[i] = i * 11 + (i >> 3);
+    let trapped = false;
+    try { api.gate(...args); } catch (error) {
+      assert.ok(error instanceof WebAssembly.RuntimeError);
+      trapped = true;
+    }
+    return [trapped, memory.slice()];
+  });
+  assert.deepEqual(...runs);
+}
+staged.dispose();
