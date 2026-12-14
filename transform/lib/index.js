@@ -8,6 +8,7 @@ import { isJsonStringWordSchedule, lowerJsonStringWords } from "./json-string-wo
 import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
+import { scheduleJsonSpaceExit } from "./json-space-exit.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
 import { fp4Source, specializeFp4PairTable } from "./fp4.js";
 import { packPoly1305Words } from "./poly1305-words.js";
@@ -125,6 +126,10 @@ export default class AsSimdTransform extends Transform {
         if (canSpecialize && process.env["AS_SIMD_JSON_SHORT_KEYS"] === "1" &&
             scheduleJsonShortKeys(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] packed common short JSON keys");
+        const jsonSpaceExit = process.env["AS_SIMD_JSON_SPACE_EXIT"];
+        if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
+            scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] located JSON indentation ends from existing loads");
         if (privateMemory && !canSpecialize && speedProfile && process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] === "1" &&
             scheduleUtfSwarTranscode(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] batched strict UTF supplementary points into GP words");
