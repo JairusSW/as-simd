@@ -114,3 +114,64 @@ for (const profile of ["plain", "automatic"]) {
   }
 }
 console.log("Native magnitude fusion preserved signed minima and writes before a trapping load.");
+
+const thresholdKernels = {
+  byteNonzero: [8, x => x !== 0],
+  byteMinimum: [8, x => x === 128],
+  signedMinimum: [16, x => x === 32768],
+  halfwordNonMinimum: [16, x => x !== 32768],
+  pcmClip: [16, x => x > 32766],
+  byteInRange: [8, x => x <= 85],
+  halfwordInRange: [16, x => x < 16385],
+};
+for (const [profile, setting, simd, transform] of [
+  ["plain", "0", true, false], ["native", "1", true, true], ["native-range", "range", true, true],
+  ["portable", "0", false, true], ["word", "1", false, true], ["word-range", "range", false, true],
+]) {
+  const out = `${output}/threshold-${profile}`;
+  const args = ["corpora/word-lane-algebra/magnitude-threshold.ts", "--config", "none", "--runtime", "stub",
+    "-O3", simd ? "--enable" : "--disable", "simd", "--textFile", out + ".wat", "-o", out + ".wasm"];
+  if (transform) args.push("--transform", "./transform");
+  execFileSync("node_modules/.bin/asc", args, { stdio: "inherit", env: {
+    ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "wago", AS_SIMD_MAGNITUDE_THRESHOLDS: setting,
+  } });
+  const wat = readFileSync(out + ".wat", "utf8");
+  if (simd) {
+    const abs = wat.match(/i(?:8x16|16x8)\.abs/g) ?? [];
+    assert.equal(abs.length, profile === "plain" ? 7 : profile === "native" ? 3 : 0, profile);
+  }
+  if (profile === "word-range") assert.doesNotMatch(wat, /rt\/stub\/offset|V128Fallback/);
+  const api = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(out + ".wasm"))).exports;
+  api.memory.grow(1);
+  let memory = new DataView(api.memory.buffer);
+  const src = memory.byteLength - 16;
+  const dst = src - 33;
+  for (const [name, [width, predicate]] of Object.entries(thresholdKernels)) {
+    const stride = width / 8;
+    const lanes = 16 / stride;
+    const sign = 2 ** (width - 1);
+    const put = width === 8 ? "setUint8" : "setUint16";
+    const get = width === 8 ? "getUint8" : "getUint16";
+    for (let first = 0; first < 2 * sign; first += lanes) {
+      // Odd multiplication visits every code with changing signs and
+      // parities in adjacent lanes. No packed carry may leak across lanes.
+      for (let lane = 0; lane < lanes; lane++) {
+        const code = ((first + lane) * 40503) & (2 * sign - 1);
+        memory[put](src + lane * stride, code, true);
+      }
+      api[name](dst, src);
+      if (memory.buffer !== api.memory.buffer) memory = new DataView(api.memory.buffer);
+      for (let lane = 0; lane < lanes; lane++) {
+        const code = memory[get](src + lane * stride, true);
+        const magnitude = code < sign ? code : 2 * sign - code;
+        const want = predicate(magnitude) ? 2 * sign - 1 : 0;
+        const got = memory[get](dst + lane * stride, true);
+        if (got !== want) assert.equal(got, want, `${profile} ${name}, input ${code}`);
+      }
+    }
+    memory.setUint8(dst, 42);
+    assert.throws(() => api[name](dst, memory.byteLength - 15), WebAssembly.RuntimeError, `${profile} ${name}`);
+    assert.equal(memory.getUint8(dst), 42);
+  }
+}
+console.log("Magnitude threshold folds preserve every byte and halfword input in native and packed words.");

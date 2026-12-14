@@ -1,6 +1,11 @@
 import b from "assemblyscript/binaryen";
 declare const relations: readonly ["gt", "le", "ge", "lt"];
 export type SaturatedRelation = typeof relations[number] | "eq" | "ne";
+export declare function magnitudeThreshold(width: 8 | 16, relation: SaturatedRelation, signed: boolean, reversed: boolean, literal: number, ranges: boolean): {
+    relation: SaturatedRelation;
+    threshold: number;
+    bias: number;
+} | undefined;
 export declare function saturatedDifferenceRelation(relation: SaturatedRelation, signed: boolean, reversed: boolean): SaturatedRelation | undefined;
 export declare function translateSaturatedThreshold(bits: 8 | 16, signed: boolean, crossesAbove: boolean, cutoff: number, offset: number, subtract: boolean): number | undefined;
 type ThresholdPlan = {

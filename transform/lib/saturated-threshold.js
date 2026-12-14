@@ -12,16 +12,69 @@ const families = [
     { bits: 16, signed: false, add: b.AddSatUVecI16x8, sub: b.SubSatUVecI16x8,
         high: [b.GtUVecI16x8, b.LeUVecI16x8], low: [b.GeUVecI16x8, b.LtUVecI16x8] },
 ];
+const relations = ["gt", "le", "ge", "lt"];
 const comparisons = new Map();
 const differences = new Map(families.map(family => [family.sub, family]));
-const relations = ["gt", "le", "ge", "lt"];
 for (const family of families) {
-    for (const op of family.high)
-        comparisons.set(op, { family, high: true });
-    for (const op of family.low)
-        comparisons.set(op, { family, high: false });
+    [...family.high, ...family.low].forEach((op, index) => {
+        comparisons.set(op, { family, relation: relations[index], high: index < family.high.length });
+    });
 }
 const reverseRelation = { gt: "lt", le: "ge", ge: "le", lt: "gt", eq: "eq", ne: "ne" };
+export function magnitudeThreshold(width, relation, signed, reversed, literal, ranges) {
+    const sign = 2 ** (width - 1);
+    const order = reversed ? reverseRelation[relation] : relation;
+    if (order === "eq" || order === "ne") {
+        if (literal === 0 || literal === sign)
+            return { relation: order, threshold: literal, bias: 0 };
+        return;
+    }
+    if (signed) {
+        if (literal === 0 && (order === "lt" || order === "ge"))
+            return { relation: order === "lt" ? "eq" : "ne", threshold: sign, bias: 0 };
+        return;
+    }
+    const outside = order === "gt" || order === "ge";
+    const bound = literal - Number(order === "lt" || order === "ge");
+    if (bound === 0)
+        return { relation: outside ? "ne" : "eq", threshold: 0, bias: 0 };
+    if (bound === sign - 1)
+        return { relation: outside ? "eq" : "ne", threshold: sign, bias: 0 };
+    if (ranges && bound > 0 && bound < sign - 1)
+        return { relation: outside ? "gt" : "le", threshold: bound * 2, bias: bound };
+    return undefined;
+}
+function compareMagnitude(m, expr) {
+    const cmp = b.getExpressionInfo(expr);
+    const comparison = comparisons.get(cmp.op);
+    const eq = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
+    const ne = cmp.op === b.NeVecI8x16 || cmp.op === b.NeVecI16x8;
+    if (!comparison && !eq && !ne)
+        return;
+    const { bits, signed } = comparison?.family ??
+        { bits: cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16 ? 8 : 16, signed: false };
+    const absOp = bits === 8 ? b.AbsVecI8x16 : b.AbsVecI16x8;
+    const abs = (value) => {
+        const unary = b.getExpressionInfo(value);
+        return unary.id === b.UnaryId && unary.op === absOp ? unary.value : undefined;
+    };
+    const left = abs(cmp.left);
+    const input = left ?? abs(cmp.right);
+    if (input === undefined)
+        return;
+    const bound = integerSplat(m, left === undefined ? cmp.left : cmp.right, bits);
+    if (bound === undefined)
+        return;
+    const order = comparison?.relation ?? (eq ? "eq" : "ne");
+    const plan = magnitudeThreshold(bits, order, signed, left === undefined, bound, process.env["AS_SIMD_MAGNITUDE_THRESHOLDS"] === "range");
+    if (!plan)
+        return;
+    const lanes = bits === 8 ? m.i8x16 : m.i16x8;
+    const value = plan.bias ? lanes.add(input, lanes.splat(m.i32.const(plan.bias))) : input;
+    const limit = lanes.splat(m.i32.const(plan.threshold));
+    return plan.relation === "eq" ? lanes.eq(value, limit) : plan.relation === "ne" ? lanes.ne(value, limit) :
+        plan.relation === "gt" ? lanes.gt_u(value, limit) : lanes.le_u(value, limit);
+}
 export function saturatedDifferenceRelation(relation, signed, reversed) {
     const order = reversed ? reverseRelation[relation] : relation;
     if (signed)
@@ -34,7 +87,8 @@ export function saturatedDifferenceRelation(relation, signed, reversed) {
 }
 function compareDifferenceWithZero(m, expr) {
     const cmp = b.getExpressionInfo(expr);
-    const family = comparisons.get(cmp.op)?.family;
+    const comparison = comparisons.get(cmp.op);
+    const family = comparison?.family;
     const equality = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
     const inequality = cmp.op === b.NeVecI8x16 || cmp.op === b.NeVecI16x8;
     if (!family && !equality && !inequality)
@@ -50,7 +104,7 @@ function compareDifferenceWithZero(m, expr) {
         integerSplat(m, reversed ? cmp.left : cmp.right, bits) !== 0)
         return;
     const ordered = [...lanes.high, ...lanes.low];
-    const relation = equality ? "eq" : inequality ? "ne" : relations[ordered.indexOf(cmp.op)];
+    const relation = comparison?.relation ?? (equality ? "eq" : "ne");
     const direct = saturatedDifferenceRelation(relation, lanes.signed, reversed);
     if (!direct)
         return;
@@ -135,6 +189,11 @@ export function saturatedThreshold(m, expr, forwarded) {
     };
 }
 export function foldSaturatedThreshold(m, expr) {
+    if (process.env["AS_SIMD_MAGNITUDE_THRESHOLDS"] !== "0") {
+        const magnitude = compareMagnitude(m, expr);
+        if (magnitude !== undefined)
+            return magnitude;
+    }
     const difference = compareDifferenceWithZero(m, expr);
     if (difference !== undefined)
         return difference;

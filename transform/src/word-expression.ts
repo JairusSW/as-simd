@@ -1157,7 +1157,9 @@ export function lowerWordExpressions(
   let foldedWordAverages = false;
   const foldNibblePopcount = speedBuild && !observableScratch && injected.includes("i8x16") &&
     source.text.includes("swizzle") && process.env["AS_SIMD_WORD_NIBBLE_POPCOUNT"] !== "0";
-  const foldSaturatedThreshold = !observableScratch && source.text.includes("_sat") &&
+  const foldSaturatedThreshold = !observableScratch &&
+    (source.text.includes("_sat") ||
+      (process.env["AS_SIMD_MAGNITUDE_THRESHOLDS"] !== "0" && source.text.includes("abs"))) &&
     process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
   const foldSaturatedBias = !observableScratch && source.text.includes("_sat") &&
     process.env["AS_SIMD_SATURATED_BIAS"] !== "0";

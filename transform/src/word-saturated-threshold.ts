@@ -1,7 +1,7 @@
 import {
   AssertionExpression, CallExpression, Expression, FunctionDeclaration, Node, PropertyAccessExpression, Token,
 } from "assemblyscript/dist/assemblyscript.js";
-import { saturatedDifferenceRelation, translateSaturatedThreshold, type SaturatedRelation } from "./saturated-threshold.js";
+import { magnitudeThreshold, saturatedDifferenceRelation, translateSaturatedThreshold, type SaturatedRelation } from "./saturated-threshold.js";
 import { simpleType, walk } from "./source-tree.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
 
@@ -42,6 +42,37 @@ function foldDifference(node: CallExpression, input: Expression, cutoff: number,
   return true;
 }
 
+function foldMagnitude(node: CallExpression, input: Expression, width: 8 | 16, unsigned: boolean,
+  cutoff: number, op: SaturatedRelation, reversed: boolean, method: (call: CallExpression) => string | undefined): boolean {
+  const setting = process.env["AS_SIMD_MAGNITUDE_THRESHOLDS"];
+  if (setting === "0" || !(input instanceof CallExpression) || input.args.length !== 1 ||
+      method(input) !== `abs<i${width}>` || !(node.expression instanceof PropertyAccessExpression)) return false;
+  const plan = magnitudeThreshold(width, op, !unsigned, reversed, cutoff & (2 ** width - 1), setting === "range");
+  if (!plan) return false;
+  const range = node.range;
+  const id = (name: string) => Node.createIdentifierExpression(name, range);
+  const namespace = node.expression.expression;
+  const generic = !!node.typeArguments?.length;
+  // Addition and splat are bitwise identical for signed and unsigned lanes.
+  // Use the signed spellings recognized by the packed arithmetic lowering.
+  const arithmeticType = generic
+    ? [Node.createNamedType(Node.createSimpleTypeName(`i${width}`, range), null, false, range)]
+    : null;
+  const unsignedOp = plan.relation !== "eq" && plan.relation !== "ne";
+  const call = (name: string, args: Expression[]) => Node.createCallExpression(
+    Node.createPropertyAccessExpression(namespace, id(name), range), arithmeticType, args, range);
+  const splat = (value: number) => {
+    const sign = 2 ** (width - 1);
+    const negative = value >= sign;
+    const literal = Node.createIntegerLiteralExpression(i64_new(negative ? 2 * sign - value : value), range);
+    return call("splat", [negative ? Node.createUnaryPrefixExpression(Token.Minus, literal, range) : literal]);
+  };
+  const value = plan.bias ? call("add", [input.args[0], splat(plan.bias)]) : input.args[0];
+  node.expression.property = id(unsignedOp && !generic ? plan.relation + "_u" : plan.relation);
+  node.args = [value, splat(plan.threshold)];
+  return true;
+}
+
 export function foldWordSaturatedThresholds(fn: FunctionDeclaration,
   method: (call: CallExpression) => string | undefined): void {
   if (!fn.body) return;
@@ -56,6 +87,8 @@ export function foldWordSaturatedThresholds(fn: FunctionDeclaration,
     const cutoff = right ?? splat(node.args[0]);
     if (cutoff === undefined) return;
     const valueIndex = right === undefined ? 1 : 0;
+    if (foldMagnitude(node, node.args[valueIndex], bits, kind === "u", cutoff,
+        op as SaturatedRelation, valueIndex === 1, method)) return;
     if (foldDifference(node, node.args[valueIndex], cutoff, width, kind,
         op as SaturatedRelation, valueIndex === 1, method)) return;
     if (op === "eq" || op === "ne") return;
