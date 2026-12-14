@@ -1216,10 +1216,20 @@ AS_SIMD_STREAM_SWEEP_BYTES=65536 "$runner/wago" build/alu-mix/two-source/arm64/w
   build/twitter.min.json check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 mixed-two-source
 ```
 
-Use `x64` for AMD64. For timed pairs, use the applications runner with
-each engine's module directory and both module orders under the host
-lock. The Wago runner accepts `forward` and `reverse` in place of
-`check` to capture the four profiles in the same process.
+Use `x64` for AMD64. The timing batch fixes the buffer base at a
+64-byte boundary. It compares both automatic profiles directly with
+plain SIMD and with the handwritten mix in both process orders.
+Reports give input MiB/s and check the payload and module hashes,
+Wago revision, buffer placement, and all expected pairs for each size.
+
+```sh
+receipts=build/alu-mix/two-source/results-arm64
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: two-input mixed word chains' -- \
+  sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json \
+    "$receipts" "$runner/wago" --mixed-two-source 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$receipts"
+```
+
 Use `node corpora/alu-mix/native-instructions.mjs` with the four V8
 modules to regenerate the instruction counts.
 

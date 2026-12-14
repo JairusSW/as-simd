@@ -47,6 +47,12 @@ elif [ "${1:-}" = --outline ]; then
   suite=stream-outlined
   root=build/stream-outlined
   profiles=outline
+elif [ "${1:-}" = --mixed-two-source ]; then
+  shift
+  suite=mixed-two-source
+  root=build/alu-mix/two-source
+  profiles="hand gp-loads vector-loads gp-loads-hand vector-loads-hand"
+  export AS_SIMD_BUFFER_PHASE=0
 elif [ "${1:-}" = --pipeline ]; then
   shift
   suite=stream-pipeline
@@ -112,6 +118,12 @@ for size in "$@"; do
       for profile in $profiles; do
         first=$dir/control.wasm
         second=$dir/$profile.wasm
+        if [ "$suite" = mixed-two-source ]; then
+          first=$dir/plain.wasm
+          case "$profile" in
+            *-hand) first=$dir/hand.wasm; second=$dir/${profile%-hand}.wasm ;;
+          esac
+        fi
         if [ "$profile" = auto-hand ]; then
           first=$dir/hand.wasm
           if [ "$suite" = saturating-gain ]; then first=$dir/hand-auto.wasm; fi
@@ -132,7 +144,7 @@ for size in "$@"; do
       done
     done
     if "$runWago"; then
-      if [ "$suite" = stream-outlined ]; then
+      if [ "$suite" = stream-outlined ] || [ "$suite" = mixed-two-source ]; then
         node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$out/$arch-$suite-wago-$order-$size-host.json"
       fi
