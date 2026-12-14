@@ -1637,3 +1637,11 @@ for profile in fp4-pairs-compact fp4-pairs-direct fp4-batch-1 fp4-batch-2 fp4-pa
   node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
 done
 ```
+
+### Folding the MXFP4 block scale
+
+The ARM64 speed profiles fold the quarter-unit adjustment into the
+shared exponent. V8 and Wago use direct FP64 conversion. JavaScriptCore
+uses an exact FP64 subtraction after constructing two significands in
+GP registers. Both preserve the ordered FP64 accumulation and final
+FP32 rounding. [Conformance, rates, and reproduction](mx-fp4-scale.md).
