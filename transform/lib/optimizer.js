@@ -18,6 +18,7 @@ import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByte
 import { fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
+import { foldSaturatedThreshold } from "./saturated-threshold.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -211,6 +212,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     maskedExtrema = process.env["AS_SIMD_MASKED_EXTREMA"] !== "0";
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
+    saturatedThreshold = process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     narrowPack = process.env["AS_SIMD_NARROW_PACK"];
     stereoLocalCoefficients = process.env["AS_SIMD_STEREO_LOCAL_COEFFICIENTS"] !== "0";
@@ -417,6 +419,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.saturatedThreshold) {
+                    rewritten = foldSaturatedThreshold(this.module, expr);
+                    if (rewritten !== expr)
+                        break;
+                }
                 if (this.nativeNibbleLookup === "1" || this.nativeNibbleLookup === "all") {
                     rewritten = lowerNibbleLookup(this.module, this.currentFunction, expr, this.nativeNibbleLookup === "all");
                     if (rewritten !== expr)

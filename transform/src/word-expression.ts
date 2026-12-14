@@ -56,6 +56,7 @@ import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-c
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamWordWindows, type WordWindow } from "./word-window-stream.js";
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
+import { foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
 import { wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
@@ -1091,7 +1092,10 @@ export function lowerWordExpressions(
   let foldedWordAverages = false;
   const foldNibblePopcount = speedBuild && !observableScratch && injected.includes("i8x16") &&
     source.text.includes("swizzle") && process.env["AS_SIMD_WORD_NIBBLE_POPCOUNT"] !== "0";
+  const foldSaturatedThreshold = !observableScratch && source.text.includes("_sat") &&
+    process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
   for (const fn of functions) {
+    if (foldSaturatedThreshold) foldWordSaturatedThresholds(fn, laneMethod);
     if (foldNibblePopcount)
       foldWordNibblePopcounts(fn, laneMethod, operation, call => wordShift(call, injected));
     if (floatDot && statement) lowerWordFloatDot(fn, prefix, injected, floatDotWidths, statement);

@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const root = process.argv[2] ?? "build/saturated-threshold";
+const kernels = ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
+const profiles = ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
+const pairs = [["plain-native", "plain", "native"], ["swar-control", "swar-control", "swar"], ["plain-swar", "plain", "swar"]];
+const orders = ["forward", "reverse"];
+const sha = file => createHash("sha256").update(readFileSync(`${root}/${file}`)).digest("hex");
+const input = sha("input.bin");
+const load = file => readFileSync(`${root}/results/${file}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
+const median = values => {
+  assert.equal(values.length, 9);
+  assert.ok(values.every(value => Number.isFinite(value) && value > 0));
+  return values.toSorted((a, b) => a - b)[4];
+};
+const mean = rates => {
+  assert.equal(rates.length, 2);
+  return Math.sqrt(rates[0] * rates[1]);
+};
+
+for (const size of [65536, 1048576]) {
+  for (const engine of ["v8", "jsc", "wago"]) {
+    const hashes = Object.fromEntries(profiles.map(profile => [profile, sha(`${engine}/${profile}.wasm`)]));
+    assert.equal(hashes.native, hashes.hand);
+    assert.equal(hashes.swar, hashes["swar-hand"]);
+    const rates = new Map();
+    const save = (kernel, comparison, profile, rate) => {
+      assert.ok(kernels.includes(kernel));
+      const key = [kernel, comparison, profile].join("/");
+      if (!rates.has(key)) rates.set(key, []);
+      rates.get(key).push(rate);
+    };
+    for (const [index, order] of orders.entries()) {
+      if (engine === "wago") {
+        const rows = load(`wago-${order}-${size}`);
+        assert.equal(rows.length, kernels.length * profiles.length);
+        for (const row of rows) {
+          assert.deepEqual([row.arch, row.inputSha256, row.size, row.calls, row.bufferPhase, row.order, row.sha256],
+            ["arm64", input, size, 8388608 / size, 0, order, hashes[row.name]]);
+          assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+          assert.equal(row.medianNS, median(row.samplesNS));
+          save(row.kernel, "all", row.name, 8e9 / row.medianNS);
+        }
+      } else for (const [id, left, right] of pairs) {
+        const rows = load(`${engine}-${id}-${order}-${size}`);
+        assert.deepEqual(rows.map(row => row.name), kernels);
+        for (const row of rows) {
+          assert.deepEqual([row.arch, row.inputSha256, row.length, row.callsPerRound, row.bufferPhases],
+            ["arm64", input, size, 8388608 / size, [0, 0]]);
+          const modules = index ? [hashes[right], hashes[left]] : [hashes[left], hashes[right]];
+          assert.deepEqual(row.moduleSha256, modules);
+          save(row.name, id, left, 8000 / median(row.samples.map(samples => samples[index])));
+          save(row.name, id, right, 8000 / median(row.samples.map(samples => samples[1 - index])));
+        }
+      }
+    }
+    for (const kernel of kernels) {
+      const rate = (comparison, profile) => mean(rates.get([kernel, engine === "wago" ? "all" : comparison, profile].join("/")));
+      const plain = rate("plain-native", "plain"), native = rate("plain-native", "native");
+      const wordControl = rate("swar-control", "swar-control"), word = rate("swar-control", "swar");
+      const wordPlain = rate("plain-swar", "plain"), wordPaired = rate("plain-swar", "swar");
+      console.log(JSON.stringify({ size, engine, kernel, plain, native, wordControl, word, wordPlain, wordPaired,
+        nativeGain: native / plain, wordGain: word / wordControl, wordVsPlain: wordPaired / wordPlain }));
+    }
+  }
+}
