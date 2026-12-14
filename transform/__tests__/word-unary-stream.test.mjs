@@ -15,7 +15,12 @@ const operations = {
   boundFirst: "i8x16.lt_u(i8x16.splat(99), v128.load(src))",
 };
 const source = `${out}/input.ts`;
-writeFileSync(source, Object.entries(operations).map(([name, value]) => `
+const floatOperations = {
+  gainBias: "f32x4.add(f32x4.mul(v128.load(src), f32x4.splat(1.0000001192092896)), f32x4.splat(-1.0))",
+  reciprocal: "f32x4.div(f32x4.splat(2.0), v128.load(src))",
+  zeroGain: "f64x2.mul(v128.load(src), f64x2.splat(-0.0))",
+};
+writeFileSync(source, Object.entries({ ...operations, ...floatOperations }).map(([name, value]) => `
   export function ${name}(dst: usize, src: usize, unused: usize, blocks: u32): void {
     while (blocks--) {
       v128.store(dst, ${value});
@@ -24,17 +29,41 @@ writeFileSync(source, Object.entries(operations).map(([name, value]) => `
     }
   }
 `).join("\n"));
-const flags = [source, "--config", "none", "--exportRuntime", "-O3"];
+const flags = [source, "--config", "none", "--runtime", "stub", "--exportRuntime", "-O3"];
 const baseline = `${out}/plain.wasm`;
 const candidate = `${out}/words.wasm`;
 const wat = `${out}/words.wat`;
 execFileSync("node_modules/.bin/asc", [...flags, "--enable", "simd", "-o", baseline]);
 execFileSync("node_modules/.bin/asc", [...flags, "--disable", "simd", "--transform", "./transform",
   "-o", candidate, "-t", wat], {
-  env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_WORD_UNARY_STREAM: "4" },
+  env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_WORD_UNARY_STREAM: "4",
+    AS_SIMD_WORD_FLOAT_STREAM: "4" },
 });
-const loops = readFileSync(wat, "utf8").match(/^ *(?:block .*UnaryStream\d+\||\(func .*UnaryStream\d+ \(param)/gm);
-assert.equal(loops?.length, Object.keys(operations).length);
+const text = readFileSync(wat, "utf8");
+const loops = kind => text.match(new RegExp(`^ *(?:block .*${kind}Stream\\d+\\||\\(func .*${kind}Stream\\d+ \\(param)`, "gm"));
+assert.equal(loops("Unary")?.length, Object.keys(operations).length);
+assert.equal(loops("Float")?.length, Object.keys(floatOperations).length);
 for (const test of ["corpora/check.mjs", "corpora/stream-order/traps.mjs"]) {
   execFileSync(process.execPath, [test, baseline, candidate], { stdio: "inherit" });
+}
+
+const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(candidate), {
+  env: { abort() { throw Error("AssemblyScript abort"); } },
+});
+const address = api.memory.grow(1) * 65536 + 1;
+const memory = new DataView(api.memory.buffer);
+const values = [0, -0, Infinity, -Infinity, NaN, 2 ** -149, -(2 ** -149), 1 - 2 ** -23, 1, 3.4028234663852886e38];
+for (const [fn, bytes, expected] of [
+  ["gainBias", 4, x => Math.fround(Math.fround(x * (1 + 2 ** -23)) - 1)],
+  ["reciprocal", 4, x => Math.fround(2 / x)],
+  ["zeroGain", 8, x => x * -0],
+]) {
+  const set = bytes === 4 ? "setFloat32" : "setFloat64";
+  const get = bytes === 4 ? "getFloat32" : "getFloat64";
+  const lanes = 32 * 16 / bytes;
+  for (let i = 0; i < lanes; ++i) memory[set](address + i * bytes, values[i % values.length], true);
+  const dst = address + 1024;
+  api[fn](dst, address, 0, 32);
+  for (let i = 0; i < lanes; ++i)
+    assert.equal(memory[get](dst + i * bytes, true), expected(memory[get](address + i * bytes, true)));
 }

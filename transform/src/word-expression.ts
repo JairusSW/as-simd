@@ -701,6 +701,10 @@ export function lowerWordExpressions(
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
   const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
+  const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
+  let streamFloatUnary = allowStream && [2, 4, 8].includes(floatUnaryWidth);
+  const floatMemoryPreset = streamArm && engine === "wago" ? "words" : "direct";
+  const pairFloatMemory = (process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] ?? floatMemoryPreset) === "words";
   let streamWindows = (windowMode === "stream" || pairedWindows || streamDefault) &&
     allowStream;
   let windows = windowMode === "1" || windowMode === "direct" ||
@@ -754,7 +758,7 @@ export function lowerWordExpressions(
         fuseStores = false;
         countWordMaps = false;
       }
-      if ((streamWindows || streamSaturation || streamUnary || streamExtrema || floatDot || binaryMorphology) && (
+      if ((streamWindows || streamSaturation || streamUnary || streamFloatUnary || streamExtrema || floatDot || binaryMorphology) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           streamMemoryNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
@@ -763,10 +767,16 @@ export function lowerWordExpressions(
         streamWindows = false;
         streamSaturation = false;
         streamUnary = false;
+        streamFloatUnary = false;
         streamExtrema = false;
         floatDot = false;
         binaryMorphology = false;
       }
+      if (streamFloatUnary && (
+        ((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
+        (node instanceof ImportStatement && (floatDotNames.has(node.namespaceName?.text ?? "") ||
+          node.declarations?.some(decl => floatDotNames.has(decl.name.text))))
+      )) streamFloatUnary = false;
       if (streamExtrema && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && ["min", "max"].includes(node.name.text)) ||
         (node instanceof ImportStatement && (["min", "max"].includes(node.namespaceName?.text ?? "") ||
@@ -1263,8 +1273,9 @@ export function lowerWordExpressions(
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
     if (binaryMorphology && statement)
       streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
-    if (streamUnary && statement)
-      streamLoops.push(...streamWordUnary(fn, prefix, unaryWidth, operation,
+    if ((streamUnary || streamFloatUnary) && statement)
+      streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
+        pairFloatMemory, operation,
         call => laneOperation(call, injected)?.[0], definitions, statement));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
     const mapStores = fuseStores || mapCounts?.size ? new Map<CallExpression, WordMapStore>() : undefined;

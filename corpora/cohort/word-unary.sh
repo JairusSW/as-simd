@@ -4,7 +4,12 @@ cd "$(dirname "$0")/../.."
 arch=$1
 action=$2
 suite=word-unary-stream
-root=build/$suite
+kind=${AS_SIMD_UNARY_KIND:-words}
+root=${AS_SIMD_UNARY_MODULES:-build/$suite}
+floatMemory=${AS_SIMD_WORD_FLOAT_STREAM_MEMORY:-direct}
+group=UnaryStream
+count=3
+if [ "$kind" = float ]; then group=FloatStream; count=2; fi
 case "$action" in
   build)
     width=${AS_SIMD_WORD_UNARY_WIDTH:-4}
@@ -15,23 +20,30 @@ case "$action" in
         source=corpora/applications/index.ts
         feature=--disable
         stream=0
+        float=0
         set -- --transform ./transform
         case "$profile" in
           plain) feature=--enable; set -- ;;
           hand) source=corpora/handwritten/index.ts; feature=--enable; set -- ;;
           auto) stream=$width ;;
         esac
+        if [ "$kind" = float ]; then float=$stream; stream=4; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNARY_STREAM="$stream" \
+          AS_SIMD_WORD_FLOAT_STREAM="$float" AS_SIMD_WORD_FLOAT_STREAM_MEMORY="$floatMemory" \
           node_modules/.bin/asc "$source" --config none "$feature" simd --exportRuntime -O3 \
             "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
         if [ "$feature" = --disable ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
         fi
       done
-      test "$(rg -c '^ *(block .*UnaryStream[0-9]+\||\(func .*UnaryStream[0-9]+ \(param)' "$out/auto.wat")" -eq 3
-      if [ "$arch" = arm64 ] && [ "$width" = 4 ]; then
+      test "$(rg -c "^ *(block .*${group}[0-9]+\||\(func .*${group}[0-9]+ \(param)" "$out/auto.wat")" -eq "$count"
+      selected=direct
+      if [ "$engine" = wago ]; then selected=words; fi
+      if [ "$arch" = arm64 ] && [ "$width" = 4 ] &&
+          { [ "$kind" = words ] || [ "$floatMemory" = "$selected" ]; }; then
         (
-          unset AS_SIMD_WORD_UNARY_STREAM
+          unset AS_SIMD_WORD_UNARY_STREAM AS_SIMD_WORD_FLOAT_STREAM_MEMORY AS_SIMD_WORD_FLOAT_STREAM
+          if [ "$kind" = words ]; then export AS_SIMD_WORD_FLOAT_STREAM=0; fi
           AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc \
             corpora/applications/index.ts --config none --disable simd --exportRuntime -O3 \
             --transform ./transform -o "$out/shipping.wasm"

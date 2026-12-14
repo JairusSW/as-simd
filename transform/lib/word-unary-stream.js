@@ -1,4 +1,4 @@
-import { CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { CallExpression, FloatLiteralExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { wordStreamLoops, wordStreamName, wordStreamSetup } from "./word-stream-loop.js";
 function integer(expr) {
     if (expr instanceof IntegerLiteralExpression)
@@ -51,19 +51,87 @@ function unaryMap(expr, prefix, vector, lane) {
     const invert = op === "ge" || op === "le";
     return { src, apply: (word) => `${prefix}.greaterThanUniformWord<${type}, ${yes(reverse)}, ${yes(invert)}>(${word}, ${bound})` };
 }
-export function streamWordUnary(fn, prefix, width, vector, lane, definitions, statement) {
+const floatOperators = { add: "+", sub: "-", mul: "*", div: "/" };
+const floatBinary = /^(add|sub|mul|div)<(f32|f64)>$/;
+function floatMap(expr, vector, lane) {
+    const outer = floatBinary.exec(lane(expr) ?? "");
+    if (!outer)
+        return;
+    const [, , type] = outer;
+    function constant(value) {
+        if (!(value instanceof CallExpression) || lane(value) !== `splat<${type}>` || value.args.length !== 1)
+            return;
+        const literal = value.args[0];
+        const negative = literal instanceof UnaryPrefixExpression && literal.operator === 82;
+        const magnitude = negative ? literal.operand : literal;
+        if (!(magnitude instanceof FloatLiteralExpression) && !(magnitude instanceof IntegerLiteralExpression))
+            return;
+        const valueNumber = magnitude instanceof FloatLiteralExpression ? magnitude.value : i64_to_f64(magnitude.value);
+        if (!Number.isFinite(valueNumber) || magnitude instanceof IntegerLiteralExpression &&
+            (!Number.isSafeInteger(valueNumber) || valueNumber > 0x7fffffff))
+            return;
+        const number = negative ? -valueNumber : valueNumber;
+        return `${type}(${Object.is(number, -0) ? "-0.0" : number})`;
+    }
+    function chain(value, depth) {
+        if (!(value instanceof CallExpression) || depth > 3)
+            return;
+        if (vector(value) === "load" && !value.typeArguments?.length && value.args.length === 1) {
+            const src = wordStreamName(value.args[0]);
+            return src ? { src, apply: word => word } : undefined;
+        }
+        const op = floatBinary.exec(lane(value) ?? "");
+        if (op?.[2] !== type || value.args.length !== 2)
+            return;
+        const left = constant(value.args[0]);
+        const right = left === undefined ? constant(value.args[1]) : undefined;
+        if (left === undefined && right === undefined)
+            return;
+        const input = chain(value.args[left === undefined ? 0 : 1], depth + 1);
+        if (!input)
+            return;
+        const symbol = floatOperators[op[1]];
+        return { src: input.src, apply: word => `(${left ?? input.apply(word)} ${symbol} ${right ?? input.apply(word)})` };
+    }
+    const result = chain(expr, 0);
+    return result && { ...result, type };
+}
+export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, vector, lane, definitions, statement) {
     const result = [];
     for (const stream of wordStreamLoops(fn, 2)) {
         const expr = stream.call.args[1];
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length || !(expr instanceof CallExpression))
             continue;
-        const map = unaryMap(expr, prefix, vector, lane);
+        const float = floatWidth ? floatMap(expr, vector, lane) : undefined;
+        const map = float ?? (wordWidth ? unaryMap(expr, prefix, vector, lane) : undefined);
         if (!map || map.src === stream.dst || !stream.cursors.includes(map.src))
             continue;
-        const name = `${prefix}UnaryStream${definitions.length}`;
-        const words = Array.from({ length: width * 2 }, (_, i) => i * 8);
-        const computes = words.map((offset, i) => `const v${i} = ${map.apply(`load<u64>(src, ${offset})`)};`);
-        const stores = words.map((offset, i) => `store<u64>(dst, v${i}, ${offset});`);
+        const apply = map.apply;
+        const width = float ? floatWidth : wordWidth;
+        const type = float?.type ?? "u64";
+        const stride = type === "f32" ? 4 : 8;
+        const name = `${prefix}${float ? "Float" : "Unary"}Stream${definitions.length}`;
+        function emit(src, dst, bytes, backwards) {
+            const computes = [];
+            const stores = [];
+            const packed = pairFloatMemory && type === "f32";
+            for (let offset = 0; offset < bytes; offset += packed ? 8 : stride) {
+                const lane = `${name}Lane${offset}`;
+                if (packed) {
+                    const raw = `${lane}Word`;
+                    computes.push(`const ${raw} = load<u64>(${src}, ${offset});`);
+                    const lo = apply(`${prefix}.float32(${raw}, 0)`);
+                    const hi = apply(`${prefix}.float32(${raw}, 32)`);
+                    computes.push(`const ${lane} = ${prefix}.packFloat32(${lo}, ${hi});`);
+                    stores.push(`store<u64>(${dst}, ${lane}, ${offset});`);
+                }
+                else {
+                    computes.push(`const ${lane} = ${apply(`load<${type}>(${src}, ${offset})`)};`);
+                    stores.push(`store<${type}>(${dst}, ${lane}, ${offset});`);
+                }
+            }
+            return [...computes, ...(backwards ? stores.reverse() : stores)].join("\n");
+        }
         definitions.push(`
       function ${name}(dst: usize, src: usize, blocks: u32): u32 {
         if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
@@ -73,15 +141,30 @@ export function streamWordUnary(fn, prefix, width, vector, lane, definitions, st
         const done = blocks & ${~(width - 1)};
         const stop = dst + (usize(done) << 4);
         while (dst != stop) {
-          ${computes.join("\n")}
-          ${stores.join("\n")}
+          ${emit("src", "dst", width * 16, false)}
           src += ${16 * width};
           dst += ${16 * width};
         }
         return done;
       }
     `);
-        result.push(wordStreamSetup(stream, [map.src], name, statement));
+        if (!float) {
+            result.push(wordStreamSetup(stream, [map.src], name, statement));
+            continue;
+        }
+        const replacement = wordStreamSetup(stream, [map.src], name, setup => statement(`{
+      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else {
+        ${setup}
+        while (${stream.blocks}--) {
+          ${emit(map.src, stream.dst, 16, true)}
+          ${map.src} += 16;
+          ${stream.dst} += 16;
+        }
+      }
+    }`));
+        replacement.setup.statements[0].ifTrue = stream.loop;
+        replacement.replace = true;
+        result.push(replacement);
     }
     return result;
 }

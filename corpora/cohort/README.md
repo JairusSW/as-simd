@@ -157,6 +157,66 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitte
 Set `AS_SIMD_WORD_UNARY_STREAM=0` to compile without the rule or
 use `2`, `4`, or `8` to select an explicit group width.
 
+### Floating-point maps with guarded scalar memory
+
+The SIMD-free ARM64 profiles also lower FP32 and FP64 maps that use
+one vector load and a short chain of adds, subtracts, multiplies, or
+divides with literal broadcasts. The fast loop checks the full spans
+once and processes four vectors per iteration. The ordered tail reads
+a full vector before touching its output, and stores the last lane
+first to preserve writes before traps. Tests cover signed zeros, NaNs,
+subnormals, and a product that must round before its following
+addition.
+
+V8 and JavaScriptCore use typed scalar loads and stores. Wago uses
+two packed 64-bit loads and stores per FP32 vector and performs the
+arithmetic in scalar FP lanes. FP64 uses typed memory. The standard
+SIMD input source is identical across the builds.
+
+At 1 MiB on M4 Max, input rates are MiB/s and multipliers compare
+with the previous SIMD-free transform. These rows use each
+runtime's selected default.
+
+| Kernel | V8 typed | JavaScriptCore typed | Wago paired |
+| --- | ---: | ---: | ---: |
+| Vector gain | 24,118 (1.46×) | 24,437 (1.30×) | 14,114 (1.21×) |
+| Vector bias | 24,316 (1.44×) | 24,431 (1.29×) | 13,166 (1.21×) |
+
+At 64 KiB the selected schedules gained 21–50%. Wago's typed
+loads and stores gained 2–4%, and the paired option was slower
+than typed memory on both JS engines at 1 MiB. The V8 TurboFan
+listing has eight GP/FP register-transfer sites per function in
+the previous lowering and zero in the typed build. These are
+static instruction counts, and the loop bodies have different
+unroll factors. The selected SIMD-free paths reached 42–52% of
+plain SIMD at 1 MiB in those captures. Both captures checked all
+24 programs on AC power with a background VM.
+[Raw samples, verified summaries, host snapshots, and code generation counts](results/arm64-word-float-stream.tar.gz).
+
+```sh
+npm run build:transform
+wago=build/word-unary-stream/wago-build/wago
+sh corpora/json-as/digit-runs/build-wago.sh build/word-unary-stream/wago-build
+export AS_SIMD_UNARY_KIND=float
+for mode in direct words; do
+  root=build/word-float-stream
+  if [ "$mode" = words ]; then root=build/word-float-pairs; fi
+  AS_SIMD_UNARY_MODULES="$root" AS_SIMD_WORD_FLOAT_STREAM_MEMORY="$mode" \
+    sh corpora/cohort/word-unary.sh arm64 build
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar FP stream schedules' -- sh -eu -c '
+  for root in build/word-float-stream build/word-float-pairs; do
+    export AS_SIMD_UNARY_MODULES="$root" AS_SIMD_BUFFER_PHASE=0
+    sh corpora/cohort/word-unary.sh arm64 measure build/twitter.min.json "$1"
+    node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+  done
+' sh "$wago"
+```
+
+Set `AS_SIMD_WORD_FLOAT_STREAM=0` to disable the floating-point
+rule. Use `AS_SIMD_WORD_FLOAT_STREAM_MEMORY=direct` or `words` to
+override the FP32 memory schedule.
+
 ## Rebuild and replay at `8dbaed9b`
 
 The five portable ARM64 modules reproduced the archived binaries byte

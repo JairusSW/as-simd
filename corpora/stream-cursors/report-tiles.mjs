@@ -217,7 +217,8 @@ for (const file of readdirSync(receipts)) {
   const fingerprintRoot = rotatedFingerprint ? process.env.AS_SIMD_ROTATED_FINGERPRINT_ROOT : undefined;
   const extremaRoot = suite.startsWith("horizontal-extrema") && process.env.AS_SIMD_EXTREMA_INDEXED === "1"
     ? join("build", suite + "-indexed") : undefined;
-  const compareRoot = ternaryRoot ?? fingerprintRoot ?? extremaRoot;
+  const unaryRoot = wordUnary ? process.env.AS_SIMD_UNARY_MODULES : undefined;
+  const compareRoot = ternaryRoot ?? fingerprintRoot ?? extremaRoot ?? unaryRoot;
   const dir = mixed ? join("build/alu-mix/two-source", arch, engine) : compareRoot ? join(compareRoot, arch, engine) :
     byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
     bufferPreset ? join("build", suite.slice(0, -"-preset".length), "preset") :
