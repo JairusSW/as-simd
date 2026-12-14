@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 const [build, receipts, input, revision] = process.argv.slice(2);
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const names = ["plain", "control", "hand", "simd", "mixed"];
+const names = process.env.AS_SIMD_COMPARE_PROFILES?.split(" ") ?? ["plain", "control", "hand", "simd", "mixed"];
+assert.deepEqual(names.slice(0, 3), ["plain", "control", "hand"]);
 const hashes = names.map(name => digest(join(build, name + ".wasm")));
 const payloadHash = digest(input);
 const records = path => readFileSync(path, "utf8").trim().split("\n").map(JSON.parse);

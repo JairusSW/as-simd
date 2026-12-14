@@ -11,7 +11,7 @@ const source = readFileSync(inputPath);
 const host = hostSnapshot();
 const input = Buffer.alloc(1048576);
 for (let i = 0; i < input.length; i += source.length) input.set(source.subarray(0, input.length - i), i);
-const profiles = ["plain", "control", "hand", "simd", "mixed"];
+const profiles = process.env.AS_SIMD_COMPARE_PROFILES?.split(" ") ?? ["plain", "control", "hand", "simd", "mixed"];
 const variants = [];
 for (const name of profiles) {
   const bytes = readFileSync(root + "/" + name + ".wasm");
@@ -38,7 +38,7 @@ for (const bytes of [64, 65536, 1048576]) {
       for (const run of runs) assert.equal(run(), want);
       const samples = variants.map(() => []);
       for (let round = -3; round < 9; ++round) {
-        const permutation = variants.map((_, i) => (i + round + 5) % variants.length);
+        const permutation = variants.map((_, i) => (i + round + variants.length) % variants.length);
         if (order === "reverse") permutation.reverse();
         for (const i of permutation) {
           const start = performance.now();

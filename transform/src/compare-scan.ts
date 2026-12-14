@@ -14,8 +14,10 @@ const comparisons = new Map([
   [b.XorVec128, 0],
 ]);
 
+export type CompareScanSchedule = "simd" | "mixed" | "offset" | "end-index";
+
 /** Compare four blocks before extracting a lane mask to locate a mismatch. */
-export function groupCompareScan(m: b.Module, expr: number, mixed: boolean): number {
+export function groupCompareScan(m: b.Module, func: number, expr: number, schedule: CompareScanSchedule): number {
   const loop = as<b.LoopInfo>(expr, b.LoopId);
   if (!loop || loop.type !== b.none) return expr;
   const guard = as<b.IfInfo>(loop.body, b.IfId);
@@ -79,14 +81,24 @@ export function groupCompareScan(m: b.Module, expr: number, mixed: boolean): num
   if (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) || m.getMemoryInfo().shared) return expr;
 
   type Stream = NonNullable<ReturnType<typeof address>>;
-  const vector = ({ load, at }: Stream, offset: number) =>
-    m.v128.load(at + offset, load.align, m.copyExpression(load.ptr));
-  const word = ({ load, at }: Stream, offset: number) =>
-    m.i64.load(at + offset, Math.min(load.align, 8), m.copyExpression(load.ptr));
+  const dual = advanced.size === 2;
+  const offset = dual && schedule === "offset";
+  const endRelative = dual && schedule === "end-index";
+  const position = offset || endRelative ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
+  const other = left.direct === cursor ? right.direct : left.direct;
+  function pointer(stream: Stream) {
+    if (position === undefined || stream.direct === undefined) return m.copyExpression(stream.load.ptr);
+    if (endRelative) return m.i32.add(get(stream.direct), get(position));
+    return stream.direct === cursor ? get(cursor) : m.i32.add(get(cursor), get(position));
+  }
+  const vector = (stream: Stream, offset: number) =>
+    m.v128.load(stream.at + offset, stream.load.align, pointer(stream));
+  const word = (stream: Stream, offset: number) =>
+    m.i64.load(stream.at + offset, Math.min(stream.load.align, 8), pointer(stream));
   const xorVector = (offset: number) => m.v128.xor(vector(left, offset), vector(right, offset));
   const xorWord = (offset: number) => m.i64.xor(word(left, offset), word(right, offset));
   const low = m.v128.or(xorVector(0), xorVector(16));
-  const clean = mixed
+  const clean = schedule === "mixed"
     ? m.i32.eqz(m.i32.or(m.v128.any_true(low), m.i64.ne(
         m.i64.or(m.i64.or(xorWord(32), xorWord(40)), m.i64.or(xorWord(48), xorWord(56))),
         m.i64.const(0))))
@@ -102,9 +114,41 @@ export function groupCompareScan(m: b.Module, expr: number, mixed: boolean): num
   // mismatch there can return even when a later block would trap.
   const first = [m.copyExpression(check), ...tail.map(step => m.copyExpression(step))];
   const label = loop.name + "-as-simd-compare";
-  const updates = [...advanced].map(index => advanceBy(index, span));
-  if (saved) updates.push(m.local.set(saved.index, m.i32.const(0)));
-  const run = m.if(m.i32.and(fits(left), fits(right)),
-    m.loop(label, m.if(enough(span), m.if(clean, m.block(null, [...updates, m.br(label)])))));
+  const maskUpdate = saved ? [m.local.set(saved.index, m.i32.const(0))] : [];
+  let grouped: number;
+  if (endRelative && position !== undefined) {
+    // A negative index walks both inputs up to the same complete-group
+    // boundary. It stops at zero, or still points at the mismatching
+    // group when the loop exits early.
+    const rounded = m.i32.and(m.i32.sub(get(end), get(cursor)), m.i32.const(-span));
+    const seed = m.local.set(position, m.i32.sub(m.i32.const(0), rounded));
+    const indices = [...advanced];
+    const move = (index: number, op: "add" | "sub") =>
+      m.local.set(index, m.i32[op](get(index), get(position)));
+    grouped = m.block(null, [
+      seed,
+      ...indices.map(index => move(index, "sub")),
+      m.loop(label, m.if(clean, m.block(null, [...maskUpdate,
+        m.br(label, m.local.tee(position, m.i32.add(get(position), m.i32.const(span)), b.i32)),
+      ]))),
+      ...indices.map(index => move(index, "add")),
+    ]);
+  } else {
+    const pointers = offset ? [cursor] : [...advanced];
+    const updates = [...pointers.map(index => advanceBy(index, span)), ...maskUpdate];
+    grouped = m.loop(label, m.if(enough(span), m.if(clean, m.block(null, [...updates, m.br(label)]))));
+    if (offset && position !== undefined && other !== undefined) {
+      grouped = m.block(null, [
+        m.local.set(position, m.i32.sub(get(other), get(cursor))),
+        grouped,
+        m.local.set(other, m.i32.add(get(cursor), get(position))),
+      ]);
+    }
+  }
+  const run = m.if(m.i32.and(fits(left), fits(right)), grouped);
   return m.block(null, [m.if(range, m.block(null, [...first, run])), expr]);
 }
+
+const raw = b as unknown as {
+  _BinaryenFunctionAddVar(func: number, type: number): number;
+};

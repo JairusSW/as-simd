@@ -80,14 +80,15 @@ export class VectorOptimizer extends ExpressionRewriter {
     super(module);
     this.loops = new VectorLoopUnroller(module, speedBuild);
     const target = simdTarget();
-    this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? "simd" : undefined);
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const armCompareScans = engine === "wago" ? "end-index" : "simd";
+    this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? armCompareScans : undefined);
     const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
     const unsigned = process.env["AS_SIMD_UNSIGNED_RANGES"];
-    const tunedUnsigned = target === "x64" || (target === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago");
+    const tunedUnsigned = target === "x64" || (target === "arm64" && engine === "wago");
     this.vectorRanges = (ranges ?? (target === "x64" && speedBuild ? "1" : "0")) === "1";
     this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
       unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
-    const engine = process.env["AS_SIMD_ENGINE"];
     const highMask = process.env["AS_SIMD_VECTOR_HIGH_MASK"];
     this.halfwordHighMask = highMask === undefined && speedBuild && target === "arm64" && engine === "jsc";
     this.vectorHighMask = this.halfwordHighMask || highMask === "compare" ? "compare" :
@@ -515,8 +516,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.wordRecurrences) rewritten = lowerWordRecurrences(this.module, this.currentFunction, expr);
         if (rewritten !== expr) break;
-        if (this.compareScans === "simd" || this.compareScans === "mixed")
-          rewritten = groupCompareScan(this.module, expr, this.compareScans === "mixed");
+        if (this.compareScans === "simd" || this.compareScans === "mixed" ||
+            this.compareScans === "offset" || this.compareScans === "end-index")
+          rewritten = groupCompareScan(this.module, this.currentFunction, expr, this.compareScans);
         if (rewritten === expr && this.scan) rewritten = groupFirstMatch(this.module, expr);
         if (rewritten === expr && this.asciiRuns) {
           rewritten = groupAsciiRuns(this.module, this.currentFunction, expr);

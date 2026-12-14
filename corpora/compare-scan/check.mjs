@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 
 const kernels = [["commonPrefix", 1], ["commonUtf16", 2], ["unchangedRecords", 16]];
 const wasmDir = process.argv[2] ?? "build/compare-scan";
-for (const profile of ["plain", "control", "hand", "simd", "mixed"]) {
+const profiles = process.env.AS_SIMD_COMPARE_PROFILES?.split(" ") ?? ["plain", "control", "hand", "simd", "mixed"];
+for (const profile of profiles) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(wasmDir + "/" + profile + ".wasm"), {
     env: { abort() { throw new Error("AssemblyScript abort"); } },
   });

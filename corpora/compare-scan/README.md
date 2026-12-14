@@ -41,12 +41,44 @@ The capture checks 64-byte, 64 KiB, and 1 MiB inputs, with the mismatch
 at the start, at the midpoint, or absent. The correctness fixture
 covers every mismatch position in each test span, overlapping and
 unaligned inputs, live mismatches before an inaccessible page, and
-trap order. The build validates all modules. The ARM64 default build
-matches the measured SIMD profile byte for byte.
+trap order. The build validates all modules. The ARM64 V8 and
+JavaScriptCore schedule uses the measured SIMD grouping.
 The existing 24-program cohort also passed its output checks. Its three
 ARM64 native SIMD modules were byte-identical with this pass enabled and
 disabled.
 [Raw samples, rates, and host snapshots](arm64-samples.tar.gz).
+
+## End-relative indexing on Wago
+
+For scans with two advancing pointers, the ARM64 Wago profile advances
+both bases to the end of the complete groups and walks them with one
+negative byte index. A zero index finishes the bulk loop. At a mismatch,
+the index restores both pointers to the first block of the mismatching
+group so the original loop can locate the exact byte or record.
+
+On M4 Max with matching 1 MiB buffers, the Wago UTF-16 scan reached
+50,384 MiB/s and the record scan reached 49,403 MiB/s. They were
+1.20× and 1.21× the previous grouped schedule, and 1.01× and 1.00×
+handwritten SIMD. At 64 KiB they gained 32% and 37% over the previous
+schedule. The byte-prefix scan continued to use its shared byte index.
+Wago cases with 64-byte spans or a mismatch in the first block ran
+within about 1% of the previous schedule.
+
+The `offset` experiment keeps one pointer live and reconstructs the
+other from a fixed delta. It gained about 5% on the two 1 MiB Wago
+cases. On V8 and JavaScriptCore, changing the two-pointer schedule
+generally yielded small changes, so their defaults stay as measured
+above.
+[Cursor comparison samples and rates](arm64-cursor-samples.tar.gz).
+
+Use `AS_SIMD_COMPARE_SCANS=simd` on ARM64 Wago to select the earlier
+schedule, or `end-index` to test the end-relative schedule on another
+runtime. The corpus uses the same three AssemblyScript exports. Its
+additional live-address test checks both pointers after the bulk loop
+and after a mismatch, including partial final groups. The default Wago
+build matches the measured end-relative module byte for byte. All five
+modules in the existing ARM64 24-program cohort remained byte-identical
+after selecting the new Wago schedule.
 
 ## Reproduction
 
@@ -62,3 +94,8 @@ sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/compare-sc
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: compare mismatch scans' -- \
   sh corpora/compare-scan/measure.sh "$out/twitter.min.json" "$out/results" "$out/wago-build/wago" "$rev"
 ```
+
+For the cursor comparison, run `node corpora/compare-scan/check-live.mjs`
+and repeat the measurement command with
+`AS_SIMD_COMPARE_PROFILES='plain control hand simd offset end-index'`
+in the environment and a different receipt directory.

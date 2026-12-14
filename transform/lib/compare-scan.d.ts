@@ -1,2 +1,3 @@
 import b from "assemblyscript/binaryen";
-export declare function groupCompareScan(m: b.Module, expr: number, mixed: boolean): number;
+export type CompareScanSchedule = "simd" | "mixed" | "offset" | "end-index";
+export declare function groupCompareScan(m: b.Module, func: number, expr: number, schedule: CompareScanSchedule): number;

@@ -623,7 +623,7 @@ The [runnable corpus](corpora/README.md) includes 24 kernels, handwritten schedu
 
 For a same-host build, set `AS_SIMD_TARGET=native` to select the architecture of the process running the compiler. An x64 process selects the x64 profile and an ARM64 process selects the ARM64 profile. Leave the target unset for a portable deployment, or specify the deployment architecture when cross-compiling.
 
-The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four blocks at a time and uses the original loop to locate the exact mismatch. Set `AS_SIMD_COMPARE_SCANS=0` to disable the pass. [Mismatch scan benchmarks](corpora/compare-scan).
+The ARM64 speed profile groups two-input SIMD mismatch scans. It tests four blocks at a time and uses the original loop to locate the exact mismatch. On Wago, one end-relative byte index drives eligible two-pointer loops. Set `AS_SIMD_COMPARE_SCANS=0` to disable the pass. [Mismatch scan benchmarks](corpora/compare-scan).
 
 The ARM64 and x64 profiles simplify packed lane equality tests consumed by a Boolean OR reduction. They retain exact masks wherever an individual lane is observable. [Byte and halfword scan throughput](corpora/packed-zero).
 

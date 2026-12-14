@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/wago-org/wago"
@@ -45,6 +46,9 @@ func main() {
 	for i := 0; i < len(payload); i += copy(payload[i:], source) {
 	}
 	names := []string{"plain", "control", "hand", "simd", "mixed"}
+	if profiles := os.Getenv("AS_SIMD_COMPARE_PROFILES"); profiles != "" {
+		names = strings.Fields(profiles)
+	}
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	instances := make([]*wago.Instance, len(names))
