@@ -1,0 +1,47 @@
+{
+  "commit": "d02f7eabdecdca7ad53e8dfc395f0279024ba252",
+  "source": "corpora/applications/buffers.ts",
+  "cpu": "Apple M4 Max",
+  "arch": "arm64",
+  "node": "v26.4.0",
+  "v8": "14.6.202.34-node.21",
+  "flags": [
+    "--no-liftoff",
+    "--no-wasm-lazy-compilation",
+    "--print-wasm-code"
+  ],
+  "profiles": [
+    {
+      "profile": "baseline",
+      "wasmSha256": "7800fc391d085ac0f8c3ca9ad7893871a78412089ddd7f411b09bdc115fd557f",
+      "kernels": {
+        "vectorGain": {
+          "gpToFloat": 4,
+          "floatToGp": 4,
+          "arithmeticInstructions": 4
+        },
+        "vectorBias": {
+          "gpToFloat": 4,
+          "floatToGp": 4,
+          "arithmeticInstructions": 4
+        }
+      }
+    },
+    {
+      "profile": "direct",
+      "wasmSha256": "989faf66cad47517165dfd4ca47509ae491f09a0b8c83372355b53eb37a8a5f0",
+      "kernels": {
+        "vectorGain": {
+          "gpToFloat": 0,
+          "floatToGp": 0,
+          "arithmeticInstructions": 16
+        },
+        "vectorBias": {
+          "gpToFloat": 0,
+          "floatToGp": 0,
+          "arithmeticInstructions": 16
+        }
+      }
+    }
+  ]
+}

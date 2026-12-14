@@ -318,6 +318,24 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar floating-point memor
 node corpora/float-formats/report.mjs build/float-formats/signal-memory-results arm64 signal-memory
 ```
 
+For the standalone cohort's `vectorGain` and `vectorBias`, TurboFan goes
+from eight GP/FP transfers per function to zero. The direct build has
+16 static arithmetic instruction sites per function compared with four
+in the baseline, so the listings also differ in loop expansion.
+[Module hashes and instruction counts](results/arm64-cohort-float-map-codegen.json).
+
+```sh
+out=build/float-standalone-maps
+mkdir -p "$out"
+unset AS_SIMD_WORD_FLOAT_LANES
+for profile in baseline direct; do
+  AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=v8 AS_SIMD_WORD_FLOAT_MEMORY="$profile" \
+    node_modules/.bin/asc corpora/applications/buffers.ts --config none --disable simd \
+    -O3 --transform ./transform --exportRuntime -o "$out/$profile.wasm"
+done
+node corpora/alu-mix/native-instructions.mjs --register-transfers "$out/baseline.wasm" "$out/direct.wasm"
+```
+
 ### Staged native SIMD square roots
 
 The ARM64 speed profiles stage independent square roots in FP32
