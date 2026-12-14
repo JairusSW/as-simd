@@ -57,7 +57,7 @@ import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-c
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamWordWindows, type WordWindow } from "./word-window-stream.js";
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
-import { foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
+import { foldWordExtremaThresholds, foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
 import { fuseWordBiasMaps } from "./word-bias-map.js";
 import { wordStreamName } from "./word-stream-loop.js";
@@ -740,7 +740,9 @@ export function lowerWordExpressions(
     /\b(?:i64x2\.replace_lane\s*\(|v128\.replace_lane\s*<\s*[iu]64\s*>)/.test(source.text);
   const unsignedLocals = speedBuild && !observableScratch &&
     process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined && process.env["AS_SIMD_WORD_UNSIGNED_GENERICS"] !== "0" &&
-    /\bv128\.(?:abs|add|sub|mul|neg|eq|ne|popcnt)\s*<\s*u(?:8|16|32|64)\s*>/.test(source.text);
+    (/\bv128\.(?:abs|add|sub|mul|neg|eq|ne|popcnt)\s*<\s*u(?:8|16|32|64)\s*>/.test(source.text) ||
+      (process.env["AS_SIMD_WORD_ORDERED_GENERICS"] !== "0" &&
+        /\bv128\.(?:min|max|lt|le|gt|ge)\s*<\s*u(?:8|16|32)\s*>/.test(source.text)));
   const wordStateProfile = (setting: string) => wordProfileEnabled(setting) ||
     (packedStateDefaults && process.env[setting] === undefined);
   const generalRangeOption = process.env["AS_SIMD_GENERAL_WORD_RANGES"];
@@ -1181,6 +1183,8 @@ export function lowerWordExpressions(
     process.env["AS_SIMD_WORD_CONDITIONAL_STORES"] !== "0";
   const splitConditionalLocals = !observableScratch && !!statement && speedBuild &&
     source.text.includes("?") && localsMode !== "0" && process.env["AS_SIMD_WORD_CONDITIONAL_LOCALS"] !== "0";
+  const foldExtremaThreshold = speedBuild && !observableScratch && process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0" &&
+    /\b(?:v128|i8x16|i16x8|i32x4)\s*\.\s*(?:min|max)\b|\bi(?:8x16|16x8|32x4)\s*\.\s*(?:min|max)_[su]\b/.test(source.text);
   for (const fn of functions) {
     let packedSumLocals = false;
     if (wideningHelpers && statement && localsMode === undefined && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
@@ -1199,6 +1203,7 @@ export function lowerWordExpressions(
     }
     const scalarReads = profileScalarReads || packedSumLocals;
     if (splitConditionalStores) splitConditionalWordStores(fn, prefix, laneCall, vectorHelpers);
+    if (foldExtremaThreshold) foldWordExtremaThresholds(fn, laneMethod);
     if (foldSaturatedThreshold) foldWordSaturatedThresholds(fn, laneMethod);
     if (foldSaturatedBias) foldWordSaturatedBiases(fn, laneMethod);
     if (foldNibblePopcount)

@@ -19,6 +19,7 @@ import { fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { foldSaturatedThreshold } from "./saturated-threshold.js";
+import { foldExtremaThreshold } from "./extrema-threshold.js";
 import { foldSaturatedBias } from "./saturated-bias.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
@@ -214,6 +215,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
     saturatedThreshold = process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
+    extremaThreshold = process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0";
     saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     narrowPack = process.env["AS_SIMD_NARROW_PACK"];
@@ -429,6 +431,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.extremaThreshold && b.getExpressionType(expr) === b.v128) {
+                    rewritten = foldExtremaThreshold(this.module, expr);
+                    if (rewritten !== expr)
+                        break;
+                }
                 if (this.saturatedThreshold) {
                     rewritten = foldSaturatedThreshold(this.module, expr);
                     if (rewritten !== expr)

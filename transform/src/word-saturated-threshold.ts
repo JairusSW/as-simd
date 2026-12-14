@@ -1,9 +1,10 @@
 import {
-  AssertionExpression, CallExpression, Expression, FunctionDeclaration, Node, PropertyAccessExpression, Token,
+  AssertionExpression, CallExpression, Expression, FunctionDeclaration, IntegerLiteralExpression, Node,
+  PropertyAccessExpression, Token, UnaryPrefixExpression,
 } from "assemblyscript/dist/assemblyscript.js";
 import { magnitudeThreshold, saturatedDifferenceRelation, translateSaturatedThreshold, type SaturatedRelation } from "./saturated-threshold.js";
 import { simpleType, walk } from "./source-tree.js";
-import { signedDotLiteral } from "./word-halfword-dot.js";
+import { irrelevantExtremumBound } from "./extrema-threshold.js";
 
 export function wordBiasLiteral(expr: Expression, width: number, method: (call: CallExpression) => string | undefined) {
   if (!(expr instanceof CallExpression) || expr.args.length !== 1) return;
@@ -11,13 +12,47 @@ export function wordBiasLiteral(expr: Expression, width: number, method: (call: 
   if (splatMethod !== `splat<i${width}>` && splatMethod !== `splat<u${width}>`) return;
   const arg = expr.args[0];
   const type = splatMethod.slice(6, -1);
-  if (arg instanceof AssertionExpression && simpleType(arg.toType ?? undefined, type))
-    return signedDotLiteral(arg.expression);
-  const literal = signedDotLiteral(arg);
+  const asserted = arg instanceof AssertionExpression && simpleType(arg.toType ?? undefined, type);
+  const input = asserted ? arg.expression : arg;
+  const negative = input instanceof UnaryPrefixExpression && input.operator === Token.Minus;
+  const node = negative ? input.operand : input;
+  if (!(node instanceof IntegerLiteralExpression)) return;
+  const literal = i64_to_f64(node.value) * (negative ? -1 : 1);
+  if (asserted) return literal >= -0x80000000 && literal <= 0xffffffff ? literal : undefined;
   const signed = type.startsWith("i");
   const magnitude = 2 ** (signed ? width - 1 : width);
   const minimum = signed ? -magnitude : 0;
-  return literal !== undefined && literal >= minimum && literal < magnitude ? literal : undefined;
+  return literal >= minimum && literal < magnitude ? literal : undefined;
+}
+
+export function foldWordExtremaThresholds(fn: FunctionDeclaration,
+  method: (call: CallExpression) => string | undefined): void {
+  if (!fn.body) return;
+  walk(fn.body, node => {
+    if (!(node instanceof CallExpression) || node.args.length !== 2) return;
+    const cmp = /^(gt|ge|lt|le)<([iu])(8|16|32)>$/.exec(method(node) ?? "");
+    if (!cmp) return;
+    const relation = cmp[1] as "lt" | "le" | "gt" | "ge";
+    const bits = Number(cmp[3]) as 8 | 16 | 32;
+    const splat = (expr: Expression) => wordBiasLiteral(expr, bits, method);
+    const right = splat(node.args[1]);
+    const cutoff = right ?? splat(node.args[0]);
+    if (cutoff === undefined) return;
+    const reversed = right === undefined;
+    const side = reversed ? 1 : 0;
+    const type = `${cmp[2]}${bits}`;
+    let value = node.args[side];
+    while (value instanceof CallExpression && value.args.length === 2) {
+      const lane = method(value);
+      const maximum = lane === `max<${type}>`;
+      if (!maximum && lane !== `min<${type}>`) break;
+      const literal = splat(value.args[1]);
+      const bound = literal ?? splat(value.args[0]);
+      if (bound === undefined || !irrelevantExtremumBound(bits, cmp[2] === "i", maximum, relation, reversed, bound, cutoff)) break;
+      value = value.args[literal === undefined ? 1 : 0];
+    }
+    node.args[side] = value;
+  });
 }
 
 function foldDifference(node: CallExpression, input: Expression, cutoff: number, width: string,

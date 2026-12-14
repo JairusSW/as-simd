@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "../lib/vector-reduction.js";
+import { foldExtremaThreshold } from "../lib/extrema-threshold.js";
 
 function rewrite(a, c, mask, expected, maskedExpected = expected) {
   const m = b.parseText(`(module (func $clamp (param v128 v128) (result v128)
@@ -48,6 +49,30 @@ rewrite(a, c, `(i16x8.sub_sat_u ${a} ${c})`, null);
 rewrite(a, c, `(i8x16.gt_u ${a} ${a})`, null);
 
 const splat = (lanes, count, value) => `(v128.const ${lanes}${(" " + value).repeat(count)})`;
+for (const bits of [8, 16, 32]) {
+  const lanes = `i${bits}x${128 / bits}`;
+  const vector = value => splat(lanes, 128 / bits, value);
+  for (const sign of ["s", "u"]) for (const relation of ["lt", "le", "gt", "ge"]) {
+    const compare = { lt: (x, y) => x < y, le: (x, y) => x <= y,
+      gt: (x, y) => x > y, ge: (x, y) => x >= y }[relation];
+    const middle = sign === "s" ? 0 : 2 ** (bits - 1);
+    for (const reversed of [false, true]) for (const extrema of ["min", "max"]) {
+      for (const delta of [-1, 0, 1]) for (const boundFirst of [false, true]) {
+        const bound = middle + delta;
+        const clamp = `(${lanes}.${extrema}_${sign} ${boundFirst ? `${vector(bound)} ${a}` : `${a} ${vector(bound)}`})`;
+        const pair = reversed ? `${vector(middle)} ${clamp}` : `${clamp} ${vector(middle)}`;
+        const m = b.parseText(`(module (func $mask (param v128) (result v128) (${lanes}.${relation}_${sign} ${pair})))`);
+        const original = b.getFunctionInfo(m.getFunction("mask")).body;
+        const folded = foldExtremaThreshold(m, original);
+        const run = x => reversed ? compare(middle, x) : compare(x, middle);
+        const same = [-2, -1, 0, 1, 2].every(d => run(middle + d) === run(Math[extrema](middle + d, bound)));
+        assert.equal(folded !== original, same, `${lanes} ${sign} ${relation} ${extrema} ${delta} ${reversed}`);
+        if (same) assert.equal(b.getExpressionId(b.getExpressionInfo(folded)[reversed ? "right" : "left"]), b.LocalGetId);
+        m.dispose();
+      }
+    }
+  }
+}
 for (const [lanes, count, upper, minimum] of [
   ["i8x16", 16, 127, -128], ["i16x8", 8, 32767, -32768], ["i32x4", 4, 2147483647, -2147483648],
 ]) {
