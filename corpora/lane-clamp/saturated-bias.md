@@ -40,8 +40,10 @@ without SIMD. Against handwritten native SIMD, the fused exposure runs
 gained 7–13% and the fused DC-recovery runs gained 3–22%.
 
 The inline SIMD-free black-level and PCM-offset loops gained 2.01–3.19×
-over the rule-disabled SWAR profile. The separate SIMD-free render passes
-still use their previous lowering and show little change.
+over the rule-disabled SWAR profile. That capture used the original
+lowering for the separate SIMD-free render passes. A
+[later capture](saturated-bias-map.md) measures packed fusion for those
+passes.
 
 The machine was on AC power with an active background VM and desktop
 activity. Each pair used both module orders and 8 MiB of input per round.
