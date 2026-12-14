@@ -88,6 +88,13 @@ for (const valid of bmp ? [text, "ࠀ世界字\ud7ff\ue000\uffff".repeat(8)] : [
   run(decode, good, 19, 11);
   run(decode, good, 1, 65525);
   run(decode, good, 65536 - good.length, 1025, undefined, good.length);
+  if (entry) {
+    // The entry probe may read the first word, but the original loop still
+    // determines the trap and any writes when the declared span overruns.
+    const units = decode ? good.length : good.length / 2;
+    run(decode, good.subarray(0, 8), 65528, 1025, undefined, units + 32);
+    run(decode, good, 65536 - good.length, 1025, undefined, units + 32);
+  }
 }
 
 console.log("Packed SWAR matches stock SWAR for all supplementary points" +

@@ -8,6 +8,7 @@ import { twoByteProfiles } from "./two-byte-profiles.mjs";
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
 const swarBmpEntry = process.argv.includes("--swar-bmp-entry");
+const tunedBmpEntry = swarBmpEntry && process.argv.includes("--tuned-wago");
 const swarBmp = swarBmpEntry || process.argv.includes("--swar-bmp");
 const scalar = swarBmp || process.argv.includes("--scalar-transcode");
 const hybrid = process.argv.includes("--encode-hybrid");
@@ -43,7 +44,8 @@ const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   bmp ? ["stock", "bmp-control-wago", "bmp-hand", "bmp-auto-wago"] :
   ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
 if (split) profiles.push("group-pair-mixed-wago", "group-pair-interleave-wago");
-if (swarBmpEntry) profiles.push("scalar-bmp-entry");
+if (tunedBmpEntry) profiles.splice(2, 2, "scalar-bmp-entry");
+else if (swarBmpEntry) profiles.push("scalar-bmp-entry");
 if (encodeMasks) profiles.push("bmp-mask-hand", "bmp-mask-wago", "bmp-mask-pack-wago");
 if (bmpGroups) profiles.push("bmp-shipping-wago", "bmp-pair-wago", "bmp-quad-wago");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");

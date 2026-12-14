@@ -143,7 +143,7 @@ export default class AsSimdTransform extends Transform {
         if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
             scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] located JSON indentation ends from existing loads");
-        const utfWords = process.env["AS_SIMD_UTF_SWAR_TRANSCODE"];
+        const utfWords = process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] ?? (arm64 && engine === "wago" ? "bmp-entry" : undefined);
         if (privateMemory && !canSpecialize && speedProfile &&
             (utfWords === "1" || utfWords === "bmp" || utfWords === "bmp-entry") &&
             scheduleUtfSwarTranscode(parser, utfWords === "1" ? "supplementary" : utfWords) &&

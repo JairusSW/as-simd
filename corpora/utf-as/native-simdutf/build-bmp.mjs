@@ -7,6 +7,8 @@ const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
 const swarBmpEntry = options.includes("--swar-bmp-entry");
 const swarBmp = swarBmpEntry || options.includes("--swar-bmp");
+const tunedBmpEntry = swarBmpEntry && options.includes("--tuned-wago");
+assert.ok(!tunedBmpEntry || arch === "arm64");
 const groups = options.includes("--bmp-groups");
 const fields = options.includes("--fields");
 const probes = options.includes("--probes");
@@ -16,7 +18,7 @@ const prefix = options.includes("--two-prefix");
 const padding = options.includes("--two-padding");
 const short = two || compact || prefix || padding;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--two", "--two-compact", "--two-prefix", "--two-padding", "--swar-bmp", "--swar-bmp-entry"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--two", "--two-compact", "--two-prefix", "--two-padding", "--swar-bmp", "--swar-bmp-entry", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -37,12 +39,17 @@ if (swarBmp) {
   copyFileSync(fixture + "/batch-swar.ts", root + "/batch-swar.ts");
   const profiles = [["stock", "batch.ts", "0"], ["scalar-control", "batch-swar.ts", "0"],
     ["scalar-packed", "batch-swar.ts", "1"], ["scalar-bmp", "batch-swar.ts", "bmp"]];
-  if (swarBmpEntry) profiles.push(["scalar-bmp-entry", "batch-swar.ts", "bmp-entry"]);
+  if (tunedBmpEntry) profiles.splice(2, 2, ["scalar-bmp-entry", "batch-swar.ts", undefined]);
+  else if (swarBmpEntry) profiles.push(["scalar-bmp-entry", "batch-swar.ts", "bmp-entry"]);
   for (const [name, entry, mode] of profiles) {
     const stock = name === "stock";
     execFileSync(asc, [entry, "--config", "none", "-O3", stock ? "--enable" : "--disable", "simd", "--exportRuntime",
       ...(stock ? [] : ["--transform", transform]), "-o", root + "/" + name + ".wasm"], {
-      cwd: root, env: { ...env, AS_SIMD_UTF_SWAR_TRANSCODE: mode }, stdio: "inherit",
+      cwd: root, env: {
+        ...env,
+        ...(tunedBmpEntry && { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: "wago" }),
+        ...(mode !== undefined && { AS_SIMD_UTF_SWAR_TRANSCODE: mode }),
+      }, stdio: "inherit",
     });
   }
   assert.equal(new Set(profiles.map(([name]) => readFileSync(root + "/" + name + ".wasm").toString("base64"))).size,
