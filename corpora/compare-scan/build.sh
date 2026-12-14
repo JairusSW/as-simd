@@ -3,9 +3,11 @@ set -eu
 cd "$(dirname "$0")/../.."
 suite=${1:-default}
 out=build/compare-scan
+source=corpora/compare-scan/index.ts
 case "$suite" in
   default) ;;
   all-true) out=build/compare-scan-all-true ;;
+  constant) out=build/compare-scan-constant; source=corpora/compare-scan/constant.ts ;;
   *) exit 2 ;;
 esac
 mkdir -p "$out"
@@ -28,7 +30,7 @@ for variant in plain control hand simd mixed offset end-index auto auto-wago sha
   fi
   if [ "$suite" = all-true ]; then set -- "$@" --use COMPARE_ALL_TRUE=1; fi
   AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=$engine node_modules/.bin/asc \
-    corpora/compare-scan/index.ts --config none -O3 --enable simd --exportRuntime \
+    "$source" --config none -O3 --enable simd --exportRuntime \
     "$@" -o "$out/$variant.wasm" -t "$out/$variant.wat"
   wasm-tools validate "$out/$variant.wasm"
   case "$variant" in
@@ -38,10 +40,12 @@ for variant in plain control hand simd mixed offset end-index auto auto-wago sha
 done
 cmp "$out/simd.wasm" "$out/auto.wasm"
 cmp "$out/end-index.wasm" "$out/auto-wago.wasm"
-if [ "$suite" = all-true ]; then
+if [ "$suite" != default ]; then
   unset AS_SIMD_COMPARE_SCANS
-  AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=jsc node_modules/.bin/asc corpora/compare-scan/index.ts \
-    --config none -O3 --enable simd --exportRuntime --use COMPARE_ALL_TRUE=1 --transform ./transform \
+  set --
+  if [ "$suite" = all-true ]; then set -- --use COMPARE_ALL_TRUE=1; fi
+  AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=jsc node_modules/.bin/asc "$source" \
+    --config none -O3 --enable simd --exportRuntime "$@" --transform ./transform \
     -o "$out/auto-jsc.wasm"
   cmp "$out/auto.wasm" "$out/auto-jsc.wasm"
 fi

@@ -19,24 +19,22 @@ const allLanes = new Map([
 const equality = new Map([
   [b.EqVecI8x16, 8], [b.EqVecI16x8, 16], [b.EqVecI32x4, 32], [b.EqVecI64x2, 64],
 ]);
+const splats = new Set([b.SplatVecI8x16, b.SplatVecI16x8, b.SplatVecI32x4, b.SplatVecI64x2,
+  b.SplatVecF32x4, b.SplatVecF64x2]);
 
-function mismatchComparison(expr: number): b.BinaryInfo | undefined {
-  const test = as<b.UnaryInfo>(expr, b.UnaryId);
-  const maskWidth = test && masks.get(test.op);
-  if (test && maskWidth !== undefined) {
-    const pred = as<b.BinaryInfo>(test.value, b.BinaryId);
-    const compareWidth = pred && comparisons.get(pred.op);
-    return compareWidth !== undefined && maskWidth <= compareWidth ? pred : undefined;
+function zeroOperand(expr: number): number {
+  const unary = as<b.UnaryInfo>(expr, b.UnaryId);
+  if (unary?.op === b.EqZInt32) return unary.value;
+  const binary = as<b.BinaryInfo>(expr, b.BinaryId);
+  if (binary?.op === b.EqInt32) {
+    if (as<b.ConstInfo>(binary.right, b.ConstId)?.value === 0) return binary.left;
+    if (as<b.ConstInfo>(binary.left, b.ConstId)?.value === 0) return binary.right;
   }
-  let positive = test?.op === b.EqZInt32 ? test.value : 0;
-  if (!positive) {
-    const zero = as<b.BinaryInfo>(expr, b.BinaryId);
-    if (zero?.op === b.EqInt32) {
-      if (as<b.ConstInfo>(zero.right, b.ConstId)?.value === 0) positive = zero.left;
-      else if (as<b.ConstInfo>(zero.left, b.ConstId)?.value === 0) positive = zero.right;
-    }
-  }
-  const all = as<b.UnaryInfo>(positive, b.UnaryId);
+  return 0;
+}
+
+function allEqualComparison(expr: number): b.BinaryInfo | undefined {
+  const all = as<b.UnaryInfo>(expr, b.UnaryId);
   if (!all) return;
   const width = allLanes.get(all.op);
   if (width === undefined) return;
@@ -46,6 +44,17 @@ function mismatchComparison(expr: number): b.BinaryInfo | undefined {
   return compare && (equality.get(compare.op) ?? 0) >= width ? compare : undefined;
 }
 
+function mismatchComparison(expr: number): b.BinaryInfo | undefined {
+  const test = as<b.UnaryInfo>(expr, b.UnaryId);
+  const maskWidth = test && masks.get(test.op);
+  if (test && maskWidth !== undefined) {
+    const pred = as<b.BinaryInfo>(test.value, b.BinaryId);
+    const compareWidth = pred && comparisons.get(pred.op);
+    return compareWidth !== undefined && maskWidth <= compareWidth ? pred : undefined;
+  }
+  return allEqualComparison(zeroOperand(expr));
+}
+
 export type CompareScanSchedule = "simd" | "mixed" | "offset" | "end-index";
 
 /** Compare four blocks before extracting a lane mask to locate a mismatch. */
@@ -53,19 +62,34 @@ export function groupCompareScan(m: b.Module, func: number, expr: number, schedu
   const loop = as<b.LoopInfo>(expr, b.LoopId);
   if (!loop || loop.type !== b.none) return expr;
   const guard = as<b.IfInfo>(loop.body, b.IfId);
-  const condition = guard && as<b.BinaryInfo>(guard.condition, b.BinaryId);
-  if (!condition || guard.ifFalse || condition.op !== b.LtUInt32) return expr;
-  const cursorIndex = local(condition.left), endIndex = local(condition.right);
+  if (!guard || guard.ifFalse) return expr;
+  const positive = as<b.IfInfo>(guard.condition, b.IfId);
+  const negative = as<b.IfInfo>(zeroOperand(guard.condition), b.IfId);
+  const positiveGuard = positive && as<b.ConstInfo>(positive.ifFalse, b.ConstId)?.value === 0 ? positive : undefined;
+  const negativeGuard = negative && as<b.ConstInfo>(negative.ifFalse, b.ConstId)?.value === 1 ? negative : undefined;
+  const shortCircuit = positiveGuard ?? negativeGuard;
+  const condition = as<b.BinaryInfo>(shortCircuit?.condition ?? guard.condition, b.BinaryId);
+  if (!condition) return expr;
+  const reversed = condition.op === b.GeUInt32 || condition.op === b.GtUInt32;
+  const cursorOperand = reversed ? condition.right : condition.left;
+  const next = as<b.BinaryInfo>(cursorOperand, b.BinaryId);
+  const fullBlock = (condition.op === b.LeUInt32 || condition.op === b.GeUInt32) && next?.op === b.AddInt32 &&
+    as<b.ConstInfo>(next.right, b.ConstId)?.value === 16;
+  if (!fullBlock && (shortCircuit || (condition.op !== b.LtUInt32 && condition.op !== b.GtUInt32))) return expr;
+  const cursorIndex = local(fullBlock ? next.left : cursorOperand);
+  const endIndex = local(reversed ? condition.left : condition.right);
   if (cursorIndex === undefined || endIndex === undefined || cursorIndex === endIndex) return expr;
   const cursor: number = cursorIndex, end: number = endIndex;
 
   const work = as<b.BlockInfo>(guard.ifTrue, b.BlockId);
-  if (!work || work.children.length < 3 || work.children.length > 4) return expr;
-  const [check, ...tail] = work.children;
+  const overhead = shortCircuit ? 1 : 2;
+  if (!work || work.children.length < overhead + 1 || work.children.length > overhead + 2) return expr;
+  const tail = [...work.children];
+  const check = shortCircuit ? undefined : tail.shift();
   const retry = as<b.BreakInfo>(tail.pop()!, b.BreakId);
-  const hit = as<b.IfInfo>(check, b.IfId);
-  if (!retry || retry.name !== loop.name || retry.condition || retry.value || !hit || hit.ifFalse ||
-      !as<b.ReturnInfo>(hit.ifTrue, b.ReturnId)) return expr;
+  if (!retry || retry.name !== loop.name || retry.condition || retry.value) return expr;
+  const hit = check && as<b.IfInfo>(check, b.IfId);
+  if (!shortCircuit && (!hit || hit.ifFalse || !as<b.ReturnInfo>(hit.ifTrue, b.ReturnId))) return expr;
   const advanced = new Set<number>();
   for (const step of tail) {
     const set = as<b.LocalSetInfo>(step, b.LocalSetId);
@@ -77,9 +101,10 @@ export function groupCompareScan(m: b.Module, func: number, expr: number, schedu
   }
   if (!advanced.has(cursor)) return expr;
 
-  const saved = as<b.LocalSetInfo>(hit.condition, b.LocalSetId);
+  const mismatch = negativeGuard?.ifTrue ?? (positiveGuard ? zeroOperand(positiveGuard.ifTrue) : hit ? hit.condition : 0);
+  const saved = as<b.LocalSetInfo>(mismatch, b.LocalSetId);
   if (saved && (!saved.isTee || advanced.has(saved.index) || saved.index === end)) return expr;
-  const pred = mismatchComparison(saved?.value ?? hit.condition);
+  const pred = mismatchComparison(saved?.value ?? mismatch) ?? (positiveGuard && allEqualComparison(positiveGuard.ifTrue));
   if (!pred) return expr;
 
   const get = (i: number) => m.local.get(i, b.i32);
@@ -108,17 +133,37 @@ export function groupCompareScan(m: b.Module, func: number, expr: number, schedu
     if (base === undefined || advanced.has(base) || base === saved?.index) return;
     return { load, at, bound: m.i64.add(extended(end), extended(base)), direct, saved: savedVector };
   }
+  function invariant(expr: number): boolean {
+    const node = b.getExpressionInfo(expr);
+    if (node.id === b.ConstId) return true;
+    if (node.id === b.GlobalGetId) {
+      const global = m.getGlobal((node as b.GlobalGetInfo).name);
+      return !!global && !b.getGlobalInfo(global).mutable;
+    }
+    const index = local(expr);
+    if (index !== undefined) return !advanced.has(index) && index !== saved?.index;
+    const unary = as<b.UnaryInfo>(expr, b.UnaryId);
+    return !!unary && splats.has(unary.op) && invariant(unary.value);
+  }
   const left = address(pred.left), right = address(pred.right);
-  if (!left || !right || (advanced.size > 1 && left.direct === right.direct)) return expr;
-  if (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) || m.getMemoryInfo().shared) return expr;
+  if (!left && !right) return expr;
+  const streams = [left, right].filter(stream => stream !== undefined);
+  if (streams.length === 1) {
+    const needle = left ? pred.right : pred.left;
+    // A vector tee in the loaded operand could overwrite a local needle.
+    if (advanced.size !== 1 || (streams[0].saved !== undefined && local(needle) === streams[0].saved) ||
+        !invariant(needle)) return expr;
+  } else if (advanced.size > 1 && left?.direct === right?.direct) return expr;
+  if (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
+      m.getMemoryInfo().shared) return expr;
 
   type Stream = NonNullable<ReturnType<typeof address>>;
   const dual = advanced.size === 2;
   const offset = dual && schedule === "offset";
-  const endRelative = dual && schedule === "end-index";
+  const endRelative = schedule === "end-index" && (dual || streams.length === 1 && streams[0].direct !== undefined);
   const position = offset || endRelative ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
-  const other = left.direct === cursor ? right.direct : left.direct;
-  const captures = new Map([left, right].filter(stream => stream.saved !== undefined)
+  const other = left?.direct === cursor ? right?.direct : left?.direct;
+  const captures = new Map(streams.filter(stream => stream.saved !== undefined)
     .map(stream => [stream, raw._BinaryenFunctionAddVar(func, b.v128)]));
   function pointer(stream: Stream) {
     if (position === undefined || stream.direct === undefined) return m.copyExpression(stream.load.ptr);
@@ -132,13 +177,17 @@ export function groupCompareScan(m: b.Module, func: number, expr: number, schedu
   };
   const word = (stream: Stream, offset: number) =>
     m.i64.load(stream.at + offset, Math.min(stream.load.align, 8), pointer(stream));
-  const xorVector = (offset: number) => m.v128.xor(vector(left, offset), vector(right, offset));
-  const xorWord = (offset: number) => m.i64.xor(word(left, offset), word(right, offset));
+  const xorVector = (offset: number) => m.v128.xor(left ? vector(left, offset) : m.copyExpression(pred.left),
+    right ? vector(right, offset) : m.copyExpression(pred.right));
   const low = m.v128.or(xorVector(0), xorVector(16));
-  const clean = schedule === "mixed" && !captures.size
-    ? m.i32.eqz(m.i32.or(m.v128.any_true(low), m.i64.ne(
-      m.i64.or(m.i64.or(xorWord(32), xorWord(40)), m.i64.or(xorWord(48), xorWord(56))), m.i64.const(0))))
-    : m.i32.eqz(m.v128.any_true(m.v128.or(low, m.v128.or(xorVector(32), xorVector(48)))));
+  let clean: number;
+  if (schedule === "mixed" && left && right && !captures.size) {
+    const xorWord = (offset: number) => m.i64.xor(word(left, offset), word(right, offset));
+    clean = m.i32.eqz(m.i32.or(m.v128.any_true(low), m.i64.ne(
+      m.i64.or(m.i64.or(xorWord(32), xorWord(40)), m.i64.or(xorWord(48), xorWord(56))), m.i64.const(0))));
+  } else {
+    clean = m.i32.eqz(m.v128.any_true(m.v128.or(low, m.v128.or(xorVector(32), xorVector(48)))));
+  }
   const fits = (stream: Stream) => m.i64.le_u(
     m.i64.add(stream.bound, m.i64.const(stream.at)),
     m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)),
@@ -147,8 +196,8 @@ export function groupCompareScan(m: b.Module, func: number, expr: number, schedu
   const entrySize = span + 16;
   const range = m.i32.and(m.i32.ge_u(get(end), m.i32.const(entrySize)), enough(entrySize));
   // Evaluate the first block before inspecting bulk memory bounds. A
-  // mismatch there can return even when a later block would trap.
-  const first = [m.copyExpression(check), ...tail.map(step => m.copyExpression(step))];
+  // mismatch there avoids the bulk probe even when the span is long.
+  const first = tail.map(step => m.copyExpression(step));
   const label = loop.name + "-as-simd-compare";
   const maskUpdate = saved ? [m.local.set(saved.index, m.i32.const(0))] : [];
   // A successful group leaves the captured inputs at its final block.
@@ -184,8 +233,11 @@ export function groupCompareScan(m: b.Module, func: number, expr: number, schedu
       ]);
     }
   }
-  const run = m.if(m.i32.and(fits(left), fits(right)), grouped);
-  return m.block(null, [m.if(range, m.block(null, [...first, run])), expr]);
+  const safe = streams.map(fits).reduce((a, b) => m.i32.and(a, b));
+  const run = m.if(safe, grouped);
+  const enter = check === undefined ? m.if(m.copyExpression(guard.condition), m.block(null, [...first, run])) :
+    m.block(null, [m.copyExpression(check), ...first, run]);
+  return m.block(null, [m.if(range, enter), expr]);
 }
 
 const raw = b as unknown as {
