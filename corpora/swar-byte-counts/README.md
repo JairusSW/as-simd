@@ -356,3 +356,42 @@ node corpora/swar-byte-counts/report-reduction.mjs arm64 build/twitter.min.json
 
 For sample replay, extract `cursor-results/samples.tar.gz` and pass the
 extracted directory to the reporter after building the modules.
+
+### Independent accumulator pairs
+
+`AS_SIMD_WORD_BYTE_BANKS=2` or `4` alternates input blocks between
+two or four independent pairs of packed counters in a four-block
+loop. The predicates, loads, and batch length stay the same.
+Each byte position receives at most 128 hits in a batch, so adding
+the pairs before the horizontal sum is carry-free. One- and
+two-block loops keep their original accumulators.
+
+Paired throughput at 1 MiB relative to each ARM64 runtime's default.
+
+| Runtime | Two pairs, 11 scanners | Four pairs, 11 scanners | Two pairs, all 24 | Four pairs, all 24 |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 0.999× | 0.951× | 1.003× | 0.979× |
+| JavaScriptCore | 1.005× | 0.981× | 1.001× | 0.991× |
+| Wago | 0.989× | 0.895× | 0.995× | 0.949× |
+
+The two-pair results sit within 1.1% of the controls across the
+scanners at 1 MiB. Four pairs lost 2–11% across the scanners and
+increased the V8 module from 22,460 to 23,219 bytes. The host was on
+AC with substantial VM, Docker, and Spotlight activity. Small
+differences in this capture do not establish a speedup. Both
+schedules remain opt-in. The original, two-pair and four-pair
+binaries passed the byte oracle, full and short batch checks,
+the SIMD-free Wasm validator, and Wago output comparisons.
+[Samples, host snapshot, and reports](banks-results).
+
+```sh
+npm run build:transform
+export AS_SIMD_BYTE_REDUCTION_EXPERIMENT=banks
+runner=build/byte-batches-banks/wago-build/wago
+sh corpora/json-as/digit-runs/build-wago.sh "$(dirname "$runner")"
+sh corpora/swar-byte-counts/reduction.sh arm64 build
+sh corpora/swar-byte-counts/reduction.sh arm64 check-wago build/twitter.min.json "$runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: interleaved byte accumulators' -- \
+  sh corpora/swar-byte-counts/reduction.sh arm64 measure build/twitter.min.json "$runner"
+node corpora/swar-byte-counts/report-reduction.mjs arm64 build/twitter.min.json
+```
