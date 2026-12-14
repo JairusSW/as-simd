@@ -182,18 +182,18 @@ function widenedByteArithmetic(input) {
     }
     return b.getExpressionId(input) === b.BinaryId;
 }
-function unsignedByteSource(input) {
-    const readThroughTees = (expr) => {
-        while (b.getExpressionId(expr) === b.LocalSetId) {
-            const saved = b.getExpressionInfo(expr);
-            if (!saved.isTee || saved.type !== b.v128)
-                break;
-            expr = saved.value;
-        }
-        return expr;
-    };
+function readThroughVectorTees(expr) {
+    while (b.getExpressionId(expr) === b.LocalSetId) {
+        const saved = b.getExpressionInfo(expr);
+        if (!saved.isTee || saved.type !== b.v128)
+            break;
+        expr = saved.value;
+    }
+    return expr;
+}
+function unsignedByteInput(input) {
     for (const op of [b.ExtAddPairwiseUVecI16x8ToI32x4, b.ExtAddPairwiseUVecI8x16ToI16x8]) {
-        input = readThroughTees(input);
+        input = readThroughVectorTees(input);
         if (b.getExpressionId(input) !== b.UnaryId)
             return;
         const widen = b.getExpressionInfo(input);
@@ -201,8 +201,18 @@ function unsignedByteSource(input) {
             return;
         input = widen.value;
     }
-    input = readThroughTees(input);
-    if (b.getExpressionId(input) === b.LocalGetId && b.getExpressionType(input) === b.v128)
+    return readThroughVectorTees(input);
+}
+function pairedHalfwordDot(input) {
+    const add = b.getExpressionInfo(readThroughVectorTees(input));
+    return add.id === b.BinaryId && add.op === b.AddVecI32x4 && [add.left, add.right].every(expr => {
+        const dot = b.getExpressionInfo(readThroughVectorTees(expr));
+        return dot.id === b.BinaryId && dot.op === b.DotSVecI16x8ToVecI32x4;
+    });
+}
+function unsignedByteSource(input) {
+    input = unsignedByteInput(input) ?? 0;
+    if (input && b.getExpressionId(input) === b.LocalGetId && b.getExpressionType(input) === b.v128)
         return b.getExpressionInfo(input).index;
     return undefined;
 }
@@ -290,7 +300,12 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
             return 0;
     }
     const raw = b;
-    const mixed = mixedByteSum && updates.length > 1 && m.hasMemory() && !m.getMemoryInfo().shared &&
+    const automatic = mixedByteSum === "auto" && updates.length === 3 &&
+        updates.every(update => update.reduction === "add" && update.source.op === b.ExtractLaneVecI32x4) &&
+        updates.filter(update => unsignedByteInput(update.source.input) !== undefined).length === 2 &&
+        updates.some(update => pairedHalfwordDot(update.source.input));
+    const mixed = mixedByteSum && (mixedByteSum !== "auto" || automatic) &&
+        updates.length > 1 && m.hasMemory() && !m.getMemoryInfo().shared &&
         !(m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)) ? updates.flatMap(update => {
         if (update.reduction !== "add" || update.source.op !== b.ExtractLaneVecI32x4)
             return [];

@@ -1106,6 +1106,15 @@ Run `npm run build:transform && sh corpora/lane-clamp/build.sh` to build all var
 
 Four kernels compute the magnitude of signed samples at byte, halfword, word, and doubleword width. For a sign mask `s = x >> (width - 1)`, the integer expressions `(x ^ s) - s` and `(x + s) ^ s` implement wrapping absolute value. The transform replaces the arithmetic with the corresponding SIMD `abs` instruction. It retains any observable input assignment and any subsequent use of the sign mask. The most-negative lane keeps its original bit pattern.
 
+Comparisons against zero and the minimum signed value can test the
+original lane directly, on both native SIMD and packed words. With
+`AS_SIMD_MAGNITUDE_THRESHOLDS=range`, an interior unsigned magnitude
+comparison rotates the signed interval into one unsigned comparison.
+This includes the PCM16 clip predicate in the packed monitor. The
+qualification checks all 256 byte codes and 65,536 halfword codes for
+each applicable kernel, including signed minima and loads that trap.
+[Comparison kernels](word-lane-algebra/magnitude-threshold.ts).
+
 | Ryzen 7 7800X3D, 64 KiB | vs plain SIMD, V8 / JSC | vs handwritten abs compiled with plain ASC, V8 / JSC |
 | --- | ---: | ---: |
 | Byte gradients | 3.47× / 2.71× | 1.18× / 1.64× |
@@ -1768,6 +1777,28 @@ reloading, the transform checks that the original full-vector load
 still describes the same bytes. A preceding store or address overwrite
 invalidates that proof and leaves the sum in SIMD.
 [Offset, aliasing, and trap checks](horizontal-sum/mixed-byte-sum-check.mjs).
+
+The ARM64 JavaScriptCore profile selects this schedule by default for
+three additive reductions consisting of two unsigned byte sums and a
+pair of halfword dot products, when exactly one of the byte sums can
+reuse a proven full-width load. V8 and Wago use the SIMD schedule by
+default. The three default builds reproduce the selected measured
+modules byte for byte. Set `AS_SIMD_MIXED_BYTE_SUM=0` to disable the rule.
+
+The table reports mixed-schedule input MiB/s and the change relative to
+the all-SIMD transform. JavaScriptCore and V8 use pairs in both module
+orders. Wago rotates the schedules. The JavaScriptCore mixed schedule
+was 17–18% faster than handwritten SIMD in separate paired runs.
+The capture used an M4 Max on AC with active Spotlight indexing and
+a background virtual machine.
+[Raw samples, module hashes, and replay summaries](horizontal-sum/raster-auto-mixed-arm64.tar.gz).
+
+| Input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Map, 64 KiB | 18,772 (−4.5%) | 14,266 (+16.8%) | 10,662 (+3.0%) |
+| Map, 1 MiB | 19,189 (−4.5%) | 15,127 (+20.3%) | 11,459 (+3.5%) |
+| Dense, 64 KiB | 18,903 (−4.7%) | 14,483 (+14.9%) | 10,875 (+3.6%) |
+| Dense, 1 MiB | 18,663 (−3.7%) | 14,697 (+19.0%) | 11,774 (+5.5%) |
 
 Use `AS_SIMD_RASTER_AUTO_MIXED=early` and `root=build/raster-auto-early`
 to compare two more generated schedules. They accumulate the byte sum

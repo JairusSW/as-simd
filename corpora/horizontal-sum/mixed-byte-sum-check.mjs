@@ -53,3 +53,23 @@ for (const name of kernels) {
   }
 }
 console.log("Mixed byte sums preserve saved vectors, aliasing, and writes before traps.");
+
+const raster = "corpora/horizontal-sum/scene-schedule.ts";
+const preset = { v8: "0", jsc: "1", wago: "0" };
+for (const [engine, expected] of Object.entries(preset)) {
+  const compile = mode => {
+    const wasm = `${out}/raster-${engine}-${mode ?? "default"}.wasm`;
+    const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine };
+    if (mode === undefined) delete env.AS_SIMD_MIXED_BYTE_SUM;
+    else env.AS_SIMD_MIXED_BYTE_SUM = mode;
+    execFileSync("node_modules/.bin/asc", [
+      raster, "--config", "none", "--enable", "simd", "-O3", "--exportRuntime", "--transform", "./transform",
+      "--use", "HAND=0", "--use", "SCENE_GP_LIGHT=0", "--use", "SCENE_SKIP_EQUAL=0", "-o", wasm,
+    ], { env, stdio: "inherit" });
+    return readFileSync(wasm);
+  };
+  const automatic = compile(undefined);
+  assert.deepEqual(automatic, compile(expected), engine);
+  if (engine === "jsc") assert.notDeepEqual(automatic, compile("0"), engine);
+}
+console.log("ARM64 JavaScriptCore selects the measured mixed raster schedule. V8 and Wago select the SIMD schedule.");

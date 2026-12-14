@@ -187,24 +187,37 @@ function widenedByteArithmetic(input: number): boolean {
   return b.getExpressionId(input) === b.BinaryId;
 }
 
-function unsignedByteSource(input: number): number | undefined {
-  const readThroughTees = (expr: number): number => {
-    while (b.getExpressionId(expr) === b.LocalSetId) {
-      const saved = b.getExpressionInfo(expr) as b.LocalSetInfo;
-      if (!saved.isTee || saved.type !== b.v128) break;
-      expr = saved.value;
-    }
-    return expr;
-  };
+function readThroughVectorTees(expr: number): number {
+  while (b.getExpressionId(expr) === b.LocalSetId) {
+    const saved = b.getExpressionInfo(expr) as b.LocalSetInfo;
+    if (!saved.isTee || saved.type !== b.v128) break;
+    expr = saved.value;
+  }
+  return expr;
+}
+
+function unsignedByteInput(input: number): number | undefined {
   for (const op of [b.ExtAddPairwiseUVecI16x8ToI32x4, b.ExtAddPairwiseUVecI8x16ToI16x8]) {
-    input = readThroughTees(input);
+    input = readThroughVectorTees(input);
     if (b.getExpressionId(input) !== b.UnaryId) return;
     const widen = b.getExpressionInfo(input) as b.UnaryInfo;
     if (widen.op !== op) return;
     input = widen.value;
   }
-  input = readThroughTees(input);
-  if (b.getExpressionId(input) === b.LocalGetId && b.getExpressionType(input) === b.v128)
+  return readThroughVectorTees(input);
+}
+
+function pairedHalfwordDot(input: number): boolean {
+  const add = b.getExpressionInfo(readThroughVectorTees(input)) as b.BinaryInfo;
+  return add.id === b.BinaryId && add.op === b.AddVecI32x4 && [add.left, add.right].every(expr => {
+    const dot = b.getExpressionInfo(readThroughVectorTees(expr)) as b.BinaryInfo;
+    return dot.id === b.BinaryId && dot.op === b.DotSVecI16x8ToVecI32x4;
+  });
+}
+
+function unsignedByteSource(input: number): number | undefined {
+  input = unsignedByteInput(input) ?? 0;
+  if (input && b.getExpressionId(input) === b.LocalGetId && b.getExpressionType(input) === b.v128)
     return (b.getExpressionInfo(input) as b.LocalGetInfo).index;
   return undefined;
 }
@@ -284,7 +297,7 @@ export function deferHorizontalSum(
   body: number[],
   counter: number,
   saved: number,
-  mixedByteSum: false | "late" | "early",
+  mixedByteSum: false | "auto" | "late" | "early",
 ): number {
   if (body.length > 64) return 0;
   const updates = body.flatMap((expr, index) => {
@@ -313,9 +326,16 @@ export function deferHorizontalSum(
     _BinaryenBlockSetChildAt(block: number, index: number, value: number): void;
     _BinaryenBlockInsertChildAt(block: number, index: number, value: number): void;
   };
+  // The ARM64 JSC default is qualified for two byte sums alongside a
+  // pair of halfword dot products. One sum comes directly from memory.
+  const automatic = mixedByteSum === "auto" && updates.length === 3 &&
+    updates.every(update => update.reduction === "add" && update.source.op === b.ExtractLaneVecI32x4) &&
+    updates.filter(update => unsignedByteInput(update.source.input) !== undefined).length === 2 &&
+    updates.some(update => pairedHalfwordDot(update.source.input));
   // Leave the other reductions in SIMD and move at most one direct byte
   // sum to GP registers. Do not duplicate loads from shared memory.
-  const mixed = mixedByteSum && updates.length > 1 && m.hasMemory() && !m.getMemoryInfo().shared &&
+  const mixed = mixedByteSum && (mixedByteSum !== "auto" || automatic) &&
+    updates.length > 1 && m.hasMemory() && !m.getMemoryInfo().shared &&
     !(m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)) ? updates.flatMap(update => {
       if (update.reduction !== "add" || update.source.op !== b.ExtractLaneVecI32x4) return [];
       const vector = unsignedByteSource(update.source.input);
