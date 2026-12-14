@@ -588,16 +588,25 @@ export default class AsSimdTransform extends Transform {
                 transitions = guarded.rewrites;
             }
             const signMode = process.env["AS_SIMD_FAST_SIGN_TESTS"];
-            if (signMode && ["1", "boolean", "predicate", "lazy"].includes(signMode)) {
+            if (signMode && ["1", "boolean", "predicate", "lazy", "lazy-if"].includes(signMode)) {
                 const signs = new SignTests(module, signMode);
                 signs.run();
                 signRewrites = signs.rewrites;
             }
-            else if (tuneText && signMode === undefined) {
-                const signs = new SignTests(module, "boolean");
-                for (const fn of textFunctions)
-                    signs.runFunction(fn);
-                signRewrites = signs.rewrites;
+            else if (signMode === undefined) {
+                const engine = process.env["AS_SIMD_ENGINE"];
+                const armJs = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc");
+                if (speedBuild && armJs) {
+                    const signs = new SignTests(module, "loop-exit");
+                    signs.run();
+                    signRewrites = signs.rewrites;
+                }
+                if (tuneText) {
+                    const signs = new SignTests(module, "boolean");
+                    for (const fn of textFunctions)
+                        signs.runFunction(fn);
+                    signRewrites += signs.rewrites;
+                }
             }
         }
         let constants = 0;

@@ -4,6 +4,13 @@ A branch that asks whether a SIMD mask is zero only needs a single boolean. When
 
 The `lazy` profile also recognizes a conditional branch that saves the numerical bitmask in a local. It tests the comparison vector directly and builds the numerical bitmask only if the branch is taken. The miss path stores zero in the local. Comparisons and memory loads execute once in both profiles.
 
+ARM64 V8 and JavaScriptCore enable this lowering at `-O3` for branches
+from loops to labeled blocks. The standalone scanner's default build
+matches the measured `lazy` module byte for byte. Set
+`AS_SIMD_FAST_SIGN_TESTS=0` to build the control. The opt-in `lazy-if`
+profile extends the same lowering to ordinary `if` expressions. Both
+arms observe the original saved mask value.
+
 The UTF-8 case calls the public utf-as validator on six documents. The JSON case parses and serializes complete typed Canada, CITM Catalog and Twitter models. It starts with the four-probe window-scanning profile, then compares `predicate` and `lazy` against that same build with the sign-test rule disabled. The sources come from the existing [utf-as validator](../utf-as/validator) and [json-as model preparation](../json-as/window-scan) corpora.
 
 The standalone scanner uses a bounded UTF-16 window with its first hit at
@@ -84,3 +91,16 @@ node corpora/text-masks/report.mjs "$arch" "$payloads" "build/text-masks/$arch/r
 
 Pass `corpora/text-masks/results/$arch` as the last argument to verify
 the archived data against rebuilt modules and input hashes.
+
+For an ARM64 Wago correctness check of the scanner, build and compare
+the Wago-specific control, lazy, and default modules. The default
+matches the control.
+
+```sh
+sh corpora/text-masks/scan.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh build/text-masks/scan-wago
+node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from("a".repeat(32767) + String.fromCharCode(34), "utf16le"))' \
+  build/text-masks/arm64/quoted.utf16le
+AS_SIMD_STREAM_SWEEP_BYTES=65536 build/text-masks/scan-wago/wago build/text-masks/arm64 \
+  build/text-masks/arm64/quoted.utf16le check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 sign-scan
+```

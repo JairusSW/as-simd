@@ -4,9 +4,14 @@ export declare function shareByteThreshold(m: b.Module, func: number, first: num
 export declare class SignTests extends ExpressionRewriter {
     private readonly mode;
     rewrites: number;
+    private loopDepth;
+    private readonly blocks;
     constructor(m: b.Module, mode?: string);
     private booleanMask;
     protected visitCondition(expr: number): number;
+    protected visit(expr: number): number;
     protected rewrite(expr: number): number;
     private delayBranchMask;
+    private delayIfMask;
+    private lazyMask;
 }

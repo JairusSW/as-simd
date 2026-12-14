@@ -91,6 +91,7 @@ func main() {
 	utf16Length := len(os.Args) == 6 && (os.Args[5] == "utf16-length-group" || os.Args[5] == "utf16-length-seams" || os.Args[5] == "utf16-length-auto")
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
+	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
@@ -160,6 +161,9 @@ func main() {
 			kernels = []string{"saltedFinalize"}
 		case "ordered-streams":
 			profiles = []string{"plain", "control", "ordered4", "ordered8", "ordered16"}
+		case "sign-scan":
+			profiles = []string{"scan-control-wago", "scan-lazy-wago", "scan-default-wago"}
+			kernels = []string{"firstStringEvent"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodePackedFrame"}
@@ -892,7 +896,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || suite == "packed-saturation-stream" || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (signScan || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || suite == "packed-saturation-stream" || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" ||
 			suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -1062,6 +1066,9 @@ func main() {
 	zeroes := make([]byte, outSize)
 	for _, kernel := range kernels {
 		arguments := func(v variant) []uint64 {
+			if signScan {
+				return []uint64{v.args[1], v.args[1] + uint64(length)}
+			}
 			if jsonStructural {
 				return []uint64{v.args[1], uint64(length)}
 			}
@@ -1111,7 +1118,7 @@ func main() {
 		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
 		must(err)
 		expectedResult = slices.Clone(expectedResult)
-		if jsonStructural && expectedResult[0] != 0 {
+		if (jsonStructural || signScan) && expectedResult[0] != 0 {
 			expectedResult[0] -= native.args[1]
 		}
 		output, ok := native.instance.Read(uint32(native.args[0]), uint32(outSize))
@@ -1141,7 +1148,7 @@ func main() {
 			}
 			result, err := v.instance.Invoke(kernel, arguments(v)...)
 			must(err)
-			if jsonStructural && result[0] != 0 {
+			if (jsonStructural || signScan) && result[0] != 0 {
 				result[0] -= v.args[1]
 			}
 			got, ok := v.instance.Read(uint32(v.args[0]), uint32(outSize))

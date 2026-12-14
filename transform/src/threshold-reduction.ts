@@ -176,6 +176,8 @@ function signMask(expr: number) {
 /** Keep boolean tests in SIMD and optionally gather lane bits only on a hit. */
 export class SignTests extends ExpressionRewriter {
   rewrites = 0;
+  private loopDepth = 0;
+  private readonly blocks = new Set<string>();
 
   constructor(m: b.Module, private readonly mode = "1") {
     super(m);
@@ -187,7 +189,7 @@ export class SignTests extends ExpressionRewriter {
     const m = this.module;
     let vector = mask.node.value;
     if (this.mode === "1" || predicateWidth(vector) < mask.width) {
-      if (this.mode === "predicate" || this.mode === "lazy") return expr;
+      if (this.mode === "predicate" || this.mode === "lazy" || this.mode === "lazy-if") return expr;
       const sign = m.v128.const(
         Array.from({ length: 16 }, (_, i) => ((i + 1) % mask.width === 0 ? 128 : 0)),
       );
@@ -199,15 +201,38 @@ export class SignTests extends ExpressionRewriter {
 
   protected visitCondition(expr: number): number {
     const rewritten = super.visitCondition(expr);
-    return this.mode === "1" ? rewritten : this.booleanMask(rewritten);
+    return this.mode === "1" || this.mode === "loop-exit" ? rewritten : this.booleanMask(rewritten);
+  }
+
+  protected visit(expr: number): number {
+    if (this.mode !== "loop-exit" || !expr) return super.visit(expr);
+    const id = b.getExpressionId(expr);
+    if (id === b.LoopId) {
+      this.loopDepth++;
+      const value = super.visit(expr);
+      this.loopDepth--;
+      return value;
+    }
+    if (id === b.BlockId) {
+      const { name } = b.getExpressionInfo(expr) as b.BlockInfo;
+      if (!name) return super.visit(expr);
+      const previous = this.blocks.has(name);
+      this.blocks.add(name);
+      const value = super.visit(expr);
+      if (!previous) this.blocks.delete(name);
+      return value;
+    }
+    return super.visit(expr);
   }
 
   protected rewrite(expr: number): number {
     const id = b.getExpressionId(expr);
     let mask: number;
     let equal: boolean;
-    if (id === b.BreakId && this.mode === "lazy")
+    if (id === b.BreakId && (this.mode === "lazy" || this.mode === "lazy-if" || this.mode === "loop-exit"))
       return this.delayBranchMask(expr);
+    if (id === b.IfId && this.mode === "lazy-if") return this.delayIfMask(expr);
+    if (this.mode === "loop-exit") return expr;
     if (id === b.UnaryId) {
       const n = b.getExpressionInfo(expr) as b.UnaryInfo;
       if (n.op !== b.EqZInt32) return expr;
@@ -230,21 +255,36 @@ export class SignTests extends ExpressionRewriter {
 
   private delayBranchMask(expr: number): number {
     const branch = b.getExpressionInfo(expr) as b.BreakInfo;
-    if (branch.value || !branch.condition ||
-        b.getExpressionId(branch.condition) !== b.LocalSetId) return expr;
-    const tee = b.getExpressionInfo(branch.condition) as b.LocalSetInfo;
-    if (!tee.isTee) return expr;
+    if (branch.value || !branch.condition) return expr;
+    if (this.mode === "loop-exit" && (!this.loopDepth || !this.blocks.has(branch.name))) return expr;
+    const test = this.lazyMask(branch.condition);
+    if (!test) return expr;
+    const m = this.module;
+    return m.if(test.any, m.block(null, [test.hit, m.br(branch.name)]), test.miss);
+  }
+
+  private delayIfMask(expr: number): number {
+    const branch = b.getExpressionInfo(expr) as b.IfInfo;
+    const test = this.lazyMask(branch.condition);
+    if (!test) return expr;
+    const m = this.module;
+    return m.if(test.any, m.block(null, [test.hit, branch.ifTrue]),
+      branch.ifFalse ? m.block(null, [test.miss, branch.ifFalse]) : test.miss);
+  }
+
+  private lazyMask(condition: number) {
+    if (b.getExpressionId(condition) !== b.LocalSetId) return;
+    const tee = b.getExpressionInfo(condition) as b.LocalSetInfo;
+    if (!tee.isTee) return;
     const mask = signMask(tee.value);
-    if (!mask || predicateWidth(mask.node.value) < mask.width) return expr;
+    if (!mask || predicateWidth(mask.node.value) < mask.width) return;
 
     const m = this.module;
     const vector = raw._BinaryenFunctionAddVar(this.currentFunction, b.v128);
     const saved = m.local.tee(vector, mask.node.value, b.v128);
     raw._BinaryenUnarySetValue(tee.value, m.local.get(vector, b.v128));
     this.rewrites++;
-    // The original tee sets the local on both paths, including a miss.
-    return m.if(m.v128.any_true(saved),
-      m.block(null, [m.local.set(tee.index, tee.value), m.br(branch.name)]),
-      m.local.set(tee.index, m.i32.const(0)));
+    // The original tee sets the local before either arm can read it.
+    return { any: m.v128.any_true(saved), hit: m.local.set(tee.index, tee.value), miss: m.local.set(tee.index, m.i32.const(0)) };
   }
 }
