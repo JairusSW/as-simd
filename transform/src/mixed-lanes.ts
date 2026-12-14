@@ -307,6 +307,7 @@ export function mixedLaneStore(
     period = defaultSchedule && engine === "v8" && multiplies >= 3 ? 1 : 2;
   const armVectorStore = armRotates && rotations >= 2 && (engine === "jsc" || multiplies >= 3);
   if (armVectorStore) period = 1;
+  if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp") period = 1;
   // Compare using the vector memory path around independent GP arithmetic.
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
   const vectorLoad = memorySchedule === "load" || memorySchedule === "both";

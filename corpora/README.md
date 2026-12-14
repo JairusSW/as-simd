@@ -1189,7 +1189,25 @@ input vector once, extracts its two GP words, and packs the results
 for a vector store. Both profiles retain the original ordered tail.
 The build verifies both kinds of arithmetic in the mixed functions
 and compares overlap, unaligned input, traps, and partial writes.
-Throughput for these schedules is unmeasured.
+
+For the M4 Max capture at 1 MiB, rates are MiB/s per input span.
+V8 prefers GP loads. JavaScriptCore gains from combining the inputs
+in SIMD and writing GP results directly. Wago's two leading
+schedules trade places across buffer sizes.
+
+| Engine | Mixed schedule | Plain SIMD | Mixed | vs. unrolled SIMD | vs. all-GP bulk | vs. handwritten mix |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | GP loads | 10,330 | 21,396 | 1.91× | 1.34× | 1.32× |
+| JavaScriptCore | SIMD input combination, GP stores | 11,108 | 16,486 | 1.51× | 1.03× | 1.11× |
+| Wago | GP loads | 10,012 | 14,311 | 1.42× | 1.26× | 1.19× |
+
+The ratios use direct pairs with each control, so the JavaScript
+rates can vary by comparison. At 64 KiB V8 also reached 1.90×
+unrolled SIMD and 1.35× all-GP. JavaScriptCore's advantage over
+all-GP was 2–3% at both sizes. The machine ran on AC power
+with background VM, desktop, and occasional compiler activity.
+[Paired rates](results/arm64-mixed-two-source-inputs.jsonl),
+[raw samples and host snapshots](results/arm64-mixed-two-source-inputs.tar.gz).
 
 On M4 Max, TurboFan emitted both GP multiplication and NEON
 multiply-accumulate instructions. These are static instruction sites
@@ -1253,7 +1271,7 @@ multiply-accumulate both issue.
 Combining the inputs before extraction halves the eight lane transfers
 in the four-block Wasm loop. GP memory leads in total simulated cycles.
 Combining the vector inputs and keeping vector stores leads in the
-resource-only estimate. Both new schedules are opt-in pending hardware timing.
+resource-only estimate. The timing table above gives physical throughput.
 [Captured loops, Wasm hashes, and modeled results](alu-mix/two-source-arm64-model.json).
 [LLVM model assumptions](https://llvm.org/docs/CommandGuide/llvm-mca.html).
 
@@ -1269,7 +1287,8 @@ LLVM_MCA=/opt/homebrew/opt/llvm/bin/llvm-mca \
 Use `--mixed-two-source-inputs` in the timing command above to include
 the prepared-input variants. The capture also pairs the candidates with
 the previous vector-load and GP-load schedules and compares both store
-choices with the same prepared inputs.
+choices with the same prepared inputs. This mode adds unrolled SIMD
+and all-GP bulk-loop controls with the same arithmetic and unroll widths.
 
 ### Batch hash finalization on JavaScriptCore
 

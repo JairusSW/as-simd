@@ -53,7 +53,7 @@ elif [ "${1:-}" = --mixed-two-source ] || [ "${1:-}" = --mixed-two-source-inputs
   root=build/alu-mix/two-source
   profiles="hand gp-loads vector-loads gp-loads-hand vector-loads-hand"
   if [ "$suite" = mixed-two-source-inputs ]; then
-    profiles="$profiles vector-inputs inputs-gp-store vector-inputs-vs-loads inputs-vs-vector inputs-vs-gp inputs-gp-store-hand"
+    profiles="$profiles vector-inputs inputs-gp-store vector-inputs-vs-loads inputs-vs-vector inputs-vs-gp inputs-gp-store-hand vector-inputs-hand simd all-gp gp-loads-vs-simd inputs-gp-vs-simd gp-loads-vs-all inputs-gp-vs-all"
   fi
   export AS_SIMD_BUFFER_PHASE=0
 elif [ "${1:-}" = --pipeline ]; then
@@ -128,6 +128,10 @@ for size in "$@"; do
             vector-inputs-vs-loads) first=$dir/vector-loads.wasm; second=$dir/vector-inputs.wasm ;;
             inputs-vs-vector) first=$dir/vector-inputs.wasm; second=$dir/inputs-gp-store.wasm ;;
             inputs-vs-gp) first=$dir/gp-loads.wasm; second=$dir/inputs-gp-store.wasm ;;
+            gp-loads-vs-simd) first=$dir/simd.wasm; second=$dir/gp-loads.wasm ;;
+            inputs-gp-vs-simd) first=$dir/simd.wasm; second=$dir/inputs-gp-store.wasm ;;
+            gp-loads-vs-all) first=$dir/all-gp.wasm; second=$dir/gp-loads.wasm ;;
+            inputs-gp-vs-all) first=$dir/all-gp.wasm; second=$dir/inputs-gp-store.wasm ;;
           esac
         fi
         if [ "$profile" = auto-hand ]; then

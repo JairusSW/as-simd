@@ -33,7 +33,7 @@ const suiteProfiles = {
   "stream-ternary-pipeline": ["plain", "hand", "control", "fold4pipe", "fold8pipe"],
   "stream-outlined": ["control", "outline"],
   "mixed-two-source": ["plain", "hand", "gp-loads", "vector-loads"],
-  "mixed-two-source-inputs": ["plain", "hand", "gp-loads", "vector-loads", "vector-inputs", "inputs-gp-store"],
+  "mixed-two-source-inputs": ["plain", "hand", "gp-loads", "vector-loads", "vector-inputs", "inputs-gp-store", "simd", "all-gp"],
   "stream-pipeline": ["plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"],
   "stream-pipeline-compact": ["plain", "hand", "control", "pipeline4", "pipeline4c"],
   "stream-tile-preset": ["plain", "hand", "control", "auto"],
@@ -143,6 +143,13 @@ const preparedComparisons = new Map([
   ["inputs-vs-vector", ["vector-inputs", "inputs-gp-store"]],
   ["inputs-vs-gp", ["gp-loads", "inputs-gp-store"]],
   ["inputs-gp-store-hand", ["hand", "inputs-gp-store"]],
+  ["vector-inputs-hand", ["hand", "vector-inputs"]],
+  ["simd", ["plain", "simd"]],
+  ["all-gp", ["plain", "all-gp"]],
+  ["gp-loads-vs-simd", ["simd", "gp-loads"]],
+  ["inputs-gp-vs-simd", ["simd", "inputs-gp-store"]],
+  ["gp-loads-vs-all", ["all-gp", "gp-loads"]],
+  ["inputs-gp-vs-all", ["all-gp", "inputs-gp-store"]],
 ]);
 let pairs = 0;
 for (const file of readdirSync(receipts)) {

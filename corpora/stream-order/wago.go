@@ -153,7 +153,7 @@ func main() {
 		case "mixed-two-source", "mixed-two-source-inputs":
 			profiles = []string{"plain", "hand", "gp-loads", "vector-loads"}
 			if suite == "mixed-two-source-inputs" {
-				profiles = append(profiles, "vector-inputs", "inputs-gp-store")
+				profiles = append(profiles, "vector-inputs", "inputs-gp-store", "simd", "all-gp")
 			}
 			kernels = []string{"saltedFinalize"}
 		case "ordered-streams":

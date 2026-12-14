@@ -288,6 +288,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const armVectorStore = armRotates && rotations >= 2 && (engine === "jsc" || multiplies >= 3);
     if (armVectorStore)
         period = 1;
+    if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp")
+        period = 1;
     const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
     const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
     const vectorStore = memorySchedule === "store" || memorySchedule === "both";
