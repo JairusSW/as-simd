@@ -312,3 +312,47 @@ for the three-runtime sweep or `compact-wago` for the Wago default
 comparison, then run the build, check, measurement, and report
 commands above. Extract either archive and pass its `results`
 directory as the third argument to `report-reduction.mjs`.
+
+### Cursor-based batch backedges
+
+`AS_SIMD_WORD_BYTE_REDUCTION=cursor4` derives the inner backedge from
+the input pointer and an end address. The block count changes once per
+64-block batch. `cursor-compact4` also shares the batch body with the
+remainder, using the unsigned distance to the end address to decide
+whether four blocks fit. The address arithmetic retains the original
+32-bit wrapping behavior. Both schedules preserve the final
+postdecrement, and the live-state fixture verifies the final pointer
+and count across full and partial batches.
+
+These are paired throughput ratios against each runtime's existing
+ARM64 SWAR profile at 1 MiB. The scanner columns cover all 11 byte
+classifiers. The cohort columns cover all 24 programs.
+
+| Runtime | Cursor, scanners | Compact cursor, scanners | Cursor, cohort | Compact cursor, cohort |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 1.002× | 0.928× | 0.996× | 0.964× |
+| JavaScriptCore | 1.009× | 0.972× | 1.004× | 0.981× |
+| Wago | 0.933× | 0.988× | 0.969× | 0.994× |
+
+The compact variant reduced the V8 module from 22,460 to 19,631 bytes,
+with a 7.2% loss across the scanners. On Wago, forcing a noncompact
+four-block group dropped JSON escape counting to 0.67× the current
+schedule. Both candidates remain opt-in. The benchmark ran on AC
+with a background VM and indexing activity. The Wasm validator, the
+per-byte oracle, the batch-boundary checks, and the Wago output
+comparison passed. [Raw samples and reports](cursor-results).
+
+```sh
+npm run build:transform
+export AS_SIMD_BYTE_REDUCTION_EXPERIMENT=cursor
+runner=build/byte-batches-cursor/wago-build/wago
+sh corpora/json-as/digit-runs/build-wago.sh "$(dirname "$runner")"
+sh corpora/swar-byte-counts/reduction.sh arm64 build
+sh corpora/swar-byte-counts/reduction.sh arm64 check-wago build/twitter.min.json "$runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: cursor-based byte batches' -- \
+  sh corpora/swar-byte-counts/reduction.sh arm64 measure build/twitter.min.json "$runner"
+node corpora/swar-byte-counts/report-reduction.mjs arm64 build/twitter.min.json
+```
+
+For sample replay, extract `cursor-results/samples.tar.gz` and pass the
+extracted directory to the reporter after building the modules.
