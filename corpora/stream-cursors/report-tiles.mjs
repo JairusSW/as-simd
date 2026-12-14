@@ -268,7 +268,7 @@ for (const file of readdirSync(receipts)) {
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);
   if (wago) {
-    if (mixed || raster || suite === "chacha-widths" || suite === "chacha-transpose" || forwardedWindows) {
+    if (mixed || raster || unsignedGenerics || suite === "chacha-widths" || suite === "chacha-transpose" || forwardedWindows) {
       for (const order of ["forward", "reverse"]) {
         const snapshot = JSON.parse(readFileSync(join(receipts, `${arch}-${suite}-wago-${order}-${size}-host.json`), "utf8"));
         assert.ok(snapshot.cpu && Number.isFinite(Date.parse(snapshot.started)));

@@ -33,6 +33,42 @@ integer min/max against a constant splat. The resulting lane mask selects
 the bound or the input. The checks cover signed and unsigned bounds,
 both operand orders, overlap and trapping spans.
 
+### Generic unsigned lanes
+
+The SIMD-free transform keeps generic unsigned wrapping arithmetic,
+equality, population counts, and splats in packed words. The generic
+unsigned `v128.abs<T>` is an identity, matching native AssemblyScript.
+The direct fallback preserves both words, including lanes with their
+high bit set.
+
+Four ordinary AssemblyScript kernels exercise byte and PCM residuals,
+integer tag masks, and the 64-bit MurmurHash3 finalizer over independent
+words. The SIMD-free optimized builds contain no vector allocations.
+The test compares outputs across native SIMD, the previous word
+lowering, handwritten code, and the optimized lowering. It also checks
+the observable output prefix when a load or store traps.
+[AssemblyScript kernels](generic-unsigned.ts).
+
+The optimized ARM64 Wasm is byte-identical for the V8, JavaScriptCore,
+and Wago profiles. In the previous transform, each residual and tag
+loop has three allocation call sites. The fingerprint loop has
+eleven calls to an allocator or an allocating helper. The optimized
+loops have zero such calls.
+
+```sh
+npm run build:transform
+sh corpora/word-lane-algebra/generic-unsigned.sh build
+sh corpora/json-as/digit-runs/build-wago.sh build/generic-unsigned/wago-build corpora/stream-order/wago.go
+sh corpora/word-lane-algebra/generic-unsigned.sh check
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: generic unsigned SIMD and SWAR comparisons' -- \
+  sh corpora/word-lane-algebra/generic-unsigned.sh measure
+sh corpora/word-lane-algebra/generic-unsigned.sh report
+```
+
+Set `AS_SIMD_WORD_UNSIGNED_GENERICS=0` to compare with the previous
+optimizer's lowering. Both SIMD-free profiles include the unsigned
+absolute-value correctness fix.
+
 ### Accumulating packed predicates
 
 The ARM64 speed profiles for V8, JavaScriptCore, and Wago fuse wrapping
