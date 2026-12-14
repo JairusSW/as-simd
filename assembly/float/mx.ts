@@ -269,6 +269,17 @@ export function decodeMX(
   return f64(sum) * reinterpret<f64>(u64(exponent) << 52);
 }
 
+@inline function scaledFP4Block(a: usize, b: usize, exponent: u32): f64 {
+  if (isDefined(AS_SIMD_MX_FP4_SCALE) && AS_SIMD_MX_FP4_SCALE != 0)
+    return scaleFP4QuarterUnits(dotFP4BlockQuarterUnits(a, b), exponent + 767);
+  return f64(dotFP4Block(a, b)) * reinterpret<f64>(u64(exponent + 769) << 52);
+}
+
+@inline function fp4ScalePair(total: f64, a: usize, b: usize, left: u32, right: u32): f64 {
+  total += scaledFP4Block(a, b, (left & 255) + (right & 255));
+  return total + scaledFP4Block(a + 16, b + 16, (left >> 8) + (right >> 8));
+}
+
 /** Sum scaled MX block products in FP64, then round the final result to FP32. */
 @inline export function dotMX(
   a: usize, aScales: usize, b: usize, bScales: usize, blocks: usize,
@@ -277,7 +288,28 @@ export function decodeMX(
   const aStride = mxBlockBytes(aFormat), bStride = mxBlockBytes(bFormat);
   const aTable = dotTable(aFormat), bTable = aFormat == bFormat ? aTable : dotTable(bFormat);
   let total: f64 = 0;
-  for (let i: usize = 0; i < blocks; ++i) {
+  let i: usize = 0;
+  if (isDefined(AS_SIMD_MX_FP4_GROUP) && AS_SIMD_MX_FP4_GROUP != 0 &&
+      sizeof<usize>() == 4 && !ASC_FEATURE_THREADS &&
+      aFormat == FloatFormat.E2M1 && bFormat == FloatFormat.E2M1) {
+    const width: usize = AS_SIMD_MX_FP4_GROUP == 4 ? 4 : 2;
+    const memoryBytes = u64(memory.size()) << 16;
+    if (u64(aScales) + blocks <= memoryBytes && u64(bScales) + blocks <= memoryBytes) {
+      for (; blocks - i >= width; i += width) {
+        const left = width == 4 ? load<u32>(aScales + i) : u32(load<u16>(aScales + i));
+        const right = width == 4 ? load<u32>(bScales + i) : u32(load<u16>(bScales + i));
+        // A set high bit in a complemented byte's zero test signals a scale
+        // of 255. Resume the original order for NaNs and any preceding traps.
+        const nan = ((~left - 0x01010101) & left) | ((~right - 0x01010101) & right);
+        if (nan & 0x80808080) break;
+        total = fp4ScalePair(total, a, b, left & 65535, right & 65535);
+        if (width == 4) total = fp4ScalePair(total, a + 32, b + 32, left >> 16, right >> 16);
+        a += width << 4;
+        b += width << 4;
+      }
+    }
+  }
+  for (; i < blocks; ++i) {
     const left = load<u8>(aScales + i), right = load<u8>(bScales + i);
     if (left == MX_NAN || right == MX_NAN) return reinterpret<f32>(0x7fc00000);
     const fp4 = aFormat == FloatFormat.E2M1 && bFormat == FloatFormat.E2M1;

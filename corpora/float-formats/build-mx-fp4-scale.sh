@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 out=build/float-formats
 arch=${AS_SIMD_TARGET:-$(node -p 'process.arch')}
 asc=node_modules/.bin/asc
+export AS_SIMD_MX_FP4_GROUP=0
 verify_default() {
   backend=$1
   feature=$2

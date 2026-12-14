@@ -5,7 +5,7 @@ out=build/float-formats
 if [ "${1:-}" = verify-default ]; then
   root="$out/fp4-pairs-sign-fold"
   for engine in v8 jsc wago; do
-    env -u AS_SIMD_FP4_TABLE AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+    env -u AS_SIMD_FP4_TABLE AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_MX_FP4_GROUP=0 \
       node_modules/.bin/asc corpora/float-formats/bench-fp4-dot.ts --config none --disable simd \
         -O3 --transform ./transform --exportRuntime -o "$root/default-$engine.wasm"
     cmp "$root/packed.wasm" "$root/default-$engine.wasm"
@@ -16,7 +16,7 @@ build() {
   mode=$1
   entry=$2
   shift 2
-  AS_SIMD_FP4_TABLE="$mode" node_modules/.bin/asc "corpora/float-formats/$entry.ts" \
+  AS_SIMD_FP4_TABLE="$mode" AS_SIMD_MX_FP4_GROUP=0 node_modules/.bin/asc "corpora/float-formats/$entry.ts" \
     --config none --disable simd -O3 --transform ./transform --exportRuntime "$@"
 }
 for candidate in radix sign-fold; do

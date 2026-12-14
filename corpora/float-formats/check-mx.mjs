@@ -402,6 +402,8 @@ for (const path of paths) {
     [[[1, 128], [-1, 103]], Infinity],
     [[[-1, 128], [1, 103]], -Infinity],
     [[[1, 254], [-1, 254], [1, -149]], least],
+    [[[1, 200], [1, 0], [-1, 200], [1, -149]], least],
+    [[[1, 200], [1, 0], [-1, 200], [1, -149], [1, 200], [-1, 200], [1, 0], [-1, 0]], 0],
   ];
   for (const [i, aFormat] of formats.entries()) for (const [j, bFormat] of formats.entries()) {
     const lhs = new Array(32).fill(0), rhs = new Array(32).fill(0);
@@ -483,6 +485,16 @@ for (const path of paths) {
   assert.ok(Number.isNaN(api.dotMX(endOfMemory, aScales, b, bScales, 1, 0, 0)));
   raw[bScales] = 127;
   assert.throws(() => api.dotMX(endOfMemory, aScales, b, bScales, 1, 0, 0), WebAssembly.RuntimeError);
+  raw.fill(0x22, a, a + 128);
+  raw.fill(0x22, b, b + 128);
+  raw.fill(127, aScales, aScales + 8);
+  raw.fill(127, endOfMemory - 8);
+  assert.equal(api.dotMX(a, aScales, b, endOfMemory - 8, 8, 0, 0), 256);
+  raw[endOfMemory - 1] = 255;
+  assert.ok(Number.isNaN(api.dotMX(endOfMemory, aScales, b, endOfMemory - 1, 4, 0, 0)));
+  assert.throws(() => api.dotMX(endOfMemory, aScales, b, endOfMemory - 4, 4, 0, 0), WebAssembly.RuntimeError);
+  raw[endOfMemory - 4] = 255;
+  assert.ok(Number.isNaN(api.dotMX(endOfMemory, aScales, b, endOfMemory - 4, 4, 0, 0)));
   assert.throws(() => api.mxBlockBytes(5), WebAssembly.RuntimeError);
   assert.throws(() => api.mxBlockBytes(6), WebAssembly.RuntimeError);
   console.log(path + " matched all UE8M0/element pairs, both MX scaling policies, and all 25 MX floating-point dot pairs.");

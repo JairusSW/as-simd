@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+out=build/float-formats
+arch=${AS_SIMD_TARGET:-$(node -p 'process.arch')}
+asc=node_modules/.bin/asc
+build() {
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$1" AS_SIMD_MX_FP4_GROUP="$2" \
+    "$asc" "corpora/float-formats/$4.ts" --config none "$3" simd \
+    --transform ./transform --exportRuntime -O3 -o "$5"
+}
+for backend in simd swar; do
+  feature=--enable
+  validation=all,-relaxed-simd
+  if [ "$backend" = swar ]; then
+    feature=--disable
+    validation=all,-simd,-relaxed-simd
+  fi
+  if [ "${1:-}" = verify-default ]; then
+    for engine in v8 jsc wago; do
+      root="$out/fp4-pairs-mx-scale-group-$backend"
+      expected="$root-4/$engine/prior.wasm"
+      if [ "$engine" = v8 ] || { [ "$engine" = wago ] && [ "$backend" = simd ]; }; then
+        expected="$root-4/$engine/packed.wasm"
+      fi
+      env -u AS_SIMD_MX_FP4_GROUP AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" corpora/float-formats/bench-fp4-dot.ts --config none "$feature" simd \
+        --transform ./transform --exportRuntime -O3 -o "$root-4/$engine/default.wasm"
+      cmp "$expected" "$root-4/$engine/default.wasm"
+    done
+    continue
+  fi
+  for engine in v8 jsc wago; do
+    root="$out/fp4-pairs-mx-scale-group-$backend"
+    mkdir -p "$root-2/$engine" "$root-4/$engine"
+    build "$engine" 0 "$feature" bench-fp4-dot "$root-2/$engine/prior.wasm"
+    cp "$root-2/$engine/prior.wasm" "$root-4/$engine/prior.wasm"
+    for width in 2 4; do
+      dir="$root-$width/$engine"
+      build "$engine" "$width" "$feature" bench-fp4-dot "$dir/packed.wasm"
+      wasm-tools validate --features "$validation" "$dir/packed.wasm"
+      if cmp -s "$dir/prior.wasm" "$dir/packed.wasm"; then
+        echo "Expected grouped MXFP4 scales to change the $backend module for $engine" >&2
+        exit 1
+      fi
+      if [ "$engine" = jsc ] || [ "$engine" = wago ]; then
+        build "$engine" "$width" "$feature" index "$dir/check.wasm"
+        node corpora/float-formats/check-mx.mjs "$dir/check.wasm"
+      fi
+    done
+  done
+done
+if [ "${1:-}" = verify-default ]; then exit; fi
+for size in 65536 1048576; do
+  node corpora/float-formats/input.mjs "$out/fp4-pairs-input-$size.bin" fp4-pairs "$size"
+done
