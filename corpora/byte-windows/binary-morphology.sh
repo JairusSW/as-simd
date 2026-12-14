@@ -42,7 +42,7 @@ if [ "$action" = build ]; then
       esac
     done
     cmp "$dir/shared-control.wasm" "$dir/shared-two.wasm"
-    node corpora/byte-windows/check-native.mjs "$dir/native.wasm" "$dir/hand.wasm" \
+    node corpora/byte-windows/check-native.mjs "$dir/native.wasm" "$dir/hand.wasm" "$dir/control.wasm" \
       "$dir/one.wasm" "$dir/two.wasm" "$dir/four.wasm"
   done
   node --input-type=module - "$input" <<'JS'
@@ -58,6 +58,20 @@ for (let i = 0; i < image.length; ++i) {
 }
 writeFileSync(process.argv[2], image);
 JS
+  exit
+fi
+
+if [ "$action" = verify-default ]; then
+  test "$arch" = arm64
+  for engine in v8 jsc wago; do
+    dir="$root/$arch-$engine"
+    reference=four
+    if [ "$engine" = wago ]; then reference=two; fi
+    env -u AS_SIMD_WORD_BINARY_MORPHOLOGY AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      "$asc" corpora/byte-windows/binary-morphology.ts --config none --disable simd -O3 \
+      --exportRuntime --transform ./transform -o "$dir/default.wasm"
+    cmp "$dir/$reference.wasm" "$dir/default.wasm"
+  done
   exit
 fi
 

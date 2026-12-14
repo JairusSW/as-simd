@@ -628,7 +628,8 @@ export function lowerWordExpressions(
   const floatDotWidths: [number, number] = floatDotOption !== undefined ? [floatDotWidth, floatDotWidth] :
     engine === "wago" ? [4, 2] : [1, 4];
   let floatDot = allowStream && (floatDotOption === undefined ? streamArm : [1, 2, 4].includes(floatDotWidth));
-  const binaryWindow = Number(process.env["AS_SIMD_WORD_BINARY_MORPHOLOGY"] ?? "0");
+  const binaryWindow = Number(process.env["AS_SIMD_WORD_BINARY_MORPHOLOGY"] ??
+    (streamArm ? engine === "wago" ? "2" : "4" : "0"));
   let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
   let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;

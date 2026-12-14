@@ -4,6 +4,17 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const dir = "build/word-window-tests";
 mkdirSync(dir, { recursive: true });
+const binarySource = "corpora/byte-windows/binary-morphology.ts";
+const nativeBinary = dir + "/binary-native.wasm";
+const packedBinary = dir + "/binary-packed.wasm";
+const packedBinaryWat = dir + "/binary-packed.wat";
+execFileSync("node_modules/.bin/asc", [binarySource, "--config", "none", "--enable", "simd", "-O3", "-o", nativeBinary]);
+execFileSync("node_modules/.bin/asc", [binarySource, "--config", "none", "--disable", "simd", "-O3",
+  "--transform", "./transform", "-o", packedBinary, "-t", packedBinaryWat],
+{ env: { ...process.env, AS_SIMD_WORD_BINARY_MORPHOLOGY: "2" } });
+assert.equal(new Set(readFileSync(packedBinaryWat, "utf8").match(/BinaryMorphology\d+/g)).size, 2);
+execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", nativeBinary, packedBinary], { stdio: "inherit" });
+
 const source = dir + "/input.ts";
 writeFileSync(
   source,
