@@ -70,14 +70,16 @@ async function build(mode) {
   const wasm = `${dir}/${mode}.wasm`, wat = `${dir}/${mode}.wat`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" };
   delete env.AS_SIMD_WORD_FLOAT_MEMORY;
-  if (mode === "default" || mode === "direct-auto") delete env.AS_SIMD_WORD_FLOAT_LANES;
+  const profile = mode.startsWith("profile-");
+  if (profile) env.AS_SIMD_ENGINE = mode.slice("profile-".length);
+  if (profile || mode === "default" || mode === "direct-auto") delete env.AS_SIMD_WORD_FLOAT_LANES;
   else env.AS_SIMD_WORD_FLOAT_LANES = mode === "lanes" ? "1" : "0";
   if (["direct-store", "direct-memory", "observable"].includes(mode)) {
     env.AS_SIMD_WORD_FLOAT_LANES = "1";
     env.AS_SIMD_WORD_FLOAT_MEMORY = mode === "direct-store" ? "store" : "direct";
   }
   if (mode === "direct-auto") env.AS_SIMD_WORD_FLOAT_MEMORY = "direct";
-  const input = mode.startsWith("direct-") ? `${dir}/private.ts` : path;
+  const input = profile || mode.startsWith("direct-") ? `${dir}/private.ts` : path;
   execFileSync("node_modules/.bin/asc", [input, "--config", "none", "-O3", "-o", wasm, "-t", wat,
     ...(mode === "native" ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"])], {
     env,
@@ -91,11 +93,21 @@ async function build(mode) {
 writeFileSync(`${dir}/private.ts`, readFileSync(path, "utf8").replace(/^.*\btake_hi\(\).*\n/m, ""));
 const [native, packed, lanes, automatic, directStore, directMemory, directAuto, observable] = await Promise.all(
   ["native", "packed", "lanes", "default", "direct-store", "direct-memory", "direct-auto", "observable"].map(build));
+const [profileV8, profileJsc, profileWago] = await Promise.all(["profile-v8", "profile-jsc", "profile-wago"].map(build));
 const body = ({ wat }, name) => new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 const packCount = variant => (body(variant, "mix32").match(/i32\.reinterpret_f32/g) ?? []).length;
 assert.ok(packCount(packed) > packCount(lanes));
 assert.equal(body(automatic, "mix32"), body(lanes, "mix32"));
 assert.equal(body(automatic, "mix64"), body(lanes, "mix64"));
+assert.match(body(profileV8, "quantizeEnvelope32"), /f32\.store/);
+assert.doesNotMatch(body(profileV8, "quantizeEnvelope32"), /f32\.load/);
+assert.match(body(profileWago, "quantizeEnvelope32"), /f32\.load/);
+assert.doesNotMatch(body(profileJsc, "quantizeEnvelope32"), /f32\.(?:load|store)/);
+for (const profile of [profileV8, profileJsc, profileWago]) {
+  assert.match(body(profile, "gridOverlap64"), /f64\.load/);
+  assert.match(body(profile, "gridOverlap64"), /f64\.store/);
+  assert.doesNotMatch(body(profile, "gain32"), /f32\.(?:load|store)/);
+}
 assert.match(body(lanes, "mix32"), /f32\.div/);
 assert.match(body(lanes, "mix64"), /f64\.div/);
 for (const [name, bits] of [["mix32", 32], ["mix64", 64]]) {
@@ -135,7 +147,8 @@ for (const [name, bits, blocks] of [
   const width = bits / 8;
   for (let seed = 0; seed < cases.length ** 2; seed++) {
     for (const offset of [1, 17, 49]) {
-      const result = [native, packed, lanes, automatic, directStore, directMemory, directAuto].map(({ api, base }) => {
+      const result = [native, packed, lanes, automatic, directStore, directMemory, directAuto,
+        profileV8, profileJsc, profileWago].map(({ api, base }) => {
         const view = new DataView(api.memory.buffer, base);
         for (let i = 0; i < 32 / width; i++)
           view[`setFloat${bits}`](1 + i * width, cases[(seed * (i + 1) + (seed / cases.length | 0)) % cases.length], true);
@@ -198,10 +211,14 @@ for (const { api, base } of [packed, lanes, automatic, observable]) {
   assert.throws(() => api.trapAfterRoot(base + 32, base, invalid), WebAssembly.RuntimeError);
   assert.equal(BigInt.asUintN(64, api.scratch()), 0x4040000040000000n);
 }
-for (const { api, base } of [directStore, directMemory]) {
+for (const variant of [directStore, directMemory, profileV8, profileJsc, profileWago]) {
+  const { api, base } = variant;
   const data = new Uint8Array(api.memory.buffer);
   const end = data.length;
-  for (const [name, aOffset, bOffset, dstOffset] of [["mix32", 0, 0, 0], ["mix64", 0, 0, 0], ["mixOffset", 3, 5, 7]]) {
+  const selected = [["mix64", 0, 0, 0]];
+  if (variant !== profileJsc) selected.push(["mix32", 0, 0, 0]);
+  if (variant === directStore || variant === directMemory) selected.push(["mixOffset", 3, 5, 7]);
+  for (const [name, aOffset, bOffset, dstOffset] of selected) {
     if (name === "mixOffset") {
       const view = new DataView(data.buffer);
       for (let lane = 0; lane < 4; lane++) {
@@ -212,11 +229,14 @@ for (const { api, base } of [directStore, directMemory]) {
       assert.deepEqual(Array.from({ length: 4 }, (_, lane) => view.getFloat32(base + 64 + dstOffset + 4 * lane, true)),
         [0, 3, 6, 9]);
       // Each nonzero offset would wrap to address zero in a wasm32 add.
-      const before = data.slice(0, base + 96);
+      const prefix = data.slice(0, 16);
+      const dst = base + 64 + dstOffset;
+      const before = data.slice(dst, dst + 16);
       assert.throws(() => api[name](-dstOffset, base, base + 32), WebAssembly.RuntimeError);
       assert.throws(() => api[name](base + 64, -aOffset, base + 32), WebAssembly.RuntimeError);
       assert.throws(() => api[name](base + 64, base, -bOffset), WebAssembly.RuntimeError);
-      assert.deepEqual(data.slice(0, base + 96), before);
+      assert.deepEqual(data.slice(0, 16), prefix);
+      assert.deepEqual(data.slice(dst, dst + 16), before);
     }
     for (let missing = 1; missing < 16; missing++) {
       data.fill(0x6a, end - 32);
@@ -233,7 +253,7 @@ for (const bytes of [
   [0x80000000, 0xff800123, 0x7f812345, 0x00000001],
   [0xdeadbeef, 0x3f800000, 0xffc54321, 0x80000000],
 ]) {
-  const values = [native, lanes, directStore, directMemory].map(({ api, base }) => {
+  const values = [native, lanes, directStore, directMemory, profileV8, profileJsc, profileWago].map(({ api, base }) => {
     const view = new DataView(api.memory.buffer, base);
     bytes.forEach((value, lane) => view.setUint32(1 + lane * 4, value, true));
     api.mixedTypes(base + 2, base + 1);

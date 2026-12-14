@@ -7,7 +7,7 @@ out="build/float-formats/signal/$arch/$engine"
 profiles="plain direct packed auto"
 if [ "${3:-}" = memory ]; then
   out="build/float-formats/signal-memory/$arch/$engine"
-  profiles="plain auto direct-store direct-memory"
+  profiles="plain auto direct-store direct-memory default"
 fi
 mkdir -p "$out"
 for profile in $profiles; do
@@ -19,6 +19,7 @@ for profile in $profiles; do
     plain) simd=--enable; set -- ;;
     direct) optimize=0 ;;
     packed) export AS_SIMD_WORD_FLOAT_LANES=0 ;;
+    auto) export AS_SIMD_WORD_FLOAT_MEMORY=0 ;;
     direct-store) export AS_SIMD_WORD_FLOAT_MEMORY=store ;;
     direct-memory) export AS_SIMD_WORD_FLOAT_MEMORY=direct ;;
   esac

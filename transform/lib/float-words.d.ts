@@ -1,4 +1,5 @@
 type FloatLane = "f32" | "f64";
+export type FloatMemoryMode = "store" | "direct" | "profile";
 export declare function hasFloatArithmetic(source: string): boolean;
 export declare function floatOperation(method: string): {
     type: FloatLane;
@@ -15,6 +16,7 @@ export declare class FloatWords {
     reusedArithmetic: boolean;
     constructor(steps: string[], prefix: string, privateScratch?: boolean);
     get hasValues(): boolean;
+    memoryChainType(name: string, loads: ReadonlySet<string>): FloatLane | undefined;
     evaluate(type: FloatLane, operation: string, values: string[]): string;
     write(type: FloatLane, arithmetic: boolean, lane: (i: number) => string): string;
     load(ptr: string, offset: number, low: string, high: string): string;

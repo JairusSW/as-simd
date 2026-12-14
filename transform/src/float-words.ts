@@ -1,5 +1,6 @@
 type FloatLane = "f32" | "f64";
 type FloatVector = { type: FloatLane; lanes: string[]; halves: [boolean, boolean]; arithmetic: boolean };
+export type FloatMemoryMode = "store" | "direct" | "profile";
 
 const binaryOperators: ReadonlyMap<string, string> = new Map([
   ["add", "+"], ["sub", "-"], ["mul", "*"], ["div", "/"],
@@ -30,6 +31,17 @@ export class FloatWords {
   constructor(private readonly steps: string[], private readonly prefix: string, private readonly privateScratch = false) {}
 
   get hasValues(): boolean { return this.values.size > 0; }
+
+  memoryChainType(name: string, loads: ReadonlySet<string>): FloatLane | undefined {
+    const value = this.values.get(name);
+    if (!value?.arithmetic || !this.reusedArithmetic || loads.size !== 2 || this.unpacked.size !== loads.size) return;
+    const { type } = value;
+    // Both original loads feed the same precision, and intermediate
+    // values never leave the floating-point expression.
+    if ([...loads].every(load => this.unpacked.has(load + type)) &&
+        [...this.values.values()].every(value => value.type === type && !value.halves[0])) return type;
+    return undefined;
+  }
 
   evaluate(type: FloatLane, operation: string, values: string[]): string {
     const operands = values.map(name => this.lanes(name, type));

@@ -29,6 +29,16 @@ export class FloatWords {
         this.privateScratch = privateScratch;
     }
     get hasValues() { return this.values.size > 0; }
+    memoryChainType(name, loads) {
+        const value = this.values.get(name);
+        if (!value?.arithmetic || !this.reusedArithmetic || loads.size !== 2 || this.unpacked.size !== loads.size)
+            return;
+        const { type } = value;
+        if ([...loads].every(load => this.unpacked.has(load + type)) &&
+            [...this.values.values()].every(value => value.type === type && !value.halves[0]))
+            return type;
+        return undefined;
+    }
     evaluate(type, operation, values) {
         const operands = values.map(name => this.lanes(name, type));
         const operator = binaryOperators.get(operation);

@@ -292,10 +292,18 @@ Both profiles support constant store offsets. The `direct` profile also
 supports constant load offsets. Those offsets retain Wasm's non-wrapping
 effective address semantics.
 The original paths handle shared memory and explicit scratch readers.
-`AS_SIMD_WORD_FLOAT_MEMORY=store` uses the typed stores with the original
-packed loads. Both schedules are opt-in and cover single-operation maps,
-including the cohort's `vectorGain` and `vectorBias`, as well as longer
-arithmetic chains.
+`AS_SIMD_WORD_FLOAT_MEMORY=store` uses typed stores with the original
+packed loads. The explicit settings also cover single-operation maps,
+including the cohort's `vectorGain` and `vectorBias`.
+
+The ARM64 SIMD-free speed profiles select typed memory for arithmetic
+chains that reuse an intermediate, stay in one precision, and consume
+two ordinary vector loads. V8 uses typed stores for FP32 and typed loads
+and stores for FP64. JavaScriptCore selects typed memory for FP64. Wago
+selects typed loads and stores for both precisions. Set
+`AS_SIMD_WORD_FLOAT_MEMORY=0` to reproduce the previous optimizer.
+The build emits `default.wasm` alongside the measured comparison
+profiles. The default signal function bodies match the selected profiles.
 [WebAssembly memory semantics](https://webassembly.github.io/spec/core/exec/instructions.html#memory-instructions).
 
 On M4 Max, V8 TurboFan emits 13 GP/FP register-transfer `fmov`
@@ -316,9 +324,8 @@ MiB/s. Each pair compares against the previous SIMD-free optimizer.
 
 The FP32 pseudo-clamp stayed within 0.4% across the three engines at
 both sizes. Typed stores alone improved the FP32 quantizer by 3.7% on
-V8 and were within 1% on JavaScriptCore and Wago at 1 MiB. The direct
-schedule remains opt-in. Plain SIMD led all three kernels in their
-direct comparisons.
+V8 and were within 1% on JavaScriptCore and Wago at 1 MiB. Plain SIMD
+led all three kernels in their direct comparisons.
 [Verified rates](results/arm64-signal-memory.jsonl),
 [raw samples and host snapshots](results/arm64-signal-memory.tar.gz).
 

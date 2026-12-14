@@ -27,6 +27,7 @@ import {
   VariableStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
+import type { FloatMemoryMode } from "./float-words.js";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
@@ -73,7 +74,7 @@ export function injectPortableVectors(
   countWordMaps: boolean | "private" = false,
   defaultPairwisePopcount = false,
   stereoWordStores: false | "all" | "halfwords" = false,
-  floatMemory?: "store" | "direct",
+  floatMemory?: FloatMemoryMode,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean } {
   let rewritten = 0;
