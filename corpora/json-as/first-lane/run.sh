@@ -26,10 +26,12 @@ build() {
   mode=$3
   engine=$4
   path="$out/$model-$variant.wasm"
+  debug=${AS_SIMD_OPTIMIZE_DEBUG:-0}
+  if [ "$rebuild_native" = 1 ]; then debug=1; fi
   set -- --transform "$upstream/transform"
   if [ "$variant" != native ]; then set -- "$@" --transform ./transform; fi
   if ! env "$setting=$mode" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
-    AS_SIMD_OPTIMIZE_DEBUG="$([ "$rebuild_native" = 1 ] && printf 1 || printf '%s' "${AS_SIMD_OPTIMIZE_DEBUG:-0}")" \
+    AS_SIMD_OPTIMIZE_DEBUG="$debug" \
     JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 \
     node_modules/.bin/asc "$models/$model.ts" --config none --enable simd --exportRuntime \
       -O3 --enable bulk-memory --noAssert --uncheckedBehavior always "$@" -o "$path.tmp" \
@@ -80,6 +82,7 @@ case "${1:-}" in
     wago_profiles="native wago-control"
     for mode in $profiles; do
       pairs="$pairs control:$mode"
+      if [ "$rebuild_native" = 1 ]; then pairs="$pairs native:$mode"; fi
       wago_profiles="$wago_profiles wago-$mode"
     done
     for fixture in $layouts; do

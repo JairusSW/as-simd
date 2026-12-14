@@ -10,6 +10,8 @@ const digest = path => createHash("sha256").update(readFileSync(path)).digest("h
 const orders = ["forward", "reverse"];
 const stringEvents = process.env.AS_SIMD_JSON_STRING_EVENTS_CORPUS === "1";
 const profiles = stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+const pairs = [["native", "control"], ...profiles.flatMap(profile =>
+  stringEvents ? [["control", profile], ["native", profile]] : [["control", profile]])];
 const fixtures = stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
 const phases = ["parse", "serialize", "validate"];
@@ -29,7 +31,7 @@ for (const fixture of fixtures) {
   const size = readFileSync(payload).length;
   const wasm = name => digest(join(root, stringEvents ? "string-events" : "first-lane", `${model}-${name}.wasm`));
   for (const engine of ["v8", "jsc"]) {
-    for (const [before, after] of [["native", "control"], ...profiles.map(profile => ["control", profile])]) {
+    for (const [before, after] of pairs) {
       const names = [before === "native" ? before : `${engine}-${before}`, `${engine}-${after}`];
       const hashes = names.map(wasm);
       const runs = orders.map(order => records(`${fixture}-${engine}-${before}-${after}-${order}`));
