@@ -5,7 +5,7 @@ action=${1:?build, check, measure, or report}
 input=${2:-build/twitter.min.json}
 arch=${AS_SIMD_TARGET:-arm64}
 suite=${AS_SIMD_GENERIC_SUITE:-generic-unsigned}
-case "$suite" in generic-unsigned|generic-ordered) ;; *) exit 2 ;; esac
+case "$suite" in generic-unsigned|generic-ordered|generic-bitmasks) ;; *) exit 2 ;; esac
 root="build/$suite"
 runner="$root/wago-build/wago"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -26,19 +26,24 @@ case "$action" in
         unsigned=1
         ordered=1
         extrema=1
+        bitmasks=0
         case "$profile" in
           hand) hand=1 ;;
           native) set -- --transform ./transform ;;
           control|auto)
-            feature=--disable
             set -- --transform ./transform
-            if [ "$profile" = control ]; then
-              if [ "$suite" = generic-unsigned ]; then unsigned=0; else ordered=0; extrema=0; fi
+            if [ "$suite" = generic-bitmasks ]; then
+              if [ "$profile" = auto ]; then bitmasks=1; fi
+            else
+              feature=--disable
+              if [ "$profile" = control ]; then
+                if [ "$suite" = generic-unsigned ]; then unsigned=0; else ordered=0; extrema=0; fi
+              fi
             fi
             ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNSIGNED_GENERICS="$unsigned" \
-          AS_SIMD_WORD_ORDERED_GENERICS="$ordered" AS_SIMD_EXTREMA_THRESHOLD="$extrema" \
+          AS_SIMD_WORD_ORDERED_GENERICS="$ordered" AS_SIMD_EXTREMA_THRESHOLD="$extrema" AS_SIMD_BITMASK_ALGEBRA="$bitmasks" \
           "$asc" "corpora/word-lane-algebra/$suite.ts" --config none "$feature" simd -O3 --exportRuntime \
           --use HAND="$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
@@ -49,7 +54,11 @@ case "$action" in
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
       for profile in control auto; do
-        wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+        if [ "$suite" = generic-bitmasks ]; then
+          wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm"
+        else
+          wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+        fi
       done
       if rg -q 'call .*(__new|V128Fallback)' "$dir/auto.wat"; then
         echo "Expected allocation-free generic maps in $dir/auto.wat" >&2
