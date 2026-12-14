@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { foldSaturatedThreshold, translateSaturatedThreshold } from "../lib/saturated-threshold.js";
+import { foldSaturatedThreshold, saturatedThreshold, translateSaturatedThreshold } from "../lib/saturated-threshold.js";
 
 // For monotone predicates, checking both endpoints and both sides of the
 // adjusted boundary covers every input. Sweep all byte cutoffs and biases.
@@ -27,6 +27,9 @@ for (const [expression, folds] of [
   [`(i8x16.gt_u ${raised} ${splat(200)})`, true],
   [`(i8x16.le_u ${raised} ${splat(20)})`, false],
   [`(i8x16.gt_u ${raised} ${splat(255)})`, false],
+  [`(i8x16.eq ${raised} ${splat(255)})`, true],
+  [`(i8x16.ne ${splat(255)} ${raised})`, true],
+  [`(i8x16.eq ${raised} ${splat(120)})`, false],
   [`(i8x16.gt_s ${raised} ${splat(100)})`, false],
   [`(i8x16.gt_u (i8x16.sub_sat_u ${splat(120)} ${lane}) ${splat(10)})`, false],
 ]) {
@@ -35,3 +38,17 @@ for (const [expression, folds] of [
   assert.equal(foldSaturatedThreshold(wasm, body) !== body, folds, expression);
   wasm.dispose();
 }
+
+const module = b.parseText(`(module (memory 1)
+  (func $render (param i32) (result v128)
+    (i8x16.sub_sat_u (v128.load (local.get 0)) ${splat(32)}))
+  (func $gate (param i32) (result v128)
+    (i8x16.ge_u ${splat(32)} (v128.load (local.get 0)))))`);
+const render = b.getFunctionInfo(module.getFunction("render")).body;
+const gate = b.getFunctionInfo(module.getFunction("gate")).body;
+const plan = saturatedThreshold(module, gate, render);
+assert.equal(plan.cutoff, 64);
+assert.equal(plan.greater, false);
+assert.equal(b.getExpressionId(plan.input), b.LoadId);
+assert.equal(saturatedThreshold(module, gate, gate), undefined);
+module.dispose();

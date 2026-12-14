@@ -38,16 +38,55 @@ export function translateSaturatedThreshold(bits: 8 | 16, signed: boolean,
   return threshold >= first && threshold <= last && adjusted >= first && adjusted <= last ? adjusted : undefined;
 }
 
-export function foldSaturatedThreshold(m: b.Module, expr: number): number {
+type ThresholdPlan = {
+  bits: 8 | 16;
+  signed: boolean;
+  input: number;
+  greater: boolean;
+  cutoff: number;
+  compare(value: number): number;
+};
+
+function railComparison(m: b.Module, cmp: b.BinaryInfo, forwarded?: number): number | undefined {
+  const bytes = cmp.op === b.EqVecI8x16 || cmp.op === b.NeVecI8x16;
+  if (!bytes && cmp.op !== b.EqVecI16x8 && cmp.op !== b.NeVecI16x8) return;
+  const bits = bytes ? 8 : 16;
+  const right = integerSplat(m, cmp.right, bits);
+  const cutoff = right ?? integerSplat(m, cmp.left, bits);
+  if (cutoff === undefined) return;
+  const input = right === undefined ? cmp.right : cmp.left;
+  const value = b.getExpressionInfo(forwarded ?? input) as b.BinaryInfo;
+  if (value.id !== b.BinaryId) return;
+  const family = families.find(f => f.bits === bits && (f.add === value.op || f.sub === value.op));
+  if (!family) return;
+  const minimum = family.signed ? 2 ** (bits - 1) : 0;
+  const maximum = (family.signed ? minimum : 2 ** bits) - 1;
+  const equal = cmp.op === b.EqVecI8x16 || cmp.op === b.EqVecI16x8;
+  // Equality to a clipping rail selects the entire saturated half-line.
+  const op = cutoff === maximum ? family.low[equal ? 0 : 1] :
+    cutoff === minimum ? family.high[equal ? 1 : 0] : undefined;
+  if (op !== undefined) return raw._BinaryenBinary(m.ptr, op, input, right === undefined ? cmp.left : cmp.right);
+  return undefined;
+}
+
+export function saturatedThreshold(m: b.Module, expr: number, forwarded?: number): ThresholdPlan | undefined {
+  if (b.getExpressionId(expr) !== b.BinaryId) return;
   const cmp = b.getExpressionInfo(expr) as b.BinaryInfo;
   const match = comparisons.get(cmp.op);
-  if (!match) return expr;
+  if (!match) {
+    const rail = railComparison(m, cmp, forwarded);
+    return rail === undefined ? undefined : saturatedThreshold(m, rail, forwarded);
+  }
   const { family, high } = match;
   const { bits, signed } = family;
   const right = integerSplat(m, cmp.right, bits);
   const cutoff = right ?? integerSplat(m, cmp.left, bits);
-  if (cutoff === undefined) return expr;
-  const original = right === undefined ? cmp.right : cmp.left;
+  if (cutoff === undefined) return;
+  const reversed = right === undefined;
+  const operand = reversed ? cmp.right : cmp.left;
+  if (forwarded !== undefined && b.getExpressionId(operand) !== b.LoadId) return;
+  const original = forwarded ?? operand;
+  const crossesAbove = high !== reversed;
   let input = original, threshold = cutoff;
   for (;;) {
     const value = b.getExpressionInfo(input) as b.BinaryInfo;
@@ -56,14 +95,23 @@ export function foldSaturatedThreshold(m: b.Module, expr: number): number {
     const rhs = integerSplat(m, value.right, bits);
     const offset = rhs ?? (subtract ? undefined : integerSplat(m, value.left, bits));
     if (offset === undefined) break;
-    const adjusted = translateSaturatedThreshold(bits, signed, right === undefined ? !high : high,
-      threshold, offset, subtract);
+    const adjusted = translateSaturatedThreshold(bits, signed, crossesAbove, threshold, offset, subtract);
     if (adjusted === undefined) break;
     threshold = adjusted;
     input = rhs === undefined ? value.right : value.left;
   }
-  if (input === original) return expr;
-  const bound = (bits === 8 ? m.i8x16 : m.i16x8).splat(m.i32.const(threshold));
-  return right === undefined ? raw._BinaryenBinary(m.ptr, cmp.op, bound, input)
-    : raw._BinaryenBinary(m.ptr, cmp.op, input, bound);
+  if (input === original) return;
+  const greater = (cmp.op === family.high[0] || cmp.op === family.low[0]) !== reversed;
+  return { bits, signed, input, greater, cutoff: threshold - Number(!crossesAbove),
+    compare(value: number): number {
+      const bound = (bits === 8 ? m.i8x16 : m.i16x8).splat(m.i32.const(threshold));
+      return reversed ? raw._BinaryenBinary(m.ptr, cmp.op, bound, value)
+        : raw._BinaryenBinary(m.ptr, cmp.op, value, bound);
+    },
+  };
+}
+
+export function foldSaturatedThreshold(m: b.Module, expr: number): number {
+  const plan = saturatedThreshold(m, expr);
+  return plan ? plan.compare(plan.input) : expr;
 }

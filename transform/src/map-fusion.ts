@@ -5,6 +5,7 @@ import { matchWordByteRotate } from "./byte-rotate.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
+import { saturatedThreshold } from "./saturated-threshold.js";
 
 function node<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined {
   return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) as T : undefined;
@@ -662,7 +663,7 @@ function packedReductionSlots(reductions: readonly ReductionLoop[], slot: (type:
 }
 
 function reduceVector(m: b.Module, replace: SubstituteLoad, tail: ReductionLoop, value: number,
-  predicate?: number, populationScratch?: number) {
+  predicate?: number, populationScratch?: number, flags?: number) {
   if (tail.population) {
     const input = replace.replace(tail.population, [value]);
     const scratch = populationScratch!;
@@ -670,6 +671,11 @@ function reduceVector(m: b.Module, replace: SubstituteLoad, tail: ReductionLoop,
     const high = m.i64.popcnt(m.i64x2.extract_lane(m.local.get(scratch, b.v128), 1));
     return m.local.set(tail.accumulator,
       m.i32.add(m.local.get(tail.accumulator, b.i32), m.i32.wrap(m.i64.add(low, high))));
+  }
+  if (flags !== undefined) {
+    if (predicate !== undefined) return m.local.set(predicate, flags);
+    const bits = (tail.mask!.op === b.BitmaskVecI8x16 ? m.i8x16 : m.i16x8).bitmask(flags);
+    return m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), m.i32.popcnt(bits)));
   }
   return predicate === undefined
     ? m.local.set(tail.accumulator, replace.replace(tail.value, [value]))
@@ -744,12 +750,51 @@ function splitExtrema(m: b.Module, replace: SubstituteLoad, reductions: readonly
 
 type BatchedReduction = {
   registers: readonly number[];
-  update(value: number, lane: number): number;
+  update(value: number, lane: number, flags?: number): number;
   flush(): number;
+  zero?(): number;
 };
 
+function batchWordThreshold(m: b.Module, tail: ReductionLoop,
+  { bits, signed, cutoff, greater }: NonNullable<ReturnType<typeof saturatedThreshold>>, sum: number): BatchedReduction {
+  const k = (value: bigint) => m.i64.const(BigInt.asIntN(64, value));
+  const half = 2 ** (bits - 1);
+  const repeat = 0xffffffffffffffffn / (BigInt(2 * half) - 1n);
+  const top = BigInt(half) * repeat;
+  const bound = cutoff + (signed ? half : 0);
+  const bias = BigInt(half - 1 - (bound & (half - 1))) * repeat;
+  const get = () => m.local.get(sum, b.i64);
+  const flags = (value: number, lane: number) => {
+    // Carry into the guard bits compares the low bits. The high bits
+    // decide the lanes in the other half of the range.
+    const word = () => m.i64x2.extract_lane(m.copyExpression(value), lane);
+    const high = signed ? m.i64.xor(word(), k(top)) : word();
+    const low = m.i64.add(m.i64.and(word(), k(~top)), k(bias));
+    const test = bound < half ? m.i64.or(high, low) : m.i64.and(high, low);
+    const marked = m.i64.and(test, k(top));
+    return m.i64.shr_u(greater ? marked : m.i64.xor(marked, k(top)), m.i64.const(bits - 1));
+  };
+  return {
+    registers: [sum],
+    zero: () => m.i64.const(0),
+    update(input) {
+      return m.local.set(sum, m.i64.add(get(), m.i64.add(flags(input, 0), flags(input, 1))));
+    },
+    flush() {
+      const lowBytes = 0x00ff00ff00ff00ffn;
+      const halves = bits === 16 ? get() : m.i64.add(
+        m.i64.and(get(), k(lowBytes)), m.i64.and(m.i64.shr_u(get(), m.i64.const(8)), k(lowBytes)));
+      const total = m.i32.wrap(m.i64.shr_u(m.i64.mul(halves, k(0x0001000100010001n)), m.i64.const(48)));
+      return m.local.set(tail.accumulator, m.i32.add(m.local.get(tail.accumulator, b.i32), total));
+    },
+  };
+}
+
 function batchReductions(m: b.Module, replace: SubstituteLoad, reductions: readonly ReductionLoop[],
-  slot: (type: number) => number, options: { halfwords?: boolean; sums?: boolean; bytePopulation?: boolean }) {
+  slot: (type: number) => number, options: {
+    halfwords?: boolean; halfwordThresholds?: ReadonlyMap<ReductionLoop, unknown>;
+    sums?: boolean; bytePopulation?: boolean;
+  }) {
   const pending = new Map<ReductionLoop, BatchedReduction>();
   let scratch: number | undefined;
   let hasSums = false;
@@ -786,15 +831,16 @@ function batchReductions(m: b.Module, replace: SubstituteLoad, reductions: reado
       continue;
     }
     const halfwords = mask?.op === b.BitmaskVecI16x8;
-    if (mask && (mask.op === b.BitmaskVecI8x16 || (options.halfwords && halfwords))) {
+    if (mask && (mask.op === b.BitmaskVecI8x16 ||
+        (halfwords && (options.halfwords || options.halfwordThresholds?.has(tail))))) {
       const register = slot(b.v128);
       const save = scratch ??= slot(b.v128);
       const lanes = halfwords ? m.i16x8 : m.i8x16;
       const fullMask = isLaneMask(mask.value, halfwords ? halfwordComparisons : byteComparisons);
       pending.set(tail, {
         registers: [register],
-        update(input) {
-          const flags = replace.replace(mask.value, [input]);
+        update(input, _lane, forwarded) {
+          const flags = forwarded ?? replace.replace(mask.value, [input]);
           const sum = m.local.get(register, b.v128);
           return m.local.set(register, fullMask ? lanes.sub(sum, flags) :
             lanes.add(sum, lanes.shr_u(flags, m.i32.const(halfwords ? 15 : 7))));
@@ -847,7 +893,8 @@ function runBatchedReductions(m: b.Module, batch: ReturnType<typeof batchReducti
   // sums of byte pairs stay in [-32768, 32512] or [0, 65280].
   // Bit counts contribute at most 16 to each halfword per block.
   return m.if(enough(), m.loop(loop, m.block(null, [
-    ...updates.flatMap(({ registers }) => registers.map(register => m.local.set(register, m.v128.const(Array(16).fill(0))))),
+    ...updates.flatMap(({ registers, zero }) => registers.map(register =>
+      m.local.set(register, zero?.() ?? m.v128.const(Array(16).fill(0))))),
     m.local.set(stop, m.select(m.i32.gt_u(count(), c(blocks)),
       m.i32.sub(count(), c(blocks)), m.i32.and(count(), c(width - 1)))),
     group(() => m.i32.ne(count(), m.local.get(stop, b.i32))),
@@ -875,6 +922,7 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly runtimeOutputEngine?: "v8" | "jsc" | "wago";
   private readonly reductionSchedule = process.env["AS_SIMD_MAP_REDUCTION"] ??
     (targetScheduleEnabled(undefined, true) ? "4" : "0");
+  private readonly thresholdSchedule?: string;
   private readonly batchByteCounts: boolean;
   private readonly batchByteSums: boolean;
   private readonly packCounts: boolean;
@@ -940,6 +988,8 @@ export class VectorMapFusion extends ExpressionRewriter {
     this.compactPopulation = tunedPopulation && target === "x64" && engine !== "wago" &&
       process.env["AS_SIMD_MAP_REDUCTION"] === undefined;
     const statisticsPreset = target === "arm64" ? speedBuild && knownEngine ? "batch-sum" : "pack" : "1";
+    this.thresholdSchedule = process.env["AS_SIMD_MAP_SATURATED_THRESHOLD"] ??
+      (target === "arm64" && speedBuild && knownEngine ? "rails" : undefined);
     const statistics = process.env["AS_SIMD_MAP_EXTRA_REDUCTIONS"] ?? statisticsPreset;
     const extrema = process.env["AS_SIMD_MAP_SPLIT_EXTREMA"];
     this.extremaWidth = extrema === "2" || extrema === "4" ? Number(extrema) : 1;
@@ -1901,11 +1951,41 @@ export class VectorMapFusion extends ExpressionRewriter {
     const populationScratch = reductions.some(tail => tail.population) ? slot(b.v128) : undefined;
     const mapped = reductions.length ? slot(b.v128) : 0;
     const repeatedInput = later.some(stage => stage.dstReads > 1) ? slot(b.v128) : undefined;
+    const thresholds = new Map<ReductionLoop, NonNullable<ReturnType<typeof saturatedThreshold>>>();
+    const railsOnly = this.thresholdSchedule === "rails";
+    if ((railsOnly || this.thresholdSchedule === "simd" || this.thresholdSchedule === "swar") &&
+        process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0" && stages.length === 1 &&
+        !packedInput && first.loads.length === 1) {
+      for (const tail of reductions) {
+        const mask = tail.mask;
+        if (mask?.op !== b.BitmaskVecI8x16 && mask?.op !== b.BitmaskVecI16x8) continue;
+        if (railsOnly && (mask.op !== b.BitmaskVecI16x8 ||
+            (!binary(mask.value, b.EqVecI16x8) && !binary(mask.value, b.NeVecI16x8)))) continue;
+        const plan = saturatedThreshold(m, mask.value, first.value);
+        if (plan && b.getExpressionId(plan.input) === b.LoadId &&
+            plan.bits === (mask.op === b.BitmaskVecI8x16 ? 8 : 16)) thresholds.set(tail, plan);
+      }
+    }
+    const sourceValue = thresholds.size ? slot(b.v128) : undefined;
+    const sourceVector = () => m.local.get(sourceValue!, b.v128);
     const groupedReductions = this.reductionSchedule === "4" &&
       !(this.compactPopulation && reductions.every(tail => tail.population)) ? reductions : [];
     const batch = batchReductions(m, substitute,
       this.batchByteCounts ? groupedReductions : [],
-      slot, { halfwords: !!packedInput, sums: this.batchByteSums, bytePopulation: this.bytePopulation });
+      slot, { halfwords: !!packedInput, halfwordThresholds: thresholds,
+        sums: this.batchByteSums, bytePopulation: this.bytePopulation });
+    const wordThresholds = new Set<ReductionLoop>();
+    if (this.thresholdSchedule === "swar") {
+      for (const tail of groupedReductions) {
+        const plan = thresholds.get(tail);
+        if (!plan) continue;
+        batch.pending.set(tail, batchWordThreshold(m, tail, plan, slot(b.i64)));
+        wordThresholds.add(tail);
+      }
+    }
+    // A GP byte bin can receive two hits per vector. Use the same batch
+    // length for both translated schedules.
+    if (thresholds.size) batch.blocks = Math.min(batch.blocks, 124);
     const packed = packedReductionSlots(this.packCounts
       ? groupedReductions.filter(reduction => !batch.pending.has(reduction)) : [], slot);
     const extrema = splitExtrema(m, substitute, groupedReductions, slot, this.extremaWidth);
@@ -1916,6 +1996,10 @@ export class VectorMapFusion extends ExpressionRewriter {
         ? first.loads.map(input => m.v128.load((offset << (packedInput.shift - 4)) + input.offset,
           1, get(inputs.get(packedInput.source)!)))
         : first.sources.map(load);
+      if (sourceValue !== undefined) {
+        prepare.push(m.local.set(sourceValue, values[0]));
+        values[0] = sourceVector();
+      }
       let value = substitute.replace(first.value, values);
       for (const stage of later) {
         const share = repeatedInput !== undefined && stage.dstReads > 1;
@@ -1938,10 +2022,13 @@ export class VectorMapFusion extends ExpressionRewriter {
         m.v128.store(offset, 1, get(output), getMapped()),
         ...reductions.map(reduction => {
           const batched = lane === undefined ? undefined : batch.pending.get(reduction);
-          if (batched) return batched.update(getMapped(), lane!);
+          const threshold = thresholds.get(reduction);
+          if (batched && wordThresholds.has(reduction)) return batched.update(sourceVector(), lane!);
+          const flags = threshold?.compare(sourceVector());
+          if (batched) return batched.update(getMapped(), lane!, flags);
           const predicate = lane === undefined ? undefined : packed.get(reduction)?.[lane];
           return (lane === undefined ? undefined : extrema.update(reduction, getMapped(), lane)) ??
-            reduceVector(m, substitute, reduction, getMapped(), predicate, populationScratch);
+            reduceVector(m, substitute, reduction, getMapped(), predicate, populationScratch, flags);
         }),
       ];
     };
