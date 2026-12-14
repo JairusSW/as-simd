@@ -1,5 +1,5 @@
 import { V128Fallback } from "./value";
-import { v128_swar } from "./fallback";
+import { rememberHighWord, v128_swar } from "./fallback";
 import { i8x8 } from "../v64/lanes";
 import { i64x2_swar, remember_i8x16_high, remember_i16x8_high, remember_i32x4_high } from "./lanes";
 export { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
@@ -160,7 +160,7 @@ export { v128_swar as lane } from "./fallback";
 
 
 @inline export function remember(hi: u64): void {
-  v128_swar(0, hi);
+  rememberHighWord(hi);
 }
 
 @inline export function float32(word: u64, shift: i32): f32 {

@@ -1,6 +1,8 @@
 import { Source, Statement } from "assemblyscript/dist/assemblyscript.js";
-export declare function lowerWordBulkLoops(source: Source, alias: string, parse: (text: string) => Statement, injected: readonly string[], modes: {
+export type WordBulkModes = {
     reverse: boolean;
     patterns: boolean;
     forward: boolean;
-}, globalAliases?: Iterable<string>): boolean;
+    checksum?: boolean;
+};
+export declare function lowerWordBulkLoops(source: Source, alias: string, parse: (text: string) => Statement, injected: readonly string[], modes: WordBulkModes, globalAliases?: Iterable<string>): boolean;

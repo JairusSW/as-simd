@@ -207,11 +207,13 @@ function capturedVector(declaration, injected) {
 export function lowerWordBulkLoops(source, alias, parse, injected, modes, globalAliases) {
     if (!injected.includes("v128") || (!modes.forward && !source.text.includes("--") && !source.text.includes("for")))
         return false;
-    let shadowed = [...(globalAliases ?? [])].some(symbol => builtins.has(symbol));
+    const checksum = modes.checksum === true && !modes.forward;
+    const reserved = (symbol) => builtins.has(symbol) || checksum && symbol === "store";
+    let shadowed = [...(globalAliases ?? [])].some(reserved);
     walk(source, node => {
-        if (((node instanceof DeclarationStatement || node instanceof ParameterNode) && builtins.has(node.name.text)) ||
-            (node instanceof ImportStatement && (builtins.has(node.namespaceName?.text ?? "") ||
-                node.declarations?.some(decl => builtins.has(decl.name.text)))))
+        if (((node instanceof DeclarationStatement || node instanceof ParameterNode) && reserved(node.name.text)) ||
+            (node instanceof ImportStatement && (reserved(node.namespaceName?.text ?? "") ||
+                node.declarations?.some(decl => reserved(decl.name.text)))))
             shadowed = true;
     });
     if (shadowed)
@@ -236,8 +238,11 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
                 scalars.add(n);
         }
         const loopSites = [];
+        const parents = checksum ? new WeakMap() : undefined;
         let nested = false;
         walk(fn.body, (node, parent) => {
+            if (parent)
+                parents?.set(node, parent);
             if (node instanceof FunctionDeclaration || (node instanceof TryStatement && node.catchVariable))
                 nested = true;
             if (node instanceof VariableDeclaration) {
@@ -279,21 +284,25 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
         for (const { loop, owner } of loopSites) {
             const backward = loop instanceof WhileStatement ? backwardLoop(loop, pointers, counts, scalars, records) : undefined;
             const byteRangeBindings = new Map();
-            if (modes.forward && !backward && loop instanceof WhileStatement) {
-                for (const stmt of owner.statements) {
-                    if (stmt === loop)
-                        break;
-                    if (!(stmt instanceof VariableStatement))
+            if ((modes.forward || modes.checksum) && !backward && loop instanceof WhileStatement) {
+                for (let scope = owner; scope; scope = parents?.get(scope)) {
+                    if (!(scope instanceof BlockStatement))
                         continue;
-                    for (const declaration of stmt.declarations) {
-                        const n = declaration.name.text;
-                        if (declarations.get(n) === 1 && simpleType(declaration.type ?? undefined, "u32"))
-                            byteRangeBindings.set(n, declaration);
+                    for (const stmt of scope.statements) {
+                        if (stmt.range.start >= loop.range.start)
+                            break;
+                        if (!(stmt instanceof VariableStatement))
+                            continue;
+                        for (const declaration of stmt.declarations) {
+                            const n = declaration.name.text;
+                            if (declarations.get(n) === 1 && simpleType(declaration.type ?? undefined, "u32"))
+                                byteRangeBindings.set(n, declaration);
+                        }
                     }
                 }
             }
-            const plan = backward ?? ((modes.patterns || modes.forward)
-                ? forwardLoop(loop, pointers, counts, records, scalars, modes.forward, byteRangeBindings) : undefined);
+            const plan = backward ?? ((modes.patterns || modes.forward || modes.checksum)
+                ? forwardLoop(loop, pointers, counts, records, scalars, modes.forward || modes.checksum === true, byteRangeBindings) : undefined);
             if (!plan || (!plan.record && backward && !modes.reverse) ||
                 (!plan.src && !plan.record && !injected.includes("i8x16")))
                 continue;
@@ -302,6 +311,23 @@ export function lowerWordBulkLoops(source, alias, parse, injected, modes, global
                 continue;
             const span = alias + "Span", limit = alias + "Limit";
             const d = alias + "Dst", s = alias + "Src";
+            if (checksum && !backward && src && byteRange && index &&
+                loop.body instanceof BlockStatement && owner.statements[owner.statements.indexOf(loop) + 1] instanceof ForStatement) {
+                const lo = alias + "Low", hi = alias + "High";
+                loop.body.statements[0] = parse(`{
+          const ${d} = ${dst} + ${index};
+          const ${s} = ${src} + ${index};
+          const ${lo} = load<u64>(${s});
+          const ${hi} = load<u64>(${s}, 8);
+          ${alias}.remember(${hi});
+          store<u64>(${d}, ${hi}, 8);
+          store<u64>(${d}, ${lo});
+        }`);
+                needsScratchImport = true;
+                continue;
+            }
+            if (!modes.forward && !backward && (!record || byteRange))
+                continue;
             const fits = (pointer) => cursor === "backward"
                 ? `${pointer} >= ${span} && u64(${pointer}) <= ${limit}`
                 : byteRange ? `u64(${pointer}) + ${index} + ${span} <= ${limit}` :

@@ -116,7 +116,7 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             continue;
         const importOwner = dependency && entry ? entry : source;
         const specifier = computeVectorImportSpecifier(importOwner.normalizedPath, baseDir);
-        if ((wordBulk.reverse || wordBulk.patterns || wordBulk.forward) && needed.includes("v128")) {
+        if ((wordBulk.reverse || wordBulk.patterns || wordBulk.forward || wordBulk.checksum) && needed.includes("v128")) {
             let alias = "__as_simd_reverse_bulk";
             while (source.text.includes(alias))
                 alias += "_";

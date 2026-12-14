@@ -15,15 +15,16 @@ const mutations = [
   ["trapping modular reduction", "u32(pair) % 65521", "u32(pair) % load<u32>(input)"],
   ["nonconstant chunk bound", "size-consumed, 5552", "size-consumed, load<u32>(input)"],
 ];
-function compile(entry, mode, extra = [], engine, bulk = false) {
-  const out = dir + "/" + entry + "-" + mode + (engine ? "-" + engine : "") + (bulk ? "-bulk" : "");
+function compile(entry, mode, extra = [], engine, kind = "vector") {
+  const bulk = kind === "bulk", indexed = kind === "indexed";
+  const out = dir + "/" + entry + "-" + mode + (engine ? "-" + engine : "") + (bulk || indexed ? "-" + kind : "");
   execFileSync(
     "node_modules/.bin/asc",
     [
       dir + "/" + entry + ".ts",
       "--config",
       "none",
-      bulk ? "--disable" : "--enable",
+      bulk || indexed ? "--disable" : "--enable",
       "simd",
       ...(bulk ? ["--use", "AS_SIMD_ADLER_BULK_COPY=1"] : []),
       "-O3",
@@ -38,9 +39,10 @@ function compile(entry, mode, extra = [], engine, bulk = false) {
       out + ".wat",
     ],
     {
-      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: bulk ? "1" : mode,
+      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: bulk || indexed ? "1" : mode,
         AS_SIMD_BULK_COPY_CHECKSUM: bulk ? mode : "0", AS_SIMD_WEIGHTED_BYTES: "1", AS_SIMD_ADLER_SCHEDULE: "0",
-        ...(bulk ? { AS_SIMD_TARGET: "arm64" } : {}),
+        AS_SIMD_INDEXED_COPY_CHECKSUM: indexed ? mode : "0",
+        ...(bulk || indexed ? { AS_SIMD_TARGET: "arm64" } : {}),
         ...(engine ? { AS_SIMD_ENGINE: engine } : {}) },
     },
   );
@@ -65,17 +67,34 @@ execFileSync(process.execPath, ["corpora/zlib/check-fused.mjs", "1", "0", dir], 
 for (const replacement of ["memory.copy(dst, input + 1, size)", "memory.copy(dst, input, size - 1)"]) {
   assert.ok(source.includes("memory.copy(dst, input, size)"));
   writeFileSync(dir + "/encode.ts", source.replace("memory.copy(dst, input, size)", replacement));
-  assert.deepEqual(compile("app", "1", [], "v8", true), compile("app", "0", [], "v8", true));
+  assert.deepEqual(compile("app", "1", [], "v8", "bulk"), compile("app", "0", [], "v8", "bulk"));
 }
 writeFileSync(dir + "/encode.ts", source);
 for (const entry of ["encode", "app"]) {
-  const control = compile(entry, "0", [], "v8", true);
-  const fused = compile(entry, "1", [], "v8", true);
+  const control = compile(entry, "0", [], "v8", "bulk");
+  const fused = compile(entry, "1", [], "v8", "bulk");
   assert.notDeepEqual(fused, control);
-  assert.notDeepEqual(compile(entry, "paired", [], "v8", true), fused);
+  assert.notDeepEqual(compile(entry, "paired", [], "v8", "bulk"), fused);
 }
 for (const mode of ["1", "paired"])
   execFileSync(process.execPath, ["corpora/zlib/check-fused.mjs", mode + "-v8-bulk", "0-v8-bulk", dir], { stdio: "inherit" });
+writeFileSync(dir + "/encode.ts", source.replace("input+consumed+len", "input+consumed+len+1"));
+compile("app", "1", [], "v8", "indexed");
+assert.doesNotMatch(readFileSync(dir + "/app-1-v8-indexed.wat", "utf8"), /as-simd-copy|i64\.store offset=56/);
+writeFileSync(dir + "/encode.ts", source + `
+import { v128_swar } from "../../assembly/v128/fallback";
+export function seedScratch(word: u64): void { v128_swar(0, word); }
+export function scratch(): u64 { return v128_swar.take_hi(); }
+`);
+writeFileSync(dir + "/app.ts", readFileSync("corpora/zlib/app.ts") + '\nexport { scratch, seedScratch } from "./encode";\n');
+for (const entry of ["encode", "app"]) {
+  const control = compile(entry, "0", ["--exportRuntime"], "v8", "indexed");
+  const fused = compile(entry, "1", ["--exportRuntime"], "v8", "indexed");
+  assert.notDeepEqual(fused, control);
+  assert.match(readFileSync(dir + "/" + entry + "-1-v8-indexed.wat", "utf8"), /i64\.store offset=56/);
+}
+execFileSync(process.execPath,
+  ["corpora/zlib/check-fused.mjs", "1-v8-indexed", "0-v8-indexed", dir], { stdio: "inherit" });
 console.log(
   "Copy/checksum fusion preserved separate loops for alias-sensitive, effectful and incomplete scans.",
 );

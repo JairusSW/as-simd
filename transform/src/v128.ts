@@ -31,7 +31,7 @@ import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
-import { lowerWordBulkLoops } from "./reverse-word-bulk.js";
+import { lowerWordBulkLoops, type WordBulkModes } from "./reverse-word-bulk.js";
 import { simpleType, walk } from "./source-tree.js";
 import path from "node:path";
 import {
@@ -68,7 +68,7 @@ export function injectPortableVectors(
   baseDir: string,
   privateSimd: boolean,
   fuseWordStores: boolean,
-  wordBulk = { reverse: false, patterns: false, forward: false },
+  wordBulk: WordBulkModes = { reverse: false, patterns: false, forward: false },
   tuneByteDotScratch = false,
   countWordMaps: boolean | "private" = false,
   defaultPairwisePopcount = false,
@@ -212,7 +212,7 @@ export function injectPortableVectors(
       importOwner.normalizedPath,
       baseDir,
     );
-    if ((wordBulk.reverse || wordBulk.patterns || wordBulk.forward) && needed.includes("v128")) {
+    if ((wordBulk.reverse || wordBulk.patterns || wordBulk.forward || wordBulk.checksum) && needed.includes("v128")) {
       let alias = "__as_simd_reverse_bulk";
       while (source.text.includes(alias)) alias += "_";
       // Only the byte fills and copies need to publish a saved high word.

@@ -42,6 +42,7 @@ for (const entry of ["encode", "app"]) {
       const outputs = variants.map((api) => {
         const mem = new Uint8Array(api.memory.buffer);
         mem.set(values);
+        api.seedScratch?.(0x5a5a5a5a5a5a5a5an);
         let length;
         try {
           length =
@@ -51,9 +52,10 @@ for (const entry of ["encode", "app"]) {
         } catch (error) {
           assert.ok(error instanceof WebAssembly.RuntimeError);
         }
-        return { length, mem };
+        return { length, mem, scratch: api.scratch?.() };
       });
       assert.equal(outputs[1].length, outputs[0].length);
+      assert.equal(outputs[1].scratch, outputs[0].scratch);
       assert.deepEqual(outputs[1].mem, outputs[0].mem);
       if (dst === src + n + 33) {
         const stream = outputs[1].mem.subarray(dst, dst + outputs[1].length);

@@ -3,6 +3,10 @@ import { i8x16_swar, i16x8_swar, i32x4_swar, i64x2_swar } from "./lanes";
 
 let __as_simd_v128_hi: u64 = 0;
 
+@inline export function rememberHighWord(hi: u64): void {
+  __as_simd_v128_hi = hi;
+}
+
 // Wasm adds an immediate offset without wrapping at the pointer width.
 @inline function scalarAddress(ptr: usize, offset: usize): usize {
   const address = ptr + offset;

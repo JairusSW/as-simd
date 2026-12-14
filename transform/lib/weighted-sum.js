@@ -41,7 +41,7 @@ export function weightedByteLoop(expr) {
         return;
     return { ...parsed, sum, total };
 }
-export function foldWeightedBytes(m, func, expr, copyDelta, readOnlyGroups = false) {
+export function foldWeightedBytes(m, func, expr, copyDelta, readOnlyGroups = false, pairedCopy = false) {
     if (!m.hasMemory() ||
         m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
@@ -68,7 +68,7 @@ export function foldWeightedBytes(m, func, expr, copyDelta, readOnlyGroups = fal
             ? packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule !== "16", copyWord)
             : tail;
         return schedule === "defer64"
-            ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total, copyWord)
+            ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total, copyWord, pairedCopy)
             : wider;
     }
     const scanGroups = process.env["AS_SIMD_ADLER_SCAN_GROUPS"];
@@ -177,7 +177,7 @@ function packedWeighted16(m, slot, name, tail, pointer, end, sum, total, defer, 
     const fast = m.block(null, [...setup, m.loop(label, m.block(null, steps)), ...finish]);
     return m.block(null, [m.if(i.and(i.lt_u(get(pointer), get(end)), i.ge_u(remain(), c(16))), fast), tail]);
 }
-function packedWeighted64(m, slot, name, tail, pointer, end, sum, total, copyWord) {
+function packedWeighted64(m, slot, name, tail, pointer, end, sum, total, copyWord, pairedCopy) {
     const { i32: i, i64: l, local: { set } } = m;
     const c = i.const, k = l.const;
     const get = (index) => m.local.get(index, b.i32);
@@ -189,7 +189,7 @@ function packedWeighted64(m, slot, name, tail, pointer, end, sum, total, copyWor
     const pairs = slot(b.i64), firstPairs = slot(b.i64), even = slot(b.i64), earlier = slot(b.i64);
     const reduced = slot(b.i32);
     const input = slot(b.i64), inputEven = slot(b.i64);
-    const paired = copyWord && process.env["AS_SIMD_BULK_COPY_CHECKSUM"] === "paired" ? copyWord : undefined;
+    const paired = pairedCopy ? copyWord : undefined;
     const secondWord = paired ? slot(b.i64) : 0;
     const steps = [set(pairs, k(0)), set(firstPairs, k(0)), set(even, k(0)), set(earlier, k(0))];
     for (let offset = 0; offset < 64; offset += 8) {

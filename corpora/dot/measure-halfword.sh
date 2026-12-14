@@ -33,6 +33,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   adler-word-group) suite=adler-word-group ;;
   adler-word-batch) suite=adler-word-batch ;;
   adler-bulk-copy) suite=adler-bulk-copy ;;
+  adler-indexed-copy) suite=adler-indexed-copy ;;
   reverse-bulk) suite=reverse-bulk ;;
   reverse-word-bulk) suite=reverse-word-bulk ;;
   pattern-fill) suite=pattern-fill ;;
@@ -55,6 +56,7 @@ case "$suite" in
   adler-word-locals|adler-bounded-dot|adler-scan|adler-word-batch) prefix=app-; spans=2 ;;
   adler-word-group) profiles="plain hand auto deferred mix-control mixed"; prefix=app-; spans=2 ;;
   adler-bulk-copy) profiles="plain native previous auto paired"; prefix=app-; spans=2 ;;
+  adler-indexed-copy) profiles="plain native auto paired bulk"; prefix=app-; spans=2 ;;
 esac
 for size do
   for order in forward reverse; do

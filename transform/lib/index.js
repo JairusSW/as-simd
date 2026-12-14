@@ -63,6 +63,19 @@ function wideIntrinsicsEnabled() {
         .split(/[\s,;]+/)
         .includes("wide");
 }
+function indexedCopySchedule(speedBuild) {
+    const setting = process.env["AS_SIMD_INDEXED_COPY_CHECKSUM"];
+    if (setting === "1" || setting === "paired")
+        return setting;
+    if (setting !== undefined || !speedBuild || simdTarget() !== "arm64")
+        return;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    if (engine === "wago")
+        return "paired";
+    if (engine === "v8" || engine === "jsc")
+        return "1";
+    return undefined;
+}
 export default class AsSimdTransform extends Transform {
     fieldAccessors = new FieldAccessors();
     fallbackSources = 0;
@@ -320,14 +333,16 @@ export default class AsSimdTransform extends Transform {
         const reverseWordBulk = (process.env["AS_SIMD_REVERSE_WORD_BULK"] ?? (tunedWordBulk ? "1" : "0")) === "1";
         const patternWordFill = (process.env["AS_SIMD_PATTERN_WORD_FILL"] ?? (tunedWordBulk ? "1" : "0")) === "1";
         const forwardWordBulk = process.env["AS_SIMD_FORWARD_WORD_BULK"] === "1";
-        const scalarBulk = injectV128 && process.env["AS_SIMD_OPTIMIZE"] !== "0" && process.env["AS_SIMD_BULK_MEMORY"] !== "0" &&
-            options.hasFeature(8) && !options.isWasm64 && !options.sharedMemory &&
+        const scalarMemory = injectV128 && process.env["AS_SIMD_OPTIMIZE"] !== "0" && !options.isWasm64 && !options.sharedMemory &&
             !options.hasFeature(2048) && !options.hasFeature(32) && !options.hasFeature(32768);
+        const scalarBulk = scalarMemory && process.env["AS_SIMD_BULK_MEMORY"] !== "0" && options.hasFeature(8);
+        const indexedChecksum = scalarMemory && indexedCopySchedule(speedProfile) !== undefined &&
+            weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true);
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
             !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
-            forward: scalarBulk && forwardWordBulk }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
+            forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
             process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), tunedWordPopcount, injectV128 && privateMemory && speedProfile &&
             (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"));
         this.fallbackSources = fallback.rewritten;
@@ -439,10 +454,11 @@ export default class AsSimdTransform extends Transform {
             (roundEngine === "v8" || roundEngine === "jsc");
         const bulkChecksum = copySchedule === "1" || copySchedule === "paired" ||
             (copySchedule === undefined && tunedBulkCopy);
+        const indexedChecksum = sampleSIMD ? undefined : indexedCopySchedule(speedBuild);
         if (weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true) && module.hasMemory() &&
-            !module.getMemoryInfo().shared && (sampleSIMD || bulkChecksum) &&
-            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
-            const copies = new CopyChecksums(module, bulkChecksum);
+            !module.getMemoryInfo().shared && (sampleSIMD || bulkChecksum || indexedChecksum) &&
+            !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory | binaryen.Features.SharedEverything))) {
+            const copies = new CopyChecksums(module, bulkChecksum, indexedChecksum);
             copies.run();
             copiesFused = copies.rewrites;
             if (debug && copiesFused)

@@ -295,7 +295,8 @@ traps. The encoder fixture selects the bulk-copy version with
 
 Complete stored-block encoder throughput at 1 MiB on M4 Max, in MiB/s.
 The previous SWAR profile uses the original vector source with SIMD
-disabled and its guarded bulk-copy lowering. The separate and fused
+disabled. Its nested copy loop used the per-vector fallback in this
+capture. The separate and fused
 columns come from the directly paired comparison. The JavaScript SIMD
 and previous SWAR rates come from separate pairs.
 
@@ -332,6 +333,62 @@ sh corpora/zlib/build-word-groups.sh arm64 adler-bulk-copy
 sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
 export AS_SIMD_HALFWORD_SUITE=adler-bulk-copy
 python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: zlib bulk copy and checksum' -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago" \
+  1024 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
+```
+
+## Fusing the original SIMD copy loop in SIMD-free builds
+
+The ARM64 speed profiles also recognize the original indexed
+`v128.load`/`v128.store` loop, its byte tail, and the chunked checksum
+that follows. Compile the original AssemblyScript with the transform
+and Wasm SIMD disabled. No source switch is required.
+
+The compiler matches the two word loads and stores in the portable
+copy, then uses the same words for the copy and packed Adler sums.
+It restores the last vector's saved high word and temporary values
+when a whole vector was copied. The original loops handle overlapping
+buffers, wraparound addresses, and possible traps.
+
+Complete stored-block encoder throughput at 1 MiB on M4 Max, in MiB/s.
+The two SIMD-free columns are the direct paired rates for V8 and
+JavaScriptCore. Wago measured the complete profile set in both orders.
+
+| Runtime | Plain SIMD | Tuned SIMD | Previous SIMD-free | Default SIMD-free | Speedup vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 14,488 | 21,947 | 11,533 | 17,060 | 1.48× |
+| JavaScriptCore | 13,850 | 29,878 | 11,357 | 17,738 | 1.56× |
+| Wago | 10,333 | 12,890 | 8,460 | 10,326 | 1.22× |
+
+Wago issues two adjacent loads and stores before their packed
+arithmetic. V8 and JavaScriptCore copy each word as it is loaded.
+Default builds reproduce the selected benchmark modules byte for byte.
+The capture includes 1 KiB, 64 KiB, and 1 MiB. Each selected variant
+improved in both orders at all three sizes. At 64 KiB, JavaScriptCore's
+previous path varied across the pairs. Its direct comparison with the
+default still gained 2.22–2.34×. The host reported AC power with
+background VM and desktop activity.
+The 24-program SIMD-free cohort rebuilt byte for byte with the new
+rule enabled and disabled on all three engines.
+
+The regression test reads the portable scratch value after successful
+copies and traps. The build also compares complete zlib streams with
+Node's inflater and checks wrapping checksum seeds, overlapping copies,
+and memory-boundary writes. [Raw samples](indexed-copy-results/arm64.tar.gz),
+[all rates](indexed-copy-results/arm64-summary.jsonl).
+
+Set `AS_SIMD_INDEXED_COPY_CHECKSUM=0` to isolate the previous vector-copy
+fallback. The values `1` and `paired` select the two schedules explicitly.
+Use the same pinned input and Wago revision as the bulk-copy comparison.
+
+```sh
+npm run build:transform
+root=build/adler-indexed-copy
+sh corpora/zlib/build-word-groups.sh arm64 adler-indexed-copy
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+export AS_SIMD_HALFWORD_SUITE=adler-indexed-copy
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed zlib copy and checksum' -- \
   sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago" \
   1024 65536 1048576
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"

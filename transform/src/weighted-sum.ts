@@ -52,6 +52,7 @@ export function foldWeightedBytes(
   expr: number,
   copyDelta?: number,
   readOnlyGroups = false,
+  pairedCopy = false,
 ): number {
   if (
     !m.hasMemory() ||
@@ -90,7 +91,7 @@ export function foldWeightedBytes(
       ? packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule !== "16", copyWord)
       : tail;
     return schedule === "defer64"
-      ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total, copyWord)
+      ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total, copyWord, pairedCopy)
       : wider;
   }
   const scanGroups = process.env["AS_SIMD_ADLER_SCAN_GROUPS"];
@@ -280,7 +281,7 @@ function packedWeighted16(
 
 function packedWeighted64(
   m: b.Module, slot: (type: number) => number, name: string, tail: number,
-  pointer: number, end: number, sum: number, total: number, copyWord?: CopyWord,
+  pointer: number, end: number, sum: number, total: number, copyWord: CopyWord | undefined, pairedCopy: boolean,
 ): number {
   const { i32: i, i64: l, local: { set } } = m;
   const c = i.const, k = l.const;
@@ -293,7 +294,7 @@ function packedWeighted64(
   const pairs = slot(b.i64), firstPairs = slot(b.i64), even = slot(b.i64), earlier = slot(b.i64);
   const reduced = slot(b.i32);
   const input = slot(b.i64), inputEven = slot(b.i64);
-  const paired = copyWord && process.env["AS_SIMD_BULK_COPY_CHECKSUM"] === "paired" ? copyWord : undefined;
+  const paired = pairedCopy ? copyWord : undefined;
   const secondWord = paired ? slot(b.i64) : 0;
   const steps = [set(pairs, k(0)), set(firstPairs, k(0)), set(even, k(0)), set(earlier, k(0))];
   for (let offset = 0; offset < 64; offset += 8) {
