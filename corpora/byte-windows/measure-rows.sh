@@ -42,6 +42,10 @@ if [ "$suite" = rows-gradient-horizontal ]; then
   output=build/horizontal-gradient
   profiles="plain hand current horizontal-gradient2 horizontal-gradient4 horizontal-gradient8"
   pairs="plain:horizontal-gradient4 hand:horizontal-gradient4 current:horizontal-gradient2 current:horizontal-gradient4 current:horizontal-gradient8"
+  if [ "${AS_SIMD_ROWS_PROFILE:-}" = loads ]; then
+    profiles="plain hand current horizontal-gradient4 horizontal-gradient-load4 horizontal-gradient-load8 horizontal-gradient-preload4"
+    pairs="plain:horizontal-gradient-load4 plain:horizontal-gradient-load8 plain:horizontal-gradient-preload4 hand:horizontal-gradient-load4 current:horizontal-gradient-load4 current:horizontal-gradient-load8 current:horizontal-gradient-preload4 horizontal-gradient4:horizontal-gradient-load4"
+  fi
 fi
 dir="${AS_SIMD_ROWS_DIR:-$output}/$target"
 if [ "${AS_SIMD_ROWS_PROFILE:-}" = selected ]; then

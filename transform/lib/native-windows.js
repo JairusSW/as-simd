@@ -68,6 +68,7 @@ export function nativeWindowSchedule(speedBuild) {
         "rows-tree2", "rows-tree4", "rows-tree-load4", "rows-tree1-chain-index", "rows-tree4-index",
         "rows-gradient2", "rows-gradient4", "rows-gradient8",
         "horizontal-gradient2", "horizontal-gradient4", "horizontal-gradient8",
+        "horizontal-gradient-load4", "horizontal-gradient-load8", "horizontal-gradient-preload4",
         "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout))
         return;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
@@ -304,6 +305,26 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
         ]));
     };
     if (horizontalGradient && extrema) {
+        const reduce = (kind, a, x, y) => raw._BinaryenBinary(m.ptr, kind, raw._BinaryenBinary(m.ptr, kind, m.local.get(a, b.v128), m.local.get(x, b.v128)), m.local.get(y, b.v128));
+        const output = (i, [a, x, y]) => m.v128.store(i * 16, 1, address(dst), raw._BinaryenBinary(m.ptr, outer.op, reduce(extrema[0], a, x, y), reduce(extrema[1], a, x, y)));
+        if (layout.includes("-load") || layout.includes("-preload")) {
+            const preload = layout.includes("-preload");
+            const taps = [0, laneBytes, tapBytes];
+            const slots = Array.from({ length: preload ? width : 1 }, () => taps.map(() => slot(b.v128)));
+            const inputs = (i, locals) => taps.map((offset, tap) => m.local.set(locals[tap], column(i * 16 + offset)));
+            const steps = [];
+            if (preload) {
+                for (const [i, locals] of slots.entries())
+                    steps.push(...inputs(i, locals));
+                for (const [i, locals] of slots.entries())
+                    steps.push(output(i, locals));
+            }
+            else {
+                for (let i = 0; i < width; i++)
+                    steps.push(...inputs(i, slots[0]), output(i, slots[0]));
+            }
+            return finish(steps, [], width);
+        }
         const columns = Array.from({ length: width + 1 }, () => slot(b.v128));
         const shifted = [slot(b.v128), slot(b.v128)];
         const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
@@ -314,8 +335,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             steps.push(load(i + 1));
             for (const [j, mask] of masks.entries())
                 steps.push(m.local.set(shifted[j], m.i8x16.shuffle(get(columns[i]), get(columns[i + 1]), mask)));
-            const reduce = (kind) => raw._BinaryenBinary(m.ptr, kind, raw._BinaryenBinary(m.ptr, kind, get(columns[i]), get(shifted[0])), get(shifted[1]));
-            steps.push(m.v128.store(i * 16, 1, address(dst), raw._BinaryenBinary(m.ptr, outer.op, reduce(extrema[0]), reduce(extrema[1]))));
+            steps.push(output(i, [columns[i], ...shifted]));
         }
         steps.push(m.local.set(columns[0], get(columns[width])));
         return finish(steps, [load(0)], width + 1);

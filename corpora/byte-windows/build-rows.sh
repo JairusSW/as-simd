@@ -18,6 +18,9 @@ if [ "$suite" = rows-wide ]; then
     index) modes="rows-tree1-chain rows-tree1-chain-index rows-tree4 rows-tree4-index" ;;
   esac
 fi
+if [ "$suite" = rows-gradient-horizontal ] && [ "${AS_SIMD_ROWS_PROFILE:-}" = loads ]; then
+  modes="horizontal-gradient4 horizontal-gradient-load4 horizontal-gradient-load8 horizontal-gradient-preload4"
+fi
 out=${AS_SIMD_ROWS_DIR:-$output}
 mkdir -p "$out"
 for target in "$@"; do
@@ -72,7 +75,10 @@ for target in "$@"; do
         "$@" -o "$dir/$profile.wasm" --textFile "$dir/$profile.wat"
     )
     if [ "${profile#rows-}" != "$profile" ] || [ "${profile#horizontal-gradient}" != "$profile" ]; then
-      [ "$(rg --count --include-zero 'i8x16.shuffle' "$dir/$profile.wat")" -ge 6 ]
+      case "$profile" in
+        horizontal-gradient-*load*) [ "$(rg --count --include-zero 'loop .*as-simd-native-windows' "$dir/$profile.wat")" -eq 3 ] ;;
+        *) [ "$(rg --count --include-zero 'i8x16.shuffle' "$dir/$profile.wat")" -ge 6 ] ;;
+      esac
       if cmp -s "$dir/$profile.wasm" "$dir/current.wasm"; then
         echo "$profile did not change $target" >&2
         exit 1
@@ -91,7 +97,10 @@ for target in "$@"; do
   if { [ "$suite" = rows-gradient ] || [ "$suite" = rows-gradient-horizontal ]; } && [ "$target" = arm64-v8 ]; then
     case "$suite" in
       rows-gradient) candidate=rows-gradient4 ;;
-      rows-gradient-horizontal) candidate=horizontal-gradient4 ;;
+      rows-gradient-horizontal)
+        candidate=horizontal-gradient4
+        if [ "${AS_SIMD_ROWS_PROFILE:-}" = loads ]; then candidate=horizontal-gradient-preload4; fi
+        ;;
     esac
     for mode in 0 "$candidate"; do
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$mode" \
