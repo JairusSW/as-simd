@@ -1,44 +1,52 @@
 import { simdTarget } from "./target.js";
 import { fusePairwiseProduct } from "./dot-product.js";
+import { integerSplat } from "./integer-splat.js";
 import b from "assemblyscript/binaryen";
 const extremum = new Map();
 const reversedExtremum = new Map();
-for (const [less, greater, min, max] of [
+const integerComparisons = new Map();
+for (const [less, greater, min, max, bits, signed] of [
     [
         [b.LtUVecI8x16, b.LeUVecI8x16],
         [b.GtUVecI8x16, b.GeUVecI8x16],
         b.MinUVecI8x16,
         b.MaxUVecI8x16,
+        8, false,
     ],
     [
         [b.LtSVecI8x16, b.LeSVecI8x16],
         [b.GtSVecI8x16, b.GeSVecI8x16],
         b.MinSVecI8x16,
         b.MaxSVecI8x16,
+        8, true,
     ],
     [
         [b.LtUVecI16x8, b.LeUVecI16x8],
         [b.GtUVecI16x8, b.GeUVecI16x8],
         b.MinUVecI16x8,
         b.MaxUVecI16x8,
+        16, false,
     ],
     [
         [b.LtSVecI16x8, b.LeSVecI16x8],
         [b.GtSVecI16x8, b.GeSVecI16x8],
         b.MinSVecI16x8,
         b.MaxSVecI16x8,
+        16, true,
     ],
     [
         [b.LtUVecI32x4, b.LeUVecI32x4],
         [b.GtUVecI32x4, b.GeUVecI32x4],
         b.MinUVecI32x4,
         b.MaxUVecI32x4,
+        32, false,
     ],
     [
         [b.LtSVecI32x4, b.LeSVecI32x4],
         [b.GtSVecI32x4, b.GeSVecI32x4],
         b.MinSVecI32x4,
         b.MaxSVecI32x4,
+        32, true,
     ],
 ]) {
     for (const op of less)
@@ -49,6 +57,8 @@ for (const [less, greater, min, max] of [
         reversedExtremum.set(op, max);
     for (const op of greater)
         reversedExtremum.set(op, min);
+    for (const [i, op] of [...less, ...greater].entries())
+        integerComparisons.set(op, { bits, signed, greater: i >= 2, inclusive: (i & 1) !== 0 });
 }
 extremum.set(b.SubSatUVecI8x16, b.MaxUVecI8x16);
 extremum.set(b.SubSatUVecI16x8, b.MaxUVecI16x8);
@@ -103,6 +113,28 @@ function matchesSaved(arm, operand) {
         saved.isTee &&
         read.id === b.LocalGetId &&
         saved.index === read.index);
+}
+function adjacentBound(m, select, compare, expr) {
+    const { bits, signed, greater, inclusive } = integerComparisons.get(compare.op);
+    const constantOnTrue = integerSplat(m, select.a, bits) !== undefined;
+    const limit = constantOnTrue ? select.a : select.b;
+    const value = constantOnTrue ? select.b : select.a;
+    const valueOnLeft = matchesSaved(value, compare.left);
+    if (!valueOnLeft && !matchesSaved(value, compare.right))
+        return expr;
+    const constant = integerSplat(m, limit, bits);
+    const threshold = integerSplat(m, valueOnLeft ? compare.right : compare.left, bits);
+    if (constant === undefined || threshold === undefined)
+        return expr;
+    const sign = 2 ** (bits - 1);
+    const lane = (x) => signed && x >= sign ? x - 2 * sign : x;
+    const upper = (greater === valueOnLeft) === constantOnTrue;
+    const step = upper ? 1 : -1;
+    const firstOutside = lane(threshold) + (inclusive === constantOnTrue ? 0 : step);
+    if (lane(constant) !== firstOutside && lane(constant) !== firstOutside - step)
+        return expr;
+    const op = (constantOnTrue === valueOnLeft ? reversedExtremum : extremum).get(compare.op);
+    return raw._BinaryenBinary(m.ptr, op, value, limit);
 }
 export function maskedExtremum(m, expr) {
     const outer = b.getExpressionInfo(expr);
@@ -227,7 +259,7 @@ export class VectorReductionRewriter {
             preserves(select.b, compare.right))
             op = reversedExtremum.get(compare.op);
         if (op === undefined)
-            return expr;
+            return adjacentBound(this.module, select, compare, expr);
         if (b.getExpressionId(select.b) === b.LocalSetId &&
             b.getExpressionId(select.a) !== b.LocalSetId)
             return raw._BinaryenBinary(this.module.ptr, op, select.b, select.a);

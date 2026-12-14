@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "../lib/vector-reduction.js";
 
-function rewrite(a, c, mask, expected) {
+function rewrite(a, c, mask, expected, maskedExpected = expected) {
   const m = b.parseText(`(module (func $clamp (param v128 v128) (result v128)
     (v128.bitselect ${a} ${c} ${mask})))`);
   const original = b.getFunctionInfo(m.getFunction("clamp")).body;
@@ -15,8 +17,8 @@ function rewrite(a, c, mask, expected) {
       (v128.xor ${c} (v128.and ${bits}))))`);
     const blend = b.getFunctionInfo(delta.getFunction("blend")).body;
     const fused = maskedExtremum(delta, blend);
-    if (expected === null) assert.equal(fused, blend);
-    else assert.equal(b.getExpressionInfo(fused).op, expected);
+    if (maskedExpected === null) assert.equal(fused, blend);
+    else assert.equal(b.getExpressionInfo(fused).op, maskedExpected);
     delta.dispose();
   }
   m.dispose();
@@ -44,6 +46,45 @@ rewrite(a, "(local.tee 1 (local.tee 0 (v128.not (local.get 1))))", cmp, null);
 rewrite(a, c, `(f32x4.lt ${a} ${c})`, null);
 rewrite(a, c, `(i16x8.sub_sat_u ${a} ${c})`, null);
 rewrite(a, c, `(i8x16.gt_u ${a} ${a})`, null);
+
+const splat = (lanes, count, value) => `(v128.const ${lanes}${(" " + value).repeat(count)})`;
+for (const [lanes, count, upper, minimum] of [
+  ["i8x16", 16, 127, -128], ["i16x8", 8, 32767, -32768], ["i32x4", 4, 2147483647, -2147483648],
+]) {
+  const op = lanes[0].toUpperCase() + lanes.slice(1);
+  const vector = value => splat(lanes, count, value);
+  const threshold = vector(upper - 1);
+  rewrite(vector(upper), a, `(${lanes}.gt_s ${a} ${threshold})`, b["MinSVec" + op], null);
+  rewrite(a, vector(upper - 2), `(${lanes}.le_s ${a} ${threshold})`, null);
+  rewrite(vector(minimum), a, `(${lanes}.gt_s ${a} ${vector(upper)})`, null);
+  rewrite(a, vector(minimum), `(${lanes}.le_s ${vector(minimum + 1)} ${a})`, b["MaxSVec" + op], null);
+}
+const maxFinite = splat("i32x4", 4, 126);
+const overflow = splat("i32x4", 4, 127);
+rewrite(overflow, a, `(i32x4.lt_u ${maxFinite} ${a})`, b.MinUVecI32x4, null);
+
+const out = "build/lane-clamp-tests";
+mkdirSync(out, { recursive: true });
+writeFileSync(`${out}/adjacent.ts`, `
+export function clamp(dst: usize, src: usize): void {
+  const codes = v128.load(src);
+  const overflow = i32x4.gt_u(codes, i32x4.splat(126));
+  v128.store(dst, v128.bitselect(i32x4.splat(127), codes, overflow));
+}
+`);
+execFileSync("node_modules/.bin/asc", [`${out}/adjacent.ts`, "--config", "none", "--enable", "simd",
+  "-O3", "--transform", "./transform", "-o", `${out}/adjacent.wasm`, "-t", `${out}/adjacent.wat`], {
+  env: { ...process.env, AS_SIMD_LANE_CLAMP: "1" },
+});
+assert.match(readFileSync(`${out}/adjacent.wat`, "utf8"), /i32x4\.min_u/);
+const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(`${out}/adjacent.wasm`));
+const base = api.memory.grow(1) * 65536;
+const lanes = new Uint32Array(api.memory.buffer, base, 8);
+for (const values of [[0, 126, 127, 128], [0x80000000, 0xffffffff, 125, 1]]) {
+  lanes.set(values);
+  api.clamp(base + 16, base);
+  assert.deepEqual(Array.from(lanes.subarray(4)), values.map(value => Math.min(value, 127)));
+}
 
 // A repeated local read must still see the original value after evaluating y.
 const zero = "(v128.const i32x4 0 0 0 0)";
