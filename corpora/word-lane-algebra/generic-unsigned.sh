@@ -4,11 +4,14 @@ cd "$(dirname "$0")/../.."
 action=${1:?build, check, measure, or report}
 input=${2:-build/twitter.min.json}
 arch=${AS_SIMD_TARGET:-arm64}
-suite=generic-unsigned
+suite=${AS_SIMD_GENERIC_SUITE:-generic-unsigned}
+case "$suite" in generic-unsigned|generic-ordered) ;; *) exit 2 ;; esac
 root="build/$suite"
 runner="$root/wago-build/wago"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 export AS_SIMD_BUFFER_PHASE=0
+profiles="plain hand control auto"
+if [ "$suite" = generic-ordered ]; then profiles="$profiles native"; fi
 
 case "$action" in
   build)
@@ -16,21 +19,27 @@ case "$action" in
     for engine in v8 jsc wago; do
       dir="$root/$arch/$engine"
       mkdir -p "$dir"
-      for profile in plain hand control auto; do
+      for profile in $profiles; do
         set --
         feature=--enable
         hand=0
         unsigned=1
+        ordered=1
+        extrema=1
         case "$profile" in
           hand) hand=1 ;;
+          native) set -- --transform ./transform ;;
           control|auto)
             feature=--disable
             set -- --transform ./transform
-            if [ "$profile" = control ]; then unsigned=0; fi
+            if [ "$profile" = control ]; then
+              if [ "$suite" = generic-unsigned ]; then unsigned=0; else ordered=0; extrema=0; fi
+            fi
             ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_UNSIGNED_GENERICS="$unsigned" \
-          "$asc" corpora/word-lane-algebra/generic-unsigned.ts --config none "$feature" simd -O3 --exportRuntime \
+          AS_SIMD_WORD_ORDERED_GENERICS="$ordered" AS_SIMD_EXTREMA_THRESHOLD="$extrema" \
+          "$asc" "corpora/word-lane-algebra/$suite.ts" --config none "$feature" simd -O3 --exportRuntime \
           --use HAND="$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
     done
@@ -50,6 +59,9 @@ case "$action" in
       # The allocating control has its output compared above. These probes
       # also compare bytes outside the view, including the end of linear memory.
       node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      if [ "$suite" = generic-ordered ]; then
+        node corpora/stream-order/traps.mjs "$dir/plain.wasm" "$dir/native.wasm"
+      fi
       if [ "$engine" = jsc ]; then bun corpora/check.mjs "$dir/"*.wasm; fi
     done
     for size in 65536 1048576; do
@@ -72,6 +84,11 @@ case "$action" in
             "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 \
               > "$results/$arch-$suite-$name-$runtime-$order-$size.jsonl"
           done
+          if [ "$suite" = generic-ordered ]; then
+            if [ "$order" = forward ]; then set -- plain native; else set -- native plain; fi
+            "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 \
+              > "$results/$arch-$suite-native-$runtime-$order-$size.jsonl"
+          fi
         done
         node --input-type=module -e 'import { hostSnapshot } from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$results/$arch-$suite-wago-$order-$size-host.json"

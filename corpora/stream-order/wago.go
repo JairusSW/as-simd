@@ -47,7 +47,7 @@ func main() {
 	}
 	order, revision := os.Args[3], os.Args[4]
 	raster := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "raster-")
-	unsignedGenerics := len(os.Args) == 6 && os.Args[5] == "generic-unsigned"
+	unsignedGenerics := len(os.Args) == 6 && (os.Args[5] == "generic-unsigned" || os.Args[5] == "generic-ordered")
 	horizontalExtrema := len(os.Args) == 6 && (os.Args[5] == "horizontal-extrema" || os.Args[5] == "horizontal-extrema-swar")
 	equalInputMaps := len(os.Args) == 6 && os.Args[5] == "equal-input-maps"
 	inputAlias := os.Getenv("AS_SIMD_INPUT_ALIAS")
@@ -578,6 +578,9 @@ func main() {
 		case "generic-unsigned":
 			profiles = []string{"plain", "control", "hand", "auto"}
 			kernels = []string{"genericByteDelta", "genericPCMResidual", "genericTagMask", "genericFingerprint"}
+		case "generic-ordered":
+			profiles = []string{"plain", "control", "hand", "auto", "native"}
+			kernels = []string{"orderedPixelGate", "orderedDepthLimit", "orderedRecordRange", "orderedSensorAlarm"}
 		case "raster-comparison":
 			profiles = []string{"plain", "hand", "auto", "polyfill", "swar", "gp-extract", "gp-load", "sparse"}
 			kernels = []string{"compareRaster"}
