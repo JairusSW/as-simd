@@ -46,6 +46,10 @@ packed-word loop. All four optimized SWAR kernels remain below plain SIMD
 throughput at 1 MiB. The [raw samples and build hashes](saturated-threshold-arm64.tar.gz)
 also cover 64 KiB.
 
+The [render-and-meter corpus](threshold-meter.md) uses the same cutoff
+translation for a separate scan over rendered output, including equality
+to the clipping rails.
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and the local Wago checkout containing the pinned
