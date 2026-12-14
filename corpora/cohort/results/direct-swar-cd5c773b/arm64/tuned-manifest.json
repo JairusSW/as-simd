@@ -1,0 +1,16 @@
+{
+  "arch": "arm64",
+  "commit": "cd5c773b655d09369fb488d94a6820923d6cca7b",
+  "asc": "Version 0.28.20",
+  "sha256": {
+    "plain": "5c3936c8e54e06d73b1cd63e2e26cdc21345c9fcd3da0ebdc31ee5e48c629818",
+    "hand": "ed4b5c90576c1d7b90755c49351f93a918cefcb54441b768082ef4494731e084",
+    "v8": "3d62c840fe15b7735364618638f17a9ebf62781556dd16aa6b227d1bf263f731",
+    "jsc": "0548f5b458d6fb7f2d3faee4dcb4dd17f5acc8ae7924ff92ab9d813ffff0bc74",
+    "wago": "694dd739f13ca3e35623eb74ff3c0c2aaeb592dbd8c9c6a07acf0c3d76428001",
+    "polyfill": "52ae821861fe082099322e4b921e312a35fd0d78c5147c11ff26f67ee8321589",
+    "swar-v8": "7f06ee0a7a02fa5fba2db2c40be4a1a2553a2a136144ebc894886348e4bc0ded",
+    "swar-jsc": "fd40b20099d8dc28865f0afc91dac8a6d34cf68d2c10baaf745eb29bb3035f5e",
+    "swar-wago": "e7e537344f4b36c55a367f3a4115341bdd09906df889284a273dd918a083c967"
+  }
+}

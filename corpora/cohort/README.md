@@ -11,6 +11,88 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## Direct SIMD-free comparisons at `cd5c773b`
+
+The current ARM64 sweep compares default and runtime-tuned builds at
+64 KiB and 1 MiB. The rebuild matched the archived default modules and
+the archived tuned native SIMD modules byte for byte. The three tuned
+SIMD-free modules changed. V8 and JavaScriptCore each run optimized SWAR
+against plain SIMD, handwritten SIMD, and the direct polyfill in
+separate pairs. Wago rotates all five profiles in the same rounds.
+
+The rebuilt modules passed the 24-program output checks on V8 and
+JavaScriptCore. The native and optimized SIMD-free versions also passed
+overlap and trap-boundary checks. All SIMD-free modules, including the
+direct polyfill, passed validation with SIMD disabled. The Wago capture
+checks output bytes and return values before collecting timings.
+
+At 1 MiB on M4 Max, rates are geometric means in MiB/s across the
+24 programs. The SWAR rates use the direct paired plain-SIMD
+comparison. The last column counts native as-simd programs at or
+above 1.5× plain SIMD.
+
+| Runtime | Profile | Native as-simd | Native vs plain | Native vs handwritten | Optimized SWAR | SWAR vs plain | Kernels ≥1.5× plain |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | Default | 29,629 | 1.51× | 1.15× | 11,195 | 0.58× | 11/24 |
+| JavaScriptCore | Default | 28,731 | 1.54× | 1.05× | 11,439 | 0.62× | 10/24 |
+| Wago | Default | 28,105 | 2.16× | 1.08× | 8,859 | 0.68× | 12/24 |
+| V8 | Tuned | 48,623 | 2.52× | 1.93× | 15,444 | 0.79× | 11/24 |
+| JavaScriptCore | Tuned | 48,500 | 2.66× | 1.79× | 14,412 | 0.89× | 11/24 |
+| Wago | Tuned | 37,211 | 2.87× | 1.43× | 10,728 | 0.83× | 22/24 |
+
+Tuned native SIMD met or exceeded handwritten SIMD on 24 programs
+on V8, 20 on JavaScriptCore, and 24 on Wago at 1 MiB. The count
+reaching 1.30× plain SIMD was 11, 11, and 24, respectively.
+The remaining native gaps include PCM magnitude and thresholding
+on V8, bitmap difference and vector bias on JavaScriptCore, and
+RAID parity and PCM mix below 1.5× on Wago.
+
+Tuned SWAR was 123–138× faster than the direct SIMD-free polyfill
+at 1 MiB. In direct comparisons with plain SIMD, Base64
+classification reached 3.31× on V8 and 4.07× on JavaScriptCore.
+UTF-8 code-point counting reached 2.15× on Wago. The host was on
+AC power with background virtualization, compilation, and desktop
+activity. The batch ran for about nine minutes.
+[Manifests, per-program rates, and raw samples](results/direct-swar-cd5c773b/arm64).
+
+The AMD64-target modules also passed the output, overlap, and trap
+checks on Apple Silicon. The plain, handwritten, and three tuned native
+SIMD modules matched the previously measured Ryzen modules byte for
+byte. The AMD64 SIMD-free modules passed the feature validator and
+output checks. No fresh AMD64 timing was collected.
+[Current AMD64 manifest](results/direct-swar-cd5c773b/arm64/x64-manifest.json) ·
+[Ryzen V8 and JavaScriptCore](results/deployment/a4da7f94/x64) ·
+[Ryzen Wago](results/deployment/ryzen-wago-current/x64).
+
+```sh
+npm run build:transform
+out=build/cohort-qual-cd5c773b
+export AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_DIRECT_SWAR=1
+export AS_SIMD_BUFFER_PHASE=0 AS_SIMD_COHORT_ROUND_BYTES=4194304
+AS_SIMD_COHORT_DIR="$out/tuned" node corpora/cohort/build.mjs arm64
+AS_SIMD_COHORT_DIR="$out/portable" AS_SIMD_COHORT_PORTABLE=1 node corpora/cohort/build.mjs arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 10 --owner 'as-simd: direct ARM64 SWAR cohort' -- sh -eu -c '
+  out=$1
+  for config in portable tuned; do
+    export AS_SIMD_COHORT_DIR="$out/$config"
+    export AS_SIMD_COHORT_PORTABLE=0
+    if [ "$config" = portable ]; then AS_SIMD_COHORT_PORTABLE=1; fi
+    for engine in v8 jsc wago; do
+      sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$out/results/$config" "$engine" "$out/wago-build/wago"
+    done
+  done
+' sh "$out"
+for config in portable tuned; do
+  export AS_SIMD_COHORT_DIR="$out/$config"
+  export AS_SIMD_COHORT_PORTABLE=0
+  if [ "$config" = portable ]; then AS_SIMD_COHORT_PORTABLE=1; fi
+  for engine in v8 jsc wago; do
+    node corpora/cohort/report.mjs arm64 build/twitter.min.json "$out/results/$config" "$engine"
+  done
+done
+```
+
 ## Rebuild and replay at `8dbaed9b`
 
 The five portable ARM64 modules reproduced the archived binaries byte
