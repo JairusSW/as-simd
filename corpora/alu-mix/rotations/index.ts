@@ -1,8 +1,12 @@
+const byteRotations = isDefined(AS_SIMD_BYTE_ROTATIONS);
+
 @inline function left(x: v128, distance: i32): v128 {
+  if (byteRotations) return i8x16.shuffle(x, x, 5, 6, 7, 0, 1, 2, 3, 4, 13, 14, 15, 8, 9, 10, 11, 12);
   return v128.or(i64x2.shl(x, distance), i64x2.shr_u(x, 64 - distance));
 }
 
 @inline function right(x: v128, distance: i32): v128 {
+  if (byteRotations) return i8x16.shuffle(x, x, 2, 3, 4, 5, 6, 7, 0, 1, 10, 11, 12, 13, 14, 15, 8, 9);
   return v128.xor(i64x2.shr_u(x, distance), i64x2.shl(x, 64 - distance));
 }
 

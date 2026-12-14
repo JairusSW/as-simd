@@ -30,7 +30,7 @@ for length in $lengths; do
         if [ "${AS_SIMD_ROTATE_DEFAULTS_ONLY:-0}" = 1 ]; then
           comparisons="plain:auto hand:auto control:auto"
         fi
-      elif [ "$arch" = x64 ] || [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ]; then
+      elif [ "$arch" = x64 ] || [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ] || [ "${AS_SIMD_ROTATE_BYTES:-0}" = 1 ]; then
         comparisons="$comparisons plain:auto control:auto hand:auto"
       fi
       for comparison in $comparisons; do

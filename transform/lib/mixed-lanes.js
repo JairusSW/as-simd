@@ -2,6 +2,7 @@ import { simdTarget } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { vectorLoopExpressions } from "./loop-constants.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { matchWordByteRotate } from "./byte-rotate.js";
 const gp = new Map([
     [b.XorVec128, b.XorInt64],
     [b.AndVec128, b.AndInt64],
@@ -161,6 +162,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
     const variableRotates = (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
     const rotates = new Map();
+    const lowerByteRotates = lowerRotates && process.env["AS_SIMD_MIXED_BYTE_ROTATES"] === "1";
+    const byteRotates = new Map();
     const scalarAssignments = new Set();
     let foldedCountAssignment = false;
     let hasVariableRotate = false;
@@ -177,6 +180,11 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     const defined = new Set();
     function supported(expr) {
         const n = b.getExpressionInfo(expr);
+        const byteRotate = lowerByteRotates && matchWordByteRotate(n);
+        if (byteRotate) {
+            byteRotates.set(expr, byteRotate);
+            return supported(byteRotate.input);
+        }
         switch (n.id) {
             case b.LoadId: {
                 const v = n;
@@ -246,12 +254,14 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                 return false;
         }
     }
-    if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) ||
-        (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8 && rotates.size < 2))
+    if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > 2)
         return;
-    if (defaultSchedule && rotates.size && multiplies < 2 && engine !== "jsc")
+    const rotations = rotates.size + byteRotates.size;
+    if (multiplies < 2 && shifts < 8 && rotations < 2)
+        return;
+    if (defaultSchedule && rotations && multiplies < 2 && engine !== "jsc")
         return mixedLaneStore(m, func, expr, false);
-    if (armRotates && rotates.size && (rotates.size < 2 || (multiplies < 2 && engine !== "v8")))
+    if (armRotates && rotations && (rotations < 2 || (multiplies < 2 && engine !== "v8")))
         return mixedLaneStore(m, func, expr, false);
     const twoLoads = process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
     if (target !== "x64" && (masks !== 0 || (loads !== 1 && !(target === "arm64" && twoLoads))))
@@ -271,11 +281,11 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
         if (schedule === "gp" || (schedule !== "mixed" && multiplies >= 8))
             period = 1;
     }
-    if (rotates.size >= 2 && rotateSchedule === "gp")
+    if (rotations >= 2 && rotateSchedule === "gp")
         period = 1;
-    if (rotates.size >= 2 && rotateSchedule === "mixed")
+    if (rotations >= 2 && rotateSchedule === "mixed")
         period = defaultSchedule && engine === "v8" && multiplies >= 3 ? 1 : 2;
-    const armVectorStore = armRotates && rotates.size >= 2 && (engine === "jsc" || multiplies >= 3);
+    const armVectorStore = armRotates && rotations >= 2 && (engine === "jsc" || multiplies >= 3);
     if (armVectorStore)
         period = 1;
     const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
@@ -316,6 +326,12 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     };
     const loadVector = (load) => m.v128.load(load.offset, load.align, scalar(load.ptr, false));
     function lane(expr, high) {
+        const byteRotate = byteRotates.get(expr);
+        if (byteRotate) {
+            const word = lane(byteRotate.input, high);
+            const distance = byteRotate.distances[high ? 1 : 0];
+            return distance ? m.i64.rotr(word, m.i64.const(distance)) : word;
+        }
         const n = b.getExpressionInfo(expr);
         const slots = high ? upper : locals;
         switch (n.id) {

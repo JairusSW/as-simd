@@ -11,6 +11,7 @@ const files = (engine, profile) => hash(readFileSync(`${root}/${arch}-${engine}/
 const lines = name => readFileSync(join(directory, prefix + name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 const sweep = process.env.AS_SIMD_ROTATE_MEMORY_SWEEP === "1";
 const variable = process.env.AS_SIMD_ROTATE_VARIABLE === "1";
+const bytes = process.env.AS_SIMD_ROTATE_BYTES === "1";
 const revision = process.env.WAGO_STREAM_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676";
 const orders = ["forward", "reverse"];
 const kernels = ["rotateMix", "hashRounds", "rotateScramble"];
@@ -28,7 +29,7 @@ if (sweep) {
   comparisons.push(["plain", "gp"], ["gp", "gp-load"], ["gp", "gp-store"], ["gp", "gp-both"]);
   profiles.push("gp-load", "gp-store", "gp-both");
 }
-if (sweep || arch === "x64" || variable) {
+if (sweep || arch === "x64" || variable || bytes) {
   comparisons.push(["plain", "auto"], ["control", "auto"], ["hand", "auto"]);
 }
 for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
@@ -42,7 +43,7 @@ for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
           const row = rows.find(r => r.name === kernel);
           assert.equal(row.inputSha256, input);
           assert.equal(row.length, length);
-          if (sweep || variable) {
+          if (sweep || variable || bytes) {
             assert.equal(row.arch, arch);
             assert.equal(row.callsPerRound, (variable ? 4194304 : 16777216) / length);
           }
@@ -68,7 +69,7 @@ for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
           assert.equal(row.sha256, files("wago", profile));
           assert.equal(row.order, orders[i]);
           assert.equal(row.size, length);
-          if (sweep || variable) {
+          if (sweep || variable || bytes) {
             assert.equal(row.arch, arch);
             assert.equal(row.calls, 33554432 / length);
           }

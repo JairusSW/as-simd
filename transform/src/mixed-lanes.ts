@@ -2,6 +2,7 @@ import { simdTarget } from "./target.js";
 import b from "assemblyscript/binaryen";
 import { vectorLoopExpressions } from "./loop-constants.js";
 import { ExpressionRewriter } from "./visitor.js";
+import { matchWordByteRotate } from "./byte-rotate.js";
 
 const gp = new Map([
   [b.XorVec128, b.XorInt64],
@@ -177,6 +178,8 @@ export function mixedLaneStore(
   const variableRotates = (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
   type Rotate = NonNullable<ReturnType<typeof matchI64LaneRotate>> | VariableRotate;
   const rotates = new Map<number, Rotate>();
+  const lowerByteRotates = lowerRotates && process.env["AS_SIMD_MIXED_BYTE_ROTATES"] === "1";
+  const byteRotates = new Map<number, NonNullable<ReturnType<typeof matchWordByteRotate>>>();
   const scalarAssignments = new Set<number>();
   let foldedCountAssignment = false;
   let hasVariableRotate = false;
@@ -196,6 +199,11 @@ export function mixedLaneStore(
   const defined = new Set<number>();
   function supported(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
+    const byteRotate = lowerByteRotates && matchWordByteRotate(n);
+    if (byteRotate) {
+      byteRotates.set(expr, byteRotate);
+      return supported(byteRotate.input);
+    }
     switch (n.id) {
       case b.LoadId: {
         const v = n as b.LoadInfo;
@@ -268,13 +276,15 @@ export function mixedLaneStore(
         return false;
     }
   }
-  if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) ||
-      (loads < 1 || loads > 2) || (multiplies < 2 && shifts < 8 && rotates.size < 2))
+  if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > 2)
+    return;
+  const rotations = rotates.size + byteRotates.size;
+  if (multiplies < 2 && shifts < 8 && rotations < 2)
     return;
   // V8 and Wago both favored the previous schedule for shift-only streams.
-  if (defaultSchedule && rotates.size && multiplies < 2 && engine !== "jsc")
+  if (defaultSchedule && rotations && multiplies < 2 && engine !== "jsc")
     return mixedLaneStore(m, func, expr, false);
-  if (armRotates && rotates.size && (rotates.size < 2 || (multiplies < 2 && engine !== "v8")))
+  if (armRotates && rotations && (rotations < 2 || (multiplies < 2 && engine !== "v8")))
     return mixedLaneStore(m, func, expr, false);
   const twoLoads = process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
   // Only single-stream, unmasked word chains qualified on both architectures.
@@ -292,10 +302,10 @@ export function mixedLaneStore(
     const schedule = process.env["AS_SIMD_ARM_SCHEDULE"];
     if (schedule === "gp" || (schedule !== "mixed" && multiplies >= 8)) period = 1;
   }
-  if (rotates.size >= 2 && rotateSchedule === "gp") period = 1;
-  if (rotates.size >= 2 && rotateSchedule === "mixed")
+  if (rotations >= 2 && rotateSchedule === "gp") period = 1;
+  if (rotations >= 2 && rotateSchedule === "mixed")
     period = defaultSchedule && engine === "v8" && multiplies >= 3 ? 1 : 2;
-  const armVectorStore = armRotates && rotates.size >= 2 && (engine === "jsc" || multiplies >= 3);
+  const armVectorStore = armRotates && rotations >= 2 && (engine === "jsc" || multiplies >= 3);
   if (armVectorStore) period = 1;
   // Compare using the vector memory path around independent GP arithmetic.
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
@@ -338,6 +348,12 @@ export function mixedLaneStore(
   const loadVector = (load: b.LoadInfo): number =>
     m.v128.load(load.offset, load.align, scalar(load.ptr, false));
   function lane(expr: number, high: boolean): number {
+    const byteRotate = byteRotates.get(expr);
+    if (byteRotate) {
+      const word = lane(byteRotate.input, high);
+      const distance = byteRotate.distances[high ? 1 : 0];
+      return distance ? m.i64.rotr(word, m.i64.const(distance)) : word;
+    }
     const n = b.getExpressionInfo(expr);
     const slots = high ? upper : locals;
     switch (n.id) {

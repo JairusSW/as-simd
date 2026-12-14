@@ -220,3 +220,57 @@ for (const [dst, count, scratch] of [[33, 1, 7], [2, 7, 1], [15, 0, 0], [4, 64, 
   for (const snapshot of snapshots.slice(1)) assert.deepEqual(snapshot, snapshots[0]);
 }
 console.log("Scalar count assignments preserve the old destination, source loads and live-out locals.");
+
+process.env.AS_SIMD_MIXED_BYTE_ROTATES = "1";
+async function byteRotates(active) {
+  const mask = [5, 6, 7, 0, 1, 2, 3, 4, 10, 11, 12, 13, 14, 15, 8, 9];
+  const both = mask.map((byte, output) => byte + 16 * (output & 1)).join(" ");
+  const bytes = mask.join(" ");
+  const first = `(i8x16.shuffle ${both}
+    (local.tee $word (v128.load (local.get $src))) (local.get $word))`;
+  const swizzle = `(i8x16.swizzle ${first} (v128.const i8x16 ${bytes}))`;
+  const trapping = `(i8x16.shuffle ${bytes} ${swizzle} (v128.load (local.get $dst)))`;
+  const crossLane = `(i8x16.shuffle 8 ${mask.slice(1).join(" ")} ${swizzle} (local.get $word))`;
+  const wrapping = `(i8x16.swizzle ${first} (v128.const i8x16 21 ${mask.slice(1).join(" ")}))`;
+  const m = b.parseText(`(module (memory (export "memory") 1)
+    ${Object.entries({ valid: swizzle, trapping, crossLane, wrapping }).map(([name, value]) => `
+      (func $${name} (export "${name}") (param $dst i32) (param $src i32) (local $word v128)
+        (v128.store (local.get $dst) ${value})
+        (v128.store offset=24 (local.get $dst) (local.get $word)))`).join("")})`);
+  m.setFeatures(b.Features.SIMD128);
+  if (active) {
+    for (const name of ["valid", "trapping", "crossLane", "wrapping"]) {
+      const func = m.getFunction(name);
+      const { body } = b.getFunctionInfo(func);
+      const plan = mixedLaneStore(m, func, b.getExpressionInfo(body).children[0]);
+      assert.equal(plan?.period, name === "valid" ? 1 : undefined, name);
+      if (plan) b._BinaryenBlockSetChildAt(body, 0, plan.body);
+    }
+    const printed = m.emitText();
+    assert.match(printed, /\(i64\.rotr[^]*?\(i64\.const 40\)/);
+    assert.match(printed, /\(i64\.rotr[^]*?\(i64\.const 16\)/);
+  }
+  assert.ok(m.validate());
+  const { instance } = await WebAssembly.instantiate(m.emitBinary());
+  m.dispose();
+  return instance.exports;
+}
+const byteVariants = await Promise.all([byteRotates(false), byteRotates(true)]);
+for (const name of ["valid", "trapping", "crossLane", "wrapping"]) {
+  for (const [dst, src] of [[1, 9], [17, 1], [7, 7], [65506, 1], [1, 65525], [65525, 1]]) {
+    const snapshots = byteVariants.map(api => {
+      const bytes = new Uint8Array(api.memory.buffer);
+      for (let i = 0; i < 64; i++) bytes[i] = bytes[65535 - i] = (71 * i + 9) & 255;
+      let trapped = false;
+      try {
+        api[name](dst, src);
+      } catch (error) {
+        assert.ok(error instanceof WebAssembly.RuntimeError);
+        trapped = true;
+      }
+      return [trapped, bytes.slice(0, 64), bytes.slice(-64)];
+    });
+    assert.deepEqual(...snapshots);
+  }
+}
+console.log("Byte rotates preserve independent lane distances, live locals, overlap and traps.");

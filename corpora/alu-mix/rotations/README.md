@@ -8,6 +8,38 @@ when the temporary shift count has no other readers. Zero-distance
 combinations, differing vector operands and live shift counts keep their
 original behavior.
 
+## Byte-shuffle rotations
+
+`AS_SIMD_MIXED_BYTE_ROTATES=1` extends the GP schedule to fixed byte
+shuffles and swizzles that rotate each 64-bit lane independently.
+The two lanes may rotate by different distances. The transform requires
+a single effective input and keeps the original expression when ignoring
+an operand could discard an effect. The same matcher works in fused
+map loops, including loops that share a SIMD load before GP arithmetic.
+
+The byte-rotation corpus uses left rotates of 24 bits and right rotates
+of 16 bits. On ARM64 V8, the mixed mixer and hash-round functions contain
+both NEON table lookups and GP `ror` instructions. The handwritten
+counterpart uses scalar rotates. Tests cover independent masks, cross-lane
+controls, out-of-range swizzle indices, live locals, overlap, and traps.
+Hardware throughput for these variants is still pending.
+
+```sh
+npm run build:transform
+export AS_SIMD_ROTATE_ROOT=build/rotate-bytes AS_SIMD_ROTATE_BYTES=1
+for engine in v8 jsc wago; do
+  sh corpora/alu-mix/rotations/build.sh arm64 "$engine"
+done
+out="$AS_SIMD_ROTATE_ROOT/receipts"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 byte rotations' -- \
+  sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
+node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" "" wago
+```
+
+The build's `control` profile keeps the byte matcher disabled.
+
+## Shift-and-rotate scheduling
+
 The x64 V8 and Wago profiles schedule eligible rotating multiply chains in
 both register classes. V8 uses GP for the whole unrolled group when the
 expression has three or more multiplies. JavaScriptCore uses GP for all

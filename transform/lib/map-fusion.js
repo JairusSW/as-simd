@@ -1,6 +1,7 @@
 import b from "assemblyscript/binaryen";
 import { binary, constant, countedLoop, local } from "./byte-loop.js";
 import { i64LaneShiftOps, LocalReadCounts, matchI64LaneRotate, matchVariableRotate, shiftI64Lane, shiftRuntimeI64Lane } from "./mixed-lanes.js";
+import { matchWordByteRotate } from "./byte-rotate.js";
 import { simdTarget, targetScheduleEnabled } from "./target.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { scanByteTable } from "./scan-byte-table.js";
@@ -398,8 +399,16 @@ function outputMaps(children, start, first, limit, forward, closeTemporaries, ru
 }
 const wordOperations = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
 const wordArithmetic = new Set([b.AddVecI64x2, b.SubVecI64x2, b.MulVecI64x2]);
+function wordByteRotate(expr) {
+    if (process.env["AS_SIMD_MIXED_BYTE_ROTATES"] !== "1")
+        return;
+    return matchWordByteRotate(expr);
+}
 function sharedWordMap(expr, arithmetic, locals = new Set()) {
     const n = b.getExpressionInfo(expr);
+    const byteRotate = arithmetic && wordByteRotate(n);
+    if (byteRotate)
+        return sharedWordMap(byteRotate.input, arithmetic, locals);
     if (n.id === b.LoadId)
         return true;
     if (n.id === b.ConstId)
@@ -438,6 +447,9 @@ function sharedWordMap(expr, arithmetic, locals = new Set()) {
         sharedWordMap(op.left, arithmetic, locals) && sharedWordMap(op.right, arithmetic, locals);
 }
 function wordMultiplyCount(expr) {
+    const byteRotate = process.env["AS_SIMD_MIXED_BYTE_ROTATES"] === "1" && matchWordByteRotate(b.getExpressionInfo(expr));
+    if (byteRotate)
+        return wordMultiplyCount(byteRotate.input);
     const tee = node(expr, b.LocalSetId);
     if (tee)
         return wordMultiplyCount(tee.value);
@@ -457,6 +469,11 @@ function vectorSeed(expr, sources, vectors) {
     let next = 0;
     function visit(value) {
         const n = b.getExpressionInfo(value);
+        const byteRotate = wordByteRotate(n);
+        if (byteRotate) {
+            visit(byteRotate.input);
+            return 0;
+        }
         if (n.id === b.LoadId)
             return Number(vectors.has(sources[next++]));
         if (n.id === b.LocalSetId) {
@@ -502,6 +519,12 @@ function mapWord(m, expr, lane, load, temporary, slot, lowerRotates, steps, inpu
             return m.i64x2.extract_lane(m.local.get(input.vector, b.v128), lane);
         }
         const n = b.getExpressionInfo(expr);
+        const byteRotate = wordByteRotate(n);
+        if (byteRotate) {
+            const word = emit(byteRotate.input);
+            const distance = byteRotate.distances[lane];
+            return distance ? m.i64.rotr(word, m.i64.const(distance)) : word;
+        }
         if (n.id === b.LoadId)
             return load(next++);
         if (n.id === b.LocalGetId)

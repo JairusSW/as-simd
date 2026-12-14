@@ -142,9 +142,7 @@ export function hasDedicatedShuffle(indices: readonly number[]): boolean {
     ((start === 1 || start === 2) && indices.every((i, lane) => i === ((lane & ~3) | ((lane + start) & 3))));
 }
 
-/** Select one table lookup for a shuffle that only needs one input. */
-export function selectOneInputSwizzle(m: b.Module, expr: number): number {
-  const { mask, left, right } = b.getExpressionInfo(expr) as b.SIMDShuffleInfo;
+function oneInputByteShuffle({ mask, left, right }: b.SIMDShuffleInfo) {
   const a = b.getExpressionInfo(left);
   const c = b.getExpressionInfo(right);
   const inert = (n: b.ExpressionInfo) => n.id === b.ConstId || n.id === b.LocalGetId;
@@ -153,10 +151,37 @@ export function selectOneInputSwizzle(m: b.Module, expr: number): number {
   let input: number;
   if (duplicate || (inert(c) && mask.every(i => i < 16))) input = left;
   else if (inert(a) && mask.every(i => i >= 16)) input = right;
-  else return expr;
-  const indices = mask.map(i => i & 15);
+  else return;
+  return { input, indices: mask.map(i => i & 15) };
+}
+
+/** Select one table lookup for a shuffle that only needs one input. */
+export function selectOneInputSwizzle(m: b.Module, expr: number): number {
+  const match = oneInputByteShuffle(b.getExpressionInfo(expr) as b.SIMDShuffleInfo);
+  if (!match) return expr;
+  const { input, indices } = match;
   if (hasDedicatedShuffle(indices)) return expr;
   return m.i8x16.swizzle(input, m.v128.const(indices));
+}
+
+/** Match two independent byte rotations without dropping operand effects. */
+export function matchWordByteRotate(expr: b.ExpressionInfo) {
+  const match = expr.id === b.SIMDShuffleId ? oneInputByteShuffle(expr as b.SIMDShuffleInfo)
+    : constantByteSwizzle(expr);
+  if (!match) return;
+  const { input, indices } = match;
+  const low = indices[0] & 7, high = indices[8] & 7;
+  if (!low && !high) return;
+  if (!indices.every((byte, i) => byte === ((i & 8) | ((i + (i < 8 ? low : high)) & 7)))) return;
+  return { input, distances: [8 * low, 8 * high] as const };
+}
+
+function constantByteSwizzle(expr: b.ExpressionInfo) {
+  const op = expr as b.BinaryInfo;
+  if (op.id !== b.BinaryId || op.op !== b.SwizzleVecI8x16) return;
+  const mask = b.getExpressionInfo(op.right) as b.ConstInfo;
+  if (mask.id !== b.ConstId) return;
+  return { input: op.left, indices: mask.value as number[] };
 }
 
 /** A one-byte rotation within 32-bit lanes can use the vector shift ports. */

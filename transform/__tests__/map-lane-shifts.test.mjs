@@ -4,7 +4,7 @@ import { VectorMapFusion } from "../lib/map-fusion.js";
 
 const previous = ["AS_SIMD_MAP_OUTPUTS", "AS_SIMD_MAP_FORWARD", "AS_SIMD_TARGET",
   "AS_SIMD_ENGINE", "AS_SIMD_MAP_WORD_PIPELINE", "AS_SIMD_MAP_RUNTIME_INPUTS",
-  "AS_SIMD_MAP_ROTATES"].map(name => [name, process.env[name]]);
+  "AS_SIMD_MAP_ROTATES", "AS_SIMD_MIXED_BYTE_ROTATES"].map(name => [name, process.env[name]]);
 process.env.AS_SIMD_MAP_FORWARD = "0";
 try {
   for (const [operation, temporary, liveOut, pipeline, multipleSources, partialSeed] of [
@@ -18,10 +18,14 @@ try {
     ["shr_u", true, false, true, true, "automatic"],
     ["rotl", true, false, false, false, "runtime"],
     ["rotl", true, false, false, false, "cursor"],
+    ["rotr", true, false, false, false, "bytes"],
+    ["rotr", true, false, true, true, "bytes-seed"],
   ]) {
     const automatic = partialSeed === "automatic";
     const short = partialSeed === "short";
     const runtime = partialSeed === "runtime" || partialSeed === "cursor";
+    const bytes = partialSeed === "bytes" || partialSeed === "bytes-seed";
+    process.env.AS_SIMD_MIXED_BYTE_ROTATES = bytes ? "1" : "0";
     const admissible = !liveOut && partialSeed !== "cursor";
     process.env.AS_SIMD_MAP_RUNTIME_INPUTS = runtime ? "1" : "0";
     process.env.AS_SIMD_MAP_ROTATES = runtime ? "1" : "0";
@@ -57,7 +61,7 @@ try {
     const seed = automatic
       ? m.i64x2.sub(load(hashCursor), m.i64x2.mul(m.v128.xor(load(hashCursor, 5), load(hashCursor, 4)),
         m.i64x2.splat(m.i64.const(73))))
-      : partialSeed && !runtime
+      : partialSeed && !runtime && multipleSources
       ? m.i64x2.sub(load(hashCursor, 4), m.i64x2.add(
         m.i64x2.mul(pair(), m.i64x2.splat(m.i64.const(73))), load(hashCursor)))
       : multipleSources
@@ -73,7 +77,9 @@ try {
     const hash = runtime ? m.v128.or(
       m.i64x2.shl(m.local.tee(scratchIndex, product, b.v128), count()),
       m.i64x2.shr_u(scratch(), m.i32.sub(m.i32.const(64), count())),
-    ) : m.i64x2[operation](product, m.i32.const(-57));
+    ) : bytes ? m.i8x16.shuffle(m.local.tee(scratchIndex, product, b.v128), scratch(),
+      [5, 6, 7, 0, 1, 2, 3, 4, 10, 11, 12, 13, 14, 15, 8, 9]) :
+      m.i64x2[operation](product, m.i32.const(-57));
     let fingerprint = temporary ?
       m.v128.xor(m.local.tee(scratchIndex, hash, b.v128), m.i64x2.shr_u(scratch(), m.i32.const(33))) : hash;
     if (pipeline) {

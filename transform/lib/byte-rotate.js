@@ -115,8 +115,7 @@ export function hasDedicatedShuffle(indices) {
     return indices.every((i, lane) => i === ((lane + start) & 15)) ||
         ((start === 1 || start === 2) && indices.every((i, lane) => i === ((lane & ~3) | ((lane + start) & 3))));
 }
-export function selectOneInputSwizzle(m, expr) {
-    const { mask, left, right } = b.getExpressionInfo(expr);
+function oneInputByteShuffle({ mask, left, right }) {
     const a = b.getExpressionInfo(left);
     const c = b.getExpressionInfo(right);
     const inert = (n) => n.id === b.ConstId || n.id === b.LocalGetId;
@@ -128,11 +127,39 @@ export function selectOneInputSwizzle(m, expr) {
     else if (inert(a) && mask.every(i => i >= 16))
         input = right;
     else
+        return;
+    return { input, indices: mask.map(i => i & 15) };
+}
+export function selectOneInputSwizzle(m, expr) {
+    const match = oneInputByteShuffle(b.getExpressionInfo(expr));
+    if (!match)
         return expr;
-    const indices = mask.map(i => i & 15);
+    const { input, indices } = match;
     if (hasDedicatedShuffle(indices))
         return expr;
     return m.i8x16.swizzle(input, m.v128.const(indices));
+}
+export function matchWordByteRotate(expr) {
+    const match = expr.id === b.SIMDShuffleId ? oneInputByteShuffle(expr)
+        : constantByteSwizzle(expr);
+    if (!match)
+        return;
+    const { input, indices } = match;
+    const low = indices[0] & 7, high = indices[8] & 7;
+    if (!low && !high)
+        return;
+    if (!indices.every((byte, i) => byte === ((i & 8) | ((i + (i < 8 ? low : high)) & 7))))
+        return;
+    return { input, distances: [8 * low, 8 * high] };
+}
+function constantByteSwizzle(expr) {
+    const op = expr;
+    if (op.id !== b.BinaryId || op.op !== b.SwizzleVecI8x16)
+        return;
+    const mask = b.getExpressionInfo(op.right);
+    if (mask.id !== b.ConstId)
+        return;
+    return { input: op.left, indices: mask.value };
 }
 export function selectRotate8Shifts(m, expr, func) {
     const { mask, left, right } = b.getExpressionInfo(expr);
