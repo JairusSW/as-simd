@@ -1809,6 +1809,28 @@ places the GP loads before the SIMD dot products. The original automatic
 schedule places them after the dot products. Both schedules passed the
 map and dense oracles on V8, JavaScriptCore, and Wago.
 
+Use `AS_SIMD_RASTER_AUTO_MIXED=batch` and `root=build/raster-auto-batch`
+for the packed accumulation experiment. The transform sums four
+blocks into 16-bit fields before performing the horizontal multiply
+once. Each original wide load remains in order, including in the
+original single-block tail. The handwritten group uses the same
+packed reduction and spells out the four vector calculations. Both
+passed the map and dense oracles across all three engines. The
+existing plain, handwritten, and transformed controls reproduced
+the previous capture's Wasm byte for byte.
+
+These rates are input MiB/s at 1 MiB. Parentheses compare the
+automatic batch with its matched per-block mixed control. The
+batched version remains opt-in via `AS_SIMD_MIXED_BYTE_SUM=batch`.
+The M4 Max was on AC with Spotlight indexing and a background VM.
+[Raw samples, module hashes, and replay summaries](horizontal-sum/raster-auto-batch-arm64.tar.gz).
+
+| Runtime | Map, handwritten batch | Map, automatic batch | Dense, handwritten batch | Dense, automatic batch |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 20,034 | 20,071 (+3.1%) | 20,109 | 20,098 (+4.1%) |
+| JavaScriptCore | 14,113 | 14,962 (−0.6%) | 14,837 | 14,677 (+0.8%) |
+| Wago | 11,352 | 10,650 (−8.1%) | 10,747 | 10,600 (−7.4%) |
+
 Run `npm run build:transform && sh corpora/horizontal-sum/build.sh` with the pinned json-as checkout. Under the host lock, run `sh corpora/horizontal-sum/map.sh build/corpora/horizontal-sum corpora/horizontal-sum/scene.mjs ../json-as/assembly/__benches__/payloads/canada.min.json hub`. For the nine individual programs use `sh corpora/horizontal-sum/measure.sh build/corpora/horizontal-sum corpora/applications/run.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json hub schedule` and repeat with `lanes` in place of `schedule`.
 
 With a nonzero seed, the optimizer also recognizes a scalar accumulator at any position in a chain of lane additions. Grouped and left-associated source produced byte-identical optimized modules for both counters and signed PCM correlation. Relative to same-source plain SIMD, counters reached **6.15× on Ryzen/V8 and 5.82× on JavaScriptCore**. PCM correlation reached **5.04× and 4.25×**. Build with `sh corpora/horizontal-sum/association.sh` and use `association` as the mode in the measurement command above. [Source](horizontal-sum/association.ts), [V8 samples](results/hub-hsumassoc-node-assoc-plain-forward.jsonl), [JavaScriptCore samples](results/hub-hsumassoc-bun-assoc-plain-forward.jsonl).
