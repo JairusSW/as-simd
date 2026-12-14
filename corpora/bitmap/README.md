@@ -574,3 +574,48 @@ Its capture uses 32 KiB, 64 KiB and 1 MiB to test around the cutoff.
 The report commands also accept explicit Wasm and timing directories as their
 second and third arguments. They verify the pinned input and Wasm digests,
 module order, and sample medians before calculating throughput.
+
+## Grouped SIMD bitmap selection on ARM64
+
+The scheduler recognizes `v128.bitselect` with three independent input
+streams. It can load several masks and both inputs early once it proves the
+full memory span and verifies that the new order preserves forward overlap.
+Other address relationships and tails use the ordered code. Wago's ARM64
+profile uses its existing grouped schedules for these loops. Set
+`AS_SIMD_GROUP_BITSELECT=0` to reproduce the previous transform. The V8 and
+JavaScriptCore candidates explicitly request four-vector load groups. Their
+default schedules are unchanged.
+
+These are M4 Max throughput rates in MiB/s of input for `bitmapSelect`.
+The handwritten control uses two GP words per vector. Both module orders
+were tested against the same input.
+
+| Engine | Size | Plain SIMD | Handwritten GP | Previous transform | Grouped SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 29,713 | 19,407 | 29,039 | 29,492 |
+| JavaScriptCore | 64 KiB | 31,114 | 20,256 | 30,014 | 29,621 |
+| Wago | 64 KiB | 17,344 | 14,447 | 22,308 | **24,731** |
+| V8 | 1 MiB | 26,409 | 15,324 | 26,634 | 26,534 |
+| JavaScriptCore | 1 MiB | 26,716 | 15,733 | 27,155 | 27,051 |
+| Wago | 1 MiB | 19,446 | 15,000 | 24,959 | **26,833** |
+
+On Wago, grouping gained 10.9% over the previous transform at 64 KiB and
+7.5% at 1 MiB. The 16 KiB case was 2.0% slower. At 1 MiB the grouped loop
+reached 1.38× plain SIMD and 1.79× the handwritten GP schedule. The build
+checks the grouped loop, output bytes, overlapping buffers, unaligned
+pointers, and writes made before traps. [Summary](results/arm64-bitselect/summary.jsonl),
+[Raw samples and host state](results/arm64-bitselect/samples.tar.gz),
+[Wasm and input hashes](results/arm64-bitselect/sha256.txt).
+
+```sh
+npm run build:transform
+root=build/arm64-bitselect
+runner="$root/wago-runner"
+sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
+sh corpora/bitmap/build-bitwise-groups.sh arm64 arm64-bitselect
+export AS_SIMD_BITWISE_SUITE=bitwise-preset AS_SIMD_BITWISE_MODULES="$root"
+python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: ARM64 bitmap-select scheduling' -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh arm64 build/twitter.min.json "$root/results" \
+    "$runner/wago" 16384 65536 1048576
+node corpora/bitmap/report-bitwise-groups.mjs arm64 build/twitter.min.json "$root/results" 16384 65536 1048576
+```
