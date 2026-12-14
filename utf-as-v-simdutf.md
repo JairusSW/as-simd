@@ -510,6 +510,55 @@ For an existing utf-as build with Wasm SIMD disabled, set
 as-simd transform. The transform checks the upstream source
 before adding the packed loops.
 
+### Three-byte BMP runs without Wasm SIMD
+
+`AS_SIMD_UTF_SWAR_TRANSCODE=bmp` compiles ordinary utf-as source into
+a SIMD-free transcode path for consecutive three-byte BMP characters.
+Decoding checks four UTF-8 triplets and writes four UTF-16 units in a
+single 64-bit store. Encoding checks eight UTF-16 units and writes
+their triplets as three 64-bit stores. The fast paths check the
+remaining input and maximum output spans before batching. Overlapping buffers,
+malformed characters, and incomplete groups continue through utf-as's
+original paths.
+
+Dense three-byte BMP throughput on M4 Max, measured in MiB/s of input:
+
+| Direction | Runtime | SWAR control | Packed BMP | Stock SIMD | Packed BMP vs control |
+| --- | --- | ---: | ---: | ---: | ---: |
+| UTF-8 → UTF-16 | V8 | 1,920 | 4,422 | 5,890 | 2.30× |
+| UTF-8 → UTF-16 | JavaScriptCore | 2,388 | 3,915 | 7,937 | 1.64× |
+| UTF-8 → UTF-16 | Wago | 974 | 3,107 | 4,251 | 3.19× |
+| UTF-16 → UTF-8 | V8 | 1,917 | 3,734 | 4,453 | 1.95× |
+| UTF-16 → UTF-8 | JavaScriptCore | 1,820 | 4,241 | 4,978 | 2.33× |
+| UTF-16 → UTF-8 | Wago | 948 | 2,679 | 2,830 | 2.83× |
+
+On Chinese HTML, decoding gained 8.3% on V8 and 3.1% on Wago and
+was within 1.1% of the control on JavaScriptCore. Encoding lost
+11–15% on that document. The tighter encoder probe reduced the
+supplementary-input slowdown from 51% to 24% on V8 and from 55%
+to 27% on JavaScriptCore across the two captures. Both used AC
+power with a VM and background indexing. The schedule remains opt-in.
+[Initial samples and complete gated capture](corpora/utf-as/native-simdutf/results/swar-bmp-arm64).
+The initial Wago receipts contain decoding only. The gated archive
+covers both directions on all three runtimes.
+
+Prepare the pinned fixtures and native addon with the
+[default-profile build](#reproduce-the-default-profiles) before running
+the three-byte comparison.
+
+```sh
+npm run build:transform
+export UTF_WASM_DIR=build/utf-swar-bmp
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp
+node corpora/utf-as/native-simdutf/check-swar-transcode.mjs --bmp
+sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago" corpora/utf-as/threshold/wago.go
+out="$UTF_WASM_DIR/results"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: three-byte UTF SWAR' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago/wago" --swar-bmp
+node corpora/utf-as/native-simdutf/report.mjs "$out" --swar-bmp
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --swar-bmp
+```
+
 ## Earlier ARM64 tuning runs
 
 Optimized `utf-as` beat native simdutf on **supplementary-only UTF-8 decoding** and **ASCII UTF-16 encoding** on M4 Max. Native simdutf's valid-input API led on the mixed-width documents and on encoding supplementary characters.
