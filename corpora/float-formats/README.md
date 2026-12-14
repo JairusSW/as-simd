@@ -84,7 +84,9 @@ and infinity. Both the scalar and buffer entry points use these cases.
 The oracle also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
-flush. Runtimes with `DataView.getFloat16` and `setFloat16` cross-check
+flush. Fixed ONNX payloads check the FP4 and both FP6 byte layouts
+independently of the packing oracle, including signed zero and final-byte
+padding. Runtimes with `DataView.getFloat16` and `setFloat16` cross-check
 binary16 widening and narrowing against ECMAScript's binary16 conversions.
 Mixed-lane conversion blocks cover every binary32 exponent with
 both signs and eight significands per sign, including raw signaling NaNs.

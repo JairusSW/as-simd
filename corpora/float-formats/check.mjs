@@ -199,6 +199,41 @@ function pack(codes, width) {
   return out;
 }
 
+function checkONNXPacking(call, data, memory, src, dst, record) {
+  // ONNX FLOAT4E2M1, FLOAT6E2M3 and FLOAT6E3M2 raw_data payloads.
+  // Keep the bytes literal so this check does not share the pack oracle.
+  const fixtures = [
+    [0, [0.5, -0, 6, -6, -0.5, 1, -1.5, 4], [0x81, 0xf7, 0x29, 0x6b], [0x81, 0xf7, 0x09]],
+    [1, [0.125, -0, 7.5, -7.5, -0.125, 1, -1.5, 4], [0x01, 0xf8, 0xfd, 0x21, 0xc2, 0x62],
+      [0x01, 0xf8, 0xfd, 0x21]],
+    [2, [0.0625, -0, 28, -28, -0.0625, 0.25, -0.375, 16], [0x01, 0xf8, 0xfd, 0x21, 0x61, 0x72],
+      [0x01, 0xf8, 0xfd, 0x21]],
+  ];
+  for (const [format, values, full, tail] of fixtures) {
+    // Four complete groups exercise the vector path. Five trailing elements
+    // cross a byte boundary and leave unused high bits in the last byte.
+    const elements = [...values, ...values, ...values, ...values, ...values.slice(0, 5)];
+    const packed = Uint8Array.from([...full, ...full, ...full, ...full, ...tail]);
+    const count = elements.length;
+    elements.forEach((value, i) => data.setFloat32(src + 4 * i, value, true));
+    const widened = memory.slice(src, src + 4 * count);
+    memory.fill(0xa5, dst - 1, dst + packed.length + 1);
+    call("encodeFloats", dst, src, count, format, true);
+    assert.deepEqual(memory.slice(dst, dst + packed.length), packed, `ONNX format ${format} payload`);
+    exact(memory[dst - 1], 0xa5);
+    exact(memory[dst + packed.length], 0xa5);
+    record?.("encodeFloats", [count, format, 1], widened, packed);
+
+    memory.set(packed, src);
+    memory.fill(0xa5, dst - 1, dst + widened.length + 1);
+    call("decodeFloats", dst, src, count, format);
+    assert.deepEqual(memory.slice(dst, dst + widened.length), widened, `ONNX format ${format} decoded bits`);
+    exact(memory[dst - 1], 0xa5);
+    exact(memory[dst + widened.length], 0xa5);
+    record?.("decodeFloats", [count, format], packed, widened);
+  }
+}
+
 function dotReference(a, b, precision) {
   const cast = precision === 32 ? Math.fround : Number;
   const stride = precision === 32 ? 4 : 2;
@@ -290,6 +325,7 @@ for (const [index, path] of paths.entries()) {
     vectorsToWrite.push({ method, args, input: Buffer.from(input).toString("base64"),
       expected: Buffer.from(expected).toString("base64") });
   } : undefined;
+  checkONNXPacking(call, data, memory, src, dst, record);
   checkOFP8Boundaries(call, data, memory, src, dst, record);
   checkFP8Conversions(call, data, memory, src, dst, record);
   for (const [id, spec] of formats.entries()) {
