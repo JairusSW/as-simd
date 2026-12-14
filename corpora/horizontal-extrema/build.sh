@@ -11,7 +11,7 @@ for engine in v8 jsc wago; do
   if [ "$action" = verify-default ]; then
     test "$arch" = arm64
     reference=four
-    if [ "$engine" = wago ]; then reference=two; fi
+    if [ "$engine" = wago ] && [ "${AS_SIMD_EXTREMA_INDEXED:-0}" != 1 ]; then reference=two; fi
     set --
     if [ "${AS_SIMD_EXTREMA_INDEXED:-0}" = 1 ]; then set -- --use INDEXED=1; fi
     env -u AS_SIMD_HORIZONTAL_EXTREMA AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \

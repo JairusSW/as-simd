@@ -576,7 +576,7 @@ export class VectorLoopUnroller {
                 return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
         }
         const extremaMode = process.env["AS_SIMD_HORIZONTAL_EXTREMA"];
-        const extremaPreset = target === "arm64" ? engine === "wago" ? 2 :
+        const extremaPreset = target === "arm64" ? engine === "wago" ? (range ? 4 : 2) :
             (engine === "v8" || engine === "jsc") ? 4 : 0 : 0;
         const extremaWidth = extremaMode === undefined ? extremaPreset : Number(extremaMode);
         if ([1, 2, 4].includes(extremaWidth) && !tail && this.speedBuild) {
