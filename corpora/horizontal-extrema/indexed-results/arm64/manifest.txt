@@ -1,0 +1,61 @@
+3cd34a43d41ccda7fc75805cd3d9c8d74de05fdd
+a1996c4376f422ad2912ca8141e128cf158477c6
+First revision measured. Second revision selects the measured four-accumulator Wago default.
+Wago 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+Version 0.28.20
+v26.4.0
+1.4.0
+584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392  build/twitter.min.json
+89cbc824cf3c13512adbfa9235994f1c762985cb5454e85a719fd3e96a366c9b  build/horizontal-extrema-indexed/arm64/jsc/control.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-indexed/arm64/jsc/default.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-indexed/arm64/jsc/four.wasm
+76e9615a17700d3b62df7dd52f81faf41f2166c99ee74229c4614d3a678dd459  build/horizontal-extrema-indexed/arm64/jsc/hand.wasm
+72996c0bca704d987664bd13ab9a3daf126d88cd8242ae3c844482ee276282bd  build/horizontal-extrema-indexed/arm64/jsc/one.wasm
+bb2e1af1527eac4f760d2323182b430d9411f0d57874ae7bcefad421af2f1ef9  build/horizontal-extrema-indexed/arm64/jsc/plain.wasm
+74f11f9be0e7a03efb602e4d58655d05b23dc0bed5bb1be6ced039965c5a7371  build/horizontal-extrema-indexed/arm64/jsc/two.wasm
+89cbc824cf3c13512adbfa9235994f1c762985cb5454e85a719fd3e96a366c9b  build/horizontal-extrema-indexed/arm64/v8/control.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-indexed/arm64/v8/default.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-indexed/arm64/v8/four.wasm
+76e9615a17700d3b62df7dd52f81faf41f2166c99ee74229c4614d3a678dd459  build/horizontal-extrema-indexed/arm64/v8/hand.wasm
+72996c0bca704d987664bd13ab9a3daf126d88cd8242ae3c844482ee276282bd  build/horizontal-extrema-indexed/arm64/v8/one.wasm
+bb2e1af1527eac4f760d2323182b430d9411f0d57874ae7bcefad421af2f1ef9  build/horizontal-extrema-indexed/arm64/v8/plain.wasm
+74f11f9be0e7a03efb602e4d58655d05b23dc0bed5bb1be6ced039965c5a7371  build/horizontal-extrema-indexed/arm64/v8/two.wasm
+bb2e1af1527eac4f760d2323182b430d9411f0d57874ae7bcefad421af2f1ef9  build/horizontal-extrema-indexed/arm64/wago/control.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-indexed/arm64/wago/default.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-indexed/arm64/wago/four.wasm
+76e9615a17700d3b62df7dd52f81faf41f2166c99ee74229c4614d3a678dd459  build/horizontal-extrema-indexed/arm64/wago/hand.wasm
+72996c0bca704d987664bd13ab9a3daf126d88cd8242ae3c844482ee276282bd  build/horizontal-extrema-indexed/arm64/wago/one.wasm
+bb2e1af1527eac4f760d2323182b430d9411f0d57874ae7bcefad421af2f1ef9  build/horizontal-extrema-indexed/arm64/wago/plain.wasm
+74f11f9be0e7a03efb602e4d58655d05b23dc0bed5bb1be6ced039965c5a7371  build/horizontal-extrema-indexed/arm64/wago/two.wasm
+f2ccdd465de7753231c543b7647e62876237bd3e24a92014c00bcb97d8910eeb  build/horizontal-extrema-swar-indexed/arm64/jsc/banks.wasm
+c63fd890715beaefd04ffc8c19a5e3ce05d6d87a1cec576e547c83a8c4a32a05  build/horizontal-extrema-swar-indexed/arm64/jsc/control.wasm
+f24dbae93e9534d23aa374c39a9f570b9e5db4078003adbabda06d7d0e20be89  build/horizontal-extrema-swar-indexed/arm64/jsc/default.wasm
+d732e18a04fb9f5bf688ea9f2884b5edbdaa503433792021147299ade37f967b  build/horizontal-extrema-swar-indexed/arm64/jsc/direct.wasm
+f24dbae93e9534d23aa374c39a9f570b9e5db4078003adbabda06d7d0e20be89  build/horizontal-extrema-swar-indexed/arm64/jsc/direct32.wasm
+aa74e01c2d061c7cd29db768e56b56bbdae716ebf4cddd0125bbf9944a89efcd  build/horizontal-extrema-swar-indexed/arm64/jsc/hand.wasm
+2f8de0cb97b799d6682fcf5b4100efa4fdaaa1bf51bb408b289fc00b097cc254  build/horizontal-extrema-swar-indexed/arm64/jsc/packed.wasm
+bb2e1af1527eac4f760d2323182b430d9411f0d57874ae7bcefad421af2f1ef9  build/horizontal-extrema-swar-indexed/arm64/jsc/plain.wasm
+9842d7e3a536ac70d5290945338778aef4e2e9de20ad067455208b194a59fa76  build/horizontal-extrema-swar-indexed/arm64/jsc/scalar32.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-swar-indexed/arm64/jsc/simd.wasm
+f2ccdd465de7753231c543b7647e62876237bd3e24a92014c00bcb97d8910eeb  build/horizontal-extrema-swar-indexed/arm64/v8/banks.wasm
+c63fd890715beaefd04ffc8c19a5e3ce05d6d87a1cec576e547c83a8c4a32a05  build/horizontal-extrema-swar-indexed/arm64/v8/control.wasm
+f24dbae93e9534d23aa374c39a9f570b9e5db4078003adbabda06d7d0e20be89  build/horizontal-extrema-swar-indexed/arm64/v8/default.wasm
+d732e18a04fb9f5bf688ea9f2884b5edbdaa503433792021147299ade37f967b  build/horizontal-extrema-swar-indexed/arm64/v8/direct.wasm
+f24dbae93e9534d23aa374c39a9f570b9e5db4078003adbabda06d7d0e20be89  build/horizontal-extrema-swar-indexed/arm64/v8/direct32.wasm
+aa74e01c2d061c7cd29db768e56b56bbdae716ebf4cddd0125bbf9944a89efcd  build/horizontal-extrema-swar-indexed/arm64/v8/hand.wasm
+2f8de0cb97b799d6682fcf5b4100efa4fdaaa1bf51bb408b289fc00b097cc254  build/horizontal-extrema-swar-indexed/arm64/v8/packed.wasm
+bb2e1af1527eac4f760d2323182b430d9411f0d57874ae7bcefad421af2f1ef9  build/horizontal-extrema-swar-indexed/arm64/v8/plain.wasm
+9842d7e3a536ac70d5290945338778aef4e2e9de20ad067455208b194a59fa76  build/horizontal-extrema-swar-indexed/arm64/v8/scalar32.wasm
+37795bea32b7783272240919d4f81a40e2c2f98bbf1184b3040c53dd136db98e  build/horizontal-extrema-swar-indexed/arm64/v8/simd.wasm
+f2ccdd465de7753231c543b7647e62876237bd3e24a92014c00bcb97d8910eeb  build/horizontal-extrema-swar-indexed/arm64/wago/banks.wasm
+c63fd890715beaefd04ffc8c19a5e3ce05d6d87a1cec576e547c83a8c4a32a05  build/horizontal-extrema-swar-indexed/arm64/wago/control.wasm
+f24dbae93e9534d23aa374c39a9f570b9e5db4078003adbabda06d7d0e20be89  build/horizontal-extrema-swar-indexed/arm64/wago/default.wasm
+d732e18a04fb9f5bf688ea9f2884b5edbdaa503433792021147299ade37f967b  build/horizontal-extrema-swar-indexed/arm64/wago/direct.wasm
+f24dbae93e9534d23aa374c39a9f570b9e5db4078003adbabda06d7d0e20be89  build/horizontal-extrema-swar-indexed/arm64/wago/direct32.wasm
+aa74e01c2d061c7cd29db768e56b56bbdae716ebf4cddd0125bbf9944a89efcd  build/horizontal-extrema-swar-indexed/arm64/wago/hand.wasm
+2f8de0cb97b799d6682fcf5b4100efa4fdaaa1bf51bb408b289fc00b097cc254  build/horizontal-extrema-swar-indexed/arm64/wago/packed.wasm
+bb2e1af1527eac4f760d2323182b430d9411f0d57874ae7bcefad421af2f1ef9  build/horizontal-extrema-swar-indexed/arm64/wago/plain.wasm
+9842d7e3a536ac70d5290945338778aef4e2e9de20ad067455208b194a59fa76  build/horizontal-extrema-swar-indexed/arm64/wago/scalar32.wasm
+74f11f9be0e7a03efb602e4d58655d05b23dc0bed5bb1be6ced039965c5a7371  build/horizontal-extrema-swar-indexed/arm64/wago/simd.wasm
+Apple M4 Max, on AC power, powermode 2, 2026-12-14 06:23:29 to 06:23:45 UTC.
+Before capture, virtualization used 377.5% CPU and a concurrent Wago test used 92.8%. Virtualization used 43.7% CPU afterwards.

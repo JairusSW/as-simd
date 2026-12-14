@@ -26,7 +26,8 @@ bound. The tests exercise both address forms, reject truncated offset
 bindings, and verify the SIMD-free shared-memory fallback.
 
 On ARM64, the V8 and JavaScriptCore speed profiles use four independent
-SIMD accumulators. Wago uses two. Set `AS_SIMD_HORIZONTAL_EXTREMA=0`
+SIMD accumulators. Wago uses four for indexed loops and two for
+decrementing loops. Set `AS_SIMD_HORIZONTAL_EXTREMA=0`
 to disable the pass or set it to `1`, `2`, or `4` to select an
 accumulator count.
 
@@ -51,6 +52,25 @@ four-accumulator build reached 36,442 MiB/s when paired with the previous
 optimizer. The capture repeatedly scans the same input buffers and ran
 on AC power with background virtualization and indexing activity.
 [Raw samples, module hashes, and paired rates](results/arm64).
+
+### Indexed loops at 1 MiB
+
+Rates are MiB/s of input, with speedup over the indexed plain SIMD build
+in parentheses. The four-accumulator Wago build reproduced the selected
+default byte for byte. It was 1.47–1.52× as fast as the handwritten SIMD
+reference. V8 and JavaScriptCore reached 0.99–1.00× that reference.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Unsigned 32-bit depth minimum | 98,669 (5.43×) | 98,499 (5.06×) | 60,283 (4.09×) |
+| Signed 16-bit PCM peak | 97,950 (10.87×) | 99,951 (9.89×) | 61,304 (8.56×) |
+| Unsigned byte luminance maximum | 97,283 (16.17×) | 104,187 (19.35×) | 60,265 (16.16×) |
+
+The SIMD-free indexed path reached 29.72–59.93× the previous
+allocation-heavy lowering, 1.75–3.83× handwritten SWAR, and
+0.85–3.19× plain SIMD. This capture ran on AC power with background
+virtualization and concurrent runtime tests. The rates describe this
+paired run. [Raw samples, module hashes, and paired rates](indexed-results/arm64).
 
 ## Reproduce
 
