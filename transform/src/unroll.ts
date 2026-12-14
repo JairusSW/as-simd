@@ -733,10 +733,12 @@ export class VectorLoopUnroller {
       const fast = schedule(loop.name + "-as-simd-unary-stream", 4096);
       if (fast) {
         const fallback = () => this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align);
-        const peeled = align && process.env["AS_SIMD_UNARY_STREAM_ALIGN"] === "1"
+        const peel = process.env["AS_SIMD_UNARY_STREAM_ALIGN"];
+        const outline = peel === "large";
+        const peeled = align && (peel === "1" || outline)
           ? alignLaneMap(this.module, func, body, counterIndex, savedIndex, loop.name + "-pipeline", {
-            width: Number(unarySchedule[2]), minBlocks: 4096, maxSources: 1, wideLanes: true,
-            unaryOps: false, side: "shared", aliasMode: "allow",
+            width: Number(unarySchedule[2]), minBlocks: outline ? 16384 : 4096, maxSources: 1, wideLanes: true,
+            unaryOps: false, side: "shared", aliasMode: "allow", outline,
           }, fallback, () => schedule(loop.name + "-as-simd-unary-interior", Number(unarySchedule[2]))) : 0;
         return this.module.block(null, [fast, peeled || fallback()]);
       }

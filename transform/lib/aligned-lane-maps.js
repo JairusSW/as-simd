@@ -74,7 +74,27 @@ class ByteOffset extends ExpressionRewriter {
         return m.i32.add(expr, this.displacement ? m.i32.add(position, m.i32.const(this.displacement)) : position);
     }
 }
-export function alignLaneMap(m, func, body, count, saved, label, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode }, fallback, scheduleInterior) {
+class ShiftLocals extends ExpressionRewriter {
+    shift;
+    constructor(m, shift) {
+        super(m);
+        this.shift = shift;
+    }
+    copy(expr) { return this.visit(this.module.copyExpression(expr)); }
+    rewrite(expr) {
+        const m = this.module;
+        const n = b.getExpressionInfo(expr);
+        if (n.id === b.LocalGetId)
+            return m.local.get(n.index + this.shift, n.type);
+        if (n.id === b.LocalSetId) {
+            const set = n;
+            const index = set.index + this.shift;
+            return set.isTee ? m.local.tee(index, set.value, set.type) : m.local.set(index, set.value);
+        }
+        return expr;
+    }
+}
+export function alignLaneMap(m, func, body, count, saved, label, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode, outline }, fallback, scheduleInterior) {
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
         return 0;
@@ -257,8 +277,33 @@ export function alignLaneMap(m, func, body, count, saved, label, { width, minBlo
             ...[...cursors].map(i => m.local.set(i, m.i32.sub(get(i), m.i32.add(m.i32.sub(byteLength(), c(16)), get(position))))),
         ];
     })() : [run(group, width), ...(width === 1 ? [] : [run(entry + "-tail", 1)])];
+    let work = m.block(null, [...start, ...interior, ...finish]);
+    if (outline) {
+        const original = b.getFunctionInfo(func);
+        const name = original.name + "." + entry;
+        if (!m.getFunction(name)) {
+            const captures = [...cursors].map(index => ({ index, type: b.i32 }));
+            captures.push({ index: count, type: b.i32 }, { index: bytes, type: b.i64 });
+            if (phaseSlot !== undefined)
+                captures.push({ index: phaseSlot, type: b.i32 });
+            const slots = captures.length;
+            m.addFunction(name, b.createType(captures.map(({ type }) => type)), b.none, [...b.expandType(original.params), ...original.vars], m.block(null, [
+                ...captures.map(({ index, type }, i) => m.local.set(index + slots, m.local.get(i, type))),
+                new ShiftLocals(m, slots).copy(work),
+            ]));
+            const previous = b.getPassArgument("no-inline");
+            b.setPassArgument("no-inline", name);
+            try {
+                m.runPasses(["no-inline"]);
+            }
+            finally {
+                b.setPassArgument("no-inline", previous);
+            }
+            work = m.call(name, captures.map(({ index, type }) => m.local.get(index, type)), b.none);
+        }
+    }
     const fast = m.block(null, [
-        ...start, ...interior, ...finish,
+        work,
         ...[...cursors].map(index => m.local.set(index, m.i32.add(get(index), m.i32.wrap(length())))),
         m.local.set(saved, c(0)), m.local.set(count, c(-1)),
     ]);

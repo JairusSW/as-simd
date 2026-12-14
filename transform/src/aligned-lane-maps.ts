@@ -71,13 +71,32 @@ class ByteOffset extends ExpressionRewriter {
   }
 }
 
+class ShiftLocals extends ExpressionRewriter {
+  constructor(m: b.Module, private readonly shift: number) { super(m); }
+
+  copy(expr: number): number { return this.visit(this.module.copyExpression(expr)); }
+
+  protected rewrite(expr: number): number {
+    const m = this.module;
+    const n = b.getExpressionInfo(expr);
+    if (n.id === b.LocalGetId) return m.local.get((n as b.LocalGetInfo).index + this.shift, n.type);
+    if (n.id === b.LocalSetId) {
+      const set = n as b.LocalSetInfo;
+      const index = set.index + this.shift;
+      return set.isTee ? m.local.tee(index, set.value, set.type) : m.local.set(index, set.value);
+    }
+    return expr;
+  }
+}
+
 /** Align the interior of a lane map while preserving the original edge bytes. */
 export function alignLaneMap(m: b.Module, func: number, body: readonly number[], count: number, saved: number,
-  label: string, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode }: {
+  label: string, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode, outline }: {
     width: number; minBlocks: number; maxSources: number; wideLanes: boolean;
     unaryOps: boolean;
     side: "shared" | "load" | "store" | "either"; unarySide?: "store" | "either";
     aliasMode: "disjoint" | "allow" | "require";
+    outline?: boolean;
   },
   fallback: () => number, scheduleInterior?: () => number): number {
   if (!m.hasMemory() || m.getMemoryInfo().shared ||
@@ -257,8 +276,31 @@ export function alignLaneMap(m: b.Module, func: number, body: readonly number[],
         m.i32.sub(get(i), m.i32.add(m.i32.sub(byteLength(), c(16)), get(position))))),
     ];
   })() : [run(group, width), ...(width === 1 ? [] : [run(entry + "-tail", 1)])];
+  let work = m.block(null, [...start, ...interior, ...finish]);
+  if (outline) {
+    const original = b.getFunctionInfo(func);
+    const name = original.name + "." + entry;
+    if (!m.getFunction(name)) {
+      const captures = [...cursors].map(index => ({ index, type: b.i32 }));
+      captures.push({ index: count, type: b.i32 }, { index: bytes, type: b.i64 });
+      if (phaseSlot !== undefined) captures.push({ index: phaseSlot, type: b.i32 });
+      const slots = captures.length;
+      // Local writes in the helper are private. The caller advances the
+      // original cursors and sets the loop's live counters after the call.
+      m.addFunction(name, b.createType(captures.map(({ type }) => type)), b.none,
+        [...b.expandType(original.params), ...original.vars], m.block(null, [
+          ...captures.map(({ index, type }, i) => m.local.set(index + slots, m.local.get(i, type))),
+          new ShiftLocals(m, slots).copy(work),
+        ]));
+      const previous = b.getPassArgument("no-inline");
+      b.setPassArgument("no-inline", name);
+      try { m.runPasses(["no-inline"]); }
+      finally { b.setPassArgument("no-inline", previous); }
+      work = m.call(name, captures.map(({ index, type }) => m.local.get(index, type)), b.none);
+    }
+  }
   const fast = m.block(null, [
-    ...start, ...interior, ...finish,
+    work,
     ...[...cursors].map(index => m.local.set(index, m.i32.add(get(index), m.i32.wrap(length())))),
     m.local.set(saved, c(0)), m.local.set(count, c(-1)),
   ]);
