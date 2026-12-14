@@ -212,6 +212,35 @@ export function encodeFloats(
   }
 
   const bytes = usize(width >> 1);
+  if (ASC_FEATURE_SIMD && !ASC_FEATURE_THREADS && sizeof<usize>() == 4 &&
+      (width == 4 || width == 8) && count >= 16) {
+    const srcEnd = u64(src) + u64(count) * 4;
+    const dstEnd = u64(dst) + ((u64(count) * width + 7) >> 3);
+    const limit = u64(memory.size()) << 16;
+    // Loading a new group before writing the previous one requires disjoint,
+    // in-bounds spans. The four-code path retains the original store order.
+    if (srcEnd <= limit && dstEnd <= limit && (srcEnd <= u64(dst) || dstEnd <= u64(src))) {
+      do {
+        const a = encodeFourFloats(v128.load(src), format, saturate);
+        const b = encodeFourFloats(v128.load(src, 16), format, saturate);
+        const c = encodeFourFloats(v128.load(src, 32), format, saturate);
+        const d = encodeFourFloats(v128.load(src, 48), format, saturate);
+        const codes = i8x16.narrow_i16x8_u(i16x8.narrow_i32x4_u(a, b), i16x8.narrow_i32x4_u(c, d));
+        if (width == 8) {
+          v128.store(dst, codes);
+        } else {
+          const low = v128.and(codes, i16x8.splat(0x000f));
+          const high = v128.and(i16x8.shr_u(codes, 4), i16x8.splat(0x00f0));
+          const pairs = v128.or(low, high);
+          const packed = i8x16.shuffle(pairs, pairs, 0, 2, 4, 6, 8, 10, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0);
+          v128.store64_lane(dst, packed, 0);
+        }
+        src += 64;
+        dst += bytes * 4;
+        count -= 16;
+      } while (count >= 16);
+    }
+  }
   while (count >= 4) {
     let word: u32;
     if (ASC_FEATURE_SIMD) {

@@ -153,8 +153,8 @@ import { FloatFormat } from "./formats";
   const maxFinite = specials == 2 ? infinity - 1 : specials == 1 ? lastCode - 1 : lastCode;
   const nanCode = specials == 2 ? infinity | (1 << (fractionBits - 1)) : specials == 1 ? lastCode : 0;
   const overflow = saturate || specials == 0 ? maxFinite : specials == 2 ? infinity : nanCode;
-  const outside = i32x4.gt_u(result, i32x4.splat(maxFinite));
-  const clamped = v128.bitselect(i32x4.splat(overflow), result, outside);
+  // Every overflow code is either the maximum finite value or its successor.
+  const clamped = i32x4.min_u(result, i32x4.splat(overflow));
   const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
   return v128.bitselect(i32x4.splat(nanCode), v128.or(clamped, signs), nan);
 }

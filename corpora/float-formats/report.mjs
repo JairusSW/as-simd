@@ -29,7 +29,7 @@ const mxEncode = /^mx-encode-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const mxCompare = mxDecode || mxEncode;
 const mx = process.argv[4] === "mx" || mxLookup || mxCompare;
 const lookup = process.argv[4] === "lookup";
-const convert = process.argv[4] === "convert" || process.argv[4] === "convert-swar" || lookup;
+const convert = ["convert", "convert-swar", "convert-packed"].includes(process.argv[4]) || lookup;
 const fp16 = /^fp16(?:-encode(?:-branch)?)?-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
 const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16 || fp8Convert;

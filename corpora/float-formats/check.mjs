@@ -326,6 +326,15 @@ for (const [index, path] of paths.entries()) {
       expected: Buffer.from(expected).toString("base64") });
   } : undefined;
   checkONNXPacking(call, data, memory, src, dst, record);
+  for (const [format, prefix] of [[0, [0x2a, 0x2a]], [3, [0xb8, 0x38, 0xb8, 0x38]],
+    [4, [0xbc, 0x3c, 0xbc, 0x3c]]]) {
+    const end = memory.length - 16;
+    for (let i = 0; i < 4; ++i) data.setFloat32(end + 4 * i, i & 1 ? 1 : -1, true);
+    memory.fill(0xa5, dst, dst + 16);
+    assert.throws(() => call("encodeFloats", dst, end, 16, format, true), WebAssembly.RuntimeError);
+    assert.deepEqual(Array.from(memory.subarray(dst, dst + prefix.length)), prefix);
+    exact(memory[dst + prefix.length], 0xa5);
+  }
   checkOFP8Boundaries(call, data, memory, src, dst, record);
   checkFP8Conversions(call, data, memory, src, dst, record);
   for (const [id, spec] of formats.entries()) {

@@ -643,6 +643,42 @@ was on AC power with active background processes.
 [All SIMD rates](results/arm64-convert.jsonl), [all SIMD-free rates](results/arm64-convert-swar.jsonl),
 [raw samples](results/arm64-convert.tar.gz).
 
+#### Packing 16 FP4 or FP8 outputs per store
+
+The SIMD encoder narrows four groups of FP32 results together.
+It stores 16 FP8 codes as a vector, or combines the FP4 nibbles
+in little-endian order and stores eight packed bytes. FP4, FP6, and
+FP8 also use one unsigned minimum to implement the overflow rule.
+The encoder checks bounds and disjointness before batching. The
+four-value loop handles short and potentially trapping calls in
+the original order. The conformance suite checks the stored prefix
+when a subsequent load traps, alongside the rounding and bit-packing
+oracles.
+
+The paired capture compares against `75df5b7d` at the same SIMD
+setting. At 1 MiB, rates are FP32 input MiB/s.
+
+| Conversion | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP4 E2M1 | 8,300 (1.05×) | 12,227 (1.11×) | 7,994 (1.18×) |
+| FP6 E2M3 | 8,747 (1.07×) | 11,784 (1.05×) | 7,208 (1.06×) |
+| FP6 E3M2 | 8,511 (1.07×) | 11,675 (1.04×) | 6,794 (1.06×) |
+| FP8 E4M3 | 8,969 (1.08×) | 13,749 (1.08×) | 8,754 (1.26×) |
+| FP8 E5M2 | 9,107 (1.10×) | 13,420 (1.06×) | 8,866 (1.29×) |
+
+The capture ran on an M4 Max on AC power with a background VM.
+Across both sizes, the five encoder gains ranged from 4% to 29%.
+Control cases varied from 0.93× to 1.02×.
+[Raw samples, verified summary, and host snapshot](results/arm64-convert-packed.tar.gz).
+
+```sh
+sh corpora/float-formats/build-convert.sh convert-packed
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed compact encoders' -- \
+  sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago convert-packed
+node corpora/float-formats/report.mjs build/float-formats/convert-packed-results arm64 convert-packed
+```
+
 #### SIMD-free FP6 and FP8 lookup decoding
 
 FP6 and FP8 values fit in the upper half of an FP32 word. The
