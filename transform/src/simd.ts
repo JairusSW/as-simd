@@ -7,8 +7,12 @@ const lanes = new Map<number, 16 | 8 | 4 | 2>([
   [binaryen.BitmaskVecI64x2, 2],
 ]);
 
-function selectedMask(expr: number): { op: number; value: number; selection: number } | undefined {
+function selectedMask(expr: number, algebra: boolean): { op: number; value: number; selection?: number } | undefined {
   const pair = binaryen.getExpressionInfo(expr);
+  if (algebra && pair.id === binaryen.UnaryId) {
+    const mask = pair as binaryen.UnaryInfo;
+    if (lanes.has(mask.op)) return { op: mask.op, value: mask.value };
+  }
   if (pair.id !== binaryen.BinaryId || (pair as binaryen.BinaryInfo).op !== binaryen.AndInt32) return;
   const { left, right } = pair as binaryen.BinaryInfo;
   const operands = [binaryen.getExpressionInfo(left), binaryen.getExpressionInfo(right)];
@@ -18,24 +22,33 @@ function selectedMask(expr: number): { op: number; value: number; selection: num
   return { op: mask.op, value: mask.value, selection: literal.value as number };
 }
 
-/** Choose each disjoint group of sign bits in SIMD before one GP extraction. */
-export function fuseSelectedMasks(m: binaryen.Module, expr: number): number {
+/** Combine selected sign bits in SIMD before one GP extraction. */
+export function fuseSelectedMasks(m: binaryen.Module, expr: number, algebra = false): number {
   const pair = binaryen.getExpressionInfo(expr) as binaryen.BinaryInfo;
-  if (pair.id !== binaryen.BinaryId || pair.op !== binaryen.OrInt32) return expr;
-  const lo = selectedMask(pair.left), hi = selectedMask(pair.right);
-  if (!lo || !hi || lo.op !== hi.op) return expr;
+  const or = pair.op === binaryen.OrInt32;
+  const xor = pair.op === binaryen.XorInt32;
+  const and = pair.op === binaryen.AndInt32;
+  if (pair.id !== binaryen.BinaryId || !(or || algebra && (xor || and))) return expr;
+  const lo = selectedMask(pair.left, algebra), hi = selectedMask(pair.right, algebra);
+  if (!lo || !hi || lo.op !== hi.op || (lo.selection === undefined && hi.selection === undefined)) return expr;
   const width = lanes.get(lo.op)!;
   const full = (1 << width) - 1;
-  const a = lo.selection & full, b = hi.selection & full;
-  if (!a || !b || (a & b)) return expr;
+  const a = (lo.selection ?? full) & full, b = (hi.selection ?? full) & full;
+  if (!a || !b) return expr;
+  const shapes = { 16: m.i8x16, 8: m.i16x8, 4: m.i32x4, 2: m.i64x2 };
+  const mask = (value: number, keep: number) => {
+    const result = shapes[width].bitmask(value);
+    return keep === full ? result : m.i32.and(result, m.i32.const(keep));
+  };
+  const shared = a & b;
+  if (and) return shared ? mask(m.v128.and(lo.value, hi.value), shared) : expr;
+  if (algebra && a === b) return mask(xor ? m.v128.xor(lo.value, hi.value) : m.v128.or(lo.value, hi.value), a);
+  if (shared) return expr;
   const bytesPerLane = 16 / width;
   const selector = m.v128.const(Array.from({ length: 16 }, (_, i) =>
     a & (1 << Math.floor(i / bytesPerLane)) ? 255 : 0));
   // bitselect evaluates both vectors in their original order.
-  const v = m.v128.bitselect(lo.value, hi.value, selector);
-  const shapes = { 16: m.i8x16, 8: m.i16x8, 4: m.i32x4, 2: m.i64x2 };
-  const result = shapes[width].bitmask(v);
-  return (a | b) === full ? result : m.i32.and(result, m.i32.const(a | b));
+  return mask(m.v128.bitselect(lo.value, hi.value, selector), a | b);
 }
 
 /** Combine lane predicates before transferring their sign bits to a GP register. */

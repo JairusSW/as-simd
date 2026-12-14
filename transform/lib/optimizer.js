@@ -216,6 +216,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
     saturatedThreshold = process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
     extremaThreshold = process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0";
+    bitmaskAlgebra = process.env["AS_SIMD_BITMASK_ALGEBRA"] === "1";
     saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     narrowPack = process.env["AS_SIMD_NARROW_PACK"];
@@ -446,8 +447,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                     if (rewritten !== expr)
                         break;
                 }
-                if (this.selectedMasks)
-                    rewritten = fuseSelectedMasks(this.module, expr);
+                if (this.selectedMasks || this.bitmaskAlgebra)
+                    rewritten = fuseSelectedMasks(this.module, expr, this.bitmaskAlgebra);
                 if (rewritten !== expr)
                     break;
                 if (this.laneMagnitude) {

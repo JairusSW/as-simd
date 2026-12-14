@@ -124,14 +124,17 @@ for (const [shape, width] of [["i8x16", 16], ["i16x8", 8], ["i32x4", 4], ["i64x2
   const [left, right] = [0, 1].map(index => selected[shape].bitmask(
     selected.v128.load(0, 1, selected.local.get(index, b.i32)),
   ));
-  for (const [name, a, c] of [
-    ["full", 0x5555, 0xaaaa], ["sparse", 1, 2], ["overlap", 3, 2],
+  for (const [name, op, a, c, shouldFold] of [
+    ["full", "or", 0x5555, 0xaaaa, true], ["sparse", "or", 1, 2, true], ["overlap", "or", 3, 2, false],
+    ["xor-disjoint", "xor", 1, 2, true], ["xor-same", "xor", 0xa7, 0xa7, true],
+    ["or-same", "or", 0xa7, 0xa7, true], ["and-overlap", "and", 0xa7, 0xf5, true],
+    ["and-one", "and", null, 0xf5, true], ["and-disjoint", "and", 1, 2, false],
   ]) {
-    const lo = selected.i32.and(selected.i32.const(a), left);
+    const lo = a === null ? left : selected.i32.and(selected.i32.const(a), left);
     const hi = selected.i32.and(right, selected.i32.const(c));
-    const original = selected.i32.or(lo, hi);
-    const fused = fuseSelectedMasks(selected, original);
-    assert.equal(fused === original, name === "overlap");
+    const original = selected.i32[op](lo, hi);
+    const fused = fuseSelectedMasks(selected, original, !["full", "sparse", "overlap"].includes(name));
+    assert.equal(fused !== original, shouldFold);
     const signature = b.createType([b.i32, b.i32]);
     for (const [profile, code] of [["plain", original], ["auto", fused]]) {
       const exportName = `${shape}-${name}-${profile}`;
@@ -156,7 +159,7 @@ const {
 } = await WebAssembly.instantiate(selected.emitBinary());
 const buffer = new Uint8Array(gates.memory.buffer);
 for (const shape of ["i8x16", "i16x8", "i32x4", "i64x2"]) {
-  for (const name of ["full", "sparse"]) {
+  for (const name of ["full", "sparse", "xor-disjoint", "xor-same", "or-same", "and-overlap", "and-one"]) {
     const plain = gates[`${shape}-${name}-plain`], auto = gates[`${shape}-${name}-auto`];
     for (let state = 0; state < 65536; ++state) {
       for (let i = 0; i < 16; ++i) {
@@ -173,7 +176,7 @@ buffer[0] = 0;
 assert.throws(() => gates.ordered(16, 65522), WebAssembly.RuntimeError);
 assert.equal(buffer[0], 42);
 selected.dispose();
-console.log("Merged sign selections matched disjoint full and sparse masks at every lane width.");
+console.log("Merged sign selections and masked Boolean operations matched plain SIMD at every lane width.");
 
 const wide = new b.Module();
 wide.setFeatures(b.Features.SIMD128);

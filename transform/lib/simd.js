@@ -5,8 +5,13 @@ const lanes = new Map([
     [binaryen.BitmaskVecI32x4, 4],
     [binaryen.BitmaskVecI64x2, 2],
 ]);
-function selectedMask(expr) {
+function selectedMask(expr, algebra) {
     const pair = binaryen.getExpressionInfo(expr);
+    if (algebra && pair.id === binaryen.UnaryId) {
+        const mask = pair;
+        if (lanes.has(mask.op))
+            return { op: mask.op, value: mask.value };
+    }
     if (pair.id !== binaryen.BinaryId || pair.op !== binaryen.AndInt32)
         return;
     const { left, right } = pair;
@@ -17,24 +22,36 @@ function selectedMask(expr) {
         return;
     return { op: mask.op, value: mask.value, selection: literal.value };
 }
-export function fuseSelectedMasks(m, expr) {
+export function fuseSelectedMasks(m, expr, algebra = false) {
     const pair = binaryen.getExpressionInfo(expr);
-    if (pair.id !== binaryen.BinaryId || pair.op !== binaryen.OrInt32)
+    const or = pair.op === binaryen.OrInt32;
+    const xor = pair.op === binaryen.XorInt32;
+    const and = pair.op === binaryen.AndInt32;
+    if (pair.id !== binaryen.BinaryId || !(or || algebra && (xor || and)))
         return expr;
-    const lo = selectedMask(pair.left), hi = selectedMask(pair.right);
-    if (!lo || !hi || lo.op !== hi.op)
+    const lo = selectedMask(pair.left, algebra), hi = selectedMask(pair.right, algebra);
+    if (!lo || !hi || lo.op !== hi.op || (lo.selection === undefined && hi.selection === undefined))
         return expr;
     const width = lanes.get(lo.op);
     const full = (1 << width) - 1;
-    const a = lo.selection & full, b = hi.selection & full;
-    if (!a || !b || (a & b))
+    const a = (lo.selection ?? full) & full, b = (hi.selection ?? full) & full;
+    if (!a || !b)
+        return expr;
+    const shapes = { 16: m.i8x16, 8: m.i16x8, 4: m.i32x4, 2: m.i64x2 };
+    const mask = (value, keep) => {
+        const result = shapes[width].bitmask(value);
+        return keep === full ? result : m.i32.and(result, m.i32.const(keep));
+    };
+    const shared = a & b;
+    if (and)
+        return shared ? mask(m.v128.and(lo.value, hi.value), shared) : expr;
+    if (algebra && a === b)
+        return mask(xor ? m.v128.xor(lo.value, hi.value) : m.v128.or(lo.value, hi.value), a);
+    if (shared)
         return expr;
     const bytesPerLane = 16 / width;
     const selector = m.v128.const(Array.from({ length: 16 }, (_, i) => a & (1 << Math.floor(i / bytesPerLane)) ? 255 : 0));
-    const v = m.v128.bitselect(lo.value, hi.value, selector);
-    const shapes = { 16: m.i8x16, 8: m.i16x8, 4: m.i32x4, 2: m.i64x2 };
-    const result = shapes[width].bitmask(v);
-    return (a | b) === full ? result : m.i32.and(result, m.i32.const(a | b));
+    return mask(m.v128.bitselect(lo.value, hi.value, selector), a | b);
 }
 export class SimdMaskRewriter {
     module;

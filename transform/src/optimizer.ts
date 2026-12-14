@@ -226,6 +226,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
   private readonly saturatedThreshold = process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
   private readonly extremaThreshold = process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0";
+  private readonly bitmaskAlgebra = process.env["AS_SIMD_BITMASK_ALGEBRA"] === "1";
   private readonly saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly narrowPack = process.env["AS_SIMD_NARROW_PACK"];
@@ -462,7 +463,8 @@ export class VectorOptimizer extends ExpressionRewriter {
           rewritten = lowerNibbleLookup(this.module, this.currentFunction, expr, this.nativeNibbleLookup === "all");
           if (rewritten !== expr) break;
         }
-        if (this.selectedMasks) rewritten = fuseSelectedMasks(this.module, expr);
+        if (this.selectedMasks || this.bitmaskAlgebra)
+          rewritten = fuseSelectedMasks(this.module, expr, this.bitmaskAlgebra);
         if (rewritten !== expr) break;
         if (this.laneMagnitude) {
           rewritten = fuseInlineLaneMagnitude(this.module, expr);
