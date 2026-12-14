@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const [payload = "build/twitter.min.json", prebuilt] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [payload = "build/twitter.min.json", prebuilt] = args.filter(arg => arg !== "--direct");
 const archive = "corpora/cohort/results";
 const engines = ["v8", "jsc", "wago"];
 const cases = [
@@ -39,37 +40,46 @@ const records = text => text.trim().split("\n").map(line => JSON.parse(line));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-const captures = new Map();
 const dependencies = resolve("node_modules");
 
-for (const { arch, phase, engine, receipts } of cases) {
-  const saved = records(readFileSync(join(receipts, `${engine}-summary.jsonl`), "utf8"));
-  const { commit, roundBytes, swarRoundBytes, deployment } = saved[0];
-  const portable = deployment === "portable";
-  const swar = saved[0].summary.swar !== undefined;
-  assert.match(commit, /^[0-9a-f]{40}$/);
-  assert.equal(git("rev-parse", `${commit}^{commit}`), commit);
-  for (const record of saved) {
-    assert.equal(record.commit, commit);
-    assert.equal(record.arch, arch);
-    assert.equal(record.engine, engine);
-    assert.equal(record.bufferPhase, phase);
-    assert.equal(record.roundBytes, roundBytes);
-    assert.equal(record.swarRoundBytes, swarRoundBytes);
-    assert.equal(record.deployment, deployment);
-    assert.equal(record.summary.swar !== undefined, swar);
+function groupCaptures(cases) {
+  const captures = new Map();
+  for (const { arch, phase, engine, receipts, expected, manifest } of cases) {
+    const saved = expected ?? records(readFileSync(join(receipts, `${engine}-summary.jsonl`), "utf8"));
+    const { commit, roundBytes, swarRoundBytes, deployment, directSwar } = saved[0];
+    const portable = deployment === "portable";
+    const swar = saved[0].summary.swar !== undefined;
+    assert.match(commit, /^[0-9a-f]{40}$/);
+    assert.equal(git("rev-parse", `${commit}^{commit}`), commit);
+    for (const record of saved) {
+      assert.equal(record.commit, commit);
+      assert.equal(record.arch, arch);
+      assert.equal(record.engine, engine);
+      assert.equal(record.bufferPhase, phase);
+      assert.equal(record.roundBytes, roundBytes);
+      assert.equal(record.swarRoundBytes, swarRoundBytes);
+      assert.equal(record.deployment, deployment);
+      assert.equal(record.directSwar, directSwar);
+      assert.equal(record.summary.swar !== undefined, swar);
+    }
+    const profile = portable ? "portable" : "tuned";
+    const key = directSwar ? join(commit, arch, profile) : join(commit, arch);
+    if (!captures.has(key)) captures.set(key, []);
+    captures.get(key).push({ arch, commit, phase, engine, receipts, saved, manifest,
+      swar, roundBytes, swarRoundBytes, portable, directSwar });
   }
-  const key = join(commit, arch);
-  if (!captures.has(key)) captures.set(key, []);
-  captures.get(key).push({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes, portable });
+  return captures;
 }
 
-function replay({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes, portable }, modules) {
+function replay({ arch, commit, phase, engine, receipts, saved, manifest, swar, roundBytes,
+  swarRoundBytes, portable, directSwar }, modules) {
+  if (manifest) assert.deepEqual(JSON.parse(readFileSync(join(modules, "manifest.json"), "utf8")), manifest);
   const sizes = saved.map(record => String(record.size));
   const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine, ...sizes], {
     env: {
       ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0",
       ...(portable ? { AS_SIMD_COHORT_PORTABLE: "1" } : {}),
+      ...(directSwar ? { AS_SIMD_COHORT_DIRECT_SWAR: "1" } : {}),
       ...(phase === undefined ? {} : { AS_SIMD_BUFFER_PHASE: String(phase) }),
       ...(roundBytes === undefined ? {} : { AS_SIMD_COHORT_ROUND_BYTES: String(roundBytes) }),
       ...(swarRoundBytes === undefined ? {} : { AS_SIMD_COHORT_SWAR_ROUND_BYTES: String(swarRoundBytes) }),
@@ -80,8 +90,10 @@ function replay({ arch, commit, phase, engine, receipts, saved, swar, roundBytes
   for (const { size, summary } of saved) {
     const layout = phase === undefined ? "" : `, phase ${phase}`;
     const swarRate = swar ? `, ${summary.swarVsPolyfill.toFixed(2)}× direct SIMD polyfill` : "";
-    console.log(`${commit.slice(0, 8)} ${arch}/${engine}${layout}, ${size / 1024} KiB: ` +
-      `${summary.vsPlain.toFixed(2)}× plain SIMD, ${summary.vsHand.toFixed(2)}× handwritten SIMD${swarRate}`);
+    const swarNative = directSwar ? `, ${summary.swarVsPlain.toFixed(2)}× plain SIMD with optimized SWAR` : "";
+    const profile = directSwar ? `/${portable ? "portable" : "tuned"}` : "";
+    console.log(`${commit.slice(0, 8)} ${arch}/${engine}${profile}${layout}, ${size / 1024} KiB: ` +
+      `${summary.vsPlain.toFixed(2)}× plain SIMD, ${summary.vsHand.toFixed(2)}× handwritten SIMD${swarRate}${swarNative}`);
   }
 }
 
@@ -89,10 +101,10 @@ if (!prebuilt) {
   const version = execFileSync(join(dependencies, ".bin", "asc"), ["--version"], { encoding: "utf8" }).trim();
   assert.equal(version, "Version 0.28.20", "use AssemblyScript 0.28.20 to reproduce the archived modules");
 }
-for (const [key, runs] of captures) {
+function verify([key, runs]) {
   if (prebuilt) {
     for (const run of runs) replay(run, resolve(prebuilt, key));
-    continue;
+    return;
   }
   const temporary = mkdtempSync(join(tmpdir(), "as-simd-cohort-"));
   const source = join(temporary, "source");
@@ -123,4 +135,29 @@ for (const [key, runs] of captures) {
     if (checkedOut) git("worktree", "remove", "--force", source);
     rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+if (args.includes("--direct")) {
+  const directory = join(archive, "direct-swar-cd5c773b", "arm64");
+  const saved = records(readFileSync(join(directory, "summary.jsonl"), "utf8"));
+  assert.equal(saved.length, 12);
+  const temporary = mkdtempSync(join(tmpdir(), "as-simd-direct-swar-"));
+  try {
+    execFileSync("tar", ["-xzf", join(directory, "samples.tar.gz"), "-C", temporary]);
+    const direct = ["portable", "tuned"].flatMap(profile => {
+      const manifestName = profile === "portable" ? "default-manifest.json" : "tuned-manifest.json";
+      const manifest = JSON.parse(readFileSync(join(directory, manifestName), "utf8"));
+      return engines.map(engine => {
+        const expected = saved.filter(record => (record.deployment ?? "tuned") === profile && record.engine === engine);
+        assert.deepEqual(expected.map(record => record.size), [65536, 1048576]);
+        assert.ok(expected.every(record => record.directSwar && record.commit === manifest.commit));
+        return { arch: "arm64", phase: 0, engine, expected, manifest, receipts: join(temporary, profile) };
+      });
+    });
+    for (const capture of groupCaptures(direct)) verify(capture);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+} else {
+  for (const capture of groupCaptures(cases)) verify(capture);
 }

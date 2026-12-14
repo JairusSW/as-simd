@@ -64,6 +64,19 @@ output checks. No fresh AMD64 timing was collected.
 [Ryzen V8 and JavaScriptCore](results/deployment/a4da7f94/x64) ·
 [Ryzen Wago](results/deployment/ryzen-wago-current/x64).
 
+Replay the archived ARM64 comparison without taking new measurements.
+The verifier checks the saved default and tuned manifests and recomputes
+all 12 runtime, profile, and size summaries, including the direct SWAR
+pairs with plain SIMD and handwritten SIMD.
+
+```sh
+node corpora/cohort/verify-current.mjs --direct build/twitter.min.json
+```
+
+With prebuilt modules, pass their parent as the final argument. The
+verifier looks for `<root>/<full-revision>/arm64/portable` and
+`<root>/<full-revision>/arm64/tuned`.
+
 ```sh
 npm run build:transform
 out=build/cohort-qual-cd5c773b
