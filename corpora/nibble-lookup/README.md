@@ -16,10 +16,37 @@ bytes short. A separate case checks that a caller can still read the table's
 scratch value after a trap. The SIMD-free modules are validated with both
 SIMD features disabled.
 
+## M4 Max results
+
+At 1 MiB, each cell shows optimized SIMD-free throughput in MiB/s and the
+speedup over the previous SIMD-free transform. The timings use both module
+orders with nine samples per order. The host was on AC with background
+virtualization and desktop activity.
+
+| Lookup | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Hex digits | 19,285 · 11.74× | 20,259 · 11.18× | 13,099 · 19.09× |
+| UTF-8 candidate widths | 11,233 · 82.96× | 11,857 · 73.49× | 6,774 · 69.23× |
+| Nibble population counts | 18,575 · 10.96× | 19,487 · 10.73× | 10,974 · 15.55× |
+| Palette indices | 3,315 · 3.68× | 3,188 · 3.39× | 2,457 · 4.26× |
+
+Hex digits and nibble population counts were within 2% of handwritten GP
+in their direct pairs. Palette selection beat the handwritten GP loop by
+3.17–5.05×. UTF-8 candidate widths reached 70–91% of handwritten GP speed.
+Native SIMD was fastest for all four at 1 MiB. On Wago, for example, hex
+digits reached 25,908 MiB/s with native SIMD, 79 MiB/s with the direct
+polyfill, and 13,099 MiB/s with the new SIMD-free transform.
+[Raw samples and host snapshots](results/arm64/samples.tar.gz),
+[Verified summary](results/arm64/summary.jsonl),
+[Input and Wasm hashes](results/arm64/sha256.txt).
+
+## Reproduce
+
 ```sh
 npm run build:transform
+export AS_SIMD_NIBBLE_MODULES=build/nibble-lookup-final
 sh corpora/nibble-lookup/build.sh arm64
-root=build/nibble-lookup
+root="$AS_SIMD_NIBBLE_MODULES"
 node corpora/nibble-lookup/input.mjs "$root/input.bin"
 sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner" corpora/stream-order/wago.go
 export AS_SIMD_BITWISE_SUITE=packed-nibble-lookup AS_SIMD_BITWISE_MODULES="$root"

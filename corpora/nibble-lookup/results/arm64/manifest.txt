@@ -1,0 +1,8 @@
+as-simd source: 9a9633744e09a2452efc7f75f9adfab68ee5c0ac
+Wago source: 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+AssemblyScript: 0.28.20
+Node: v26.4.0
+Bun: 1.4.0
+Wasm tools: 1.260.0
+Go: go1.27.1
+Host: Apple M4 Max, ARM64
