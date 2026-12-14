@@ -29,6 +29,7 @@ export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
         (target === "arm64" && (engine === "v8" || engine === "jsc") ? "1" : "0")) === "1";
     const gpPairWeights = (process.env["AS_SIMD_ADLER_GP_PAIR_WEIGHTS"] ??
         (target === "arm64" && engine === "v8" ? "1" : "0")) === "1";
+    const narrowReductions = !byteDot && pairWeights && process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] === "1";
     const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
     const c = i.const, k = w.const;
     const get = (index) => m.local.get(index, b.i32);
@@ -62,17 +63,33 @@ export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const ones = () => k(0x0001000100010001n);
     const mask = () => k(0x00ff00ff00ff00ffn);
     const vectorSums = [], vectorWeights = [];
+    const narrowWeights = [[]];
     const gpSums = [], gpWeights = [];
-    let weightBias = 0;
+    let weightBias = 0, narrowBound = 0;
     for (const [index, scalar] of shape.entries()) {
         const offset = 16 * index;
         const gap = width - offset - 16;
         if (!scalar) {
             const input = slot(b.v128);
-            const blockSum = slot(b.v128), blockWeight = slot(b.v128);
             body.push(m.local.set(input, m.v128.load(offset, 1, get(pointer))));
             if (destination)
                 body.push(m.v128.store(offset, 1, destination(), vec(input)));
+            if (narrowReductions) {
+                const pairs = slot(b.v128), weight = slot(b.v128);
+                const even = m.v128.and(vec(input), halves.splat(c(255)));
+                const oddWeights = coeff(gap + 15, 2);
+                body.push(m.local.set(pairs, halves.extadd_pairwise_i8x16_u(vec(input))), m.local.set(weight, halves.add(halves.mul(vec(pairs), oddWeights), even)));
+                vectorSums.push(vec(pairs));
+                const largest = 255 * (2 * (gap + 16) - 1);
+                if (narrowBound + largest > 65535) {
+                    narrowWeights.push([]);
+                    narrowBound = 0;
+                }
+                narrowBound += largest;
+                narrowWeights[narrowWeights.length - 1].push(vec(weight));
+                continue;
+            }
+            const blockSum = slot(b.v128), blockWeight = slot(b.v128);
             if (byteDot) {
                 const signed = slot(b.v128);
                 const coefficients = Array.from({ length: 16 }, (_, i) => gap + 16 - i);
@@ -126,7 +143,10 @@ export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const weights = [get(total), i.mul(i.sub(get(pointer), get(start)), get(sum))];
     const flush = [];
     if (vector) {
-        body.push(addVector(vector.sum, combine(vectorSums, lanes.add)), addVector(vector.weight, combine(vectorWeights, lanes.add)));
+        const widen = (values) => lanes.extadd_pairwise_i16x8_u(combine(values, halves.add));
+        const sliceSum = narrowReductions ? widen(vectorSums) : combine(vectorSums, lanes.add);
+        const sliceWeight = narrowReductions ? combine(narrowWeights.map(widen), lanes.add) : combine(vectorWeights, lanes.add);
+        body.push(addVector(vector.sum, sliceSum), addVector(vector.weight, sliceWeight));
         flush.push(addVector(vector.weight, lanes.shl(vec(vector.prior), c(shift))));
         sums.push(horizontal(vector.sum));
         weights.push(horizontal(vector.weight));

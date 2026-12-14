@@ -40,6 +40,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   adler-word-batch) suite=adler-word-batch ;;
   adler-bulk-copy) suite=adler-bulk-copy ;;
   adler-indexed-copy) suite=adler-indexed-copy ;;
+  adler-narrow-reductions) suite=adler-narrow-reductions ;;
   reverse-bulk) suite=reverse-bulk ;;
   reverse-word-bulk) suite=reverse-word-bulk ;;
   pattern-fill) suite=pattern-fill ;;
@@ -69,6 +70,7 @@ case "$suite" in
   adler-word-group) profiles="plain hand auto deferred mix-control mixed"; prefix=app-; spans=2 ;;
   adler-bulk-copy) profiles="plain native previous auto paired"; prefix=app-; spans=2 ;;
   adler-indexed-copy) profiles="plain native auto paired bulk"; prefix=app-; spans=2 ;;
+  adler-narrow-reductions) profiles="mix-control vector-control mixed vector crossover mixed-plain mixed-hand"; prefix=app-; spans=2 ;;
 esac
 for size do
   for order in forward reverse; do
@@ -86,6 +88,14 @@ for size do
           esac
         fi
         if [ "$suite/$profile" = adler-word-group/mixed ]; then base=mix-control; fi
+        if [ "$suite" = adler-narrow-reductions ]; then
+          case "$profile" in
+            mixed) base=mix-control ;;
+            vector) base=vector-control ;;
+            crossover) base=vector; candidate=mixed ;;
+            mixed-plain|mixed-hand) base=${profile#mixed-}; candidate=mixed ;;
+          esac
+        fi
         if [ "$suite/$profile" = word-predicate-counters/auto-plain ]; then base=plain; candidate=auto; fi
         set -- "$dir/$prefix$base.wasm" "$dir/$prefix$candidate.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
