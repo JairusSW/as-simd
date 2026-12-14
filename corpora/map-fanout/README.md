@@ -1277,6 +1277,8 @@ quantization followed by a fingerprint of the narrowed values.
 [Packed fingerprint results and reproduction](packed-fingerprint.md).
 The same input-stride analysis also forwards packed output into PCM
 and luma meters. [Metering results and reproduction](packed-meter.md).
+The combined workload forwards the packed samples to both a fingerprint
+and a meter. [Combined monitoring results and reproduction](packed-monitor.md).
 
 #### Packing the SIMD-free preview
 

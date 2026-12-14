@@ -183,6 +183,9 @@ func main() {
 		case "map-output-fingerprint-packed":
 			profiles = []string{"plain", "control", "hand", "vectors", "words2", "words4", "auto"}
 			kernels = []string{"pcmFingerprint", "pixelFingerprint"}
+		case "map-output-fingerprint-monitor":
+			profiles = []string{"plain", "control", "hand", "vectors", "staged", "words2", "auto"}
+			kernels = []string{"pcmMonitor", "lumaMonitor"}
 		case "float-formats-packed-meter":
 			profiles = []string{"plain", "control", "hand", "direct", "pack", "split", "auto"}
 			kernels = []string{"pcmMeter", "lumaMeter"}
@@ -1051,7 +1054,7 @@ func main() {
 	if hashFallback || horizontalExtrema || fullEquality || deltaCount {
 		calls = 4194304 / length
 	}
-	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "float-formats-packed-meter") {
+	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || strings.HasPrefix(os.Args[5], "float-formats-quantize") || os.Args[5] == "map-output-fingerprint-packed" || os.Args[5] == "map-output-fingerprint-monitor" || os.Args[5] == "float-formats-packed-meter") {
 		calls = 4194304 / length
 	}
 	if channelShuffles || nativeMagnitude || rotatedFingerprint {

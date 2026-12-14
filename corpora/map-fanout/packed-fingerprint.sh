@@ -11,6 +11,10 @@ case "${2:-fingerprint}" in
     source=packed-meter; profiles="plain control hand direct pack split auto"
     suite=float-formats-packed-meter; spans=1; loop='loop .*as-simd-fused-reduction-group4'
     ;;
+  monitor)
+    source=packed-monitor; profiles="plain control hand vectors staged words2 auto"
+    suite=map-output-fingerprint-monitor; spans=2; loop='loop .*as-simd-outputs-group-batch-'
+    ;;
   *) exit 2 ;;
 esac
 out="build/$source"
@@ -24,12 +28,15 @@ case "$action" in
       dir="$out/$engine"
       mkdir -p "$dir"
       for profile in $profiles; do (
-        unset AS_SIMD_MAP_FORWARD_WORDS AS_SIMD_MAP_PACKED_FORWARD AS_SIMD_MAP_PACKED_REDUCTION
+        unset AS_SIMD_MAP_FORWARD_WORDS AS_SIMD_MAP_PACKED_FORWARD AS_SIMD_MAP_PACKED_REDUCTION AS_SIMD_MAP_PACKED_METER
         hand=0
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          control) export AS_SIMD_MAP_PACKED_FORWARD=0 AS_SIMD_MAP_PACKED_REDUCTION=0 ;;
+          control)
+            if [ "$source" = packed-monitor ]; then export AS_SIMD_MAP_PACKED_METER=0
+            else export AS_SIMD_MAP_PACKED_FORWARD=0 AS_SIMD_MAP_PACKED_REDUCTION=0; fi
+            ;;
           hand) hand=1; set -- ;;
           vectors) export AS_SIMD_MAP_PACKED_FORWARD=simd ;;
           words*)
@@ -40,17 +47,34 @@ case "$action" in
           direct) export AS_SIMD_MAP_REDUCTION=1 ;;
           pack) export AS_SIMD_MAP_EXTRA_REDUCTIONS=pack ;;
           split) export AS_SIMD_MAP_SPLIT_EXTREMA=2 ;;
+          staged) export AS_SIMD_MAP_PACKED_METER=staged ;;
         esac
         AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/map-fanout/$source.ts" \
           --config none --enable simd --exportRuntime -O3 --use HAND="$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm"
       ) done
       test "$(rg -c "$loop" "$dir/auto.wat")" -eq 2
+      if [ "$source" = packed-monitor ]; then
+        for profile in auto vectors; do
+          awk -v profile="$profile" '
+            /loop .*as-simd-outputs-group$/ { active=1; meter=0; digest=0 }
+            active && /i(8x16|16x8)\.sub/ { meter=1 }
+            active && profile=="auto" && /i64\.mul/ { digest=1 }
+            active && profile=="vectors" && /i64x2\.mul/ { digest=1 }
+            /br_if .*as-simd-outputs-group$/ { if (!meter || !digest) bad=1; groups++; active=0 }
+            END { exit bad || groups != 2 }
+          ' "$dir/$profile.wat"
+        done
+      fi
       set --
       for profile in $profiles; do set -- "$@" "$dir/$profile.wasm"; done
-      if [ "$source" = packed-meter ]; then set -- "$out/special.bin" "$@"; fi
-      node "corpora/map-fanout/check-$source.mjs" "$@"
-      if [ "$engine" = jsc ]; then bun "corpora/map-fanout/check-$source.mjs" "$@"; fi
+      checker="corpora/map-fanout/check-$source.mjs"
+      case "$source" in
+        packed-meter) set -- "$out/special.bin" "$@" ;;
+        packed-monitor) checker=corpora/map-fanout/check-packed-meter.mjs; set -- "$out/special.bin" --monitor "$@" ;;
+      esac
+      node "$checker" "$@"
+      if [ "$engine" = jsc ]; then bun "$checker" "$@"; fi
     done
     sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/stream-order/wago.go "$revision"
     AS_SIMD_STREAM_SWEEP_BYTES=16384 "$out/wago-build/wago" "$out/wago" "$out/special.bin" check "$revision" "$suite"

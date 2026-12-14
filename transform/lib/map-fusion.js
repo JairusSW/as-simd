@@ -835,18 +835,19 @@ function batchReductions(m, replace, reductions, slot, options) {
     }
     return { pending, hasSums, blocks };
 }
-function runBatchedReductions(m, batch, label, remaining, slot, group) {
+function runBatchedReductions(m, batch, label, remaining, slot, group, width = 4) {
     const c = (value) => m.i32.const(value);
     const count = () => m.local.get(remaining, b.i32);
-    const enough = () => m.i32.ge_u(count(), c(4));
+    const enough = () => m.i32.ge_u(count(), c(width));
     if (!batch.pending.size)
         return m.if(enough(), group(enough));
     const loop = label + (batch.hasSums ? "-batch-sums" : "-batch-counts");
     const stop = slot(b.i32);
     const updates = [...batch.pending.values()];
+    const blocks = batch.blocks & -width;
     return m.if(enough(), m.loop(loop, m.block(null, [
         ...updates.flatMap(({ registers }) => registers.map(register => m.local.set(register, m.v128.const(Array(16).fill(0))))),
-        m.local.set(stop, m.select(m.i32.gt_u(count(), c(batch.blocks)), m.i32.sub(count(), c(batch.blocks)), m.i32.and(count(), c(3)))),
+        m.local.set(stop, m.select(m.i32.gt_u(count(), c(blocks)), m.i32.sub(count(), c(blocks)), m.i32.and(count(), c(width - 1)))),
         group(() => m.i32.ne(count(), m.local.get(stop, b.i32))),
         ...updates.map(update => update.flush()),
         m.br(loop, enough()),
@@ -894,6 +895,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     packedForward = process.env["AS_SIMD_MAP_PACKED_FORWARD"] !== "0";
     packedVectorControl = process.env["AS_SIMD_MAP_PACKED_FORWARD"] === "simd";
     packedReduction = process.env["AS_SIMD_MAP_PACKED_REDUCTION"] !== "0";
+    packedMeter = process.env["AS_SIMD_MAP_PACKED_METER"];
     forwardWordLayout;
     tuneForwardWords;
     forwardWindow;
@@ -1040,9 +1042,12 @@ export class VectorMapFusion extends ExpressionRewriter {
                         const narrow = binary(producer.value, b.NarrowSVecI32x4ToVecI16x8);
                         const width = this.tuneForwardWords && process.env["AS_SIMD_ENGINE"] === "jsc" && (narrow || producer.packedInput)
                             ? 4 : this.forwardWords;
-                        merged.push(this.fuseOutputs(outputs, children.slice(i, i + 4), "forward-words" + width));
+                        const reductions = producer.packedInput && this.packedReduction && this.packedMeter !== "0"
+                            ? this.followingReductions(children, i + 4, outputs, producer.dst) : [];
+                        const end = i + 4 + 3 * reductions.length;
+                        merged.push(this.fuseOutputs(outputs, children.slice(i, end), "forward-words" + width, false, reductions));
                         this.rewrites++;
-                        i += 3;
+                        i = end - 1;
                         continue;
                     }
                 }
@@ -1284,7 +1289,7 @@ export class VectorMapFusion extends ExpressionRewriter {
         return summary.mask === undefined && count.mask?.op === b.BitmaskVecI16x8 &&
             summary.source === outputs[1].dst && count.source === summary.source;
     }
-    followingReductions(children, start, stages) {
+    followingReductions(children, start, stages, onlySource) {
         const reductions = [];
         if (this.reductionSchedule !== "1" && this.reductionSchedule !== "4")
             return reductions;
@@ -1292,8 +1297,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const outputs = new Set(stages.map(stage => stage.dst));
         for (let i = start; reductions.length < limit && i + 2 < children.length; i += 3) {
             const tail = reductionLoop(children[i], children[i + 1], children[i + 2], this.extraReductions, this.populationCounts ? this.closeTemporaries : undefined);
-            if (!tail || !outputs.has(tail.source) || tail.blocks !== stages[0].blocks ||
-                stages.some(stage => stage.reads.has(tail.accumulator)) ||
+            if (!tail || !outputs.has(tail.source) || (onlySource !== undefined && tail.source !== onlySource) ||
+                tail.blocks !== stages[0].blocks || stages.some(stage => stage.reads.has(tail.accumulator) || stage.temporaries.has(tail.accumulator)) ||
                 reductions.some(other => other.reads.has(tail.accumulator) || tail.reads.has(other.accumulator)) ||
                 !invariantBases(stages, [...reductions, tail]))
                 break;
@@ -1379,8 +1384,8 @@ export class VectorMapFusion extends ExpressionRewriter {
         const replace = new SubstituteLoad(m);
         const populationScratch = reductions.some(tail => tail.population) ? slot(b.v128) : undefined;
         const wordSlot = () => slot(b.i64);
-        const batch = batchReductions(m, replace, groupForward && this.forwardReduction === "batch-sum" ? reductions : [], slot, { halfwords: true, sums: true });
-        const extrema = splitExtrema(m, replace, groupForward ? reductions : [], slot, this.forwardExtremaWidth);
+        const batch = batchReductions(m, replace, (groupForward || forwardWords) && this.forwardReduction === "batch-sum" ? reductions : [], slot, { halfwords: true, sums: true });
+        const extrema = splitExtrema(m, replace, groupForward || forwardWords ? reductions : [], slot, this.forwardExtremaWidth);
         const packReductions = groupForward && (this.forwardReduction === "pack" || this.forwardReduction === "batch-sum");
         const packed = packedReductionSlots(packReductions ? reductions.filter(tail => !batch.pending.has(tail)) : [], slot);
         const gatherWords = schedule === "word-gather";
@@ -1559,12 +1564,18 @@ export class VectorMapFusion extends ExpressionRewriter {
             const producers = [];
             const chains = [];
             const packedStores = [];
+            const meters = [];
+            const stagedMeters = this.packedMeter === "staged";
             const issue = () => {
                 const phases = Math.max(0, ...chains.map(chain => chain.length));
-                for (let phase = 0; phase < phases; ++phase)
+                for (let phase = 0; phase < phases; ++phase) {
                     for (const chain of chains)
                         if (phase < chain.length)
                             producers.push(chain[phase]);
+                    if (phase === 0)
+                        producers.push(...meters.splice(0));
+                }
+                producers.push(...meters.splice(0));
                 producers.push(...packedStores);
                 chains.length = 0;
                 packedStores.length = 0;
@@ -1578,6 +1589,14 @@ export class VectorMapFusion extends ExpressionRewriter {
                 const saved = new Map([...vectorSources, producer.dst].map(src => [src, slot(b.v128)]));
                 const vector = (src) => m.local.get(saved.get(src), b.v128);
                 producers.push(...preload(offsetInGroup, saved, address), emitVector(producer, offsetInGroup, saved, address));
+                const lane = displacement / 16;
+                for (const tail of reductions) {
+                    const value = vector(tail.source);
+                    const batched = width > 1 ? batch.pending.get(tail) : undefined;
+                    const update = (batched ? batched.update(value, lane) : width > 1 ? extrema.update(tail, value, lane) : undefined) ??
+                        reduceVector(m, replace, tail, value, undefined, populationScratch);
+                    (stagedMeters ? meters : producers).push(update);
+                }
                 if (packedInput && this.packedVectorControl) {
                     packedStores.push(emitVector(consumer, offsetInGroup, saved, address));
                     continue;
@@ -1647,8 +1666,8 @@ export class VectorMapFusion extends ExpressionRewriter {
                 m.local.set(remaining, m.i32.sub(get(remaining), c(width))),
                 m.br(loop, more()),
             ]));
-            return batch.pending.size && width === 4
-                ? runBatchedReductions(m, batch, loop, remaining, slot, group) : m.if(enough(), group(enough));
+            return batch.pending.size && (width === 4 || forwardWords && width > 1)
+                ? runBatchedReductions(m, batch, loop, remaining, slot, group, width) : m.if(enough(), group(enough));
         };
         const fast = m.block(null, [
             ...reductions.map(tail => m.copyExpression(tail.seed)),

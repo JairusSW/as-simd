@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const meter = process.argv.includes("--meter");
-const root = process.argv.slice(2).find(arg => arg !== "--meter") ?? (meter ? "build/packed-meter" : "build/packed-fingerprint");
-const profiles = meter ? ["plain", "control", "hand", "direct", "pack", "split"]
-  : ["plain", "control", "hand", "vectors", "words2", "words4"];
-const kernels = meter ? ["pcmMeter", "lumaMeter"] : ["pcmFingerprint", "pixelFingerprint"];
+const monitor = process.argv.includes("--monitor");
+const root = process.argv.slice(2).find(arg => !arg.startsWith("--")) ??
+  (monitor ? "build/packed-monitor" : meter ? "build/packed-meter" : "build/packed-fingerprint");
+const alternatives = monitor ? ["vectors", "staged", "words2"] : meter ? ["direct", "pack", "split"] : ["vectors", "words2", "words4"];
+const profiles = ["plain", "control", "hand", ...alternatives];
+const kernels = monitor ? ["pcmMonitor", "lumaMonitor"] : meter ? ["pcmMeter", "lumaMeter"] : ["pcmFingerprint", "pixelFingerprint"];
 const orders = ["forward", "reverse"];
 const read = path => readFileSync(`${root}/${path}`);
 const digest = path => createHash("sha256").update(read(path)).digest("hex");

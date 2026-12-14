@@ -31,6 +31,7 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly packedForward;
     private readonly packedVectorControl;
     private readonly packedReduction;
+    private readonly packedMeter;
     private readonly forwardWordLayout?;
     private readonly tuneForwardWords;
     private readonly forwardWindow?;
