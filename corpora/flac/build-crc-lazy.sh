@@ -18,8 +18,8 @@ case "$experiment" in
     ;;
   copy)
     root=build/flac-pack-crc-copy
-    profiles="control hand"
-    checked=hand
+    profiles="control hand auto"
+    checked="hand auto"
     baseline=control
     ;;
   *) exit 2 ;;
@@ -35,7 +35,8 @@ if [ "$experiment" = lazy ]; then
   } > "$root/hand/encode.ts"
 elif [ "$experiment" = copy ]; then
   mkdir -p "$root/hand"
-  cp corpora/flac/pack-frame.ts corpora/flac/crc-copy-hand.ts "$root/hand/"
+  cp corpora/flac/pack-frame.ts "$root/hand/"
+  cp assembly/v128/crc-copy.ts "$root/hand/crc-copy-hand.ts"
   node corpora/flac/prepare-copy-crc.mjs "$root/hand"
 fi
 node --input-type=module - "$root" <<'JS'
@@ -53,6 +54,7 @@ for engine in v8 jsc wago; do
     lazy=0
     fold=1
     mixed=0
+    fused=0
     if [ "$experiment" != lazy ]; then lazy=1; fi
     set -- --transform ./transform
     case "$profile" in
@@ -61,7 +63,10 @@ for engine in v8 jsc wago; do
         source="$root/hand"
         if [ "$experiment" = lazy ]; then fold=0; set -- "$@" --use GP=0; fi
         ;;
-      auto) lazy=1 ;;
+      auto)
+        lazy=1
+        if [ "$experiment" = copy ]; then fused=1; fi
+        ;;
       gp|extract) mixed=$profile ;;
       words-control|words)
         feature=--disable
@@ -72,7 +77,7 @@ for engine in v8 jsc wago; do
       prefix=
       if [ "$entry" = encode ]; then prefix=direct-; fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_FOLD="$fold" AS_SIMD_CRC_STRIPES=1 \
-        AS_SIMD_CRC_LAZY="$lazy" AS_SIMD_CRC_MIXED="$mixed" \
+        AS_SIMD_CRC_LAZY="$lazy" AS_SIMD_CRC_MIXED="$mixed" AS_SIMD_FLAC_COPY_CRC="$fused" \
         "$asc" "$source/$entry.ts" --config none "$feature" simd --exportRuntime --use HAND=0 -O3 \
         "$@" -o "$out/$prefix$profile.wasm"
     done
@@ -104,15 +109,41 @@ for engine in v8 jsc wago; do
     )
   fi
   if [ "$experiment" = copy ]; then
-    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_LAZY=1 AS_SIMD_CRC_MIXED=0 \
-      "$asc" "$root/hand/encode-control.ts" --config none --enable simd --exportRuntime --use HAND=0 \
-      -O3 --transform ./transform -o "$out/test-control.wasm"
-    node corpora/flac/check-copy-crc.mjs "$out/test-control.wasm" "$out/direct-hand.wasm"
+    for mode in 0 1; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_LAZY=1 AS_SIMD_CRC_MIXED=0 AS_SIMD_FLAC_COPY_CRC="$mode" \
+        "$asc" "$root/hand/encode-control.ts" --config none --enable simd --exportRuntime --use HAND=0 \
+        -O3 --transform ./transform -o "$out/test-$mode.wasm"
+    done
+    node corpora/flac/check-copy-crc.mjs "$out/test-0.wasm" "$out/direct-hand.wasm"
+    node corpora/flac/check-copy-crc.mjs "$out/test-0.wasm" "$out/test-1.wasm"
+    if cmp -s "$out/test-0.wasm" "$out/test-1.wasm"; then echo "CRC fusion did not change $engine" >&2; exit 1; fi
+    cmp "$out/hand.wasm" "$out/auto.wasm"
+    (
+      unset AS_SIMD_FLAC_COPY_CRC AS_SIMD_CRC_LAZY AS_SIMD_CRC_MIXED AS_SIMD_CRC_FOLD AS_SIMD_CRC_STRIPES
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" corpora/flac/pack-frame.ts --config none --enable simd --exportRuntime --use HAND=0 \
+        -O3 --transform ./transform -o "$out/default-auto.wasm"
+    )
+    if [ "$arch" = arm64 ] && [ "$engine" != wago ]; then
+      cmp "$out/hand.wasm" "$out/default-auto.wasm"
+    else
+      cmp "$out/control.wasm" "$out/default-auto.wasm"
+    fi
   else
     wasm-tools validate --features all,-simd,-relaxed-simd "$out/words.wasm"
   fi
 done
-if [ "$experiment" = copy ]; then exit 0; fi
+if [ "$experiment" = copy ]; then
+  # Changing a covered declaration must leave the whole encoder untouched.
+  sed 's/u64(8000)/u64(8001)/' corpora/flac/encode.ts > "$root/near-miss.ts"
+  for mode in 0 1; do
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_FLAC_COPY_CRC="$mode" \
+      "$asc" "$root/near-miss.ts" --config none --enable simd --use HAND=0 -O3 \
+      --transform ./transform -o "$root/near-miss-$mode.wasm"
+  done
+  cmp "$root/near-miss-0.wasm" "$root/near-miss-1.wasm"
+  exit 0
+fi
 recurrences="simd words"
 if [ "$experiment" = mixed ]; then recurrences="gp extract"; fi
 for feature in $recurrences; do
