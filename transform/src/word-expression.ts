@@ -55,9 +55,11 @@ import { streamWordWindows, type WordWindow } from "./word-window-stream.js";
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
 import { wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
+import { lowerWordFloatDot } from "./word-float-dot.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
+const floatDotNames = new Set(["f32", "f64", "ASC_FEATURE_THREADS"]);
 
 // These lane operations can be reordered after guarding their input and output spans.
 const nontrappingMapLane =
@@ -620,6 +622,8 @@ export function lowerWordExpressions(
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
   const extremaMode = process.env["AS_SIMD_WORD_HORIZONTAL_EXTREMA"] ?? (streamArm ? "direct32" : undefined);
+  const floatDotWidth = Number(process.env["AS_SIMD_WORD_FLOAT_DOT"] ?? "0");
+  let floatDot = allowStream && [1, 2, 4].includes(floatDotWidth);
   let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
   let streamWindows = (windowMode === "stream" || streamDefault) &&
@@ -661,7 +665,7 @@ export function lowerWordExpressions(
         fuseStores = false;
         countWordMaps = false;
       }
-      if ((streamWindows || streamSaturation || streamExtrema) && (
+      if ((streamWindows || streamSaturation || streamExtrema || floatDot) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           streamMemoryNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
@@ -670,12 +674,18 @@ export function lowerWordExpressions(
         streamWindows = false;
         streamSaturation = false;
         streamExtrema = false;
+        floatDot = false;
       }
       if (streamExtrema && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && ["min", "max"].includes(node.name.text)) ||
         (node instanceof ImportStatement && (["min", "max"].includes(node.namespaceName?.text ?? "") ||
           node.declarations?.some(decl => ["min", "max"].includes(decl.name.text))))
       )) streamExtrema = false;
+      if (floatDot && (
+        ((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
+        (node instanceof ImportStatement && (floatDotNames.has(node.namespaceName?.text ?? "") ||
+          node.declarations?.some(decl => floatDotNames.has(decl.name.text))))
+      )) floatDot = false;
       if ((windows || immediateOffsets) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           memoryNames.has(node.name.text)) ||
@@ -913,6 +923,7 @@ export function lowerWordExpressions(
   let fusedHalfwordStereoStores = false;
   let foldedWordAverages = false;
   for (const fn of functions) {
+    if (floatDot && statement) lowerWordFloatDot(fn, prefix, injected, floatDotWidth, statement);
     if ((wordAverages || (wordDifferences && source.text.includes("narrow"))) &&
         foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected),
           { averages: wordAverages, differences: wordDifferences }).average)
