@@ -256,6 +256,11 @@ async function byteRotates(active) {
   return instance.exports;
 }
 const byteVariants = await Promise.all([byteRotates(false), byteRotates(true)]);
+delete process.env.AS_SIMD_MIXED_ROTATES;
+delete process.env.AS_SIMD_MIXED_BYTE_ROTATES;
+process.env.AS_SIMD_TARGET = "arm64";
+process.env.AS_SIMD_ENGINE = "v8";
+byteVariants.push(await byteRotates(true));
 for (const name of ["valid", "trapping", "crossLane", "wrapping"]) {
   for (const [dst, src] of [[1, 9], [17, 1], [7, 7], [65506, 1], [1, 65525], [65525, 1]]) {
     const snapshots = byteVariants.map(api => {
@@ -270,7 +275,7 @@ for (const name of ["valid", "trapping", "crossLane", "wrapping"]) {
       }
       return [trapped, bytes.slice(0, 64), bytes.slice(-64)];
     });
-    assert.deepEqual(...snapshots);
+    for (const snapshot of snapshots.slice(1)) assert.deepEqual(snapshot, snapshots[0]);
   }
 }
 console.log("Byte rotates preserve independent lane distances, live locals, overlap and traps.");

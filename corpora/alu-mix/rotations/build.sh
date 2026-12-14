@@ -39,7 +39,7 @@ for mode in $modes; do
   bytes=0
   if [ "${AS_SIMD_ROTATE_BYTES:-0}" = 1 ]; then
     set -- "$@" --use AS_SIMD_BYTE_ROTATIONS=1
-    if [ "$mode" = control ]; then export AS_SIMD_MIXED_ROTATES=mixed; else bytes=1; fi
+    if [ "$mode" = control ]; then unset AS_SIMD_MIXED_ROTATES; else bytes=1; fi
   fi
   AS_SIMD_MIXED_VARIABLE_ROTATES="$variable" AS_SIMD_MIXED_BYTE_ROTATES="$bytes" \
     node_modules/.bin/asc "$src/$entry.ts" --config none --enable simd -O3 "$@" -o "$out/$mode.wasm"

@@ -1,0 +1,333 @@
+node 1024 rotateMix plain:mixed 8633.00 13884.47
+node 1024 hashRounds plain:mixed 7085.65 12659.85
+node 1024 rotateScramble plain:mixed 11574.35 19702.23
+node 1024 rotateMix control:mixed 9781.35 14031.27
+node 1024 hashRounds control:mixed 8419.10 12682.06
+node 1024 rotateScramble control:mixed 16351.15 20066.27
+node 1024 rotateMix control:gp 9682.95 13950.12
+node 1024 hashRounds control:gp 8468.72 15341.04
+node 1024 rotateScramble control:gp 15996.49 24147.52
+node 1024 rotateMix hand:gp 13833.76 13832.34
+node 1024 hashRounds hand:gp 15664.20 15782.43
+node 1024 rotateScramble hand:gp 24674.72 24689.60
+node 1024 rotateMix plain:gp 8577.08 14283.11
+node 1024 hashRounds plain:gp 7100.33 15612.62
+node 1024 rotateScramble plain:gp 10944.61 21683.37
+node 1024 rotateMix gp:gp-load 13744.20 12799.96
+node 1024 hashRounds gp:gp-load 15677.69 14887.84
+node 1024 rotateScramble gp:gp-load 24426.40 22414.14
+node 1024 rotateMix gp:gp-store 13796.69 14221.95
+node 1024 hashRounds gp:gp-store 15600.00 15879.91
+node 1024 rotateScramble gp:gp-store 24553.26 24609.11
+node 1024 rotateMix gp:gp-both 13900.89 13244.37
+node 1024 hashRounds gp:gp-both 15740.13 14910.88
+node 1024 rotateScramble gp:gp-both 24495.84 22013.13
+node 1024 rotateMix plain:auto 8629.29 13917.38
+node 1024 hashRounds plain:auto 7004.30 15742.11
+node 1024 rotateScramble plain:auto 11118.69 18496.95
+node 1024 rotateMix control:auto 9604.68 14007.19
+node 1024 hashRounds control:auto 8546.65 15715.89
+node 1024 rotateScramble control:auto 16224.78 20060.01
+node 1024 rotateMix hand:auto 13898.66 13505.47
+node 1024 hashRounds hand:auto 15682.49 15940.56
+node 1024 rotateScramble hand:auto 24811.82 20448.98
+node 1024 rotateMix plain:control 8732.38 9700.20
+node 1024 hashRounds plain:control 7035.56 8503.54
+node 1024 rotateScramble plain:control 11590.18 16014.07
+node 1024 rotateMix hand:mixed 13796.63 13480.34
+node 1024 hashRounds hand:mixed 15879.67 12841.85
+node 1024 rotateScramble hand:mixed 24564.54 20494.53
+node 1024 rotateMix mixed:gp 13495.26 13732.59
+node 1024 hashRounds mixed:gp 12822.73 15930.44
+node 1024 rotateScramble mixed:gp 20348.70 24594.90
+bun 1024 rotateMix plain:mixed 11218.12 15800.68
+bun 1024 hashRounds plain:mixed 8479.20 12808.56
+bun 1024 rotateScramble plain:mixed 36078.55 37531.17
+bun 1024 rotateMix control:mixed 11161.68 16038.78
+bun 1024 hashRounds control:mixed 8469.24 12883.91
+bun 1024 rotateScramble control:mixed 45061.68 36972.68
+bun 1024 rotateMix control:gp 10992.24 15623.64
+bun 1024 hashRounds control:gp 8405.02 18451.46
+bun 1024 rotateScramble control:gp 40491.61 26634.92
+bun 1024 rotateMix hand:gp 14960.05 15666.93
+bun 1024 hashRounds hand:gp 16260.37 18214.90
+bun 1024 rotateScramble hand:gp 23603.27 28160.87
+bun 1024 rotateMix plain:gp 10576.66 15053.43
+bun 1024 hashRounds plain:gp 8435.77 18216.38
+bun 1024 rotateScramble plain:gp 35721.79 28274.03
+bun 1024 rotateMix gp:gp-load 15332.29 14475.44
+bun 1024 hashRounds gp:gp-load 18360.24 17321.69
+bun 1024 rotateScramble gp:gp-load 28257.03 24976.54
+bun 1024 rotateMix gp:gp-store 15865.79 15963.46
+bun 1024 hashRounds gp:gp-store 18295.62 18339.67
+bun 1024 rotateScramble gp:gp-store 27767.93 26806.09
+bun 1024 rotateMix gp:gp-both 15614.88 14637.72
+bun 1024 hashRounds gp:gp-both 18362.56 17751.31
+bun 1024 rotateScramble gp:gp-both 27997.46 25202.25
+bun 1024 rotateMix plain:auto 11224.69 16020.70
+bun 1024 hashRounds plain:auto 8394.62 18286.30
+bun 1024 rotateScramble plain:auto 35317.49 42871.62
+bun 1024 rotateMix control:auto 10928.88 15847.82
+bun 1024 hashRounds control:auto 8336.26 18252.41
+bun 1024 rotateScramble control:auto 44517.77 42782.01
+bun 1024 rotateMix hand:auto 15011.18 15919.27
+bun 1024 hashRounds hand:auto 16257.42 18273.56
+bun 1024 rotateScramble hand:auto 23347.11 43337.04
+bun 1024 rotateMix plain:control 11308.96 11118.20
+bun 1024 hashRounds plain:control 8377.65 8317.60
+bun 1024 rotateScramble plain:control 35068.43 42559.65
+bun 1024 rotateMix hand:mixed 15083.15 15656.17
+bun 1024 hashRounds hand:mixed 16477.36 12835.51
+bun 1024 rotateScramble hand:mixed 23726.51 37235.17
+bun 1024 rotateMix mixed:gp 15883.86 15882.53
+bun 1024 hashRounds mixed:gp 12745.68 18318.44
+bun 1024 rotateScramble mixed:gp 34811.40 26754.79
+wago 1024 rotateMix plain 2413.01
+wago 1024 rotateMix control 2563.93
+wago 1024 rotateMix mixed 2802.47
+wago 1024 rotateMix gp 2662.86
+wago 1024 rotateMix hand 2659.34
+wago 1024 rotateMix auto 2798.85
+wago 1024 rotateMix gp-load 2559.73
+wago 1024 rotateMix gp-store 2702.99
+wago 1024 rotateMix gp-both 2606.66
+wago 1024 hashRounds plain 2222.91
+wago 1024 hashRounds control 2462.84
+wago 1024 hashRounds mixed 2739.32
+wago 1024 hashRounds gp 2682.02
+wago 1024 hashRounds hand 2740.34
+wago 1024 hashRounds auto 2772.39
+wago 1024 hashRounds gp-load 2649.51
+wago 1024 hashRounds gp-store 2762.99
+wago 1024 hashRounds gp-both 2694.69
+wago 1024 rotateScramble plain 2746.66
+wago 1024 rotateScramble control 3051.83
+wago 1024 rotateScramble mixed 2898.59
+wago 1024 rotateScramble gp 2698.32
+wago 1024 rotateScramble hand 2684.09
+wago 1024 rotateScramble auto 3048.31
+wago 1024 rotateScramble gp-load 2677.25
+wago 1024 rotateScramble gp-store 2721.65
+wago 1024 rotateScramble gp-both 2701.80
+node 65536 rotateMix plain:mixed 9581.52 16484.32
+node 65536 hashRounds plain:mixed 7626.90 14926.34
+node 65536 rotateScramble plain:mixed 13355.46 25436.35
+node 65536 rotateMix control:mixed 10383.76 16541.67
+node 65536 hashRounds control:mixed 8878.11 14807.38
+node 65536 rotateScramble control:mixed 19552.98 25202.65
+node 65536 rotateMix control:gp 10309.43 15942.22
+node 65536 hashRounds control:gp 8869.63 18229.70
+node 65536 rotateScramble control:gp 19642.13 30853.80
+node 65536 rotateMix hand:gp 16106.38 16023.16
+node 65536 hashRounds hand:gp 18294.12 18315.72
+node 65536 rotateScramble hand:gp 31738.09 31355.60
+node 65536 rotateMix plain:gp 9401.05 16114.50
+node 65536 hashRounds plain:gp 7664.92 18149.75
+node 65536 rotateScramble plain:gp 13322.08 31241.23
+node 65536 rotateMix gp:gp-load 15806.05 14806.38
+node 65536 hashRounds gp:gp-load 18256.30 17248.75
+node 65536 rotateScramble gp:gp-load 30877.34 27911.51
+node 65536 rotateMix gp:gp-store 16163.58 18266.56
+node 65536 hashRounds gp:gp-store 18371.82 20201.90
+node 65536 rotateScramble gp:gp-store 31513.76 35398.19
+node 65536 rotateMix gp:gp-both 15905.06 17356.42
+node 65536 hashRounds gp:gp-both 18081.35 19753.21
+node 65536 rotateScramble gp:gp-both 30049.67 29531.08
+node 65536 rotateMix plain:auto 9300.89 16071.01
+node 65536 hashRounds plain:auto 7406.39 19565.09
+node 65536 rotateScramble plain:auto 12911.15 24453.98
+node 65536 rotateMix control:auto 10315.42 16279.13
+node 65536 hashRounds control:auto 8799.14 19886.34
+node 65536 rotateScramble control:auto 19532.27 25029.33
+node 65536 rotateMix hand:auto 15636.29 16075.48
+node 65536 hashRounds hand:auto 18224.38 20012.19
+node 65536 rotateScramble hand:auto 31243.76 25062.82
+node 65536 rotateMix plain:control 9530.44 10344.89
+node 65536 hashRounds plain:control 7629.78 8808.58
+node 65536 rotateScramble plain:control 13381.19 19736.82
+node 65536 rotateMix hand:mixed 16187.22 16415.13
+node 65536 hashRounds hand:mixed 18390.21 14939.31
+node 65536 rotateScramble hand:mixed 30980.78 25086.46
+node 65536 rotateMix mixed:gp 16687.46 16228.36
+node 65536 hashRounds mixed:gp 15034.16 18484.82
+node 65536 rotateScramble mixed:gp 25279.13 31341.69
+bun 65536 rotateMix plain:mixed 11846.37 17214.37
+bun 65536 hashRounds plain:mixed 8780.44 13765.43
+bun 65536 rotateScramble plain:mixed 49185.86 47076.45
+bun 65536 rotateMix control:mixed 11830.96 17384.90
+bun 65536 hashRounds control:mixed 8700.75 13704.44
+bun 65536 rotateScramble control:mixed 55680.31 45452.00
+bun 65536 rotateMix control:gp 11858.63 17007.12
+bun 65536 hashRounds control:gp 8858.78 20497.33
+bun 65536 rotateScramble control:gp 57529.52 32180.83
+bun 65536 rotateMix hand:gp 16170.47 17140.50
+bun 65536 hashRounds hand:gp 17851.94 20262.13
+bun 65536 rotateScramble hand:gp 28522.38 32679.84
+bun 65536 rotateMix plain:gp 11844.55 16941.19
+bun 65536 hashRounds plain:gp 8787.59 20293.09
+bun 65536 rotateScramble plain:gp 46342.51 31409.33
+bun 65536 rotateMix gp:gp-load 16098.80 15333.09
+bun 65536 hashRounds gp:gp-load 19631.25 18964.90
+bun 65536 rotateScramble gp:gp-load 32556.39 29094.40
+bun 65536 rotateMix gp:gp-store 16828.61 18878.17
+bun 65536 hashRounds gp:gp-store 20419.45 22777.85
+bun 65536 rotateScramble gp:gp-store 32939.55 34451.15
+bun 65536 rotateMix gp:gp-both 17135.99 17728.98
+bun 65536 hashRounds gp:gp-both 20481.07 22181.06
+bun 65536 rotateScramble gp:gp-both 32293.98 33187.14
+bun 65536 rotateMix plain:auto 11888.50 19302.34
+bun 65536 hashRounds plain:auto 8772.36 22484.73
+bun 65536 rotateScramble plain:auto 49823.19 58783.01
+bun 65536 rotateMix control:auto 11433.36 18284.19
+bun 65536 hashRounds control:auto 8651.41 22358.74
+bun 65536 rotateScramble control:auto 57417.43 58205.91
+bun 65536 rotateMix hand:auto 16377.15 19358.46
+bun 65536 hashRounds hand:auto 18073.40 22633.73
+bun 65536 rotateScramble hand:auto 28732.92 58891.76
+bun 65536 rotateMix plain:control 11711.97 11711.29
+bun 65536 hashRounds plain:control 8700.90 8700.69
+bun 65536 rotateScramble plain:control 48398.95 57277.33
+bun 65536 rotateMix hand:mixed 16182.43 16925.16
+bun 65536 hashRounds hand:mixed 17793.05 13622.35
+bun 65536 rotateScramble hand:mixed 28567.66 46321.24
+bun 65536 rotateMix mixed:gp 17176.36 17017.67
+bun 65536 hashRounds mixed:gp 13756.81 20421.71
+bun 65536 rotateScramble mixed:gp 46553.36 32673.67
+wago 65536 rotateMix plain 7729.60
+wago 65536 rotateMix control 9423.22
+wago 65536 rotateMix mixed 14898.64
+wago 65536 rotateMix gp 12205.95
+wago 65536 rotateMix hand 11948.24
+wago 65536 rotateMix auto 14833.37
+wago 65536 rotateMix gp-load 10540.63
+wago 65536 rotateMix gp-store 13101.68
+wago 65536 rotateMix gp-both 11405.41
+wago 65536 hashRounds plain 6131.44
+wago 65536 hashRounds control 8299.11
+wago 65536 hashRounds mixed 13757.31
+wago 65536 hashRounds gp 12783.06
+wago 65536 hashRounds hand 13820.56
+wago 65536 hashRounds auto 15233.58
+wago 65536 hashRounds gp-load 12674.74
+wago 65536 hashRounds gp-store 15119.79
+wago 65536 hashRounds gp-both 13531.63
+wago 65536 rotateScramble plain 14285.19
+wago 65536 rotateScramble control 31339.86
+wago 65536 rotateScramble mixed 19989.47
+wago 65536 rotateScramble gp 13609.68
+wago 65536 rotateScramble hand 13352.55
+wago 65536 rotateScramble auto 31541.31
+wago 65536 rotateScramble gp-load 12955.67
+wago 65536 rotateScramble gp-store 13916.99
+wago 65536 rotateScramble gp-both 13687.44
+node 1048576 rotateMix plain:mixed 9443.47 16642.05
+node 1048576 hashRounds plain:mixed 7635.18 15092.85
+node 1048576 rotateScramble plain:mixed 13454.88 25974.67
+node 1048576 rotateMix control:mixed 9965.04 15976.32
+node 1048576 hashRounds control:mixed 8821.02 14894.89
+node 1048576 rotateScramble control:mixed 19680.61 25651.91
+node 1048576 rotateMix control:gp 10369.96 17524.20
+node 1048576 hashRounds control:gp 8966.35 19576.48
+node 1048576 rotateScramble control:gp 20139.08 32646.96
+node 1048576 rotateMix hand:gp 17581.88 17455.36
+node 1048576 hashRounds hand:gp 19621.22 19580.36
+node 1048576 rotateScramble hand:gp 33157.07 33089.27
+node 1048576 rotateMix plain:gp 9412.09 17216.81
+node 1048576 hashRounds plain:gp 7538.66 19247.15
+node 1048576 rotateScramble plain:gp 13156.55 31961.50
+node 1048576 rotateMix gp:gp-load 17090.36 16441.27
+node 1048576 hashRounds gp:gp-load 19379.04 19066.78
+node 1048576 rotateScramble gp:gp-load 31949.60 28614.28
+node 1048576 rotateMix gp:gp-store 17245.41 18125.62
+node 1048576 hashRounds gp:gp-store 19259.75 19847.09
+node 1048576 rotateScramble gp:gp-store 31511.16 33836.82
+node 1048576 rotateMix gp:gp-both 17137.21 17510.40
+node 1048576 hashRounds gp:gp-both 19277.11 19773.82
+node 1048576 rotateScramble gp:gp-both 31653.96 30000.19
+node 1048576 rotateMix plain:auto 9412.24 16528.86
+node 1048576 hashRounds plain:auto 7538.73 19897.19
+node 1048576 rotateScramble plain:auto 13052.86 24909.34
+node 1048576 rotateMix control:auto 10349.78 16731.56
+node 1048576 hashRounds control:auto 8796.80 20063.10
+node 1048576 rotateScramble control:auto 19854.60 25197.69
+node 1048576 rotateMix hand:auto 17091.81 16453.59
+node 1048576 hashRounds hand:auto 19347.19 19858.96
+node 1048576 rotateScramble hand:auto 32192.11 25419.54
+node 1048576 rotateMix plain:control 9509.79 10365.76
+node 1048576 hashRounds plain:control 7621.89 8837.54
+node 1048576 rotateScramble plain:control 13164.01 19591.96
+node 1048576 rotateMix hand:mixed 17250.68 16481.45
+node 1048576 hashRounds hand:mixed 19351.75 14970.57
+node 1048576 rotateScramble hand:mixed 32202.33 25429.16
+node 1048576 rotateMix mixed:gp 16674.04 17325.18
+node 1048576 hashRounds mixed:gp 14919.16 19425.25
+node 1048576 rotateScramble mixed:gp 25343.99 32279.36
+bun 1048576 rotateMix plain:mixed 11703.07 17084.18
+bun 1048576 hashRounds plain:mixed 8740.61 13436.90
+bun 1048576 rotateScramble plain:mixed 48803.10 45154.98
+bun 1048576 rotateMix control:mixed 11215.43 16496.81
+bun 1048576 hashRounds control:mixed 8450.31 13053.17
+bun 1048576 rotateScramble control:mixed 54402.82 45341.88
+bun 1048576 rotateMix control:gp 11701.78 17804.71
+bun 1048576 hashRounds control:gp 8792.01 21633.87
+bun 1048576 rotateScramble control:gp 55358.21 34024.47
+bun 1048576 rotateMix hand:gp 16519.82 17727.21
+bun 1048576 hashRounds hand:gp 18647.26 21556.56
+bun 1048576 rotateScramble hand:gp 29541.06 34359.45
+bun 1048576 rotateMix plain:gp 11582.08 17824.89
+bun 1048576 hashRounds plain:gp 8772.36 21433.10
+bun 1048576 rotateScramble plain:gp 49615.46 34213.45
+bun 1048576 rotateMix gp:gp-load 17901.16 16990.49
+bun 1048576 hashRounds gp:gp-load 21029.66 21024.39
+bun 1048576 rotateScramble gp:gp-load 33042.35 31330.32
+bun 1048576 rotateMix gp:gp-store 17797.57 18851.77
+bun 1048576 hashRounds gp:gp-store 21284.08 21652.34
+bun 1048576 rotateScramble gp:gp-store 33764.18 33889.56
+bun 1048576 rotateMix gp:gp-both 17903.95 17583.22
+bun 1048576 hashRounds gp:gp-both 21513.89 21735.56
+bun 1048576 rotateScramble gp:gp-both 34429.50 32487.90
+bun 1048576 rotateMix plain:auto 11676.44 18878.66
+bun 1048576 hashRounds plain:auto 8755.25 22328.73
+bun 1048576 rotateScramble plain:auto 47842.15 53196.65
+bun 1048576 rotateMix control:auto 11568.48 18677.53
+bun 1048576 hashRounds control:auto 8633.67 21979.90
+bun 1048576 rotateScramble control:auto 55602.98 56516.22
+bun 1048576 rotateMix hand:auto 16760.18 18904.47
+bun 1048576 hashRounds hand:auto 18663.74 22161.33
+bun 1048576 rotateScramble hand:auto 28925.43 55446.32
+bun 1048576 rotateMix plain:control 11201.39 11190.67
+bun 1048576 hashRounds plain:control 8353.69 8284.95
+bun 1048576 rotateScramble plain:control 47169.98 53621.74
+bun 1048576 rotateMix hand:mixed 16748.71 17096.45
+bun 1048576 hashRounds hand:mixed 18472.68 13441.55
+bun 1048576 rotateScramble hand:mixed 28759.65 44950.12
+bun 1048576 rotateMix mixed:gp 17052.44 17949.43
+bun 1048576 hashRounds mixed:gp 13391.23 21308.59
+bun 1048576 rotateScramble mixed:gp 45874.79 34429.75
+wago 1048576 rotateMix plain 7797.46
+wago 1048576 rotateMix control 9711.92
+wago 1048576 rotateMix mixed 15660.39
+wago 1048576 rotateMix gp 12701.27
+wago 1048576 rotateMix hand 13007.68
+wago 1048576 rotateMix auto 15807.64
+wago 1048576 rotateMix gp-load 12041.71
+wago 1048576 rotateMix gp-store 14130.70
+wago 1048576 rotateMix gp-both 13237.33
+wago 1048576 hashRounds plain 6139.71
+wago 1048576 hashRounds control 8411.95
+wago 1048576 hashRounds mixed 14301.83
+wago 1048576 hashRounds gp 13426.04
+wago 1048576 hashRounds hand 15183.17
+wago 1048576 hashRounds auto 16537.95
+wago 1048576 hashRounds gp-load 14730.99
+wago 1048576 hashRounds gp-store 16403.13
+wago 1048576 hashRounds gp-both 15576.83
+wago 1048576 rotateScramble plain 14584.00
+wago 1048576 rotateScramble control 35928.14
+wago 1048576 rotateScramble mixed 21595.65
+wago 1048576 rotateScramble gp 14223.42
+wago 1048576 rotateScramble hand 13793.77
+wago 1048576 rotateScramble auto 35860.32
+wago 1048576 rotateScramble gp-load 13712.74
+wago 1048576 rotateScramble gp-store 14326.91
+wago 1048576 rotateScramble gp-both 14238.04

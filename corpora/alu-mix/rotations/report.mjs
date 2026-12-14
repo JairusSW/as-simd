@@ -32,6 +32,7 @@ if (sweep) {
 if (sweep || arch === "x64" || variable || bytes) {
   comparisons.push(["plain", "auto"], ["control", "auto"], ["hand", "auto"]);
 }
+if (bytes) comparisons.push(["plain", "control"], ["hand", "mixed"], ["mixed", "gp"]);
 for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
   const suffix = sweep ? `-${length}` : "";
   const sizeLabel = sweep ? [length] : [];

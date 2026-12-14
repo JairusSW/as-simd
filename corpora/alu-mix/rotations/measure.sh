@@ -33,6 +33,9 @@ for length in $lengths; do
       elif [ "$arch" = x64 ] || [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ] || [ "${AS_SIMD_ROTATE_BYTES:-0}" = 1 ]; then
         comparisons="$comparisons plain:auto control:auto hand:auto"
       fi
+      if [ "${AS_SIMD_ROTATE_BYTES:-0}" = 1 ]; then
+        comparisons="$comparisons plain:control hand:mixed mixed:gp"
+      fi
       for comparison in $comparisons; do
         before=${comparison%:*}
         after=${comparison#*:}
@@ -48,3 +51,4 @@ for length in $lengths; do
     fi
   done
 done
+node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' > "$out/host-end.json"

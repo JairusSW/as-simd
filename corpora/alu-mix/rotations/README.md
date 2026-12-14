@@ -10,33 +10,71 @@ original behavior.
 
 ## Byte-shuffle rotations
 
-`AS_SIMD_MIXED_BYTE_ROTATES=1` extends the GP schedule to fixed byte
+The ARM64 V8, JavaScriptCore, and Wago profiles recognize fixed byte
 shuffles and swizzles that rotate each 64-bit lane independently.
 The two lanes may rotate by different distances. The transform requires
 a single effective input and keeps the original expression when ignoring
-an operand could discard an effect. The same matcher works in fused
-map loops, including loops that share a SIMD load before GP arithmetic.
+an operand could discard an effect. Set `AS_SIMD_MIXED_BYTE_ROTATES=0`
+to isolate the rule. Set it to `1` to test the original opt-in schedule
+and use the matcher in fused map loops that share a SIMD load.
 
 The byte-rotation corpus uses left rotates of 24 bits and right rotates
-of 16 bits. On ARM64 V8, the mixed mixer and hash-round functions contain
-both NEON table lookups and GP `ror` instructions. The handwritten
-counterpart uses scalar rotates. Tests cover independent masks, cross-lane
-controls, out-of-range swizzle indices, live locals, overlap, and traps.
-Hardware throughput for these variants is still pending.
+of 16 bits. V8 uses GP arithmetic and a SIMD store in the bulk loop.
+JavaScriptCore uses GP arithmetic for the multiply chains. Wago alternates
+SIMD and GP for the mixer and uses a vector store for the hash rounds.
+JavaScriptCore and Wago keep the shuffle-only bulk loop in SIMD. Tests
+cover independent masks, cross-lane controls, out-of-range swizzle indices,
+live locals, overlap, and traps.
+
+| Runtime | Mixer plain → default | Hash rounds plain → default | Permutation plain → default |
+| --- | ---: | ---: | ---: |
+| V8 | 9,412 → 18,126 | 7,539 → 19,847 | 13,157 → 33,837 |
+| JavaScriptCore | 11,676 → 18,879 | 8,755 → 22,329 | 47,842 → 53,197 |
+| Wago | 7,797 → 15,808 | 6,140 → 16,538 | 14,584 → 35,860 |
+
+Rates are MiB/s per input span at 1 MiB on M4 Max. V8 rates come from
+the plain-versus-GP and GP-versus-GP-with-vector-store pairs. The latter
+pair gained 3–7% from the vector store at 1 MiB and 10–13% at 64 KiB.
+GP and handwritten V8 rates were within 1% in their direct comparison
+at 1 MiB. JavaScriptCore beat the handwritten mixer and hash rounds by
+13% and 19% at 1 MiB. Wago's corresponding gains were 22% and 9%.
+All three default binaries matched the measured profiles byte for byte.
+The 24-program application modules also rebuilt byte for byte with the
+byte-rotate rules enabled and disabled in the tested ARM64 profiles.
+The December 13, 2026 batch used AssemblyScript 0.28.20, Node 26.4.0,
+Bun 1.4.0, and Wago `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+It also covers 1 KiB and 64 KiB. The host ran on AC power with an
+active VM and compiler activity. [Raw samples](results/arm64-byte-rotates.tar.gz),
+[paired rates](results/arm64-byte-rotates.txt).
+
+In SIMD-free builds, fixed shuffles that rotate an entire 64-bit word
+lower to one `i64.rotr` per rotated word. Each output word can pick a
+different input word and rotation distance. The two-word code-shape
+fixture goes from ten Wasm bitwise instructions to two rotates.
+`AS_SIMD_WORD_SHUFFLE_ROTATES=0`
+restores the grouped masked shifts for comparison.
 
 ```sh
 npm run build:transform
-export AS_SIMD_ROTATE_ROOT=build/rotate-bytes AS_SIMD_ROTATE_BYTES=1
+export AS_SIMD_ROTATE_ROOT=build/rotate-bytes AS_SIMD_ROTATE_BYTES=1 AS_SIMD_ROTATE_MEMORY_SWEEP=1
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json \
+  > build/twitter.min.json
 for engine in v8 jsc wago; do
   sh corpora/alu-mix/rotations/build.sh arm64 "$engine"
 done
+sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_ROTATE_ROOT/wago-build"
+WAGO_STREAM_RUNNER="$AS_SIMD_ROTATE_ROOT/wago-build/wago"
 out="$AS_SIMD_ROTATE_ROOT/receipts"
-python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 byte rotations' -- \
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ARM64 byte rotations' -- \
   sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$WAGO_STREAM_RUNNER"
 node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" "" wago
 ```
 
-The build's `control` profile keeps the byte matcher disabled.
+The build's `control` profile keeps the byte matcher disabled. Its `auto`
+profile explicitly enables the opt-in matcher. The default V8 build
+matches `gp-store`, and the default JavaScriptCore and Wago builds
+match `auto`.
 
 ## Shift-and-rotate scheduling
 

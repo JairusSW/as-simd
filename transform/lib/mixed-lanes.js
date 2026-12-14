@@ -162,7 +162,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
     const variableRotates = (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
     const rotates = new Map();
-    const lowerByteRotates = lowerRotates && process.env["AS_SIMD_MIXED_BYTE_ROTATES"] === "1";
+    const byteRotateSetting = process.env["AS_SIMD_MIXED_BYTE_ROTATES"];
+    const lowerByteRotates = lowerRotates && (byteRotateSetting ?? (armRotates ? "1" : "0")) === "1";
     const byteRotates = new Map();
     const scalarAssignments = new Set();
     let foldedCountAssignment = false;
@@ -291,7 +292,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         period = 1;
     if (rotations >= 2 && rotateSchedule === "mixed")
         period = defaultSchedule && engine === "v8" && multiplies >= 3 ? 1 : 2;
-    const armVectorStore = armRotates && rotations >= 2 && (engine === "jsc" || multiplies >= 3);
+    const armByteStore = armRotates && engine === "v8" && byteRotateSetting === undefined && byteRotates.size >= 2;
+    const armVectorStore = armRotates && rotations >= 2 && (engine === "jsc" || multiplies >= 3 || armByteStore);
     if (armVectorStore)
         period = 1;
     if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp")
