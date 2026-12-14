@@ -53,6 +53,7 @@ function vectorG(a: string, b: string, c: string, d: string, x: string, y: strin
 
 type PairTail = "prefix" | "suffix";
 export type BlakeParents = "pair" | "columns";
+export type BlakeRemainder = "scalar" | "mixed" | "full-mixed" | "two-scalar";
 
 function pairedColumns(tail?: PairTail, parent = false): string {
   const groups = [0, 1];
@@ -498,6 +499,92 @@ function batchTree(partial: boolean, separateSmallGroups: boolean, limit: boolea
   `;
 }
 
+const pushWholeSubtree = `
+        ${twoParentCVs}
+        const node = CV_STACK_V + <usize>vCvStackLen * 32;
+        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, node);
+        vCvStackLen++;
+        vMergeSubtrees(u64(group) + 1);
+`;
+
+const finishRightSubtree = `
+      while (vCvStackLen > 0) {
+        vCvStackLen--;
+        memory.copy(PARENT_BUF_V, CV_STACK_V + <usize>vCvStackLen * 32, 32);
+        memory.copy(PARENT_BUF_V + 32, MERGE_TMP_V, 32);
+        const root = vCvStackLen == 0;
+        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT | (root ? FLAG_ROOT : 0),
+          root ? outPtr : MERGE_TMP_V);
+      }
+      return;
+`;
+
+const remainderChunk = `
+function __asSimdBlakeRemainderChunk(src: usize, len: usize, counter: u64, cv: usize): void {
+  memory.copy(cv, KEY_BUF_V, 32);
+  let offset: usize = 0;
+  while (len - offset > BLOCK_LEN) {
+    compressCV(cv, src + offset, counter, BLOCK_LEN, offset == 0 ? FLAG_CHUNK_START : 0, cv);
+    offset += BLOCK_LEN;
+  }
+  const tail = len - offset;
+  let last = src + offset;
+  if (tail != BLOCK_LEN) {
+    memory.copy(BLOCK_BUF_V, last, tail);
+    memory.fill(BLOCK_BUF_V + tail, 0, usize(BLOCK_LEN) - tail);
+    last = BLOCK_BUF_V;
+  }
+  compressCV(cv, last, counter, u32(tail),
+    (offset == 0 ? FLAG_CHUNK_START : 0) | FLAG_CHUNK_END, cv);
+}
+`;
+
+function shortRemainder(mode: BlakeRemainder): string {
+  const full = mode === "full-mixed";
+  const two = mode === "two-scalar";
+  const mixed = mode === "mixed" || full;
+  const condition = full ? "inLen > 4 * CHUNK_LEN && __asSimdRemainder == CHUNK_LEN" :
+    two ? "inLen > 5 * CHUNK_LEN && inLen <= 6 * CHUNK_LEN" :
+      "inLen > 4 * CHUNK_LEN && __asSimdRemainder != 0 && __asSimdRemainder <= 2 * CHUNK_LEN";
+  const firstTail = full ? "" : `
+      ${mixed ? "if (!mixedTail)" : ""} {
+        __asSimdBlakeRemainderChunk(final, ${two ? "CHUNK_LEN" : "min<usize>(__asSimdRemainder, CHUNK_LEN)"},
+          u64(groups) * 4, tailCV);
+      }`;
+  const secondTail = `
+        __asSimdBlakeRemainderChunk(final + CHUNK_LEN, __asSimdRemainder - CHUNK_LEN,
+          u64(groups) * 4 + 1, PARENT_BUF_V + 32);
+        memory.copy(PARENT_BUF_V, tailCV, 32);
+        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, MERGE_TMP_V);`;
+  const completeTail = "memory.copy(MERGE_TMP_V, tailCV, 32);";
+  return `
+  const __asSimdRemainder = inLen & (4 * CHUNK_LEN - 1);
+  if (${condition}) {
+    ${batchGuard} {
+      vInit();
+      const groups = inLen / (4 * CHUNK_LEN);
+      const final = inPtr + groups * (4 * CHUNK_LEN);
+      const tailCV = SIMD_OUT_V + 128;
+      ${mode === "mixed" ? "const mixedTail = __asSimdRemainder >= CHUNK_LEN;" : ""}
+      for (let group: usize = 0; group < groups; group++) {
+        const ptr = inPtr + group * (4 * CHUNK_LEN);
+        const counter = u64(group) * 4;
+        ${mixed ? `if (${full ? "" : "mixedTail && "}group + 1 == groups) {
+          compress5Chunks(ptr, KEY_BUF_V, counter, 0, SIMD_OUT_V);
+        } else` : ""} {
+          compress4Chunks(ptr, KEY_BUF_V, counter, 0, SIMD_OUT_V);
+        }
+        ${pushWholeSubtree}
+      }
+      ${firstTail}
+      ${full ? completeTail : two ? secondTail :
+        `if (__asSimdRemainder > CHUNK_LEN) { ${secondTail} } else { ${completeTail} }`}
+      ${finishRightSubtree}
+    }
+  }
+  `;
+}
+
 // Two full leaves form the left child of the final subtree. Only its right
 // leaf can be partial. Earlier four-leaf subtrees are already on the stack.
 const threeChunkTail = `
@@ -508,11 +595,7 @@ const threeChunkTail = `
       const groups = (inLen - tailBytes) / (4 * CHUNK_LEN);
       for (let group: usize = 0; group < groups; group++) {
         compress4Chunks(inPtr + group * (4 * CHUNK_LEN), KEY_BUF_V, u64(group) * 4, 0, SIMD_OUT_V);
-        ${twoParentCVs}
-        const node = CV_STACK_V + <usize>vCvStackLen * 32;
-        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, node);
-        vCvStackLen++;
-        vMergeSubtrees(u64(group) + 1);
+        ${pushWholeSubtree}
       }
       __asSimdBlakePartialThree(inPtr + inLen - tailBytes, u64(groups) * 4, tailBytes - 2 * CHUNK_LEN);
       compressCV(IV_PTR, SIMD_OUT_V, 0, BLOCK_LEN, FLAG_PARENT, PARENT_BUF_V);
@@ -522,15 +605,7 @@ const threeChunkTail = `
         return;
       }
       compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT, MERGE_TMP_V);
-      while (vCvStackLen > 0) {
-        vCvStackLen--;
-        memory.copy(PARENT_BUF_V, CV_STACK_V + <usize>vCvStackLen * 32, 32);
-        memory.copy(PARENT_BUF_V + 32, MERGE_TMP_V, 32);
-        const root = vCvStackLen == 0;
-        compressCV(IV_PTR, PARENT_BUF_V, 0, BLOCK_LEN, FLAG_PARENT | (root ? FLAG_ROOT : 0),
-          root ? outPtr : MERGE_TMP_V);
-      }
-      return;
+      ${finishRightSubtree}
     }
   }
 `;
@@ -542,6 +617,7 @@ export function scheduleBlakeWholeBatch(
   includePair = false,
   pairTail?: PairTail,
   parents?: BlakeParents,
+  remainder?: BlakeRemainder,
 ): boolean {
   for (const source of parser.sources) {
     if (!source.internalPath.endsWith("/hasher_simd") || fingerprint(source) !== scratchHasher) continue;
@@ -559,6 +635,7 @@ export function scheduleBlakeWholeBatch(
     const separateSmallGroups = mode === "exact" || mode === "tree" || mode === "partial" || mode === "partial-three";
     const dispatchCode = `function __asSimdBlakeWholeBatch(): void {
       ${pairTail ? partialPairDispatch : ""}
+      ${remainder ? shortRemainder(remainder) : ""}
       ${three ? threeChunkTail : ""}
       ${separateSmallGroups ? batchDispatch : includePair ? twoChunkDispatch : ""}
       ${mode === "exact" || mode === "three" || mode === "0" ? "" :
@@ -574,6 +651,7 @@ export function scheduleBlakeWholeBatch(
     if (three) helperSources.push(partialChunkRounds(2));
     if (pairTail) helperSources.push(pairedColumns(pairTail));
     if (useParents) helperSources.push(parents === "pair" ? pairedColumns(undefined, true) : vectorRounds(true));
+    if (remainder && remainder !== "full-mixed") helperSources.push(remainderChunk);
     const helpers = helperSources.length ?
       parseGenerated(parser, source, helperSources.join("\n"), helperSources.length) : [];
     if (helpers.length !== helperSources.length) return false;

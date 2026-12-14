@@ -15,6 +15,9 @@ TREE_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-tree", "
 PARTIAL_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-partial", "auto-partial")
 THREE_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-three", "auto-three")
 PARENT_PROFILES = ("plain-simd", "upstream-swar", "target-control", "parent-pair", "parent-columns")
+REMAINDER_PROFILES = ("plain-simd", "upstream-swar", "target-control", "hand-remainder",
+                      "remainder-scalar", "remainder-mixed")
+REMAINDER_DEFAULT_PROFILES = REMAINDER_PROFILES[:4] + ("remainder-auto",)
 
 
 def transpose(source, profile):
@@ -46,7 +49,8 @@ def main():
     arch = sys.argv[4] if len(sys.argv) > 4 else "x64"
     profiles = {"transpose": PROFILES, "tree": TREE_PROFILES, "partial": PARTIAL_PROFILES,
                 "partial-boundary": PARTIAL_PROFILES, "partial-four": PARTIAL_PROFILES,
-                "three": THREE_PROFILES, "parents": PARENT_PROFILES}[mode]
+                "three": THREE_PROFILES, "parents": PARENT_PROFILES, "remainder": REMAINDER_PROFILES,
+                "remainder-default": REMAINDER_DEFAULT_PROFILES}[mode]
     out = OUT if mode == "transpose" else Path(f"build/blake-{mode}") / f"{arch}-{engine}"
     archive = subprocess.check_output(["git", "-C", checkout, "archive", REVISION, "assembly/blake3"])
     entry = Path("corpora/blake3/entry.ts").read_bytes()
@@ -60,7 +64,8 @@ def main():
         subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"], input=archive, check=True)
         scalar = profile == "upstream-swar"
         transformed = profile in ("target-control", "auto-batch", "auto-tree", "auto-partial", "auto-three", "hand-three",
-                                  "parent-pair", "parent-columns")
+                                  "parent-pair", "parent-columns", "remainder-scalar", "remainder-mixed",
+                                  "remainder-auto")
         (path / "entry.ts").write_bytes(entry if scalar else native_entry)
         if profile in ("direct-shuffle", "load-lanes"):
             chunks = upstream / "compress_simd.ts"
@@ -84,16 +89,31 @@ def main():
                 helper = Path("corpora/blake3/columns/tail-hand.ts").read_text()
                 helper += "\n" + Path("corpora/blake3/columns/three-hand.ts").read_text()
             hasher.write_text(code.replace(key, hook) + "\n" + helper)
+        if profile == "hand-remainder":
+            hasher = upstream / "hasher_simd.ts"
+            code = hasher.read_text()
+            key = "  vInit();\n  vUpdate(inPtr, inLen);"
+            hook = "  vInit();\n  if (handShortRemainder(inPtr, inLen, outPtr)) return;\n  vUpdate(inPtr, inLen);"
+            assert code.count(key) == 1
+            hasher.write_text(code.replace(key, hook) + "\n" +
+                              Path("corpora/blake3/columns/remainder-hand.ts").read_text())
         selected = env.copy()
         args = ["node_modules/.bin/asc", str(path / "entry.ts"), "--config", "none",
                 "--enable", "bulk-memory", "--disable" if scalar else "--enable", "simd",
                 "-O3", "-o", str(out / (profile + ".wasm"))]
         if scalar:
             args += ["--use", "USE_SWAR=1"]
-        if transformed and mode == "parents":
+        if transformed and (mode == "parents" or mode.startswith("remainder")):
             args += ["--transform", "./transform"]
-            selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine,
-                            AS_SIMD_BLAKE_PARENTS=profile.removeprefix("parent-"))
+            selected.update(AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine)
+            if mode == "parents":
+                selected.update(AS_SIMD_BLAKE_PARENTS=profile.removeprefix("parent-"), AS_SIMD_BLAKE_REMAINDER="0")
+            elif profile == "target-control":
+                selected["AS_SIMD_BLAKE_REMAINDER"] = "0"
+            elif profile in ("remainder-scalar", "remainder-mixed"):
+                selected["AS_SIMD_BLAKE_REMAINDER"] = profile.removeprefix("remainder-")
+            elif profile == "remainder-auto" and engine == "v8":
+                selected["AS_SIMD_BLAKE_REMAINDER"] = "full-mixed"
         elif transformed:
             args += ["--transform", "./transform"]
             if profile == "auto-partial":
@@ -124,14 +144,17 @@ def main():
             default = out / "default.wasm"
             args[args.index("-o") + 1] = str(default)
             del selected["AS_SIMD_BLAKE_BATCH"]
+            selected["AS_SIMD_BLAKE_REMAINDER"] = "0"
             subprocess.run(args, check=True, env=selected)
             assert default.read_bytes() == (out / (profile + ".wasm")).read_bytes()
-    if mode == "parents":
-        assert len({(out / (name + ".wasm")).read_bytes() for name in profiles[2:]}) == 3
-        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "batch-parents"], check=True)
+    if mode == "parents" or mode.startswith("remainder"):
+        assert len({(out / (name + ".wasm")).read_bytes() for name in profiles[2:]}) == len(profiles) - 2
+        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "batch-" + mode], check=True)
         for candidate in profiles[3:]:
+            if candidate == "hand-remainder":
+                continue
             subprocess.run(["node", "corpora/blake3/columns/check-batch.mjs", out, candidate,
-                            "partial-three-four" if engine == "v8" else "partial-four"], check=True)
+                            "partial-three-four" if engine == "v8" else "partial-four", engine], check=True)
         subprocess.run(["node", "corpora/blake3/scalar-batches/check-reference.mjs", out, checkout,
                         *profiles[2:]], check=True)
         return

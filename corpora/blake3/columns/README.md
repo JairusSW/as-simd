@@ -357,3 +357,64 @@ In the commands above, pass `tail` as the final argument to
 `build/blake-pair-tail/$arch-$engine` and `batch-pair-tail` with the
 reporter. Use `corpora/blake3/columns/pair-tail-results/arm64` for
 archive replay.
+
+## One or two chunks after complete four-chunk subtrees
+
+The transform can finish a digest directly after hashing complete
+four-chunk subtrees. It merges their parent chaining values on the
+existing tree stack, then computes the right subtree from the final
+one or two chunks. The scalar schedule processes their blocks with the
+GP compressor and pads only the final incomplete block. The mixed
+schedule interleaves a full fifth chunk with the four SIMD chunks in
+the last group. Both apply the root flag at the final parent, after all
+input reads. The guard retains the stock path for trapping spans and
+overlap with the hasher's scratch buffers.
+
+The handwritten comparison shares the four-chunk prefix but hands the
+suffix to the stock update and root finalizer. Validation checks every
+length from 4,097 through 6,144, additional tree boundaries, and 158
+lengths against `@noble/hashes`. The boundary check covers overlapping
+input and output and writes before an out-of-bounds trap.
+
+ARM64 Wago selects the scalar schedule at `-O3` for inputs from 5,121
+through 6,144 bytes. These are complete-hash MiB/s on M4 Max across both
+module orders.
+
+| Input bytes | Plain SIMD | Previous as-simd | Handwritten | New as-simd |
+| ---: | ---: | ---: | ---: | ---: |
+| 5,121 | 608 | 607 | 1,266 | 1,271 |
+| 5,632 | 644 | 641 | 1,277 | 1,275 |
+| 6,144 | 668 | 667 | 1,268 | 1,250 |
+
+The new Wago schedule was 1.87–2.09× plain SIMD at these sizes and
+within 1.5% of the handwritten schedule. On V8, the complete-fifth-chunk
+mixed schedule reached 1,918 MiB/s at exactly 5 KiB against 1,584 for
+the previous transform. The V8 build also slowed adjacent sizes where
+the new branch was bypassed, so the mixed schedule stays opt-in.
+JavaScriptCore's prior profile beat the broader remainder experiments.
+[Raw samples and verified rates](remainder-arm64.tar.gz).
+
+```sh
+npm run build:transform
+rev=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+out=build/blake-remainder-default
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/blake3/wago.go "$rev"
+for engine in v8 wago; do
+  python3 corpora/blake3/columns/build-transpose.py ../blake-as "$engine" remainder-default arm64
+done
+python3 ~/benchmark-lock.py --wait --planned-minutes 6 --owner 'as-simd: BLAKE3 suffixes' -- sh -eu -c '
+  out=$1
+  for engine in v8 wago; do
+    sh corpora/blake3/columns/measure-tree.sh arm64 "$engine" "$out/results" "$out/wago-build/wago" remainder-default
+  done
+' sh "$out"
+for engine in v8 wago; do
+  node corpora/blake3/report.mjs "$out/arm64-$engine" "$out/results/arm64-$engine" batch-remainder-default
+done
+```
+
+The `remainder-default` sweep builds Wago's default and the explicit
+V8 `full-mixed` candidate. Use mode `remainder` and suite
+`batch-remainder` for the ungated experiments, including
+JavaScriptCore. Set `AS_SIMD_BLAKE_REMAINDER=0` to restore the previous
+Wago profile.

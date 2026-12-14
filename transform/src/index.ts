@@ -298,11 +298,16 @@ export default class AsSimdTransform extends Transform {
     const pairTail = pairSetting === "prefix" || pairSetting === "suffix" ? pairSetting : undefined;
     const blakeParents = process.env["AS_SIMD_BLAKE_PARENTS"];
     const parents = blakeParents === "pair" || blakeParents === "columns" ? blakeParents : undefined;
+    const remainderPreset = speedProfile && blakeTarget === "arm64" && engine === "wago" &&
+      process.env["AS_SIMD_BLAKE_BATCH"] === undefined ? "two-scalar" : undefined;
+    const blakeRemainder = process.env["AS_SIMD_BLAKE_REMAINDER"] ?? remainderPreset;
+    const remainder = blakeRemainder === "scalar" || blakeRemainder === "mixed" ||
+      blakeRemainder === "full-mixed" || blakeRemainder === "two-scalar" ? blakeRemainder : undefined;
     if (canSpecialize && (blakeBatch === "1" || blakeBatch === "tree" || blakeBatch === "partial" ||
         blakeBatch === "partial-four" || blakeBatch === "partial-four-short" ||
         blakeBatch === "partial-three" || blakeBatch === "partial-three-four" || blakeBatch === "three" ||
-        (blakeBatch === "0" && (blakePairHash || pairTail)))) {
-      if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch, blakePairHash, pairTail, parents) &&
+        (blakeBatch === "0" && (blakePairHash || pairTail || remainder)))) {
+      if (scheduleBlakeWholeBatch(parser, blakeBatch === "1" ? "exact" : blakeBatch, blakePairHash, pairTail, parents, remainder) &&
           process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
         console.error("[as-simd] scheduled a BLAKE3 chunk batch");
     }

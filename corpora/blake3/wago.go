@@ -73,7 +73,7 @@ func (v variant) digest() string {
 }
 
 func main() {
-	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|scalar-arm64|scalar-portable|batch-tree|batch-partial|batch-partial-boundary|batch-three|batch-parents|batch-pair|batch-pair-tail]"
+	const usage = "usage: blake3-wago WASM_DIR forward|reverse|check WAGO_REVISION [all|shuffles|word-values|assignments|reuse|locals|scopes|scratch|arithmetic|combined|offsets|privacy|schedule|pressure|rotate|columns|columns-auto|transpose|scalar-batches|scalar-arm64|scalar-portable|batch-tree|batch-partial|batch-partial-boundary|batch-three|batch-parents|batch-pair|batch-pair-tail|batch-remainder|batch-remainder-default]"
 	if len(os.Args) < 4 || len(os.Args) > 5 ||
 		(os.Args[2] != "forward" && os.Args[2] != "reverse" && os.Args[2] != "check") {
 		panic(usage)
@@ -115,24 +115,26 @@ func main() {
 			profiles = append(profiles, "word-lanes-rotate", "word-carry-rotate", "word-lanes-offsets", "word-carry-offsets")
 		case "privacy":
 			profiles = append(profiles, "word-private-base", "word-private-expose", "word-private-inline", "word-private-expose-masks", "word-private-masks")
-		case "scalar-batches", "scalar-arm64", "scalar-portable", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial", "batch-partial-boundary", "batch-three", "batch-parents", "batch-pair", "batch-pair-tail":
+		case "scalar-batches", "scalar-arm64", "scalar-portable", "schedule", "pressure", "rotate", "columns", "columns-auto", "transpose", "batch-tree", "batch-partial", "batch-partial-boundary", "batch-three", "batch-parents", "batch-pair", "batch-pair-tail", "batch-remainder", "batch-remainder-default":
 			schedules := map[string][]string{
-				"scalar-batches":         {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
-				"scalar-arm64":           {"control-wago", "arm-calls-wago", "arm-local-wago"},
-				"scalar-portable":        {"packed-control", "portable-default", "portable-local"},
-				"schedule":               {"stages", "quarters", "swizzle", "shift", "mixed"},
-				"pressure":               {"scratch", "scratch4", "shift8", "shift16"},
-				"rotate":                 {"shift8", "rotate-auto-0", "rotate-auto-1"},
-				"transpose":              {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
-				"batch-tree":             {"target-control", "hand-tree", "auto-tree"},
-				"batch-partial":          {"target-control", "hand-partial", "auto-partial"},
-				"batch-partial-boundary": {"target-control", "hand-partial", "auto-partial"},
-				"batch-pair-tail":        {"target-control", "hand-pair", "tail-prefix", "tail-suffix"},
-				"batch-pair":             {"target-control", "hand-pair", "pair-exact", "pair-packed", "auto-pair"},
-				"batch-parents":          {"target-control", "parent-pair", "parent-columns"},
-				"batch-three":            {"target-control", "hand-three", "auto-three"},
-				"columns":                {"lane-loads", "message-shuffle", "stationary-b"},
-				"columns-auto":           {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
+				"scalar-batches":          {"packed-control", "scalar-calls", "scalar-local", "scalar-pair", "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc"},
+				"scalar-arm64":            {"control-wago", "arm-calls-wago", "arm-local-wago"},
+				"scalar-portable":         {"packed-control", "portable-default", "portable-local"},
+				"schedule":                {"stages", "quarters", "swizzle", "shift", "mixed"},
+				"pressure":                {"scratch", "scratch4", "shift8", "shift16"},
+				"rotate":                  {"shift8", "rotate-auto-0", "rotate-auto-1"},
+				"transpose":               {"direct-shuffle", "load-lanes", "target-control", "exact-batch", "auto-batch"},
+				"batch-tree":              {"target-control", "hand-tree", "auto-tree"},
+				"batch-partial":           {"target-control", "hand-partial", "auto-partial"},
+				"batch-partial-boundary":  {"target-control", "hand-partial", "auto-partial"},
+				"batch-pair-tail":         {"target-control", "hand-pair", "tail-prefix", "tail-suffix"},
+				"batch-pair":              {"target-control", "hand-pair", "pair-exact", "pair-packed", "auto-pair"},
+				"batch-remainder-default": {"target-control", "hand-remainder", "remainder-auto"},
+				"batch-remainder":         {"target-control", "hand-remainder", "remainder-scalar", "remainder-mixed"},
+				"batch-parents":           {"target-control", "parent-pair", "parent-columns"},
+				"batch-three":             {"target-control", "hand-three", "auto-three"},
+				"columns":                 {"lane-loads", "message-shuffle", "stationary-b"},
+				"columns-auto":            {"lane-loads", "tail-columns", "auto-control", "auto-columns", "auto-tail"},
 			}
 			profiles = append(profiles[:2], schedules[os.Args[4]]...)
 			nativeSchedules = true
@@ -203,6 +205,15 @@ func main() {
 		checks = append(checks, threeSizes...)
 		checks = append(checks, 2111, 2112, 2113, 6144, 6208, 6209, 10243, 1047552)
 	}
+	remainderDefault := len(os.Args) == 5 && os.Args[4] == "batch-remainder-default"
+	remainder := len(os.Args) == 5 && os.Args[4] == "batch-remainder" || remainderDefault
+	remainderSizes := []int{4096, 4097, 4608, 5119, 5120, 5121, 5632, 6144, 6145, 8193, 9216, 13312, 60416, 65536, maxSize}
+	if remainderDefault {
+		remainderSizes = append(remainderSizes, 66560, maxSize-3072)
+	}
+	if remainder {
+		checks = append(checks, remainderSizes...)
+	}
 	parents := len(os.Args) == 5 && os.Args[4] == "batch-parents"
 	parentSizes := []int{3072, 3073, 4095, 4096, 8191, 8192, 8193, 65536, maxSize}
 	if parents {
@@ -237,7 +248,9 @@ func main() {
 	}
 	out := json.NewEncoder(os.Stdout)
 	sizes := []int{65536, maxSize}
-	if pairTail {
+	if remainder {
+		sizes = remainderSizes
+	} else if pairTail {
 		sizes = pairTailSizes
 	} else if pair {
 		sizes = pairSizes
