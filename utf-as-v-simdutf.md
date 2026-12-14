@@ -358,6 +358,13 @@ equality mask followed by this full-mask check with a vector XOR and
 lane `all_true` instruction. A byte predicate sampled only once per
 halfword does not satisfy the rewrite's width check.
 
+In the ARM64 V8 disassembly, the surrogate test uses `eor` and `umaxp`
+before it branches. The previous test used a shift, narrowing, and
+`pmull` to assemble the lane bits, followed by an extract and comparison.
+This encoder emits the same Wasm under the existing integer-only
+`AS_SIMD_WHOLE_EQUALITY=1` profile. The full-mask rule also handles ordered
+and floating-point predicates while retaining their lane comparisons.
+
 The corpus calls the public encoder directly and compares all output
 bytes with the same expected UTF-8 on all three engines. It builds stock
 utf-as, the current transform, and the transform with mask reduction from
