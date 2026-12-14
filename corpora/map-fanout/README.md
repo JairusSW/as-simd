@@ -542,6 +542,65 @@ JavaScriptCore workloads, then regressed on all three at 64 KiB. The
 ARM64 profile leaves every schedule opt-in. These samples capture aggregate
 throughput across calls. [M4 samples](results).
 
+### Forwarding rendered samples into a GP fingerprint
+
+[`forward-fingerprint.ts`](forward-fingerprint.ts) has two ordinary
+SIMD loops. The first writes saturated PCM, limited-range luma, or a
+rounded stereo mix. The second reads that output and writes a wrapping
+64-bit fingerprint for each word. The optimizer uses the rendered SIMD
+value directly for the fingerprint. Two GP lanes execute the multiply
+and xor chains, so the hot loop never reloads the rendered bytes. Both
+outputs remain available to the caller. The fast path checks full
+memory spans and requires disjoint outputs. The source loops handle
+aliases and partial writes before traps.
+
+These M4 Max rates are MiB/s per input at 1 MiB. Stock SIMD,
+handwritten GP/SIMD, and grouped SIMD on the JavaScript engines come
+from separate pairs. Wago combines medians from forward and reverse
+module orders.
+
+| Runtime | Output | Stock SIMD | Handwritten | Grouped SIMD | Forwarded GP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | PCM | 8,418 | 14,592 | 8,539 | 17,061 |
+| V8 | Luma | 8,909 | 14,940 | 8,906 | 16,808 |
+| V8 | Stereo | 6,443 | 14,111 | 8,444 | 16,390 |
+| JavaScriptCore | PCM | 9,390 | 15,961 | 9,341 | 18,568 |
+| JavaScriptCore | Luma | 9,311 | 15,535 | 9,764 | 18,420 |
+| JavaScriptCore | Stereo | 7,695 | 15,066 | 9,391 | 17,741 |
+| Wago | PCM | 7,722 | 10,676 | 7,009 | 9,063 |
+| Wago | Luma | 7,357 | 10,106 | 7,441 | 8,706 |
+| Wago | Stereo | 6,456 | 5,211 | 6,891 | 8,068 |
+
+V8 uses four-block groups. Wago and JavaScriptCore use eight, with a
+four-block group for JavaScriptCore's narrower stereo producer. The
+staggered experiment issued each block's fingerprint after the next
+block's SIMD store. It had mixed results, so the defaults group the
+SIMD outputs before the GP stores. TurboFan produced `sqadd` for the
+PCM samples, lane-to-GP moves from those same values, and scalar
+`mul` instructions for the fingerprints. Same-cycle issue remains
+unverified.
+The host was on AC power with background virtualization and indexing.
+[Samples and host snapshots](forward-fingerprint-arm64.tar.gz).
+
+The builds match independent integer and sample oracles. The
+shipping V8 and Wago modules match the measured profiles byte for
+byte, and the JavaScriptCore function bodies match the corresponding
+four- or eight-block builds.
+
+```sh
+npm run build:transform
+sh corpora/map-fanout/forward-fingerprint.sh build arm64
+sh corpora/json-as/digit-runs/build-wago.sh build/forward-word-fingerprint/wago-runner
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json \
+  > build/twitter.min.json
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: output fingerprints' -- \
+  sh corpora/map-fanout/forward-fingerprint.sh measure arm64 build/twitter.min.json
+```
+
+Set `AS_SIMD_MAP_FORWARD_WORDS=0` to disable the GP forwarding schedule,
+select a width with `1`, `2`, `4`, or `8`, or use `stagger4` to
+reproduce the staggered ordering.
+
 ### Packed integer output with a SIMD sibling
 
 Two additional programs produce an image preview or PCM mix and a

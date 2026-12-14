@@ -99,6 +99,31 @@ function checkRuntimeFingerprint(name, bytes, dst, hashes, a, b, count) {
   }
 }
 
+function checkOutputFingerprint(name, bytes, dst, hashes, a, b, count) {
+  const input = new DataView(seed.buffer);
+  const output = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const luma = name === "lumaOutputFingerprint";
+  for (let i = 0; i < count * 16; i += luma ? 1 : 2) {
+    if (luma) {
+      const mean = (input.getUint8(a + i - base) + input.getUint8(b + i - base) + 1) >> 1;
+      assert.equal(output.getUint8(dst + i - base), Math.min(235, mean));
+    } else if (name === "mixOutputFingerprint") {
+      const mix = input.getInt16(a + i - base, true) + input.getInt16(b + i - base, true);
+      assert.equal(output.getInt16(dst + i - base, true), Math.max(-32768, Math.min(32767, mix)));
+    } else {
+      const pair = (i & 8 ? b : a) + (i & ~15) + (i & 7) * 2 - base;
+      const mean = (input.getInt16(pair, true) + input.getInt16(pair + 2, true) + 1) >> 1;
+      assert.equal(output.getInt16(dst + i - base, true), mean);
+    }
+  }
+  for (let i = 0; i < count * 16; i += 8) {
+    const value = output.getBigUint64(dst + i - base, true);
+    const first = BigInt.asUintN(64, (value ^ (value >> 33n)) * 0xff51afd7ed558ccdn);
+    const second = BigInt.asUintN(64, (first ^ (first >> 33n)) * 0xc4ceb9fe1a85ec53n);
+    assert.equal(output.getBigUint64(hashes + i - base, true), second ^ (second >> 33n));
+  }
+}
+
 function checkDiamond(name, bytes, dst, mid, lo, hi, a, b, count) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const clamp16 = value => Math.max(-32768, Math.min(32767, value));
@@ -122,7 +147,8 @@ const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", 
   "previewFingerprint", "mixFingerprint", "signalFingerprint", "stereoLevelMix", "frameHighlightChanges",
   "stereoClippingBands", "frameExposureBand",
   "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "forwardRawHalfwordCount",
-  "threeChannelFingerprint", "mixedBitselect"];
+  "threeChannelFingerprint", "mixedBitselect", "mixOutputFingerprint", "lumaOutputFingerprint",
+  "stereoOutputFingerprint"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
@@ -131,6 +157,14 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
   const c = base + 80023;
   const diamond = plain.instance.exports[name].length === 7;
   const threeInputs = name === "threeChannelFingerprint" || name === "mixedBitselect";
+  if (name.endsWith("OutputFingerprint")) {
+    for (const variant of modules) {
+      const args = [left, right, a, b, 129];
+      const [trap, bytes] = run(variant, name, args);
+      assert.ok(!trap);
+      checkOutputFingerprint(name, bytes, ...args);
+    }
+  }
   if (runtimeFingerprint && (name === "previewFingerprint" || name === "mixFingerprint")) {
     for (const count of [0, 1, 64, 65, 129]) {
       const args = [left, right, a, b, count];

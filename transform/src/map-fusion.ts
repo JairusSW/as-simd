@@ -883,6 +883,9 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly forwardAliases?: "always" | "shared-input";
   private readonly forwardReduction?: "1" | "pack" | "batch-sum";
   private readonly tunedForwardReduction: boolean;
+  private readonly forwardWords: number;
+  private readonly staggerForwardWords: boolean;
+  private readonly tuneForwardWords: boolean;
 
   constructor(module: b.Module, speedBuild = false) {
     super(module);
@@ -907,6 +910,13 @@ export class VectorMapFusion extends ExpressionRewriter {
     const aliases = process.env["AS_SIMD_MAP_FORWARD_ALIASES"];
     const join = process.env["AS_SIMD_MAP_FORWARD_JOIN"];
     const reduction = process.env["AS_SIMD_MAP_FORWARD_REDUCE"];
+    const forwardWordsSetting = process.env["AS_SIMD_MAP_FORWARD_WORDS"];
+    this.staggerForwardWords = forwardWordsSetting === "stagger4";
+    const forwardWords = this.staggerForwardWords ? 4 : Number(forwardWordsSetting);
+    this.tuneForwardWords = speedBuild && target === "arm64" && knownEngine &&
+      forward === undefined && forwardWordsSetting === undefined;
+    this.forwardWords = this.tuneForwardWords ? engine === "v8" ? 4 : 8 :
+      speedBuild && [1, 2, 4, 8].includes(forwardWords) ? forwardWords : 0;
     const nativeBuild = forward === undefined && speedBuild && (target === "arm64" || target === "x64");
     const nativeForward = nativeBuild && knownEngine;
     const armForward = nativeForward && target === "arm64";
@@ -983,6 +993,25 @@ export class VectorMapFusion extends ExpressionRewriter {
         this.rewrites++;
         i += 3;
         continue;
+      }
+      if (this.forwardWords && i + 3 < children.length) {
+        const producer = first ?? mapLoop(children[i], children[i + 1], this.closeTemporaries, true);
+        if (producer && !sharedWordMap(producer.value, true) &&
+            (!this.tuneForwardWords || producer.sources.length <= 2)) {
+          const outputs = outputMaps(children, i, producer, 2, { exactAliases: false, joinLimit: 0 },
+            this.closeTemporaries, true);
+          const consumer = outputs[1];
+          if (consumer && wordMultiplyCount(consumer.value) >= 2 && sharedWordMap(consumer.value, true) &&
+              consumer.sources.every(src => src === producer.dst || producer.sources.includes(src))) {
+            const narrow = binary(producer.value, b.NarrowSVecI32x4ToVecI16x8);
+            const width = this.tuneForwardWords && process.env["AS_SIMD_ENGINE"] === "jsc" && narrow
+              ? 4 : this.forwardWords;
+            merged.push(this.fuseOutputs(outputs, children.slice(i, i + 4), "forward-words" + width));
+            this.rewrites++;
+            i += 3;
+            continue;
+          }
+        }
       }
       if (!first || !invariantBases([first])) {
         if (this.scanSchedule === "1" || this.scanSchedule === "mixed" ||
@@ -1164,7 +1193,9 @@ export class VectorMapFusion extends ExpressionRewriter {
     const slot = (type: number) => api._BinaryenFunctionAddVar(this.currentFunction, type);
     const stagedForward = schedule === "forward-staged";
     const groupForward = schedule === "forward-group" || stagedForward;
-    const forward = schedule === "forward" || groupForward;
+    const forwardWidth = schedule.startsWith("forward-words") ? Number(schedule.slice("forward-words".length)) : 0;
+    const forwardWords = forwardWidth > 0;
+    const forward = schedule === "forward" || groupForward || forwardWords;
     const outputs = stages.map(stage => stage.dst);
     const inputs = [...new Set([...stages.flatMap(stage => stage.sources), ...reductions.map(tail => tail.source)])];
     const lastReads = new Map<number, number>();
@@ -1228,7 +1259,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const arithmetic = wordOutputSchedules.has(schedule);
     const tunedRotates = simdTarget() === "arm64" && (process.env["AS_SIMD_ENGINE"] === "wago" ||
       (this.runtimeOutputEngine !== undefined && stages.some(stage => stage.variableRotate)));
-    const lowerRotates = (process.env["AS_SIMD_MAP_ROTATES"] ?? (tunedRotates ? "1" : "0")) === "1";
+    const lowerRotates = (process.env["AS_SIMD_MAP_ROTATES"] ?? (tunedRotates || forwardWords ? "1" : "0")) === "1";
     const rawWords = schedule === "mixed" || schedule === "words" || schedule === "words2" ||
       indexed || pipelineWords;
     const packWords = schedule === "word-pack";
@@ -1261,7 +1292,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     ];
     const emitVector = (stage: MapLoop, offset: number, saved = vectors) => {
       const value = replace.replace(stage.value, stage.sources.map(src => m.local.get(saved.get(src)!, b.v128)));
-      const published = forward ? vectors.get(stage.dst) : undefined;
+      const published = forward ? saved.get(stage.dst) : undefined;
       return m.v128.store(offset, 1, cursor(stage.dst),
         published === undefined ? value : m.local.tee(published, value, b.v128));
     };
@@ -1392,6 +1423,37 @@ export class VectorMapFusion extends ExpressionRewriter {
       }
       return [...computes, ...flushPackedReductions(m, packed), ...stores.flat()];
     };
+    const emitForwardWords = (width: number) => {
+      const [producer, consumer] = stages;
+      const producers: number[] = [];
+      const chains: number[][] = [];
+      const issue = () => {
+        // Issue the same stage of each independent integer chain together.
+        const phases = Math.max(0, ...chains.map(chain => chain.length));
+        for (let phase = 0; phase < phases; ++phase)
+          for (const chain of chains) if (phase < chain.length) producers.push(chain[phase]);
+        chains.length = 0;
+      };
+      for (let offset = 0; offset < width * 16; offset += 16) {
+        const saved = new Map([...vectorSources, producer.dst].map(src => [src, slot(b.v128)]));
+        const vector = (src: number) => m.local.get(saved.get(src)!, b.v128);
+        producers.push(...preload(offset, saved), emitVector(producer, offset, saved));
+        if (this.staggerForwardWords) issue();
+        for (const lane of [0, 1]) {
+          const locals = new Map<number, number>();
+          const steps: number[] = [];
+          const result = mapWord(m, consumer.value, lane,
+            index => m.i64x2.extract_lane(vector(consumer.sources[index]), lane),
+            (index, write) => {
+              if (write) locals.set(index, wordSlot());
+              return locals.get(index)!;
+            }, wordSlot, lowerRotates, steps);
+          chains.push([...steps, m.i64.store(offset + lane * 8, 1, cursor(consumer.dst), result)]);
+        }
+      }
+      issue();
+      return producers;
+    };
     const emitStages = (width: number) => {
       const values = Array.from({ length: width }, () => new Map<number, number>());
       const steps: number[] = [];
@@ -1423,6 +1485,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       const loop = label + (adaptive ? "-four" : "") + "-as-simd-outputs-" + suffix;
       const enough = () => m.i32.ge_u(get(remaining), c(width));
       const steps = groupForward && width > 1 ? (stagedForward ? emitStages(width) : emitGroup(width)) :
+        forwardWords ? emitForwardWords(width) :
         pipelineWords && useWords && width > 1 ? emitWordPipeline(width) :
         Array.from({ length: width }, (_, i) => i * 16).flatMap(emit);
       const group = (more: () => number) => m.loop(loop, m.block(null, [
@@ -1441,8 +1504,8 @@ export class VectorMapFusion extends ExpressionRewriter {
       ...(offset === undefined ? [] : [m.local.set(offset, c(0))]),
       ...[...cursors].map(([ptr, local]) => m.local.set(local, get(ptr))),
       m.local.set(remaining, get(blocks)),
-      ...(schedule === "1" ? [] : [run(schedule === "words2" || schedule === "words-pipeline2" ||
-        shortVectorPipeline ? 2 : 4, "group")]),
+      ...(schedule === "1" || forwardWidth === 1 ? [] : [run(forwardWords ? forwardWidth :
+        schedule === "words2" || schedule === "words-pipeline2" || shortVectorPipeline ? 2 : 4, "group")]),
       ...extrema.finish(),
       run(1, "tail"),
       ...[...indices].map(index => m.local.set(index, get(blocks))),
