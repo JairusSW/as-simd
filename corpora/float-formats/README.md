@@ -120,6 +120,10 @@ NaN blocks, and cancellation across large block products.
 The MX conversion fixture checks both scaling policies across all five
 formats, including signed quantization midpoints and the neighbors of
 exponent-adjustment thresholds throughout the binary32 range.
+Fixed scale and private codes from the MX format tables check the minimum
+UE8M0 scale and its neighbors. For both scaling policies, each lane also
+receives signed infinities, quiet NaNs, and signaling NaNs as raw binary32
+bits. The check expects a NaN block scale and as-simd's chosen zero payload.
 It also crosses every UE8M0 scale code with every private element code
 across the five formats, for 167,936 distinct combinations.
 The oracle checks decoded FP32 bits for finite values and infinities,

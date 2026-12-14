@@ -211,24 +211,44 @@ for (const path of paths) {
       }
     }
 
-    // MX 1.1 §6.3, with exponent adjustment zero.
-    for (const [maximum, expectedScale] of [
-      [2 ** (format.maxExp - 128), 0],
-      [2 ** (format.maxExp - 126), 1],
-      [2 ** format.maxExp, 127],
-      [2 ** 127, 254 - format.maxExp],
-    ]) {
-      raw.fill(0, src, src + 128);
-      data.setFloat32(src + 124, -maximum, true);
-      api.encodeMX(a, aScales, src, 1, id);
-      assert.equal(raw[aScales], expectedScale);
-    }
-    for (const exceptional of [Infinity, -Infinity, NaN]) {
-      for (let lane = 0; lane < 32; ++lane) {
+    // MX 1.1 §6.3. The scale and private codes here come from the
+    // format tables, independent of the search oracle above.
+    const [halfBinade, fullBinade] = [[4, 6], [16, 24], [24, 28], [112, 120], [116, 120]][id];
+    for (const method of ["encodeMX", "encodeMXAdjusted"]) {
+      for (const [maximum, scale, code] of [
+        [2 ** (format.maxExp - 128), 0, halfBinade],
+        [2 ** (format.maxExp - 127), 0, fullBinade],
+        [2 ** (format.maxExp - 126), 1, fullBinade],
+        [2 ** format.maxExp, 127, fullBinade],
+        [2 ** 127, 254 - format.maxExp, fullBinade],
+      ]) {
         raw.fill(0, src, src + 128);
-        data.setFloat32(src + 4 * lane, exceptional, true);
-        api.encodeMX(a, aScales, src, 1, id);
-        assert.equal(raw[aScales], 255);
+        data.setFloat32(src, maximum, true);
+        data.setFloat32(src + 124, -maximum, true);
+        const codes = new Array(32).fill(0);
+        codes[0] = code;
+        codes[31] = code | signBit(format);
+        const expected = pack(codes, format.width);
+        api[method](a, aScales, src, 1, id);
+        assert.equal(raw[aScales], scale, `${method} format ${id}, maximum ${maximum}`);
+        assert.deepEqual(raw.slice(a, a + stride), expected);
+        record(method, id, [scale], expected);
+      }
+
+      // Use raw source bits so storing through JS cannot quiet a signaling
+      // NaN. A nonfinite input in any lane makes the shared scale NaN.
+      const empty = new Uint8Array(stride);
+      for (const bits of [0x7f800000, 0xff800000, 0x7fc00001, 0xffc12345, 0x7f800001, 0xff800001]) {
+        for (let lane = 0; lane < 32; ++lane) {
+          raw.fill(0, src, src + 128);
+          data.setFloat32(src + 4 * ((lane + 1) % 32), -1, true);
+          data.setUint32(src + 4 * lane, bits, true);
+          raw.fill(0x6d, a, a + stride);
+          api[method](a, aScales, src, 1, id);
+          assert.equal(raw[aScales], 255, `${method} format ${id}, 0x${bits.toString(16)} in lane ${lane}`);
+          assert.deepEqual(raw.slice(a, a + stride), empty);
+          record(method, id, [255], empty);
+        }
       }
     }
 
