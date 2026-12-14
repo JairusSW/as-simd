@@ -8,7 +8,7 @@ revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 profiles="plain hand native swar-control swar-hand swar"
 pairs="plain-native swar-control:swar plain-swar"
 case "$suite" in
-  saturated-threshold) ;;
+  saturated-threshold|difference-gates) ;;
   saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   saturated-bias-map)
     source=saturated-bias
@@ -28,7 +28,10 @@ case "${1:?build or measure}" in
         set -- --enable simd --transform ./transform
         case "$profile" in
           plain) set -- --enable simd ;;
-          hand) hand=1 ;;
+          hand)
+            hand=1
+            if [ "$suite" = difference-gates ]; then set -- --enable simd --transform ./transform; fi
+            ;;
           swar*) set -- --disable simd --transform ./transform ;;
         esac
         case "$profile" in
@@ -39,7 +42,7 @@ case "${1:?build or measure}" in
         bias_rule=0
         map_width=0
         case "$suite" in
-          saturated-threshold) threshold_rule=$rule ;;
+          saturated-threshold|difference-gates) threshold_rule=$rule ;;
           saturated-bias) bias_rule=$rule ;;
           saturated-bias-map)
             bias_rule=1
@@ -58,7 +61,7 @@ case "${1:?build or measure}" in
           *) wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm" ;;
         esac
       done
-      if [ "$suite" = saturated-threshold ]; then
+      if [ "$suite" = saturated-threshold ] || [ "$suite" = difference-gates ]; then
         if rg -q 'x(8|16)\.(add|sub)_sat' "$dir/native.wat"; then
           echo "Unexpected saturating arithmetic in $dir/native.wat" >&2
           exit 1

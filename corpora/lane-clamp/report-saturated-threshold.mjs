@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
+const gates = process.argv.includes("--gates");
 const maps = process.argv.includes("--maps");
 const bias = process.argv.includes("--bias") || maps;
-const root = process.argv.slice(2).find(arg => arg !== "--bias" && arg !== "--maps") ??
-  (maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
-const kernels = bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
+const root = process.argv.slice(2).find(arg => arg !== "--bias" && arg !== "--maps" && arg !== "--gates") ??
+  (gates ? "build/difference-gates" : maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
+const kernels = gates ? ["lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"] : bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
   ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
 const profiles = ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
 const pairs = [["plain-native", "plain", "native"], ["swar-control", "swar-control", "swar"], ["plain-swar", "plain", "swar"]];
