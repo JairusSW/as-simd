@@ -264,6 +264,21 @@ export namespace FloatOps {
   return sizeof<T>() == 1 ? publishLanePair<u16>(low, high) : publishLanePair<u32>(low, high);
 }
 
+@inline export function sumUnsignedBytes(lo: u64, hi: u64): u32 {
+  const alternating: u64 = 0x00ff00ff00ff00ff;
+  const pairs = (lo & alternating) + ((lo >> 8) & alternating) +
+    (hi & alternating) + ((hi >> 8) & alternating);
+  // Each 16-bit field holds four bytes. Even the total fits in one field.
+  return u32((pairs * 0x0001000100010001) >> 48);
+}
+
+@inline export function sumUnsignedHalfwords(lo: u64, hi: u64): u32 {
+  const alternating: u64 = 0x0000ffff0000ffff;
+  const pairs = (lo & alternating) + ((lo >> 16) & alternating) +
+    (hi & alternating) + ((hi >> 16) & alternating);
+  return u32((pairs * 0x0000000100000001) >> 32);
+}
+
 @inline function popcountWords(value: u64): u64 {
   return u64(popcnt(u32(value))) | (u64(popcnt(u32(value >> 32))) << 32);
 }

@@ -48,13 +48,19 @@ lane past its maximum. The proof covers constant trip limits and limits
 capped by the builtin `min<u32>`. Set `AS_SIMD_WORD_COUNTER_BOUNDS=0` to
 retain the carry guards while testing the rest of the opt-in pass.
 
+When an unsigned byte or halfword widening feeds only a full horizontal
+sum, the pass sums the original words directly. It keeps each partial sum
+within a widened field and uses a multiply to collect all the fields.
+Set `AS_SIMD_WORD_COUNTER_SUMS=0` to retain the widening and extraction
+sequence.
+
 For the ARM64 V8 speed profile, TurboFan's static instruction count
 went from 92 to 78 for line-break counters, 88 to 77 for clipped PCM,
 and 102 to 97 for unsigned 32-bit range counters. The UTF-8 leading-byte
 counter went from 1,728 to 208 static instructions when the counters moved
-to word locals, and to 190 after removing the carry guards. Its Wasm
-function has zero calls or global accesses. Plain SIMD emits 111 static
-instructions for that function. The oracle
+to word locals, to 190 after removing the carry guards, and to 149 with
+the packed sum. Its Wasm function has zero calls or global accesses.
+Plain SIMD emits 111 static instructions for that function. The oracle
 and plain SIMD match for unaligned and overlapping buffers, wraparound,
 UTF-8 accumulator flushes, and traps. Wago's output checks cover the three
 profiles at 64 KiB and 1 MiB.

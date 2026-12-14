@@ -74,7 +74,7 @@ export function separateShadowedVectors(body, parameters, prefix, isVector, dist
             rename(name, group[i], inner);
     }
 }
-export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoint) {
+export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoint, prepare) {
     walk(body, (node, parent) => {
         if (!(node instanceof IdentifierExpression))
             return;
@@ -92,7 +92,7 @@ export function lowerWordLocals(body, locals, prefix, statement, lower, checkpoi
     });
     for (let attempt = 0; locals.size && attempt < 4; attempt++) {
         const reset = checkpoint();
-        const undo = [];
+        const undo = prepare?.(locals) ?? [];
         const failed = new Set();
         const declarations = new Set();
         const write = (local, input, initializer) => {

@@ -3,6 +3,7 @@ import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfil
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
 import { boundedPredicateCounters } from "./word-counter-bound.js";
+import { foldWordHorizontalSums } from "./word-horizontal-locals.js";
 import { wordLanes } from "./word-lanes.js";
 import { foldWordNarrowing } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
@@ -2208,6 +2209,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 packedStoreScratch = true;
         };
         if (declarations && statement && fn.body instanceof BlockStatement) {
+            const block = fn.body;
             const candidates = new Map();
             for (const name of vectors) {
                 const declaration = declarations.get(name);
@@ -2217,7 +2219,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const base = prefix + "Local" + candidates.size;
                 candidates.set(name, { lo: base + "Lo", hi: base + "Hi", declaration, scope });
             }
-            const lowered = lowerWordLocals(fn.body, candidates, prefix, statement, (call, packed, input) => rewrite(call, undefined, undefined, packed, input), () => {
+            const lowered = lowerWordLocals(block, candidates, prefix, statement, (call, packed, input) => rewrite(call, undefined, undefined, packed, input), () => {
                 const count = definitions.length;
                 return () => {
                     definitions.length = count;
@@ -2225,7 +2227,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         if (Number(helper.slice(prefix.length)) >= count)
                             helpers.delete(key);
                 };
-            });
+            }, scalarReads && predicateCounters && process.env["AS_SIMD_WORD_COUNTER_SUMS"] !== "0"
+                ? packed => foldWordHorizontalSums(block, packed, prefix, injected, laneMethod) : undefined);
             for (const name of lowered)
                 vectors.delete(name);
         }

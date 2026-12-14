@@ -5,14 +5,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const out = "build/word-predicate-counters-test";
 mkdirSync(out, { recursive: true });
 
-async function build(profile, source = "corpora/word-lane-algebra/counters.ts", bounds = "1") {
+async function build(profile, source = "corpora/word-lane-algebra/counters.ts", bounds = "1", sums = "1") {
   const native = profile === "native";
-  const path = `${out}/${source.split("/").at(-1)}-${profile}-${bounds}`;
+  const path = `${out}/${source.split("/").at(-1)}-${profile}-${bounds}-${sums}`;
   execFileSync("node_modules/.bin/asc", [source, "--config", "none", "-O3",
     native ? "--enable" : "--disable", "simd", ...(native ? [] : ["--transform", "./transform"]),
     "-o", `${path}.wasm`, "-t", `${path}.wat`], {
     env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_WORD_PREDICATE_COUNTERS: profile,
-      AS_SIMD_WORD_COUNTER_BOUNDS: bounds },
+      AS_SIMD_WORD_COUNTER_BOUNDS: bounds, AS_SIMD_WORD_COUNTER_SUMS: sums },
   });
   const { instance } = await WebAssembly.instantiate(readFileSync(`${path}.wasm`), {
     env: { abort() { throw Error("abort"); } },
@@ -22,8 +22,8 @@ async function build(profile, source = "corpora/word-lane-algebra/counters.ts", 
   return { exports, ptr, data: new Uint8Array(exports.memory.buffer), wat: readFileSync(`${path}.wat`, "utf8") };
 }
 
-const [native, previous, candidate, guarded] = await Promise.all([
-  build("native"), build("0"), build("1"), build("1", undefined, "0"),
+const [native, previous, candidate, guarded, unfusedSum] = await Promise.all([
+  build("native"), build("0"), build("1"), build("1", undefined, "0"), build("1", undefined, "1", "0"),
 ]);
 function body(wat, name) {
   return new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
@@ -36,6 +36,7 @@ assert.ok(logicCount(candidate.wat, "decrementClippedSamples") < logicCount(prev
 assert.match(body(previous.wat, "countUtf8LeadingBytes"), /\bcall \$.*__new\b/);
 assert.doesNotMatch(body(candidate.wat, "countUtf8LeadingBytes"), /\b(?:call|global\.(?:get|set))\b/);
 assert.ok(logicCount(candidate.wat, "countUtf8LeadingBytes") < logicCount(guarded.wat, "countUtf8LeadingBytes"));
+assert.ok(logicCount(candidate.wat, "countUtf8LeadingBytes") < logicCount(unfusedSum.wat, "countUtf8LeadingBytes"));
 
 const blocks = 16;
 const span = blocks * 16;
@@ -186,4 +187,52 @@ const shadow = await build("1", shadowFixture);
 shadow.data.fill(23, shadow.ptr, shadow.ptr + 256 * 16);
 shadow.exports.shadowedBound(shadow.ptr + 256 * 16, shadow.ptr, 300);
 assert.deepEqual(shadow.data.slice(shadow.ptr + 256 * 16, shadow.ptr + 257 * 16), new Uint8Array(16));
+
+const sumFixture = `${out}/horizontal.ts`;
+const extract = (last = 3) => [0, 1, 2, last].map(i => `i32x4.extract_lane(wide, ${i})`).join(" + ");
+writeFileSync(sumFixture, [8, 16].flatMap(width => ["complete", "repeat", "reuse", "escape"].map(mode => {
+  const lanes = 128 / width;
+  const narrow = width === 8 ? "const narrow = i16x8.extadd_pairwise_i8x16_u(counter);" : "";
+  return `
+export function ${mode}${width}(src: usize, dst: usize, update: bool): i32 {
+  let counter = v128.load(src);
+  if (update) counter = i${width}x${lanes}.sub(counter, i${width}x${lanes}.eq(counter, i${width}x${lanes}.splat(0)));
+  ${narrow}
+  const wide = i32x4.extadd_pairwise_i16x8_u(${width === 8 ? "narrow" : "counter"});
+  const sum = ${extract(mode === "repeat" ? 2 : 3)};
+  ${mode === "reuse" ? "v128.store(dst, wide);" : ""}
+  ${mode === "escape" ? "escapeCounter(counter, dst);" : ""}
+  return sum;
+}
+`;
+})).join("\n") + `
+@noinline function escapeCounter(value: v128, dst: usize): void { v128.store(dst, value); }
+`);
+const [sumReference, sumCandidate, sumControl] = await Promise.all([
+  build("native", sumFixture), build("1", sumFixture), build("1", sumFixture, "1", "0"),
+]);
+for (const width of [8, 16]) {
+  const size = width / 8;
+  const direct = body(sumCandidate.wat, `complete${width}`);
+  assert.match(direct, /\bi64\.mul\b/);
+  assert.ok(logicCount(sumCandidate.wat, `complete${width}`) < logicCount(sumControl.wat, `complete${width}`));
+  for (const mode of ["repeat", "reuse", "escape"])
+    assert.equal(body(sumCandidate.wat, `${mode}${width}`), body(sumControl.wat, `${mode}${width}`));
+  for (const values of [new Uint8Array(16).fill(255), Uint8Array.from({ length: 16 }, (_, i) => (i % 5) * 63)]) {
+    for (const update of [0, 1]) {
+      for (const mode of ["complete", "repeat", "reuse", "escape"]) {
+        const name = `${mode}${width}`;
+        const results = [sumReference, sumCandidate].map(({ exports, ptr, data }) => {
+          data.set(values, ptr);
+          data.fill(0x6a, ptr + 32, ptr + 48);
+          const sum = exports[name](ptr, ptr + 32, update);
+          return [sum, data.slice(ptr + 32, ptr + 48)];
+        });
+        assert.deepEqual(results[1], results[0], name);
+        if (mode === "complete" && values.every(value => value === 255))
+          assert.equal(results[1][0], (2 ** width - 1) * 16 / size, name);
+      }
+    }
+  }
+}
 console.log("Packed predicate counters matched SIMD and the scalar oracle for bounded ranges, wraparound, overlap, and traps.");

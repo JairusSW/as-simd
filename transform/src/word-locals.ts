@@ -126,6 +126,7 @@ export function lowerWordLocals(
   statement: (text: string) => Statement,
   lower: (call: CallExpression, locals: WordLocals, input?: Expression) => void,
   checkpoint: () => () => void,
+  prepare?: (locals: WordLocals) => (() => void)[],
 ): Iterable<string> {
   walk(body, (node, parent) => {
     if (!(node instanceof IdentifierExpression)) return;
@@ -145,7 +146,7 @@ export function lowerWordLocals(
 
   for (let attempt = 0; locals.size && attempt < 4; attempt++) {
     const reset = checkpoint();
-    const undo: (() => void)[] = [];
+    const undo = prepare?.(locals) ?? [];
     const failed = new Set<string>();
     const declarations = new Set<IdentifierExpression>();
     const write = (
