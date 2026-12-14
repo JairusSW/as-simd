@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { laneValue, saturatedOffset } from "./saturated-bias.js";
 const raw = b;
 const families = [
     { bits: 8, signed: true, add: b.AddSatSVecI8x16, sub: b.SubSatSVecI8x16,
@@ -20,14 +21,11 @@ for (const family of families) {
 }
 export function translateSaturatedThreshold(bits, signed, crossesAbove, cutoff, offset, subtract) {
     const half = 2 ** (bits - 1);
-    const laneValue = (raw) => {
-        const value = raw & (2 * half - 1);
-        return signed && value >= half ? value - 2 * half : value;
-    };
-    const threshold = laneValue(cutoff);
+    const threshold = laneValue(bits, signed, cutoff);
     const first = (signed ? -half : 0) + Number(!crossesAbove);
     const last = (signed ? half : 2 * half) - 1 - Number(crossesAbove);
-    const adjusted = threshold + (subtract ? laneValue(offset) : -laneValue(offset));
+    const bias = laneValue(bits, signed, offset);
+    const adjusted = threshold + (subtract ? bias : -bias);
     return threshold >= first && threshold <= last && adjusted >= first && adjusted <= last ? adjusted : undefined;
 }
 function railComparison(m, cmp, forwarded) {
@@ -78,19 +76,14 @@ export function saturatedThreshold(m, expr, forwarded) {
     const crossesAbove = high !== reversed;
     let input = original, threshold = cutoff;
     for (;;) {
-        const value = b.getExpressionInfo(input);
-        if (value.id !== b.BinaryId || (value.op !== family.add && value.op !== family.sub))
+        const step = saturatedOffset(m, input, family);
+        if (!step)
             break;
-        const subtract = value.op === family.sub;
-        const rhs = integerSplat(m, value.right, bits);
-        const offset = rhs ?? (subtract ? undefined : integerSplat(m, value.left, bits));
-        if (offset === undefined)
-            break;
-        const adjusted = translateSaturatedThreshold(bits, signed, crossesAbove, threshold, offset, subtract);
+        const adjusted = translateSaturatedThreshold(bits, signed, crossesAbove, threshold, step.immediate, step.subtract);
         if (adjusted === undefined)
             break;
         threshold = adjusted;
-        input = rhs === undefined ? value.right : value.left;
+        input = step.input;
     }
     if (input === original)
         return;

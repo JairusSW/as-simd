@@ -1,14 +1,22 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-out=build/saturated-threshold
+suite=${2:-saturated-threshold}
+out="build/$suite"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+profiles="plain hand native swar-control swar-hand swar"
+pairs="plain-native swar-control:swar plain-swar"
+case "$suite" in
+  saturated-threshold) ;;
+  saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
+  *) exit 2 ;;
+esac
 case "${1:?build or measure}" in
   build)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
-      for profile in plain hand native swar-control swar-hand swar; do
+      for profile in $profiles; do
         hand=0
         rule=1
         set -- --enable simd --transform ./transform
@@ -18,28 +26,55 @@ case "${1:?build or measure}" in
           swar*) set -- --disable simd --transform ./transform ;;
         esac
         case "$profile" in
-          swar-control) rule=0 ;;
+          control|swar-control) rule=0 ;;
           swar-hand) hand=1 ;;
         esac
-        AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_THRESHOLD="$rule" \
-          node_modules/.bin/asc corpora/lane-clamp/saturated-threshold.ts --config none -O3 --exportRuntime \
+        threshold_rule=1
+        bias_rule=0
+        if [ "$suite" = saturated-bias ]; then bias_rule=$rule; else threshold_rule=$rule; fi
+        AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_THRESHOLD="$threshold_rule" \
+          AS_SIMD_SATURATED_BIAS="$bias_rule" \
+          node_modules/.bin/asc "corpora/lane-clamp/$suite.ts" --config none -O3 --exportRuntime \
             --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         case "$profile" in
           swar*) wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm" ;;
           *) wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm" ;;
         esac
       done
-      if rg -q 'x(8|16)\.(add|sub)_sat' "$dir/native.wat"; then
-        echo "Unexpected saturating arithmetic in $dir/native.wat" >&2
-        exit 1
+      if [ "$suite" = saturated-threshold ]; then
+        if rg -q 'x(8|16)\.(add|sub)_sat' "$dir/native.wat"; then
+          echo "Unexpected saturating arithmetic in $dir/native.wat" >&2
+          exit 1
+        fi
+        cmp "$dir/native.wasm" "$dir/hand.wasm"
+        cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
+      else
+        test "$(rg -c 'loop .*as-simd-fused-map$' "$dir/native.wat")" -eq 2
+        if cmp -s "$dir/control.wasm" "$dir/native.wasm" || cmp -s "$dir/swar-control.wasm" "$dir/swar.wasm"; then
+          echo "Expected saturated-bias lowering to change both builds for $engine" >&2
+          exit 1
+        fi
+        node --input-type=module - "$dir" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const dir = process.argv[2];
+function body(profile, name) {
+  const wat = readFileSync(`${dir}/${profile}.wat`, "utf8");
+  const start = wat.indexOf(` (func $corpora/lane-clamp/saturated-bias/${name} (`);
+  assert.ok(start >= 0, name);
+  return wat.slice(start, wat.indexOf("\n )", start));
+}
+for (const name of ["blackLevel", "pcmOffset"]) {
+  assert.equal(body("native", name), body("hand", name), name);
+  assert.equal(body("swar", name), body("swar-hand", name), name);
+}
+JS
       fi
-      cmp "$dir/native.wasm" "$dir/hand.wasm"
-      cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
       if [ "$engine" = jsc ]; then runtime=bun; else runtime=node; fi
-      "$runtime" corpora/lane-clamp/check-saturated-threshold.mjs "$out/input.bin" "$dir"/*.wasm
+      "$runtime" "corpora/lane-clamp/check-$suite.mjs" "$out/input.bin" "$dir"/*.wasm
     done
     sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/stream-order/wago.go "$revision"
-    AS_SIMD_STREAM_SWEEP_BYTES=131072 "$out/wago-build/wago" "$out/wago" "$out/input.bin" check "$revision" saturated-threshold
+    AS_SIMD_STREAM_SWEEP_BYTES=131072 "$out/wago-build/wago" "$out/wago" "$out/input.bin" check "$revision" "$suite"
     ;;
   measure)
     mkdir -p "$out/results"
@@ -47,15 +82,16 @@ case "${1:?build or measure}" in
     for size in 65536 1048576; do
       for order in forward reverse; do
         AS_SIMD_STREAM_SWEEP_BYTES="$size" "$out/wago-build/wago" "$out/wago" "$out/input.bin" "$order" \
-          "$revision" saturated-threshold > "$out/results/wago-$order-$size.jsonl"
+          "$revision" "$suite" > "$out/results/wago-$order-$size.jsonl"
         for engine in v8 jsc; do
           dir="$out/$engine"
           if [ "$engine" = v8 ]; then runtime=node; else runtime=bun; fi
-          for pair in plain-native swar-control:swar plain-swar; do
+          for pair in $pairs; do
             case "$pair" in
               plain-native) set -- plain native ;;
               swar-control:swar) set -- swar-control swar ;;
               plain-swar) set -- plain swar ;;
+              control-native|hand-native) set -- "${pair%-*}" native ;;
             esac
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$out/input.bin" "$size" 8388608 \

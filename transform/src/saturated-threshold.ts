@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { laneValue, saturatedOffset } from "./saturated-bias.js";
 
 const raw = b as unknown as {
   _BinaryenBinary(module: number, op: number, left: number, right: number): number;
@@ -25,14 +26,11 @@ for (const family of families) {
 export function translateSaturatedThreshold(bits: 8 | 16, signed: boolean,
   crossesAbove: boolean, cutoff: number, offset: number, subtract: boolean): number | undefined {
   const half = 2 ** (bits - 1);
-  const laneValue = (raw: number) => {
-    const value = raw & (2 * half - 1);
-    return signed && value >= half ? value - 2 * half : value;
-  };
-  const threshold = laneValue(cutoff);
+  const threshold = laneValue(bits, signed, cutoff);
   const first = (signed ? -half : 0) + Number(!crossesAbove);
   const last = (signed ? half : 2 * half) - 1 - Number(crossesAbove);
-  const adjusted = threshold + (subtract ? laneValue(offset) : -laneValue(offset));
+  const bias = laneValue(bits, signed, offset);
+  const adjusted = threshold + (subtract ? bias : -bias);
   // Interior cutoffs split the same two sets before or after clipping.
   // An endpoint can make the result constant, so leave its evaluation intact.
   return threshold >= first && threshold <= last && adjusted >= first && adjusted <= last ? adjusted : undefined;
@@ -89,16 +87,12 @@ export function saturatedThreshold(m: b.Module, expr: number, forwarded?: number
   const crossesAbove = high !== reversed;
   let input = original, threshold = cutoff;
   for (;;) {
-    const value = b.getExpressionInfo(input) as b.BinaryInfo;
-    if (value.id !== b.BinaryId || (value.op !== family.add && value.op !== family.sub)) break;
-    const subtract = value.op === family.sub;
-    const rhs = integerSplat(m, value.right, bits);
-    const offset = rhs ?? (subtract ? undefined : integerSplat(m, value.left, bits));
-    if (offset === undefined) break;
-    const adjusted = translateSaturatedThreshold(bits, signed, crossesAbove, threshold, offset, subtract);
+    const step = saturatedOffset(m, input, family);
+    if (!step) break;
+    const adjusted = translateSaturatedThreshold(bits, signed, crossesAbove, threshold, step.immediate, step.subtract);
     if (adjusted === undefined) break;
     threshold = adjusted;
-    input = rhs === undefined ? value.right : value.left;
+    input = step.input;
   }
   if (input === original) return;
   const greater = (cmp.op === family.high[0] || cmp.op === family.low[0]) !== reversed;

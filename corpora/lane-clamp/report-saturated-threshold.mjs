@@ -2,10 +2,17 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const root = process.argv[2] ?? "build/saturated-threshold";
-const kernels = ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
+const bias = process.argv.includes("--bias");
+const root = process.argv.slice(2).find(arg => arg !== "--bias") ??
+  (bias ? "build/saturated-bias" : "build/saturated-threshold");
+const kernels = bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
+  ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
 const profiles = ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
 const pairs = [["plain-native", "plain", "native"], ["swar-control", "swar-control", "swar"], ["plain-swar", "plain", "swar"]];
+if (bias) {
+  profiles.push("control");
+  pairs.push(["control-native", "control", "native"], ["hand-native", "hand", "native"]);
+}
 const orders = ["forward", "reverse"];
 const sha = file => createHash("sha256").update(readFileSync(`${root}/${file}`)).digest("hex");
 const input = sha("input.bin");
@@ -23,8 +30,10 @@ const mean = rates => {
 for (const size of [65536, 1048576]) {
   for (const engine of ["v8", "jsc", "wago"]) {
     const hashes = Object.fromEntries(profiles.map(profile => [profile, sha(`${engine}/${profile}.wasm`)]));
-    assert.equal(hashes.native, hashes.hand);
-    assert.equal(hashes.swar, hashes["swar-hand"]);
+    if (!bias) {
+      assert.equal(hashes.native, hashes.hand);
+      assert.equal(hashes.swar, hashes["swar-hand"]);
+    }
     const rates = new Map();
     const save = (kernel, comparison, profile, rate) => {
       assert.ok(kernels.includes(kernel));
@@ -61,8 +70,14 @@ for (const size of [65536, 1048576]) {
       const plain = rate("plain-native", "plain"), native = rate("plain-native", "native");
       const wordControl = rate("swar-control", "swar-control"), word = rate("swar-control", "swar");
       const wordPlain = rate("plain-swar", "plain"), wordPaired = rate("plain-swar", "swar");
+      const nativeControl = bias && rate("control-native", "control");
+      const nativePairedControl = bias && rate("control-native", "native");
+      const hand = bias && rate("hand-native", "hand");
+      const nativePairedHand = bias && rate("hand-native", "native");
       console.log(JSON.stringify({ size, engine, kernel, plain, native, wordControl, word, wordPlain, wordPaired,
-        nativeGain: native / plain, wordGain: word / wordControl, wordVsPlain: wordPaired / wordPlain }));
+        nativeGain: native / plain, wordGain: word / wordControl, wordVsPlain: wordPaired / wordPlain,
+        ...(bias ? { nativeControl, nativePairedControl, hand, nativePairedHand,
+          nativeVsControl: nativePairedControl / nativeControl, nativeVsHand: nativePairedHand / hand } : {}) }));
     }
   }
 }

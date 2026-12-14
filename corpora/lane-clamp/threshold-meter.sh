@@ -18,7 +18,7 @@ case "${1:?build or measure}" in
           simd) schedule=simd ;;
           mixed) schedule=swar ;;
         esac
-        AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_MAP_SATURATED_THRESHOLD="$schedule" \
+        AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_BIAS=0 AS_SIMD_MAP_SATURATED_THRESHOLD="$schedule" \
           node_modules/.bin/asc corpora/lane-clamp/threshold-meter.ts --config none --enable simd -O3 --exportRuntime \
             --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm"
@@ -52,7 +52,7 @@ case "${1:?build or measure}" in
   verify-default)
     for engine in v8 jsc wago; do
       dir="$out/$engine"
-      env -u AS_SIMD_MAP_SATURATED_THRESHOLD AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+      env -u AS_SIMD_MAP_SATURATED_THRESHOLD AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_BIAS=0 \
         node_modules/.bin/asc corpora/lane-clamp/threshold-meter.ts --config none --enable simd -O3 --exportRuntime \
           --use HAND=0 --transform ./transform -o "$dir/default.wasm" -t "$dir/default.wat"
       node corpora/lane-clamp/check-threshold-meter.mjs "$out/input.bin" "$dir/default.wasm"

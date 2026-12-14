@@ -5,6 +5,21 @@ import { translateSaturatedThreshold } from "./saturated-threshold.js";
 import { simpleType, walk } from "./source-tree.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
 
+export function wordBiasLiteral(expr: Expression, width: number, method: (call: CallExpression) => string | undefined) {
+  if (!(expr instanceof CallExpression) || expr.args.length !== 1) return;
+  const splatMethod = method(expr);
+  if (splatMethod !== `splat<i${width}>` && splatMethod !== `splat<u${width}>`) return;
+  const arg = expr.args[0];
+  const type = splatMethod.slice(6, -1);
+  if (arg instanceof AssertionExpression && simpleType(arg.toType ?? undefined, type))
+    return signedDotLiteral(arg.expression);
+  const literal = signedDotLiteral(arg);
+  const signed = type.startsWith("i");
+  const magnitude = 2 ** (signed ? width - 1 : width);
+  const minimum = signed ? -magnitude : 0;
+  return literal !== undefined && literal >= minimum && literal < magnitude ? literal : undefined;
+}
+
 export function foldWordSaturatedThresholds(fn: FunctionDeclaration,
   method: (call: CallExpression) => string | undefined): void {
   if (!fn.body) return;
@@ -14,20 +29,7 @@ export function foldWordSaturatedThresholds(fn: FunctionDeclaration,
     if (!comparison) return;
     const [, op, kind, width] = comparison;
     const bits = Number(width) as 8 | 16;
-    const splat = (expr: Expression) => {
-      if (!(expr instanceof CallExpression) || expr.args.length !== 1) return;
-      const splatMethod = method(expr);
-      if (splatMethod !== `splat<i${width}>` && splatMethod !== `splat<u${width}>`) return;
-      const arg = expr.args[0];
-      const type = splatMethod.slice(6, -1);
-      if (arg instanceof AssertionExpression && simpleType(arg.toType ?? undefined, type))
-        return signedDotLiteral(arg.expression);
-      const literal = signedDotLiteral(arg);
-      const magnitude = 2 ** (type.startsWith("i") ? bits - 1 : bits);
-      const minimum = type.startsWith("i") ? -magnitude : 0;
-      if (literal !== undefined && literal >= minimum && literal < magnitude) return literal;
-      return undefined;
-    };
+    const splat = (expr: Expression) => wordBiasLiteral(expr, bits, method);
     const right = splat(node.args[1]);
     const cutoff = right ?? splat(node.args[0]);
     if (cutoff === undefined) return;

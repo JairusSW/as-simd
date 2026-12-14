@@ -19,6 +19,7 @@ import { fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { foldSaturatedThreshold } from "./saturated-threshold.js";
+import { foldSaturatedBias } from "./saturated-bias.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
 import { lanePopcount, storeLanePopcounts } from "./lane-popcount.js";
@@ -213,6 +214,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
     saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
     saturatedThreshold = process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
+    saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     narrowPack = process.env["AS_SIMD_NARROW_PACK"];
     stereoLocalCoefficients = process.env["AS_SIMD_STEREO_LOCAL_COEFFICIENTS"] !== "0";
@@ -249,6 +251,14 @@ export class VectorOptimizer extends ExpressionRewriter {
         return this.boundedDotLocals.has(index);
     };
     visit(expr) {
+        if (this.saturatedBias && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
+            const threshold = this.saturatedThreshold ? foldSaturatedThreshold(this.module, expr) : expr;
+            const folded = threshold === expr ? foldSaturatedBias(this.module, expr) : threshold;
+            if (folded !== expr) {
+                this.rewrites++;
+                return super.visit(folded);
+            }
+        }
         if (this.speedBuild && this.nativeNibbleLookup !== "0" && expr && b.getExpressionId(expr) === b.BinaryId) {
             const folded = foldNibblePopcount(this.module, expr);
             if (folded !== expr) {
