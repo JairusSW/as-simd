@@ -38,6 +38,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   adler-bounded-dot) suite=adler-bounded-dot ;;
   adler-word-group) suite=adler-word-group ;;
   adler-word-batch) suite=adler-word-batch ;;
+  adler-word-wide) suite=adler-word-wide ;;
   adler-bulk-copy) suite=adler-bulk-copy ;;
   adler-indexed-copy) suite=adler-indexed-copy ;;
   adler-narrow-reductions) suite=adler-narrow-reductions ;;
@@ -68,6 +69,7 @@ case "$suite" in
   adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;
   adler-word-locals|adler-bounded-dot|adler-scan|adler-word-batch) prefix=app-; spans=2 ;;
   adler-word-group) profiles="plain hand auto deferred mix-control mixed"; prefix=app-; spans=2 ;;
+  adler-word-wide) profiles="plain native hand auto auto-plain auto-hand"; prefix=app-; spans=2 ;;
   adler-bulk-copy) profiles="plain native previous auto paired"; prefix=app-; spans=2 ;;
   adler-indexed-copy) profiles="plain native auto paired bulk"; prefix=app-; spans=2 ;;
   adler-narrow-reductions) profiles="mix-control vector-control mixed vector crossover mixed-plain mixed-hand"; prefix=app-; spans=2 ;;
@@ -88,6 +90,9 @@ for size do
           esac
         fi
         if [ "$suite/$profile" = adler-word-group/mixed ]; then base=mix-control; fi
+        if [ "$suite" = adler-word-wide ]; then
+          case "$profile" in auto-plain|auto-hand) base=${profile#auto-}; candidate=auto ;; esac
+        fi
         if [ "$suite" = adler-narrow-reductions ]; then
           case "$profile" in
             mixed) base=mix-control ;;

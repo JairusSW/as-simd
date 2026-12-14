@@ -64,12 +64,15 @@ export function foldWeightedBytes(m, func, expr, copyDelta, readOnlyGroups = fal
         const preset = simdTarget() === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago") ? "defer64" : undefined;
         const schedule = process.env["AS_SIMD_ADLER_WORD_GROUP"] ?? preset;
-        const wider = schedule === "16" || schedule === "defer16" || schedule === "defer64"
+        const wider = schedule === "16" || schedule === "defer16" || schedule === "defer64" || schedule === "defer128"
             ? packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule !== "16", copyWord)
             : tail;
-        return schedule === "defer64"
+        const grouped = schedule === "defer64" || schedule === "defer128"
             ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total, copyWord, pairedCopy)
             : wider;
+        return schedule === "defer128"
+            ? packedWeighted128(m, slot, loop.name, grouped, pointer, end, sum, total, copyWord, pairedCopy)
+            : grouped;
     }
     const scanGroups = process.env["AS_SIMD_ADLER_SCAN_GROUPS"];
     const tunedScan = scanGroups === undefined && readOnlyGroups &&
@@ -228,4 +231,54 @@ function packedWeighted64(m, slot, name, tail, pointer, end, sum, total, copyWor
         add(sum, get(bytes)),
     ]);
     return m.block(null, [m.if(i.and(i.lt_u(get(pointer), get(end)), i.ge_u(remain(), c(64))), fast), tail]);
+}
+function packedWeighted128(m, slot, name, tail, pointer, end, sum, total, copyWord, pairedCopy) {
+    const { i32: i, i64: l, local: { set } } = m;
+    const c = i.const, k = l.const;
+    const get = (index) => m.local.get(index, b.i32);
+    const word = (index) => m.local.get(index, b.i64);
+    const add = (index, value) => set(index, i.add(get(index), value));
+    const addWord = (index, value) => set(index, l.add(word(index), value));
+    const start = slot(b.i32), bytes = slot(b.i32), prior = slot(b.i32), weighted = slot(b.i32);
+    const bank = () => ({ pairs: slot(b.i64), even: slot(b.i64), prior: slot(b.i64) });
+    const low = bank(), high = bank();
+    const input = slot(b.i64), second = pairedCopy && copyWord ? slot(b.i64) : input;
+    const even = slot(b.i64), combined = slot(b.i64), reduced = slot(b.i32);
+    const steps = [...Object.values(low), ...Object.values(high)].map(index => set(index, k(0)));
+    const load = (index, offset) => set(index, l.load(offset, 1, get(pointer)));
+    const mask = () => k(0x00ff00ff00ff00ffn);
+    for (let offset = 0; offset < 64; offset += 16) {
+        for (const [state, start] of [[low, offset], [high, offset + 64]]) {
+            if (second !== input && copyWord) {
+                steps.push(load(input, start), load(second, start + 8), copyWord(start, input), copyWord(start + 8, second));
+            }
+            for (const [index, address] of [[input, start], [second, start + 8]]) {
+                if (second === input) {
+                    steps.push(load(index, address));
+                    if (copyWord)
+                        steps.push(copyWord(address, index));
+                }
+                steps.push(set(even, l.and(word(index), mask())), addWord(state.even, word(even)), addWord(state.prior, word(state.pairs)), addWord(state.pairs, l.add(word(even), l.and(l.shr_u(word(index), k(8)), mask()))));
+            }
+        }
+    }
+    steps.push(set(combined, l.add(word(low.pairs), word(high.pairs))));
+    const stride = () => k(0x0000ffff0000ffffn);
+    const joint = l.add(l.mul(l.and(word(combined), stride()), k(0x0002000700020003n)), l.mul(l.and(l.shr_u(word(combined), k(16)), stride()), k(0x0002000500020001n)));
+    const widenPairs = (value) => {
+        const temporary = slot(b.i64);
+        steps.push(set(temporary, value));
+        return l.add(l.and(word(temporary), stride()), l.and(l.shr_u(word(temporary), k(16)), stride()));
+    };
+    const cross = widenPairs(l.add(l.add(word(low.prior), word(high.prior)), l.shl(word(low.pairs), k(3))));
+    const evens = widenPairs(l.add(word(low.even), word(high.even)));
+    const correction = slot(b.i64);
+    const remain = () => i.sub(get(end), get(pointer));
+    const label = name + ".as-simd-packed-weighted128";
+    steps.push(set(correction, l.add(l.shl(cross, k(3)), evens)), set(reduced, i.wrap(l.shr_u(joint, k(32)))), add(prior, get(bytes)), add(weighted, i.add(i.and(get(reduced), c(131071)), i.add(i.wrap(word(correction)), i.wrap(l.shr_u(word(correction), k(32)))))), add(bytes, i.shr_u(get(reduced), c(17))), add(pointer, c(128)), m.br(label, i.ge_u(remain(), c(128))));
+    const fast = m.block(null, [set(start, get(pointer)), set(bytes, c(0)), set(prior, c(0)), set(weighted, c(0)),
+        m.loop(label, m.block(null, steps)),
+        add(total, i.add(i.mul(i.sub(get(pointer), get(start)), get(sum)), i.add(i.shl(get(prior), c(7)), get(weighted)))),
+        add(sum, get(bytes))]);
+    return m.block(null, [m.if(i.and(i.lt_u(get(pointer), get(end)), i.ge_u(remain(), c(128))), fast), tail]);
 }

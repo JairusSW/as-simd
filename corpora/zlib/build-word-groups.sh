@@ -7,6 +7,7 @@ export AS_SIMD_ADLER_NARROW_REDUCTIONS=0
 case "$suite" in
   adler-word-group) profiles="plain control auto deferred hand mix-control mixed" ;;
   adler-word-batch) profiles="plain control auto hand" ;;
+  adler-word-wide) profiles="plain native hand control auto" ;;
   adler-bulk-copy) profiles="plain native previous control auto paired" ;;
   adler-indexed-copy) profiles="plain native control auto paired bulk" ;;
   *) exit 2 ;;
@@ -55,12 +56,23 @@ for engine in v8 jsc wago; do
           set -- "$@" --use AS_SIMD_ADLER_BULK_COPY=1 ;;
       esac
     fi
+    if [ "$suite" = adler-word-wide ]; then
+      case "$profile" in
+        control|auto)
+          schedule=defer64; indexed=1; forward=0
+          if [ "$profile" = auto ]; then schedule=defer128; fi
+          if [ "$engine" = wago ]; then fuse=paired; fi ;;
+      esac
+    fi
     for entry in word-group encode; do
       file=$entry
       if [ "$entry" = word-group ]; then file=app; fi
       if [ "$profile" = native ]; then
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/zlib/$entry.ts" \
+        (
+          if [ "$suite" = adler-word-wide ]; then unset AS_SIMD_ADLER_NARROW_REDUCTIONS; fi
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/zlib/$entry.ts" \
           --config none -O3 --use HAND=0 --exportRuntime --enable simd --transform ./transform -o "$out/$file-$profile.wasm"
+        )
         continue
       fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_ADLER_WORD_GROUP="$schedule" \
@@ -74,6 +86,17 @@ for engine in v8 jsc wago; do
       *) wasm-tools validate --features all,-simd,-relaxed-simd "$out/app-$profile.wasm" ;;
     esac
   done
+  if [ "$suite" = adler-word-wide ]; then
+    for file in app encode; do
+      if cmp -s "$out/$file-auto.wasm" "$out/$file-control.wasm"; then exit 1; fi
+      wasm-tools print "$out/$file-auto.wasm" > "$out/$file-auto.wat"
+      rg -q 'i64\.store offset=120' "$out/$file-auto.wat"
+    done
+    node corpora/zlib/check.mjs "$out" $profiles
+    node corpora/zlib/check-adler-scan.mjs "$out" $profiles
+    node corpora/zlib/check-fused.mjs auto control "$out"
+    continue
+  fi
   if [ "$suite" = adler-indexed-copy ]; then
     for file in app encode; do
       wasm-tools print "$out/$file-auto.wasm" > "$out/$file-auto.wat"
