@@ -62,7 +62,8 @@ elif [ "${1:-}" = --pipeline ]; then
   root=build/stream-pipeline
   profiles="plain hand tiles4 tiles8r pipeline4 pipeline8r"
 elif [ "${1:-}" = --ternary ] || [ "${1:-}" = --ternary-preset ] ||
-    [ "${1:-}" = --ternary-addressing ] || [ "${1:-}" = --ternary-pipeline ]; then
+    [ "${1:-}" = --ternary-addressing ] || [ "${1:-}" = --ternary-pipeline ] || [ "${1:-}" = --ternary-tile ] ||
+    [ "${1:-}" = --ternary-tile-preset ]; then
   mode=$1
   shift
   suite=stream-ternary
@@ -72,6 +73,18 @@ elif [ "${1:-}" = --ternary ] || [ "${1:-}" = --ternary-preset ] ||
     root=${AS_SIMD_TERNARY_MODULES:-build/stream-ternary-pipeline}
     suite=stream-ternary-pipeline
     profiles="plain hand fold4pipe fold8pipe"
+  elif [ "$mode" = --ternary-tile ]; then
+    root=${AS_SIMD_TERNARY_MODULES:-build/stream-ternary-tile}
+    suite=stream-ternary-tile
+    profiles="plain hand fold4tile fold8tile fold16tile"
+    export AS_SIMD_BUFFER_PHASE="${AS_SIMD_BUFFER_PHASE:-0}"
+  elif [ "$mode" = --ternary-tile-preset ]; then
+    root=${AS_SIMD_TERNARY_MODULES:-build/stream-ternary-tile-preset}
+    suite=stream-ternary-tile-preset
+    profiles="auto auto-hand auto-plain"
+    engines=bun
+    runWago=false
+    export AS_SIMD_BUFFER_PHASE="${AS_SIMD_BUFFER_PHASE:-0}"
   elif [ "$mode" = --ternary-addressing ]; then
     root=${AS_SIMD_TERNARY_MODULES:-build/stream-ternary-addressing}
     suite=stream-ternary-preset
@@ -139,6 +152,10 @@ for size in "$@"; do
           if [ "$suite" = saturating-gain ]; then first=$dir/hand-auto.wasm; fi
           second=$dir/auto.wasm
         fi
+        if [ "$suite" = stream-ternary-tile-preset ] && [ "$profile" = auto-plain ]; then
+          first=$dir/plain.wasm
+          second=$dir/auto.wasm
+        fi
         if [ "$profile" = interleave-hand ]; then
           first=$dir/two.wasm
           second=$dir/interleave.wasm
@@ -154,7 +171,8 @@ for size in "$@"; do
       done
     done
     if "$runWago"; then
-      if [ "$suite" = stream-outlined ] || [ "$suite" = mixed-two-source ] || [ "$suite" = mixed-two-source-inputs ]; then
+      if [ "$suite" = stream-outlined ] || [ "$suite" = mixed-two-source ] || [ "$suite" = mixed-two-source-inputs ] ||
+          [ "$suite" = stream-ternary-tile ]; then
         node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$out/$arch-$suite-wago-$order-$size-host.json"
       fi

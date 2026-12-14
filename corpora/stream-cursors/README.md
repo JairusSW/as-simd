@@ -340,6 +340,63 @@ Use the `addressing-current` build mode and a separate output directory to
 compare with the runtime's default transform. Use `addressing-selected`
 on ARM64 to compare the default with the short-buffer selection disabled.
 
+### Tiling three-input bitwise maps
+
+`AS_SIMD_GROUPED_STORES=fold4tile`, `fold8tile`, and `fold16tile` start
+the next pair's first two inputs while the current pair loads its third
+input. They retire the current pair before computing the next partial
+results, keeping two partial vectors live at a time. The existing span
+and forward-overlap guards cover every reordered access. Unsafe spans
+and final vectors use the ordinary loop.
+
+The ARM64 JavaScriptCore speed profile uses eight-vector tiles from
+1 MiB for eligible three-input bitwise loops. Set `AS_SIMD_FOLD_TILED=0`
+to compare with the preceding profile. The sweep measures RAID parity,
+masked delta, and bitmap clear with both 64-byte-aligned spans and spans
+offset by one byte. Wago's aligned RAID parity already reached 1.53×
+plain SIMD at 64 KiB, and the tiled experiment was slower there. Its
+1 MiB aligned control reached 1.37× plain SIMD. V8 stayed within roughly
+2% of its previous RAID parity rate at 1 MiB across the tested tiles.
+
+In the direct 1 MiB JavaScriptCore comparisons, the shipping preset
+produced the following aligned-buffer rates in MiB/s per input. Each
+ratio uses its own pair of module runs in both execution orders.
+
+| Kernel | Previous → selected | vs. stock SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: |
+| RAID parity | 28,217 → 29,922 | 1.07× | 1.05× |
+| Masked delta | 27,946 → 29,842 | 1.06× | 1.04× |
+| Bitmap clear | 27,621 → 29,351 | 1.06× | 1.05× |
+
+At a one-byte offset, the preset gained 3.1–4.8% over the preceding
+profile at 1 MiB. At 64 KiB the preset stayed within 2.1% of that
+profile at both offsets. Only `raidParity` changed in the 24-program
+JavaScriptCore build, and all 24 passed the byte-for-byte output
+comparison. The three-kernel corpus also passed the large overlap,
+tail, and trap checks. [Raw samples and summaries](ternary-results/tiled-arm64.tar.gz).
+
+```sh
+npm run build:transform
+arch=$(node -p process.arch)
+input=build/twitter.min.json
+root=build/stream-ternary-tile
+node corpora/stream-cursors/build-ternary.mjs "$arch" fold-tile
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: three-input tiling' -- sh -eu -c '
+  for phase in 0 1; do
+    AS_SIMD_BUFFER_PHASE=$phase sh corpora/stream-cursors/measure-tiles.sh \
+      "$1" "$2" "$3/results-phase-$phase" "$3/wago-build/wago" --ternary-tile 65536 1048576
+  done
+' sh "$arch" "$input" "$root"
+for phase in 0 1; do
+  AS_SIMD_BUFFER_PHASE=$phase node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results-phase-$phase"
+done
+```
+
+Use `fold-tile-selected` and `--ternary-tile-preset` for the JavaScriptCore
+default comparisons. Those commands use `build/stream-ternary-tile-preset`
+and the JavaScriptCore timing pass runs without a Wago runner.
+
 ### Carrying folded pairs into the next group
 
 `AS_SIMD_GROUPED_STORES=fold4pipe` and `fold8pipe` combine the first

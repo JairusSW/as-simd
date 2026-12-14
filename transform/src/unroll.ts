@@ -739,6 +739,17 @@ export class VectorLoopUnroller {
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
       if (fast) return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, true, true, align)]);
     }
+    if (this.speedBuild && header && grouped && !tail && body.length && target === "arm64" && engine === "jsc" &&
+        groupOption === undefined && process.env["AS_SIMD_FOLD_TILED"] !== "0" &&
+        process.env["AS_SIMD_STREAM_PRESET"] !== "0" && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+        process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined && process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-grouped-stores", 8, "fold-tiled",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        undefined, undefined, 65536);
+      if (fast) return this.module.block(null, [fast,
+        this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
+    }
     const shortPairs = target === "arm64" && engine === "v8";
     const x64Preset = target === "x64" && (engine === "v8" || engine === "jsc" || engine === "wago");
     if (header && grouped && !tail && body.length && (shortPairs || x64Preset) &&
@@ -777,9 +788,9 @@ export class VectorLoopUnroller {
     const orderedGroup = /^ordered(4|8|16)$/.exec(group ?? "");
     const sparseGroup = /^sparse([48])$/.exec(group ?? "");
     const wordGroup = /^(mixed|gp)([248])$/.exec(group ?? "");
-    const foldGroup = /^fold(4|8|16)(r|rend|pipe)$/.exec(group ?? "");
+    const foldGroup = /^fold(4|8|16)(r|rend|pipe|tile)$/.exec(group ?? "");
     const kind = foldGroup ? (foldGroup[2] === "rend" ? "fold-end-index" :
-      foldGroup[2] === "pipe" ? "fold-pipeline" : "fold-bitwise") :
+      foldGroup[2] === "pipe" ? "fold-pipeline" : foldGroup[2] === "tile" ? "fold-tiled" : "fold-bitwise") :
       wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
       sparseGroup ? "sparse-update" :
       floatGroup ? "float-stages" :

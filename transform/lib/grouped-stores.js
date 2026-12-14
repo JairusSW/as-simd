@@ -99,7 +99,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     const pairMixed = kind === "pairs-mixed";
     const foldPipeline = kind === "fold-pipeline";
-    const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index" || foldPipeline;
+    const foldTiled = kind === "fold-tiled";
+    const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index" || foldPipeline || foldTiled;
     const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
     if (wordGroup) {
         const inputs = bitwiseLoads(store.value);
@@ -252,7 +253,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
-    const staticOffsets = ordered || (groupLoads || endIndexed) && !pipelined &&
+    const staticOffsets = ordered || foldTiled || (groupLoads || endIndexed) && !pipelined &&
         process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
     if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - (width - 1) * 16))
         return 0;
@@ -456,15 +457,24 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     else if (foldBitwise) {
         const early = nestedLeft ? [0, 1] : [1, 2];
         const late = nestedLeft ? 2 : 0;
-        for (let i = width - 2; i >= 0; i -= 2) {
-            const schedule = foldPipeline && i === 0 ? prefix : bodySchedule;
-            for (const input of early)
-                schedule.push(iterationLoads[i + 1][input], iterationLoads[i][input]);
-            schedule.push(partials[i + 1], partials[i]);
+        const earlyPair = (i) => early.flatMap(input => [iterationLoads[i + 1][input], iterationLoads[i][input]]);
+        const latePair = (i) => [iterationLoads[i + 1][late], iterationLoads[i][late]];
+        if (foldTiled) {
+            bodySchedule.push(...earlyPair(0), partials[1], partials[0]);
+            for (let i = 0; i < width - 2; i += 2) {
+                bodySchedule.push(...latePair(i), ...earlyPair(i + 2), stores[i + 1], stores[i], partials[i + 3], partials[i + 2]);
+            }
+            bodySchedule.push(...latePair(width - 2), stores[width - 1], stores[width - 2]);
         }
-        for (let i = 0; i < width; i += 2) {
-            const schedule = foldPipeline && i === width - 2 ? lastPair : bodySchedule;
-            schedule.push(iterationLoads[i + 1][late], iterationLoads[i][late], stores[i + 1], stores[i]);
+        else {
+            for (let i = width - 2; i >= 0; i -= 2) {
+                const schedule = foldPipeline && i === 0 ? prefix : bodySchedule;
+                schedule.push(...earlyPair(i), partials[i + 1], partials[i]);
+            }
+            for (let i = 0; i < width; i += 2) {
+                const schedule = foldPipeline && i === width - 2 ? lastPair : bodySchedule;
+                schedule.push(...latePair(i), stores[i + 1], stores[i]);
+            }
         }
     }
     else if (tiled || paired) {
