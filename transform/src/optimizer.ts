@@ -1,6 +1,7 @@
 import { fuseExtractMask } from "./extract-mask.js";
 import { pairAlternatingRounds } from "./alternating-rounds.js";
 import { foldWeightedBytes, weightedBytesEnabled } from "./weighted-sum.js";
+import { armAdlerNarrowSchedule } from "./adler-groups.js";
 import { crcFoldingEnabled, foldCrc16 } from "./crc16.js";
 import { wholeVectorEquality } from "./vector-equality.js";
 import { lowerWordRecurrences } from "./word-recurrence.js";
@@ -110,7 +111,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     const horizontal = process.env["AS_SIMD_LANE_POPCOUNT_HORIZONTAL"] ??
       (tunedHorizontal && engine === "jsc" ? "shuffle" : tunedHorizontal && engine === "wago" ? "swizzle" : undefined);
     this.horizontalLanePopcounts = horizontal === "swizzle" || horizontal === "shuffle" ? horizontal : undefined;
-    this.readOnlyAdlerGroups = speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc");
+    this.readOnlyAdlerGroups = speedBuild && target === "arm64" &&
+      (engine === "v8" || engine === "jsc" || Boolean(armAdlerNarrowSchedule(module)));
     const tunedMagnitude = speedBuild && target === "arm64" && (engine === "v8" || engine === "wago");
     this.cleanMagnitude = this.lateLoops &&
       (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";

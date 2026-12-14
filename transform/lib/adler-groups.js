@@ -8,6 +8,12 @@ const shapes = {
     mix4: [false, true, false, false],
     gp2: [true, true],
 };
+export function armAdlerNarrowSchedule(m) {
+    if (simdTarget() !== "arm64" || process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] === "0" || adlerByteDotSchedule(m))
+        return;
+    const engine = process.env["AS_SIMD_ENGINE"];
+    return engine === "jsc" ? "mix4" : engine === "v8" || engine === "wago" ? "vec4" : undefined;
+}
 export function packedAdlerWeight16(m, even, firstPairs, pairs) {
     const l = m.i64, k = l.const;
     const correction = l.add(even, l.shl(firstPairs, k(3)));
@@ -16,7 +22,8 @@ export function packedAdlerWeight16(m, even, firstPairs, pairs) {
 }
 export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
-    const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ??
+    const narrowSchedule = armAdlerNarrowSchedule(m);
+    const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ?? narrowSchedule ??
         (target === "arm64" && (engine === "v8" || engine === "jsc") ? "mix4" :
             target === "x64" && engine === "wago" ? "vec4" : "vec2");
     if (!Object.hasOwn(shapes, setting))
@@ -26,10 +33,11 @@ export function groupAdler(m, slot, label, pointer, end, sum, total, delta) {
     const shift = Math.log2(width);
     const byteDot = width < 128 ? adlerByteDotSchedule(m) : undefined;
     const pairWeights = (process.env["AS_SIMD_ADLER_PAIR_WEIGHTS"] ??
-        (target === "arm64" && (engine === "v8" || engine === "jsc") ? "1" : "0")) === "1";
+        (narrowSchedule || (target === "arm64" && (engine === "v8" || engine === "jsc")) ? "1" : "0")) === "1";
     const gpPairWeights = (process.env["AS_SIMD_ADLER_GP_PAIR_WEIGHTS"] ??
         (target === "arm64" && engine === "v8" ? "1" : "0")) === "1";
-    const narrowReductions = !byteDot && pairWeights && process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] === "1";
+    const narrowReductions = !byteDot && pairWeights &&
+        (process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] ?? (narrowSchedule ? "1" : "0")) === "1";
     const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
     const c = i.const, k = w.const;
     const get = (index) => m.local.get(index, b.i32);

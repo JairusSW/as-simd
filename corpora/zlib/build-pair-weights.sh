@@ -6,6 +6,7 @@ suite=${2:-adler-pair-weights}
 asc=node_modules/.bin/asc
 unset AS_SIMD_ADLER_SCHEDULE
 export AS_SIMD_ADLER_GP_PAIR_WEIGHTS=0
+export AS_SIMD_ADLER_NARROW_REDUCTIONS=0
 case "$suite" in
   adler-pair-weights|adler-scan) ;;
   *) exit 2 ;;

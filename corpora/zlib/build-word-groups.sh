@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=$1
 suite=${2:-adler-word-group}
+export AS_SIMD_ADLER_NARROW_REDUCTIONS=0
 case "$suite" in
   adler-word-group) profiles="plain control auto deferred hand mix-control mixed" ;;
   adler-word-batch) profiles="plain control auto hand" ;;

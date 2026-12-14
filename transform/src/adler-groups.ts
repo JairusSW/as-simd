@@ -10,6 +10,12 @@ const shapes = {
   gp2: [true, true],
 } as const;
 
+export function armAdlerNarrowSchedule(m: b.Module): "mix4" | "vec4" | undefined {
+  if (simdTarget() !== "arm64" || process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] === "0" || adlerByteDotSchedule(m)) return;
+  const engine = process.env["AS_SIMD_ENGINE"];
+  return engine === "jsc" ? "mix4" : engine === "v8" || engine === "wago" ? "vec4" : undefined;
+}
+
 /** Reduce 16 bytes' weighted contribution in four carry-free halfwords. */
 export function packedAdlerWeight16(m: b.Module, even: number, firstPairs: number, pairs: number): number {
   const l = m.i64, k = l.const;
@@ -34,7 +40,8 @@ export function groupAdler(
   delta?: number,
 ): number {
   const target = simdTarget(), engine = process.env["AS_SIMD_ENGINE"];
-  const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ??
+  const narrowSchedule = armAdlerNarrowSchedule(m);
+  const setting = process.env["AS_SIMD_ADLER_SCHEDULE"] ?? narrowSchedule ??
     (target === "arm64" && (engine === "v8" || engine === "jsc") ? "mix4" :
       target === "x64" && engine === "wago" ? "vec4" : "vec2");
   if (!Object.hasOwn(shapes, setting)) return 0;
@@ -43,10 +50,11 @@ export function groupAdler(
   const shift = Math.log2(width);
   const byteDot = width < 128 ? adlerByteDotSchedule(m) : undefined;
   const pairWeights = (process.env["AS_SIMD_ADLER_PAIR_WEIGHTS"] ??
-    (target === "arm64" && (engine === "v8" || engine === "jsc") ? "1" : "0")) === "1";
+    (narrowSchedule || (target === "arm64" && (engine === "v8" || engine === "jsc")) ? "1" : "0")) === "1";
   const gpPairWeights = (process.env["AS_SIMD_ADLER_GP_PAIR_WEIGHTS"] ??
     (target === "arm64" && engine === "v8" ? "1" : "0")) === "1";
-  const narrowReductions = !byteDot && pairWeights && process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] === "1";
+  const narrowReductions = !byteDot && pairWeights &&
+    (process.env["AS_SIMD_ADLER_NARROW_REDUCTIONS"] ?? (narrowSchedule ? "1" : "0")) === "1";
   const { i32: i, i64: w, i32x4: lanes, i16x8: halves } = m;
   const c = i.const, k = w.const;
   const get = (index: number) => m.local.get(index, b.i32);
