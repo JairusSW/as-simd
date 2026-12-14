@@ -1,0 +1,8 @@
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":4000,"profile":"control","kernel":"encodePackedFrame","rate":3417.4785518940976}
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":4000,"profile":"words","kernel":"encodePackedFrame","rate":3061.195063122858}
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":4000,"profile":"split","kernel":"encodePackedFrame","rate":3194.5411406219378}
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":4000,"profile":"entry","kernel":"encodePackedFrame","rate":3237.311260267963}
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":65536,"profile":"control","kernel":"encodePackedFrame","rate":4629.513154962019}
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":65536,"profile":"words","kernel":"encodePackedFrame","rate":4179.691679357138}
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":65536,"profile":"split","kernel":"encodePackedFrame","rate":4537.231415724743}
+{"arch":"arm64","suite":"flac-pack-crc-copy-entry","engine":"wago","size":65536,"profile":"entry","kernel":"encodePackedFrame","rate":4547.688696951419}

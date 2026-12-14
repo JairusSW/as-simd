@@ -1815,6 +1815,67 @@ Repeat the one-pass comparison above with
 `root=build/flac-pack-crc-copy-schedule`. The report can replay the
 archive by passing the extracted result directory for each sample width.
 
+#### Outlining the fused encoder on Wago
+
+The `AS_SIMD_FLAC_COPY_CRC=split` schedule generates separate functions
+for the fused encoder and its fallback. The `entry` schedule leaves the
+original encoder in place and calls the fused helper after checking the
+sample layout, memory spans, and CRC table. It checks the sample layout
+before calculating the full spans. Both schedules preserve the original
+encoder for overlapping spans, mutated tables, and other layouts.
+
+Wago complete-frame rates on M4 Max, in MiB/s of source PCM. The four
+builds ran in the same forward and reverse rotations for the entry
+experiment. The ratios use the two-pass control from that capture.
+
+| Sample width | Samples | Two pass | Inline GP | Split functions | Entry guard | Entry vs. two pass |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 bit | 2,000 | 3,417 | 3,061 | 3,195 | 3,237 | 0.947× |
+| 12 bit | 32,768 | 4,630 | 4,180 | 4,537 | 4,548 | 0.982× |
+| 16 bit | 2,000 | 3,783 | 3,840 | 4,112 | 4,091 | 1.081× |
+| 16 bit | 32,768 | 5,363 | 5,873 | 6,349 | 6,455 | 1.204× |
+
+Both outline schedules remain opt-in because short 12-bit frames
+lost about 5%. In the separate split experiment, the long 16-bit
+case reached 6,437 MiB/s on Wago, 19.4% above the two-pass control.
+That split reached 9,846 MiB/s on V8 and 9,902 MiB/s on JavaScriptCore.
+The fused SIMD default for those engines was faster in the earlier
+capture. Full frames decoded correctly with FFmpeg. The differential
+checks also covered cold CRC initialization, table mutation, aliasing,
+and trap boundaries. Both captures ran on AC with background work
+including a virtual machine.
+[Raw samples, host snapshots, and module hashes](flac/crc-copy-outline-results).
+
+Rebuild and run the Wago entry comparison with these commands. Use
+`copy-split` in place of `copy-entry` for the Wago split comparison.
+To replay either archived capture, extract `samples.tar.gz` and pass
+the extracted mode and width directory to the reporter.
+
+```sh
+npm run build:transform
+AS_SIMD_FLAC_CRC_EXPERIMENT=copy-entry AS_SIMD_FLAC_ENGINES=wago \
+  sh corpora/flac/build-crc-lazy.sh arm64
+root=build/flac-pack-crc-copy-entry
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: FLAC entry guard' -- sh -ec '
+  root=$1
+  for bits in 12 16; do
+    out="$root/results-$bits"
+    mkdir -p "$out"
+    for size in 4000 65536; do
+      for order in forward reverse; do
+        AS_SIMD_STREAM_SWEEP_BYTES="$size" "$root/wago-runner/wago" "$root/arm64/wago" \
+          "$root/pcm-$bits.bin" "$order" 227dfd64ddb3760ae8547eb69a27da38c6cd8676 \
+          flac-pack-crc-copy-entry > "$out/arm64-flac-pack-crc-copy-entry-wago-$order-$size.jsonl"
+      done
+    done
+  done
+' sh "$root"
+for bits in 12 16; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
 #### Packing 12-bit verbatim FLAC samples
 
 The ARM64 transform recognizes the scalar shift-and-store bit writer.

@@ -1,0 +1,14 @@
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"jsc","size":4000,"profile":"split","kernel":"encodePackedFrame","baseline":6961.328488481535,"rate":8643.782267101593}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"jsc","size":65536,"profile":"split","kernel":"encodePackedFrame","baseline":7094.459720676175,"rate":9901.753959389225}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"v8","size":4000,"profile":"split","kernel":"encodePackedFrame","baseline":6801.819609027609,"rate":7936.239032466402}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"v8","size":65536,"profile":"split","kernel":"encodePackedFrame","baseline":7443.7996987062115,"rate":9845.966894735415}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"wago","size":4000,"profile":"control","kernel":"encodePackedFrame","rate":3769.7210017071757}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"wago","size":4000,"profile":"words","kernel":"encodePackedFrame","rate":3813.8738744674565}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"wago","size":4000,"profile":"split","kernel":"encodePackedFrame","rate":4104.992088594715}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"wago","size":65536,"profile":"control","kernel":"encodePackedFrame","rate":5390.10829152889}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"wago","size":65536,"profile":"words","kernel":"encodePackedFrame","rate":6021.333856598244}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"wago","size":65536,"profile":"split","kernel":"encodePackedFrame","rate":6436.869261126296}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"jsc","size":4000,"profile":"words","kernel":"encodePackedFrame","baseline":6932.913554274615,"rate":8646.799937451799}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"jsc","size":65536,"profile":"words","kernel":"encodePackedFrame","baseline":7110.373580039719,"rate":9719.558043181716}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"v8","size":4000,"profile":"words","kernel":"encodePackedFrame","baseline":6789.328293502076,"rate":8019.040351907524}
+{"arch":"arm64","suite":"flac-pack-crc-copy-split","engine":"v8","size":65536,"profile":"words","kernel":"encodePackedFrame","baseline":7323.584798745107,"rate":9677.023021060195}
