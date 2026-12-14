@@ -33,6 +33,7 @@ import { firstLaneSentinel, packedLaneSentinel, shareBranchMask, shareComputedMa
 import { narrowByteShift } from "./byte-shift.js";
 import { fuseLaneFields } from "./lane-fields.js";
 import { signThreshold } from "./sign-threshold.js";
+import { groupCompareScan } from "./compare-scan.js";
 import { groupFirstMatch } from "./first-match.js";
 import { asciiGroupingEnabled, groupAsciiRuns } from "./ascii-runs.js";
 import { fuseMaskCounts, fuseWideSignCounts, wideSignSchedule } from "./mask-count.js";
@@ -65,6 +66,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     shiftedNarrow;
     stereoAverage;
     packedSentinelClz;
+    compareScans;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
         this.speedBuild = speedBuild;
@@ -72,6 +74,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.interleaved = interleaved;
         this.loops = new VectorLoopUnroller(module, speedBuild);
         const target = simdTarget();
+        this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? "simd" : undefined);
         const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
         const unsigned = process.env["AS_SIMD_UNSIGNED_RANGES"];
         const tunedUnsigned = target === "x64" || (target === "arm64" && process.env["AS_SIMD_ENGINE"] === "wago");
@@ -544,7 +547,9 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = lowerWordRecurrences(this.module, this.currentFunction, expr);
                 if (rewritten !== expr)
                     break;
-                if (this.scan)
+                if (this.compareScans === "simd" || this.compareScans === "mixed")
+                    rewritten = groupCompareScan(this.module, expr, this.compareScans === "mixed");
+                if (rewritten === expr && this.scan)
                     rewritten = groupFirstMatch(this.module, expr);
                 if (rewritten === expr && this.asciiRuns) {
                     rewritten = groupAsciiRuns(this.module, this.currentFunction, expr);
