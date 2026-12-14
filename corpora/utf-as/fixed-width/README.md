@@ -387,6 +387,73 @@ for suite in text files wiki; do
 done
 ```
 
+## Packing triplets into UTF-16 lanes on ARM64
+
+The triplet schedules pack eight UTF-16 halfwords directly from
+24 UTF-8 bytes. Two shuffles separate the lead bytes from the last
+two bytes of each triplet. Halfword masks and shifts assemble the
+three fields without a 32-bit narrowing step.
+
+- `three-halves` uses the continuation mask and processes 60 input bytes.
+- `three-mixed` writes the last four halfwords with two GP words.
+- `three-early` checks the byte tags ahead of the continuation mask.
+- `three-runs` packs pairs of adjacent 12-byte decodes inside a mixed
+  window. The guard covers the original lookahead so a possible trap
+  still uses the ordered path.
+- `three-prefix` checks the leading byte tags once and dispatches to
+  a separate loop. It hands the first unmatched window to the existing
+  decoder at the original boundary.
+
+At `-O3`, the ARM64 Wago profile selects `three-prefix` by default.
+The V8 and JavaScriptCore schedules remain opt-in. On dense three-byte
+text, V8 reached 9,924 MiB/s and JavaScriptCore reached 21,747 MiB/s
+with the prefix. The same builds lost 4% and 6% on Russian HTML in
+the paired capture. Wago measured the following input MiB/s.
+
+| Input | Stock utf-as | Previous as-simd | Prefix | Gain over previous |
+| --- | ---: | ---: | ---: | ---: |
+| Dense three-byte text | 3,941 | 3,908 | 6,791 | 1.74× |
+| Chinese HTML | 4,928 | 4,644 | 4,785 | 1.03× |
+| Japanese HTML | 4,166 | 4,130 | 4,096 | 0.99× |
+| Twitter JSON | 8,064 | 8,105 | 8,196 | 1.01× |
+
+Complete groups of 20 adjacent three-byte characters can cover at most
+2.2% of the Chinese HTML fixture and 5.0% of Japanese HTML. This limits
+the gain available from a fixed-width fast path on those documents.
+The checks cover every valid three-byte code point, chunk transitions,
+mutable tables, malformed byte tags, aliasing, and writes before traps.
+Wago also checked complete documents against Go. The selected Wago
+default matches the measured prefix module byte for byte.
+[Triplet arithmetic samples](triplet-halfwords-arm64.tar.gz), [Prefix and bounded-run samples](triplet-prefix-arm64.tar.gz).
+
+Use `AS_SIMD_UTF_FIXED_WIDTH=0` to select the previous decoder.
+Replace the candidate list in these commands with
+`plain triplet-reuse triplet-halves triplet-mixed triplet-early`
+to reproduce the arithmetic sweep.
+
+```sh
+npm run build:transform
+for engine in v8 jsc wago; do
+  node corpora/utf-as/fixed-width/build.mjs arm64 "$engine" \
+    triplet-control plain triplet-runs triplet-prefix
+done
+node corpora/utf-as/fixed-width/build.mjs arm64 v8 triplet-test
+root=build/utf-fixed-width/triplets
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/utf-as/threshold/wago.go
+json=../json-as/assembly/__benches__/payloads
+wiki=../utf-as/assembly/__benches__/fixtures/simdutf
+export UTF_FIXED_BASELINE=triplet-control
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 triplet prefix' -- \
+  sh corpora/utf-as/fixed-width/measure-two.sh arm64 "$json" "$wiki" \
+  "$root/prefix-results" "$root/wago-build/wago" plain triplet-runs triplet-prefix
+for suite in text files wiki; do
+  inputs="$json"
+  if [ "$suite" = wiki ]; then inputs="$wiki"; fi
+  node corpora/utf-as/fixed-width/report.mjs arm64 "$suite" "$inputs" "$root/prefix-results" '' \
+    plain triplet-runs triplet-prefix
+done
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and utf-as revision

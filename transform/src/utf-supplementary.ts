@@ -285,7 +285,125 @@ function __asSimdUtfThreeDispatch(): void {
 `;
 }
 
-export type UtfFixedWidth = "reuse" | "reload" | "two" | "two-mixed" | "two-window" | "two-window-mixed" | "two-window-probe";
+const threeHalvesHelper = `
+@inline function __asSimdUtfThreeHalves(body: v128, lead: v128): v128 {
+  // Each body halfword holds the last byte followed by the middle byte.
+  // The lead byte contributes only its low nibble to the high four bits.
+  return v128.or(v128.and(body, SPLAT_7F_U16),
+    v128.or(v128.and(i16x8.shr_u(body, 2), i16x8.splat(0xfc0)),
+             v128.and(i16x8.shl(lead, 4), i16x8.splat(-4096))));
+}
+`;
+
+function threeHalvesValue(left: string, right: string, start: number, count = 8, rightStart = 16): string {
+  const lane = (pair: readonly number[]) => Array.from({ length: 8 }, (_, i) =>
+    pair.map(byte => {
+      const position = start + 3 * (i % count) + byte;
+      return position < 16 ? position : position + 16 - rightStart;
+    })).flat().join(", ");
+  return `__asSimdUtfThreeHalves(i8x16.shuffle(${left}, ${right}, ${lane([2, 1])}),
+    i8x16.shuffle(${left}, ${right}, ${lane([0, 0])}))`;
+}
+
+const threeWordHelper = `
+@inline function __asSimdUtfThreeWord(bytes: u64): u32 {
+  return <u32>(((bytes & 15) << 12) | ((bytes >> 2) & 0xfc0) | ((bytes >> 16) & 0x7f) |
+    ((bytes << 4) & 0xf0000000) | ((bytes >> 10) & 0x0fc00000) | ((bytes >> 24) & 0x007f0000));
+}
+`;
+
+function tripletShape(vectors: string[]): string {
+  return orTree(vectors.map((vector, i) => {
+    const tags = Array.from({ length: 16 }, (_, byte) => (16 * i + byte) % 3 === 0);
+    const mask = tags.map(lead => lead ? 0xf0 : 0xc0);
+    const bits = tags.map(lead => lead ? 0xe0 : 0x80);
+    return `v128.xor(v128.and(${vector}, u8x16(${mask.join(", ")})), u8x16(${bits.join(", ")}))`;
+  }));
+}
+
+const storeTriplets = `
+    v128.store(out, ${threeHalvesValue("b0", "b1", 0)});
+    v128.store(out, ${threeHalvesValue("b1", "b2", 8)}, 16);
+`;
+
+function threeHalvesDispatch(mixed: boolean, early: boolean): string {
+  const tail = mixed ? `
+    store<u32>(out, __asSimdUtfThreeWord(load<u64>(basePtr, 48)), 32);
+    store<u32>(out, __asSimdUtfThreeWord(load<u64>(basePtr, 54)), 36);`
+    : `v128.store64_lane(out, ${threeHalvesValue("b3", "b3", 0, 4)}, 0, 32);`;
+  const condition = early ?
+    `(i32x4.extract_lane(b0, 0) & <i32>0xf0c0c0f0) == <i32>0xe08080e0 &&
+      !v128.any_true(${tripletShape(["b0", "b1", "b2", "b3"])})` :
+    "continuationMask == 0x6db6db6db6db6db6";
+  return `
+function __asSimdUtfThreeDispatch(): void {
+  if (${condition} && len <= 0x3fffffff &&
+      <u64>out + 40 <= (<u64>memory.size() << 16) &&
+      (<u64>basePtr + 64 <= out || <u64>out + 40 <= basePtr)) {
+    ${storeTriplets}
+    ${tail}
+    pos += 60;
+    out += 40;
+    continue;
+  }
+}
+`;
+}
+
+const threePrefix = `
+function __asSimdUtfThreePrefix(src: usize, len: i32, dst: usize): i32 {
+  const srcEnd = <u64>src + <u32>len;
+  const dstEnd = <u64>dst + (<u64>len << 1);
+  const limit = <u64>memory.size() << 16;
+  if (srcEnd > limit || dstEnd > limit || (srcEnd > dst && dstEnd > src)) return 0;
+  let pos = 0;
+  let out = dst;
+  while (len - pos >= 80) {
+    const ptr = src + <usize>pos;
+    const b0 = v128.load(ptr), b1 = v128.load(ptr, 16);
+    const b2 = v128.load(ptr, 32), b3 = v128.load(ptr, 48);
+    if (v128.any_true(${tripletShape(["b0", "b1", "b2", "b3"])})) break;
+    ${storeTriplets}
+    v128.store64_lane(out, ${threeHalvesValue("b3", "b3", 0, 4)}, 0, 32);
+    pos += 60;
+    out += 40;
+  }
+  return pos;
+}
+
+function __asSimdUtfThreeDispatch(): void {
+  if (pos == 0 && len >= 128 && len <= 0x3fffffff && <u64>src + 8 <= (<u64>memory.size() << 16) &&
+      ((load<u64>(src) ^ 0x80e08080e08080e0) & 0xc0f0c0c0f0c0c0f0) == 0) {
+    pos = __asSimdUtfThreePrefix(src, len, dst);
+    out += <usize>((pos / 3) << 1);
+  }
+}
+`;
+
+function threeRunDispatch(): string {
+  return `
+function __asSimdUtfThreeDispatch(): void {
+  if ((endOfCpMask & 0xffffff) == 0x924924 && pos < maxStart - 12 && len <= 0x3fffffff) {
+    const input = src + <usize>pos;
+    const limit = <u64>memory.size() << 16;
+    // The second original twelve-byte step loads a sixteen-byte vector.
+    // Preserve its possible trap and earlier writes in the original loop.
+    if (<u64>input + 28 <= limit && <u64>out + 16 <= limit &&
+        (<u64>input + 28 <= out || <u64>out + 16 <= input)) {
+      const a = v128.load(input), b = v128.load(input, 8);
+      v128.store(out, ${threeHalvesValue("a", "b", 0, 8, 8)});
+      pos += 24;
+      out += 16;
+      endOfCpMask >>= 24;
+      continue;
+    }
+  }
+}
+`;
+}
+
+export type UtfFixedWidth = "reuse" | "reload" | "three-halves" | "three-mixed" | "three-runs" | "three-early" | "three-prefix" |
+  "two" | "two-mixed" | "two-window" | "two-window-mixed" | "two-window-probe";
 export type ContinuationSchedule = "words" | "mixed" | "loads" | "mixed-loads" | "gate" | "load-gate" | "adaptive" |
   "pairwise" | "pairwise-mixed" | "pairwise-dot" | "pairwise-adaptive" | "pairwise-gated";
 
@@ -514,8 +632,13 @@ export function scheduleSupplementaryUtf(
   const lastGuard = loopStatements[firstComparison - 1];
   if (gate && (!(ascii instanceof IfStatement) || !(lastGuard instanceof IfStatement))) return false;
   const two = fixedWidth?.startsWith("two");
+  const threeRuns = fixedWidth === "three-runs";
+  const earlyThree = fixedWidth === "three-early";
+  const tripletPrefix = fixedWidth === "three-prefix";
+  const inner = loopStatements.at(-1);
+  if (threeRuns && (!(inner instanceof WhileStatement) || !(inner.body instanceof BlockStatement))) return false;
   const wholeWindow = fixedWidth?.startsWith("two-window") ?? false;
-  const fixedAt = two ? (wholeWindow ? 6 : loopStatements.length - 1) : mask + 1;
+  const fixedAt = earlyThree ? 6 : two ? (wholeWindow ? 6 : loopStatements.length - 1) : mask + 1;
   if (two && (wholeWindow
       ? !(loopStatements[fixedAt - 1] instanceof IfStatement)
       : !(loopStatements[fixedAt] instanceof WhileStatement))) return false;
@@ -525,10 +648,15 @@ export function scheduleSupplementaryUtf(
   const supplementary = entry || reentry;
   const helperCount = paired || wordGroupStart(packing) < 4 ? 6 : 4;
   const supplementaryCount = supplementary ? helperCount + Number(entry) + Number(reentry) : 0;
-  const fixedHelpers = fixedWidth ? (two ? 3 : 1) : 0;
+  const fixedHelpers = fixedWidth ? (two ? 3 : fixedWidth === "three-mixed" || tripletPrefix ? 2 : 1) : 0;
   const fixedSource = !fixedWidth ? "" : two
     ? fixedTwoDispatch(wholeWindow, fixedWidth.endsWith("-mixed"), fixedWidth.endsWith("-probe"))
-    : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
+    : threeRuns ? threeHalvesHelper + threeRunDispatch()
+    : tripletPrefix ? threeHalvesHelper + threePrefix
+    : fixedWidth === "three-halves" || fixedWidth === "three-mixed" || earlyThree
+      ? threeHalvesHelper + (fixedWidth === "three-mixed" ? threeWordHelper : "") +
+        threeHalvesDispatch(fixedWidth === "three-mixed", earlyThree)
+      : fixedThreeHelper + fixedThreeDispatch(fixedWidth === "reload");
   const source = new Source(SourceKind.User, owner.normalizedPath,
     (supplementary ? helpers(placement === "fused" || packing !== undefined, packing, paired) : "") +
     (entry ? dispatch : "") + (reentry ? resume(earlyResume) : "") +
@@ -578,7 +706,10 @@ export function scheduleSupplementaryUtf(
     const afterResume = earlyResume ? fixedAt >= firstComparison : two && !wholeWindow;
     const inserted = afterResume && resumeBody instanceof BlockStatement ? resumeBody.statements.length : 0;
     const delta = fixedAt >= firstComparison ? maskDelta : 0;
-    loopStatements.splice(fixedAt + delta + inserted, 0, ...fixedBody.statements);
+    if (tripletPrefix) decoder.body.statements.splice(decoder.body.statements.indexOf(loop), 0, ...fixedBody.statements);
+    else if (threeRuns && inner instanceof WhileStatement && inner.body instanceof BlockStatement)
+      inner.body.statements.unshift(...fixedBody.statements);
+    else loopStatements.splice(fixedAt + delta + inserted, 0, ...fixedBody.statements);
     owner.statements.push(...declarations.slice(supplementaryCount, supplementaryCount + fixedHelpers));
   }
   if (gate && ascii instanceof IfStatement && clean instanceof IfStatement) {

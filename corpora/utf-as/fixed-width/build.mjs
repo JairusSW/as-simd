@@ -115,7 +115,7 @@ function compile(entry, profile, transform, fixed = "0", supplementary = "0", co
   execFileSync(root + "/node_modules/.bin/asc", args, { cwd: dir, stdio: "inherit", env: {
     ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine,
     ...(supplementary === "default" ? {} : { AS_SIMD_UTF_SUPPLEMENTARY: supplementary }),
-    AS_SIMD_UTF_FIXED_WIDTH: fixed,
+    ...(fixed === "default" ? {} : { AS_SIMD_UTF_FIXED_WIDTH: fixed }),
     AS_SIMD_UTF_DECODE_DISPATCH: decodeDispatch,
     ...(continuation === "default" ? {} : { AS_SIMD_UTF_CONTINUATION: continuation }),
     ...(narrowPack === undefined ? {} : { AS_SIMD_NARROW_PACK: narrowPack }),
@@ -165,6 +165,26 @@ for (const profile of decodePairProfiles) {
 const decodeTableProfiles = ["table-compact", "table-shared"];
 for (const profile of decodeTableProfiles) {
   if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", "default", profile);
+}
+const tripleModes = ["0", "reuse", "three-halves", "three-mixed", "three-runs", "three-early", "three-prefix"];
+const tripleNames = ["triplet-control", "triplet-reuse", "triplet-halves", "triplet-mixed", "triplet-runs", "triplet-early", "triplet-prefix"];
+for (const [i, name] of tripleNames.entries()) {
+  if (selected.includes(name)) compile("installed.ts", name, true, tripleModes[i], "default", "default");
+}
+if (selected.includes("triplet-default")) {
+  compile("installed.ts", "triplet-default", true, "default", "default", "default");
+  const measured = arch === "arm64" && engine === "wago" ? "triplet-prefix" : "triplet-control";
+  assert.deepEqual(readFileSync(profileDir + "/triplet-default.wasm"),
+    readFileSync(profileDir + "/" + measured + ".wasm"));
+}
+if (selected.includes("triplet-test")) {
+  writeFileSync(dir + "/triplet-observe.ts", prefix +
+    'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
+  for (const [i, name] of tripleNames.entries()) {
+    compile("triplet-observe.ts", "observe-" + name, true, tripleModes[i], "default", "default");
+  }
+  execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir, ...tripleNames],
+    { stdio: "inherit" });
 }
 const narrowProfiles = [["narrow-control", "0"], ["narrow-shuffle", "shuffle"], ["narrow-swizzle", "swizzle"]];
 for (const [profile, mode] of narrowProfiles) {

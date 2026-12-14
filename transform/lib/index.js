@@ -212,8 +212,9 @@ export default class AsSimdTransform extends Transform {
         const utfGate = process.env["AS_SIMD_UTF_SUPPLEMENTARY_GATE"];
         const supplementary = packing ? utfGate === "entry" || utfGate === "probe" ? utfGate : "fused" : utfPrefix === "1" ? "entry" :
             utfPrefix === "reentry" || utfPrefix === "adaptive" || utfPrefix === "fused" ? utfPrefix : "off";
-        const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"];
-        const fixedWidth = fixed === "reload" || fixed === "reuse" || fixed === "two" ||
+        const fixed = process.env["AS_SIMD_UTF_FIXED_WIDTH"] ?? (armWago && speedProfile ? "three-prefix" : undefined);
+        const fixedWidth = fixed === "reload" || fixed === "reuse" || fixed === "three-halves" ||
+            fixed === "three-mixed" || fixed === "three-runs" || fixed === "three-early" || fixed === "three-prefix" || fixed === "two" ||
             fixed === "two-mixed" || fixed === "two-window" || fixed === "two-window-mixed" ||
             fixed === "two-window-probe" ? fixed : undefined;
         const fastArmJsc = armJs && engine === "jsc" && options.optimizeLevelHint >= 3 && options.shrinkLevelHint === 0;

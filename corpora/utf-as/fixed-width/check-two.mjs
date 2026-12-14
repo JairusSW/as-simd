@@ -120,4 +120,25 @@ if (profiles.includes("pair-plan")) {
     for (const kind of ["entry", "row", "length"]) compare(mixed, 7001, 4003, { mask, kind });
   }
 }
+if (profiles.includes("triplet-halves")) {
+  const triplets = Buffer.from("界好文漢字世".repeat(9) + "x界".repeat(17));
+  // Exercise each byte of the full fast window with malformed or
+  // boundary-class bytes, including the tag of the final lookahead.
+  for (let offset = 0; offset < 64; ++offset) {
+    const previous = triplets[offset];
+    for (const byte of [0x00, 0x7f, 0x80, 0xbf, 0xc0, 0xe0, 0xed, 0xef, 0xf0, 0xf4, 0xf5]) {
+      triplets[offset] = byte;
+      compare(triplets, 7001, 4003);
+    }
+    triplets[offset] = previous;
+  }
+  for (const bytes of [24, 27, 31, 39, 40, 63, 64, 79, 80, 81, 256]) {
+    compare(triplets, 7001, bytes);
+    compare(triplets, bytes, 4097);
+  }
+  // The first 64 bytes are readable, including both original loads for
+  // triplets at offset 36. A subsequent load traps after those stores.
+  compare(Buffer.from("A".repeat(36) + "界".repeat(15)), 64, 4097);
+  compare(triplets, 7001, "row");
+}
 console.log("Decoder schedules matched Node and preserved permissive results, scratch writes, mutable tables and traps.");

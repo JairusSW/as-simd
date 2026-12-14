@@ -470,6 +470,16 @@ kept complete-document geometric means within 1.2% of the production
 decoder and saved 54 Wasm bytes. Both alternatives remain experimental.
 [Decoder dispatch measurements](corpora/utf-as/fixed-width#pairing-mixed-width-table-decodes).
 
+### Direct halfword packing for three-byte UTF-8
+
+The ARM64 Wago default now packs a leading run of three-byte characters
+directly into UTF-16 lanes. On dense three-byte text it reached
+**6,791 MiB/s**, or **1.74×** the previous as-simd decoder and **1.72×**
+stock utf-as. The same prefix reached 9,924 MiB/s on V8 and 21,747 MiB/s
+on JavaScriptCore as an opt-in schedule. On complete Chinese HTML, the
+Wago default gained 3% over its previous transform.
+[Paired Wasm results and reproduction](corpora/utf-as/fixed-width#packing-triplets-into-utf-16-lanes-on-arm64).
+
 ### UTF without Wasm SIMD on Apple M4 Max
 
 The opt-in packed SWAR schedule transcodes four supplementary
