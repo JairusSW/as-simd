@@ -62,6 +62,43 @@ function pack(codes, width) {
 }
 
 const f = Math.fround;
+function checkDecodeScales(api, data, raw, a, aScales, dst, id, format) {
+  // MX 1.1 §5.1 gives the scale NaN precedence over every private code.
+  // Finite scales preserve private infinities and the sign of zero.
+  const codeCount = 1 << format.width;
+  const count = Math.max(32, codeCount);
+  const blocks = count / 32;
+  const codes = Array.from({ length: count }, (_, i) => i % codeCount);
+  const elements = codes.map(code => element(code, format));
+  const packed = pack(codes, format.width);
+  raw.set(packed, a);
+  for (let scale = 0; scale < 256; ++scale) {
+    raw.fill(scale, aScales, aScales + blocks);
+    api.decodeMX(dst, a, aScales, blocks, id);
+    const factor = scaleValue(scale);
+    const expected = vectorPath && Buffer.alloc(4 * count);
+    for (const [lane, value] of elements.entries()) {
+      const want = f(value * factor);
+      const got = data.getFloat32(dst + 4 * lane, true);
+      if (!Object.is(got, want)) {
+        assert.equal(got, want, `MX format ${id}, scale ${scale}, code ${codes[lane]}`);
+      }
+      if (expected) {
+        if (Number.isNaN(want)) expected.writeUInt32LE(0x7fc00000, 4 * lane);
+        else expected.writeFloatLE(want, 4 * lane);
+      }
+    }
+    if (expected) {
+      vectors.push({
+        method: "decodeMX", args: [blocks, id],
+        input: Buffer.from(packed).toString("base64"),
+        expected: expected.toString("base64"),
+        scales: Buffer.alloc(blocks, scale).toString("base64"),
+      });
+    }
+  }
+}
+
 function blockDot(a, b, aFormat, bFormat) {
   const lanes = [0, 0, 0, 0];
   for (let i = 0; i < 32; ++i) {
@@ -95,6 +132,9 @@ for (const path of paths) {
   for (const [id, format] of formats.entries()) {
     const stride = 4 * format.width;
     assert.equal(api.mxBlockBytes(id), stride);
+
+    checkDecodeScales(api, data, raw, a, aScales, dst, id, format);
+
     const cases = [
       Array.from({ length: 32 }, (_, i) => i % 2 ? -0 : 0),
       Array.from({ length: 32 }, (_, i) => f((i - 17) * 0.0390625)),
@@ -294,6 +334,6 @@ for (const path of paths) {
   assert.equal(api.dotMX(a, aScales, b, bScales, 2, 0, 0), 0);
   assert.throws(() => api.mxBlockBytes(5), WebAssembly.RuntimeError);
   assert.throws(() => api.mxBlockBytes(6), WebAssembly.RuntimeError);
-  console.log(path + " matched UE8M0, both MX scaling policies, and all 25 MX floating-point dot pairs.");
+  console.log(path + " matched all UE8M0/element pairs, both MX scaling policies, and all 25 MX floating-point dot pairs.");
 }
 if (vectorPath) writeFileSync(vectorPath, JSON.stringify(vectors));

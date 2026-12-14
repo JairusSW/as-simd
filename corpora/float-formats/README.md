@@ -78,7 +78,9 @@ The oracle covers every 16-bit source encoding to both FP8 formats in
 both saturation modes. It also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
-flush. Mixed-lane conversion blocks cover every binary32 exponent with
+flush. Runtimes with `DataView.getFloat16` and `setFloat16` cross-check
+binary16 widening and narrowing against ECMAScript's binary16 conversions.
+Mixed-lane conversion blocks cover every binary32 exponent with
 both signs and eight significands per sign, including raw signaling NaNs.
 Both saturation settings use independent expected bytes for the scalar
 and SIMD paths. FP32 and FP64 cases cover adjacent ties, gradual underflow,
@@ -86,6 +88,7 @@ signed zero, invalid operations, and dot products that would change with
 fused multiply-add or a reordered reduction. The build checks SIMD-free
 modules with SIMD features disabled in the validator and exercises the
 as-simd transform entry point. [WebAssembly Core Specification, numeric semantics](https://www.w3.org/TR/wasm-core/).
+[ECMAScript binary16 conversion](https://tc39.es/ecma262/multipage/structured-data.html#sec-dataview.prototype.setfloat16).
 
 The strict checks run in Node (V8) or Bun (JavaScriptCore). The Bun
 build used here supports standard SIMD. After the build, use this
@@ -103,7 +106,10 @@ NaN blocks, and cancellation across large block products.
 The MX conversion fixture checks both scaling policies across all five
 formats, including signed quantization midpoints and the neighbors of
 exponent-adjustment thresholds throughout the binary32 range.
-The same independent oracle supplies the expected scale and payload bytes.
+It also crosses every UE8M0 scale code with every private element code
+across the five formats, for 167,936 distinct combinations.
+The oracle checks decoded FP32 bits for finite values and infinities,
+including the sign of zero, and checks the NaN class for NaN results.
 
 ```sh
 out=build/float-formats

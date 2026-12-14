@@ -72,7 +72,10 @@ func checkModule(rt *wago.Runtime, path string, vectors []conversion) {
 	for i, vector := range vectors {
 		writeMemory(instance, src, vector.Input)
 		args := []uint64{dst, src}
-		if len(vector.Scales) > 0 {
+		if vector.Method == "decodeMX" {
+			writeMemory(instance, scales, vector.Scales)
+			args = append(args, scales)
+		} else if len(vector.Scales) > 0 {
 			args = []uint64{dst, scales, src}
 		}
 		args = append(args, vector.Args...)
@@ -81,10 +84,23 @@ func checkModule(rt *wago.Runtime, path string, vectors []conversion) {
 		_, err = instance.Invoke(vector.Method, args...)
 		must(err)
 		actual := readMemory(instance, dst, len(vector.Expected))
-		for offset, want := range vector.Expected {
-			if got := actual[offset]; got != want {
-				panic(fmt.Sprintf("%s case %d %s %v byte %d: got %#02x, want %#02x",
-					path, i, vector.Method, vector.Args, offset, got, want))
+		if vector.Method == "decodeMX" {
+			// MX specifies the NaN result class. Wasm allows different payloads
+			// when the widened element goes through floating-point arithmetic.
+			for offset := 0; offset < len(actual); offset += 4 {
+				got := binary.LittleEndian.Uint32(actual[offset:])
+				want := binary.LittleEndian.Uint32(vector.Expected[offset:])
+				if got != want {
+					checkFloat(path, fmt.Sprintf("decodeMX %v case %d lane %d", vector.Args, i, offset/4),
+						float64(math.Float32frombits(got)), float64(math.Float32frombits(want)))
+				}
+			}
+		} else {
+			for offset, want := range vector.Expected {
+				if got := actual[offset]; got != want {
+					panic(fmt.Sprintf("%s case %d %s %v byte %d: got %#02x, want %#02x",
+						path, i, vector.Method, vector.Args, offset, got, want))
+				}
 			}
 		}
 		if len(vector.Scales) > 0 {

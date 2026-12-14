@@ -227,6 +227,12 @@ for (const [index, path] of paths.entries()) {
     const codes = Array.from({ length: 1 << width }, (_, i) => i);
     let bulk = [];
     function checkBulkEncode(saturate) {
+      if (id === 5 && typeof scratch.setFloat16 === "function") {
+        for (const [value, code] of bulk) {
+          scratch.setFloat16(0, value);
+          exact(code, scratch.getUint16(0));
+        }
+      }
       bulk.forEach(([value], i) => data.setFloat32(src + 4 * i, value, true));
       call("encodeFloats", dst, src, bulk.length, id, saturate);
       const expected = pack(bulk.map(([, code]) => code), width);
