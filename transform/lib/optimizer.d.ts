@@ -25,6 +25,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly stereoAverage;
     private readonly packedSentinelClz;
     private readonly compareScans;
+    private readonly bitmaskAlgebra;
     constructor(module: b.Module, speedBuild?: boolean, popcountLoads?: "all" | "single" | "expose" | undefined, interleaved?: Set<number> | undefined);
     private readonly extractMasks;
     private readonly packedTags;
@@ -80,7 +81,6 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly saturatingGain;
     private readonly saturatedThreshold;
     private readonly extremaThreshold;
-    private readonly bitmaskAlgebra;
     private readonly saturatedBias;
     private readonly wrappingNarrow;
     private readonly narrowPack;

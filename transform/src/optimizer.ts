@@ -76,6 +76,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly stereoAverage: string;
   private readonly packedSentinelClz: boolean;
   private readonly compareScans: string | undefined;
+  private readonly bitmaskAlgebra: boolean;
 
   constructor(module: b.Module, private readonly speedBuild = false,
     private readonly popcountLoads?: "all" | "single" | "expose",
@@ -111,6 +112,8 @@ export class VectorOptimizer extends ExpressionRewriter {
       (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
     const tunedArmArithmetic = speedBuild && target === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago");
+    this.bitmaskAlgebra = (process.env["AS_SIMD_BITMASK_ALGEBRA"] ??
+      (tunedArmArithmetic && process.env["AS_SIMD_SELECT_LANE_MASKS"] !== "0" ? "1" : "0")) === "1";
     const armJavaScript = tunedArmArithmetic && (engine === "v8" || engine === "jsc");
     this.shiftedNarrow = (process.env["AS_SIMD_SHIFTED_NARROW"] ?? (armJavaScript ? "1" : "0")) === "1";
     this.stereoAverage = process.env["AS_SIMD_STEREO_AVERAGE"] ??
@@ -226,7 +229,6 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
   private readonly saturatedThreshold = process.env["AS_SIMD_SATURATED_THRESHOLD"] !== "0";
   private readonly extremaThreshold = process.env["AS_SIMD_EXTREMA_THRESHOLD"] !== "0";
-  private readonly bitmaskAlgebra = process.env["AS_SIMD_BITMASK_ALGEBRA"] === "1";
   private readonly saturatedBias = process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
   private readonly narrowPack = process.env["AS_SIMD_NARROW_PACK"];

@@ -47,6 +47,12 @@ case "$action" in
           "$asc" "corpora/word-lane-algebra/$suite.ts" --config none "$feature" simd -O3 --exportRuntime \
           --use HAND="$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
       done
+      if [ "$suite/$arch" = generic-bitmasks/arm64 ]; then
+        env -u AS_SIMD_BITMASK_ALGEBRA -u AS_SIMD_SELECT_LANE_MASKS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          "$asc" "corpora/word-lane-algebra/$suite.ts" --config none --enable simd -O3 --exportRuntime \
+          --use HAND=0 --transform ./transform -o "$dir/default.wasm"
+        cmp "$dir/auto.wasm" "$dir/default.wasm"
+      fi
     done
     ;;
   check)
