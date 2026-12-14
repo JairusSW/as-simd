@@ -391,6 +391,52 @@ at phase 4. Use the same environment for replay.
 `AS_SIMD_ALIGNMENT_WIDTH=1` or `2` overrides the native group width.
 `AS_SIMD_ALIGN_IN_PLACE=1` enables the disjoint schedule alongside
 the exact-alias schedule for this V8 experiment.
+## End-relative load pipelining on ARM64 Wago
+
+The large-buffer loop keeps the end-relative cursor from the existing
+schedule. It loads the first pair of the next group before retiring the
+last pair of the current group. A separate exit path drains the final
+group within the checked span. The existing span and overlap guards
+preserve the original access order for calls that can trap or have
+unsafe overlap.
+
+The ARM64 Wago profile uses four-vector groups for unsigned rounded
+byte average from 512 KiB and wrapping halfword subtraction from
+1 MiB. It uses eight-vector groups for three-input bitwise reductions
+from 512 KiB. Only three exported bodies changed in the 24-program
+cohort. The build checked all outputs on V8, JavaScriptCore, and Wago,
+then compared writes before traps and overlapping spans around both
+cutoffs.
+
+These are Wago input MiB/s on M4 Max with AC power and background VM
+activity. Each arrow compares the previous and selected schedules in
+the same rotated sweep. Each rate combines the medians from both
+module orders. PCM residual enters the pipeline at 1 MiB.
+[Width exploration](end-pipeline-experiment-arm64.tar.gz) ·
+[Selected-profile receipts, hashes, and replay summary](end-pipeline-selected-arm64.tar.gz).
+
+| Kernel | 512 KiB | 1 MiB | 2 MiB |
+| --- | ---: | ---: | ---: |
+| PCM residual | — | 36,593 → 38,229 | 35,609 → 37,381 |
+| Luma blend | 33,194 → 33,553 | 36,381 → 36,974 | 34,448 → 34,967 |
+| RAID parity | 27,982 → 31,368 | 26,488 → 27,130 | 26,078 → 26,346 |
+
+At 1 MiB, the full selected cohort reached 2.97× plain SIMD and
+1.46× handwritten SIMD in the geometric mean. All 24 programs met
+or exceeded handwritten SIMD. RAID parity reached 1.42× plain SIMD,
+and the other 23 programs reached 1.50×. Use
+`AS_SIMD_END_PIPELINE=0` for the previous schedule, or `4` and `8`
+to compare fixed group widths.
+
+```sh
+sh corpora/buffer-addressing/end-pipeline.sh build
+sh corpora/json-as/digit-runs/build-wago.sh build/end-pipeline/wago-build corpora/stream-order/wago.go
+sh corpora/buffer-addressing/end-pipeline.sh check
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago end-relative pipeline' -- \
+  sh corpora/buffer-addressing/end-pipeline.sh measure
+sh corpora/buffer-addressing/end-pipeline.sh report
+```
+
 ## Ordered stores with constant offsets
 
 An ordered group advances its cursors once per backedge. Each vector
