@@ -945,8 +945,24 @@ keep this write order unobservable within the prefix loop.
 
 On ARM64 V8, the change cuts stores per 16 code units from three to two
 in the SIMD loop and from four to three in the mixed loop. Both retain
-the final padding store on exit. Hardware throughput for these variants
-is still pending.
+the final padding store on exit.
+
+The paired M4 Max capture gives these input MiB/s on dense two-byte text.
+V8 favored mixing SIMD and GP work. JavaScriptCore and Wago favored the
+all-SIMD prefix in this comparison. Deferring padding improved the Wago
+SIMD prefix by 7.8% and the mixed prefix by 7.3%, with both process orders
+agreeing on the direction of each change.
+
+| Runtime | SIMD prefix | SIMD, deferred | Mixed prefix | Mixed, deferred |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 16,268 | 16,234 | 17,432 | 17,809 |
+| JavaScriptCore | 24,868 | 24,783 | 23,592 | 24,164 |
+| Wago | 13,989 | 15,085 | 11,372 | 12,207 |
+
+The variants remain opt-in. For example, the Wago SIMD variant with
+deferred padding ran 2.6% below the original SIMD prefix on Chinese HTML.
+The M4 ran on AC with a background VM and desktop activity.
+[Raw samples and summaries](corpora/utf-as/native-simdutf/results/encode-two-padding-arm64.tar.gz).
 
 ```sh
 npm run build:transform
