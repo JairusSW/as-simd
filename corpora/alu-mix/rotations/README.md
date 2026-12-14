@@ -18,6 +18,25 @@ Other address relationships and out-of-bounds spans use the original
 order. `AS_SIMD_MIXED_PIPELINE_ORDER=serial` uses the same guard, loop
 count and unroll width with the SIMD iteration after both GP words.
 
+On M4 Max with Node 26.4.0, TurboFan kept the changed order in the native
+ARM64 loop for `rotateScramble`. In the serial control, the second GP
+word's load and rotate-XORs preceded the vector load. In the interleaved
+loop, `ldr q`, `shl`, `ushr`, `orr`, and a vector `eor` followed the first
+GP word's rotate-XORs and preceded the second GP word's load. The scalar
+stores still preceded the staged vector store.
+
+To inspect the native instruction order without timing the code, set
+`dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
+guarded serial and interleaved modules.
+
+```sh
+for mode in serial4 pipeline4; do
+  node --no-liftoff --no-wasm-lazy-compilation --print-wasm-code \
+    -e 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))' "$dir/$mode.wasm" \
+    > "$dir/$mode.asm"
+done
+```
+
 ```sh
 npm run build:transform
 export AS_SIMD_ROTATE_ROOT=build/rotate-pipeline AS_SIMD_ROTATE_PIPELINE_SWEEP=1
