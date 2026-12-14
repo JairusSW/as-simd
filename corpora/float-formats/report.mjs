@@ -25,7 +25,7 @@ const fp4Dot = fp4PairInput || fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].include
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
 const mxDecode = /^mx-decode-(?:simd|swar)$/.test(process.argv[4] ?? "");
-const mxEncode = /^mx-encode-(?:simd|(?:compact-)?swar|batch|reduce)$/.test(process.argv[4] ?? "");
+const mxEncode = /^mx-encode-(?:simd|(?:(?:compact|finite)-)?swar|batch|reduce)$/.test(process.argv[4] ?? "");
 const mxCompare = mxDecode || mxEncode;
 const mx = process.argv[4] === "mx" || mxLookup || mxCompare;
 const lookup = process.argv[4] === "lookup";

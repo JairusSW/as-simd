@@ -1,6 +1,6 @@
 import { decodeFloats, decodeScaledMXBlock } from "./buffers";
 import { dotFormats, dotFP4Block, dotTable } from "./dot";
-import { FloatFormat, encodeFloat, floatBits } from "./formats";
+import { FloatFormat, encodeFiniteMXFloat, encodeFloat, floatBits } from "./formats";
 import { encodeFourFloats, storeCompactSixteen } from "./vector";
 
 const MX_ELEMENTS: usize = 32;
@@ -50,7 +50,11 @@ export function mxBlockBytes(format: FloatFormat): usize {
   return max;
 }
 
-@inline function encodeScaledBlock(dst: usize, src: usize, format: FloatFormat, scale: f32): void {
+@inline function encodeScaledValue(value: f32, format: FloatFormat, finite: bool): u16 {
+  return finite ? encodeFiniteMXFloat(value, format) : encodeFloat(value, format);
+}
+
+@inline function encodeScaledBlock(dst: usize, src: usize, format: FloatFormat, scale: f32, finite: bool): void {
   const width = floatBits(format);
   const step = usize(width >> 1);
   for (let group = 0; group < 8; ++group) {
@@ -63,10 +67,10 @@ export function mxBlockBytes(format: FloatFormat): usize {
       z = i32x4.extract_lane(codes, 2);
       w = i32x4.extract_lane(codes, 3);
     } else {
-      x = encodeFloat(load<f32>(src) * scale, format);
-      y = encodeFloat(load<f32>(src, 4) * scale, format);
-      z = encodeFloat(load<f32>(src, 8) * scale, format);
-      w = encodeFloat(load<f32>(src, 12) * scale, format);
+      x = encodeScaledValue(load<f32>(src) * scale, format, finite);
+      y = encodeScaledValue(load<f32>(src, 4) * scale, format, finite);
+      z = encodeScaledValue(load<f32>(src, 8) * scale, format, finite);
+      w = encodeScaledValue(load<f32>(src, 12) * scale, format, finite);
     }
     const bits = x | (y << width) | (z << (2 * width)) | (w << (3 * width));
     if (width == 8) store<u32>(dst, bits);
@@ -162,7 +166,8 @@ export function mxBlockBytes(format: FloatFormat): usize {
 ): void {
   const stride = mxBlockBytes(format);
   const maxExponent = maxElementExponent(format);
-  if (ASC_FEATURE_SIMD && !ASC_FEATURE_THREADS && sizeof<usize>() == 4) {
+  if (!ASC_FEATURE_THREADS && sizeof<usize>() == 4 &&
+      (ASC_FEATURE_SIMD || !isDefined(AS_SIMD_MX_FINITE_ROUND) || AS_SIMD_MX_FINITE_ROUND != 0)) {
     const srcEnd = u64(src) + u64(blocks) * 128;
     const dstEnd = u64(dst) + u64(blocks) * stride;
     const scaleEnd = u64(scales) + blocks;
@@ -173,14 +178,23 @@ export function mxBlockBytes(format: FloatFormat): usize {
         (srcEnd <= u64(dst) || dstEnd <= u64(src)) &&
         (srcEnd <= u64(scales) || scaleEnd <= u64(src)) &&
         (dstEnd <= u64(scales) || scaleEnd <= u64(dst))) {
-      for (let i: usize = 0; i < blocks; ++i) {
-        encodeVectorBlock(dst, scales + i, src, format, stride, maxExponent, adjustAt);
-        src += 128;
-        dst += stride;
+      if (ASC_FEATURE_SIMD) {
+        for (let i: usize = 0; i < blocks; ++i) {
+          encodeVectorBlock(dst, scales + i, src, format, stride, maxExponent, adjustAt);
+          src += 128;
+          dst += stride;
+        }
+      } else {
+        encodeSequentialBlocks(dst, scales, src, blocks, format, stride, maxExponent, adjustAt, true);
       }
       return;
     }
   }
+  encodeSequentialBlocks(dst, scales, src, blocks, format, stride, maxExponent, adjustAt, false);
+}
+
+@inline function encodeSequentialBlocks(dst: usize, scales: usize, src: usize, blocks: usize,
+  format: FloatFormat, stride: usize, maxExponent: i32, adjustAt: u32, finite: bool): void {
   for (let i: usize = 0; i < blocks; ++i) {
     const magnitude = largestMagnitude(src);
     if (magnitude >= 0x7f800000) {
@@ -189,7 +203,9 @@ export function mxBlockBytes(format: FloatFormat): usize {
     } else {
       const scale = finiteBlockScale(magnitude, maxExponent, adjustAt);
       store<u8>(scales + i, scale);
-      encodeScaledBlock(dst, src, format, decodeE8M0(u8(254 - scale)));
+      // The block scale bounds finite scaled values below the next
+      // compact binade. Disjoint spans keep later source values intact.
+      encodeScaledBlock(dst, src, format, decodeE8M0(u8(254 - scale)), finite);
     }
     src += 128;
     dst += stride;

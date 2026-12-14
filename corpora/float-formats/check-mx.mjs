@@ -271,6 +271,16 @@ for (const path of paths) {
     assert.equal(raw[aScales], scale);
     assert.deepEqual(raw.slice(partial), pack(codes, format.width).subarray(0, stride / 2));
 
+    // Writing the scale can change a source before quantization if the
+    // spans alias. Here it changes the first finite input into a NaN.
+    raw.fill(0, src, src + 128);
+    data.setUint32(src, 0x7f000000, true);
+    api.encodeMX(a, src + 2, src, 1, id);
+    assert.equal(raw[src + 2], 254 - format.maxExp);
+    const aliasCodes = new Array(32).fill(0);
+    aliasCodes[0] = id === 3 ? 0x7f : id === 4 ? 0x7e : 0;
+    assert.deepEqual(raw.slice(a, a + stride), pack(aliasCodes, format.width));
+
     // Exhaust every possible scale and encoded element in full-sized blocks.
     const variants = 1 << format.width;
     for (let scale = 0; scale < 256; ++scale) {

@@ -129,7 +129,7 @@ export enum FloatFormat {
 }
 
 @inline function encode(
-  bits: u32, expBits: i32, mantBits: i32, bias: i32, specials: i32, saturate: bool,
+  bits: u32, expBits: i32, mantBits: i32, bias: i32, specials: i32, saturate: bool, finite: bool,
 ): u16 {
   const sign = (bits >> 31) << (expBits + mantBits);
   const magnitude = bits & 0x7fffffff;
@@ -148,7 +148,8 @@ export enum FloatFormat {
   const grid = u32(151 - bias - mantBits) << 23;
   const subnormal = reinterpret<u32>(reinterpret<f32>(magnitude) + reinterpret<f32>(grid)) - grid;
   const rounded = select<u32>(subnormal, normal, magnitude < (u32(128 - bias) << 23));
-  return u16(select<u32>(nan, sign | min(rounded, overflow), magnitude > 0x7f800000));
+  const code = sign | min(rounded, overflow);
+  return u16(finite ? code : select<u32>(nan, code, magnitude > 0x7f800000));
 }
 
 @inline function encodeHalf(bits: u32): u16 {
@@ -163,15 +164,13 @@ export enum FloatFormat {
   return select<u16>(0x7e00, u16(sign | code), magnitude > 0x7f800000);
 }
 
-/** Encode with round-to-nearest, ties-to-even. Saturate controls FP8 overflow. */
-@inline export function encodeFloat(value: f32, format: FloatFormat, saturate: bool = true): u16 {
-  const bits = reinterpret<u32>(value);
+@inline function encodeFloatBits(bits: u32, format: FloatFormat, saturate: bool, finite: bool): u16 {
   switch (format) {
-    case FloatFormat.E2M1: return encode(bits, 2, 1, 1, 0, true);
-    case FloatFormat.E2M3: return encode(bits, 2, 3, 1, 0, true);
-    case FloatFormat.E3M2: return encode(bits, 3, 2, 3, 0, true);
-    case FloatFormat.E4M3FN: return encode(bits, 4, 3, 7, 1, saturate);
-    case FloatFormat.E5M2: return encode(bits, 5, 2, 15, 2, saturate);
+    case FloatFormat.E2M1: return encode(bits, 2, 1, 1, 0, true, finite);
+    case FloatFormat.E2M3: return encode(bits, 2, 3, 1, 0, true, finite);
+    case FloatFormat.E3M2: return encode(bits, 3, 2, 3, 0, true, finite);
+    case FloatFormat.E4M3FN: return encode(bits, 4, 3, 7, 1, saturate, finite);
+    case FloatFormat.E5M2: return encode(bits, 5, 2, 15, 2, saturate, finite);
     case FloatFormat.F16: return encodeHalf(bits);
     case FloatFormat.BF16:
       if ((bits & 0x7fffffff) > 0x7f800000) return u16((bits >> 16) | 0x40);
@@ -179,4 +178,14 @@ export enum FloatFormat {
     default: unreachable();
   }
   return 0;
+}
+
+/** Encode with round-to-nearest, ties-to-even. Saturate controls FP8 overflow. */
+@inline export function encodeFloat(value: f32, format: FloatFormat, saturate: bool = true): u16 {
+  return encodeFloatBits(reinterpret<u32>(value), format, saturate, false);
+}
+
+/** Quantize a value that the MX block scan has already proved finite. */
+@inline export function encodeFiniteMXFloat(value: f32, format: FloatFormat): u16 {
+  return encodeFloatBits(reinterpret<u32>(value), format, true, true);
 }

@@ -11,7 +11,7 @@ case "${1:-}" in
     base=88a43839
     modes=$1
     ;;
-  compact-swar)
+  compact-swar|finite-swar)
     previous="$out/convert-compact-swar-previous"
     base=569e3375
     modes=$1
@@ -31,6 +31,7 @@ for mode in $modes; do
     set --
     case "$mode:$profile" in
       reduce:packed) set -- --use AS_SIMD_MX_VECTOR_SCALE=1 ;;
+      compact-swar:packed) set -- --use AS_SIMD_MX_FINITE_ROUND=0 ;;
     esac
     node_modules/.bin/asc "${source}corpora/float-formats/bench-mx-encode.ts" --config none "$feature" simd -O3 \
       --exportRuntime "$@" -o "$dir/$profile.wasm"

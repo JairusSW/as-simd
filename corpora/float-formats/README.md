@@ -729,7 +729,8 @@ policy, and the format's NaN code. Normal rounding rebiases the
 exponent in the same addition that applies the rounding constant.
 
 At 1 MiB on M4 Max, these are FP32 input MiB/s against `569e3375`
-with Wasm SIMD disabled in both modules.
+with Wasm SIMD disabled in both modules. Check out `e93248b6`
+to rebuild the modules from this capture.
 
 | Format | V8 | JavaScriptCore | Wago |
 | --- | ---: | ---: | ---: |
@@ -758,6 +759,42 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD-free compact rounding'
     node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
   done
 ' sh "$root"
+```
+
+#### Skipping per-value special cases in finite MX blocks
+
+For a valid, disjoint block, the scale scan establishes that its
+inputs are finite. Its reciprocal scale also bounds the rounded
+inputs far below binary32 overflow. The SIMD-free encoder reuses
+those facts to remove the per-value NaN selection. If a store could
+overwrite an unread input, or the spans could trap, it uses the
+general conversion. The overlap regression case deliberately writes
+a scale byte into a future source value and changes it into a NaN.
+
+The table shows 1 MiB FP32 input rates in MiB/s and speedups against
+`569e3375` on M4 Max. Both modules were validated with SIMD disabled.
+
+| Format | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| MXFP4 E2M1 | 3,181 (1.66×) | 2,763 (1.50×) | 2,452 (1.84×) |
+| MXFP6 E2M3 | 3,116 (1.71×) | 2,728 (1.53×) | 2,382 (1.71×) |
+| MXFP6 E3M2 | 3,080 (3.08×) | 2,687 (2.59×) | 2,379 (2.60×) |
+| MXFP8 E4M3 | 3,145 (1.20×) | 2,660 (1.24×) | 2,460 (1.33×) |
+| MXFP8 E5M2 | 3,149 (1.07×) | 2,726 (1.05×) | 2,473 (1.20×) |
+
+At 64 KiB, MXFP6 E2M3 still measured 4% slower on V8 and 6% slower
+on JavaScriptCore than the original encoder. The previous branchless
+trial lost 16% and 11% respectively. Wago improved on every format at
+both sizes in the final capture. The host was on AC power with
+background VM activity. [Samples, verified rates, and host snapshot](results/arm64-mx-finite-swar.tar.gz).
+
+```sh
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+sh corpora/float-formats/build-mx-encode.sh finite-swar
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: finite scalar MX rounding' -- \
+  sh corpora/float-formats/measure.sh "$root/wago-build/wago" mx-encode-finite-swar
+node corpora/float-formats/report.mjs "$root/mx-encode-finite-swar-results" arm64 mx-encode-finite-swar
 ```
 
 #### SIMD-free FP6 and FP8 lookup decoding
