@@ -4,10 +4,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 const root = path.resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const out = path.resolve(process.env.AS_SIMD_MODEL_OUT ?? "build/corpora/models");
+const wasmOut = path.resolve(process.env.AS_SIMD_MODEL_WASM_OUT ?? out);
 const classic = process.env.AS_SIMD_CLASSIC === "1";
+const compileOnly = process.env.AS_SIMD_MODEL_COMPILE_ONLY === "1";
 const { readSchema } = await import(pathToFileURL(path.join(root, "bench/simdjson/generate.mjs")));
 mkdirSync(out, { recursive: true });
-copyFileSync(
+if (!compileOnly) copyFileSync(
   path.join(root, "bench/simdjson/check-model.py"),
   path.join(out, "check-model.py"),
 );
@@ -20,30 +22,33 @@ for (const name of selected)
     throw Error("Unknown model " + name);
 for (const { name, source, root: type } of workloads) {
   if (selected.length && !selected.includes(name)) continue;
-  const classes = readSchema(path.join(root, source));
-  writeFileSync(
-    path.join(out, name + ".schema.json"),
-    JSON.stringify({ root: type, classes }),
-  );
   const fixture = path.join(out, name + ".ts");
-  writeFileSync(
-    fixture,
-    'import { JSON } from "' +
-      path.relative(out, path.join(root, "assembly/index")) +
-      '";\n' +
-      classes.map((c) => c.source).join("\n") +
-      "\nexport function parse(text:string):" +
-      type +
-      " { return JSON.parse<" +
-      type +
-      ">(text); }\n" +
-      "export function serialize(value:" +
-      type +
-      "):string { return JSON.stringify<" +
-      type +
-      ">(value); }\n" + (classic ? "export function validate(text:string):bool { return JSON.validate(text); }\n" : ""),
-  );
+  if (!compileOnly) {
+    const classes = readSchema(path.join(root, source));
+    writeFileSync(
+      path.join(out, name + ".schema.json"),
+      JSON.stringify({ root: type, classes }),
+    );
+    writeFileSync(
+      fixture,
+      'import { JSON } from "' +
+        path.relative(out, path.join(root, "assembly/index")) +
+        '";\n' +
+        classes.map((c) => c.source).join("\n") +
+        "\nexport function parse(text:string):" +
+        type +
+        " { return JSON.parse<" +
+        type +
+        ">(text); }\n" +
+        "export function serialize(value:" +
+        type +
+        "):string { return JSON.stringify<" +
+        type +
+        ">(value); }\n" + (classic ? "export function validate(text:string):bool { return JSON.validate(text); }\n" : ""),
+    );
+  }
   if (process.env.AS_SIMD_MODEL_PREPARE_ONLY === "1") continue;
+  mkdirSync(wasmOut, { recursive: true });
   const variants = process.env.AS_SIMD_MODEL_VARIANTS?.split(",") ?? [
     "native",
     "portable",
@@ -76,10 +81,10 @@ for (const { name, source, root: type } of workloads) {
         path.join(root, "transform"),
         ...(variant === "native" ? [] : ["--transform", "./transform"]),
         ...(sample || process.env.AS_SIMD_MODEL_WAT === "1"
-          ? ["-t", path.join(out, name + "-" + variant + ".wat")]
+          ? ["-t", path.join(wasmOut, name + "-" + variant + ".wat")]
           : []),
         "-o",
-        path.join(out, name + "-" + variant + ".wasm"),
+        path.join(wasmOut, name + "-" + variant + ".wasm"),
       ],
       {
         stdio: "inherit",

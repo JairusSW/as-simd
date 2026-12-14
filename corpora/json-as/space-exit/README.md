@@ -83,6 +83,11 @@ AS_SIMD_CLASSIC_SOURCE_DIR="$AS_SIMD_SPACE_EXIT_DIR" AS_SIMD_SPACE_EXIT_MAIN=1 \
   sh corpora/json-as/space-exit/build.sh twitter canada poet
 ```
 
+The build shares one generated source per model and compiles profiles
+in parallel. Set `AS_SIMD_SPACE_EXIT_JOBS=1` for a serial build. With
+existing model sources, `AS_SIMD_SPACE_EXIT_EXISTING_MODELS=1` and
+`AS_SIMD_SPACE_EXIT_MODES="mask word"` rebuild only the two variants.
+
 Use the [Classic Wago runner](../classic#reproduction) at revision
 `40aa8e2f4d6be40040bc2dca142cf85482c389a0`. The measurement
 driver sets the same alternate code-generation flags as the Classic
