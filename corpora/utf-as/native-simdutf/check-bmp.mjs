@@ -6,7 +6,10 @@ const groups = process.argv.includes("--bmp-groups");
 const masks = groups || process.argv.includes("--masks");
 const fields = process.argv.includes("--fields");
 const probes = process.argv.includes("--probes");
-const names = probes ? ["encode-probes-control-v8", ...["v8", "jsc", "wago"].flatMap(engine =>
+const highMasks = process.argv.includes("--high-masks");
+const names = highMasks ? ["stock", ...["v8", "jsc", "wago"].flatMap(engine =>
+  ["control", "compare", "shift"].map(mode => `encode-high-${mode}-${engine}`))]
+  : probes ? ["encode-probes-control-v8", ...["v8", "jsc", "wago"].flatMap(engine =>
   ["lazy", "reuse"].map(schedule => `encode-probes-${schedule}-${engine}`))]
   : fields ? ["bmp-fields-control-v8", "bmp-fields-auto-v8", "bmp-fields-auto-jsc", "bmp-fields-auto-wago"]
   : ["bmp-control-v8", "bmp-auto-v8"];
@@ -17,7 +20,7 @@ if (groups) {
   names.push("bmp-quad-entry-v8");
 }
 const automatic = names.length;
-if (!probes) names.push(fields ? "bmp-fields-hand" : "bmp-hand");
+if (!probes && !highMasks) names.push(fields ? "bmp-fields-hand" : "bmp-hand");
 if (masks) names.push("bmp-mask-hand");
 const variants = await Promise.all(names.map(async name => {
   const { instance } = await WebAssembly.instantiate(readFileSync(`${dir}/${name}.wasm`), {
@@ -72,7 +75,7 @@ for (const bad of ["\ud800", "\udfff"]) {
   const text = shifted + bad + shifted;
   compare(text, 35, 4097, text.length, undefined, false);
 }
-if (fields || probes) {
+if (fields || probes || highMasks) {
   const glyphs = ["a", "é", "世"];
   // Cover every ordering of UTF-8 widths in an eight-lane packing block.
   for (let start = 0; start < 3 ** 8; start += 128) {

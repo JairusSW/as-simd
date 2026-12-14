@@ -1,13 +1,45 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 const widths = [
-    { bits: 8, signed: [b.LtSVecI8x16, b.LeSVecI8x16, b.GtSVecI8x16, b.GeSVecI8x16],
+    { bits: 8, eq: b.EqVecI8x16, ne: b.NeVecI8x16, signed: [b.LtSVecI8x16, b.LeSVecI8x16, b.GtSVecI8x16, b.GeSVecI8x16],
         unsigned: [b.LtUVecI8x16, b.LeUVecI8x16, b.GtUVecI8x16, b.GeUVecI8x16] },
-    { bits: 16, signed: [b.LtSVecI16x8, b.LeSVecI16x8, b.GtSVecI16x8, b.GeSVecI16x8],
+    { bits: 16, eq: b.EqVecI16x8, ne: b.NeVecI16x8, signed: [b.LtSVecI16x8, b.LeSVecI16x8, b.GtSVecI16x8, b.GeSVecI16x8],
         unsigned: [b.LtUVecI16x8, b.LeUVecI16x8, b.GtUVecI16x8, b.GeUVecI16x8] },
-    { bits: 32, signed: [b.LtSVecI32x4, b.LeSVecI32x4, b.GtSVecI32x4, b.GeSVecI32x4],
+    { bits: 32, eq: b.EqVecI32x4, ne: b.NeVecI32x4, signed: [b.LtSVecI32x4, b.LeSVecI32x4, b.GtSVecI32x4, b.GeSVecI32x4],
         unsigned: [b.LtUVecI32x4, b.LeUVecI32x4, b.GtUVecI32x4, b.GeUVecI32x4] },
 ];
+export function foldHighLaneMask(m, expr, mode, halfwordsOnly = false) {
+    const compare = b.getExpressionInfo(expr);
+    const width = widths.find(({ eq, ne }) => eq === compare.op || ne === compare.op);
+    if (!width || halfwordsOnly && width.bits !== 16)
+        return expr;
+    const { bits } = width;
+    const left = integerSplat(m, compare.left, bits);
+    const expected = left ?? integerSplat(m, compare.right, bits);
+    if (expected === undefined)
+        return expr;
+    const masked = b.getExpressionInfo(left === undefined ? compare.left : compare.right);
+    if (masked.id !== b.BinaryId || masked.op !== b.AndVec128)
+        return expr;
+    const constant = integerSplat(m, masked.right, bits);
+    const mask = constant ?? integerSplat(m, masked.left, bits);
+    if (mask === undefined || expected !== 0 && expected !== mask)
+        return expr;
+    const threshold = 2 ** bits - mask;
+    if (threshold <= 1 || (threshold & (threshold - 1)) !== 0 || mask === 0)
+        return expr;
+    const lanes = bits === 8 ? m.i8x16 : bits === 16 ? m.i16x8 : m.i32x4;
+    const input = constant === undefined ? masked.right : masked.left;
+    const equal = compare.op === width.eq;
+    if (mode === "shift" && expected === 0) {
+        const high = lanes.shr_u(input, m.i32.const(Math.log2(threshold)));
+        const zero = lanes.splat(m.i32.const(0));
+        return equal ? lanes.eq(high, zero) : lanes.ne(high, zero);
+    }
+    const lower = equal === (expected === 0);
+    const bound = lanes.splat(m.i32.const(expected === 0 ? threshold : mask));
+    return lower ? lanes.lt_u(input, bound) : lanes.ge_u(input, bound);
+}
 function bound(m, expr, allowSigned, unsignedMinWidth) {
     if (b.getExpressionId(expr) !== b.BinaryId)
         return;

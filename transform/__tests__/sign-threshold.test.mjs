@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { signThreshold } from "../lib/sign-threshold.js";
+import { foldHighLaneMask } from "../lib/vector-range.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
@@ -32,6 +33,27 @@ for (const width of [8, 16]) {
     }
   }
 }
+const rangeCases = [];
+for (const [width, lanes] of [[8, m.i8x16], [16, m.i16x8], [32, m.i32x4]]) {
+  const limit = 2 ** width;
+  for (const threshold of [2, 2 ** (width - 2), limit / 2]) {
+    const mask = limit - threshold;
+    for (const expected of [0, mask]) for (const op of ["eq", "ne"]) for (const mode of ["compare", "shift"]) {
+      const value = lanes.splat(m.local.get(0, b.i32));
+      const masked = m.v128.and(lanes.splat(m.i32.const(mask)), value);
+      const original = lanes[op](lanes.splat(m.i32.const(expected)), masked);
+      const lowered = foldHighLaneMask(m, original, mode);
+      assert.notEqual(lowered, original);
+      const name = `range${rangeCases.length}`;
+      m.addFunction(name, b.i32, b.i32, [], lanes.bitmask(lowered));
+      m.addFunctionExport(name, name);
+      rangeCases.push({ name, width, mask, op, expected, threshold });
+    }
+  }
+}
+const partialPrefix = m.i16x8.eq(m.v128.and(m.i16x8.splat(m.local.get(0, b.i32)),
+  m.i16x8.splat(m.i32.const(0xff7f))), m.i16x8.splat(m.i32.const(0)));
+assert.equal(foldHighLaneMask(m, partialPrefix, "compare"), partialPrefix);
 const {
   instance: { exports: api },
 } = await WebAssembly.instantiate(m.emitBinary());
@@ -39,6 +61,16 @@ for (const { name, width, all, expected } of cases) {
   const f = api[name];
   for (let x = 0; x < 2 ** width; x++)
     assert.equal(f(x), expected(x) ? all : 0);
+}
+for (const { name, width, mask, op, expected, threshold } of rangeCases) {
+  const f = api[name];
+  const all = 2 ** (128 / width) - 1;
+  const samples = width === 8 ? Array.from({ length: 256 }, (_, i) => i) :
+    [0, 1, threshold - 1, threshold, threshold + 1, mask - 1, mask, mask + 1, 2 ** width - 1];
+  for (const x of samples) {
+    const matches = ((mask & x) >>> 0) === expected;
+    assert.equal(f(x), matches === (op === "eq") ? all : 0, `${width}-bit mask ${mask} at ${x}`);
+  }
 }
 m.dispose();
 console.log(

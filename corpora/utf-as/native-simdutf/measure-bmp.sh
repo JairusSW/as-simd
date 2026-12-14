@@ -29,6 +29,7 @@ case "$mode" in
     bmp-shipping-wago bmp-pair-wago bmp-quad-wago ;;
   --encode-fields) batch=encode-masks; set -- stock bmp-fields-control-wago bmp-fields-hand bmp-fields-auto-wago ;;
   --encode-probes) batch=encode-masks; set -- stock encode-probes-control-wago encode-probes-lazy-wago encode-probes-reuse-wago ;;
+  --encode-high-masks) batch=encode-masks; set -- stock encode-high-control-wago encode-high-compare-wago encode-high-shift-wago ;;
   --full-masks) batch=encode; set -- full-mask-stock full-mask-0-wago full-mask-1-wago ;;
   --encode-two) batch=encode-two; set -- stock encode-two-control-wago encode-two-fields-wago encode-two-entry-wago encode-two-resume-wago encode-two-compact-wago ;;
   --encode-two-prefix) batch=encode-two; set -- stock encode-two-control-wago encode-two-entry-wago encode-two-prefix-wago ;;

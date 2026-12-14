@@ -39,13 +39,15 @@ import { foldWordSignLoop, signLoopSchedule } from "./word-sign-loop.js";
 import { fuseSelectedMasks, SimdMaskRewriter } from "./simd.js";
 import { armBitselect, fuseMaskedStore, maskedExtremum, VectorReductionRewriter } from "./vector-reduction.js";
 import { VectorLoopUnroller } from "./unroll.js";
-import { fuseVectorRange } from "./vector-range.js";
+import { foldHighLaneMask, fuseVectorRange } from "./vector-range.js";
 export class VectorOptimizer extends ExpressionRewriter {
     speedBuild;
     popcountLoads;
     interleaved;
     rewrites = 0;
     vectorRanges;
+    vectorHighMask;
+    halfwordHighMask;
     unsignedRangeWidth;
     widenedArithmetic;
     byteDifferences;
@@ -74,6 +76,10 @@ export class VectorOptimizer extends ExpressionRewriter {
         this.unsignedRangeWidth = ranges === "0" ? 0 : unsigned === "1" ? 8 :
             unsigned === undefined && speedBuild && tunedUnsigned ? 16 : 0;
         const engine = process.env["AS_SIMD_ENGINE"];
+        const highMask = process.env["AS_SIMD_VECTOR_HIGH_MASK"];
+        this.halfwordHighMask = highMask === undefined && speedBuild && target === "arm64" && engine === "jsc";
+        this.vectorHighMask = this.halfwordHighMask || highMask === "compare" ? "compare" :
+            highMask === "shift" ? "shift" : undefined;
         const armBoxAverage = speedBuild && target === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
         this.boxAverage = (process.env["AS_SIMD_BOX_AVERAGE"] ?? (armBoxAverage ? "1" : "0")) === "1";
@@ -405,6 +411,10 @@ export class VectorOptimizer extends ExpressionRewriter {
                     if (rewritten !== expr && this.cleanMagnitude)
                         this.foldedMagnitude.add(this.currentFunction);
                 }
+                if (rewritten !== expr)
+                    break;
+                if (this.vectorHighMask)
+                    rewritten = foldHighLaneMask(this.module, expr, this.vectorHighMask, this.halfwordHighMask);
                 if (rewritten !== expr)
                     break;
                 if (this.vectorRanges || this.unsignedRangeWidth)

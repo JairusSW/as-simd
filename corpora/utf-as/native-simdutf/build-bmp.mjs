@@ -13,13 +13,14 @@ assert.ok(!tunedBmpEntry || arch === "arm64");
 const groups = options.includes("--bmp-groups");
 const fields = options.includes("--fields");
 const probes = options.includes("--probes");
+const highMasks = options.includes("--high-masks");
 const two = options.includes("--two");
 const compact = options.includes("--two-compact");
 const prefix = options.includes("--two-prefix");
 const padding = options.includes("--two-padding");
 const short = two || compact || prefix || padding;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--two", "--two-compact", "--two-prefix", "--two-padding", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -63,11 +64,27 @@ const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc
   "-o", root + "/" + profile + ".wasm",
 ], { cwd: dir, env: {
   ...env,
-  ...(!probes && !short && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
-  ...(!fields && !probes && !short && { AS_SIMD_LANE_FIELDS: "0" }),
+  ...(!probes && !short && !highMasks && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
+  ...(!fields && !probes && !short && !highMasks && { AS_SIMD_LANE_FIELDS: "0" }),
+  ...(!highMasks && { AS_SIMD_VECTOR_HIGH_MASK: "0" }),
   ...flags,
 }, stdio: "inherit" });
 build(root, "stock");
+if (highMasks) {
+  for (const engine of engines) {
+    assert.ok(["v8", "jsc", "wago"].includes(engine));
+    for (const mode of ["control", "compare", "shift"]) build(root, `encode-high-${mode}-${engine}`, {
+      AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine, AS_SIMD_VECTOR_HIGH_MASK: mode === "control" ? "0" : mode,
+    });
+    const digests = ["control", "compare", "shift"].map(mode =>
+      readFileSync(`${root}/encode-high-${mode}-${engine}.wasm`).toString("base64"));
+    assert.equal(new Set(digests).size, digests.length, engine);
+    build(root, `encode-high-default-${engine}`, { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine });
+    const selected = arch === "arm64" && engine === "jsc" ? 1 : 0;
+    assert.equal(readFileSync(`${root}/encode-high-default-${engine}.wasm`).toString("base64"), digests[selected], engine);
+  }
+  process.exit(0);
+}
 if (short) {
   writeFileSync(root + "/two-check.ts", `export { encodeBatch } from "./batch";
 import { PACK_123_PTR } from "utf-as/assembly/utf/tables";

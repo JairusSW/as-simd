@@ -297,6 +297,53 @@ native addon and the Wago runner as above, then use the same measurement
 and report commands with `--encode-fields`. Use `--fields` in place
 of `--bmp-groups` in the build and correctness commands.
 
+### Comparing UTF-16 width bounds directly
+
+The JavaScriptCore ARM64 speed profile rewrites a halfword test of the
+form `(lane & 0xff80) == 0` as `lane < 128` in unsigned lanes. The same
+proof applies to the encoder's 2,048 boundary. The transform derives
+the boundary from the mask, evaluates the input once, and preserves
+the full lane mask used by the packing table. The rule applies to
+ordinary SIMD source independently of utf-as's source-specific passes.
+
+The default JavaScriptCore binary matched the measured range variant
+byte for byte. Rates are UTF-16 input MiB/s on M4 Max, from both
+execution orders.
+
+| Input | Stock utf-as | Prior optimizer | New default | Native simdutf valid input |
+| --- | ---: | ---: | ---: | ---: |
+| Canada JSON | 37,958 | 73,198 | 80,006 | 57,395 |
+| Twitter JSON | 23,122 | 26,590 | 27,101 | 31,042 |
+| Chinese HTML | 22,759 | 26,693 | 27,103 | 29,499 |
+| Mixed BMP widths | 4,926 | 7,110 | 7,336 | 9,048 |
+
+The V8 and Wago defaults retain their preceding classification. The
+range candidate was 5.4% slower on Chinese HTML in V8 and 3.3% slower
+on mixed BMP widths in Wago. The shifted form remains an experiment.
+The host used AC power with concurrent virtualization and indexing.
+The checks covered all 6,561 BMP width patterns, malformed UTF-16,
+overlaps, and traps at memory boundaries. The 24-program standalone
+JavaScriptCore cohort rebuilt byte for byte with the rule on and off.
+[Raw samples and verified rates](corpora/utf-as/native-simdutf/results/encode-high-masks-arm64.tar.gz)
+
+Set `AS_SIMD_VECTOR_HIGH_MASK=0` to disable the default. The explicit
+`compare` and `shift` settings also exercise the rule on byte and
+32-bit lanes. Build the native addon as described below before timing.
+
+```sh
+npm run build:transform
+arch=arm64
+root=build/utf-as-v-simdutf
+out="$root/high-mask-results"
+node corpora/utf-as/native-simdutf/build-bmp.mjs "$arch" --high-masks
+node corpora/utf-as/native-simdutf/check-bmp.mjs --high-masks
+sh corpora/json-as/digit-runs/build-wago.sh "$root/high-wago" corpora/utf-as/threshold/wago.go
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: high-bit lane classification' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/high-wago/wago" --encode-high-masks
+node corpora/utf-as/native-simdutf/report.mjs "$out" --encode-high-masks
+node corpora/utf-as/native-simdutf/report-wago.mjs "$arch" "$out" "$out" --encode-high-masks
+```
+
 ### Delaying the UTF-16 surrogate mask
 
 On a mixed UTF-16 block, the encoder now tests whether any lane is a
