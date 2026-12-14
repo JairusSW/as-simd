@@ -1,0 +1,228 @@
+node tone mix16 plain 11483.95 37795.22
+node tone difference16 plain 11239.65 40502.87
+node tone mix8 plain 8337.49 37158.18
+node tone difference8 plain 8375.28 43908.76
+node tone mix16 predicted 11548.88 14030.29
+node tone difference16 predicted 11567.84 12007.89
+node tone mix8 predicted 8373.58 9381.80
+node tone difference8 predicted 8389.28 9377.75
+node tone mix16 pair 10971.01 15390.79
+node tone difference16 pair 11201.87 15297.70
+node tone mix8 pair 8142.37 9743.22
+node tone difference8 pair 8284.26 10066.71
+node tone mix16 quad 11450.31 13060.67
+node tone difference16 quad 11224.24 12698.85
+node tone mix8 quad 8318.27 9409.86
+node tone difference8 quad 8409.43 9575.54
+node tone mix16 carry 11423.37 15037.96
+node tone difference16 carry 11236.82 15137.05
+node tone mix8 carry 8478.13 9869.24
+node tone difference8 carry 8357.99 9834.13
+node tone mix16 always 11468.82 10728.20
+node tone difference16 always 11315.42 10742.23
+node tone mix8 always 8315.45 10584.99
+node tone difference8 always 8199.38 10245.66
+bun tone mix16 plain 12990.19 35681.84
+bun tone difference16 plain 12970.53 35864.16
+bun tone mix8 plain 9276.06 36243.66
+bun tone difference8 plain 9313.19 37333.46
+bun tone mix16 predicted 13128.36 14470.93
+bun tone difference16 predicted 12937.15 14456.54
+bun tone mix8 predicted 9347.39 9941.50
+bun tone difference8 predicted 9221.70 10218.75
+bun tone mix16 pair 12705.26 16974.19
+bun tone difference16 pair 12697.77 17316.04
+bun tone mix8 pair 9112.68 10505.72
+bun tone difference8 pair 9232.59 10629.47
+bun tone mix16 quad 13145.29 12137.48
+bun tone difference16 quad 13074.61 12099.93
+bun tone mix8 quad 9280.66 9955.22
+bun tone difference8 quad 9464.75 9986.65
+bun tone mix16 carry 12675.88 15766.59
+bun tone difference16 carry 13169.80 16034.84
+bun tone mix8 carry 9406.17 10283.99
+bun tone difference8 carry 9271.59 10152.42
+bun tone mix16 always 12773.23 11367.23
+bun tone difference16 always 13236.09 11282.30
+bun tone mix8 always 9380.63 11554.42
+bun tone difference8 always 9393.12 11380.57
+wago tone mix16 plain 22813.48
+wago tone mix16 control 9042.20
+wago tone mix16 predicted 10389.85
+wago tone mix16 pair 9963.08
+wago tone mix16 quad 8673.27
+wago tone mix16 carry 10164.00
+wago tone mix16 always 8666.61
+wago tone difference16 plain 23934.56
+wago tone difference16 control 7204.77
+wago tone difference16 predicted 9386.07
+wago tone difference16 pair 9131.12
+wago tone difference16 quad 8079.93
+wago tone difference16 carry 8454.12
+wago tone difference16 always 8174.82
+wago tone mix8 plain 23789.17
+wago tone mix8 control 7884.37
+wago tone mix8 predicted 8197.84
+wago tone mix8 pair 8238.71
+wago tone mix8 quad 7094.96
+wago tone mix8 carry 8314.56
+wago tone mix8 always 8882.44
+wago tone difference8 plain 23739.42
+wago tone difference8 control 7349.76
+wago tone difference8 predicted 7986.92
+wago tone difference8 pair 7613.70
+wago tone difference8 quad 6925.74
+wago tone difference8 carry 7192.54
+wago tone difference8 always 8210.11
+node loud mix16 plain 11462.17 40326.16
+node loud difference16 plain 8171.64 40968.37
+node loud mix8 plain 8456.24 46153.56
+node loud difference8 plain 8420.36 42884.44
+node loud mix16 predicted 11485.77 13704.97
+node loud difference16 predicted 8320.70 9353.62
+node loud mix8 predicted 8162.93 9800.96
+node loud difference8 predicted 8157.03 8973.86
+node loud mix16 pair 11255.77 15891.16
+node loud difference16 pair 8324.17 10218.27
+node loud mix8 pair 8291.06 10194.19
+node loud difference8 pair 8183.44 10032.80
+node loud mix16 quad 11088.14 13092.19
+node loud difference16 quad 8184.52 9366.13
+node loud mix8 quad 8252.59 9377.69
+node loud difference8 quad 8227.12 9359.08
+node loud mix16 carry 11390.12 14880.75
+node loud difference16 carry 8333.70 9773.32
+node loud mix8 carry 8368.62 9701.91
+node loud difference8 carry 8294.50 9898.04
+node loud mix16 always 11551.99 11021.78
+node loud difference16 always 8012.59 10693.14
+node loud mix8 always 8430.12 10728.66
+node loud difference8 always 8260.56 10650.04
+bun loud mix16 plain 12441.85 37412.60
+bun loud difference16 plain 8815.17 36698.12
+bun loud mix8 plain 9317.26 38171.06
+bun loud difference8 plain 9340.85 38155.79
+bun loud mix16 predicted 12171.25 13863.28
+bun loud difference16 predicted 8656.52 9701.18
+bun loud mix8 predicted 9385.09 10764.76
+bun loud difference8 predicted 9315.06 9912.69
+bun loud mix16 pair 12474.06 16791.54
+bun loud difference16 pair 8726.79 10717.51
+bun loud mix8 pair 9357.23 10712.08
+bun loud difference8 pair 9369.31 10753.88
+bun loud mix16 quad 12344.89 11827.59
+bun loud difference16 quad 8768.11 9733.92
+bun loud mix8 quad 9473.57 10059.22
+bun loud difference8 quad 9318.69 9849.96
+bun loud mix16 carry 12479.68 15641.50
+bun loud difference16 carry 8780.58 10158.05
+bun loud mix8 carry 9373.77 10287.81
+bun loud difference8 carry 9107.84 10119.86
+bun loud mix16 always 12665.19 11334.72
+bun loud difference16 always 8742.73 11204.02
+bun loud mix8 always 9553.68 11560.87
+bun loud difference8 always 9191.68 11116.42
+wago loud mix16 plain 22928.79
+wago loud mix16 control 9026.46
+wago loud mix16 predicted 10389.97
+wago loud mix16 pair 9947.30
+wago loud mix16 quad 8707.42
+wago loud mix16 carry 10123.93
+wago loud mix16 always 8632.97
+wago loud difference16 plain 23388.70
+wago loud difference16 control 7106.75
+wago loud difference16 predicted 7467.01
+wago loud difference16 pair 7245.15
+wago loud difference16 quad 6571.90
+wago loud difference16 carry 6918.41
+wago loud difference16 always 7928.12
+wago loud mix8 plain 22155.60
+wago loud mix8 control 7688.91
+wago loud mix8 predicted 8479.88
+wago loud mix8 pair 8291.36
+wago loud mix8 quad 7043.21
+wago loud mix8 carry 8042.63
+wago loud mix8 always 8699.44
+wago loud difference8 plain 22898.01
+wago loud difference8 control 7146.58
+wago loud difference8 predicted 7543.33
+wago loud difference8 pair 7360.42
+wago loud difference8 quad 6708.55
+wago loud difference8 carry 7067.85
+wago loud difference8 always 8030.86
+node noise mix16 plain 8526.48 36672.07
+node noise difference16 plain 8696.43 35968.26
+node noise mix8 plain 8455.53 36529.54
+node noise difference8 plain 8336.53 36360.23
+node noise mix16 predicted 8514.79 9429.67
+node noise difference16 predicted 8735.77 9574.94
+node noise mix8 predicted 8359.90 9104.72
+node noise difference8 predicted 8357.52 9096.89
+node noise mix16 pair 8455.11 9551.83
+node noise difference16 pair 8642.07 9727.02
+node noise mix8 pair 8017.03 9868.06
+node noise difference8 pair 8340.29 10143.21
+node noise mix16 quad 8545.86 9544.03
+node noise difference16 quad 8697.47 9628.08
+node noise mix8 quad 8409.62 9379.12
+node noise difference8 quad 8197.46 9423.07
+node noise mix16 carry 8510.40 9170.43
+node noise difference16 carry 8592.94 9316.35
+node noise mix8 carry 8421.71 9698.53
+node noise difference8 carry 8302.74 9666.61
+node noise mix16 always 8735.21 10898.59
+node noise difference16 always 8680.21 10768.29
+node noise mix8 always 8447.52 10563.84
+node noise difference8 always 8285.51 10717.77
+bun noise mix16 plain 8386.99 37189.95
+bun noise difference16 plain 8396.45 37345.62
+bun noise mix8 plain 9436.58 37554.68
+bun noise difference8 plain 9364.11 37605.96
+bun noise mix16 predicted 8550.19 9805.68
+bun noise difference16 predicted 8408.13 9906.18
+bun noise mix8 predicted 9177.70 9284.60
+bun noise difference8 predicted 9173.61 9384.96
+bun noise mix16 pair 8620.91 9987.19
+bun noise difference16 pair 8504.60 10173.48
+bun noise mix8 pair 8987.48 10408.78
+bun noise difference8 pair 9326.32 10750.59
+bun noise mix16 quad 8525.67 9923.64
+bun noise difference16 quad 8482.00 9964.76
+bun noise mix8 quad 9344.61 9979.78
+bun noise difference8 quad 9443.90 10031.79
+bun noise mix16 carry 8436.38 9510.20
+bun noise difference16 carry 8515.58 9751.39
+bun noise mix8 carry 9364.89 10225.34
+bun noise difference8 carry 9288.67 10001.05
+bun noise mix16 always 8426.30 11099.81
+bun noise difference16 always 8194.07 11061.99
+bun noise mix8 always 9075.11 11120.12
+bun noise difference8 always 8965.76 10956.47
+wago noise mix16 plain 22874.42
+wago noise mix16 control 7266.01
+wago noise mix16 predicted 7897.02
+wago noise mix16 pair 7767.33
+wago noise mix16 quad 6884.98
+wago noise mix16 carry 7571.59
+wago noise mix16 always 8578.80
+wago noise difference16 plain 22500.20
+wago noise difference16 control 7087.08
+wago noise difference16 predicted 7172.11
+wago noise difference16 pair 7254.20
+wago noise difference16 quad 6652.55
+wago noise difference16 carry 6827.78
+wago noise difference16 always 7949.12
+wago noise mix8 plain 23270.82
+wago noise mix8 control 7679.46
+wago noise mix8 predicted 7621.04
+wago noise mix8 pair 8159.62
+wago noise mix8 quad 6933.78
+wago noise mix8 carry 7945.08
+wago noise mix8 always 8606.00
+wago noise difference8 plain 23454.61
+wago noise difference8 control 7050.49
+wago noise difference8 predicted 7044.68
+wago noise difference8 pair 7343.93
+wago noise difference8 quad 6600.97
+wago noise difference8 carry 7079.25
+wago noise difference8 always 8026.92

@@ -724,3 +724,5 @@ The ARM64 JavaScriptCore speed profile also chooses between SIMD and GP continua
 The SIMD optimizer can accumulate byte-mask counts across 128 vectors before reducing them. Set `AS_SIMD_BATCH_SINGLE=0` to isolate the prior schedule. [Scanner benchmarks and build instructions](corpora/batch-single).
 
 With Wasm SIMD disabled, the ARM64 speed profiles reuse partial extrema across iterations of supported horizontal filters. Seven-tap byte and signed halfword filters reached 1.72–2.18× the prior SWAR schedule at 1 MiB. Set `AS_SIMD_WORD_WINDOWS=0` to isolate the rule. [Filter sources, handwritten comparisons, and timing samples](corpora/byte-windows#streaming-packed-extrema-without-wasm-simd).
+
+The ARM64 SIMD-free speed profiles also group signed saturating audio operations across two vectors. At 1 MiB, 16-bit tone mixing gained 34–40% on JavaScriptCore and V8 and 10% on Wago over the prior SWAR schedule. Set `AS_SIMD_WORD_SAT_STREAM=0` to isolate the rule. [Audio fixtures, comparisons, and timing samples](corpora/saturating-mix/packed#grouping-packed-saturation-across-iterations).

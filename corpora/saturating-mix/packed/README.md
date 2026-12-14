@@ -108,3 +108,66 @@ The opt-in split-sign schedule (`AS_SIMD_WORD_SIGNED_SATURATION=split`)
 was slower across the three runtimes. The host ran on AC power with
 active background work. [Per-kernel summary](store-results/arm64-summary.txt),
 [raw samples and host snapshot](store-results/arm64.tar.gz).
+
+## Grouping packed saturation across iterations
+
+The ARM64 speed profiles check the three complete buffer spans once and
+advance two vectors at a time. The grouped branch tests their combined
+overflow flags before writing either vector. The branchless schedule
+clamps each word directly. Hazardous overlap, possible traps, shared
+memory, and short spans use the original loop.
+
+The measured variants were a two-vector branch, a four-vector branch,
+a two-vector branch with a different carry test, and a branchless
+two-vector loop. At 1 MiB the selected schedules measured the following
+MiB/s on M4 Max. Parentheses show throughput relative to the prior
+SIMD-free optimizer. JavaScript used independent module pairs and Wago
+rotated all profiles. The machine ran on AC with a background VM.
+
+| Kernel and input | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| 16-bit mix, tone | 15,391 (1.40×) | 16,974 (1.34×) | 9,963 (1.10×) |
+| 16-bit mix, full-range noise | 9,552 (1.13×) | 9,987 (1.16×) | 7,767 (1.07×) |
+| 16-bit difference, full-range noise | 9,727 (1.13×) | 10,173 (1.20×) | 7,949 (1.12×) |
+| 8-bit mix, full-range noise | 10,564 (1.25×) | 11,120 (1.23×) | 8,606 (1.12×) |
+| 8-bit difference, full-range noise | 10,718 (1.29×) | 10,956 (1.22×) | 8,027 (1.14×) |
+
+The new 16-bit tone mix reached about 1.10× and 1.17× the handwritten
+SWAR control on V8 and JavaScriptCore at 1 MiB. Wago reached 0.96×.
+Plain SIMD remained faster in all three engines. For 64 KiB
+16-bit mixing, the gain over the previous automatic schedule
+was 7–19% across the three fixtures and engines.
+
+V8 and JavaScriptCore select the two-vector branch for signed
+16-bit add and subtract. Wago selects it for signed 16-bit add,
+and uses the branchless schedule for subtract. All three use
+the branchless schedule for signed bytes. The shipped guard
+also rejects a span covering the entire Wasm32 address space,
+where an end cursor could wrap to its starting address. The hot
+loops matched the measured instruction sequences after normalizing
+Wasm local numbers. The check runs batched calls against an oracle
+for all byte pairs and 128,000 halfword pairs. The span tests compare
+overlap and writes before traps against native SIMD.
+[Measured revisions, Wasm hashes, and raw samples](stream-results/arm64).
+
+Set `AS_SIMD_WORD_SAT_STREAM=0` to restore the earlier schedule. The
+explicit `pair`, `quad`, `carry`, and `always` modes isolate the tested
+schedules. Build the measured revision from the manifest to replay the
+archived samples exactly. The current build includes the additional
+address-space guard.
+
+```sh
+npm run build:transform
+root=build/packed-saturation-stream
+sh corpora/saturating-mix/packed/stream.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+sh corpora/saturating-mix/packed/stream.sh arm64 check "$root/wago-build/wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: grouped signed PCM saturation' -- \
+  sh corpora/saturating-mix/packed/stream.sh arm64 measure "$root/wago-build/wago"
+for size in 65536 1048576; do
+  node corpora/saturating-mix/packed/report.mjs arm64 "$root/pcm" "$root/results-$size" '' wago "$size"
+done
+```
+
+For archive replay, extract the samples and pass the extracted
+`results-<size>` directory to the reporter.
