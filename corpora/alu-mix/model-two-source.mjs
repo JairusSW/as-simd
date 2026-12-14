@@ -81,7 +81,8 @@ function countMultiplyOverlap(region) {
 }
 
 const profiles = [];
-for (const profile of ["plain", "hand", "gp-loads", "vector-loads"]) {
+const selected = process.argv.slice(3);
+for (const profile of selected.length ? selected : ["plain", "hand", "gp-loads", "vector-loads"]) {
   const path = join(dir, profile + ".wasm");
   const binary = readFileSync(path);
   const loop = hotLoop(capture(path, binary));

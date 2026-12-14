@@ -301,6 +301,7 @@ export function mixedLaneStore(
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
   const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
   const vectorStore = memorySchedule === "store" || memorySchedule === "both";
+  const prepareInputs = vectorLoad && loads === 2 && process.env["AS_SIMD_MIXED_WORD_INPUTS"] === "1";
   const sourceVectors: number[] = [];
   let nextHighSource = 0;
   const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);
@@ -326,6 +327,16 @@ export function mixedLaneStore(
     }
     return m.copyExpression(expr);
   };
+  // Both halves traverse the same expression in evaluation order. Record
+  // each prepared value, including repeated loads of the same address.
+  const extractWord = (high: boolean, vector: () => number): number => {
+    if (high) return m.i64x2.extract_lane(m.local.get(sourceVectors[nextHighSource++], b.v128), 1);
+    const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+    sourceVectors.push(slot);
+    return m.i64x2.extract_lane(m.local.tee(slot, vector(), b.v128), 0);
+  };
+  const loadVector = (load: b.LoadInfo): number =>
+    m.v128.load(load.offset, load.align, scalar(load.ptr, false));
   function lane(expr: number, high: boolean): number {
     const n = b.getExpressionInfo(expr);
     const slots = high ? upper : locals;
@@ -338,15 +349,7 @@ export function mixedLaneStore(
         );
       case b.LoadId: {
         const v = n as b.LoadInfo;
-        if (vectorLoad) {
-          // Both halves traverse the same expression in evaluation order.
-          // Record each load occurrence, including repeated addresses.
-          if (high) return m.i64x2.extract_lane(m.local.get(sourceVectors[nextHighSource++], b.v128), 1);
-          const slot = raw._BinaryenFunctionAddVar(func, b.v128);
-          sourceVectors.push(slot);
-          const vector = m.v128.load(v.offset, v.align, scalar(v.ptr, false));
-          return m.i64x2.extract_lane(m.local.tee(slot, vector, b.v128), 0);
-        }
+        if (vectorLoad) return extractWord(high, () => loadVector(v));
         return m.i64.load(
           v.offset + (high ? 8 : 0),
           Math.min(v.align, 8),
@@ -386,6 +389,13 @@ export function mixedLaneStore(
       case b.BinaryId: {
         const v = n as b.BinaryInfo;
         const rotate = rotates.get(expr);
+        if (prepareInputs && [b.XorVec128, b.AndVec128, b.OrVec128, b.AddVecI64x2, b.SubVecI64x2].includes(v.op) &&
+            b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId) {
+          // Combine the full inputs once, before transferring two lanes.
+          return extractWord(high, () => binary(v.op,
+            loadVector(b.getExpressionInfo(v.left) as b.LoadInfo),
+            loadVector(b.getExpressionInfo(v.right) as b.LoadInfo)));
+        }
         if (!rotate) return binary(gp.get(v.op)!, lane(v.left, high), lane(v.right, high));
         const word = lane(rotate.input, high);
         if ("distance" in rotate) return m.i64.rotl(word, m.i64.const(rotate.distance));
