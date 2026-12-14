@@ -19,6 +19,9 @@ The correctness fixture checks all byte and halfword inputs, dense batches
 around the flush boundary, shifted overlap in both directions, and the
 partially completed output on a trap.
 
+The [SIMD-free comparison](threshold-meter-words.md) measures both packed
+integer count schedules against handwritten SWAR and stock SIMD.
+
 ## ARM64 results
 
 At 1 MiB on M4 Max, the halfword clipping schedule improved on the previous
