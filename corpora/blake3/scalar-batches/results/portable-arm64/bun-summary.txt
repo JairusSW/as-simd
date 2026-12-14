@@ -1,0 +1,10 @@
+65536 plain-simd 924.76
+65536 upstream-swar 685.61
+65536 packed-control 5.93
+65536 portable-default 677.18
+65536 portable-local 666.26
+1048576 plain-simd 996.75
+1048576 upstream-swar 674.01
+1048576 packed-control 5.97
+1048576 portable-default 669.06
+1048576 portable-local 653.33

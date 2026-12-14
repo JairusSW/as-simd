@@ -396,3 +396,7 @@ absolute throughput and reproduction](scalar-batches).
 
 On ARM64 with SIMD disabled, the automatic profiles reached 1,068 MiB/s
 on V8 and 952 MiB/s on Wago at 1 MiB. [ARM64 comparison](scalar-batches#arm64-comparison).
+
+The no-hint SIMD-free build at `-O3` now uses scalar calls for the pinned
+compressor, reaching 1,029 MiB/s on V8, 669 on JavaScriptCore, and 948
+on Wago at 1 MiB on M4 Max. [Default build comparison](scalar-batches#default-simd-free-build).

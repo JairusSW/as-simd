@@ -31,6 +31,22 @@ requires the exact compressor, scalar compression routine, and
 constants, as well as unshared memory32 and disjoint, in-bounds output.
 The guard uses the existing packed fallback for other address ranges.
 
+The same portable module ran on all three M4 Max runtimes. These
+1 MiB rates are geometric means in MiB/s of median throughput from
+opposite module orders.
+
+| Runtime | Plain SIMD | Upstream SWAR | Prior fallback | Default scalar calls | Scalar locals | Default vs prior fallback |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,764 | 1,037 | 5.68 | 1,029 | 1,052 | 181× |
+| JavaScriptCore | 997 | 674 | 5.97 | 669 | 653 | 112× |
+| Wago | 1,521 | 969 | 4.51 | 948 | 806 | 210× |
+
+At 64 KiB the default reached 1,037 MiB/s on V8, 677 on JavaScriptCore,
+and 897 on Wago. Scalar calls were near upstream SWAR throughput on all
+three engines. Scalar locals were 2.2% faster on V8 at 1 MiB, while calls
+were 17.6% faster on Wago. The M4 was on AC with background VM and
+media analysis activity. [Raw samples, module digests, and summaries](results/portable-arm64).
+
 Run the no-hint comparison using Node, Bun, and Wago:
 
 ```sh
