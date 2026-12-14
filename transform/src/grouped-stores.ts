@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
+import { mixedLaneStore } from "./mixed-lanes.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 const raw = b as unknown as {
@@ -90,7 +91,8 @@ export function groupVectorStores(
   factor: number | "auto",
   kind: "all" | "ordered" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
     "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" |
-    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "end-index" | "end-pairs" | "end-pairs-desc" |
+    "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" |
+    "end-index" | "end-pairs" | "end-pairs-desc" |
     "fold-bitwise" | "fold-end-index" | "fold-pipeline" |
     "sparse-update" | "adaptive-sparse" | "resumable-sparse" | "neutral-pcm" | "neutral-update" | "fixed-point",
   copyAt: (
@@ -105,7 +107,7 @@ export function groupVectorStores(
   if (
     !m.hasMemory() ||
     m.getMemoryInfo().shared ||
-    m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)
+    m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)
   )
     return 0;
   const store = b.getExpressionInfo(body[0]) as b.StoreInfo;
@@ -162,6 +164,10 @@ export function groupVectorStores(
   }
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
+  const interleave = kind === "interleaved-words" ? mixedLaneStore(m, func, body[0]) : undefined;
+  const interleaveInput = interleave?.interleaveInput;
+  if (kind === "interleaved-words" && (!interleave || interleaveInput === undefined || !strides.has(interleaveInput) ||
+      factor === "auto" || factor % interleave.period !== 0)) return 0;
   const neutralUpdate = kind === "neutral-pcm" || kind === "neutral-update";
   const averageMode = process.env["AS_SIMD_STABLE_AVERAGE"];
   const value = b.getExpressionInfo(store.value) as b.BinaryInfo;
@@ -248,7 +254,9 @@ export function groupVectorStores(
   const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || floatStages;
   const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
   const ordered = kind === "ordered";
-  if (!independent(fixed?.input ?? store.value) || !reads.size ||
+  if (interleaveInput !== undefined) reads.set(interleaveInput, 0);
+  else if (!independent(fixed?.input ?? store.value)) return 0;
+  if (!reads.size ||
       ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   if (floatStages && (roots !== 1 || loadCount !== 2)) return 0;
   if (selection === "f32-root" && (!f32Root || operations < 4)) return 0;
@@ -337,7 +345,29 @@ export function groupVectorStores(
   const nestedLeft = foldBitwise &&
     b.getExpressionId((b.getExpressionInfo(store.value) as b.BinaryInfo).left) === b.BinaryId;
   const addresses = endIndexed ? new EndIndexedAddresses(m, strides, savedCount) : undefined;
+  const serialWords = process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === "serial";
   for (let i = 0; i < width; ++i) {
+    if (interleave && i % interleave.period === 0) {
+      const wordIteration = copyAt(interleave.body, strides, i);
+      if (serialWords) {
+        bodySchedule.push(wordIteration);
+        continue;
+      }
+      const word = b.getExpressionInfo(wordIteration) as b.BlockInfo;
+      const next = copyAt(body[0], strides, i + 1);
+      const vector = b.getExpressionInfo(next) as b.StoreInfo;
+      const saved = raw._BinaryenFunctionAddVar(func, b.v128);
+      raw._BinaryenStoreSetValue(next, m.local.get(saved, b.v128));
+      // The complete-span guard permits the next iteration's load to move
+      // before either GP store. Commit outputs in their original order.
+      bodySchedule.push(word.children[0], m.local.set(saved, vector.value), ...word.children.slice(1), next);
+      ++i;
+      continue;
+    }
+    if (interleave) {
+      bodySchedule.push(copyAt(body[0], strides, i));
+      continue;
+    }
     if (ordered) {
       // The complete-span guard proves that adding the displacement
       // cannot wrap. Keep each original load/store sequence together.
@@ -486,7 +516,7 @@ export function groupVectorStores(
       lastPair = order.map(index => stores[width - pair + index]);
       if (!pipelined) bodySchedule.push(...lastPair);
     }
-  } else if (!ordered) {
+  } else if (!ordered && !interleave) {
     if (groupLoads) {
       for (let input = 0; input < loadCount; ++input)
         for (const iteration of iterationLoads) compute.push(iteration[input]);
@@ -495,7 +525,7 @@ export function groupVectorStores(
     bodySchedule.push(...compute, ...stores);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));
-  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered;
+  const counted = kind === "bitwise" || groupLoads || wordGroup || endIndexed || skipUnchanged || ordered || !!interleave;
   const groups = () => get(savedCount);
   const backedge = endIndexed
     ? [m.br(label, m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(width * 16)), b.i32))]

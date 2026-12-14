@@ -12,11 +12,14 @@ modes="plain control mixed gp hand auto"
 if [ "${AS_SIMD_ROTATE_MEMORY_SWEEP:-0}" = 1 ]; then
   modes="$modes gp-load gp-store gp-both"
 fi
+if [ "${AS_SIMD_ROTATE_PIPELINE_SWEEP:-0}" = 1 ]; then
+  modes="plain auto mixed hand serial4 serial8 pipeline4 pipeline8"
+fi
 for mode in $modes; do
   entry=index
   set --
   case "$mode" in
-    control|mixed|gp|auto|gp-*) set -- --transform ./transform;;
+    control|mixed|gp|auto|gp-*|serial*|pipeline*) set -- --transform ./transform;;
     hand) entry=hand;;
   esac
   if [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ]; then
@@ -26,9 +29,14 @@ for mode in $modes; do
     set -- "$@" --use "AS_SIMD_VARIABLE_HAND=$hand"
   fi
   if [ "$engine" = wago ]; then set -- "$@" --exportRuntime; fi
-  unset AS_SIMD_MIXED_WORD_MEMORY
+  unset AS_SIMD_MIXED_WORD_MEMORY AS_SIMD_MIXED_PIPELINE AS_SIMD_MIXED_PIPELINE_ORDER
   if [ "$mode" = auto ]; then
     unset AS_SIMD_MIXED_ROTATES
+  elif [ "${mode#pipeline}" != "$mode" ]; then
+    export AS_SIMD_MIXED_ROTATES=mixed AS_SIMD_MIXED_PIPELINE="${mode#pipeline}"
+    set -- "$@" -t "$out/$mode.wat"
+  elif [ "${mode#serial}" != "$mode" ]; then
+    export AS_SIMD_MIXED_ROTATES=mixed AS_SIMD_MIXED_PIPELINE="${mode#serial}" AS_SIMD_MIXED_PIPELINE_ORDER=serial
   elif [ "${mode#gp-}" != "$mode" ]; then
     export AS_SIMD_MIXED_ROTATES=gp AS_SIMD_MIXED_WORD_MEMORY="${mode#gp-}"
   else
@@ -49,6 +57,18 @@ for mode in $modes; do set -- "$@" "$out/$mode.wasm"; done
 node corpora/check.mjs "$@"
 if [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ]; then set -- --rotate-distances "$@"; fi
 node corpora/alu-mix/check-stores.mjs "$@"
+if [ "${AS_SIMD_ROTATE_PIPELINE_SWEEP:-0}" = 1 ]; then
+  node corpora/stream-order/traps.mjs --large-groups "$@"
+  for mode in pipeline4 pipeline8; do
+    rg -q 'loop \$[^ ]+-as-simd-mixed-pipeline' "$out/$mode.wat"
+    wasm-tools validate --features all,-relaxed-simd "$out/$mode.wasm"
+    if cmp -s "$out/$mode.wasm" "$out/serial${mode#pipeline}.wasm"; then
+      echo "$engine: $mode matches the guarded serial schedule" >&2
+      exit 1
+    fi
+  done
+  exit 0
+fi
 if cmp -s "$out/mixed.wasm" "$out/control.wasm" || cmp -s "$out/gp.wasm" "$out/mixed.wasm"; then
   echo 'Rotate schedule did not change the measured module.' >&2
   exit 1

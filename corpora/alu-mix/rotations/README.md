@@ -8,6 +8,32 @@ when the temporary shift count has no other readers. Zero-distance
 combinations, differing vector operands and live shift counts keep their
 original behavior.
 
+## Interleaving one vector with two GP words
+
+`AS_SIMD_MIXED_PIPELINE=4` or `8` starts the next SIMD iteration between
+the low and high GP computations of an eligible single-input rotate or
+multiply chain. Both outputs commit in source order. The grouped loop
+checks the complete memory spans and admits only forward-safe overlap.
+Other address relationships and out-of-bounds spans use the original
+order. `AS_SIMD_MIXED_PIPELINE_ORDER=serial` uses the same guard, loop
+count and unroll width with the SIMD iteration after both GP words.
+
+```sh
+npm run build:transform
+export AS_SIMD_ROTATE_ROOT=build/rotate-pipeline AS_SIMD_ROTATE_PIPELINE_SWEEP=1
+mkdir -p build
+git -C ../json-as show 6714ad630d129b00c2d8f9d9964daf49fd88419a:assembly/__benches__/payloads/twitter.min.json \
+  > build/twitter.min.json
+for engine in v8 jsc wago; do
+  sh corpora/alu-mix/rotations/build.sh arm64 "$engine"
+done
+sh corpora/json-as/digit-runs/build-wago.sh "$AS_SIMD_ROTATE_ROOT/wago-runner" corpora/stream-order/wago.go
+out="$AS_SIMD_ROTATE_ROOT/results"
+python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: interleaved GP and SIMD rotations' -- \
+  sh corpora/alu-mix/rotations/measure.sh arm64 build/twitter.min.json "$out" "$AS_SIMD_ROTATE_ROOT/wago-runner/wago"
+node corpora/alu-mix/rotations/report.mjs arm64 build/twitter.min.json "$out" "" wago
+```
+
 ## Byte-shuffle rotations
 
 The ARM64 V8, JavaScriptCore, and Wago profiles recognize fixed byte

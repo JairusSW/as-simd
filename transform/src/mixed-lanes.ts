@@ -154,7 +154,7 @@ export function mixedLaneStore(
   expr: number,
   allowDefaultRotates = true,
   tuneTwoInputs = false,
-): { body: number; period: number } | undefined {
+): { body: number; period: number; interleaveInput?: number } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
     store.id !== b.StoreId ||
@@ -199,6 +199,7 @@ export function mixedLaneStore(
     masks = 0,
     loads = 0;
   let inputXor = false;
+  let directInput: number | undefined;
   const defined = new Set<number>();
   function supported(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
@@ -210,6 +211,8 @@ export function mixedLaneStore(
     switch (n.id) {
       case b.LoadId: {
         const v = n as b.LoadInfo;
+        const pointer = b.getExpressionInfo(v.ptr);
+        if (!v.offset && pointer.id === b.LocalGetId) directInput = (pointer as b.LocalGetInfo).index;
         loads++;
         return (
           v.type === b.v128 &&
@@ -455,6 +458,9 @@ export function mixedLaneStore(
   // word first checks the full destination span before changing its prefix.
   return {
     period,
+    // The first statement is the low word calculation. An independent
+    // SIMD iteration may run after it when the loop proves both spans.
+    interleaveInput: period > 1 && loads === 1 && !hasVariableRotate && !foldedCountAssignment ? directInput : undefined,
     body: m.block(null, [
       // Each half starts from the original scalar state. Publish the
       // equivalent count updates after both halves have finished.

@@ -179,6 +179,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     };
     let shifts = 0, multiplies = 0, masks = 0, loads = 0;
     let inputXor = false;
+    let directInput;
     const defined = new Set();
     function supported(expr) {
         const n = b.getExpressionInfo(expr);
@@ -190,6 +191,9 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         switch (n.id) {
             case b.LoadId: {
                 const v = n;
+                const pointer = b.getExpressionInfo(v.ptr);
+                if (!v.offset && pointer.id === b.LocalGetId)
+                    directInput = pointer.index;
                 loads++;
                 return (v.type === b.v128 &&
                     v.bytes === 16 &&
@@ -416,6 +420,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const highValue = lane(store.value, true);
     return {
         period,
+        interleaveInput: period > 1 && loads === 1 && !hasVariableRotate && !foldedCountAssignment ? directInput : undefined,
         body: m.block(null, [
             ...[...countSlots].flatMap(([index, copies]) => copies.map(copy => m.local.set(copy, m.local.get(index, b.i32)))),
             m.local.set(low, lowValue),

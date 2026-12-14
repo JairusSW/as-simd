@@ -14,11 +14,16 @@ if [ "${AS_SIMD_ROTATE_MEMORY_SWEEP:-0}" = 1 ]; then
   lengths="1024 65536 1048576"
   suite=rotate-memory
 fi
+if [ "${AS_SIMD_ROTATE_PIPELINE_SWEEP:-0}" = 1 ]; then
+  lengths="65536 1048576"
+  suite=rotate-pipeline
+  round_bytes=4194304
+fi
 mkdir -p "$out"
 node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' > "$out/host.json"
 for length in $lengths; do
   suffix=
-  if [ "$suite" = rotate-memory ]; then suffix="-$length"; fi
+  if [ "$suite" != rotate-chains ]; then suffix="-$length"; fi
   for order in forward reverse; do
     for engine in node bun; do
       profile=v8
@@ -35,6 +40,9 @@ for length in $lengths; do
       fi
       if [ "${AS_SIMD_ROTATE_BYTES:-0}" = 1 ]; then
         comparisons="$comparisons plain:control hand:mixed mixed:gp"
+      fi
+      if [ "$suite" = rotate-pipeline ]; then
+        comparisons="plain:pipeline4 hand:pipeline4 auto:pipeline4 mixed:pipeline4 serial4:pipeline4 serial8:pipeline8"
       fi
       for comparison in $comparisons; do
         before=${comparison%:*}

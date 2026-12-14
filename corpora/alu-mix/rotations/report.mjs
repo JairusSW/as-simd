@@ -10,6 +10,7 @@ const root = process.env.AS_SIMD_ROTATE_ROOT ?? "build/rotate-chains";
 const files = (engine, profile) => hash(readFileSync(`${root}/${arch}-${engine}/${profile}.wasm`));
 const lines = name => readFileSync(join(directory, prefix + name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 const sweep = process.env.AS_SIMD_ROTATE_MEMORY_SWEEP === "1";
+const pipeline = process.env.AS_SIMD_ROTATE_PIPELINE_SWEEP === "1";
 const variable = process.env.AS_SIMD_ROTATE_VARIABLE === "1";
 const bytes = process.env.AS_SIMD_ROTATE_BYTES === "1";
 const revision = process.env.WAGO_STREAM_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676";
@@ -33,9 +34,14 @@ if (sweep || arch === "x64" || variable || bytes) {
   comparisons.push(["plain", "auto"], ["control", "auto"], ["hand", "auto"]);
 }
 if (bytes) comparisons.push(["plain", "control"], ["hand", "mixed"], ["mixed", "gp"]);
-for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
-  const suffix = sweep ? `-${length}` : "";
-  const sizeLabel = sweep ? [length] : [];
+if (pipeline) {
+  comparisons.splice(0, comparisons.length, ["plain", "pipeline4"], ["hand", "pipeline4"],
+    ["auto", "pipeline4"], ["mixed", "pipeline4"], ["serial4", "pipeline4"], ["serial8", "pipeline8"]);
+  profiles.splice(0, profiles.length, "plain", "hand", "auto", "mixed", "serial4", "serial8", "pipeline4", "pipeline8");
+}
+for (const length of pipeline ? [65536, 1048576] : sweep ? [1024, 65536, 1048576] : [65536]) {
+  const suffix = sweep || pipeline ? `-${length}` : "";
+  const sizeLabel = sweep || pipeline ? [length] : [];
   for (const [runtime, engine] of [["node", "v8"], ["bun", "jsc"]]) {
     for (const [before, after] of comparisons) {
       const records = orders.map(order => lines(`${runtime}-${before}-${after}-${order}${suffix}`));
@@ -44,9 +50,9 @@ for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
           const row = rows.find(r => r.name === kernel);
           assert.equal(row.inputSha256, input);
           assert.equal(row.length, length);
-          if (sweep || variable || bytes) {
+          if (sweep || variable || bytes || pipeline) {
             assert.equal(row.arch, arch);
-            assert.equal(row.callsPerRound, (variable ? 4194304 : 16777216) / length);
+            assert.equal(row.callsPerRound, (variable || pipeline ? 4194304 : 16777216) / length);
           }
           const profiles = i ? [after, before] : [before, after];
           assert.deepEqual(row.moduleSha256, profiles.map(name => files(engine, name)));
@@ -70,9 +76,9 @@ for (const length of sweep ? [1024, 65536, 1048576] : [65536]) {
           assert.equal(row.sha256, files("wago", profile));
           assert.equal(row.order, orders[i]);
           assert.equal(row.size, length);
-          if (sweep || variable || bytes) {
+          if (sweep || variable || bytes || pipeline) {
             assert.equal(row.arch, arch);
-            assert.equal(row.calls, 33554432 / length);
+            assert.equal(row.calls, (pipeline ? 4194304 : 33554432) / length);
           }
           assert.equal(row.wagoRevision, revision);
           assert.equal(median(row.samplesNS), row.medianNS);
