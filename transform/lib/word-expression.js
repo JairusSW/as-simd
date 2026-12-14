@@ -587,26 +587,33 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         allowStream;
     let windows = windowMode === "1" || windowMode === "direct" ||
         windowMode === "wide-tree" || windowMode === "wide-load";
-    const predicateCounters = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_PREDICATE_COUNTERS"] === "1";
-    let counterMin = predicateCounters;
-    const scalarDefault = packedStateDefaults || predicateCounters ? "1" :
+    const counterSetting = process.env["AS_SIMD_WORD_PREDICATE_COUNTERS"];
+    const counterDefault = counterSetting === undefined && streamArm;
+    const counterAllowed = speedBuild && !observableScratch && (counterSetting === "1" || counterDefault);
+    let counterMin = counterAllowed;
+    let hasCounter = counterSetting === "1";
+    const scalarDefault = packedStateDefaults ? "1" :
         speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
-    let scalarReads = (process.env["AS_SIMD_WORD_SCALAR_READS"] ?? scalarDefault) === "1";
+    const scalarSetting = process.env["AS_SIMD_WORD_SCALAR_READS"];
+    let scalarReadNames = (scalarSetting ?? (counterAllowed ? "1" : scalarDefault)) === "1";
+    const counterLane = (call) => laneOperation(call, injected);
     for (const statement of source.statements)
         walk(statement, (node) => {
             if (node instanceof FunctionDeclaration && node.body)
                 functions.push(node);
+            if (counterAllowed && !hasCounter && node instanceof CallExpression && counterUpdate(node, counterLane))
+                hasCounter = true;
             if ((rangePopcount || countWordMaps) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && node.name.text === "popcnt") ||
                 (node instanceof ImportStatement && (node.namespaceName?.text === "popcnt" ||
                     node.declarations?.some(decl => decl.name.text === "popcnt"))))) {
                 rangePopcount = false;
                 countWordMaps = false;
             }
-            if (scalarReads && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
+            if (scalarReadNames && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 scalarReadBuiltins.has(node.name.text)) ||
                 (node instanceof ImportStatement && (scalarReadBuiltins.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => scalarReadBuiltins.has(decl.name.text))))))
-                scalarReads = false;
+                scalarReadNames = false;
             if (counterMin && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && node.name.text === "min") ||
                 (node instanceof ImportStatement && (node.namespaceName?.text === "min" ||
                     node.declarations?.some(decl => decl.name.text === "min")))))
@@ -659,6 +666,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     if (shadowed)
         return { helpers: [], automaticWordStores: false, fusedWordMaps: false,
             privateWordScratch: false, packedStoreScratch: false };
+    const predicateCounters = counterAllowed && hasCounter;
+    const scalarReads = scalarReadNames && (scalarSetting ?? (predicateCounters ? "1" : scalarDefault)) === "1";
     const wordOffset = (expr, forFloatMemory = false) => {
         if ((!immediateOffsets && !forFloatMemory) || !(expr instanceof IntegerLiteralExpression))
             return undefined;

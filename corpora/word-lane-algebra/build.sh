@@ -37,6 +37,12 @@ if [ "$suite" = signed-bias ] || [ "$suite" = clamp-levels ] || [ "$suite" = cou
       exit 1
     fi
     case "$suite-$arch-$engine" in
+      counters-*)
+        env -u AS_SIMD_WORD_PREDICATE_COUNTERS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          "$asc" "$source" --config none --disable simd --exportRuntime -O3 --transform ./transform -o "$out/default.wasm"
+        reference=control
+        if [ "$arch" = arm64 ]; then reference=auto; fi
+        cmp "$out/default.wasm" "$out/$reference.wasm" ;;
       signed-bias-arm64-v8|signed-bias-arm64-wago|signed-bias-arm64-jsc)
         (
           unset AS_SIMD_WORD_UNIFORM_SATURATION AS_SIMD_WORD_SIGNED_SATURATION

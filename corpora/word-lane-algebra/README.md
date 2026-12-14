@@ -35,8 +35,10 @@ both operand orders, overlap and trapping spans.
 
 ### Accumulating packed predicates
 
-`AS_SIMD_WORD_PREDICATE_COUNTERS=1` fuses wrapping integer additions
-and subtractions of comparison masks in SIMD-free builds. It keeps a
+The ARM64 speed profiles for V8, JavaScriptCore, and Wago fuse wrapping
+integer additions and subtractions of comparison masks in SIMD-free
+builds. `AS_SIMD_WORD_PREDICATE_COUNTERS=0` disables this lowering, and
+`1` enables it on other SIMD-free speed profiles. The pass keeps a
 single high bit per 8-, 16-, or 32-bit lane through Boolean combinations,
 then uses guarded arithmetic to update the counters by one. Signed and
 unsigned comparisons keep their original order, including comparisons
@@ -46,7 +48,7 @@ writes can use that representation. A zero-initialized counter can use
 one ordinary word addition per half when the loop cannot increment any
 lane past its maximum. The proof covers constant trip limits and limits
 capped by the builtin `min<u32>`. Set `AS_SIMD_WORD_COUNTER_BOUNDS=0` to
-retain the carry guards while testing the rest of the opt-in pass.
+retain the carry guards while testing the rest of the pass.
 
 When an unsigned byte or halfword widening feeds only a full horizontal
 sum, the pass sums the original words directly. It keeps each partial sum
@@ -63,7 +65,23 @@ the packed sum. Its Wasm function has zero calls or global accesses.
 Plain SIMD emits 111 static instructions for that function. The oracle
 and plain SIMD match for unaligned and overlapping buffers, wraparound,
 UTF-8 accumulator flushes, and traps. Wago's output checks cover the three
-profiles at 64 KiB and 1 MiB.
+profiles at 64 KiB and 1 MiB. The timed `auto` modules match the rebuilt
+ARM64 defaults byte for byte. The AMD64 defaults match the control.
+
+At 1 MiB on M4 Max, these are input MiB/s from the previous SIMD-free
+optimizer to the new default. The final column gives the new SWAR
+throughput relative to plain SIMD for the UTF-8 kernel.
+
+| Runtime | Line breaks | Clipped PCM | Unsigned range | UTF-8 leading bytes | UTF-8 vs plain SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 7,239 → 9,638 | 7,388 → 9,854 | 5,413 → 5,953 | 147 → 16,104 | 0.41× |
+| JavaScriptCore | 8,264 → 10,713 | 8,384 → 12,222 | 6,317 → 6,755 | 175 → 19,523 | 0.46× |
+| Wago | 6,244 → 6,650 | 6,968 → 8,338 | 4,066 → 5,273 | 120 → 13,866 | 0.49× |
+
+Plain SIMD led all four kernels. JavaScript rates versus plain SIMD come
+from separate direct pairs. The host ran on AC with background VM and
+desktop activity. [Verified rates](results/arm64-predicate-counters.jsonl),
+[raw samples and host snapshots](results/arm64-predicate-counters.tar.gz).
 
 ```sh
 node transform/__tests__/word-predicate-counters.test.mjs
