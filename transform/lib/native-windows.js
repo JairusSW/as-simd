@@ -93,6 +93,8 @@ export function nativeWindowSchedule(speedBuild) {
             rowLayouts.push("rows-gradient2");
         if (armWago && speedBuild)
             rowLayouts.push("horizontal-gradient4");
+        if (target === "arm64" && engine === "v8" && speedBuild)
+            rowLayouts.push("horizontal-gradient-preload4");
     }
     return {
         layout, minimum: minimumOverride ?? cutoff,

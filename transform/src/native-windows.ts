@@ -90,6 +90,7 @@ export function nativeWindowSchedule(speedBuild: boolean) {
       rowLayouts.push(armWago ? "rows-tree4-index" : "rows-tree4");
     if (engine === "wago") rowLayouts.push("rows-gradient2");
     if (armWago && speedBuild) rowLayouts.push("horizontal-gradient4");
+    if (target === "arm64" && engine === "v8" && speedBuild) rowLayouts.push("horizontal-gradient-preload4");
   }
   return {
     layout, minimum: minimumOverride ?? cutoff,
@@ -344,7 +345,7 @@ export function reuseNativeWindows(
         for (let i = 0; i < width; i++) steps.push(...inputs(i, slots[0]), output(i, slots[0]));
       }
       // Replay the last iteration in the original loop. Its vector tees
-      // can be read by the caller after the loop.
+      // can be read by code after the loop.
       return finish(steps, [], width + 1);
     }
     const columns = Array.from({ length: width + 1 }, () => slot(b.v128));

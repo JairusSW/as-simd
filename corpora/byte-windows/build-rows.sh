@@ -50,7 +50,11 @@ for target in "$@"; do
     if [ "$engine" = wago ]; then default=rows-gradient2; else default=; fi
   fi
   if [ "$suite" = rows-gradient-horizontal ]; then
-    if [ "$target" = arm64-wago ]; then default=horizontal-gradient4; else default=; fi
+    case "$target" in
+      arm64-v8) default=horizontal-gradient-preload4 ;;
+      arm64-wago) default=horizontal-gradient4 ;;
+      *) default= ;;
+    esac
   fi
   if [ -n "$default" ]; then profiles="$profiles default"; fi
   for profile in $profiles; do
