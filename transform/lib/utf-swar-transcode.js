@@ -78,7 +78,19 @@ function encodeDispatch(): void {
   }
 }
 `;
-const bmp = disjoint + `
+const tripletPair32 = `
+  const lanes = (word & 0xffff) | ((word & 0xffff0000) << 16);
+  const bytes = 0x008080e0008080e0 | ((lanes >> 12) & 0x0000000f0000000f) |
+    ((lanes << 2) & 0x00003f0000003f00) | ((lanes << 16) & 0x003f0000003f0000);
+  return (bytes & 0xffffff) | ((bytes >> 8) & 0xffffff000000);
+`;
+const tripletPair24 = `
+  // The 24-bit lane spacing already matches the memory layout of both triplets.
+  const lanes = (word & 0xffff) | ((word & 0xffff0000) << 8);
+  return 0x8080e08080e0 | ((lanes >> 12) & 0x00000f00000f) |
+    ((lanes << 2) & 0x003f00003f00) | ((lanes << 16) & 0x3f00003f0000);
+`;
+const bmp = (entry) => disjoint + `
 @inline function __asSimdUtfDecodeTripletPair(word: u64): u64 {
   if ((word & 0xc0c0f0c0c0f0) != 0x8080e08080e0) return ~<u64>0;
   // Separate two packed triplets into 32-bit lanes.
@@ -113,10 +125,7 @@ function __asSimdUtfDecodeTriplets(src: usize, len: i32, dst: usize, a: u64, b: 
 }
 
 @inline function __asSimdUtfEncodeTripletPair(word: u64): u64 {
-  const lanes = (word & 0xffff) | ((word & 0xffff0000) << 16);
-  const bytes = 0x008080e0008080e0 | ((lanes >> 12) & 0x0000000f0000000f) |
-    ((lanes << 2) & 0x00003f0000003f00) | ((lanes << 16) & 0x003f0000003f0000);
-  return (bytes & 0xffffff) | ((bytes >> 8) & 0xffffff000000);
+${entry ? tripletPair24 : tripletPair32}
 }
 
 function __asSimdUtfEncodeTriplets(src: usize, len: i32, dst: usize, a: u64, b: u64): i32 {
@@ -165,11 +174,46 @@ function encodeDispatch(): void {
   }
 }
 `;
-function firstLoop(source, name) {
-    const declaration = source.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === name);
-    if (!(declaration instanceof FunctionDeclaration) || !(declaration.body instanceof BlockStatement))
-        return;
-    const loop = declaration.body.statements.find(stmt => stmt instanceof WhileStatement);
+const bmpEntry = `
+function __asSimdUtfOrdinaryDecode(src: usize, len: i32, dst: usize): i32 { return 0; }
+function __asSimdUtfOrdinaryEncode(src: usize, len: i32, dst: usize): i32 { return 0; }
+
+function decodeEntry(src: usize, len: i32, dst: usize): i32 {
+  // At these lengths the ordinary loop already reads this word before writing.
+  if (len >= 32 && len <= 0x3fffffff) {
+    const first = load<u64>(src);
+    if ((first & 0xf0) == 0xe0 && __asSimdUtfDisjoint(src, <u64>len, dst, <u64>len * 2)) {
+      const consumed = __asSimdUtfDecodeTriplets(src, len, dst, first, load<u64>(src, 8));
+      if (consumed != 0) {
+        const units = consumed / 3;
+        const tail = __asSimdUtfOrdinaryDecode(src + <usize>consumed, len - consumed, dst + (<usize>units << 1));
+        return tail < 0 ? -1 : units + tail;
+      }
+    }
+  }
+  return __asSimdUtfOrdinaryDecode(src, len, dst);
+}
+
+function encodeEntry(src: usize, len: i32, dst: usize): i32 {
+  // Keep the full output representable as a signed byte count.
+  if (len >= 16 && len <= 0x2aaaaaaa) {
+    const first = load<u64>(src);
+    const classes = first & 0xf800f800f800f800;
+    if (!__asSimdUtfEmptyHalfword(classes) && !__asSimdUtfEmptyHalfword(classes ^ 0xd800d800d800d800) &&
+        __asSimdUtfDisjoint(src, <u64>len * 2, dst, <u64>len * 3)) {
+      const units = __asSimdUtfEncodeTriplets(src, len, dst, first, load<u64>(src, 8));
+      if (units != 0) {
+        const bytes = units * 3;
+        const tail = __asSimdUtfOrdinaryEncode(src + (<usize>units << 1), len - units, dst + <usize>bytes);
+        return tail < 0 ? -1 : bytes + tail;
+      }
+    }
+  }
+  return __asSimdUtfOrdinaryEncode(src, len, dst);
+}
+`;
+function firstLoop(body) {
+    const loop = body.statements.find(stmt => stmt instanceof WhileStatement);
     if (loop instanceof WhileStatement && loop.body instanceof BlockStatement)
         return loop.body;
     return undefined;
@@ -181,17 +225,18 @@ export function scheduleUtfSwarTranscode(parser, mode) {
             return false;
     }
     const owner = parser.sources.find(source => source.internalPath === path + "utf8_swar");
-    const decode = firstLoop(owner, "utf8_to_utf16le_swar");
-    const encode = firstLoop(owner, "utf16le_to_utf8_swar");
-    if (!decode || !encode)
+    const find = (name) => owner.statements.find((stmt) => stmt instanceof FunctionDeclaration && stmt.name.text === name);
+    const decode = find("utf8_to_utf16le_swar"), encode = find("utf16le_to_utf8_swar");
+    if (!(decode?.body instanceof BlockStatement) || !(encode?.body instanceof BlockStatement))
         return false;
     const previous = parser.currentSource;
-    const helpers = mode === "bmp" ? bmp : supplementary;
+    const entry = mode === "bmp-entry";
+    const helpers = mode === "supplementary" ? supplementary : bmp(entry) + (entry ? bmpEntry : "");
     const tokenizer = new Tokenizer(new Source(0, owner.normalizedPath, helpers));
     const declarations = [];
     parser.currentSource = owner;
     try {
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < (entry ? 12 : 8); i++) {
             const declaration = parser.parseTopLevelStatement(tokenizer);
             if (!(declaration instanceof FunctionDeclaration))
                 return false;
@@ -201,12 +246,24 @@ export function scheduleUtfSwarTranscode(parser, mode) {
     finally {
         parser.currentSource = previous;
     }
+    if (entry) {
+        const [, , , , , , , , ordinaryDecode, ordinaryEncode, decodeEntry, encodeEntry] = declarations;
+        if (!(decodeEntry.body instanceof BlockStatement) || !(encodeEntry.body instanceof BlockStatement))
+            return false;
+        ordinaryDecode.body = decode.body;
+        ordinaryEncode.body = encode.body;
+        decode.body = decodeEntry.body;
+        encode.body = encodeEntry.body;
+        owner.statements.push(...declarations.slice(0, 6), ordinaryDecode, ordinaryEncode);
+        return true;
+    }
     const decodeDispatch = declarations[6].body;
     const encodeDispatch = declarations[7].body;
-    if (!(decodeDispatch instanceof BlockStatement) || !(encodeDispatch instanceof BlockStatement))
+    const decodeLoop = firstLoop(decode.body), encodeLoop = firstLoop(encode.body);
+    if (!(decodeDispatch instanceof BlockStatement) || !(encodeDispatch instanceof BlockStatement) || !decodeLoop || !encodeLoop)
         return false;
-    decode.statements.splice(4, 0, ...decodeDispatch.statements);
-    encode.statements.splice(5, 0, ...encodeDispatch.statements);
+    decodeLoop.statements.splice(4, 0, ...decodeDispatch.statements);
+    encodeLoop.statements.splice(5, 0, ...encodeDispatch.statements);
     owner.statements.push(...declarations.slice(0, 6));
     return true;
 }

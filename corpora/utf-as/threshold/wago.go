@@ -75,7 +75,8 @@ func main() {
 	}
 
 	batch := os.Getenv("UTF_BENCH_NATIVE_BATCH")
-	swarBMP := batch == "scalar-bmp"
+	swarBMPEntry := batch == "scalar-bmp-entry"
+	swarBMP := batch == "scalar-bmp" || swarBMPEntry
 	encodeOnly := batch == "encode" || batch == "encode-masks" || batch == "encode-hybrid" || batch == "encode-two"
 	batched := batch == "1" || batch == "decode" || encodeOnly || swarBMP
 	inputs := []fixture{
@@ -124,6 +125,9 @@ func main() {
 		inputs = append(inputs, fixture{"Chinese HTML", input})
 		if (encodeOnly && batch != "encode-hybrid") || swarBMP {
 			inputs = append(inputs, fixture{"Three-byte BMP", []byte(strings.Repeat("世界漢字中文東京京都。", 1024))})
+		}
+		if swarBMPEntry {
+			inputs = append(inputs, fixture{"Three-byte after ASCII", []byte(strings.Repeat("English heading. ", 256) + strings.Repeat("世界漢字中文東京京都。", 1024))})
 		}
 		if batch == "encode-masks" || batch == "encode-two" || swarBMP {
 			inputs = append(inputs, fixture{"Mixed BMP widths", []byte(strings.Repeat("a世Жéb界ø語", 1024))})

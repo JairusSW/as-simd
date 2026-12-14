@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-const bmp = process.argv.includes("--bmp");
+const entry = process.argv.includes("--bmp-entry");
+const bmp = entry || process.argv.includes("--bmp");
 const files = bmp ? ["scalar-control", "scalar-packed", "scalar-bmp"] : ["scalar-control-v8", "scalar-packed-v8"];
+if (entry) files.push("scalar-bmp-entry");
 const binaries = files.map(name => readFileSync(`${root}/${name}.wasm`));
 assert.equal(new Set(binaries.map(binary => binary.toString("base64"))).size, files.length);
 const engines = await Promise.all(binaries.map(async binary => {

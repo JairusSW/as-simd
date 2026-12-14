@@ -7,7 +7,8 @@ import { twoByteProfiles } from "./two-byte-profiles.mjs";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
-const swarBmp = process.argv.includes("--swar-bmp");
+const swarBmpEntry = process.argv.includes("--swar-bmp-entry");
+const swarBmp = swarBmpEntry || process.argv.includes("--swar-bmp");
 const scalar = swarBmp || process.argv.includes("--scalar-transcode");
 const hybrid = process.argv.includes("--encode-hybrid");
 const sampled = process.argv.includes("--encode-entry-sampled");
@@ -42,6 +43,7 @@ const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   bmp ? ["stock", "bmp-control-wago", "bmp-hand", "bmp-auto-wago"] :
   ["stock", "default-wago", "supplementary-1-wago", "supplementary-entry-wago", "supplementary-fields-wago"];
 if (split) profiles.push("group-pair-mixed-wago", "group-pair-interleave-wago");
+if (swarBmpEntry) profiles.push("scalar-bmp-entry");
 if (encodeMasks) profiles.push("bmp-mask-hand", "bmp-mask-wago", "bmp-mask-pack-wago");
 if (bmpGroups) profiles.push("bmp-shipping-wago", "bmp-pair-wago", "bmp-quad-wago");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -57,7 +59,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, swarBmp ? 20 : two ? 10 : encodeMasks || fields || probes ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
+assert.equal(expected.size, swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : encodeMasks || fields || probes ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

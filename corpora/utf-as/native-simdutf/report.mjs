@@ -22,7 +22,8 @@ const bmp = two || probes || fields || encodeMasks || process.argv.includes("--e
 const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
-const swarBmp = process.argv.includes("--swar-bmp");
+const swarBmpEntry = process.argv.includes("--swar-bmp-entry");
+const swarBmp = swarBmpEntry || process.argv.includes("--swar-bmp");
 const scalar = swarBmp || process.argv.includes("--scalar-transcode");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
@@ -31,6 +32,7 @@ assert.ok([encodeOnly, supplementary, gates, groups, scalar].filter(Boolean).len
 const names = ["simdutf validated", "simdutf valid input", "stock utf-as", scalar ? "SWAR utf-as" : "optimized utf-as"];
 if (scalar) names.push("Packed SWAR");
 if (swarBmp) names.push("Packed BMP");
+if (swarBmpEntry) names.push("Packed BMP entry");
 if (two) names.push(...two.modes);
 else if (probes) names.push("Lazy surrogate mask", "Reused ASCII mask");
 else if (fields) names.push("Handwritten fields", "Automatic fields");
@@ -53,6 +55,7 @@ const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
 if (decodeOnly || scalar || hybrid || leading) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
 if (bmp || swarBmp) fixtures.push("Three-byte BMP");
+if (swarBmpEntry) fixtures.push("Three-byte after ASCII");
 if (encodeMasks || fields || probes || two || swarBmp) fixtures.push("Mixed BMP widths");
 if (two) fixtures.push("Two-byte text", "Two-byte after ASCII", "Russian HTML");
 const directions = decodeOnly ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
@@ -84,7 +87,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
   if (swarBmp || hybrid || two || probes || leading) {
     const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
     const files = swarBmp ? { stockSha256: "stock", optimizedSha256: "scalar-control", packedSwarSha256: "scalar-packed",
-      packedBmpSha256: "scalar-bmp" } :
+      packedBmpSha256: "scalar-bmp", ...(swarBmpEntry && { packedBmpEntrySha256: "scalar-bmp-entry" }) } :
       leading ? { stockSha256: "stock", optimizedSha256: `leading-default-${engine}` } :
       two ? { stockSha256: "stock", optimizedSha256: `encode-two-control-${engine}` } :
       probes ? { stockSha256: "stock", optimizedSha256: `encode-probes-control-${engine}` } : {
@@ -131,7 +134,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
         const [row] = matching;
         assert.equal(row.engine, runtime);
         for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256", "halfwordSha256",
-          "groupSha256", "packedSwarSha256", "packedBmpSha256", "hybridSha256", "hybridMultiplySha256", "nativeSha256", "nativeBackend", "bytes", "count"])
+          "groupSha256", "packedSwarSha256", "packedBmpSha256", "packedBmpEntrySha256", "hybridSha256", "hybridMultiplySha256", "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
         assert.deepEqual(row.gateSha256, reference.gateSha256);
         assert.deepEqual(row.splitSha256, reference.splitSha256);
