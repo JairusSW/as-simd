@@ -113,6 +113,63 @@ and the corresponding output directory when measuring. Use
 `AS_SIMD_ADLER_SCAN_GROUPS=0` to disable grouping, or `1` to test it
 on another profile.
 
+### Keep the weighted terms in halfwords through the group
+
+`AS_SIMD_ADLER_NARROW_REDUCTIONS=1` keeps SIMD byte-pair sums and
+weighted terms in unsigned 16-bit lanes until the end of a safe slice
+batch. For each lane the transform bounds the largest weighted term
+from the original byte positions. It starts a new batch before an
+addition could carry out of that lane. The ordinary sums need one
+widening step for all SIMD slices in the group.
+The setting applies to the strict SIMD path with paired weights. On
+profiles that use the older weights, select `AS_SIMD_ADLER_PAIR_WEIGHTS=1`
+to try it.
+
+In the 64-byte mixed loop this reduces the widening pairwise sums from
+six to two. Three halfword multiplies take the place of three widening
+dot products. The GP slice keeps the same two word loads and arithmetic,
+and the encoder reuses each load for the copy. The four-vector build
+uses three widening pairwise sums instead of eight because its weighted
+terms need two batches. Both builds retain the previous 32-bit running
+accumulators, checksum chunking, and tail handling.
+
+At 1 MiB on M4 Max, the new ARM64 defaults produced these input rates.
+Parentheses show the paired speedup against the same SIMD/GP layout
+with the previous widening. Wago also reached 1.33× its old default on
+both the encoder and read-only checksum.
+
+| Runtime | Default layout | Complete zlib encoder, MiB/s | Adler-32 scan, MiB/s |
+| --- | --- | ---: | ---: |
+| V8 | Four SIMD slices | 23,629 (1.12×) | 29,066 (1.24×) |
+| JavaScriptCore | Three SIMD slices and one GP slice | 36,059 (1.25×) | 43,307 (1.44×) |
+| Wago | Four SIMD slices | 16,642 (1.12×) | 19,915 (1.15×) |
+
+JavaScriptCore's direct narrow mixed versus narrow all-SIMD pair reached
+1.26× for encoding and 1.29× for the checksum. Against the conventional
+SIMD fixture, its mixed schedule reached about 3.16× for the encoder
+and 2.57× for the checksum by the ratio of measured throughputs. V8 and
+Wago favored the narrow all-SIMD schedule in both workloads and at both
+sizes. The host was on AC power with a VM and desktop activity.
+
+The default builds reproduce all three selected binaries byte for byte.
+`AS_SIMD_ADLER_NARROW_REDUCTIONS=0` restores the previous default layout
+and widening. The build checks byte weights, wrapping seeds, all-255
+input, overlap, and preceding writes on traps against the original
+loops and Node zlib. Wago also checked both complete workloads at
+1 MiB. The five 24-program cohort modules rebuilt byte for byte.
+[Raw samples and module hashes](narrow-reduction-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+out=build/adler-narrow-reductions
+sh corpora/zlib/build-narrow-reductions.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go
+export AS_SIMD_HALFWORD_SUITE=adler-narrow-reductions
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Adler checksum widening' -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out/results" "$out/runner/wago" 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
+```
+
 ## Reproduce
 
 Use the [pinned compiler and Twitter payload](../README.md#build-the-24-standalone-programs)
