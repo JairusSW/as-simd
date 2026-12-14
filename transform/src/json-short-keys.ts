@@ -30,38 +30,8 @@ function __asSimdShortJsonKey(): void {
 }
 `;
 
-const grouped = `
-function __asSimdGroupedJsonKey(): usize {
-  if (JSON_MODE != JSONMode.NAIVE && ptr + 64 <= end) {
-    let units = 32;
-    // A word may read past the first event. Keeping all 64 source bytes
-    // on the initial load's page preserves the scalar path's trap order.
-    if (JSON_MODE == JSONMode.SIMD && JSON_STRICT && (ptr & 65535) <= 65472) {
-      if (isCursorKeyEvent<Table>(load<u16>(ptr))) return ptr;
-      if (isCursorKeyEvent<Table>(load<u16>(ptr, 2))) return ptr + 2;
-      units -= 2;
-      ptr += 4;
-      for (; units >= 4; units -= 4) {
-        const word = load<u64>(ptr);
-        const events = <u32>isCursorKeyEvent<Table>(<u16>word) |
-          (<u32>isCursorKeyEvent<Table>(<u16>(word >> 16)) << 1) |
-          (<u32>isCursorKeyEvent<Table>(<u16>(word >> 32)) << 2) |
-          (<u32>isCursorKeyEvent<Table>(<u16>(word >> 48)) << 3);
-        if (events) return ptr + (<usize>ctz(events) << 1);
-        ptr += 8;
-      }
-    }
-    while (units-- > 0) {
-      if (isCursorKeyEvent<Table>(load<u16>(ptr))) return ptr;
-      ptr += 2;
-    }
-  }
-  return plainStringEnd(ptr, end);
-}
-`;
-
-/** Group key scans while preserving the original event table and cursor. */
-export function scheduleJsonShortKeys(parser: Parser, mode: "short" | "words" = "short"): boolean {
+/** Recognize two common key lengths without changing event-table semantics. */
+export function scheduleJsonShortKeys(parser: Parser): boolean {
   for (const owner of parser.sources) {
     if (!owner.normalizedPath.endsWith("/assembly/deserialize/cursor.ts")) continue;
     const functions = new Map(owner.statements
@@ -71,16 +41,15 @@ export function scheduleJsonShortKeys(parser: Parser, mode: "short" | "words" = 
       const fn = functions.get(name);
       return fn && createHash("sha256").update(ASTBuilder.build(fn)).digest("hex") === signature;
     })) continue;
-    const target = functions.get(mode === "words" ? "plainKeyEnd" : "skipCursorPlainKeyAndColon")!;
+    const target = functions.get("skipCursorPlainKeyAndColon")!;
     if (!(target.body instanceof BlockStatement)) return false;
     const previous = parser.currentSource;
     parser.currentSource = owner;
     try {
-      const source = new Source(SourceKind.User, owner.normalizedPath, mode === "words" ? grouped : probe);
+      const source = new Source(SourceKind.User, owner.normalizedPath, probe);
       const fragment = parser.parseTopLevelStatement(new Tokenizer(source));
       if (!(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement)) return false;
-      if (mode === "words") target.body = fragment.body;
-      else target.body.statements.unshift(...fragment.body.statements);
+      target.body.statements.unshift(...fragment.body.statements);
       return true;
     } finally {
       parser.currentSource = previous;

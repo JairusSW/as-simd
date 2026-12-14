@@ -5,8 +5,7 @@ import { resolve } from "node:path";
 
 const out = resolve("build/json-short-keys/check");
 const checkout = resolve(process.env.JSON_AS_DIR ?? "../json-as");
-const words = process.argv.includes("--words");
-const revision = words ? "4bbe5d86a339419289c652954e5c192b98e537f6" : "05a114f0f7223ee59513ea6c56a856933496fa58";
+const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
 mkdirSync(out, { recursive: true });
 const sources = execFileSync("git", ["-C", checkout, "ls-tree", "--name-only", revision + ":assembly"], {
   encoding: "utf8",
@@ -30,7 +29,7 @@ export function setKeyEvent(code: u16, value: u8): void {
 `);
 writeFileSync(out + "/entry.ts", 'export { testKey, setKeyEvent } from "./assembly/deserialize/cursor";\n');
 const variants = [];
-for (const mode of ["0", words ? "words" : "1"]) {
+for (const mode of ["0", "1"]) {
   const path = out + "/" + mode;
   execFileSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
     "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", path + ".wasm",
@@ -82,20 +81,5 @@ for (const code of [34, 97, 0x91d1, 0]) {
   for (const key of [[97], [97, 98], [0x91d1], [0], [97, 0], [97, 0x91d1]])
     check([34, ...key, 34, 58, 48]);
   for (const { api } of variants) api.setKeyEvent(code, old);
-}
-if (words) {
-  for (let length = 0; length <= 68; length++) {
-    for (const offset of [0, 1, 13, 65456, 65468, 65469, 65472, 65473, 65531]) {
-      const key = new Array(length).fill(97);
-      for (const code of [0x91d1, 0, 34, 92]) {
-        const position = length >> 1;
-        check([34, ...key.slice(0, position), code, ...key.slice(position), 34, 58, 48], offset,
-          Math.max(69, 2 * length + 8));
-      }
-    }
-  }
-  for (const { api } of variants) api.setKeyEvent(0x91d1, 1);
-  for (let length = 0; length < 34; length++)
-    check([34, ...new Array(length).fill(97), 0x91d1, 34, 58, 48], 13, 2 * length + 81);
 }
 console.log("Short-key probes matched every UTF-16 lane value, table mutations, and page boundaries.");

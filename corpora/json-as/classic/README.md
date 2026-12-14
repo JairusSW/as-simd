@@ -52,6 +52,10 @@ as-simd control, Wago gained 5.7% on OTFCC parse and 7.2% on Poet
 minified validation. Aggregate parse stayed near parity and the
 probe remains opt-in. [Short-key comparison](../short-keys).
 
+A follow-up packed the strict key scanner's event checks on json-as main
+`4bbe5d86`. Across all 16 layouts, aggregate validation fell 19–22%
+across the three runtimes despite smaller Wasm. [Grouped key checks](../short-keys#grouping-strict-key-event-checks).
+
 ### Wago correctness follow-up
 
 Both failures reproduced in the baseline module built without as-simd.
