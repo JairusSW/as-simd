@@ -122,6 +122,11 @@ including the sign of zero, and checks the NaN class for NaN results.
 The same Wago fixture checks all 25 ordered MX format pairs on multiple
 blocks, a NaN scale on either operand, cancellation across products
 outside FP32 range, and signed infinity when the final dot overflows.
+Fixed powers-of-two dot cases check the FP32 rounding after FP64 block
+accumulation for every pair. They include signed underflow to zero,
+two half-subnormals that sum to one subnormal, ties at the subnormal/normal
+boundary, overflow at the halfway point, and a subnormal that survives
+cancellation of two products outside FP32 range.
 It also checks private FP8 NaNs and infinities in mixed-format dots
 with finite scales, including infinity multiplied by zero.
 

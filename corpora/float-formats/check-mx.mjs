@@ -127,8 +127,9 @@ for (const path of paths) {
       scales: Buffer.from(scales).toString("base64"),
     });
   }
-  function checkDot(blocks, leftFormat, rightFormat, want) {
-    assert.equal(api.dotMX(a, aScales, b, bScales, blocks, leftFormat, rightFormat), want);
+  function checkDot(blocks, leftFormat, rightFormat, want, context = "") {
+    assert.equal(api.dotMX(a, aScales, b, bScales, blocks, leftFormat, rightFormat), want,
+      `dotMX format ${leftFormat} × ${rightFormat}, ${blocks} blocks ${context}`);
     if (!vectorPath) return;
     const parts = [
       raw.subarray(a, a + blocks * 4 * formats[leftFormat].width),
@@ -351,6 +352,39 @@ for (const path of paths) {
     raw[aScales + 1] = leftScales[1];
     raw[bScales + 2] = 255;
     checkDot(leftScales.length, i, j, NaN);
+  }
+
+  // MX 1.1 §6.2 leaves precision open. Pin our FP64 accumulation and
+  // final binary32 rounding using one exact signed power of two per block.
+  const least = 2 ** -149;
+  const normal = 2 ** -126;
+  const largest = 2 ** 128 - 2 ** 104;
+  const roundingCases = [
+    [[[1, -150]], 0],
+    [[[-1, -150]], -0],
+    [[[1, -150], [1, -150]], least],
+    [[[1, -149], [1, -150]], 2 * least],
+    [[[1, -126], [-1, -150]], normal],
+    [[[1, -126], [-1, -149], [-1, -150]], normal - 2 * least],
+    [[[1, 128], [-1, 104], [1, 102]], largest],
+    [[[1, 128], [-1, 103]], Infinity],
+    [[[-1, 128], [1, 103]], -Infinity],
+    [[[1, 254], [-1, 254], [1, -149]], least],
+  ];
+  for (const [i, aFormat] of formats.entries()) for (const [j, bFormat] of formats.entries()) {
+    const lhs = new Array(32).fill(0), rhs = new Array(32).fill(0);
+    lhs[31] = aFormat.bias << aFormat.mant;
+    for (const [terms, want] of roundingCases) {
+      for (const [block, [sign, exponent]] of terms.entries()) {
+        rhs[31] = (bFormat.bias << bFormat.mant) | (sign < 0 ? signBit(bFormat) : 0);
+        raw.set(pack(lhs, aFormat.width), a + block * 4 * aFormat.width);
+        raw.set(pack(rhs, bFormat.width), b + block * 4 * bFormat.width);
+        const leftExponent = Math.floor(exponent / 2);
+        raw[aScales + block] = leftExponent + 127;
+        raw[bScales + block] = exponent - leftExponent + 127;
+      }
+      checkDot(terms.length, i, j, want, `with signed powers ${JSON.stringify(terms)}`);
+    }
   }
 
   // A finite UE8M0 scale leaves a private FP8 NaN or infinity intact.
