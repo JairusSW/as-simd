@@ -1731,6 +1731,54 @@ To select a mixed schedule directly, use `AS_SIMD_CRC_MIXED=gp` or
 `flac/crc-mixed-results/samples.tar.gz` and pass the result directory
 for the corresponding sample width to the reporter.
 
+#### One-pass verbatim PCM16 copy and CRC
+
+The transform recognizes the corpus encoder's verified source shape.
+It uses the first four samples as a quick probe for a nonzero low
+bit, which proves the frame does not have wasted bits. After checking
+bounds, overlap, and the mutable CRC table, it computes the checksum
+of the nine-byte frame prefix. Each payload vector then feeds the
+byte-swapped store and the striped CRC from the same load. Frames
+that fail the probe or guard use the existing encoder.
+
+| Runtime | 2,000 samples, previous → fused | 32,768 samples, previous → fused |
+| --- | ---: | ---: |
+| V8 | 7,053 → 10,080 MiB/s (1.43×) | 7,662 → 11,681 MiB/s (1.52×) |
+| JavaScriptCore | 7,280 → 10,429 MiB/s (1.43×) | 7,462 → 11,741 MiB/s (1.57×) |
+| Wago | 3,812 → 2,602 MiB/s (0.68×) | 5,455 → 3,297 MiB/s (0.60×) |
+
+ARM64 V8 and JavaScriptCore speed builds select the fused path.
+Wago keeps the separate passes. The 12-bit input retains the
+original packing path. Its JavaScript comparisons were within 1.3%.
+The host was on AC with background VM and indexing activity.
+
+FFmpeg verified decoded PCM, and differential checks cover mutable
+CRC tables, overlaps in either direction, late odd samples, and
+writes before a trap. The build also checks a changed encoder
+declaration and compares the automatic binaries with the timed
+handwritten builds byte for byte.
+[Raw samples, host snapshots, and module hashes](flac/crc-copy-results).
+
+```sh
+npm run build:transform
+root=build/flac-pack-crc-copy
+export AS_SIMD_FLAC_CRC_EXPERIMENT=copy AS_SIMD_HALFWORD_SUITE=flac-pack-crc-copy
+sh corpora/flac/build-crc-lazy.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: fused FLAC copy and CRC' -- sh -ec '
+  for bits in 12 16; do
+    sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/wago-runner/wago" 4000 65536
+  done
+' sh "$root"
+for bits in 12 16; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
+Use `AS_SIMD_FLAC_COPY_CRC=0` to retain separate passes in an ARM64
+JavaScript build. For replay, extract `flac/crc-copy-results/samples.tar.gz`
+and pass its `results-12` or `results-16` directory to the reporter.
+
 #### Packing 12-bit verbatim FLAC samples
 
 The ARM64 transform recognizes the scalar shift-and-store bit writer.

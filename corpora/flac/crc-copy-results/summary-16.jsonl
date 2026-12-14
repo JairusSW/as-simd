@@ -1,0 +1,8 @@
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"jsc","size":4000,"profile":"hand","kernel":"encodePackedFrame","baseline":7279.583468350926,"rate":10429.26457351038}
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"jsc","size":65536,"profile":"hand","kernel":"encodePackedFrame","baseline":7461.905433767758,"rate":11741.097160850675}
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"v8","size":4000,"profile":"hand","kernel":"encodePackedFrame","baseline":7052.504255393672,"rate":10079.897722272923}
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"v8","size":65536,"profile":"hand","kernel":"encodePackedFrame","baseline":7662.305474427076,"rate":11680.725493666823}
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"wago","size":4000,"profile":"control","kernel":"encodePackedFrame","rate":3812.353177571578}
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"wago","size":4000,"profile":"hand","kernel":"encodePackedFrame","rate":2602.4222536948378}
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"wago","size":65536,"profile":"control","kernel":"encodePackedFrame","rate":5455.371518480252}
+{"arch":"arm64","suite":"flac-pack-crc-copy","engine":"wago","size":65536,"profile":"hand","kernel":"encodePackedFrame","rate":3297.4094996575445}
