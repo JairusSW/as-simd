@@ -90,27 +90,41 @@ function vectorInputs(value: number, closeTemporaries?: CloseTemporaries,
   return { loads, reads, temporaries, variableRotate };
 }
 
-function scale(expr: number, index: number): boolean {
+function scale(expr: number, index: number, shiftBy = 4): boolean {
   const shift = binary(expr, b.ShlInt32);
-  return !!shift && local(shift.left) === index && constant(shift.right, 4);
+  return !!shift && local(shift.left) === index && constant(shift.right, shiftBy);
 }
 
-function mapAddress(ptr: number, index: number, sharedOffset?: number) {
+function mapAddress(ptr: number, index: number, sharedOffset?: number, shiftBy = 4) {
   const address = binary(ptr, b.AddInt32);
   if (!address) return;
   for (const [base, delta] of [[address.left, address.right], [address.right, address.left]]) {
     const pointer = local(base);
     if (pointer === undefined) continue;
-    if (scale(delta, index) || (sharedOffset !== undefined && local(delta) === sharedOffset)) return { pointer };
+    if (scale(delta, index, shiftBy) || (sharedOffset !== undefined && local(delta) === sharedOffset)) return { pointer };
     const offset = node<b.LocalSetInfo>(delta, b.LocalSetId);
-    if (sharedOffset === undefined && offset?.isTee && scale(offset.value, index))
+    if (sharedOffset === undefined && offset?.isTee && scale(offset.value, index, shiftBy))
       return { pointer, offset: offset.index };
   }
   return undefined;
 }
 
+function packedMapInput(loads: readonly b.LoadInfo[], index: number) {
+  const shift = loads.length === 2 ? 5 : loads.length === 4 ? 6 : 0;
+  if (!shift || loads.some((load, i) => load.offset !== i * 16)) return;
+  const tee = node<b.LocalSetInfo>(loads[0].ptr, b.LocalSetId);
+  const address = mapAddress(tee?.isTee ? tee.value : loads[0].ptr, index, undefined, shift);
+  if (!address || address.offset !== undefined) return;
+  for (const load of loads.slice(1)) {
+    if (tee?.isTee && local(load.ptr) === tee.index) continue;
+    const same = mapAddress(load.ptr, index, undefined, shift);
+    if (same?.pointer !== address.pointer || same.offset !== undefined) return;
+  }
+  return { source: address.pointer, shift, baseLocal: tee?.isTee ? tee.index : undefined };
+}
+
 function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries, runtimeInputs?: boolean,
-                 maxLoadOffset = 0) {
+                 maxLoadOffset = 0, packed = false) {
   const loop = countedLoop(init, expr, true);
   if (!loop) return;
   const { write, index } = loop;
@@ -122,13 +136,19 @@ function mapLoop(init: number, expr: number, closeTemporaries?: CloseTemporaries
   const inputs = vectorInputs(store.value, closeTemporaries, runtimeInputs, maxLoadOffset);
   if (!inputs) return;
   const sources: number[] = [];
+  const packedInput = packed ? packedMapInput(inputs.loads, index) : undefined;
+  if (packed && !packedInput) return;
   for (const load of inputs.loads) {
+    if (packedInput) {
+      sources.push(packedInput.source);
+      continue;
+    }
     const read = mapAddress(load.ptr, index, offset);
     if (!read || read.offset !== undefined) return;
     sources.push(read.pointer);
   }
   const dstReads = sources.filter(src => src === dst).length;
-  return { ...loop, sources, dst, dstReads, offset, value: store.value, loads: inputs.loads,
+  return { ...loop, sources, dst, dstReads, offset, packedInput, value: store.value, loads: inputs.loads,
     reads: inputs.reads, temporaries: inputs.temporaries, variableRotate: inputs.variableRotate };
 }
 
@@ -348,6 +368,11 @@ function invariantBases(stages: readonly MapLoop[], reductions: readonly Reducti
   const { indices, offsets } = loopLocals([...stages, ...reductions]);
   const { blocks } = stages[0];
   const invariants = new Set([blocks, ...stages.flatMap(stage => [stage.dst, ...stage.sources, ...stage.reads])]);
+  if (stages.some(stage => {
+    const local = stage.packedInput?.baseLocal;
+    return local !== undefined && (indices.has(local) || offsets.has(local) || invariants.has(local) ||
+      stages.some(other => other.temporaries.has(local)));
+  })) return false;
   return ![...indices].some(n => invariants.has(n) || offsets.has(n)) &&
     ![...offsets].some(n => invariants.has(n)) &&
     !reductions.some(({ accumulator, reads }) =>
@@ -887,6 +912,8 @@ export class VectorMapFusion extends ExpressionRewriter {
   private readonly forwardReduction?: "1" | "pack" | "batch-sum";
   private readonly tunedForwardReduction: boolean;
   private readonly forwardWords: number;
+  private readonly packedForward = process.env["AS_SIMD_MAP_PACKED_FORWARD"] !== "0";
+  private readonly packedVectorControl = process.env["AS_SIMD_MAP_PACKED_FORWARD"] === "simd";
   private readonly forwardWordLayout?: string;
   private readonly tuneForwardWords: boolean;
   private readonly forwardWindow?: { width: number; registers: boolean; minBlocks: number };
@@ -1017,16 +1044,17 @@ export class VectorMapFusion extends ExpressionRewriter {
         continue;
       }
       if (this.forwardWords && i + 3 < children.length) {
-        const producer = first ?? mapLoop(children[i], children[i + 1], this.closeTemporaries, true);
+        const producer = first ?? mapLoop(children[i], children[i + 1], this.closeTemporaries, true) ??
+          (this.packedForward ? mapLoop(children[i], children[i + 1], this.closeTemporaries, false, 48, true) : undefined);
         if (producer && !sharedWordMap(producer.value, true) &&
-            (!this.tuneForwardWords || producer.sources.length <= 2)) {
+            (!this.tuneForwardWords || producer.packedInput || producer.sources.length <= 2)) {
           const outputs = outputMaps(children, i, producer, 2, { exactAliases: false, joinLimit: 0 },
             this.closeTemporaries, true);
           const consumer = outputs[1];
           if (consumer && wordMultiplyCount(consumer.value) >= 2 && sharedWordMap(consumer.value, true) &&
-              consumer.sources.every(src => src === producer.dst || producer.sources.includes(src))) {
+              consumer.sources.every(src => src === producer.dst || !producer.packedInput && producer.sources.includes(src))) {
             const narrow = binary(producer.value, b.NarrowSVecI32x4ToVecI16x8);
-            const width = this.tuneForwardWords && process.env["AS_SIMD_ENGINE"] === "jsc" && narrow
+            const width = this.tuneForwardWords && process.env["AS_SIMD_ENGINE"] === "jsc" && (narrow || producer.packedInput)
               ? 4 : this.forwardWords;
             merged.push(this.fuseOutputs(outputs, children.slice(i, i + 4), "forward-words" + width));
             this.rewrites++;
@@ -1294,6 +1322,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const groupForward = schedule === "forward-group" || stagedForward;
     const forwardWidth = schedule.startsWith("forward-words") ? Number(schedule.slice("forward-words".length)) : 0;
     const forwardWords = forwardWidth > 0;
+    const packedInput = forwardWords ? stages[0].packedInput : undefined;
     const wordLayout = forwardWords ? this.forwardWordLayout ?? "" : "";
     const flatWordAddresses = wordLayout.startsWith("flat");
     const packedWordOutputs = wordLayout.endsWith("pack");
@@ -1329,10 +1358,19 @@ export class VectorMapFusion extends ExpressionRewriter {
     const remaining = slot(b.i32), span = slot(b.i64), capacity = slot(b.i64);
     const get = (n: number) => m.local.get(n, b.i32);
     const c = (n: number) => m.i32.const(n);
-    const cursor = (n: number) => offset === undefined ? get(cursors.get(n)!) : m.i32.add(get(n), get(offset));
+    const inputShift = (ptr: number) => ptr === packedInput?.source ? packedInput.shift - 4 : 0;
+    const indexedAddress = (ptr: number, delta: number) => {
+      const shift = inputShift(ptr);
+      return m.i32.add(get(ptr), shift ? m.i32.shl(delta, c(shift)) : delta);
+    };
+    const cursor = (n: number) => offset === undefined ? get(cursors.get(n)!) : indexedAddress(n, get(offset));
     const vector = (n: number) => m.local.get(vectors.get(n)!, b.v128);
     const extend = (n: number) => m.i64.extend_u(get(n));
-    const end = (n: number) => m.i64.add(extend(n), m.local.get(span, b.i64));
+    const end = (n: number) => {
+      const bytes = m.local.get(span, b.i64);
+      const shift = inputShift(n);
+      return m.i64.add(extend(n), shift ? m.i64.shl(bytes, m.i64.const(shift)) : bytes);
+    };
     const disjoint = (a: number, d: number) =>
       m.i32.or(m.i64.le_u(end(a), extend(d)), m.i64.le_u(end(d), extend(a)));
     const checks = addresses.map(ptr => m.i64.le_u(end(ptr), m.local.get(capacity, b.i64)));
@@ -1386,7 +1424,7 @@ export class VectorMapFusion extends ExpressionRewriter {
     const preload = (offset: number, saved = vectors, address = cursor) => [
       ...[...wordSources].flatMap(([src, words]) =>
         words.map((word, lane) => m.local.set(word, m.i64.load(offset + lane * 8, 1, address(src))))),
-      ...[...vectorSources].map(src => {
+      ...[...vectorSources].filter(src => src !== packedInput?.source).map(src => {
         const words = wordSources.get(src);
         const value = words ? m.i64x2.replace_lane(m.i64x2.splat(m.local.get(words[0], b.i64)), 1,
           m.local.get(words[1], b.i64)) : m.v128.load(offset, 1, address(src));
@@ -1394,7 +1432,11 @@ export class VectorMapFusion extends ExpressionRewriter {
       }),
     ];
     const emitVector = (stage: MapLoop, offset: number, saved = vectors, address = cursor) => {
-      const value = replace.replace(stage.value, stage.sources.map(src => m.local.get(saved.get(src)!, b.v128)));
+      const packed = stage.packedInput;
+      const values = packed
+        ? stage.loads.map(load => m.v128.load((offset << (packed.shift - 4)) + load.offset, 1, address(packed.source)))
+        : stage.sources.map(src => m.local.get(saved.get(src)!, b.v128));
+      const value = replace.replace(stage.value, values);
       const published = forward ? saved.get(stage.dst) : undefined;
       return m.v128.store(offset, 1, address(stage.dst),
         published === undefined ? value : m.local.tee(published, value, b.v128));
@@ -1544,10 +1586,14 @@ export class VectorMapFusion extends ExpressionRewriter {
         const offsetInGroup = flatWordAddresses ? 0 : displacement;
         const position = flatWordAddresses ? slot(b.i32) : undefined;
         if (position !== undefined) producers.push(m.local.set(position, m.i32.add(get(offset!), c(displacement))));
-        const address = position === undefined ? cursor : (ptr: number) => m.i32.add(get(ptr), get(position));
+        const address = position === undefined ? cursor : (ptr: number) => indexedAddress(ptr, get(position));
         const saved = new Map([...vectorSources, producer.dst].map(src => [src, slot(b.v128)]));
         const vector = (src: number) => m.local.get(saved.get(src)!, b.v128);
         producers.push(...preload(offsetInGroup, saved, address), emitVector(producer, offsetInGroup, saved, address));
+        if (packedInput && this.packedVectorControl) {
+          packedStores.push(emitVector(consumer, offsetInGroup, saved, address));
+          continue;
+        }
         if (wordLayout === "stagger") issue();
         const words: number[] = [];
         for (const lane of [0, 1]) {
@@ -1609,7 +1655,7 @@ export class VectorMapFusion extends ExpressionRewriter {
       const group = (more: () => number) => m.loop(loop, m.block(null, [
         ...steps,
         ...(offset === undefined ? [] : [m.local.set(offset, m.i32.add(get(offset), c(16 * width)))]),
-        ...[...cursors.values()].map(ptr => m.local.set(ptr, m.i32.add(get(ptr), c(16 * width)))),
+        ...[...cursors].map(([base, ptr]) => m.local.set(ptr, m.i32.add(get(ptr), c((16 * width) << inputShift(base))))),
         m.local.set(remaining, m.i32.sub(get(remaining), c(width))),
         m.br(loop, more()),
       ]));
@@ -1628,6 +1674,10 @@ export class VectorMapFusion extends ExpressionRewriter {
       run(1, "tail"),
       ...[...indices].map(index => m.local.set(index, get(blocks))),
       ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(blocks), c(1)), c(4)))),
+      ...(packedInput?.baseLocal === undefined ? [] : [
+        m.local.set(packedInput.baseLocal, m.i32.add(get(packedInput.source),
+          m.i32.shl(m.i32.sub(get(blocks), c(1)), c(packedInput.shift)))),
+      ]),
     ]);
     const minBlocks = forward ? 8 :
       schedule === this.outputSchedule.x64WordPipeline ? 4 : this.outputSchedule.minBlocks;

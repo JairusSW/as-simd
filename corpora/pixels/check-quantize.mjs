@@ -77,4 +77,5 @@ for (const path of paths) {
     }
   }
 }
-console.log("Quantization matched rounded bytes and depth words for raw binary32, including NaNs, ties, and overflow.");
+if (paths.length)
+  console.log("Quantization matched rounded bytes and depth words for raw binary32, including NaNs, ties, and overflow.");
