@@ -222,6 +222,56 @@ schedule stayed within 3.5% of the grouped schedule across the
 three runtimes at 1 MiB. [Default samples](gradient-default-results),
 [load/store schedule comparison](gradient-stream-results).
 
+### Horizontal morphological gradients
+
+When the same three neighboring pixels feed both extrema, the
+transform carries the current vector across iterations and reuses
+both shifted vectors for the min and the max. The fast loop uses one
+new vector load, two shuffles, and one vector store per output vector.
+It checks the full spans and leaves the final vector to the original
+loop. The 8-, 16-, and 32-bit fixtures test overlap, writes before a
+trap, and a negative case where the extrema cover different pixels.
+Wago also checks the complete output against an independent Go reference.
+
+The ARM64 Wago `-O3` profile selects four-vector groups from 64 input
+vectors. At 1 MiB on M4 Max, the direct Wago comparisons were:
+
+| Pixel width | Plain SIMD | Handwritten SIMD | Automatic SIMD | Automatic / plain | Automatic / handwritten |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8 bits | 12,609 | 20,029 | 24,869 | 1.97× | 1.24× |
+| 16 bits | 13,008 | 21,259 | 25,392 | 1.95× | 1.19× |
+| 32 bits | 12,959 | 21,433 | 26,532 | 2.05× | 1.24× |
+
+All rates count MiB/s of one output span. At 64 KiB the four-vector
+schedule reached 1.89–1.92× plain SIMD in Wago. At 1 MiB it reached
+0.87× plain SIMD on V8 and 0.92–0.93× on JavaScriptCore, so those
+profiles retain their existing schedules. The machine ran on AC
+with background VM activity. The
+[archive](horizontal-gradient-results) includes both execution orders,
+the host snapshots, and all three group widths at all three sizes.
+
+```sh
+npm run build:transform
+export AS_SIMD_ROWS_SUITE=rows-gradient-horizontal AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64
+root=build/horizontal-gradient
+sh corpora/byte-windows/build-rows.sh arm64-v8 arm64-jsc arm64-wago
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago" corpora/byte-windows/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: horizontal gradients' -- sh -ec '
+  for engine in v8 jsc wago; do
+    sh corpora/byte-windows/measure-rows.sh arm64 "$engine" build/twitter.min.json "$1/results" "$1/wago/wago"
+  done
+' sh "$root"
+node corpora/byte-windows/report-native.mjs "$root" build/twitter.min.json "$root/results" rows-gradient-horizontal
+```
+
+The Wago build compares the default with the measured
+`AS_SIMD_NATIVE_WINDOWS=horizontal-gradient4` schedule byte for byte.
+The 24-program ARM64 Wago cohort produced identical Wasm before and
+after the default changed and passed the span-boundary checks.
+To replay the original samples, extract
+`horizontal-gradient-results/samples.tar.gz` and pass the extracted
+directory as the reporter's third argument.
+
 ## Wider min and max windows
 
 The wider programs compute a five-pixel minimum, a seven-pixel
