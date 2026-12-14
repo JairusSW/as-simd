@@ -1,4 +1,5 @@
 import { deferHorizontalSum } from "./horizontal-sum.js";
+import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
 import { simdTarget } from "./target.js";
@@ -261,6 +262,7 @@ class InductionOffsets extends ExpressionRewriter {
     module: b.Module,
     private readonly strides: Map<number, number>,
     private readonly iteration: number,
+    private readonly banks?: ReadonlyMap<number, readonly number[]>,
   ) {
     super(module);
   }
@@ -275,6 +277,16 @@ class InductionOffsets extends ExpressionRewriter {
     // not survive cloning and Binaryen requires labels to be unique.
     if (block?.name) return this.module.block(null, block.children, block.type);
     const local = node<b.LocalGetInfo>(expr, b.LocalGetId);
+    if (this.banks?.size) {
+      const set = node<b.LocalSetInfo>(expr, b.LocalSetId);
+      const index = local?.index ?? set?.index;
+      const bank = index === undefined ? undefined : this.banks.get(index);
+      if (bank) {
+        const slot = bank[this.iteration % bank.length];
+        if (local) return this.module.local.get(slot, local.type);
+        if (set && !set.isTee) return this.module.local.set(slot, set.value);
+      }
+    }
     const stride = this.iteration && local && this.strides.get(local.index);
     return stride
       ? this.module.i32.add(
@@ -438,7 +450,7 @@ export class VectorLoopUnroller {
 
   private rewriteLoop(
     expr: number, func: number, tail = false, grouped = true, reuseWindows = true, endIndex = true, sparse = true,
-    align = true,
+    align = true, banks?: ReadonlyMap<number, readonly number[]>,
   ): number {
     const loop = node<b.LoopInfo>(expr, b.LoopId);
     if (!loop || loop.type !== b.none) return expr;
@@ -656,6 +668,13 @@ export class VectorLoopUnroller {
         (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
         "paired-binary", undefined, 4096);
       if (fast) return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
+    }
+    const extremaWidth = Number(process.env["AS_SIMD_HORIZONTAL_EXTREMA"]);
+    if ([1, 2, 4].includes(extremaWidth) && !tail && this.speedBuild) {
+      const extrema = deferHorizontalExtrema(this.module, func,
+        lanes => this.rewriteLoop(expr, func, true, false, false, false, false, false, lanes),
+        guard.ifTrue, guard.condition, body, counterIndex, savedIndex, extremaWidth);
+      if (extrema) return extrema;
     }
     if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
       const reduced = deferHorizontalSum(this.module, func, () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewriteLoop(expr, func, tail) : expr, guard.ifTrue, guard.condition, body, counterIndex, savedIndex);
@@ -985,7 +1004,7 @@ export class VectorLoopUnroller {
         ? mixedLaneStore(m, func, template[0])
         : undefined);
     for (let i = 0; i < factor; i++) {
-      const offsets = new InductionOffsets(m, strides, i);
+      const offsets = new InductionOffsets(m, strides, i, banks);
       for (const x of mixed && i % mixed.period === 0 ? [mixed.body] : template)
         copies.push(offsets.copy(x));
     }

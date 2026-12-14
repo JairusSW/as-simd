@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+arch=$1
+root=build/horizontal-extrema
+for engine in v8 jsc wago; do
+  out="$root/$arch/$engine"
+  mkdir -p "$out"
+  for mode in plain control hand one two four; do
+    set -- --transform ./transform
+    enabled=0
+    hand=0
+    case "$mode" in
+      plain) set -- ;;
+      hand) set --; hand=1 ;;
+      one) enabled=1 ;;
+      two) enabled=2 ;;
+      four) enabled=4 ;;
+    esac
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_HORIZONTAL_EXTREMA="$enabled" \
+      node_modules/.bin/asc corpora/horizontal-extrema/index.ts --config none --enable simd -O3 --exportRuntime \
+      --use "HAND=$hand" "$@" -o "$out/$mode.wasm" -t "$out/$mode.wat"
+  done
+  set -- "$out/plain.wasm" "$out/control.wasm" "$out/hand.wasm" "$out/one.wasm" "$out/two.wasm" "$out/four.wasm"
+  node corpora/horizontal-extrema/check.mjs "$@"
+  node corpora/byte-windows/check-native.mjs "$@"
+done

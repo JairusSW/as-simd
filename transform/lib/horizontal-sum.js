@@ -54,7 +54,7 @@ const reductions = new Map([
     [b.AndInt32, "and"],
     [b.AndInt64, "and"],
 ]);
-function extractedTerm(x) {
+export function extractedTerm(x) {
     let width = 0, signed = false;
     if (b.getExpressionId(x) === b.BinaryId) {
         const pair = b.getExpressionInfo(x);

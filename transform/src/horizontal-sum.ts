@@ -61,7 +61,7 @@ const reductions = new Map<number, Reduction>([
 ]);
 
 // AssemblyScript can explicitly widen the narrow result of an extract.
-function extractedTerm(
+export function extractedTerm(
   x: number,
 ): { lane: b.SIMDExtractInfo; op: number } | undefined {
   let width = 0,
