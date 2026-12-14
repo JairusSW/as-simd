@@ -153,6 +153,7 @@ export function mixedLaneStore(
   func: number,
   expr: number,
   allowDefaultRotates = true,
+  tuneTwoInputs = false,
 ): { body: number; period: number } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -196,6 +197,7 @@ export function mixedLaneStore(
     multiplies = 0,
     masks = 0,
     loads = 0;
+  let inputXor = false;
   const defined = new Set<number>();
   function supported(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
@@ -261,6 +263,9 @@ export function mixedLaneStore(
         }
         if (v.op === b.AndVec128) masks++;
         if (v.op === b.MulVecI64x2) multiplies++;
+        if (tuneTwoInputs && v.op === b.XorVec128 &&
+            b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId)
+          inputXor = true;
         return gp.has(v.op) && supported(v.left) && supported(v.right);
       }
       case b.SIMDShiftId: {
@@ -279,6 +284,8 @@ export function mixedLaneStore(
   if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > 2)
     return;
   const rotations = rotates.size + byteRotates.size;
+  if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
+    return;
   if (multiplies < 2 && shifts < 8 && rotations < 2)
     return;
   // V8 and Wago both favored the previous schedule for shift-only streams.
@@ -286,7 +293,7 @@ export function mixedLaneStore(
     return mixedLaneStore(m, func, expr, false);
   if (armRotates && rotations && (rotations < 2 || (multiplies < 2 && engine !== "v8")))
     return mixedLaneStore(m, func, expr, false);
-  const twoLoads = process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
+  const twoLoads = tuneTwoInputs || process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
   // Only single-stream, unmasked word chains qualified on both architectures.
   if (target !== "x64" && (masks !== 0 || (loads !== 1 && !(target === "arm64" && twoLoads)))) return;
   const jsc = target === "x64" && engine === "jsc";
@@ -309,10 +316,13 @@ export function mixedLaneStore(
   if (armVectorStore) period = 1;
   if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp") period = 1;
   // Compare using the vector memory path around independent GP arithmetic.
-  const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
+  const combineInputs = tuneTwoInputs && engine === "jsc";
+  const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
+    (combineInputs ? "load" : armVectorStore ? "store" : undefined);
   const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
   const vectorStore = memorySchedule === "store" || memorySchedule === "both";
-  const prepareInputs = vectorLoad && loads === 2 && process.env["AS_SIMD_MIXED_WORD_INPUTS"] === "1";
+  const prepareInputs = vectorLoad && loads === 2 &&
+    (process.env["AS_SIMD_MIXED_WORD_INPUTS"] ?? (combineInputs ? "1" : "0")) === "1";
   const sourceVectors: number[] = [];
   let nextHighSource = 0;
   const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);

@@ -700,9 +700,23 @@ export class VectorLoopUnroller {
     const groupedStreams = streamOption === "1" ||
       (streamOption !== "0" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
         cursorOption !== "1") || wagoArm64Streams;
-    const armMixedPair = target === "arm64" && multiStream && budget.loads === 2 && budget.vectorOps >= 8 &&
-      process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1" && process.env["AS_SIMD_MIXED_LANES"] !== "0" &&
+    const canMixTwoInputs = target === "arm64" && multiStream && budget.loads === 2 && budget.vectorOps >= 8 &&
+      process.env["AS_SIMD_MIXED_LANES"] !== "0" &&
       process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
+    const twoInputSetting = process.env["AS_SIMD_MIXED_TWO_LOADS"];
+    const automaticMix = canMixTwoInputs && this.speedBuild && header && grouped && !tail &&
+      body.length === 4 && (engine === "v8" || engine === "jsc" || engine === "wago") &&
+      twoInputSetting === undefined && groupOption === undefined && cursorOption === undefined &&
+      process.env["AS_SIMD_RELATIVE_POINTERS"] !== "1" &&
+      process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+      process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
+      process.env["AS_SIMD_MIXED_WORD_MODE"] === undefined &&
+      process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined &&
+      process.env["AS_SIMD_MIXED_WORD_INPUTS"] === undefined &&
+      process.env["AS_SIMD_ARM_SCHEDULE"] === undefined
+      ? mixedLaneStore(this.module, func, body[0], true, true)
+      : undefined;
+    const armMixedPair = canMixTwoInputs && (twoInputSetting === "1" || automaticMix !== undefined);
     const compact =
       simdTarget() !== "x64" &&
       budget.stores > 0 &&
@@ -962,14 +976,14 @@ export class VectorLoopUnroller {
         : 0;
     if (lookup) template = [lookup];
     const portableMix = (!target || target === "arm64") && process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
-    const mixed =
+    const mixed = automaticMix ?? (
       template.length === 1 &&
       factor >= 4 &&
       !tail &&
       (target === "x64" || portableMix) &&
       process.env["AS_SIMD_MIXED_LANES"] !== "0"
         ? mixedLaneStore(m, func, template[0])
-        : undefined;
+        : undefined);
     for (let i = 0; i < factor; i++) {
       const offsets = new InductionOffsets(m, strides, i);
       for (const x of mixed && i % mixed.period === 0 ? [mixed.body] : template)

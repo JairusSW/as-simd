@@ -1181,9 +1181,13 @@ SplitMix avalanche independently on both lanes. The handwritten loop
 alternates GP and SIMD arithmetic across four vectors. The source for
 the automatic build uses ordinary SIMD throughout.
 
-`AS_SIMD_MIXED_TWO_LOADS=1` lets ARM64's unroller consider mixed
-scheduling for two-source word chains with enough arithmetic. The
-`gp-loads` profile loads the two words separately. With
+The ARM64 speed profiles recognize two-source XOR chains with two
+64-bit multiplies and three lane shifts. V8 and Wago use the
+`gp-loads` schedule, which loads the two words separately.
+JavaScriptCore combines the two inputs in SIMD before extracting
+the GP words. Set `AS_SIMD_MIXED_TWO_LOADS=0` to disable this selection
+or set it to `1` to try mixed scheduling on other two-source chains.
+With
 `AS_SIMD_MIXED_WORD_MEMORY=both`, the `vector-loads` profile loads each
 input vector once, extracts its two GP words, and packs the results
 for a vector store. Both profiles retain the original ordered tail.
@@ -1197,7 +1201,7 @@ schedules trade places across buffer sizes.
 
 | Engine | Mixed schedule | Plain SIMD | Mixed | vs. unrolled SIMD | vs. all-GP bulk | vs. handwritten mix |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| V8 | GP loads | 10,330 | 21,396 | 1.91× | 1.34× | 1.32× |
+| V8 | GP loads | 10,330 | 21,396 | 1.91× | 1.34× | 1.31× |
 | JavaScriptCore | SIMD input combination, GP stores | 11,108 | 16,486 | 1.51× | 1.03× | 1.11× |
 | Wago | GP loads | 10,012 | 14,311 | 1.42× | 1.26× | 1.19× |
 
@@ -1289,6 +1293,8 @@ the prepared-input variants. The capture also pairs the candidates with
 the previous vector-load and GP-load schedules and compares both store
 choices with the same prepared inputs. This mode adds unrolled SIMD
 and all-GP bulk-loop controls with the same arithmetic and unroll widths.
+The build verifies that each ARM64 automatic profile emits the
+corresponding measured module.
 
 ### Batch hash finalization on JavaScriptCore
 

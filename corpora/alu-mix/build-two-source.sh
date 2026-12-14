@@ -7,9 +7,17 @@ out="build/alu-mix/two-source/$arch/$engine"
 mkdir -p "$out"
 profiles="plain hand gp-loads vector-loads"
 prepared="${3:-}"
-if [ "$prepared" = --inputs ]; then profiles="$profiles vector-inputs inputs-gp-store simd all-gp"; fi
+if [ "$prepared" = --inputs ]; then profiles="$profiles vector-inputs inputs-gp-store simd all-gp selected"; fi
 for mode in $profiles; do
   set --
+  if [ "$mode" = selected ]; then
+    env -u AS_SIMD_MIXED_TWO_LOADS -u AS_SIMD_MIXED_WORD_MEMORY -u AS_SIMD_MIXED_WORD_INPUTS \
+      -u AS_SIMD_ARM_SCHEDULE -u AS_SIMD_MIXED_WORD_MODE -u AS_SIMD_MIXED_LANES -u AS_SIMD_PORTABLE_STREAMS \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      node_modules/.bin/asc corpora/alu-mix/two-source.ts --config none --enable simd -O3 \
+        --exportRuntime --transform ./transform -o "$out/$mode.wasm" -t "$out/$mode.wat"
+    continue
+  fi
   memory=0
   prepare=0
   unset AS_SIMD_MIXED_LANES AS_SIMD_PORTABLE_STREAMS AS_SIMD_MIXED_WORD_MODE
@@ -29,7 +37,7 @@ for mode in $profiles; do
 done
 for mode in $profiles; do
   sed -n '/^ (func .*\/saltedFinalize (param/,/^ )/p' "$out/$mode.wat" > "$out/$mode-kernel.wat"
-  if [ "$mode" != plain ] && [ "$mode" != simd ]; then rg -q 'i64\.mul' "$out/$mode-kernel.wat"; fi
+  if [ "$mode" != plain ] && [ "$mode" != simd ] && [ "$mode" != selected ]; then rg -q 'i64\.mul' "$out/$mode-kernel.wat"; fi
   rg -q 'i64x2\.mul' "$out/$mode-kernel.wat"
 done
 rg -q 'i64\.load' "$out/gp-loads-kernel.wat"
@@ -63,8 +71,12 @@ if [ "$prepared" = --inputs ]; then
           vector[mixed] > 0 && word[mixed] > 0 && 2 * vector[mixed] + word[mixed] == 2 * width)
       }
     ' "$out/simd-kernel.wat" "$out/all-gp-kernel.wat" "$out/inputs-gp-store-kernel.wat"
+    case "$engine" in
+      jsc) cmp "$out/selected.wasm" "$out/inputs-gp-store.wasm" ;;
+      v8|wago) cmp "$out/selected.wasm" "$out/gp-loads.wasm" ;;
+    esac
   fi
-  set -- "$@" "$out/vector-inputs.wasm" "$out/inputs-gp-store.wasm" "$out/simd.wasm" "$out/all-gp.wasm"
+  set -- "$@" "$out/vector-inputs.wasm" "$out/inputs-gp-store.wasm" "$out/simd.wasm" "$out/all-gp.wasm" "$out/selected.wasm"
 fi
 for module in "$@"; do wasm-tools validate --features all,-relaxed-simd "$module"; done
 node corpora/check.mjs "$@"

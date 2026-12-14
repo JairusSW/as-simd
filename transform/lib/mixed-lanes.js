@@ -140,7 +140,7 @@ export class LocalReadCounts extends ExpressionRewriter {
         return expr;
     }
 }
-export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
+export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false) {
     const store = b.getExpressionInfo(expr);
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
@@ -177,6 +177,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
         return reads.get(index) === 1;
     };
     let shifts = 0, multiplies = 0, masks = 0, loads = 0;
+    let inputXor = false;
     const defined = new Set();
     function supported(expr) {
         const n = b.getExpressionInfo(expr);
@@ -241,6 +242,9 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
                     masks++;
                 if (v.op === b.MulVecI64x2)
                     multiplies++;
+                if (tuneTwoInputs && v.op === b.XorVec128 &&
+                    b.getExpressionId(v.left) === b.LoadId && b.getExpressionId(v.right) === b.LoadId)
+                    inputXor = true;
                 return gp.has(v.op) && supported(v.left) && supported(v.right);
             }
             case b.SIMDShiftId: {
@@ -257,13 +261,15 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
     if (!supported(store.value) || (hasVariableRotate && foldedCountAssignment) || loads < 1 || loads > 2)
         return;
     const rotations = rotates.size + byteRotates.size;
+    if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
+        return;
     if (multiplies < 2 && shifts < 8 && rotations < 2)
         return;
     if (defaultSchedule && rotations && multiplies < 2 && engine !== "jsc")
         return mixedLaneStore(m, func, expr, false);
     if (armRotates && rotations && (rotations < 2 || (multiplies < 2 && engine !== "v8")))
         return mixedLaneStore(m, func, expr, false);
-    const twoLoads = process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
+    const twoLoads = tuneTwoInputs || process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
     if (target !== "x64" && (masks !== 0 || (loads !== 1 && !(target === "arm64" && twoLoads))))
         return;
     const jsc = target === "x64" && engine === "jsc";
@@ -290,10 +296,13 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true) {
         period = 1;
     if (process.env["AS_SIMD_MIXED_WORD_MODE"] === "gp")
         period = 1;
-    const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
+    const combineInputs = tuneTwoInputs && engine === "jsc";
+    const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ??
+        (combineInputs ? "load" : armVectorStore ? "store" : undefined);
     const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
     const vectorStore = memorySchedule === "store" || memorySchedule === "both";
-    const prepareInputs = vectorLoad && loads === 2 && process.env["AS_SIMD_MIXED_WORD_INPUTS"] === "1";
+    const prepareInputs = vectorLoad && loads === 2 &&
+        (process.env["AS_SIMD_MIXED_WORD_INPUTS"] ?? (combineInputs ? "1" : "0")) === "1";
     const sourceVectors = [];
     let nextHighSource = 0;
     const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);
