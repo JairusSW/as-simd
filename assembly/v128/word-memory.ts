@@ -307,19 +307,20 @@ export namespace FloatOps {
   return (word & 255) | ((word << 10) & 0x03fc0000);
 }
 
-@inline function squareBytePairs(a: u64, b: u64): u64 {
-  const left = spreadBytePair(a), right = spreadBytePair(b);
-  const squares = left * left + right * right;
-  // Each product places its two squares 36 bits apart. With two
-  // products, the middle term is at most 4 * 255^2, below 2^18.
-  return (squares & 0x1ffff) + (squares >> 36);
+@inline function dotBytePairs(a: u64, b: u64, c: u64, d: u64): u64 {
+  const products = spreadBytePair(a) * spreadBytePair(c) + spreadBytePair(b) * spreadBytePair(d);
+  // The diagonal products are 36 bits apart. Two products put at
+  // most 4 * 255^2 in the middle field, below 2^18.
+  return (products & 0x1ffff) + (products >> 36);
 }
 
-/** Sum the unsigned byte squares in corresponding pairs of both halves. */
-@inline export function pairedByteSquares(lo: u64, hi: u64): u64 {
+/** Dot corresponding unsigned byte pairs and sum the two halves. */
+@inline export function pairedByteProducts(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {
   return publishLanePair<u32>(
-    squareBytePairs(lo, hi) | (squareBytePairs(lo >> 16, hi >> 16) << 32),
-    squareBytePairs(lo >> 32, hi >> 32) | (squareBytePairs(lo >> 48, hi >> 48) << 32),
+    dotBytePairs(aLo, aHi, bLo, bHi) |
+      (dotBytePairs(aLo >> 16, aHi >> 16, bLo >> 16, bHi >> 16) << 32),
+    dotBytePairs(aLo >> 32, aHi >> 32, bLo >> 32, bHi >> 32) |
+      (dotBytePairs(aLo >> 48, aHi >> 48, bLo >> 48, bHi >> 48) << 32),
   );
 }
 

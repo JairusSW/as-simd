@@ -6,7 +6,7 @@ mkdir -p "$out"
 for engine in v8 jsc wago; do
   set --
   if [ "$engine" = v8 ]; then set -- --exportRuntime; fi
-  AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=$engine \
+  AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=$engine AS_SIMD_WORD_BYTE_PRODUCTS=1 \
     node_modules/.bin/asc corpora/horizontal-sum/scene-swar-check.ts --config none --disable simd \
       --runtime stub --noAssert -O3 --use HAND=0 --transform ./transform "$@" -o "$out/check-$engine.wasm"
   wasm-tools validate --features all,-simd,-relaxed-simd "$out/check-$engine.wasm"

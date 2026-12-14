@@ -12,6 +12,7 @@ type Half = {
     belowSignBit: boolean;
     products: Product[];
 };
+export declare function pairedByteDotInputs(args: readonly Expression[], method: (expr: CallExpression) => string | undefined, saved: (ref: IdentifierExpression) => Expression | undefined): [IdentifierExpression, IdentifierExpression] | undefined;
 export declare function constantByteDot(expr: Expression, lanes: 2 | 4, splat: boolean, byteConstructor: boolean): [Half, Half] | undefined;
 export declare function narrowedByteDot(args: readonly Expression[], method: (expr: CallExpression) => string | undefined, halfwordConstructor: boolean, localCoefficients?: (reference: IdentifierExpression) => readonly number[] | undefined): {
     source: IdentifierExpression;

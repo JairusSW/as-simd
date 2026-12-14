@@ -18,6 +18,16 @@ export function storeByteSquares(dst: usize, src: usize): void {
   ));
 }
 
+// Correlate four groups of image samples against a second byte plane.
+export function storeByteProducts(dst: usize, a: usize, b: usize): void {
+  const x = v128.load(a), y = v128.load(b);
+  const lowX = i16x8.extend_low_i8x16_u(x), lowY = i16x8.extend_low_i8x16_u(y);
+  v128.store(dst, i32x4.add(
+    i32x4.dot_i16x8_s(lowX, lowY),
+    i32x4.dot_i16x8_s(i16x8.extend_high_i8x16_u(y), i16x8.extend_high_i8x16_u(x)),
+  ));
+}
+
 export function verify(): void {
   const base = usize(memory.grow(3)) << 16;
   const size: usize = 65536;
@@ -47,6 +57,8 @@ export function verify(): void {
     for (let lane: usize = 0; lane < 8; ++lane) {
       store<u8>(base + 2 * lane, u8(pair + 61 * u32(lane)));
       store<u8>(base + 2 * lane + 1, u8((pair >> 8) + 23 * u32(lane)));
+      store<u8>(right + 2 * lane, u8((pair >> 8) + 37 * u32(lane)));
+      store<u8>(right + 2 * lane + 1, u8(pair + 29 * u32(lane)));
     }
     storeByteSquares(output, base);
     for (let lane: usize = 0; lane < 4; ++lane) {
@@ -54,9 +66,23 @@ export function verify(): void {
       const z = u32(load<u8>(base + 8 + 2 * lane)), w = u32(load<u8>(base + 9 + 2 * lane));
       if (load<u32>(output + 4 * lane) != x * x + y * y + z * z + w * w) unreachable();
     }
+    storeByteProducts(output, base, right);
+    for (let lane: usize = 0; lane < 4; ++lane) {
+      const offset: usize = 2 * lane;
+      const low = u32(load<u8>(base + offset)) * u32(load<u8>(right + offset)) +
+        u32(load<u8>(base + offset, 1)) * u32(load<u8>(right + offset, 1));
+      const high = u32(load<u8>(base + offset, 8)) * u32(load<u8>(right + offset, 8)) +
+        u32(load<u8>(base + offset, 9)) * u32(load<u8>(right + offset, 9));
+      if (load<u32>(output + 4 * lane) != low + high) unreachable();
+    }
   }
   memory.fill(base, 255, 16);
   storeByteSquares(output, base);
+  for (let lane: usize = 0; lane < 4; ++lane) {
+    if (load<u32>(output + 4 * lane) != 4 * 255 * 255) unreachable();
+  }
+  memory.fill(right, 255, 16);
+  storeByteProducts(output, base, right);
   for (let lane: usize = 0; lane < 4; ++lane) {
     if (load<u32>(output + 4 * lane) != 4 * 255 * 255) unreachable();
   }

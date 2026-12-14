@@ -8,6 +8,30 @@ const literal = (value: bigint) => "0x" + value.toString(16);
 type Product = { factor: number; parts: { shift: number; mask: bigint }[] };
 type Half = { xor: bigint; bias: bigint; belowSignBit: boolean; products: Product[] };
 
+export function pairedByteDotInputs(
+  args: readonly Expression[], method: (expr: CallExpression) => string | undefined,
+  saved: (ref: IdentifierExpression) => Expression | undefined,
+): [IdentifierExpression, IdentifierExpression] | undefined {
+  function half(expr: Expression, part: "low" | "high"): [IdentifierExpression, IdentifierExpression] | undefined {
+    if (!(expr instanceof CallExpression) || method(expr) !== "dot<i16>" || expr.args.length !== 2) return;
+    const inputs = expr.args.map(arg => {
+      const extend = arg instanceof IdentifierExpression ? saved(arg) : arg;
+      if (!(extend instanceof CallExpression) || method(extend) !== `extend_${part}<u8>` || extend.args.length !== 1) return;
+      const [input] = extend.args;
+      return input instanceof IdentifierExpression && saved(input) ? input : undefined;
+    });
+    const [a, b] = inputs;
+    return a && b ? [a, b] : undefined;
+  }
+  const low = half(args[0], "low");
+  const left = low ?? half(args[0], "high");
+  const right = left && half(args[1], low ? "high" : "low");
+  if (!left || !right) return;
+  const [a, b] = left, [c, d] = right;
+  if ((a.text === c.text && b.text === d.text) || (a.text === d.text && b.text === c.text)) return left;
+  return undefined;
+}
+
 export function constantByteDot(
   expr: Expression, lanes: 2 | 4, splat: boolean, byteConstructor: boolean,
 ): [Half, Half] | undefined {

@@ -1690,6 +1690,13 @@ the squared-error term. The separate lane oracle checks all byte pairs
 and the maximum four-byte total. Set `AS_SIMD_WORD_BYTE_SQUARES=0` for the
 previous sequence when comparing the code generated from the same source.
 
+`AS_SIMD_WORD_BYTE_PRODUCTS=1` enables the same packing for unsigned
+byte dot products across two different inputs, such as local image
+correlation. The standalone correlation path in the fixture uses eight
+64-bit multiplies and has no calls. The default build uses two halfword
+dot helpers. The corpus checks independent input planes, swapped dot
+operands, and the maximum result on V8, JavaScriptCore, and Wago.
+
 The raster schedule comparison pairs the original source and handwritten
 SIMD accumulators with native as-simd, the direct SIMD-free polyfill, and
 optimized SWAR. The two mixed schedules leave residual and squared error

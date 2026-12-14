@@ -1,6 +1,30 @@
 import { CallExpression, IdentifierExpression, IntegerLiteralExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { halfwordCoefficients } from "./word-halfword-dot.js";
 const literal = (value) => "0x" + value.toString(16);
+export function pairedByteDotInputs(args, method, saved) {
+    function half(expr, part) {
+        if (!(expr instanceof CallExpression) || method(expr) !== "dot<i16>" || expr.args.length !== 2)
+            return;
+        const inputs = expr.args.map(arg => {
+            const extend = arg instanceof IdentifierExpression ? saved(arg) : arg;
+            if (!(extend instanceof CallExpression) || method(extend) !== `extend_${part}<u8>` || extend.args.length !== 1)
+                return;
+            const [input] = extend.args;
+            return input instanceof IdentifierExpression && saved(input) ? input : undefined;
+        });
+        const [a, b] = inputs;
+        return a && b ? [a, b] : undefined;
+    }
+    const low = half(args[0], "low");
+    const left = low ?? half(args[0], "high");
+    const right = left && half(args[1], low ? "high" : "low");
+    if (!left || !right)
+        return;
+    const [a, b] = left, [c, d] = right;
+    if ((a.text === c.text && b.text === d.text) || (a.text === d.text && b.text === c.text))
+        return left;
+    return undefined;
+}
 export function constantByteDot(expr, lanes, splat, byteConstructor) {
     if (!(expr instanceof CallExpression) || expr.typeArguments?.length)
         return;
