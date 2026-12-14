@@ -1,20 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const modules = [];
-for (const name of ["simd-auto", "prefix-0", "prefix-1", "prefix-2"]) {
-  const wasm = readFileSync("build/corpora/utf-word-packing/" + name + ".wasm");
-  const {
-    instance: { exports: api },
-  } = await WebAssembly.instantiate(wasm, {
-    env: {
-      abort() {
-        throw Error("abort");
-      },
-    },
-  });
-  const base = api.memory.grow(1) * 65536;
-  modules.push({ api, base });
+const paths = process.argv.slice(2);
+if (!paths.length) paths.push(...["simd-auto", "prefix-0", "prefix-1", "prefix-2"].map(
+  name => "build/corpora/utf-word-packing/" + name + ".wasm",
+));
+assert.ok(paths.length >= 2);
+for (const path of paths) {
+  modules.push(new WebAssembly.Module(readFileSync(path)));
 }
+const imports = { env: { abort() { throw Error("abort"); } } };
 for (const [src, dst] of [
   [1, 8197],
   [513, 515],
@@ -24,7 +19,10 @@ for (const [src, dst] of [
 ])
   for (const len of [0, 16, 63, 79, 80, 127, 128, 144, 255, 513])
     for (const index of [0, 7, 15, 16, 31, 32, 47, 48, 63, 64, 95, 128, 800]) {
-      const results = modules.map(({ api, base }) => {
+      const results = modules.map(module => {
+        // Start every edge case with the same relative end of memory.
+        const { exports: api } = new WebAssembly.Instance(module, imports);
+        const base = api.memory.grow(1) * 65536;
         const bytes = new Uint8Array(api.memory.buffer, base, 65536);
         bytes.fill(0x71);
         if (src + index < 65536) bytes[src + index] = 0xff;
@@ -35,7 +33,7 @@ for (const [src, dst] of [
           assert.ok(e instanceof WebAssembly.RuntimeError);
           ret = "trap";
         }
-        return [ret, bytes.slice()];
+        return [ret, new Uint8Array(api.memory.buffer, base, 65536).slice()];
       });
       for (const value of results.slice(1))
         assert.deepEqual(value, results[0], [src, dst, len, index].join("/"));

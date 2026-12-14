@@ -265,6 +265,9 @@ On the same Ryzen host, the 24-kernel geometric mean was 1.19× at 1 MiB and 1.1
 
 The separate `pixels` and `dot` programs exercise widening loads and arithmetic on packed samples. On Hub, the scheduled 8-to-10-bit luma conversion measured [1.16× plain SIMD](results/hub-pixels.jsonl). For the signed 8-bit feature and weight kernel, the optimizer proved that each 16-bit intermediate fits and emitted a widening dot product. It measured [1.35× the multiply/add implementation](results/hub-dot-expand.jsonl) and [1.07× the handwritten dot implementation](results/hub-dot-hand.jsonl). All use the applications runner and the 64 KiB setting. These experiments are separate from the original 24-program aggregate.
 
+The [luma widening comparison](pixels) measures stock SIMD, handwritten SIMD,
+and the as-simd paths with and without SIMD on V8, JavaScriptCore, and Wago.
+
 With Relaxed SIMD enabled, a separate byte-dot rule fuses paired
 halfword dots and accelerates the Adler-32 checksum in the full zlib
 encoder. The AMD64 Wago profile lowers explicit byte dots with proven

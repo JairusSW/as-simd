@@ -15,6 +15,44 @@ export function convert(src: usize, dst: usize): void {
 export function far(src: usize, dst: usize): void {
   v128.store(dst, v128.load(src, 0xfffffffc));
 }
+export function expand(src: usize, dst: usize, blocks: i32): void {
+  while (blocks--) {
+    const lanes = v128.load8x8_u(src);
+    v128.store(dst, v128.or(i16x8.shl(lanes, 2), i16x8.shr_u(lanes, 6)));
+    src += 8;
+    dst += 16;
+  }
+}
+export function widen(src: usize, dst: usize): void {
+  const signed = v128.load8x8_s(src, 3, 1);
+  v128.store(dst, signed);
+}
+export function generators(src: usize, dst: usize): void {
+  v128.store(dst, v128.load_ext<u8>(src, 1), 16);
+  v128.store(dst, v128.load16x4_s(src, 3), 32);
+  v128.store(dst, v128.load16x4_u(src, 5), 48);
+  v128.store(dst, v128.load32x2_s(src, 7), 64);
+  v128.store(dst, v128.load_ext<u32>(src, 9), 80);
+  v128.store(dst, v128.load32_zero(src, 11), 96);
+  v128.store(dst, v128.load64_zero(src, 13), 112);
+  v128.store(dst, v128.load8_splat(src, 15), 128);
+  v128.store(dst, v128.load16_splat(src, 17), 144);
+  v128.store(dst, v128.load_splat<f32>(src, 19), 160);
+  v128.store(dst, v128.load64_splat(src, 21), 176);
+}
+export function farWiden(src: usize, dst: usize): void {
+  v128.store(dst, v128.load8x8_s(src, 0xfffffffc));
+}
+let addressOrder: i32;
+@inline function traceAddress(ptr: usize, tag: i32): usize {
+  addressOrder = addressOrder * 10 + tag;
+  return ptr;
+}
+export function orderedWiden(src: usize, dst: usize): i32 {
+  addressOrder = 0;
+  v128.store(traceAddress(dst, 1), v128.load8x8_s(traceAddress(src, 2)));
+  return addressOrder;
+}
 `,
 );
 
@@ -101,6 +139,43 @@ for (const variant of [control, immediate, shared])
 console.log(
   "Immediate offsets preserved overlap, non-wrapping addresses, shared memory and whole-vector traps.",
 );
+
+function runConstructors({ api }) {
+  const base = api.memory.grow(1) * 65536;
+  const bytes = new Uint8Array(api.memory.buffer);
+  const words = new DataView(api.memory.buffer);
+  const dst = base + 1025;
+  for (let i = 0; i < 256; ++i) bytes[base + i] = i;
+  api.expand(base, base + 513, 32);
+  for (let i = 0; i < 256; ++i) {
+    assert.equal(words.getUint16(base + 513 + i * 2, true), (i << 2) | (i >> 6));
+  }
+  // Wasm calls that trap after a partial load or before a full vector
+  // store may not write either output half.
+  bytes.fill(0x91, bytes.length - 16);
+  api.widen(bytes.length - 11, dst);
+  for (let i = 0; i < 8; ++i) assert.equal(words.getInt16(dst + i * 2, true), -111);
+  assert.equal(api.orderedWiden(bytes.length - 8, dst), 12);
+  for (let i = 0; i < 8; ++i) assert.equal(words.getInt16(dst + i * 2, true), -111);
+  api.generators(base + 113, dst);
+  const output = bytes.slice(dst, dst + 192);
+  for (const [src, out] of [[bytes.length - 10, dst], [0xfffffffd, dst], [base, bytes.length - 15]]) {
+    assert.throws(() => api.widen(src, out), WebAssembly.RuntimeError);
+  }
+  assert.throws(() => api.farWiden(12, dst), WebAssembly.RuntimeError);
+  assert.deepEqual(bytes.slice(dst, dst + 192), output);
+  assert.ok(bytes.slice(-16).every(byte => byte === 0x91));
+  return output;
+}
+const expectedConstructors = runConstructors(native);
+for (const variant of [control, immediate, shared]) {
+  assert.deepEqual(runConstructors(variant), expectedConstructors);
+  const body = variant.wat.split(/\n \(func /).find(part => part.startsWith("$build/word-memory-offsets/input/expand "));
+  assert.ok(body);
+  assert.doesNotMatch(body, /call [^\n]*__new/);
+  assert.equal(body.match(/\bi64\.load\b/g)?.length, 1);
+}
+console.log("Widening, splat and zero loads matched native SIMD with allocation-free pixel expansion.");
 
 writeFileSync(
   dir + "/user-load.ts",

@@ -37,6 +37,22 @@ export { v128_swar as lane } from "./fallback";
   return (word | (word << 8)) & 0x00ff00ff00ff00ff;
 }
 
+@inline function extendBytes32<T>(value: u32): u64 {
+  const word = spreadBytes32(value);
+  if (!isSigned<T>()) return word;
+  const signs = word & 0x0080008000800080;
+  // Shift each sign within its own halfword before subtracting so no
+  // lane borrows from a neighbor. The final shift fills bits 8..15.
+  return word | (((signs << 8) - signs) << 1);
+}
+
+@inline export function widenLoadedBytes<T>(value: u64): u64 {
+  const lo = extendBytes32<T>(u32(value));
+  const hi = extendBytes32<T>(u32(value >> 32));
+  remember_i16x8_high(hi);
+  return v128_swar(lo, hi);
+}
+
 @inline export function gatherEvenBytes(word: u64): u32 {
   word &= 0x00ff00ff00ff00ff;
   word = (word | (word >> 8)) & 0x0000ffff0000ffff;

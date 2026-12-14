@@ -100,6 +100,28 @@ function operation(expr) {
         return property.property.text;
     return undefined;
 }
+function wordLoadConstructor(expr) {
+    const target = expr.expression;
+    if (!(target instanceof PropertyAccessExpression) || !(target.expression instanceof IdentifierExpression) ||
+        target.expression.text !== "v128" || expr.args.length < 1 || expr.args.length > 3 ||
+        expr.args.slice(1).some(arg => !(arg instanceof IntegerLiteralExpression)))
+        return;
+    const name = target.property.text;
+    if (!expr.typeArguments?.length) {
+        if (!/^load(?:8x8_[su]|16x4_[su]|32x2_[su]|(?:8|16|32|64)_splat|(?:32|64)_zero)$/.test(name))
+            return;
+        const extend = /^load(?:8x8|16x4|32x2)_/.test(name);
+        const bytes = name === "load8x8_s" ? "i8" : name === "load8x8_u" ? "u8" : undefined;
+        return { method: name, immediateType: extend ? "u32" : "usize", bytes };
+    }
+    const type = genericLaneType(expr);
+    if (!type || !/^load_(?:ext|splat|zero)$/.test(name) ||
+        name === "load_ext" && !/^[iu](?:8|16|32)$/.test(type) ||
+        name === "load_zero" && !/^(?:[iu](?:32|64)|f(?:32|64))$/.test(type))
+        return;
+    const bytes = name === "load_ext" && /^[iu]8$/.test(type) ? type : undefined;
+    return { method: `${name}<${type}>`, immediateType: "usize", bytes };
+}
 const genericLanes = new Map([...wordLanes.values()].map((spec) => [spec[0], spec]));
 function laneOperation(expr, injected, unsignedSplats = false) {
     const member = expr.expression;
@@ -700,8 +722,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 floatDot = false;
             if ((windows || immediateOffsets) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 memoryNames.has(node.name.text)) ||
-                (node instanceof ImportStatement && node.namespaceName &&
-                    memoryNames.has(node.namespaceName.text)))) {
+                (node instanceof ImportStatement && (memoryNames.has(node.namespaceName?.text ?? "") ||
+                    node.declarations?.some(decl => memoryNames.has(decl.name.text)))))) {
                 immediateOffsets = false;
                 windows = false;
             }
@@ -892,6 +914,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const standaloneShuffles = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
         wordProfileEnabled("AS_SIMD_WORD_SHUFFLE_VALUES");
     const indexed = process.env["AS_SIMD_WORD_ADDRESSES"] !== "0";
+    const loadConstructor = (call) => speedBuild && injected.includes("v128") &&
+        process.env["AS_SIMD_WORD_LOAD_CONSTRUCTORS"] !== "0" ? wordLoadConstructor(call) : undefined;
     const setting = process.env["AS_SIMD_INTEGER_INDICES"];
     const integerIndices = indexed && targetScheduleEnabled(setting, true);
     const addressType = (type) => simpleType(type, "usize") ||
@@ -908,7 +932,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             return true;
         if (reduceLoads && laneCall(initializer)?.[0].startsWith("splat<"))
             return true;
-        return op === "load" || (standaloneValues && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
+        return op === "load" || loadConstructor(initializer) !== undefined || (standaloneValues && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
             laneInsert(initializer) ||
             wordShift(initializer, injected) || packedShuffle(initializer) ||
             (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
@@ -994,6 +1018,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const halfwordSplats = new Map();
         const popcountLocals = new Set();
         const counterLocals = new Set();
+        const constructorLocals = new Set();
         if (predicateCounters && localsMode === undefined && process.env["AS_SIMD_WORD_VALUES"] !== "0")
             walk(fn.body, node => {
                 if (!(node instanceof ExpressionStatement) || !(node.expression instanceof BinaryExpression))
@@ -1056,12 +1081,16 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if (n instanceof VariableDeclaration) {
                 const name = n.name.text;
                 const init = n.initializer;
+                const constructor = init instanceof CallExpression && loadConstructor(init);
+                if (constructor)
+                    constructorLocals.add(name);
                 if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
                     init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text))
                     counterLocals.add(name);
                 if (splitLocals || popcountLocals.has(name) || counterLocals.has(name) ||
                     (n.flags & 8 && equalityCaptures.has(name)) ||
-                    (n.flags & 8 && n.initializer && operation(n.initializer) === "load"))
+                    (n.flags & 8 && init instanceof CallExpression &&
+                        (operation(init) === "load" || constructor)))
                     declarations?.set(name, n);
                 if (seen.has(name))
                     ambiguous.add(name);
@@ -1251,7 +1280,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const floatMemoryAllowed = scalarFloats && !observableScratch && (memoryMode === "store" || memoryMode === "direct");
             const storeOffset = node.args.length === 3 ? wordOffset(node.args[2], floatMemoryAllowed) : undefined;
             const offsetStore = storeOffset !== undefined ||
-                (packed && node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression);
+                (node.args.length === 3 && node.args[2] instanceof IntegerLiteralExpression &&
+                    (packed || node.args[1] instanceof CallExpression && loadConstructor(node.args[1])));
             const store = operation(node) === "store" && (node.args.length === 2 || offsetStore);
             const wide = windows && store && (windowMode === "wide-tree" || windowMode === "wide-load") &&
                 widerWordWindow(node.args[1], injected);
@@ -1502,17 +1532,22 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     }
                 }
                 const op = operation(expr);
+                const load = !bindings && !wide ? loadConstructor(expr) : undefined;
                 const lane = laneCall(expr);
                 const insert = !bindings && packed ? laneInsert(expr) : undefined;
                 const shuffle = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
                     packedShuffle(expr, bindings ? undefined : vectors);
-                const lowerShift = standaloneValues || foldedWrapping || (automaticHelpers && bindings);
+                const shiftInput = expr.args[0];
+                const lowerShift = standaloneValues || foldedWrapping || (automaticHelpers && bindings) ||
+                    (shiftInput instanceof CallExpression && loadConstructor(shiftInput)) ||
+                    (shiftInput instanceof IdentifierExpression && packed?.has(shiftInput.text) &&
+                        constructorLocals.has(shiftInput.text));
                 const shift = (lowerShift || shiftBroadcast) && wordShift(expr, injected);
-                if (!op && !lane && !insert && !shuffle && !shift && !permutation)
+                if (!op && !load && !lane && !insert && !shuffle && !shift && !permutation)
                     return;
                 if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))
                     mapLoads = undefined;
-                if (op !== "load")
+                if (op !== "load" && !load)
                     vectorOps++;
                 let low, high;
                 let mapLoad;
@@ -1563,6 +1598,30 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         mapLoads = undefined;
                         return floats.load(base, immediate, low, high);
                     }
+                }
+                else if (load) {
+                    const [ptr, offset] = expr.args;
+                    if (expr !== pairInput && !(store && expr === node.args[1]) && (indexed ? !pureAddress(ptr, pointers) : !(ptr instanceof IdentifierExpression && pointers.has(ptr.text))))
+                        return;
+                    mapLoads = undefined;
+                    const base = `p${args.length}`;
+                    args.push(ptr);
+                    argTypes.push("usize");
+                    const immediate = offset ? wordOffset(offset) : 0;
+                    if (load.bytes && immediate !== undefined) {
+                        const bytes = immediate === 0 ? `${prefix}.low(${base})` : `load<u64>(${base}, ${immediate})`;
+                        low = `${prefix}.widenLoadedBytes<${load.bytes}>(${bytes})`;
+                    }
+                    else {
+                        const params = expr.args.slice(1).map(arg => {
+                            const param = `p${args.length}`;
+                            args.push(arg);
+                            argTypes.push(load.immediateType);
+                            return param;
+                        });
+                        low = `${prefix}.lane.${load.method}(${[base, ...params].join(", ")})`;
+                    }
+                    high = `${prefix}.lane.take_hi()`;
                 }
                 else if (insert) {
                     mapLoads = undefined;
