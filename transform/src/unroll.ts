@@ -789,6 +789,14 @@ export class VectorLoopUnroller {
         process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
       const copyAt = (store: number, offsets: Map<number, number>, index: number) =>
         new InductionOffsets(this.module, offsets, index).copy(store);
+      const pipelineWidth = Number(process.env["AS_SIMD_END_PIPELINE"]);
+      const pipeline = this.speedBuild && (pipelineWidth === 4 || pipelineWidth === 8)
+        ? groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+          loop.name + "-as-simd-end-pipeline", pipelineWidth, "end-pipeline",
+          copyAt, "paired-binary", undefined, 32768) ||
+          groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+            loop.name + "-as-simd-fold-end-pipeline", pipelineWidth, "fold-end-pipeline",
+            copyAt, undefined, undefined, 32768) : 0;
       const tiled = this.speedBuild && bitwiseTiles === undefined && process.env["AS_SIMD_END_PAIRS"] !== "0"
         ? groupVectorStores(this.module, func, body, counterIndex, savedIndex,
           loop.name + "-as-simd-end-tiles", 4, "end-tiles-desc",
@@ -805,8 +813,8 @@ export class VectorLoopUnroller {
         loop.name + "-as-simd-end-index", 4, "end-index",
         copyAt, undefined, undefined, 4096);
       // Preserve the larger-buffer schedule and the original tail for unsafe spans.
-      if (tiled || folded || paired || fast) return this.module.block(null, [
-        ...[tiled, folded, paired, fast].filter(Boolean),
+      if (pipeline || tiled || folded || paired || fast) return this.module.block(null, [
+        ...[pipeline, tiled, folded, paired, fast].filter(Boolean),
         this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align),
       ]);
     }

@@ -968,6 +968,15 @@ func main() {
 						profiles = append(profiles, "polyfill", "swar-"+optimized)
 					}
 				}
+				if extra := os.Getenv("AS_SIMD_COHORT_ALTERNATIVES"); extra != "" {
+					for _, profile := range strings.Split(extra, ",") {
+						if profile == "" || strings.Trim(profile, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" ||
+							slices.Contains(profiles, profile) {
+							panic("invalid or duplicate cohort profile " + profile)
+						}
+						profiles = append(profiles, profile)
+					}
+				}
 			}
 			if suite == "word-scratch-cohort" {
 				profiles = []string{"plain", "control", "local", "private", "default"}

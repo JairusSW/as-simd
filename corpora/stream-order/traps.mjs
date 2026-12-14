@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 
 const variants = [];
 const files = process.argv.slice(2);
+const longPipeline = files[0] === "--long-pipeline";
+if (longPipeline) files.shift();
 const largeGroups = files[0] === "--large-groups";
 if (largeGroups) files.shift();
 const largeCursor = files[0] === "--large-cursor";
@@ -17,7 +19,7 @@ if (!files.length)
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
-const windowSize = largeCursor ? 1048576 : largeGroups ? 262144 : 16384;
+const windowSize = longPipeline ? 2097152 : largeCursor ? 1048576 : largeGroups ? 262144 : 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -37,8 +39,22 @@ for (const name of Object.keys(variants[0]).filter(
     variants[0][n].length === 4 &&
     !n.startsWith("__"),
 )) {
-  if (largeCursor && !["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"].includes(name)) continue;
-  const cases = largeCursor ? [
+  const pairs = ["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"];
+  if (largeCursor && !pairs.includes(name) || longPipeline && ![...pairs, "raidParity"].includes(name)) continue;
+  const cases = longPipeline ? [
+    ...[32767, 32768, 32769, 32771, 32775, 32776].map(count => [[1, 524321, 1048643], count]),
+    [[1, 17, 1048643], 32769],
+    [[17, 1, 1048643], 32769],
+    [[1, 1, 1048643], 32769],
+    [[1, 1048643, 1], 32769],
+    [[1, 524321, 524321], 32769],
+    ...[0, 1, 2].flatMap(index => [-1, 0, 1].map(skew => {
+      const args = [1, 524321, 1048643];
+      args[index] = windowSize - 16 * 32769 + skew;
+      return [args, 32769];
+    })),
+    [[1, 524321, windowSize - 65], 0xffffffff],
+  ] : largeCursor ? [
     ...[16383, 16384, 16385].map(count => [[1, 262177, 524355], count]),
     [[1, 262177, 524000], 32769],
     [[1, 17, 524355], 16385],

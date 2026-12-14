@@ -98,7 +98,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             return 0;
     }
     const pairMixed = kind === "pairs-mixed";
-    const foldPipeline = kind === "fold-pipeline";
+    const foldPipeline = kind === "fold-pipeline" || kind === "fold-end-pipeline";
     const foldTiled = kind === "fold-tiled";
     const foldBitwise = kind === "fold-bitwise" || kind === "fold-end-index" || foldPipeline || foldTiled;
     const wordGroup = kind === "mixed" || kind === "gp" || pairMixed;
@@ -225,16 +225,18 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 return false;
         }
     }
+    const endPipeline = kind === "end-pipeline" || kind === "fold-end-pipeline";
     const compactPipeline = kind === "pipeline-compact" || foldPipeline;
-    const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline;
+    const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline || endPipeline;
     const endTiles = kind === "end-tiles-desc";
     const tiled = kind === "tiles" || kind === "tiles-desc" || endTiles || pipelined;
     const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
     const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
     const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
-        kind === "tiles-desc" || endTiles || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
+        kind === "tiles-desc" || endTiles || endPipeline || kind === "pipeline-desc" ||
+        kind === "pairs-desc" || kind === "end-pairs-desc";
     const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
-    const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles;
+    const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles || endPipeline;
     const ordered = kind === "ordered";
     if (interleaveInput !== undefined)
         reads.set(interleaveInput, 0);
@@ -254,9 +256,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
-    const staticOffsets = ordered || foldTiled || endTiles || (groupLoads || endIndexed) && !pipelined &&
+    const staticOffsets = ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
         process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
-    if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - (width - 1) * 16))
+    const lastLoad = (endPipeline ? width + 1 : width - 1) * 16;
+    if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - lastLoad))
         return 0;
     const exitSparse = label + "-dense";
     const denseStreak = resumableSparse ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
@@ -520,7 +523,24 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (deltaPointer !== undefined)
         advance.push(m.local.set(deltaPointer, m.i32.add(get(deltaPointer), m.i32.const(width * 16))));
     let loop;
-    if (pipelined) {
+    if (endPipeline) {
+        const step = width * 16;
+        const next = new StreamOffsets(m, step);
+        const beforeLast = m.i32.ne(groups(), m.i32.const(-step));
+        const moved = m.local.tee(savedCount, m.i32.add(groups(), m.i32.const(step)), b.i32);
+        loop = m.block(null, [
+            ...prefix,
+            m.if(beforeLast, m.loop(label, m.block(null, [
+                ...bodySchedule, ...prefix.map(load => next.copy(load)),
+                ...lastPair.map(operation => m.copyExpression(operation)),
+                m.br(label, m.i32.ne(moved, m.i32.const(-step))),
+            ]))),
+            ...bodySchedule.map(operation => m.copyExpression(operation)),
+            ...lastPair,
+            m.local.set(savedCount, m.i32.const(0)),
+        ]);
+    }
+    else if (pipelined) {
         const nextLoads = prefix.map(load => copyAt(load, strides, width));
         if (compactPipeline) {
             const drain = label + "-drain";

@@ -33,6 +33,15 @@ assert.ok(!directSwar || includeSwar && !swarOnly, "direct SWAR comparisons requ
 if (includeSwar) assert.ok(manifest.sha256.polyfill && manifest.sha256[swar],
   "rebuild with AS_SIMD_COHORT_SWAR=1 to verify the SIMD-free profiles");
 if (includeSwar) profiles.push("polyfill", swar);
+const extra = process.env.AS_SIMD_COHORT_ALTERNATIVES;
+const alternatives = extra === undefined || extra === "" ? [] : extra.split(",");
+if (alternatives.length) {
+  assert.ok(engine === "wago" && !swarOnly);
+  for (const profile of alternatives) {
+    assert.ok(/^[a-z0-9-]+$/.test(profile) && !profiles.includes(profile), profile);
+    profiles.push(profile);
+  }
+}
 const orders = ["forward", "reverse"];
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const inputSha256 = hash(readFileSync(payload));
@@ -96,6 +105,10 @@ for (const sizeText of stocks) {
         swarVsPolyfill: rates[swar] / rates.polyfill };
       return { name, plain: rates.plain, hand: rates.hand, automatic: rates[optimized],
         vsPlain: rates[optimized] / rates.plain, vsHand: rates[optimized] / rates.hand,
+        ...(alternatives.length ? { alternatives: Object.fromEntries(alternatives.map(profile => [profile, {
+          rate: rates[profile], vsPlain: rates[profile] / rates.plain, vsHand: rates[profile] / rates.hand,
+          vsAutomatic: rates[profile] / rates[optimized],
+        }])) } : {}),
         ...(includeSwar ? { polyfill: rates.polyfill, swar: rates[swar],
           vsPolyfill: rates[optimized] / rates.polyfill, swarVsPolyfill: rates[swar] / rates.polyfill } : {}),
         ...(directSwar ? { swarVsPlain: rates[swar] / rates.plain, swarVsHand: rates[swar] / rates.hand } : {}) };
