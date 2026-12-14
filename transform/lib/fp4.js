@@ -3,9 +3,10 @@ import { ASTBuilder, CallExpression, FunctionDeclaration, IdentifierExpression, 
 import { walk } from "./source-tree.js";
 const fingerprints = {
     fp4WordDot: "04873d4d2ba6201b4ff778ec8b80f61905aba15797805f0b407e669b553c75e7",
-    dotFP4Block: "560cec33fb811602245b8f51125d9634affac547bb008e8453aec9e9fe1bb5b1",
+    dotFP4BlockQuarterUnits: "6c26e285701a85b93151524bb10b6da9b57e9807c68d36aa28be0eeb047e23d8",
     dotFP4: "5580fc8d9c6c3ea05ec26ad09a738e2aeb1e407c85c87fecde67dad4ab9f62b5",
 };
+const oldBlockFingerprint = "560cec33fb811602245b8f51125d9634affac547bb008e8453aec9e9fe1bb5b1";
 export function fp4Source(parser) {
     return parser.sources.find(source => source.internalPath === "assembly/float/dot" ||
         source.internalPath === "~lib/as-simd/assembly/float/dot");
@@ -73,8 +74,13 @@ ${rows.join("\n")}
 }
 export function specializeFp4PairTable(parser, owner, mode) {
     const matched = [];
-    for (const [name, fingerprint] of Object.entries(fingerprints)) {
-        const index = owner.statements.findIndex(node => node instanceof FunctionDeclaration && node.name.text === name);
+    for (let [name, fingerprint] of Object.entries(fingerprints)) {
+        const find = (name) => owner.statements.findIndex(node => node instanceof FunctionDeclaration && node.name.text === name);
+        let index = find(name);
+        if (index < 0 && name === "dotFP4BlockQuarterUnits") {
+            index = find("dotFP4Block");
+            fingerprint = oldBlockFingerprint;
+        }
         if (index < 0)
             return false;
         const declaration = owner.statements[index];

@@ -429,6 +429,12 @@ export default class AsSimdTransform extends Transform {
         process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Source(parser)) {
       (options.globalAliases ??= new Map()).set("AS_SIMD_FP4_BATCH", "1");
     }
+    const mxFP4Scale = process.env["AS_SIMD_MX_FP4_SCALE"] ??
+      (speedProfile && canSpecialize && arm64 && (armJs || armWago) ? "1" : undefined);
+    if ((mxFP4Scale === "1" || mxFP4Scale === "2" || mxFP4Scale === "3") &&
+        !options.globalAliases?.has("AS_SIMD_MX_FP4_SCALE") && fp4Source(parser)) {
+      (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_SCALE", mxFP4Scale);
+    }
     if (speedProfile && canSpecialize && armJs && parser.sources.some(source =>
       source.internalPath === "assembly/float/buffers" ||
       source.internalPath === "~lib/as-simd/assembly/float/buffers")) {

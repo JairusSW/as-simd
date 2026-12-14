@@ -23,7 +23,8 @@ const fp4Auto = process.argv[4] === "fp4-dot-auto";
 const fp4Split = process.argv[4] === "fp4-dot-split";
 const fp4Relaxed = fp4Auto || fp4Split || process.argv[4] === "fp4-dot-relaxed";
 const fp4PairInput = /^fp4-(pairs|batch)-/.test(process.argv[4] ?? "");
-const profileEngines = signal || ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]);
+const profileEngines = signal || ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]) ||
+  process.argv[4]?.startsWith("fp4-pairs-mx-scale-");
 const fp4Dot = fp4PairInput || fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;

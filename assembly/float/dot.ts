@@ -68,19 +68,21 @@ import {
   return fp4LookupFour(lo, table) + fp4LookupFour(hi, table);
 }
 
-@inline export function dotFP4Block(a: usize, b: usize): f32 {
+@inline export function dotFP4BlockQuarterUnits(a: usize, b: usize): i32 {
   if (ASC_FEATURE_SIMD) {
     const lanes = accumulateFP4(a, b, i32x4.splat(0));
-    const sum = i32x4.extract_lane(lanes, 0) + i32x4.extract_lane(lanes, 1)
+    return i32x4.extract_lane(lanes, 0) + i32x4.extract_lane(lanes, 1)
       + i32x4.extract_lane(lanes, 2) + i32x4.extract_lane(lanes, 3);
-    return f32(sum) * 0.25;
   }
   const table = fp4ProductTable();
-  const sum = fp4WordDot(load<u32>(a), load<u32>(b), table)
+  return fp4WordDot(load<u32>(a), load<u32>(b), table)
     + fp4WordDot(load<u32>(a, 4), load<u32>(b, 4), table)
     + fp4WordDot(load<u32>(a, 8), load<u32>(b, 8), table)
     + fp4WordDot(load<u32>(a, 12), load<u32>(b, 12), table);
-  return f32(sum) * 0.25;
+}
+
+@inline export function dotFP4Block(a: usize, b: usize): f32 {
+  return f32(dotFP4BlockQuarterUnits(a, b)) * 0.25;
 }
 
 /** FP4 E2M1 dot product with an exact integer accumulator and a single FP32 rounding. */

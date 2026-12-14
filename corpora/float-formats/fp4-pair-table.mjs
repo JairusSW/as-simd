@@ -7,7 +7,7 @@ const [root, profile] = process.argv.slice(2);
 assert.ok(profile === "direct" || profile === "compact");
 const path = join(root, "assembly/float/dot.ts");
 const source = readFileSync(path, "utf8");
-const original = /@inline function fp4LookupFour\([^]*?(?=\n@inline export function dotFP4Block)/;
+const original = /@inline function fp4LookupFour\([^]*?(?=\n@inline export function dotFP4Block(?:QuarterUnits)?\()/;
 assert.match(source, original);
 assert.equal(source.match(/const table = fp4ProductTable\(\);/g)?.length, 2);
 writeFileSync(path, source.replace(original, fp4PairSource(profile === "compact") + "\n")

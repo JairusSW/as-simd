@@ -1,5 +1,5 @@
 import { decodeFloats, decodeScaledMXBlock } from "./buffers";
-import { dotFormats, dotFP4Block, dotTable } from "./dot";
+import { dotFormats, dotFP4Block, dotFP4BlockQuarterUnits, dotTable } from "./dot";
 import { FloatFormat, encodeFiniteMXFloat, encodeFloat, floatBits } from "./formats";
 import { encodeFourFloats, storeCompactSixteen } from "./vector";
 
@@ -250,6 +250,25 @@ export function decodeMX(
   }
 }
 
+@inline function scaleFP4QuarterUnits(sum: i32, exponent: u32): f64 {
+  // Every 32-element block sums to at most 4608 quarter units in magnitude.
+  // The quarter adjustment subtracts 2 from the binary64 exponent bias.
+  if (AS_SIMD_MX_FP4_SCALE == 2) {
+    const magnitude = u32(abs(sum));
+    const shift = clz<u32>(magnitude);
+    const fraction = u64((magnitude << shift) & 0x7fffffff) << 21;
+    const bits = (u64(exponent + 31 - shift) << 52) | fraction | (u64(u32(sum) >> 31) << 63);
+    return reinterpret<f64>(select<u64>(bits, 0, sum != 0));
+  }
+  if (AS_SIMD_MX_FP4_SCALE == 3) {
+    // Build two values in the same binade with a common offset and subtract
+    // them exactly. Their FP64 ulp is the scaled size of one quarter unit.
+    const base = u64(exponent + 52) << 52;
+    return reinterpret<f64>(base | u64(sum + 8192)) - reinterpret<f64>(base | 8192);
+  }
+  return f64(sum) * reinterpret<f64>(u64(exponent) << 52);
+}
+
 /** Sum scaled MX block products in FP64, then round the final result to FP32. */
 @inline export function dotMX(
   a: usize, aScales: usize, b: usize, bScales: usize, blocks: usize,
@@ -261,11 +280,15 @@ export function decodeMX(
   for (let i: usize = 0; i < blocks; ++i) {
     const left = load<u8>(aScales + i), right = load<u8>(bScales + i);
     if (left == MX_NAN || right == MX_NAN) return reinterpret<f32>(0x7fc00000);
-    const product = aFormat == FloatFormat.E2M1 && bFormat == FloatFormat.E2M1
-      ? dotFP4Block(a, b) : dotFormats(a, b, MX_ELEMENTS, aFormat, bFormat, aTable, bTable);
-    // 1023 - 254 converts the sum of the E8M0 exponents into FP64 bias.
-    const scale = reinterpret<f64>(u64(u32(left) + u32(right) + 769) << 52);
-    total += f64(product) * scale;
+    const fp4 = aFormat == FloatFormat.E2M1 && bFormat == FloatFormat.E2M1;
+    if (isDefined(AS_SIMD_MX_FP4_SCALE) && AS_SIMD_MX_FP4_SCALE != 0 && fp4) {
+      total += scaleFP4QuarterUnits(dotFP4BlockQuarterUnits(a, b), u32(left) + u32(right) + 767);
+    } else {
+      const product = fp4 ? dotFP4Block(a, b) : dotFormats(a, b, MX_ELEMENTS, aFormat, bFormat, aTable, bTable);
+      // 1023 - 254 converts the sum of the UE8M0 exponents into FP64 bias.
+      const scale = reinterpret<f64>(u64(u32(left) + u32(right) + 769) << 52);
+      total += f64(product) * scale;
+    }
     a += aStride;
     b += bStride;
   }

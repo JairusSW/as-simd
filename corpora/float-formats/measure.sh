@@ -125,7 +125,7 @@ case "${2:-}" in
     round_bytes=4194304
     case "$2" in fp4-dot-relaxed|fp4-dot-auto|fp4-dot-split) runtimes=node ;; esac
     case "$2" in fp4-pairs-*|fp4-batch-*) fp4_pair_input=1 ;; esac
-    case "$2" in fp4-pairs-auto|fp4-batch-auto) profile_engines=1 ;; esac
+    case "$2" in fp4-pairs-auto|fp4-pairs-mx-scale-*|fp4-batch-auto) profile_engines=1 ;; esac
     export AS_SIMD_BUFFER_PHASE=0
     ;;
   mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar|mx-encode-batch|mx-encode-reduce|mx-encode-compact-swar|mx-encode-finite-swar)

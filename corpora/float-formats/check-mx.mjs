@@ -419,6 +419,27 @@ for (const path of paths) {
     }
   }
 
+  // Exercise the full block exponent range with signed, zero, and fractional
+  // E2M1 sums. Odd multipliers also exercise the significand construction.
+  const lhsFP4 = Array.from({ length: 32 }, (_, i) => (i * 5 + 1) & 7);
+  raw.set(pack(lhsFP4, 4), a);
+  for (const rhsFP4 of [
+    lhsFP4,
+    lhsFP4.map(code => code ^ 8),
+    lhsFP4.map((code, i) => i < 16 ? code : code ^ 8),
+    Array.from({ length: 32 }, (_, i) => i === 0 ? 9 : 0),
+  ]) {
+    raw.set(pack(rhsFP4, 4), b);
+    const dot = blockDot(lhsFP4, rhsFP4, formats[0], formats[0]);
+    for (let exponent = -254; exponent <= 254; ++exponent) {
+      const left = Math.max(0, exponent);
+      const right = Math.min(254, exponent + 254);
+      raw[aScales] = left;
+      raw[bScales] = right;
+      checkDot(1, 0, 0, f(dot * 2 ** exponent), `at combined exponent ${exponent}`);
+    }
+  }
+
   // A finite UE8M0 scale leaves a private FP8 NaN or infinity intact.
   // Exercise each operand independently, including widened mixed pairs.
   raw[aScales] = 0;
@@ -453,6 +474,15 @@ for (const path of paths) {
   checkDot(1, 0, 0, Infinity);
   raw.fill(0xaa, b, b + 16);
   checkDot(1, 0, 0, -Infinity);
+  const endOfMemory = raw.byteLength;
+  raw[aScales] = 255;
+  raw[bScales] = 127;
+  assert.ok(Number.isNaN(api.dotMX(endOfMemory, aScales, b, bScales, 1, 0, 0)));
+  raw[aScales] = 127;
+  raw[bScales] = 255;
+  assert.ok(Number.isNaN(api.dotMX(endOfMemory, aScales, b, bScales, 1, 0, 0)));
+  raw[bScales] = 127;
+  assert.throws(() => api.dotMX(endOfMemory, aScales, b, bScales, 1, 0, 0), WebAssembly.RuntimeError);
   assert.throws(() => api.mxBlockBytes(5), WebAssembly.RuntimeError);
   assert.throws(() => api.mxBlockBytes(6), WebAssembly.RuntimeError);
   console.log(path + " matched all UE8M0/element pairs, both MX scaling policies, and all 25 MX floating-point dot pairs.");
