@@ -19,7 +19,7 @@ if (!files.length)
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
-const windowSize = longPipeline ? 2097152 : largeCursor ? 1048576 : largeGroups ? 262144 : 16384;
+const windowSize = longPipeline ? 4194304 : largeCursor ? 1048576 : largeGroups ? 262144 : 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -86,6 +86,13 @@ for (const name of Object.keys(variants[0]).filter(
       }),
     ),
   ];
+  if (longPipeline) cases.push(
+    ...[65535, 65536, 65537].map(count => [[1, 1048609, 2097219], count]),
+    [[1, 17, 2097219], 65537],
+    [[17, 1, 2097219], 65537],
+    [[1, 1048609, windowSize - 16 * 65537], 65537],
+    [[1, 1048609, windowSize - 16 * 65537 + 1], 65537],
+  );
   if (equalInputs) {
     cases.push(
       ...[0, 1, 63, 64, 65, 257].flatMap(count =>

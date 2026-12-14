@@ -789,14 +789,19 @@ export class VectorLoopUnroller {
         process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
       const copyAt = (store: number, offsets: Map<number, number>, index: number) =>
         new InductionOffsets(this.module, offsets, index).copy(store);
-      const pipelineWidth = Number(process.env["AS_SIMD_END_PIPELINE"]);
-      const pipeline = this.speedBuild && (pipelineWidth === 4 || pipelineWidth === 8)
-        ? groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-          loop.name + "-as-simd-end-pipeline", pipelineWidth, "end-pipeline",
-          copyAt, "paired-binary", undefined, 32768) ||
-          groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-            loop.name + "-as-simd-fold-end-pipeline", pipelineWidth, "fold-end-pipeline",
-            copyAt, undefined, undefined, 32768) : 0;
+      const pipelineOption = process.env["AS_SIMD_END_PIPELINE"];
+      const forcedWidth = pipelineOption === "4" ? 4 : pipelineOption === "8" ? 8 : undefined;
+      const topStore = node<b.StoreInfo>(body[0], b.StoreId);
+      const pipelineOp = topStore && node<b.BinaryInfo>(topStore.value, b.BinaryId)?.op;
+      const pairedMinimum = forcedWidth || pipelineOp === b.AvgrUVecI8x16 ? 32768 :
+        pipelineOp === b.SubVecI16x8 ? 65536 : undefined;
+      const pipeline = this.speedBuild && (forcedWidth || pipelineOption === undefined) ?
+        (pairedMinimum ? groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+          loop.name + "-as-simd-end-pipeline", forcedWidth ?? 4, "end-pipeline",
+          copyAt, "paired-binary", undefined, pairedMinimum) : 0) ||
+        groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+          loop.name + "-as-simd-fold-end-pipeline", forcedWidth ?? 8, "fold-end-pipeline",
+          copyAt, undefined, undefined, 32768) : 0;
       const tiled = this.speedBuild && bitwiseTiles === undefined && process.env["AS_SIMD_END_PAIRS"] !== "0"
         ? groupVectorStores(this.module, func, body, counterIndex, savedIndex,
           loop.name + "-as-simd-end-tiles", 4, "end-tiles-desc",

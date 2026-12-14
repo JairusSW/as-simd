@@ -8,7 +8,7 @@ input=${2:-build/twitter.min.json}
 runner=${3:-"$root/wago-build/wago"}
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 export AS_SIMD_BUFFER_PHASE=0 AS_SIMD_COHORT_ROUND_BYTES=16777216
-export AS_SIMD_COHORT_ALTERNATIVES=pipeline4,pipeline8 AS_SIMD_COHORT_SWAR=0
+export AS_SIMD_COHORT_ALTERNATIVES=${AS_SIMD_COHORT_ALTERNATIVES:-pipeline4,pipeline8,selected} AS_SIMD_COHORT_SWAR=0
 
 case "$action" in
   build)
@@ -18,7 +18,12 @@ case "$action" in
     "$asc" corpora/applications/index.ts --config none --enable simd -O3 --exportRuntime -o "$modules/plain.wasm"
     "$asc" corpora/handwritten/index.ts --config none --enable simd -O3 --exportRuntime -o "$modules/hand.wasm"
     export AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=wago
-    for profile in wago pipeline4 pipeline8; do
+    for profile in wago pipeline4 pipeline8 selected; do
+      if [ "$profile" = selected ]; then
+        env -u AS_SIMD_END_PIPELINE "$asc" corpora/applications/index.ts --config none --enable simd -O3 \
+          --transform ./transform --exportRuntime -o "$modules/$profile.wasm" -t "$modules/$profile.wat"
+        continue
+      fi
       width=0
       if [ "$profile" != wago ]; then width=${profile#pipeline}; fi
       AS_SIMD_END_PIPELINE="$width" "$asc" corpora/applications/index.ts --config none --enable simd -O3 \
@@ -32,7 +37,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 
 const dir = process.argv[2];
-const names = ["plain", "hand", "wago", "pipeline4", "pipeline8"];
+const names = ["plain", "hand", "wago", "pipeline4", "pipeline8", "selected"];
 const wasm = Object.fromEntries(names.map(name => [name, readFileSync(`${dir}/${name}.wasm`)]));
 function bodies(profile) {
   const mod = b.readBinary(wasm[profile]);
@@ -50,8 +55,9 @@ function bodies(profile) {
 }
 const baseline = bodies("wago");
 assert.equal(baseline.size, 24);
-const expected = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"]);
-for (const profile of ["pipeline4", "pipeline8"]) {
+const all = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference", "raidParity"]);
+for (const profile of ["pipeline4", "pipeline8", "selected"]) {
+  const expected = profile === "selected" ? new Set(["pcmResidual", "lumaBlend", "raidParity"]) : all;
   const candidate = bodies(profile);
   const changed = [...candidate].filter(([name, body]) => body !== baseline.get(name));
   assert.deepEqual(new Set(changed.map(([name]) => name)), expected, profile);
@@ -70,14 +76,14 @@ JS
     node corpora/check.mjs "$modules/"*.wasm
     bun corpora/check.mjs "$modules/"*.wasm
     node corpora/stream-order/traps.mjs --long-pipeline "$modules/plain.wasm" "$modules/wago.wasm" \
-      "$modules/pipeline4.wasm" "$modules/pipeline8.wasm"
-    for size in 65536 524288 1048576; do
+      "$modules/pipeline4.wasm" "$modules/pipeline8.wasm" "$modules/selected.wasm"
+    for size in 65536 524288 1048576 2097152; do
       AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$modules" "$input" check "$revision" current-cohort
     done
     ;;
   measure)
     mkdir -p "$root/results"
-    for size in 65536 524288 1048576; do
+    for size in 65536 524288 1048576 2097152; do
       for order in forward reverse; do
         node --input-type=module -e 'import { hostSnapshot } from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$root/results/wago-$order-$size-host.json"
@@ -87,7 +93,7 @@ JS
     done
     ;;
   report)
-    AS_SIMD_COHORT_DIR="$modules" node corpora/cohort/report.mjs arm64 "$input" "$root/results" wago 65536 524288 1048576
+    AS_SIMD_COHORT_DIR="$modules" node corpora/cohort/report.mjs arm64 "$input" "$root/results" wago 65536 524288 1048576 2097152
     ;;
   *) exit 2 ;;
 esac
