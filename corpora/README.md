@@ -1632,6 +1632,55 @@ For scalar x64 speed builds (`-O3`, shrink level zero), the transform inlines ge
 
 On the M4 Max the eight-residue CRC rewrite sped up the complete FLAC encoder by **4.52–13.81× on V8 and 3.60–15.72× on JavaScriptCore** over the original encoder, across the three PCM fixtures. Against the hand-striped SIMD checksum, the same encoder reached 1.00–1.04× on V8 and 1.00–1.06× on JavaScriptCore. The portable and ARM64 native SIMD profiles now select this rewrite by default. The build compares their Wasm with the measured binary byte for byte. [M4 V8 vs original](results/arm64-flac-parallel-node-plain-forward.jsonl), [M4 JSC vs original](results/arm64-flac-parallel-bun-plain-forward.jsonl), [M4 V8 vs hand SIMD](results/arm64-flac-parallel-node-striped-0-forward.jsonl), [M4 JSC vs hand SIMD](results/arm64-flac-parallel-bun-striped-0-forward.jsonl).
 
+#### Deferred CRC-16 reduction
+
+The striped CRC loop can carry an 18-bit residue in each 32-bit
+lane. The next shift by four stays inside the lane, so the loop
+can omit its second polynomial reduction. The final merge reduces
+the residue before recovering the parity bit. This applies to SIMD
+lanes and to the SIMD-free path that packs two lanes per GP word.
+
+Complete FLAC encoder throughput in MiB/s of input PCM, at 32,768
+samples and 16 bits per sample. The handwritten SIMD baseline uses
+the same encoder with a handwritten striped CRC. V8 and
+JavaScriptCore use independent direct pairs against the previous
+transform and the handwritten CRC.
+
+| Runtime | Previous SIMD | Deferred SIMD | vs handwritten SIMD | Previous SWAR | Deferred SWAR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 5,376 | 7,399 (1.38×) | 1.38× | 4,395 | 5,370 (1.22×) |
+| JavaScriptCore | 5,361 | 7,314 (1.36×) | 1.35× | 4,563 | 5,583 (1.22×) |
+| Wago | 3,774 | 5,220 (1.38×) | 1.35× | 2,765 | 3,300 (1.19×) |
+
+The 12-bit frames gained 23–26% in SIMD and 12–13% in SWAR at
+32,768 samples. All three ARM64 runtime profiles select the
+deferred reduction. Use `AS_SIMD_CRC_LAZY=0` to restore the previous
+schedule or replay earlier FLAC captures. The build checks that
+the new defaults reproduce the measured binaries. FFmpeg verified
+the full-frame outputs, and the recurrence tests include dense
+inputs, arbitrary initial states, and mutable or truncated tables.
+Both benchmark batches ran on battery with background VM and
+indexing activity. [Raw samples and module hashes](flac/crc-lazy-results).
+
+```sh
+npm run build:transform
+root=build/flac-pack-crc
+sh corpora/flac/build-crc-lazy.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
+export AS_SIMD_HALFWORD_SUITE=flac-pack-crc
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: deferred FLAC CRC' -- sh -ec '
+  for bits in 12 16; do
+    sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/wago-runner/wago" 4000 65536
+  done
+' sh "$root"
+for bits in 12 16; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
+For sample replay, extract `flac/crc-lazy-results/samples.tar.gz` and
+pass its `results-12` or `results-16` directory to the reporter.
+
 #### Packing 12-bit verbatim FLAC samples
 
 The ARM64 transform recognizes the scalar shift-and-store bit writer.
