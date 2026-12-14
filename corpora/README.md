@@ -1759,6 +1759,16 @@ Each `summary.jsonl` under `build/raster-comparison/results` reports
 MiB/s of one input plane. The JavaScript measurements pair the mixed and
 sparse schedules with handwritten SIMD. Wago rotates all eight schedules.
 
+Set `AS_SIMD_RASTER_AUTO_MIXED=1` and use `root=build/raster-auto-mixed`
+to compare the automatic GP-load rule against the previous transform
+and handwritten SIMD. It compiles the original raster source with
+`AS_SIMD_MIXED_BYTE_SUM=1`. The rule uses two 64-bit loads for one
+unsigned byte sum while other loop reductions stay in SIMD. Before
+reloading, the transform checks that the original full-vector load
+still describes the same bytes. A preceding store or address overwrite
+invalidates that proof and leaves the sum in SIMD.
+[Offset, aliasing, and trap checks](horizontal-sum/mixed-byte-sum-check.mjs).
+
 Run `npm run build:transform && sh corpora/horizontal-sum/build.sh` with the pinned json-as checkout. Under the host lock, run `sh corpora/horizontal-sum/map.sh build/corpora/horizontal-sum corpora/horizontal-sum/scene.mjs ../json-as/assembly/__benches__/payloads/canada.min.json hub`. For the nine individual programs use `sh corpora/horizontal-sum/measure.sh build/corpora/horizontal-sum corpora/applications/run.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json hub schedule` and repeat with `lanes` in place of `schedule`.
 
 With a nonzero seed, the optimizer also recognizes a scalar accumulator at any position in a chain of lane additions. Grouped and left-associated source produced byte-identical optimized modules for both counters and signed PCM correlation. Relative to same-source plain SIMD, counters reached **6.15× on Ryzen/V8 and 5.82× on JavaScriptCore**. PCM correlation reached **5.04× and 4.25×**. Build with `sh corpora/horizontal-sum/association.sh` and use `association` as the mode in the measurement command above. [Source](horizontal-sum/association.ts), [V8 samples](results/hub-hsumassoc-node-assoc-plain-forward.jsonl), [JavaScriptCore samples](results/hub-hsumassoc-bun-assoc-plain-forward.jsonl).

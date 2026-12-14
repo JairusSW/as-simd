@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+
+const out = "build/raster-mixed-auto/check";
+mkdirSync(out, { recursive: true });
+const modules = [];
+const kernels = ["readOnly", "writesMemory", "changesPointer"];
+for (const mode of ["0", "1"]) {
+  const wasm = out + "/" + mode + ".wasm";
+  const wat = out + "/" + mode + ".wat";
+  execFileSync("node_modules/.bin/asc", [
+    "corpora/horizontal-sum/mixed-byte-sum-check.ts", "--config", "none", "--enable", "simd",
+    "--runtime", "stub", "-O3", "--transform", "./transform", "-o", wasm, "-t", wat,
+  ], { env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "jsc", AS_SIMD_MIXED_BYTE_SUM: mode } });
+  if (mode === "1") {
+    const listing = readFileSync(wat, "utf8");
+    for (const name of kernels) {
+      const start = listing.indexOf("/" + name + " (param");
+      assert.ok(start >= 0, name);
+      const body = listing.slice(start, listing.indexOf("\n )", start));
+      if (name === "readOnly") assert.match(body, /i64\.load offset=9/);
+      if (name === "writesMemory") assert.doesNotMatch(body, /i64\.load/, name);
+    }
+  }
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(wasm), {
+    env: { abort() { throw new Error("AssemblyScript abort"); } },
+  });
+  modules.push(api);
+}
+
+for (const api of modules) api.memory.grow(1);
+const size = modules[0].memory.buffer.byteLength;
+const base = size - 65536;
+for (const name of kernels) {
+  const cases = [[base + 1, base + 256, base + 513, 0],
+    [base + 1, base + 256, base + 513, 11], [base + 1, base + 9, base + 9, 11],
+    [size - 33, base + 256, base + 513, 3], [base + 1, size - 33, base + 513, 3]];
+  for (const [a, b, dst, blocks] of cases) {
+    const result = modules.map(api => {
+      const page = new Uint8Array(api.memory.buffer, base);
+      for (let i = 0; i < page.length; ++i) page[i] = i * 113 + (i >> 4);
+      let trapped = false;
+      try { api[name](dst, a, b, blocks); }
+      catch (error) {
+        assert.ok(error instanceof WebAssembly.RuntimeError);
+        trapped = true;
+      }
+      return { trapped, page: page.slice() };
+    });
+    assert.deepEqual(result[0], result[1], name + " blocks=" + blocks);
+  }
+}
+console.log("Mixed byte sums preserve saved vectors, aliasing, and writes before traps.");

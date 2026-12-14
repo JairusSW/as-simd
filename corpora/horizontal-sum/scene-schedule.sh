@@ -14,6 +14,10 @@ if [ "${AS_SIMD_IMAGE_MOMENTS:-0}" = 1 ]; then
   src=corpora/horizontal-sum/image-moments.ts
   profiles="plain auto polyfill swar packed inline"
   check=check-moments
+elif [ "${AS_SIMD_RASTER_AUTO_MIXED:-0}" = 1 ]; then
+  suite=raster-auto-mixed
+  root="build/$suite"
+  profiles="plain auto hand gp-load auto-mixed"
 fi
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export AS_SIMD_BUFFER_PHASE=0
@@ -24,11 +28,12 @@ case "$action" in
     mkdir -p "$root/$arch/v8" "$root/$arch/jsc" "$root/$arch/wago"
     for profile in $profiles; do
       hand=0 gp=0 skip=0 optimize=1 simd=--enable engines=v8
-      products=0 inline=0
+      products=0 inline=0 mixed=0
       set --
       case "$profile" in
         hand) hand=1 ;;
         auto|swar|polyfill) engines="v8 jsc wago"; set -- --transform ./transform ;;
+        auto-mixed) engines="v8 jsc wago"; mixed=1; set -- --transform ./transform ;;
         gp-extract) gp=1 ;;
         gp-load) gp=2 ;;
         sparse) skip=1 ;;
@@ -42,6 +47,7 @@ case "$action" in
       for engine in $engines; do
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
           AS_SIMD_WORD_BYTE_PRODUCTS=$products AS_SIMD_WORD_BYTE_PRODUCTS_INLINE=$inline \
+          AS_SIMD_MIXED_BYTE_SUM=$mixed \
           node_modules/.bin/asc "$src" --config none "$simd" simd -O3 --exportRuntime "$@" \
           --use HAND="$hand" --use SCENE_GP_LIGHT="$gp" --use SCENE_SKIP_EQUAL="$skip" \
           -o "$root/$arch/$engine/$profile.wasm"
@@ -59,6 +65,8 @@ case "$action" in
     ;;
   check|measure)
     runner=$3
+    pairs=$profiles
+    if [ "$suite" = raster-auto-mixed ]; then pairs="$pairs auto-mixed-hand"; fi
     if [ "$action" = check ]; then
       node corpora/horizontal-sum/scene-schedule-input.mjs "$check" "$root" "$root/$arch/v8/"*.wasm
       bun corpora/horizontal-sum/scene-schedule-input.mjs "$check" "$root" "$root/$arch/jsc/"*.wasm
@@ -75,13 +83,16 @@ case "$action" in
         for order in forward reverse; do
           for runtime in node bun; do
             case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
-            for profile in $profiles; do
+            for profile in $pairs; do
+              candidate=$profile
               case "$profile" in
                 plain) continue ;;
                 gp-extract|gp-load|sparse) base=hand ;;
+                auto-mixed) base=auto ;;
+                auto-mixed-hand) base=hand; candidate=auto-mixed ;;
                 *) base=plain ;;
               esac
-              if [ "$order" = forward ]; then set -- "$base" "$profile"; else set -- "$profile" "$base"; fi
+              if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
               "$runtime" corpora/applications/run.mjs \
                 "$root/$arch/$engine/$1.wasm" "$root/$arch/$engine/$2.wasm" "$input" "$size" 4194304 \
                 > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
