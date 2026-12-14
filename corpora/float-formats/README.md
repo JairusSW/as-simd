@@ -193,18 +193,22 @@ to regenerate the rates against rebuilt modules.
 
 ### Staged native SIMD square roots
 
-`AS_SIMD_GROUPED_STORES=floatStages4` groups four blocks of a counted
-SIMD loop with two input streams and one square root per output vector.
-It issues independent square roots before multiplication, clamping,
-nearest-even rounding, and stores. The grouped path checks the full
-memory spans and forward aliasing before moving any loads. The
-original loop handles unsafe spans and remaining blocks.
+The ARM64 speed profiles stage independent square roots in FP32
+arithmetic chains with two input streams. JavaScriptCore groups four
+blocks and Wago groups two. The grouped path checks full memory spans
+and forward aliasing before moving any loads. The original loop
+handles unsafe spans and remaining blocks. Set `AS_SIMD_FLOAT_STAGES=0`
+to restore the earlier profile. The experimental
+`AS_SIMD_GROUPED_STORES=floatStages4` option also accepts FP64 square
+roots and lets other targets try the same schedule.
 
 The [native comparison](build-signal-native.sh) tests group widths of
 two, four, and eight vectors, a load-only schedule, and the
 [handwritten four-vector loop](signal-native-hand.ts). It checks the
 generated loop widths and covers signed zero, NaNs, buffer overlap,
-and partial writes on traps.
+and partial writes on traps. The build also checks that automatic
+selection produces the measured loop. The timing driver retains the
+earlier default as a baseline.
 
 On M4 Max at 1 MiB, the selected schedules gave the following
 quantizer rates in input MiB/s. The speedups use independent pairs

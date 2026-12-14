@@ -155,6 +155,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     let loadCount = 0;
     let operations = 0;
     let roots = 0;
+    let f32Root = false;
     function independent(expr) {
         const n = b.getExpressionInfo(expr);
         if (n.type !== b.v128)
@@ -177,8 +178,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 return true;
             case b.UnaryId: {
                 const unary = n;
-                if (isSquareRoot(unary.op))
+                if (isSquareRoot(unary.op)) {
                     roots++;
+                    f32Root ||= unary.op === b.SqrtVecF32x4;
+                }
                 if ((kind === "float-stages" || kind === "loads") &&
                     (unary.op === b.SplatVecF32x4 || unary.op === b.SplatVecF64x2) &&
                     b.getExpressionId(unary.value) === b.ConstId)
@@ -211,6 +214,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
     if (floatStages && (roots !== 1 || loadCount !== 2))
+        return 0;
+    if (selection === "f32-root" && (!f32Root || operations < 4))
         return 0;
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;

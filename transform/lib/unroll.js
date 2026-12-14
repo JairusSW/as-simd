@@ -287,6 +287,7 @@ function decrementingCounter(header, guard) {
 }
 export class VectorLoopUnroller {
     module;
+    speedBuild;
     reverseBulk;
     forwardPatterns;
     reversePatterns;
@@ -294,6 +295,7 @@ export class VectorLoopUnroller {
     outlineTail;
     constructor(module, speedBuild = false) {
         this.module = module;
+        this.speedBuild = speedBuild;
         const engine = process.env["AS_SIMD_ENGINE"];
         this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
             !!(module.getFeatures() & b.Features.SIMD128);
@@ -407,6 +409,18 @@ export class VectorLoopUnroller {
         const body = work.children.slice(0, -1);
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+        if (this.speedBuild && header && grouped && !tail && body.length &&
+            target === "arm64" && (engine === "jsc" || engine === "wago") &&
+            groupOption === undefined && process.env["AS_SIMD_FLOAT_STAGES"] !== "0" &&
+            process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
+            process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined) {
+            const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", engine === "wago" ? 2 : 4, "float-stages", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "f32-root");
+            if (staged)
+                return this.module.block(null, [
+                    staged, this.rewriteLoop(expr, func, tail, false, reuseWindows, true, true, align),
+                ]);
+        }
         if (header && grouped && !tail && sparse && body.length && target === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago") &&
             process.env["AS_SIMD_GROUPED_STORES"] === undefined && process.env["AS_SIMD_FIXED_POINT_MAPS"] !== "0" &&
@@ -447,7 +461,6 @@ export class VectorLoopUnroller {
             if (fast)
                 return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, grouped, false, true, true, align)]);
         }
-        const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
         const sparseOption = process.env["AS_SIMD_SPARSE_UPDATES"];
         const neutralUpdateBlocks = sparseOption === undefined
             ? target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago") ? 4096

@@ -98,7 +98,7 @@ export function groupVectorStores(
     offsets: Map<number, number>,
     index: number,
   ) => number,
-  selection?: "i16-pair" | "bitwise-pair" | "paired-binary",
+  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "f32-root",
   maxBlocks?: number,
   minBlocksOverride?: number,
 ): number {
@@ -187,6 +187,7 @@ export function groupVectorStores(
   let loadCount = 0;
   let operations = 0;
   let roots = 0;
+  let f32Root = false;
   function independent(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
     if (n.type !== b.v128) return false;
@@ -210,7 +211,10 @@ export function groupVectorStores(
         return true;
       case b.UnaryId: {
         const unary = n as b.UnaryInfo;
-        if (isSquareRoot(unary.op)) roots++;
+        if (isSquareRoot(unary.op)) {
+          roots++;
+          f32Root ||= unary.op === b.SqrtVecF32x4;
+        }
         if ((kind === "float-stages" || kind === "loads") &&
             (unary.op === b.SplatVecF32x4 || unary.op === b.SplatVecF64x2) &&
             b.getExpressionId(unary.value) === b.ConstId) return true;
@@ -241,6 +245,7 @@ export function groupVectorStores(
   if (!independent(fixed?.input ?? store.value) || !reads.size ||
       ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   if (floatStages && (roots !== 1 || loadCount !== 2)) return 0;
+  if (selection === "f32-root" && (!f32Root || operations < 4)) return 0;
   // Larger expression trees need their intermediate vector registers.
   if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
