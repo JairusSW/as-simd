@@ -1681,6 +1681,36 @@ counter dropped from 57,347 to zero per 64 KiB image compared with
 the three scene statistics and a separate halfword total on V8,
 JavaScriptCore, and Wago. [AssemblyScript check](horizontal-sum/scene-swar-check.ts).
 
+The raster schedule comparison pairs the original source and handwritten
+SIMD accumulators with native as-simd, the direct SIMD-free polyfill, and
+optimized SWAR. The two mixed schedules leave residual and squared error
+in SIMD and accumulate brightness in packed GP registers. They differ in
+whether brightness reads come from vector lane extracts or a separate
+pair of 64-bit loads. The sparse control keeps brightness in SIMD and skips
+both error terms for equal blocks. Equal blocks account for 61% of the
+64 KiB map and 84% of the 1 MiB map. The dense controls have no equal
+blocks.
+
+All eight schedules passed on V8, JavaScriptCore, and Wago canary
+`40aa8e2f4`. The older Wago pin `227dfd64` hit an ARM64 register-allocation
+error compiling the optimized SWAR loop. The comparison uses the same
+canary revision for every Wago profile.
+
+~~~sh
+npm run build:transform
+arch=arm64
+root=build/raster-comparison
+sh corpora/horizontal-sum/scene-schedule.sh "$arch" build ../json-as/assembly/__benches__/payloads/canada.min.json
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-canary" corpora/stream-order/wago.go 40aa8e2f4d6be40040bc2dca142cf85482c389a0
+sh corpora/horizontal-sum/scene-schedule.sh "$arch" check "$root/wago-canary/wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: raster GP and SIMD schedules' -- \
+  sh corpora/horizontal-sum/scene-schedule.sh "$arch" measure "$root/wago-canary/wago"
+~~~
+
+Each `summary.jsonl` under `build/raster-comparison/results` reports
+MiB/s of one input plane. The JavaScript measurements pair the mixed and
+sparse schedules with handwritten SIMD. Wago rotates all eight schedules.
+
 Run `npm run build:transform && sh corpora/horizontal-sum/build.sh` with the pinned json-as checkout. Under the host lock, run `sh corpora/horizontal-sum/map.sh build/corpora/horizontal-sum corpora/horizontal-sum/scene.mjs ../json-as/assembly/__benches__/payloads/canada.min.json hub`. For the nine individual programs use `sh corpora/horizontal-sum/measure.sh build/corpora/horizontal-sum corpora/applications/run.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json hub schedule` and repeat with `lanes` in place of `schedule`.
 
 With a nonzero seed, the optimizer also recognizes a scalar accumulator at any position in a chain of lane additions. Grouped and left-associated source produced byte-identical optimized modules for both counters and signed PCM correlation. Relative to same-source plain SIMD, counters reached **6.15× on Ryzen/V8 and 5.82× on JavaScriptCore**. PCM correlation reached **5.04× and 4.25×**. Build with `sh corpora/horizontal-sum/association.sh` and use `association` as the mode in the measurement command above. [Source](horizontal-sum/association.ts), [V8 samples](results/hub-hsumassoc-node-assoc-plain-forward.jsonl), [JavaScriptCore samples](results/hub-hsumassoc-bun-assoc-plain-forward.jsonl).

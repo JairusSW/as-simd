@@ -1,0 +1,86 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+arch=$1
+action=$2
+suite=raster-comparison
+root="build/$suite"
+src=corpora/horizontal-sum/scene-schedule.ts
+profiles="plain hand auto polyfill swar gp-extract gp-load sparse"
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+export AS_SIMD_BUFFER_PHASE=0
+
+case "$action" in
+  build)
+    map=$3
+    mkdir -p "$root/$arch/v8" "$root/$arch/jsc" "$root/$arch/wago"
+    for profile in $profiles; do
+      hand=0 gp=0 skip=0 optimize=1 simd=--enable engines=v8
+      set --
+      case "$profile" in
+        hand) hand=1 ;;
+        auto|swar|polyfill) engines="v8 jsc wago"; set -- --transform ./transform ;;
+        gp-extract) gp=1 ;;
+        gp-load) gp=2 ;;
+        sparse) skip=1 ;;
+      esac
+      case "$profile" in swar|polyfill) simd=--disable ;; esac
+      if [ "$profile" = polyfill ]; then optimize=0; fi
+      for engine in $engines; do
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
+          node_modules/.bin/asc "$src" --config none "$simd" simd -O3 --exportRuntime "$@" \
+          --use HAND="$hand" --use SCENE_GP_LIGHT="$gp" --use SCENE_SKIP_EQUAL="$skip" \
+          -o "$root/$arch/$engine/$profile.wasm"
+        if [ "$simd" = --disable ]; then
+          wasm-tools validate --features all,-simd,-relaxed-simd "$root/$arch/$engine/$profile.wasm"
+        fi
+      done
+      if [ "$engines" = v8 ]; then
+        for engine in jsc wago; do
+          cp "$root/$arch/v8/$profile.wasm" "$root/$arch/$engine/$profile.wasm"
+        done
+      fi
+    done
+    node corpora/horizontal-sum/scene-schedule-input.mjs prepare "$root" "$map"
+    ;;
+  check|measure)
+    runner=$3
+    if [ "$action" = check ]; then
+      node corpora/horizontal-sum/scene-schedule-input.mjs check "$root" "$root/$arch/v8/"*.wasm
+      bun corpora/horizontal-sum/scene-schedule-input.mjs check "$root" "$root/$arch/jsc/"*.wasm
+    fi
+    for kind in map dense; do
+      for size in 65536 1048576; do
+        input="$root/$kind-$size.bin"
+        if [ "$action" = check ]; then
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch/wago" "$input" check "$revision" "$suite"
+          continue
+        fi
+        results="$root/results/$arch/$kind-$size"
+        mkdir -p "$results"
+        for order in forward reverse; do
+          for runtime in node bun; do
+            case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac
+            for profile in $profiles; do
+              case "$profile" in
+                plain) continue ;;
+                gp-extract|gp-load|sparse) base=hand ;;
+                *) base=plain ;;
+              esac
+              if [ "$order" = forward ]; then set -- "$base" "$profile"; else set -- "$profile" "$base"; fi
+              "$runtime" corpora/applications/run.mjs \
+                "$root/$arch/$engine/$1.wasm" "$root/$arch/$engine/$2.wasm" "$input" "$size" 4194304 \
+                > "$results/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
+            done
+          done
+          node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
+            > "$results/$arch-$suite-wago-$order-$size-host.json"
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch/wago" "$input" "$order" "$revision" "$suite" \
+            > "$results/$arch-$suite-wago-$order-$size.jsonl"
+        done
+        node corpora/stream-cursors/report-tiles.mjs "$input" "$results" > "$results/summary.jsonl"
+      done
+    done
+    ;;
+  *) exit 2 ;;
+esac
