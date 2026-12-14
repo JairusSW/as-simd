@@ -1,0 +1,120 @@
+node 65536 rotateMix plain:pipeline4 8728.99 18182.48
+node 65536 hashRounds plain:pipeline4 7110.50 16073.34
+node 65536 rotateScramble plain:pipeline4 22364.27 39211.90
+node 65536 rotateMix hand:pipeline4 14984.38 18121.06
+node 65536 hashRounds hand:pipeline4 17797.77 15701.81
+node 65536 rotateScramble hand:pipeline4 30839.63 38783.48
+node 65536 rotateMix auto:pipeline4 18935.64 18745.40
+node 65536 hashRounds auto:pipeline4 20554.57 16210.11
+node 65536 rotateScramble auto:pipeline4 38671.04 39887.76
+node 65536 rotateMix mixed:pipeline4 18389.36 18942.47
+node 65536 hashRounds mixed:pipeline4 14851.46 14609.84
+node 65536 rotateScramble mixed:pipeline4 35622.28 35854.00
+node 65536 rotateMix serial4:pipeline4 18702.69 18885.45
+node 65536 hashRounds serial4:pipeline4 15770.41 15201.92
+node 65536 rotateScramble serial4:pipeline4 38334.29 39299.38
+node 65536 rotateMix serial8:pipeline8 18901.15 18914.86
+node 65536 hashRounds serial8:pipeline8 16140.34 16346.27
+node 65536 rotateScramble serial8:pipeline8 41411.07 42661.25
+bun 65536 rotateMix plain:pipeline4 10059.37 16106.74
+bun 65536 hashRounds plain:pipeline4 7916.55 12159.60
+bun 65536 rotateScramble plain:pipeline4 33607.58 34471.26
+bun 65536 rotateMix hand:pipeline4 16594.69 16176.01
+bun 65536 hashRounds hand:pipeline4 17600.27 12224.88
+bun 65536 rotateScramble hand:pipeline4 28217.29 34868.36
+bun 65536 rotateMix auto:pipeline4 17030.38 16101.34
+bun 65536 hashRounds auto:pipeline4 19231.78 12227.74
+bun 65536 rotateScramble auto:pipeline4 34315.37 35269.50
+bun 65536 rotateMix mixed:pipeline4 16050.38 16076.21
+bun 65536 hashRounds mixed:pipeline4 11728.89 12212.53
+bun 65536 rotateScramble mixed:pipeline4 34696.57 35216.69
+bun 65536 rotateMix serial4:pipeline4 15928.47 15772.11
+bun 65536 hashRounds serial4:pipeline4 11865.30 12213.47
+bun 65536 rotateScramble serial4:pipeline4 34746.44 34957.16
+bun 65536 rotateMix serial8:pipeline8 16143.15 16102.95
+bun 65536 hashRounds serial8:pipeline8 11757.62 12270.49
+bun 65536 rotateScramble serial8:pipeline8 34325.90 35113.19
+wago 65536 rotateMix plain 7751.36
+wago 65536 rotateMix hand 11635.14
+wago 65536 rotateMix auto 13617.29
+wago 65536 rotateMix mixed 13593.81
+wago 65536 rotateMix serial4 13795.38
+wago 65536 rotateMix serial8 13715.72
+wago 65536 rotateMix pipeline4 14136.59
+wago 65536 rotateMix pipeline8 14119.02
+wago 65536 hashRounds plain 6734.06
+wago 65536 hashRounds hand 13299.34
+wago 65536 hashRounds auto 14763.02
+wago 65536 hashRounds mixed 12812.29
+wago 65536 hashRounds serial4 12698.32
+wago 65536 hashRounds serial8 12840.15
+wago 65536 hashRounds pipeline4 12942.10
+wago 65536 hashRounds pipeline8 13051.53
+wago 65536 rotateScramble plain 19906.00
+wago 65536 rotateScramble hand 13180.12
+wago 65536 rotateScramble auto 24997.19
+wago 65536 rotateScramble mixed 18459.89
+wago 65536 rotateScramble serial4 18129.60
+wago 65536 rotateScramble serial8 18076.32
+wago 65536 rotateScramble pipeline4 18519.03
+wago 65536 rotateScramble pipeline8 18697.78
+node 1048576 rotateMix plain:pipeline4 8713.12 18739.37
+node 1048576 hashRounds plain:pipeline4 7153.89 16240.10
+node 1048576 rotateScramble plain:pipeline4 22967.45 42516.38
+node 1048576 rotateMix hand:pipeline4 17285.26 19138.61
+node 1048576 hashRounds hand:pipeline4 19331.53 16041.72
+node 1048576 rotateScramble hand:pipeline4 32161.68 42041.19
+node 1048576 rotateMix auto:pipeline4 19142.41 19233.14
+node 1048576 hashRounds auto:pipeline4 19615.85 16389.25
+node 1048576 rotateScramble auto:pipeline4 41549.19 42379.85
+node 1048576 rotateMix mixed:pipeline4 19196.65 19370.65
+node 1048576 hashRounds mixed:pipeline4 16314.72 16426.02
+node 1048576 rotateScramble mixed:pipeline4 41777.61 42507.51
+node 1048576 rotateMix serial4:pipeline4 18999.49 18938.12
+node 1048576 hashRounds serial4:pipeline4 16343.85 16362.91
+node 1048576 rotateScramble serial4:pipeline4 42204.40 42322.94
+node 1048576 rotateMix serial8:pipeline8 19165.49 18871.67
+node 1048576 hashRounds serial8:pipeline8 16221.69 16347.48
+node 1048576 rotateScramble serial8:pipeline8 44859.66 44487.10
+bun 1048576 rotateMix plain:pipeline4 9985.95 16280.87
+bun 1048576 hashRounds plain:pipeline4 7871.00 11988.10
+bun 1048576 rotateScramble plain:pipeline4 32954.91 36371.69
+bun 1048576 rotateMix hand:pipeline4 16376.29 16100.81
+bun 1048576 hashRounds hand:pipeline4 18790.38 11944.70
+bun 1048576 rotateScramble hand:pipeline4 29337.79 36909.49
+bun 1048576 rotateMix auto:pipeline4 16904.94 16103.29
+bun 1048576 hashRounds auto:pipeline4 19218.69 12037.49
+bun 1048576 rotateScramble auto:pipeline4 33293.43 35730.73
+bun 1048576 rotateMix mixed:pipeline4 16230.48 16296.20
+bun 1048576 hashRounds mixed:pipeline4 11929.21 12061.06
+bun 1048576 rotateScramble mixed:pipeline4 36412.35 36386.32
+bun 1048576 rotateMix serial4:pipeline4 16256.40 16577.71
+bun 1048576 hashRounds serial4:pipeline4 11865.09 11957.96
+bun 1048576 rotateScramble serial4:pipeline4 37159.01 37187.69
+bun 1048576 rotateMix serial8:pipeline8 16238.48 16113.21
+bun 1048576 hashRounds serial8:pipeline8 11479.61 11843.29
+bun 1048576 rotateScramble serial8:pipeline8 35965.65 35380.68
+wago 1048576 rotateMix plain 8416.48
+wago 1048576 rotateMix hand 12947.41
+wago 1048576 rotateMix auto 14075.59
+wago 1048576 rotateMix mixed 14344.81
+wago 1048576 rotateMix serial4 14559.43
+wago 1048576 rotateMix serial8 14595.46
+wago 1048576 rotateMix pipeline4 15025.63
+wago 1048576 rotateMix pipeline8 14968.74
+wago 1048576 hashRounds plain 6862.85
+wago 1048576 hashRounds hand 14984.85
+wago 1048576 hashRounds auto 15950.99
+wago 1048576 hashRounds mixed 13427.51
+wago 1048576 hashRounds serial4 13204.18
+wago 1048576 hashRounds serial8 13475.57
+wago 1048576 hashRounds pipeline4 13595.80
+wago 1048576 hashRounds pipeline8 13697.67
+wago 1048576 rotateScramble plain 22358.63
+wago 1048576 rotateScramble hand 14207.48
+wago 1048576 rotateScramble auto 27631.77
+wago 1048576 rotateScramble mixed 19934.58
+wago 1048576 rotateScramble serial4 20255.54
+wago 1048576 rotateScramble serial8 19686.29
+wago 1048576 rotateScramble pipeline4 20187.87
+wago 1048576 rotateScramble pipeline8 20702.20

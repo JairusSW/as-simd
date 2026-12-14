@@ -1,0 +1,14 @@
+as-simd 7a050c74ee54d38e8bb7ff2ff5edcd48f5272ae6
+Version 0.28.20
+v26.4.0
+1.4.0
+Wago 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+bd4f364718711da4bca3c40ee737ef7f0eef3d3f9303067269581be73d65546d  build/utf-prefix-pair/payloads/canada.min.json
+831f4a8f271d6650d49b87c3af6b6adaaea122e563dd85fa03dc62b03c3ab7ef  build/utf-prefix-pair/payloads/citm_catalog.min.json
+584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392  build/utf-prefix-pair/payloads/twitter.min.json
+3cab705156fd4497b9c1927aa57957afc21bbfabf9dea462a65767cb149d0b94  arm64-plain.wasm
+b86b5b5caca642937ee21e5a92329b15be647b9f521c7af2eb82714d768beffa  arm64-lookback-control.wasm
+08b029923955f4c2ea1a21f612e790f4253953ed6efe7788d163743e21d59c53  arm64-lookback2.wasm
+79232e0e806b1f5989b28b0c634b36560f1bba5cb5c5d5aee6ad7cfac9111798  arm64-lookback3.wasm
+3b78687ec52e6dd3f75f8b943709df9cca108ccc5dd529bbba514e72d3ba1c28  arm64-upper-pair.wasm
+228285f4b7736c0cfcc1e824f2a24db1e15d873882056d35b1bcc8c5df691e19  arm64-classify.wasm

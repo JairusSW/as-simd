@@ -83,7 +83,23 @@ within the word. Three low bits record the continuation lanes at the
 start of the next word. The dirty path consumes the flags two words at a
 time. An ASCII block checks any pending continuation directly. The
 restricted lead pairs and the original validator tail use their usual
-checks. The schedule remains opt-in pending throughput results.
+checks.
+
+In the matched M4 comparison, the schedule lost throughput on dirty text.
+Rates are MiB/s of input in the existing deployment schedule and then
+`classify`. The last column gives the geometric mean ratio across all
+six fixtures.
+
+| Runtime | Dense Unicode | Mixed text | Twitter JSON | All six |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 3,284 → 3,086 | 11,408 → 8,694 | 11,995 → 10,683 | 0.922× |
+| JavaScriptCore | 3,565 → 2,947 | 11,575 → 8,508 | 12,261 → 10,105 | 0.864× |
+| Wago | 2,356 → 1,732 | 7,154 → 4,415 | 8,542 → 5,965 | 0.813× |
+
+The existing defaults stay selected. The host ran on AC with an active
+background VM. [Verified rates](classify-results/arm64-summary.jsonl),
+[samples and host snapshots](classify-results/arm64.tar.gz),
+[build and input hashes](classify-results/manifest.txt).
 
 After the build in the next section, run the matched comparison under the
 host lock. It includes plain SIMD, the adaptive packed schedule, and the

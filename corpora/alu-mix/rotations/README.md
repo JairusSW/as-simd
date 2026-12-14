@@ -26,6 +26,28 @@ GP word's rotate-XORs and preceded the second GP word's load. The scalar
 stores still preceded the staged vector store.
 [Instruction excerpt and Wasm hashes](results/arm64-pipeline-codegen.txt).
 
+The matched ARM64 run used the same guard and width in each serial and
+interleaved pair. For the four-wide mixer at 1 MiB, input rates were:
+
+| Runtime | Matched serial | Interleaved | Interleaved vs serial | Interleaved vs current default |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 18,999 MiB/s | 18,938 MiB/s | 0.997× | 1.005× |
+| JavaScriptCore | 16,256 MiB/s | 16,578 MiB/s | 1.020× | 0.953× |
+| Wago | 14,559 MiB/s | 15,026 MiB/s | 1.032× | 1.067× |
+
+The JavaScript comparisons with the default use separate module pairs.
+Wago's mixer gained 2.3–4.1% against the matched serial loop in the two
+orders at 1 MiB, and about 2.5% at 64 KiB. Wago's eight-wide scramble
+gained 5.2% against its serial control at 1 MiB, while the existing
+default ran at 27,632 MiB/s against 20,702 for that interleaved schedule.
+The four-wide hash rounds reached 2.27× plain SIMD on V8, 1.52× on
+JavaScriptCore, and 1.98× on Wago at 1 MiB. All three existing defaults
+ran the hash rounds faster. The interleaving experiment stays opt-in.
+The M4 Max was on AC power with an active background VM.
+[Verified rates](results/arm64-pipeline.txt),
+[samples and host snapshots](results/arm64-pipeline.tar.gz),
+[build and input hashes](results/arm64-pipeline-manifest.txt).
+
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
 guarded serial and interleaved modules.
