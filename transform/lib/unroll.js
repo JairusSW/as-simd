@@ -509,6 +509,7 @@ export class VectorLoopUnroller {
             (target === "arm64" && engine === "wago" ? "loadsAuto" :
                 target === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
         const loadGroup = /^loads([248])(r?)$/.exec(group ?? "");
+        const floatGroup = /^floatStages([248])$/.exec(group ?? "");
         const tileGroup = /^tiles([48])(r?)$/.exec(group ?? "");
         const pipelineGroup = /^pipeline([48])([rc]?)$/.exec(group ?? "");
         const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
@@ -521,16 +522,17 @@ export class VectorLoopUnroller {
             foldGroup[2] === "pipe" ? "fold-pipeline" : "fold-bitwise") :
             wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
                 sparseGroup ? "sparse-update" :
-                    orderedGroup ? "ordered" :
-                        endGroup ? (endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
-                            pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
-                                pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
-                                    tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
-                                        group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
-                                            loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
+                    floatGroup ? "float-stages" :
+                        orderedGroup ? "ordered" :
+                            endGroup ? (endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
+                                pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
+                                    pipelineGroup ? pipelineGroup[2] === "r" ? "pipeline-desc" : pipelineGroup[2] === "c" ? "pipeline-compact" : "pipeline" :
+                                        tileGroup ? tileGroup[2] ? "tiles-desc" : "tiles" :
+                                            group === "loadsAuto" || loadGroup?.[2] ? "loads-desc" :
+                                                loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
         if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
             const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
-                Number((foldGroup ?? tileGroup ?? loadGroup ?? pairGroup ?? pipelineGroup ?? endGroup ??
+                Number((foldGroup ?? tileGroup ?? loadGroup ?? floatGroup ?? pairGroup ?? pipelineGroup ?? endGroup ??
                     orderedGroup ?? sparseGroup)?.[1] ?? (group === "8" ? 8 : 4));
             const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-grouped-stores", scheduleWidth, kind, (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));

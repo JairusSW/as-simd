@@ -14,6 +14,7 @@ runtimes="node bun"
 fp4_pair_input=0
 profile_engines=0
 signal=0
+signal_native=0
 if [ "${2:-}" = swar ]; then
   suite=float-formats-swar
   modules="$out/decode"
@@ -22,6 +23,15 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
+  signal-native)
+    suite=float-formats-signal-native
+    modules="$out/signal-native/$(node -p 'process.arch')"
+    results="$out/signal-native-results"
+    input="$modules/v8/input.bin"
+    profile_engines=1
+    signal_native=1
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   signal)
     suite=float-formats-signal
     modules="$out/signal/$(node -p 'process.arch')"
@@ -133,24 +143,30 @@ node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot
 for size in 65536 1048576; do
   if [ "$fp4_pair_input" = 1 ]; then input="$out/fp4-pairs-input-$size.bin"; fi
   for order in forward reverse; do
-    controls=$base
-    if [ "$signal" = 1 ]; then controls="plain direct packed"; fi
+    comparisons="$base:$candidate"
+    if [ "$signal" = 1 ]; then comparisons="plain:auto direct:auto packed:auto"; fi
+    if [ "$signal_native" = 1 ]; then
+      comparisons="plain:hand plain:default plain:loads4 plain:floatStages2 plain:floatStages4 plain:floatStages8 hand:floatStages2 hand:floatStages4 hand:floatStages8"
+    fi
     for runtime in $runtimes; do
       runtime_modules="$modules"
       if [ "$profile_engines" = 1 ]; then
         case "$runtime" in node) runtime_modules="$modules/v8" ;; bun) runtime_modules="$modules/jsc" ;; esac
       fi
-      for control in $controls; do
-        if [ "$order" = forward ]; then set -- "$control" "$candidate"; else set -- "$candidate" "$control"; fi
+      for comparison in $comparisons; do
+        control=${comparison%:*}
+        compare=${comparison#*:}
+        if [ "$order" = forward ]; then set -- "$control" "$compare"; else set -- "$compare" "$control"; fi
         prefix=""
         if [ "$signal" = 1 ]; then prefix="$control-"; fi
+        if [ "$signal_native" = 1 ]; then prefix="$control-$compare-"; fi
         "$runtime" corpora/applications/run.mjs "$runtime_modules/$1.wasm" "$runtime_modules/$2.wasm" "$input" "$size" "$round_bytes" \
           > "$results/$prefix$runtime-$order-$size.jsonl"
       done
     done
     runtime_modules="$modules"
     if [ "$profile_engines" = 1 ]; then runtime_modules="$modules/wago"; fi
-    if [ "$signal" = 1 ]; then
+    if [ "$signal" = 1 ] || [ "$signal_native" = 1 ]; then
       node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
         > "$results/wago-$order-$size-host.json"
     fi

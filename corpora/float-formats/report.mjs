@@ -6,7 +6,8 @@ import { join } from "node:path";
 const out = "build/float-formats";
 const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
-const signal = process.argv[4] === "signal";
+const signalNative = process.argv[4] === "signal-native";
+const signal = process.argv[4] === "signal" || signalNative;
 const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
 const prepared = ["prepared-compact", "prepared-grouped"].includes(process.argv[4]);
@@ -33,8 +34,12 @@ const phaseZero = signal || compactDots || fp4Dot || lookup || dotLookup || mxLo
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputFile = fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
-const comparisons = signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
-const moduleRoot = signal ? join(out, "signal", arch) :
+const stagedProfiles = ["floatStages2", "floatStages4", "floatStages8"];
+const comparisons = signalNative ? [
+  ...["hand", "default", "loads4", ...stagedProfiles].map(candidate => ["plain", candidate]),
+  ...stagedProfiles.map(candidate => ["hand", candidate]),
+] : signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
+const moduleRoot = signal ? join(out, process.argv[4], arch) :
   join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench");
 const divisor = new Map(signal ? [
   ["quantizeEnvelope32", 1], ["gridOverlap64", 1], ["pseudoClamp32", 1],
@@ -103,10 +108,11 @@ for (const size of [65536, 1048576]) {
     const orders = ["forward", "reverse"];
     const wago = runtime === "wago";
     const wagoCaptures = wago ? orders.map(order => read(runtime, order, size)) : undefined;
-    const profileCount = wago ? (signal ? 4 : 2) : 1;
+    const profileCount = wago ? new Set(comparisons.flat()).size : 1;
     for (const profiles of comparisons) {
       const hashes = profiles.map(profile => hash(join(dir, profile + ".wasm")));
-      const receipt = signal ? `${profiles[0]}-${runtime}` : runtime;
+      const receipt = signalNative ? `${profiles.join("-")}-${runtime}` :
+        signal ? `${profiles[0]}-${runtime}` : runtime;
       const captures = wagoCaptures ?? orders.map(order => read(receipt, order, size));
       for (const rows of captures) assert.equal(rows.length, divisor.size * profileCount);
       for (const [kernel, scale] of divisor) {
@@ -141,7 +147,8 @@ for (const size of [65536, 1048576]) {
           return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
         });
         const [baseline, candidate] = rates;
-        const throughputs = signal ? { control: profiles[0], baseline, automatic: candidate } :
+        const throughputs = signalNative ? { control: profiles[0], variant: profiles[1], baseline, candidate } :
+          signal ? { control: profiles[0], baseline, automatic: candidate } :
           fp4Split ? { chained: baseline, split: candidate } :
           fp4Auto ? { hand: baseline, automatic: candidate } :
           fp4Relaxed ? { simd: baseline, relaxed: candidate } :

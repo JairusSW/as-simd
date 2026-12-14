@@ -191,6 +191,51 @@ to regenerate the rates against rebuilt modules.
 [Paired rates](results/arm64-signal.jsonl),
 [raw samples and host snapshots](results/arm64-signal.tar.gz).
 
+### Staged native SIMD square roots
+
+`AS_SIMD_GROUPED_STORES=floatStages4` groups four blocks of a counted
+SIMD loop with two input streams and one square root per output vector.
+It issues independent square roots before multiplication, clamping,
+nearest-even rounding, and stores. The grouped path checks the full
+memory spans and forward aliasing before moving any loads. The
+original loop handles unsafe spans and remaining blocks.
+
+The [native comparison](build-signal-native.sh) tests group widths of
+two, four, and eight vectors, a load-only schedule, and the
+[handwritten four-vector loop](signal-native-hand.ts). It checks the
+generated loop widths and covers signed zero, NaNs, buffer overlap,
+and partial writes on traps.
+
+On M4 Max at 1 MiB, the selected schedules gave the following
+quantizer rates in input MiB/s. The speedups use independent pairs
+against plain SIMD and handwritten SIMD.
+
+| Engine | Group width | Plain SIMD | Staged SIMD | vs. plain SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 4 | 26,871 | 27,336 | 1.02× | 1.02× |
+| JavaScriptCore | 4 | 24,685 | 27,343 | 1.11× | 1.01× |
+| Wago | 2 | 18,617 | 24,399 | 1.31× | 1.15× |
+
+At 64 KiB, the same schedules reached 1.03×, 1.12×, and 1.32× plain
+SIMD respectively. Grouping the loads alone reached only 0.74–0.81×
+plain SIMD on the JavaScript engines at both sizes. Wago's existing
+optimizer reached 1.25–1.29× plain SIMD before staging. The host ran
+on AC power with an active VM and desktop.
+[Paired rates](results/arm64-signal-native.jsonl),
+[raw samples and host snapshots](results/arm64-signal-native.tar.gz).
+
+```sh
+npm run build:transform
+for engine in v8 jsc wago; do
+  sh corpora/float-formats/build-signal-native.sh arm64 "$engine"
+done
+root=build/float-formats/signal-native
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: native FP SIMD stage scheduling' -- \
+  sh corpora/float-formats/measure.sh "$root/wago-build/wago" signal-native
+node corpora/float-formats/report.mjs build/float-formats/signal-native-results arm64 signal-native
+```
+
 ### Direct rounding from binary16 and bfloat16 to OFP8
 
 Binary16 → E4M3 and both bfloat16 conversions now round normal

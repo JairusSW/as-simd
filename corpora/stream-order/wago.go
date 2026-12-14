@@ -345,6 +345,9 @@ func main() {
 		case "float-formats-signal":
 			profiles = []string{"plain", "direct", "packed", "auto"}
 			kernels = []string{"quantizeEnvelope32", "gridOverlap64", "pseudoClamp32"}
+		case "float-formats-signal-native":
+			profiles = []string{"plain", "hand", "default", "loads4", "floatStages2", "floatStages4", "floatStages8"}
+			kernels = []string{"quantizeEnvelope32", "gridOverlap64", "pseudoClamp32"}
 		case "three-channel-fingerprint":
 			profiles = []string{"plain", "hand", "control", "index", "vector", "default"}
 			kernels = []string{"threeChannelFingerprint"}

@@ -114,7 +114,7 @@ for (const name of Object.keys(variants[0]).filter(
       const value = name === "signedByteSum" ? 0x80 : 0xff;
       cases.push(...[128, 129, 256, 257].map(count => [[1, 70003, 140005], count, value]));
     }
-    if (name === "clipFloatUpper" || name === "gateFloatUpper") {
+    if (["clipFloatUpper", "gateFloatUpper", "quantizeEnvelope32"].includes(name)) {
       cases.push([[4, 70020, 140036], 4097, "float-edges"], [[4, 4, 140036], 4097, "float-edges"]);
     }
     if (name.startsWith("parityUpdate") || name === "observe") {
