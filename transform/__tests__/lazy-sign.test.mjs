@@ -61,6 +61,15 @@ export function rawFull(a: usize): bool {
 export function floatsEqual(a: usize, b: usize): bool {
   return i32x4.bitmask(f32x4.eq(v128.load(a), v128.load(b))) == 15;
 }
+
+export function countTagged(a: usize, blocks: u32): u32 {
+  let count: u32 = 0;
+  while (blocks--) {
+    count += u32(i16x8.bitmask(i16x8.eq(v128.load(a), i16x8.splat(42))) == 255);
+    a += 16;
+  }
+  return count;
+}
 `);
 
 async function build(profile, engine = "v8", simd = true) {
@@ -97,6 +106,10 @@ assert.match(body(full, "anyBelow"), /i16x8\.all_true/);
 assert.equal(body(full, "mixedWidths"), body(control, "mixedWidths"));
 assert.equal(body(full, "rawFull"), body(control, "rawFull"));
 assert.match(body(full, "floatsEqual"), /f32x4\.eq[\s\S]*i32x4\.all_true/);
+assert.match(body(defaultWago, "countTagged"), /v128\.xor[\s\S]*v128\.any_true/);
+assert.match(body(defaultV8, "countTagged"), /i16x8\.bitmask/);
+assert.match(body(defaultJsc, "countTagged"), /i16x8\.bitmask/);
+assert.match(body(defaultWago, "allEqual"), /i8x16\.bitmask/);
 assert.match(body(scalarFull, "allEqual"), /i64\.xor[\s\S]*i64\.xor[\s\S]*i64\.or[\s\S]*i64\.eqz/);
 assert.doesNotMatch(body(scalarFull, "allEqual"), /global\.set|i64\.mul/);
 assert.match(body(scalarFull, "anyDifferent"), /i64\.load offset=1[\s\S]*i64\.load offset=9/);
@@ -144,5 +157,7 @@ for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago
   data.setUint32(src + 8, 0x7fc00001, true);
   data.setUint32(src + 24, 0x7fc00001, true);
   assert.equal(api.floatsEqual(src, src + 16), 0);
+  for (let i = 0; i < 24; i++) data.setUint16(src + 2 * i, i === 7 ? 0 : 42, true);
+  assert.equal(api.countTagged(src, 3), 2);
 }
 console.log("SIMD mask reductions preserve hit and miss values, lane widths, and trapping loads.");

@@ -66,6 +66,15 @@ for (const row of read(reference, "v8-forward")) {
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
 assert.equal(expected.size, fullMasks ? 5 : swarBmpHeading ? 24 : swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : encodeMasks || fields || probes ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
+if (fullMasks) {
+  // The Wago encode suite also runs the dense three-byte BMP fixture.
+  const fixture = "Three-byte BMP", direction = "UTF-16 to UTF-8";
+  const input = Buffer.from("世界漢字中文東京京都。".repeat(1024), "utf16le");
+  expected.set(key(direction, fixture), {
+    fixture, direction, inputSha256: hash(input), bytes: input.length,
+    count: Math.ceil(16 * 1024 * 1024 / input.length),
+  });
+}
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

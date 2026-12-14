@@ -365,6 +365,24 @@ This encoder emits the same Wasm under the existing integer-only
 `AS_SIMD_WHOLE_EQUALITY=1` profile. The full-mask rule also handles ordered
 and floating-point predicates while retaining their lane comparisons.
 
+The public encoder measured the following MiB/s on dense supplementary
+text on the M4 Max. Both module orders showed the improvement over the
+previous transform. The host was on AC with an active background VM.
+
+| Runtime | Stock SIMD | Previous as-simd | Full mask reduction | vs. previous |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 7,152 | 7,174 | 7,646 | 1.07× |
+| JavaScriptCore | 7,913 | 8,743 | 10,281 | 1.18× |
+| Wago | 6,572 | 6,384 | 7,352 | 1.15× |
+
+Wago's ARM64 `-O3` profile now selects the integer equality rewrite
+inside loops. The public encoder rebuilds byte-for-byte against the
+timed Wago candidate. On the other five Wago fixtures, throughput ranged
+from 0.994× to 1.025× the previous transform. V8 lost 5–6% on Twitter
+JSON and Chinese HTML, and JavaScriptCore lost about 2% on Canada JSON.
+The JavaScript profiles keep the rewrite opt-in. Set `AS_SIMD_FULL_MASKS=0`
+to disable it on Wago. [Raw samples, environment, and per-input rates](corpora/utf-as/native-simdutf/results/full-masks-arm64.tar.gz).
+
 The corpus calls the public encoder directly and compares all output
 bytes with the same expected UTF-8 on all three engines. It builds stock
 utf-as, the current transform, and the transform with mask reduction from
@@ -386,6 +404,9 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: public 
 node corpora/utf-as/native-simdutf/report.mjs "$out" --full-masks
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --full-masks
 ```
+
+Extract the archived samples into `"$out"` to replay both reports using
+the rebuilt Wasm modules without taking new measurements.
 
 ### Continuation masks on mixed-width documents
 

@@ -155,7 +155,21 @@ function signMask(expr) {
     return width ? { node, width } : undefined;
 }
 export class FullMaskTests extends ExpressionRewriter {
+    loopEquality;
     rewrites = 0;
+    loopDepth = 0;
+    constructor(m, loopEquality = false) {
+        super(m);
+        this.loopEquality = loopEquality;
+    }
+    visit(expr) {
+        if (!this.loopEquality || !expr || b.getExpressionId(expr) !== b.LoopId)
+            return super.visit(expr);
+        this.loopDepth++;
+        const value = super.visit(expr);
+        this.loopDepth--;
+        return value;
+    }
     rewrite(expr) {
         const id = b.getExpressionId(expr);
         if (id !== b.BinaryId)
@@ -163,15 +177,19 @@ export class FullMaskTests extends ExpressionRewriter {
         const test = b.getExpressionInfo(expr);
         if (test.op !== b.EqInt32 && test.op !== b.NeInt32)
             return expr;
+        const leftMask = signMask(test.left);
+        const mask = leftMask ?? signMask(test.right);
+        if (!mask)
+            return expr;
+        if (this.loopEquality && !this.loopDepth)
+            return expr;
         const m = this.module;
         const equality = wholeVectorEquality(m, expr);
         if (equality !== expr) {
             this.rewrites++;
             return equality;
         }
-        const leftMask = signMask(test.left);
-        const mask = leftMask ?? signMask(test.right);
-        if (!mask)
+        if (this.loopEquality)
             return expr;
         const other = b.getExpressionInfo(leftMask ? test.right : test.left);
         if (other.id !== b.ConstId || other.value !== (1 << (16 / mask.width)) - 1)

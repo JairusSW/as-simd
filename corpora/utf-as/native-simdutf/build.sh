@@ -49,6 +49,12 @@ if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = full-masks ]; then
       echo "Expected full mask reduction to change the $target/$engine encoder" >&2
       exit 1
     fi
+    if [ "$target/$engine" = arm64/wago ]; then
+      env -u AS_SIMD_FULL_MASKS AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" \
+        "$asc" full-mask-entry.ts --config none -O3 --enable simd --exportRuntime --transform as-simd \
+        -o full-mask-default-wago.wasm
+      cmp full-mask-1-wago.wasm full-mask-default-wago.wasm
+    fi
   done
   exit 0
 fi

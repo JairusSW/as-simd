@@ -177,21 +177,37 @@ function signMask(expr: number) {
 /** Contract a full-lane mask comparison without gathering the sign bits. */
 export class FullMaskTests extends ExpressionRewriter {
   rewrites = 0;
+  private loopDepth = 0;
+
+  constructor(m: b.Module, private readonly loopEquality = false) {
+    super(m);
+  }
+
+  protected visit(expr: number): number {
+    if (!this.loopEquality || !expr || b.getExpressionId(expr) !== b.LoopId)
+      return super.visit(expr);
+    this.loopDepth++;
+    const value = super.visit(expr);
+    this.loopDepth--;
+    return value;
+  }
 
   protected rewrite(expr: number): number {
     const id = b.getExpressionId(expr);
     if (id !== b.BinaryId) return expr;
     const test = b.getExpressionInfo(expr) as b.BinaryInfo;
     if (test.op !== b.EqInt32 && test.op !== b.NeInt32) return expr;
+    const leftMask = signMask(test.left);
+    const mask = leftMask ?? signMask(test.right);
+    if (!mask) return expr;
+    if (this.loopEquality && !this.loopDepth) return expr;
     const m = this.module;
     const equality = wholeVectorEquality(m, expr);
     if (equality !== expr) {
       this.rewrites++;
       return equality;
     }
-    const leftMask = signMask(test.left);
-    const mask = leftMask ?? signMask(test.right);
-    if (!mask) return expr;
+    if (this.loopEquality) return expr;
     const other = b.getExpressionInfo(leftMask ? test.right : test.left);
     if (other.id !== b.ConstId || (other as b.ConstInfo).value !== (1 << (16 / mask.width)) - 1)
       return expr;

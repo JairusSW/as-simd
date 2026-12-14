@@ -619,8 +619,11 @@ export default class AsSimdTransform extends Transform {
           signRewrites += signs.rewrites;
         }
       }
-      if (process.env["AS_SIMD_FULL_MASKS"] === "1") {
-        const masks = new FullMaskTests(module);
+      const fullMaskMode = process.env["AS_SIMD_FULL_MASKS"];
+      const tuneFullMasks = fullMaskMode === undefined && speedBuild && simdTarget() === "arm64" &&
+        process.env["AS_SIMD_ENGINE"] === "wago";
+      if (fullMaskMode === "1" || tuneFullMasks) {
+        const masks = new FullMaskTests(module, tuneFullMasks);
         masks.run();
         signRewrites += masks.rewrites;
       }

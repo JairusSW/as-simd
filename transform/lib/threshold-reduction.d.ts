@@ -2,7 +2,11 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 export declare function shareByteThreshold(m: b.Module, func: number, first: number, next: number): boolean;
 export declare class FullMaskTests extends ExpressionRewriter {
+    private readonly loopEquality;
     rewrites: number;
+    private loopDepth;
+    constructor(m: b.Module, loopEquality?: boolean);
+    protected visit(expr: number): number;
     protected rewrite(expr: number): number;
 }
 export declare class SignTests extends ExpressionRewriter {
