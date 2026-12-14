@@ -47,11 +47,14 @@ elif [ "${1:-}" = --outline ]; then
   suite=stream-outlined
   root=build/stream-outlined
   profiles=outline
-elif [ "${1:-}" = --mixed-two-source ]; then
+elif [ "${1:-}" = --mixed-two-source ] || [ "${1:-}" = --mixed-two-source-inputs ]; then
+  suite=${1#--}
   shift
-  suite=mixed-two-source
   root=build/alu-mix/two-source
   profiles="hand gp-loads vector-loads gp-loads-hand vector-loads-hand"
+  if [ "$suite" = mixed-two-source-inputs ]; then
+    profiles="$profiles vector-inputs inputs-gp-store vector-inputs-vs-loads inputs-vs-vector inputs-vs-gp inputs-gp-store-hand"
+  fi
   export AS_SIMD_BUFFER_PHASE=0
 elif [ "${1:-}" = --pipeline ]; then
   shift
@@ -118,10 +121,13 @@ for size in "$@"; do
       for profile in $profiles; do
         first=$dir/control.wasm
         second=$dir/$profile.wasm
-        if [ "$suite" = mixed-two-source ]; then
+        if [ "$suite" = mixed-two-source ] || [ "$suite" = mixed-two-source-inputs ]; then
           first=$dir/plain.wasm
           case "$profile" in
             *-hand) first=$dir/hand.wasm; second=$dir/${profile%-hand}.wasm ;;
+            vector-inputs-vs-loads) first=$dir/vector-loads.wasm; second=$dir/vector-inputs.wasm ;;
+            inputs-vs-vector) first=$dir/vector-inputs.wasm; second=$dir/inputs-gp-store.wasm ;;
+            inputs-vs-gp) first=$dir/gp-loads.wasm; second=$dir/inputs-gp-store.wasm ;;
           esac
         fi
         if [ "$profile" = auto-hand ]; then
@@ -144,7 +150,7 @@ for size in "$@"; do
       done
     done
     if "$runWago"; then
-      if [ "$suite" = stream-outlined ] || [ "$suite" = mixed-two-source ]; then
+      if [ "$suite" = stream-outlined ] || [ "$suite" = mixed-two-source ] || [ "$suite" = mixed-two-source-inputs ]; then
         node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$out/$arch-$suite-wago-$order-$size-host.json"
       fi

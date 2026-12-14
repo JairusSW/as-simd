@@ -33,6 +33,7 @@ const suiteProfiles = {
   "stream-ternary-pipeline": ["plain", "hand", "control", "fold4pipe", "fold8pipe"],
   "stream-outlined": ["control", "outline"],
   "mixed-two-source": ["plain", "hand", "gp-loads", "vector-loads"],
+  "mixed-two-source-inputs": ["plain", "hand", "gp-loads", "vector-loads", "vector-inputs", "inputs-gp-store"],
   "stream-pipeline": ["plain", "hand", "control", "tiles4", "tiles8r", "pipeline4", "pipeline8r"],
   "stream-pipeline-compact": ["plain", "hand", "control", "pipeline4", "pipeline4c"],
   "stream-tile-preset": ["plain", "hand", "control", "auto"],
@@ -134,22 +135,32 @@ const mixedComparisons = new Map([
   ["gp-loads-hand", ["hand", "gp-loads"]],
   ["vector-loads-hand", ["hand", "vector-loads"]],
 ]);
+const preparedComparisons = new Map([
+  ...mixedComparisons,
+  ["vector-inputs", ["plain", "vector-inputs"]],
+  ["inputs-gp-store", ["plain", "inputs-gp-store"]],
+  ["vector-inputs-vs-loads", ["vector-loads", "vector-inputs"]],
+  ["inputs-vs-vector", ["vector-inputs", "inputs-gp-store"]],
+  ["inputs-vs-gp", ["gp-loads", "inputs-gp-store"]],
+  ["inputs-gp-store-hand", ["hand", "inputs-gp-store"]],
+]);
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-outlined|mixed-two-source|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|equal-input-maps|word-scratch-cohort|word-midpoints|word-residuals|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|equal-input-maps|word-scratch-cohort|word-midpoints|word-residuals|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
   const profiles = suiteProfiles[suite];
   const size = Number(bytes);
-  const mixed = suite === "mixed-two-source";
+  const mixed = suite === "mixed-two-source" || suite === "mixed-two-source-inputs";
+  const comparisons = suite === "mixed-two-source-inputs" ? preparedComparisons : mixedComparisons;
   const emit = row => {
     const json = JSON.stringify(row);
     if (mixed) mixedRows.push(json);
     else console.log(json);
   };
   if (mixed) {
-    const key = `${arch}/${size}`;
+    const key = `${suite}/${arch}/${size}`;
     if (!mixedPairs.has(key)) mixedPairs.set(key, new Set());
     const pair = wago ? wago : `${js}/${profile}`;
     const present = mixedPairs.get(key);
@@ -252,7 +263,7 @@ for (const file of readdirSync(receipts)) {
     const ternaryPreset = suite === "stream-ternary-preset" ||
       (suite === "stream-ternary" && arch === "arm64" && engine === "v8");
     const signHand = suite === "word-sign-loop" && ["lanes-hand", "end-hand"].includes(profile);
-    const mixedPair = mixed ? mixedComparisons.get(profile) : undefined;
+    const mixedPair = mixed ? comparisons.get(profile) : undefined;
     assert.ok(mixedPair || (profiles.includes(profile) && profile !== "control") || signHand ||
       ((suite === "equal-input-maps" || suite === "word-midpoints" || residuals || byteDotScratch || wrappingShifts || rangeShifts || saturatingGain) && profile === "auto-hand") ||
       ((suite === "word-constant-byte-pairs" || byteDotScratch || suite === "bitmap-map-count-word") && profile === "private") ||
@@ -302,7 +313,8 @@ for (const file of readdirSync(receipts)) {
 }
 for (const [key, found] of mixedPairs) {
   const expected = new Set(["wago"]);
-  for (const engine of ["node", "bun"]) for (const profile of mixedComparisons.keys())
+  const comparisons = key.startsWith("mixed-two-source-inputs/") ? preparedComparisons : mixedComparisons;
+  for (const engine of ["node", "bun"]) for (const profile of comparisons.keys())
     expected.add(`${engine}/${profile}`);
   assert.deepEqual(found, expected, key + " paired capture");
 }

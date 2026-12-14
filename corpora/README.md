@@ -1247,17 +1247,29 @@ multiply-accumulate both issue.
 | Handwritten mix | 35.90 | 25.50 | 3 |
 | Automatic GP memory | 26.35 | 25.50 | 8 |
 | Automatic vector memory | 31.35 | 23.50 | 9 |
+| Combine inputs in SIMD, vector stores | 29.38 | 19.83 | 12 |
+| Combine inputs in SIMD, GP stores | 27.82 | 20.50 | 6 |
 
-The GP-memory schedule leads in total simulated cycles. The
-vector-memory schedule has the better resource-only throughput
-estimate. Hardware timing is still needed to choose a default.
+Combining the inputs before extraction halves the eight lane transfers
+in the four-block Wasm loop. GP memory leads in total simulated cycles.
+Combining the vector inputs and keeping vector stores leads in the
+resource-only estimate. Both new schedules are opt-in pending hardware timing.
 [Captured loops, Wasm hashes, and modeled results](alu-mix/two-source-arm64-model.json).
 [LLVM model assumptions](https://llvm.org/docs/CommandGuide/llvm-mca.html).
 
 ```sh
+for engine in v8 jsc wago; do
+  sh corpora/alu-mix/build-two-source.sh arm64 "$engine" --inputs
+done
 LLVM_MCA=/opt/homebrew/opt/llvm/bin/llvm-mca \
-  node corpora/alu-mix/model-two-source.mjs build/alu-mix/two-source/arm64/v8
+  node corpora/alu-mix/model-two-source.mjs build/alu-mix/two-source/arm64/v8 \
+    plain hand gp-loads vector-loads vector-inputs inputs-gp-store
 ```
+
+Use `--mixed-two-source-inputs` in the timing command above to include
+the prepared-input variants. The capture also pairs the candidates with
+the previous vector-load and GP-load schedules and compares both store
+choices with the same prepared inputs.
 
 ### Batch hash finalization on JavaScriptCore
 
