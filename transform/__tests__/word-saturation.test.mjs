@@ -66,7 +66,7 @@ async function compile(setting) {
       "-o",
       out,
     ],
-    { env: { ...process.env, AS_SIMD_WORD_SATURATING_ADDS: setting } },
+    { env: { ...process.env, AS_SIMD_WORD_LANE_ALGEBRA: "1", AS_SIMD_WORD_SATURATING_ADDS: setting } },
   );
   const bytes = readFileSync(out);
   const {
@@ -89,21 +89,26 @@ const cases = [baseline, candidate];
 for (let pair = 0; pair < 65536; pair += 16) {
   for (const { api, ptr, memory } of cases) {
     for (let lane = 0; lane < 16; lane++) {
-      memory.setUint8(ptr + lane, (pair + lane) & 255);
-      memory.setUint8(ptr + 17 + lane, (pair + lane) >>> 8);
+      const x = (pair + lane) & 255;
+      // XOR permutes the right input for each left input and varies both
+      // operands between adjacent lanes while visiting every byte pair.
+      memory.setUint8(ptr + lane, x);
+      memory.setUint8(ptr + 17 + lane, ((pair + lane) >>> 8) ^ x);
     }
     api.sat8(ptr + 35, ptr, ptr + 17);
     api.uniform8(ptr + 52, ptr, pair >>> 8);
     api.sub8(ptr + 84, ptr, ptr + 17);
     for (let lane = 0; lane < 16; lane++) {
-      const x = pair + lane;
+      const x = (pair + lane) & 255;
+      const bound = pair >>> 8;
+      const y = bound ^ x;
       assert.equal(
         memory.getUint8(ptr + 35 + lane),
-        Math.min(255, (x & 255) + (x >>> 8)),
+        Math.min(255, x + y),
       );
-      assert.equal(memory.getUint8(ptr + 52 + lane), Math.min(255, (x & 255) + (x >>> 8)));
-      assert.equal(memory.getUint8(ptr + 68 + lane), Math.max(0, (x & 255) - (x >>> 8)));
-      assert.equal(memory.getUint8(ptr + 84 + lane), Math.max(0, (x & 255) - (x >>> 8)));
+      assert.equal(memory.getUint8(ptr + 52 + lane), Math.min(255, x + bound));
+      assert.equal(memory.getUint8(ptr + 68 + lane), Math.max(0, x - bound));
+      assert.equal(memory.getUint8(ptr + 84 + lane), Math.max(0, x - y));
     }
   }
 }

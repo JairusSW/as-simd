@@ -115,6 +115,17 @@ bitwise instructions in the ARM64 V8 SWAR build. The revised kernel emits
 `node transform/__tests__/word-saturation.test.mjs` to check general add
 and uniform add/sub against all byte pairs and 128,000 halfword pairs each.
 
+### Unsigned subtraction between two packed inputs
+
+For an arbitrary right operand, the guarded subtraction computes the low
+bits and marks the lanes that needed no low-bit borrow. The SWAR lowering
+combines those flags with the two input top bits to form the clamped low
+bits and output top bit directly. In the ARM64 V8 SIMD-free build this
+reduces each straight-line `sub_sat_u` kernel from 38 to 30 64-bit
+arithmetic and bitwise instructions, for both byte and halfword lanes.
+`node transform/__tests__/word-saturation.test.mjs` also checks the
+nonuniform subtraction against every byte pair and 128,000 halfword pairs.
+
 ### Signed saturation with a constant bias
 
 The optimizer also rewrites signed 8- and 16-bit saturating add and
