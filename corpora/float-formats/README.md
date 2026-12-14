@@ -1585,6 +1585,10 @@ packed byte pairs with fewer instructions. Their static tables take
 32 KiB and 128 KiB respectively. Both are opt-in. The transform checks
 the library's dot routines before substituting the lookup.
 
+The SIMD-free ARM64 speed profiles also select a 64 KiB lookup by
+default. It folds one sign into the left byte and keeps the remaining
+index contiguous. [64 KiB and radix schedule results](fp4-table-schedules.md).
+
 Standard SIMD now batches 32 vectors before widening their accumulated
 halfwords on the ARM64 JavaScriptCore and Wago speed profiles. At most
 four products of magnitude 144 contribute to a halfword per vector, so
