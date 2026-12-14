@@ -831,6 +831,16 @@ and above. Below that size, V8 uses the rolling loop and JavaScriptCore
 uses the ordinary lowering. The build checks both sides of the cutoff,
 same-buffer and shifted overlap, and writes before a memory trap.
 
+At 1 MiB on M4 Max, the cutoff build reached 6,410 MiB/s for maximum
+and 6,235 MiB/s for minimum on V8, up 3.6% and 2.3% from the previous
+schedule. JavaScriptCore reached 6,820 and 6,596 MiB/s, up 19.1% and
+13.5%. At 64 KiB, V8 gained 6.9% and 3.0% and JavaScriptCore gained
+16.7% and 12.4%. The cutoff remains opt-in. The host ran on AC with
+background virtualization and Docker activity.
+[Verified rates](pairs-swar-results/arm64-cutoff-summary.jsonl),
+[raw samples and host snapshots](pairs-swar-results/arm64-cutoff.tar.gz),
+[build and input hashes](pairs-swar-results/arm64-cutoff-manifest.txt).
+
 ```sh
 sh corpora/byte-windows/stream-swar.sh arm64 build-cutoff
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired SWAR cutoff' -- \

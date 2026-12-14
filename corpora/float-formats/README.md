@@ -305,6 +305,23 @@ These are static instruction counts. The listing is reproducible with
 the signal memory builds and `--register-transfers`.
 [Native instruction counts and Wasm hashes](results/arm64-signal-memory-codegen.json).
 
+At 1 MiB on M4 Max, typed loads and stores reached these input rates in
+MiB/s. Each pair compares against the previous SIMD-free optimizer.
+
+| Runtime | FP32 envelope quantization | FP64 grid overlap |
+| --- | ---: | ---: |
+| V8 | 5,568 → 5,404 (0.97×) | 18,135 → 19,765 (1.09×) |
+| JavaScriptCore | 6,119 → 5,082 (0.83×) | 13,806 → 19,572 (1.42×) |
+| Wago | 3,887 → 4,163 (1.07×) | 8,147 → 8,956 (1.10×) |
+
+The FP32 pseudo-clamp stayed within 0.4% across the three engines at
+both sizes. Typed stores alone improved the FP32 quantizer by 3.7% on
+V8 and were within 1% on JavaScriptCore and Wago at 1 MiB. The direct
+schedule remains opt-in. Plain SIMD led all three kernels in their
+direct comparisons.
+[Verified rates](results/arm64-signal-memory.jsonl),
+[raw samples and host snapshots](results/arm64-signal-memory.tar.gz).
+
 ```sh
 for engine in v8 jsc wago; do
   sh corpora/float-formats/build-signal.sh arm64 "$engine" memory

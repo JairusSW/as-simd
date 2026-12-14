@@ -1,0 +1,10 @@
+Previous transform 39890f8c8db207ee63a0aea72533ae393299737a
+Cutoff transform be52fce13c95bb1457fba7432c947b36c3ec6563
+Version 0.28.20
+v26.4.0
+1.4.0
+584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392  build/twitter.min.json
+6de27d7dbf678304e6e67840a4afab7b6fd7b4594eac6fa6e39df180fbcbb715  build/word-window-cutoff/arm64-jsc/previous.wasm
+96b44a7b92d35e6b9ab10ca556ed893228fea07abacd4cdb4ca6e99604565526  build/word-window-cutoff/arm64-jsc/cutoff.wasm
+c75acc6131c31b447303c6286c61dce5744f1c77c0030422fdef9df36152e70a  build/word-window-cutoff/arm64-v8/previous.wasm
+9e4208f3692209c72364b4d4efd877b0f09fda423ebc17094e2624d10e94b6ec  build/word-window-cutoff/arm64-v8/cutoff.wasm
