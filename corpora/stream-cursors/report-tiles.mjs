@@ -285,6 +285,7 @@ for (const file of readdirSync(receipts)) {
       (suite === "stream-ternary" && arch === "arm64" && engine === "v8");
     const signHand = suite === "word-sign-loop" && ["lanes-hand", "end-hand"].includes(profile);
     const mixedPair = mixed ? comparisons.get(profile) :
+      rotatedFingerprint && ["auto-plain", "auto-hand"].includes(profile) ? [profile.slice(5), "auto"] :
       predicateCounters && profile === "auto-plain" ? ["plain", "auto"] :
       suite === "horizontal-extrema" && ["four-hand", "four-plain"].includes(profile)
         ? [profile.slice("four-".length), "four"] :

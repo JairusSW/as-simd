@@ -569,7 +569,8 @@ function mapWord(m: b.Module, expr: number, lane: number, load: (index: number) 
 
 const wordOutputSchedules = new Set(["words", "words2", "word-pack", "word-extract", "word-gather",
   "words-pipeline2", "words-pipeline4", "words-index", "words-pipeline-index", "words-pipeline-vector",
-  "words-pipeline-shared", "words-pipeline-shared-first", "words-pipeline-vector2"]);
+  "words-pipeline-shared", "words-pipeline-shared-first", "words-pipeline-vector2",
+  "words-pipeline-stagger2", "words-pipeline-stagger4"]);
 const outputSchedules = new Set(["1", "4", "mixed", "extract", ...wordOutputSchedules]);
 
 class SubstituteLoad extends ExpressionRewriter {
@@ -1070,13 +1071,18 @@ export class VectorMapFusion extends ExpressionRewriter {
     const hash = outputs[1];
     if (!hash?.variableRotate || !sharedWordMap(hash.value, true) ||
         wordMultiplyCount(hash.value) < 2 || !hash.sources.every(src => first.sources.includes(src))) return;
+    const width = process.env["AS_SIMD_MAP_RUNTIME_STAGGER"];
+    const stagger = width === "2" || width === "4" ? "words-pipeline-stagger" + width : undefined;
     if (hash.sources.length === 1 && first.sources.every(src => src === hash.sources[0])) {
+      if (stagger) return { outputs, schedule: stagger };
+      if (width === undefined && engine === "v8" && binary(first.value, b.MulVecF32x4))
+        return { outputs, schedule: "words-pipeline-stagger4" };
       const schedule = engine === "jsc" ? "words-pipeline-shared-first" :
         engine === "wago" ? "words-pipeline-vector2" : "word-gather";
       return { outputs, schedule };
     }
     const seed = vectorSeed(hash.value, hash.sources, new Set(first.sources));
-    if (seed?.count === hash.sources.length) return { outputs, schedule: "words-pipeline-vector" };
+    if (seed?.count === hash.sources.length) return { outputs, schedule: stagger ?? "words-pipeline-vector" };
     return undefined;
   }
 
@@ -1166,8 +1172,9 @@ export class VectorMapFusion extends ExpressionRewriter {
     }
     const sources = exactAliases ? [...lastReads.keys()] : forward ? inputs.filter(ptr => !outputs.includes(ptr)) : inputs;
     const addresses = [...new Set([...sources, ...outputs])];
-    const shortVectorPipeline = schedule === "words-pipeline-vector2";
-    const vectorWordInputs = schedule === "words-pipeline-vector" || shortVectorPipeline;
+    const staggerPipeline = schedule === "words-pipeline-stagger2" || schedule === "words-pipeline-stagger4";
+    const shortVectorPipeline = schedule === "words-pipeline-vector2" || schedule === "words-pipeline-stagger2";
+    const vectorWordInputs = schedule === "words-pipeline-vector" || shortVectorPipeline || staggerPipeline;
     const sharedFirst = schedule === "words-pipeline-shared-first";
     const sharedPipeline = schedule === "words-pipeline-shared" || sharedFirst;
     const indexed = schedule === "words-index" || schedule === "words-pipeline-index" ||
@@ -1276,19 +1283,22 @@ export class VectorMapFusion extends ExpressionRewriter {
       const vectorSteps: number[] = [];
       const sharedLoads: number[] = [];
       const chains: number[][] = [];
+      let pending: number[] = [];
       for (let offset = 0; offset < width * 16; offset += 16) {
         const firstChain = chains.length;
-        const saved = sharedPipeline ? new Map([...vectorSources].map(src => [src, slot(b.v128)])) : vectors;
+        const saved = sharedPipeline || staggerPipeline ? new Map([...vectorSources].map(src => [src, slot(b.v128)])) : vectors;
+        const vectorOutputs = staggerPipeline ? [] : vectorSteps;
         (sharedPipeline ? sharedLoads : vectorSteps).push(...preload(offset, saved));
         for (const [i, stage] of stages.entries()) {
           if (!eligible[i]) {
-            vectorSteps.push(emitVector(stage, offset, saved));
+            vectorOutputs.push(emitVector(stage, offset, saved));
             continue;
           }
           const seed = seeds[i];
           const input = seed && { ...seed, vector: slot(b.v128) };
           if (input) vectorSteps.push(m.local.set(input.vector,
-            replace.replace(input.expr, stage.sources.slice(input.first, input.first + input.count).map(vector))));
+            replace.replace(input.expr, stage.sources.slice(input.first, input.first + input.count)
+              .map(src => m.local.get(saved.get(src)!, b.v128)))));
           for (const lane of [0, 1]) {
             const steps: number[] = [];
             const locals = new Map<number, number>();
@@ -1302,11 +1312,11 @@ export class VectorMapFusion extends ExpressionRewriter {
                 if (word === undefined) {
                   word = slot(b.i64);
                   extracted.set(src, word);
-                  vectorSteps.push(m.local.set(word, m.i64x2.extract_lane(vector(src), lane)));
+                  vectorSteps.push(m.local.set(word, m.i64x2.extract_lane(m.local.get(saved.get(src)!, b.v128), lane)));
                 }
                 return m.local.get(word, b.i64);
               }
-              const shared = sharedPipeline ? saved.get(src) : undefined;
+              const shared = sharedPipeline || staggerPipeline ? saved.get(src) : undefined;
               return shared === undefined ? m.i64.load(address, 1, cursor(src)) :
                 m.i64x2.extract_lane(m.local.get(shared, b.v128), lane);
             };
@@ -1320,15 +1330,21 @@ export class VectorMapFusion extends ExpressionRewriter {
         }
         // Start this block's independent integer chains as soon as its
         // inputs are ready. Delay later phases across the two blocks.
-        if (shortVectorPipeline) {
+        if (shortVectorPipeline || staggerPipeline) {
           for (let i = firstChain; i < chains.length; i++) vectorSteps.push(chains[i].shift()!);
+        }
+        if (staggerPipeline) {
+          // Start the next block's loads before the pending SIMD output.
+          // Binaryen can sink pure GP expressions to their hash stores.
+          vectorSteps.push(...pending);
+          pending = vectorOutputs;
         }
       }
       const phases = Math.max(...chains.map(chain => chain.length));
       const issue = (phase: number) => chains.flatMap(chain => phase < chain.length ? [chain[phase]] : []);
       const heads = issue(0);
-      const vectorsFirst = sharedFirst || shortVectorPipeline || seeds.some(Boolean);
-      return [...sharedLoads, ...(vectorsFirst ? [...vectorSteps, ...heads] : [...heads, ...vectorSteps]),
+      const vectorsFirst = sharedFirst || shortVectorPipeline || staggerPipeline || seeds.some(Boolean);
+      return [...sharedLoads, ...(vectorsFirst ? [...vectorSteps, ...heads] : [...heads, ...vectorSteps]), ...pending,
         ...Array.from({ length: phases - 1 }, (_, i) => i + 1).flatMap(issue)];
     };
     const emitGroup = (width: number) => {

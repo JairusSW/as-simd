@@ -902,7 +902,7 @@ The scheduler now selects shared SIMD loads and a four-block GP pipeline
 for the single-input preview on JavaScriptCore. Wago uses two blocks
 and starts each block's first GP operations alongside its SIMD work.
 For a PCM mix with two shared inputs, the SIMD subtraction provides the
-seed for the GP pipeline. V8 retains its qualified single-input schedule.
+seed for the GP pipeline. This screen retained V8's initial single-input schedule.
 
 The paired screen forced each candidate schedule against the initial
 runtime-input schedule, with both module orders and two input sizes.
@@ -931,6 +931,53 @@ schedule screen from the current checkout.
 sh corpora/map-fanout/screen-runtime-schedules.sh build
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 mixed map schedule comparisons' -- \
   sh corpora/map-fanout/screen-runtime-schedules.sh measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+```
+
+#### Four-block scheduling for ARM64 V8
+
+The ARM64 V8 speed profile now batches four blocks when a single
+input feeds both an FP32 multiply map and a packed integer multiply
+and runtime rotate chain. It shares SIMD loads across the outputs
+and loads the next block before the current block's SIMD store.
+The emitted Wasm groups the GP arithmetic after the SIMD stores
+in each batch. The throughput measurements do not establish
+same-cycle issue. The original loops handle overlaps and spans
+that could trap.
+
+The two-block experiment lost 22–35% on V8 and JavaScriptCore.
+The four-block experiment improved V8 preview at both sizes, with
+smaller changes elsewhere. The default selects it for the preview
+pattern on V8. The JavaScriptCore and Wago default modules matched
+their control modules byte for byte.
+
+The confirmation ran on an M4 Max on AC power with a background VM
+and Docker. Rates are MiB/s per input stream. The JS columns with
+different comparators come from separate forward/reverse pairs.
+Wago used the same four-module rotation for all comparators.
+
+| Runtime | Preview size | Prior automatic → current | Plain SIMD → current | Handwritten → current |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 19,834 → 22,937 (1.16×) | 6,610 → 22,015 (3.33×) | 17,078 → 22,901 (1.34×) |
+| V8 | 1 MiB | 20,865 → 22,505 (1.08×) | 6,771 → 22,214 (3.28×) | 17,317 → 22,204 (1.28×) |
+| JavaScriptCore | 1 MiB | 23,103 → 22,796 (0.99×) | 8,640 → 22,461 (2.60×) | 20,625 → 22,376 (1.08×) |
+| Wago | 1 MiB | 10,863 → 10,853 (1.00×) | 6,499 → 10,853 (1.67×) | 9,196 → 10,853 (1.18×) |
+
+The fixture compares each module against stock SIMD, including
+overlapping buffers and partial writes before traps. The report checks
+the input and module hashes. Set the schedule to `2` or `4` to
+reproduce the forced-width experiments, or `default` to build and
+measure the shipping policy against the prior automatic policy.
+The archive includes all three runs.
+[Raw samples, summaries and host snapshots](runtime-stagger-arm64.tar.gz).
+
+```sh
+npm run build:transform
+export AS_SIMD_MAP_RUNTIME_FIXTURE=1 AS_SIMD_MAP_RUNTIME_STAGGER=default
+export AS_SIMD_ROTATED_FINGERPRINT_ROOT=build/map-runtime-stagger-default AS_SIMD_BUFFER_PHASE=0
+sh corpora/map-fanout/rotations.sh arm64 build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: mixed-output schedule' -- \
+  sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$AS_SIMD_ROTATED_FINGERPRINT_ROOT/results/arm64"
 ```
 
 #### SIMD input arithmetic before GP extraction
