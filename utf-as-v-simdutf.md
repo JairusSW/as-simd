@@ -882,8 +882,26 @@ encoder, including the usual surrogate dispatch. The wrapper uses
 the same live row, bounds, overlap, and padding checks as `entry`.
 The fixture compares the complete destination page after a handoff
 at different offsets, including when the suffix starts with an
-unpaired surrogate. The prefix wrapper is opt-in and its throughput
-has yet to be measured.
+unpaired surrogate.
+
+On M4 Max, the prefix wrapper matched the inline entry shortcut within
+1% on dense two-byte input in V8 and JavaScriptCore, and ran 8.5% slower
+in Wago. It sped up dense two-byte text by 2.92–3.44× against the
+default transform. It starts only at encoder entry, so throughput
+after an ASCII prefix stayed near the default. The table gives input
+MiB/s for dense two-byte text from paired process orders.
+
+| Runtime | Stock utf-as | Default transform | Inline entry | Prefix wrapper | simdutf valid input |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 4,590 | 5,549 | 16,276 | 16,185 | 15,576 |
+| JavaScriptCore | 4,988 | 7,254 | 25,091 | 24,968 | 15,856 |
+| Wago | 2,718 | 4,542 | 15,328 | 14,024 | |
+
+The wrapper stays opt-in. On Wago, it also ran 5.9% below the
+default on Chinese HTML. The M4 was on AC with a VM and concurrent
+desktop and build activity. The archive includes both process orders,
+all ten fixtures, and host snapshots.
+[Raw samples and summaries](corpora/utf-as/native-simdutf/results/encode-two-prefix-arm64.tar.gz).
 
 `AS_SIMD_UTF_ENCODE_TWO_BYTES=prefix-mixed` uses the same entry wrapper
 and processes each 16-unit group with eight units in SIMD and two
