@@ -59,6 +59,7 @@ import { wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology } from "./word-binary-morphology.js";
+import { streamWordUnary } from "./word-unary-stream.js";
 import { foldWordNibblePopcounts, packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
 
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
@@ -698,6 +699,8 @@ export function lowerWordExpressions(
   let binaryMorphology = allowStream && injected.includes("i8x16") && [1, 2, 4].includes(binaryWindow);
   let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
+  const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
+  let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
   let streamWindows = (windowMode === "stream" || pairedWindows || streamDefault) &&
     allowStream;
   let windows = windowMode === "1" || windowMode === "direct" ||
@@ -751,7 +754,7 @@ export function lowerWordExpressions(
         fuseStores = false;
         countWordMaps = false;
       }
-      if ((streamWindows || streamSaturation || streamExtrema || floatDot || binaryMorphology) && (
+      if ((streamWindows || streamSaturation || streamUnary || streamExtrema || floatDot || binaryMorphology) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           streamMemoryNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
@@ -759,6 +762,7 @@ export function lowerWordExpressions(
       )) {
         streamWindows = false;
         streamSaturation = false;
+        streamUnary = false;
         streamExtrema = false;
         floatDot = false;
         binaryMorphology = false;
@@ -1259,6 +1263,9 @@ export function lowerWordExpressions(
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
     if (binaryMorphology && statement)
       streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
+    if (streamUnary && statement)
+      streamLoops.push(...streamWordUnary(fn, prefix, unaryWidth, operation,
+        call => laneOperation(call, injected)?.[0], definitions, statement));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
     const mapStores = fuseStores || mapCounts?.size ? new Map<CallExpression, WordMapStore>() : undefined;
     const useSlot = (local: string, call: CallExpression): Expression =>

@@ -378,7 +378,7 @@ export namespace FloatOps {
   return publishLanePair<T>(saturatingGainWord<T, Quad>(lo), saturatingGainWord<T, Quad>(hi));
 }
 
-@inline function absoluteWord<T>(value: u64): u64 {
+@inline export function absoluteWord<T>(value: u64): u64 {
   const negative = value & laneTop<T>();
   // Complementing a negative lane clears its sign. The increment cannot
   // leave that lane, including when its input was the minimum signed value.
@@ -490,7 +490,7 @@ export namespace FloatOps {
   return unsignedGreaterFlags(x, bound, top);
 }
 
-@inline function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
+@inline export function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
   const result = expandLaneFlags<T>(uniformGreaterFlags<T, Reverse>(x, bound));
   return isBoolean<Invert>() ? ~result : result;
 }
@@ -688,7 +688,7 @@ export namespace FloatOps {
   return v128_swar(lo, hi);
 }
 
-@inline function uniformSaturationWord<T, Subtract>(x: u64, bound: u64): u64 {
+@inline export function uniformSaturationWord<T, Subtract>(x: u64, bound: u64): u64 {
   const top = laneTop<T>();
   const shift = sizeof<T>() * 8 - 1;
   const lowBound = (bound & top) == 0;

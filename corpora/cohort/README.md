@@ -115,6 +115,48 @@ for config in portable tuned; do
 done
 ```
 
+## Guarded SWAR loops for unary maps on ARM64
+
+The transform recognizes plain AssemblyScript SIMD magnitude,
+constant unsigned saturating arithmetic, and constant integer
+comparisons over a single input stream. With SIMD disabled, the
+ARM64 speed profiles check the spans once and process four vectors
+per iteration using 64-bit GP operations. The original loop handles
+the tail, unsafe overlap, and spans that could trap. The full cohort
+checks verified overlapping buffers, unaligned pointers, and writes
+before traps. Only the three named function bodies changed.
+
+At 1 MiB on M4 Max, throughput is input MiB/s. Multipliers compare
+with the previous SIMD-free lowering in the same build. The source
+uses its original vector builtins.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| PCM magnitude | 26,479 (1.21×) | 28,398 (1.29×) | 15,699 (1.15×) |
+| Luma brightness | 21,626 (1.50×) | 22,454 (1.50×) | 12,598 (1.09×) |
+| Image threshold | 24,509 (1.19×) | 26,312 (1.38×) | 17,553 (1.21×) |
+
+The three kernels improved at 64 KiB as well. Across all 24 programs
+at 1 MiB, the geometric mean moved 3.1% on V8, 3.1% on JavaScriptCore,
+and 4.4% on Wago. The 21 control kernels' geometric mean ranged
+from 0.99× to 1.03×. Against plain SIMD in the same capture, the three
+kernels reached 39–67% of its throughput at 1 MiB. The host was on AC
+power with background VM, Docker, and indexing activity.
+[Raw samples, summaries, and host snapshot](results/arm64-word-unary-stream.tar.gz).
+
+```sh
+npm run build:transform
+root=build/word-unary-stream
+sh corpora/cohort/word-unary.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: guarded unary SWAR cohort' -- \
+  sh corpora/cohort/word-unary.sh arm64 measure build/twitter.min.json "$root/wago-build/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+```
+
+Set `AS_SIMD_WORD_UNARY_STREAM=0` to compile without the rule or
+use `2`, `4`, or `8` to select an explicit group width.
+
 ## Rebuild and replay at `8dbaed9b`
 
 The five portable ARM64 modules reproduced the archived binaries byte
