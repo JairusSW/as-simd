@@ -18,7 +18,8 @@ for byte. The tuned native ARM64 and x64 modules also matched their
 respective measured archives, including the plain and handwritten
 SIMD controls. Replaying the raw samples with the rebuilt modules gave
 the same per-kernel rates. The tuned ARM64 SIMD-free modules have
-different hashes and require their own timing capture. All 24 programs
+different hashes, so they received a [separate timing capture](#arm64-simd-free-refresh).
+All 24 programs
 agreed across block tails, unaligned pointers and overlapping spans
 on V8 and JavaScriptCore. Wago matched reference results at 64 KiB and
 1 MiB. The x64 configurations were built and checked on Apple Silicon.
@@ -49,6 +50,55 @@ AS_SIMD_COHORT_DIR="$root/arm64/portable" AS_SIMD_COHORT_SWAR=1 AS_SIMD_COHORT_P
   node corpora/cohort/build.mjs arm64
 for arch in arm64 x64; do
   AS_SIMD_COHORT_DIR="$root/$arch/tuned" AS_SIMD_COHORT_SWAR=1 node corpora/cohort/build.mjs "$arch"
+done
+```
+
+### ARM64 SIMD-free refresh
+
+The full cohort at `8dbaed9b` ran on M4 Max at 64 KiB and 1 MiB.
+Each run processed 4 MiB per round in both module orders. The
+SIMD-free builds passed validation with the Wasm SIMD features
+disabled. The host was on AC power with an active virtual machine
+and desktop activity. [Module hashes, per-kernel rates, and raw samples](results/swar-refresh/arm64).
+
+Rates are geometric means in MiB/s over 24 programs at 1 MiB.
+JavaScript measured the SIMD-free pair independently from the native
+SIMD comparison. Wago rotated all five builds in the same rounds.
+
+| Runtime | Plain SIMD | Direct polyfill | Optimized SWAR | SIMD-enabled as-simd | SWAR vs. direct polyfill |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 19,297 | 113 | 15,114 | 48,102 | 134.15× |
+| JavaScriptCore | 18,519 | 137 | 16,216 | 48,791 | 118.67× |
+| Wago | 12,981 | 93 | 10,610 | 36,640 | 113.68× |
+
+The same 11 classification and counting kernels exceeded plain SIMD
+throughput on each engine at both sizes. On JavaScriptCore, Base64
+classification reached 12,952 MiB/s with SWAR and 3,219 with plain
+SIMD. On Wago, UTF-8 code-point counting reached 22,480 MiB/s with SWAR
+and 11,159 with plain SIMD. PCM mixing and horizontal morphology were
+the largest SIMD-free gaps on all three engines.
+
+Build the tuned ARM64 modules as shown above. Then run the capture and
+report with the same environment. Set `AS_SIMD_COHORT_SWAR_ONLY=1`
+for both commands when timing only the two SIMD-free builds. Use a
+separate results directory for that capture. The SWAR-only report
+checks the same input and module hashes and keeps the paired polyfill
+comparison. Its rates reproduce the corresponding pairs in this archive.
+
+```sh
+root=build/cohort-8dbaed9b
+out="$root/results"
+runner="$root/wago/wago"
+export AS_SIMD_COHORT_DIR="$root/arm64/tuned" AS_SIMD_COHORT_SWAR=1
+export AS_SIMD_BUFFER_PHASE=0 AS_SIMD_COHORT_ROUND_BYTES=4194304
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: ARM64 SWAR cohort' -- sh -ec '
+  for engine in v8 jsc wago; do
+    sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$1" "$engine" "$2"
+  done
+' sh "$out" "$runner"
+for engine in v8 jsc wago; do
+  node corpora/cohort/report.mjs arm64 build/twitter.min.json "$out" "$engine"
 done
 ```
 
