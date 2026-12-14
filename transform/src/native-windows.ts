@@ -343,7 +343,9 @@ export function reuseNativeWindows(
       } else {
         for (let i = 0; i < width; i++) steps.push(...inputs(i, slots[0]), output(i, slots[0]));
       }
-      return finish(steps, [], width);
+      // Replay the last iteration in the original loop. Its vector tees
+      // can be read by the caller after the loop.
+      return finish(steps, [], width + 1);
     }
     const columns = Array.from({ length: width + 1 }, () => slot(b.v128));
     const shifted = [slot(b.v128), slot(b.v128)];

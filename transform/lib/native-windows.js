@@ -323,7 +323,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
                 for (let i = 0; i < width; i++)
                     steps.push(...inputs(i, slots[0]), output(i, slots[0]));
             }
-            return finish(steps, [], width);
+            return finish(steps, [], width + 1);
         }
         const columns = Array.from({ length: width + 1 }, () => slot(b.v128));
         const shifted = [slot(b.v128), slot(b.v128)];

@@ -109,6 +109,18 @@ for target in "$@"; do
     done
     cmp "$dir/different-window-0.wasm" "$dir/different-window-$candidate.wasm"
   fi
+  if [ "$suite" = rows-gradient-horizontal ] && [ "${AS_SIMD_ROWS_PROFILE:-}" = loads ] && [ "$target" = arm64-v8 ]; then
+    set --
+    for mode in 0 horizontal-gradient-load4 horizontal-gradient-load8 horizontal-gradient-preload4; do
+      file="$dir/live-$mode"
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$mode" \
+        "$asc" "$fixture/horizontal-gradient-live.ts" --config none --enable simd -O3 --exportRuntime \
+        --transform ./transform -o "$file.wasm" --textFile "$file.wat"
+      if [ "$mode" != 0 ]; then rg -q 'loop .*as-simd-native-windows' "$file.wat"; fi
+      set -- "$@" "$file.wasm"
+    done
+    node "$fixture/check-native.mjs" "$@"
+  fi
   set -- "$dir/plain.wasm" "$dir/hand.wasm" "$dir/current.wasm"
   for mode in $modes; do set -- "$@" "$dir/$mode.wasm"; done
   node "$fixture/check-native.mjs" "$check" "$@"
