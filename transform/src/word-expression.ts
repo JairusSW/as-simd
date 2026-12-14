@@ -1643,6 +1643,25 @@ export function lowerWordExpressions(
         vectorOps++;
         return name;
       };
+      const emitAbsoluteDifference = (a: IdentifierExpression, b: IdentifierExpression, type: string,
+        bindings?: ReadonlyMap<string, string>): string | undefined => {
+        const left = match(a, bindings);
+        const right = left && match(b, bindings);
+        if (!left || !right) return;
+        floats?.publish();
+        const name = "w" + steps.length;
+        steps.push(`const ${name}lo = ${prefix}.absoluteDifference<${type}>(${left}lo, ${left}hi, ${right}lo, ${right}hi); ` +
+          `const ${name}hi = ${prefix}.lane.take_hi();`);
+        return name;
+      };
+      const residualOperand = (expr: Expression, width: string): { read: IdentifierExpression; biased: boolean } | undefined => {
+        if (expr instanceof IdentifierExpression) return { read: expr, biased: false };
+        if (!(expr instanceof CallExpression) || operation(expr) !== "xor" || expr.args.length !== 2) return;
+        const [read, sign] = expr.args;
+        if (read instanceof IdentifierExpression && signedSplatValue(sign, width) === -(2 ** (Number(width) - 1)))
+          return { read, biased: true };
+        return undefined;
+      };
       const emit = (expr: Expression, bindings?: ReadonlyMap<string, string>): string | undefined => {
         if ((bindings ? --helperBudget : --budget) < 0) return;
         if (bindings && expr instanceof IdentifierExpression) return bindings.get(expr.text);
@@ -1742,6 +1761,25 @@ export function lowerWordExpressions(
         if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))
           mapLoads = undefined;
         if (op !== "load" && !load) vectorOps++;
+        if (wordDifferences && op === "or" && expr.args.length === 2) {
+          const [forward, reverse] = expr.args;
+          if (forward instanceof CallExpression && reverse instanceof CallExpression) {
+            const method = laneMethod(forward);
+            const type = method === "sub_sat<u8>" ? "u8" : method === "sub_sat<u16>" ? "u16" : undefined;
+            // The two saturated differences have disjoint nonzero lanes.
+            // Match captured operands, optionally biased into signed order.
+            if (type && laneMethod(reverse) === method && forward.args.length === 2 && reverse.args.length === 2) {
+              const width = type.slice(1);
+              const [a, b] = forward.args.map(arg => residualOperand(arg, width));
+              const [c, d] = reverse.args.map(arg => residualOperand(arg, width));
+              if (a && b && c && d && a.biased === b.biased && a.biased === c.biased && a.biased === d.biased &&
+                  a.read.text === d.read.text && b.read.text === c.read.text) {
+                vectorOps += 2;
+                return emitAbsoluteDifference(a.read, b.read, a.biased ? "i" + width : type, bindings);
+              }
+            }
+          }
+        }
         let low: string, high: string;
         let mapLoad: number | undefined;
         let publishI32 = false;
@@ -2024,14 +2062,7 @@ export function lowerWordExpressions(
                   ((a.text === c.text && b.text === d.text) || (a.text === d.text && b.text === c.text))) {
                 // The four reads are inert. There is no observation of the
                 // extrema's scratch words before subtraction replaces them.
-                const left = match(a, bindings);
-                const right = left && match(b, bindings);
-                if (!left || !right) return;
-                floats?.publish();
-                const name = "w" + steps.length;
-                steps.push(`const ${name}lo = ${prefix}.absoluteDifference<${type}>(${left}lo, ${left}hi, ${right}lo, ${right}hi); ` +
-                  `const ${name}hi = ${prefix}.lane.take_hi();`);
-                return name;
+                return emitAbsoluteDifference(a, b, type, bindings);
               }
             }
           }
