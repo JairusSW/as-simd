@@ -1,28 +1,36 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [dir, engine, ordered] = process.argv.slice(2);
-const modules = ["plain", "control", "auto", "default"].map(profile => ({ profile,
+const [dir, engine, ordered, arch = "arm64"] = process.argv.slice(2);
+const native = engine === "native";
+const profiles = ["plain", "control", "auto", "default"];
+const modules = profiles.map(profile => ({ profile,
   wasm: new WebAssembly.Module(readFileSync(`${dir}/${profile}.wasm`)) }));
-function instantiate({ wasm }) {
+function instantiate({ wasm }, pages = 1) {
   const { exports: api } = new WebAssembly.Instance(wasm, {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
   api.__pin(api.__new(512, 1));
-  const base = api.memory.grow(1) * 65536;
+  const base = api.memory.grow(pages) * 65536;
   return { api, base, bytes: new Uint8Array(api.memory.buffer) };
 }
 
 const names = ["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias"];
+if (native) names.push("pcmMix", "bitmapDifference", "raidParity");
 for (const name of names) {
   const floating = name.startsWith("vector");
-  for (const blocks of [0, 1, 15, 16, 17, 31, 64, 67]) {
-    for (const [offset, boundary] of [[-3, "none"], [0, "none"], [1, "none"], [4097, "none"],
-      [4097, "input"], [4097, "output"]]) {
+  for (const blocks of [0, 1, 15, 16, 17, 31, 64, 67, ...(native ? [4096, 4097] : [])]) {
+    const large = blocks >= 4096;
+    const cases = [[-3, "none"], [0, "none"], [1, "none"], [4097, "none"], [4097, "input"], [4097, "output"]];
+    if (native) cases.push([1, "second"], [-1, "second"], [4097, "second-input"]);
+    if (large) cases.push([196096, "none"]);
+    for (const [offset, boundary] of cases) {
       const expected = modules.map(module => {
-        const { api, base, bytes } = instantiate(module);
-        const input = boundary === "input" ? bytes.length - 481 : base + 513;
-        const output = boundary === "output" ? bytes.length - 479 : boundary === "input" ? base + offset : input + offset;
+        const { api, base, bytes } = instantiate(module, large ? 5 : 1);
+        const input = boundary === "input" ? bytes.length - 481 : base + (large ? 512 : 513);
+        const other = boundary === "second-input" ? bytes.length - 477 : base + (large ? 98304 : 12289);
+        const output = boundary === "output" ? bytes.length - 479 : boundary === "input" ? base + offset :
+          boundary === "second" ? other + offset : input + offset;
         bytes.fill(0xa5, base);
         if (floating) {
           const view = new DataView(bytes.buffer);
@@ -31,9 +39,11 @@ for (const name of names) {
         } else {
           for (let i = 0; i < Math.min(blocks * 16, bytes.length - input); ++i)
             bytes[input + i] = (i * 139 + (i >> 4)) & 255;
+          for (let i = 0; i < Math.min(blocks * 16, bytes.length - other); ++i)
+            bytes[other + i] = (i * 169 - (i >> 3)) & 255;
         }
         let trapped = false;
-        try { api[name](output, input, 0, blocks); }
+        try { api[name](output, input, other, blocks); }
         catch (error) { assert.ok(error instanceof WebAssembly.RuntimeError); trapped = true; }
         return [trapped, bytes.slice(base)];
       });
@@ -55,7 +65,20 @@ for (const name of names) {
     }
   }
 }
-if (engine) {
+if (native) {
+  const control = readFileSync(`${dir}/control.wat`, "utf8").split(/^ \(func /m);
+  const auto = readFileSync(`${dir}/auto.wat`, "utf8").split(/^ \(func /m);
+  const defaults = readFileSync(`${dir}/default.wat`, "utf8").split(/^ \(func /m);
+  for (const name of names) {
+    const multi = ["pcmMix", "bitmapDifference", "raidParity"].includes(name);
+    const start = `$corpora/word-indexed/${multi ? "native" : "index"}/${name} `;
+    assert.match(control.find(part => part.startsWith(start)), /loop \$for-loop/);
+    assert.match(auto.find(part => part.startsWith(start)), /loop \$[^\n]+-as-simd-/);
+    const selected = arch === "arm64" && !(ordered === "v8" && multi || ordered === "jsc" && name === "vectorBias");
+    assert.match(defaults.find(part => part.startsWith(start)), selected ? /loop \$[^\n]+-as-simd-/ : /loop \$for-loop/);
+  }
+}
+if (engine && !native) {
   function allocates(profile, name) {
     const text = readFileSync(`${dir}/${profile}.wat`, "utf8");
     const body = text.split(/^ \(func /m).find(part => part.startsWith(`$corpora/word-indexed/index/${name} `));

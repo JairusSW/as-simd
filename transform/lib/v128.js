@@ -4,6 +4,7 @@ import { CallExpression, ExportStatement, FieldDeclaration, FunctionDeclaration,
 import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
+import { lowerNativeIndexedStreams } from "./native-indexed-stream.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { lowerWordBulkLoops } from "./reverse-word-bulk.js";
@@ -30,7 +31,7 @@ const VECTOR_NAMES = [
     "f32x16",
     "f64x8",
 ];
-export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, floatMemory) {
+export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, fuseWordStores, wordBulk = { reverse: false, patterns: false, forward: false }, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, floatMemory, nativeIndexedStreams) {
     let rewritten = 0;
     let automaticWordStores = false;
     let fusedWordMaps = false;
@@ -94,6 +95,8 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
         ? lowerImportedBuffers(sources, parser.sources, linkedAlias, globalTargets)
         : new Set();
     for (const source of sources) {
+        if (nativeIndexedStreams)
+            lowerNativeIndexedStreams(source, nativeIndexedStreams, text => parseStatement(parser, text, source));
         const dependency = source.internalPath.startsWith(libraryPrefix);
         const declared = declaredNames(source);
         const needed = VECTOR_NAMES.filter((name) => (injectV128 ||

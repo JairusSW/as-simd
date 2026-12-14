@@ -1,0 +1,96 @@
+import { BlockStatement, CallExpression, DeclarationStatement, FloatLiteralExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
+import { walk } from "./source-tree.js";
+import { wordIndexedStreams } from "./word-stream-loop.js";
+const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
+const reserved = new Set(["v128", "u32", "usize", ...lanes]);
+const bitwise = new Set(["and", "andnot", "or", "xor", "not", "bitselect"]);
+const arithmetic = /^(?:abs|neg|splat|add|sub|mul|div|avgr_u|(?:add|sub)_sat_[su]|(?:lt|le|gt|ge)(?:_[su])?|eq|ne)$/;
+function intrinsic(call) {
+    const target = call.expression;
+    if (call.typeArguments?.length || !(target instanceof PropertyAccessExpression) ||
+        !(target.expression instanceof IdentifierExpression))
+        return;
+    return [target.expression.text, target.property.text];
+}
+export function lowerNativeIndexedStreams(source, profile, statement) {
+    if (!source.text.includes("v128") || !source.text.includes("for"))
+        return;
+    const names = new Set();
+    let shadowed = false;
+    for (const stmt of source.statements)
+        walk(stmt, node => {
+            if (node instanceof IdentifierExpression)
+                names.add(node.text);
+            if ((node instanceof DeclarationStatement || node instanceof ParameterNode) && reserved.has(node.name.text) ||
+                node instanceof ImportStatement && (reserved.has(node.namespaceName?.text ?? "") ||
+                    node.declarations?.some(decl => reserved.has(decl.name.text))))
+                shadowed = true;
+        });
+    if (shadowed)
+        return;
+    let prefix = "__as_simd_indexed";
+    while (names.has(`${prefix}Remaining`) || [0, 1, 2, 3].some(i => names.has(`${prefix}Ptr${i}`)))
+        prefix += "_";
+    for (const fn of source.statements) {
+        if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
+            continue;
+        for (const stream of wordIndexedStreams(fn)) {
+            const { loop, call, dst, blocks, pointer } = stream;
+            const op = intrinsic(call);
+            if (op?.[0] !== "v128" || op[1] !== "store")
+                continue;
+            const loads = new Map();
+            let budget = 24;
+            function closed(expr) {
+                if (--budget < 0)
+                    return false;
+                if (expr instanceof ParenthesizedExpression)
+                    return closed(expr.expression);
+                if (expr instanceof UnaryPrefixExpression && expr.operator === 82)
+                    return closed(expr.operand);
+                if (expr instanceof IntegerLiteralExpression || expr instanceof FloatLiteralExpression)
+                    return true;
+                if (!(expr instanceof CallExpression))
+                    return false;
+                const target = intrinsic(expr);
+                if (!target)
+                    return false;
+                const [ns, method] = target;
+                if (ns === "v128" && method === "load" && expr.args.length === 1) {
+                    const from = pointer(expr.args[0]);
+                    if (!from)
+                        return false;
+                    loads.set(expr, from);
+                    return true;
+                }
+                return (ns === "v128" ? bitwise.has(method) : lanes.has(ns) && arithmetic.test(method)) && expr.args.every(closed);
+            }
+            if (!closed(call.args[1]) || !loads.size || loads.size > 3)
+                continue;
+            if (profile !== "all") {
+                const root = call.args[1] instanceof CallExpression ? intrinsic(call.args[1])?.join(".") : undefined;
+                const unary = loads.size === 1 && (root === "i16x8.abs" || root === "i8x16.add_sat_u" ||
+                    root === "i8x16.gt_u" || root === "f32x4.mul" || (root === "f32x4.add" && profile !== "jsc"));
+                const binary = loads.size === 2 && (root === "v128.andnot" || root === "i16x8.add_sat_s");
+                const parity = loads.size === 3 && root === "v128.xor" && [...loads.values()].includes(dst);
+                if (!unary && !(profile !== "v8" && (binary || parity)))
+                    continue;
+            }
+            const bases = new Set([dst, ...loads.values()]);
+            const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
+            const count = `${prefix}Remaining`;
+            const setup = statement(`{
+        let ${count} = ${blocks};
+        ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base};`).join("\n")}
+        while (${count}--) {
+          ${[...cursors.values()].map(cursor => `${cursor} += 16;`).join("\n")}
+        }
+      }`);
+            const body = setup.statements.at(-1).body;
+            for (const [access, base] of [[call, dst], ...loads])
+                access.args[0] = Node.createIdentifierExpression(cursors.get(base), access.args[0].range);
+            body.statements.unshift(Node.createExpressionStatement(call));
+            fn.body.statements[fn.body.statements.indexOf(loop)] = setup;
+        }
+    }
+}

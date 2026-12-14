@@ -6,10 +6,10 @@ input=$2
 wago=$3
 root=build/word-indexed-stream
 sizes='65536 1048576'
-if [ "${4:-0}" = 1 ]; then
-  root="$root/ordered"
-  sizes='128 1008 1048576'
-fi
+case "${4:-0}" in
+  1) root="$root/ordered"; sizes='128 1008 1048576' ;;
+  native) root="$root/native"; export AS_SIMD_INDEXED_NATIVE=1 ;;
+esac
 out="$root/results/$arch"
 suite=word-indexed-stream
 mkdir -p "$out"

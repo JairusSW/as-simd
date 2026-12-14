@@ -30,6 +30,7 @@ import { libraryFiles, libraryPrefix } from "assemblyscript/asc";
 import type { FloatMemoryMode } from "./float-words.js";
 import { reuseLoopLoads } from "./reuse-load.js";
 import { lowerWordExpressions } from "./word-expression.js";
+import { lowerNativeIndexedStreams, type NativeIndexedProfile } from "./native-indexed-stream.js";
 import { lowerImportedBuffers, lowerPackedBuffers } from "./packed-buffer.js";
 import { lowerVectorMemory } from "./vector-memory.js";
 import { lowerWordBulkLoops, type WordBulkModes } from "./reverse-word-bulk.js";
@@ -75,6 +76,7 @@ export function injectPortableVectors(
   defaultPairwisePopcount = false,
   stereoWordStores: false | "all" | "halfwords" = false,
   floatMemory?: FloatMemoryMode,
+  nativeIndexedStreams?: NativeIndexedProfile,
 ): { rewritten: number; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean } {
   let rewritten = 0;
@@ -178,6 +180,7 @@ export function injectPortableVectors(
         )
       : new Set<Source>();
   for (const source of sources) {
+    if (nativeIndexedStreams) lowerNativeIndexedStreams(source, nativeIndexedStreams, text => parseStatement(parser, text, source));
     const dependency = source.internalPath.startsWith(libraryPrefix);
     const declared = declaredNames(source);
     const needed = VECTOR_NAMES.filter(

@@ -91,3 +91,55 @@ To rebuild and verify the separate tail comparison, append `1` to the
 corpus build and measurement commands above. Its files use the `ordered`
 subdirectory. Set `AS_SIMD_UNARY_MODULES="$root/ordered"` when running the
 reporter, and give it `"$root/ordered/results/arm64"` as the results directory.
+
+## Native SIMD scheduling
+
+The native rewrite turns an indexed SIMD map into an ordered count-down
+loop with one advancing cursor per buffer. That exposes the same bounds
+and overlap checks, load pipelines, and grouped vector stores used for
+pointer-based loops. It matches closed SIMD expressions over up to three
+loads. The original access order still applies when a span could trap or
+when a grouped iteration would change which bytes an overlapping load sees.
+The native fixture adds indexed PCM mix, bitmap difference, and RAID parity
+to the five single-input programs. [AssemblyScript sources](native.ts).
+
+The table gives geometric means across the eight programs on M4 Max.
+The control uses the previous transform with native SIMD enabled, plain
+SIMD uses no transform, and hand uses the existing handwritten SIMD
+variants. Timings below use the explicit `AS_SIMD_NATIVE_INDEXED_STREAMS=1`
+build, which schedules all eight programs. The default is selected per
+operation family and runtime.
+
+| Runtime | Size | vs. control | vs. plain SIMD | vs. handwritten SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 1.11× | 1.29× | 1.16× |
+| V8 | 1 MiB | 1.10× | 1.08× | 1.13× |
+| JavaScriptCore | 64 KiB | 1.42× | 1.58× | 0.97× |
+| JavaScriptCore | 1 MiB | 1.00× | 1.21× | 1.00× |
+| Wago | 64 KiB | 1.44× | 1.65× | 1.43× |
+| Wago | 1 MiB | 1.38× | 1.63× | 1.40× |
+
+At 1 MiB, Wago reached 56,554–56,922 MiB/s on the five single-input
+kernels, 38,022 MiB/s on PCM mix, 38,187 on bitmap difference, and
+28,273 on RAID parity. V8 measured 55,995–57,059 MiB/s on the five
+single-input kernels. JavaScriptCore measured 94,763–104,984 MiB/s on
+those kernels at 64 KiB. The host was on AC power with virtual machine
+and desktop activity. [Raw samples and verified summary](results/arm64-native.tar.gz).
+
+The ARM64 Wago defaults select all eight measured patterns. V8 selects
+the five single-input families. JavaScriptCore excludes FP32 bias from
+the default because it reached 0.92× the control at 1 MiB. Set
+`AS_SIMD_NATIVE_INDEXED_STREAMS=0` to restore the previous lowering.
+The x64 opt-in modules also passed the output, overlap, and trap checks
+on M4 Max. The timing capture covers ARM64.
+
+```sh
+npm run build:transform
+sh corpora/word-indexed/build-native.sh arm64
+root=build/word-indexed-stream
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: native indexed SIMD scheduling' -- \
+  sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$root/runner/wago" native
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root/native" \
+  node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/native/results/arm64"
+```

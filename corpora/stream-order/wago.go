@@ -972,6 +972,9 @@ func main() {
 		case "word-indexed-stream":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias"}
+			if os.Getenv("AS_SIMD_INDEXED_NATIVE") == "1" {
+				kernels = append(kernels, "pcmMix", "bitmapDifference", "raidParity")
+			}
 		case "cohort", "current-cohort", "end-tiles-cohort", "word-scratch-cohort", "word-unary-stream", "stream-sweep", "stream-pairs", "stream-outlined", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "byte-batches-compact", "byte-batches-cursor", "byte-batches-banks", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {

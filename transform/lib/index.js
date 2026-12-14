@@ -385,13 +385,18 @@ export default class AsSimdTransform extends Transform {
         const floatMemory = process.env["AS_SIMD_WORD_FLOAT_MEMORY"];
         const floatMemorySchedule = floatMemory === "store" || floatMemory === "direct" ? floatMemory :
             floatMemory === undefined && speedProfile && (armJs || armWago) ? "profile" : undefined;
+        const nativeIndex = process.env["AS_SIMD_NATIVE_INDEXED_STREAMS"];
+        const measuredNativeIndex = arm64 && (engine === "v8" || engine === "jsc" || engine === "wago") ? engine : undefined;
+        const nativeIndexProfile = canSpecialize && speedProfile
+            ? nativeIndex === "1" ? "all" : nativeIndex === undefined ? measuredNativeIndex : undefined
+            : undefined;
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
             !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
             forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
             process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), tunedWordPopcount, injectV128 && privateMemory && speedProfile &&
-            (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"), scalarMemory ? floatMemorySchedule : undefined);
+            (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"), scalarMemory ? floatMemorySchedule : undefined, nativeIndexProfile);
         this.fallbackSources = fallback.rewritten;
         if (simdTarget() === "arm64") {
             if (engine === "wago" && fallback.fusedWordMaps)
