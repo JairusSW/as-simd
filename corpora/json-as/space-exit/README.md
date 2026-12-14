@@ -58,7 +58,7 @@ The ARM64 V8 builds validated and produced identical serialized
 models for both Twitter layouts. The full-module validator accepted
 all three binaries with relaxed SIMD disabled. After wasm-opt, the
 control was 679,115 bytes, the mask profile was 678,936 bytes, and
-the word profile was 678,997 bytes. Throughput is unmeasured.
+the word profile was 678,997 bytes.
 
 ## Comparison against json-as main at 4bbe5d86
 
@@ -68,6 +68,33 @@ includes both layouts of Twitter, Canada, and Poet. It pairs the
 plain json-as build with the as-simd control and both indentation
 schedules. Separate pairs against the control isolate the
 indentation rewrite. Wago runs all four variants in each order.
+
+On M4 Max, the default as-simd build stayed within 2% of plain json-as
+for parsing across the six layouts on each engine. Both indentation
+rewrites reduced aggregate parse throughput against the matched as-simd
+control, so both remain opt-in. Each cell is the geometric mean of the
+six per-input throughput ratios.
+
+| Engine | Default vs main parse | Serialize | Validate | Mask vs control parse | Word vs control parse |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1.00× | 1.01× | 1.09× | 0.97× | 0.98× |
+| JavaScriptCore | 1.02× | 1.02× | 0.98× | 0.97× | 0.98× |
+| Wago | 1.00× | 0.97× | 1.04× | 0.98× | 0.99× |
+
+The word schedule raised JavaScriptCore's pretty Canada parse from
+1,496 to 1,529 MiB/s against the matched control, with gains in both
+orders. Its pretty Twitter gain on V8 came from the reverse order.
+Pretty Poet has no eight-space indentation runs, yet JavaScriptCore's
+mask build dropped from 3,914 to 3,249 MiB/s on that input, with losses
+in both orders. The default V8 validator rose from 1,949 to 2,306 MiB/s
+on minified Canada, with an 18% gain in each order.
+
+The December 13, 2026 capture used as-simd `38cd0662`, Node 26.4.0,
+Bun 1.4.0, and the Wago revision below. The host reported AC power with
+active background VM work. Each order has nine samples. Every JavaScript pair matched
+the typed reference and serialized identically before timing. Wago
+passed 32 repeated parses on every layout for every profile.
+[Raw samples and host snapshots](results/arm64.tar.gz), [all MiB/s and ratios](results/arm64-summary.jsonl).
 
 ```sh
 npm run build:transform
