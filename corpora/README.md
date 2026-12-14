@@ -1671,6 +1671,16 @@ The V8 listing on Ryzen contains 27 static `vpextrd` instructions in the plain c
 
 These are same-source plain-SIMD comparisons. All twelve were within 1% of the handwritten comparator compiled with as-simd. Relative to the handwritten comparator compiled with plain ASC, Ryzen/V8 measured about 1.04×, Ryzen/JavaScriptCore about 0.97×, and the M4 engines 1.00–1.02×. [Ryzen V8](results/hub-raster-node-plain-forward.jsonl), [Ryzen JavaScriptCore](results/hub-raster-bun-plain-forward.jsonl), [M4 V8](results/arm64-raster-node-plain-forward.jsonl), [M4 JavaScriptCore](results/arm64-raster-bun-plain-forward.jsonl).
 
+The SIMD-free transform can now fold an unsigned byte or halfword horizontal
+sum through a widening helper. It keeps eligible producers in packed word
+locals, so the raster can share the same absolute differences across the
+absolute and squared error totals. In the ARM64 V8 build, the allocation
+counter dropped from 57,347 to zero per 64 KiB image compared with
+`683b830a`. The earlier timing rows use native SIMD. Run
+`npm run build:transform && sh corpora/horizontal-sum/scene-swar.sh` to check
+the three scene statistics and a separate halfword total on V8,
+JavaScriptCore, and Wago. [AssemblyScript check](horizontal-sum/scene-swar-check.ts).
+
 Run `npm run build:transform && sh corpora/horizontal-sum/build.sh` with the pinned json-as checkout. Under the host lock, run `sh corpora/horizontal-sum/map.sh build/corpora/horizontal-sum corpora/horizontal-sum/scene.mjs ../json-as/assembly/__benches__/payloads/canada.min.json hub`. For the nine individual programs use `sh corpora/horizontal-sum/measure.sh build/corpora/horizontal-sum corpora/applications/run.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json hub schedule` and repeat with `lanes` in place of `schedule`.
 
 With a nonzero seed, the optimizer also recognizes a scalar accumulator at any position in a chain of lane additions. Grouped and left-associated source produced byte-identical optimized modules for both counters and signed PCM correlation. Relative to same-source plain SIMD, counters reached **6.15× on Ryzen/V8 and 5.82× on JavaScriptCore**. PCM correlation reached **5.04× and 4.25×**. Build with `sh corpora/horizontal-sum/association.sh` and use `association` as the mode in the measurement command above. [Source](horizontal-sum/association.ts), [V8 samples](results/hub-hsumassoc-node-assoc-plain-forward.jsonl), [JavaScriptCore samples](results/hub-hsumassoc-bun-assoc-plain-forward.jsonl).
