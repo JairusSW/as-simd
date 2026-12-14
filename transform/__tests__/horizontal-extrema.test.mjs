@@ -22,10 +22,10 @@ export function observedMinimum(dst: usize, src: usize, blocks: u32): void {
   }
 }
 `);
-function build(source, name, extra = {}) {
+function build(source, name, extra = {}, features = ["--enable", "simd"]) {
   const wasm = `${dir}/${name}.wasm`;
   const wat = `${dir}/${name}.wat`;
-  execFileSync("node_modules/.bin/asc", [source, "--config", "none", "--enable", "simd", "-O3",
+  execFileSync("node_modules/.bin/asc", [source, "--config", "none", ...features, "-O3",
     "--use", "HAND=0", "--exportRuntime", "--transform", "./transform", "-o", wasm, "-t", wat],
   { env: { ...target, ...extra } });
   return { wasm, wat };
@@ -42,3 +42,40 @@ execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", prior.w
 const observed = build(negative, "observed");
 const observedPrior = build(negative, "observed-prior", { AS_SIMD_HORIZONTAL_EXTREMA: "0" });
 assert.deepEqual(readFileSync(observed.wasm), readFileSync(observedPrior.wasm));
+
+const scalar = ["--disable", "simd"];
+const packed = { AS_SIMD_WORD_HORIZONTAL_EXTREMA: "direct32" };
+const wordPrior = { AS_SIMD_WORD_HORIZONTAL_EXTREMA: "0" };
+const word = build(fixture, "packed", packed, scalar);
+assert.doesNotMatch(readFileSync(word.wat, "utf8"), /call .*__new\b/);
+execFileSync(process.execPath, ["corpora/horizontal-extrema/check.mjs", word.wasm], { stdio: "inherit" });
+execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", prior.wasm, word.wasm], { stdio: "inherit" });
+
+const shared = [...scalar, "--enable", "threads", "--sharedMemory", "--maximumMemory", "8"];
+const threadPrior = build(fixture, "thread-prior", wordPrior, shared);
+const threadWord = build(fixture, "thread-packed", packed, shared);
+assert.deepEqual(readFileSync(threadPrior.wasm), readFileSync(threadWord.wasm));
+const wordObserved = build(negative, "word-observed", packed, scalar);
+const wordObservedPrior = build(negative, "word-observed-prior", wordPrior, scalar);
+assert.deepEqual(readFileSync(wordObserved.wasm), readFileSync(wordObservedPrior.wasm));
+
+const inline = `${dir}/inline.ts`;
+writeFileSync(inline, `
+export function minimum(dst: usize, src: usize, blocks: u32): u32 {
+  let result = load<u32>(dst, 4);
+  while (blocks--) {
+    const x = v128.load(src);
+    const a = min<u32>(i32x4.extract_lane(x, 0), i32x4.extract_lane(x, 1));
+    const b = min<u32>(i32x4.extract_lane(x, 2), i32x4.extract_lane(x, 3));
+    result = min<u32>(result, min<u32>(a, b));
+    src += 16;
+  }
+  store<u32>(dst, result);
+  return u32(src) * 73 + blocks;
+}
+`);
+const inlineNative = build(inline, "inline-native", { AS_SIMD_HORIZONTAL_EXTREMA: "0" });
+const inlinePacked = build(inline, "inline-packed", packed, scalar);
+assert.doesNotMatch(readFileSync(inlinePacked.wat, "utf8"), /call .*__new\b/);
+execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", inlineNative.wasm, inlinePacked.wasm],
+  { stdio: "inherit" });
