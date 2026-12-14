@@ -136,9 +136,11 @@ export default class AsSimdTransform extends Transform {
             jsonDigits === "page-once" || jsonDigits === "page-pair-once") &&
             scheduleJsonDigitRuns(parser, jsonDigits) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] scheduled SIMD checks after packed JSON digits");
-        if (canSpecialize && process.env["AS_SIMD_JSON_SHORT_KEYS"] === "1" &&
-            scheduleJsonShortKeys(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-            console.error("[as-simd] packed common short JSON keys");
+        const shortKeys = process.env["AS_SIMD_JSON_SHORT_KEYS"];
+        if (canSpecialize && (shortKeys === "1" || shortKeys === "words") &&
+            scheduleJsonShortKeys(parser, shortKeys === "words" ? "words" : "short") &&
+            process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] optimized JSON key scanning");
         const jsonSpaceExit = process.env["AS_SIMD_JSON_SPACE_EXIT"];
         if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
             scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
