@@ -195,6 +195,13 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 const pair = n;
                 return independent(pair.left) && independent(pair.right);
             }
+            case b.SIMDTernaryId: {
+                const select = n;
+                if (select.op !== b.BitselectVec128 || process.env["AS_SIMD_GROUP_BITSELECT"] === "0")
+                    return false;
+                operations++;
+                return independent(select.a) && independent(select.b) && independent(select.c);
+            }
             default:
                 return false;
         }
