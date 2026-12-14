@@ -315,6 +315,69 @@ done
 node corpora/compare-scan/check-json-events.mjs "$out/$engine-0.wasm" "$out/$engine-1.wasm" "$out/long.json"
 ```
 
+### Entering the grouped path after an exact probe
+
+`AS_SIMD_ARM_EVENT_SCANS=probe` runs one original iteration before
+checking bulk bounds. If the original guard ends the loop or the
+predicate finds an event, the probe exits through the source path with
+the exact saved mask. Clean iterations reach the same grouped loop as
+`AS_SIMD_ARM_EVENT_SCANS=1`. The tests cover direct returns, loop exits,
+the first group boundary, and traps in the original load order.
+
+At 1 MiB the standalone UTF-16 probe reached 55,944 MiB/s on V8,
+55,454 on JavaScriptCore, and 54,824 on Wago. These were 1.87×,
+1.76×, and 1.75× stock SIMD respectively. The original grouped
+schedule reached 54,539, 55,040, and 53,263 MiB/s in the same batch.
+The 64-byte probe cases reached 0.97–1.01× stock SIMD across the
+three runtimes and hit positions.
+
+The table compares both opt-in schedules against the same transform
+with grouping disabled for whole-document validation. Rates are input
+MiB/s for the probe. Ratios use paired sample medians.
+
+| Runtime | Input | Probe | Grouped ratio | Probe ratio |
+| --- | --- | ---: | ---: | ---: |
+| V8 | Long strings | 13,665 | 1.034× | 1.103× |
+| JavaScriptCore | Long strings | 15,101 | 1.236× | 1.219× |
+| Wago | Long strings | 12,770 | 1.189× | 1.165× |
+| V8 | Twitter JSON | 3,811 | 0.969× | 0.971× |
+| JavaScriptCore | Twitter JSON | 3,983 | 0.973× | 0.979× |
+| Wago | Twitter JSON | 2,987 | 0.979× | 0.999× |
+
+The probe recovers the Twitter validation throughput on Wago. V8
+and JavaScriptCore still lose 2–3%, so both schedules remain opt-in.
+The host ran on AC power with background VM activity. The JS captures
+warm each pair for 12 rounds before recording samples.
+[Raw samples, summaries, and hashes](arm64-event-probe-samples.tar.gz).
+
+Build both schedules for the standalone comparison. For the
+whole-document comparison, use the preceding json-as build loop with
+`for mode in 0 1 probe` and build for `v8`, `jsc`, and `wago`. Generate
+the long-string fixture with `check-json-events.mjs` as above.
+
+```sh
+npm run build:transform
+sh corpora/compare-scan/build.sh events
+sh corpora/compare-scan/build.sh events-probe
+out=build/compare-scan-events-probe
+node corpora/compare-scan/check-events.mjs "$out"
+cp build/compare-scan-events/auto.wasm "$out/group.wasm"
+cp build/compare-scan-events/auto-wago.wasm "$out/group-wago.wasm"
+node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.alloc(65536, Buffer.from([35, 0])))' "$out/clean.utf16le"
+mkdir -p "$out/payloads"
+cp build/twitter.min.json "$out/payloads/twitter.min.json"
+cp "$out/json/long.json" "$out/payloads/long.min.json"
+for fixture in twitter long; do
+  for mode in 0 1 probe; do cp "$out/json/wago-$mode.wasm" "$out/json/$fixture-$mode.wasm"; done
+done
+rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+sh corpora/json-as/digit-runs/build-wago.sh "$out/scan-wago" corpora/compare-scan/wago.go "$rev"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/json-wago" corpora/json-as/window-scan/wago.go "$rev"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: early JSON event probe' -- \
+  sh corpora/compare-scan/measure-event-probe.sh "$out" "$out/scan-wago/wago" "$out/json-wago/wago"
+node corpora/compare-scan/report-event-probe.mjs "$out" "$out/results" "$rev"
+```
+
 ## Reproduction
 
 ```sh
