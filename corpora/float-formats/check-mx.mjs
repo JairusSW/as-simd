@@ -352,6 +352,32 @@ for (const path of paths) {
     raw[bScales + 2] = 255;
     checkDot(leftScales.length, i, j, NaN);
   }
+
+  // A finite UE8M0 scale leaves a private FP8 NaN or infinity intact.
+  // Exercise each operand independently, including widened mixed pairs.
+  raw[aScales] = 0;
+  raw[bScales] = 254;
+  for (const [other, format] of formats.entries()) {
+    for (const exceptional of [3, 4]) {
+      const fp8 = formats[exceptional];
+      for (const [code, otherCode, want] of exceptional === 3
+        ? [[0x7f, 1, NaN], [0xff, 0, NaN]]
+        : [[0x7d, 1, NaN], [0xfc, 1, -Infinity], [0x7c, 1, Infinity], [0x7c, 0, NaN]]) {
+        const special = new Array(32).fill(0);
+        const ordinary = new Array(32).fill(0);
+        special[31] = code;
+        ordinary[31] = otherCode;
+        const left = pack(special, fp8.width), right = pack(ordinary, format.width);
+        raw.set(left, a);
+        raw.set(right, b);
+        checkDot(1, exceptional, other, want);
+        raw.set(right, a);
+        raw.set(left, b);
+        checkDot(1, other, exceptional, want);
+      }
+    }
+  }
+
   raw.fill(0x22, a, a + 32);
   raw.fill(0x22, b, b + 16);
   raw.fill(0xaa, b + 16, b + 32);

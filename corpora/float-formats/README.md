@@ -36,9 +36,9 @@ rounding. For example, E4M3 rounds 464 to 448 in both modes, and
 non-saturating E5M2 rounds 61,440 to infinity.
 The compliance scope is the interchange encodings and the numerical
 results of the exposed operations. Rounding is fixed to nearest-even
-and the buffer API exposes no IEEE exception flags. The BF16 reference
-describes the interchange bits. as-simd preserves the representable
-sign and payload when quieting a BF16 NaN.
+and the buffer API exposes no IEEE exception flags. Narrowing an FP32
+NaN to binary16 produces a canonical quiet NaN. Narrowing to BF16
+preserves the representable sign and payload while quieting the NaN.
 [OCP MX 1.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/), [OFP8 1.1, §5.2 and Appendix A](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-1-final-pdf/), [IEEE 754-2019](https://standards.ieee.org/ieee/754/6210/), [BF16 format reference](https://docs.riscv.org/reference/isa/extensions/bf16min/_attachments/riscv-bfloat16.pdf).
 
 `convertFloat16ToFP8(code, source, destination, saturate)` accepts a
@@ -73,6 +73,8 @@ overlap between inputs and output is outside the buffer contract.
 npm run build:transform
 npm run test:float
 ```
+
+The GitHub Actions test workflow runs the same conformance suite.
 
 The oracle covers every 16-bit source encoding to both FP8 formats in
 both saturation modes. A separate bit-pattern fixture checks OFP8
@@ -117,6 +119,8 @@ including the sign of zero, and checks the NaN class for NaN results.
 The same Wago fixture checks all 25 ordered MX format pairs on multiple
 blocks, a NaN scale on either operand, cancellation across products
 outside FP32 range, and signed infinity when the final dot overflows.
+It also checks private FP8 NaNs and infinities in mixed-format dots
+with finite scales, including infinity multiplied by zero.
 
 ```sh
 out=build/float-formats
@@ -522,11 +526,12 @@ MX formats. Each block has 32 elements in E2M1, E2M3, E3M2, E4M3FN,
 or E5M2. Use `mxBlockBytes(format)` bytes of packed elements and
 one UE8M0 scale byte per block in separate buffers. The scale decoder
 is exposed as `decodeE8M0`. `encodeMX` uses an exponent adjustment
-of zero. `encodeMXAdjusted` implements the optional policy in OCP MX 1.1
-Eq. (4). It doubles the scale when rounding the block maximum to the
-element precision would carry into the next exponent or into E4M3's
-reserved top significand. This can prevent clipping at the cost of a
-coarser grid for smaller values. Both use scale one for an all-zero block and scale
+of zero. OCP MX 1.1 §6.3 allows implementations to choose an optional
+exponent adjustment. `encodeMXAdjusted` doubles the scale when rounding
+the block maximum to the element precision would carry into the next
+exponent or into E4M3's reserved top significand. This can prevent
+clipping at the cost of a coarser grid for smaller values. Both use
+scale one for an all-zero block and scale
 `0xff` when any input is NaN or infinity. The APIs take a block
 count. Zero-pad a partial final block before encoding, and keep
 the source and destination spans disjoint.

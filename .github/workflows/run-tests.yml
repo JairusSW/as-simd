@@ -33,5 +33,13 @@ jobs:
       - name: Transform tests
         run: npm run test:transform
 
+      - name: Set up wasm-tools
+        uses: bytecodealliance/actions/wasm-tools/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1.1.3
+        with:
+          version: "1.260.0"
+
+      - name: Floating-point conformance
+        run: npm run test:float
+
       - name: Latest Wago and Wide integration
         run: npm run test:wago-wide

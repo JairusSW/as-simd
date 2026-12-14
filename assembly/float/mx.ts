@@ -161,7 +161,7 @@ export function mxBlockBytes(format: FloatFormat): usize {
   encodeMXBlocks(dst, scales, src, blocks, format, 0);
 }
 
-/** Quantize MX blocks using the optional OCP MX 1.1 exponent adjustment. */
+/** Quantize MX blocks using a saturation-avoidance exponent adjustment allowed by OCP MX 1.1. */
 @inline export function encodeMXAdjusted(
   dst: usize, scales: usize, src: usize, blocks: usize, format: FloatFormat,
 ): void {
