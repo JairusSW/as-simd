@@ -70,6 +70,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     stereoAverage;
     packedSentinelClz;
     compareScans;
+    armEventScans;
     bitmaskAlgebra;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -81,6 +82,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         const engine = process.env["AS_SIMD_ENGINE"];
         const armCompareScans = engine === "wago" ? "end-index" : "simd";
         this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? armCompareScans : undefined);
+        this.armEventScans = speedBuild && target === "arm64" && process.env["AS_SIMD_ARM_EVENT_SCANS"] === "1";
         const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
         const unsigned = process.env["AS_SIMD_UNSIGNED_RANGES"];
         const tunedUnsigned = target === "x64" || (target === "arm64" && engine === "wago");
@@ -586,8 +588,8 @@ export class VectorOptimizer extends ExpressionRewriter {
                 if (this.compareScans === "simd" || this.compareScans === "mixed" ||
                     this.compareScans === "offset" || this.compareScans === "end-index")
                     rewritten = groupCompareScan(this.module, this.currentFunction, expr, this.compareScans);
-                if (rewritten === expr && this.scan)
-                    rewritten = groupFirstMatch(this.module, expr);
+                if (rewritten === expr && (this.scan || this.armEventScans))
+                    rewritten = groupFirstMatch(this.module, expr, this.currentFunction, this.armEventScans);
                 if (rewritten === expr && this.asciiRuns) {
                     rewritten = groupAsciiRuns(this.module, this.currentFunction, expr);
                     if (rewritten !== expr)

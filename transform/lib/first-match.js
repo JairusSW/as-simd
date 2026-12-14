@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { packScanNeedles } from "./scan-needles.js";
+import { predicateWidth } from "./threshold-reduction.js";
 function as(expr, id) {
     return expr && b.getExpressionId(expr) === id
         ? b.getExpressionInfo(expr)
@@ -12,6 +13,8 @@ const masks = new Set([
     b.BitmaskVecI64x2,
     b.AnyTrueVec128,
 ]);
+const maskLaneBytes = new Map([[b.BitmaskVecI8x16, 1], [b.BitmaskVecI16x8, 2],
+    [b.BitmaskVecI32x4, 4], [b.BitmaskVecI64x2, 8]]);
 const vectorBinary = new Set([
     b.SubVecI16x8,
     b.AndVec128,
@@ -87,6 +90,7 @@ function scanBody(work) {
             resume: work.children.length > 2 ? branch.ifTrue : 0,
             condition: zero.left,
             hit: work.children.length === 2 ? second : 0,
+            exit: undefined,
             advance: cont.children[0],
             again: cont.children[1],
         };
@@ -94,7 +98,7 @@ function scanBody(work) {
     if (work.children.length !== 3)
         return;
     const exit = as(check, b.BreakId);
-    if (!branch && (!exit?.condition || exit.value || exit.name !== work.name))
+    if (!branch && (!exit?.condition || exit.value))
         return;
     let condition = branch ? branch.condition : exit.condition;
     const nonzero = as(condition, b.BinaryId);
@@ -105,11 +109,12 @@ function scanBody(work) {
         resume: 0,
         condition,
         hit: branch?.ifTrue ?? 0,
+        exit,
         advance: second,
         again: third,
     };
 }
-export function groupFirstMatch(m, expr) {
+export function groupFirstMatch(m, expr, func, armSchedule = false) {
     const loop = as(expr, b.LoopId);
     if (!loop || loop.type !== b.none)
         return expr;
@@ -117,22 +122,33 @@ export function groupFirstMatch(m, expr) {
     if (!guard || guard.ifFalse)
         return expr;
     const bound = as(guard.condition, b.BinaryId);
-    if (!bound || (bound.op !== b.LtUInt32 && bound.op !== b.LeUInt32))
+    if (!bound)
         return expr;
-    const window = process.env["AS_SIMD_WINDOW_SCAN_GROUPS"] === "1" &&
-        as(bound.left, b.BinaryId);
-    const lookahead = window && window.op === b.AddInt32 && bound.op === b.LeUInt32
-        ? as(window.right, b.ConstId)?.value
-        : undefined;
+    const reversed = armSchedule && bound.op === b.GeUInt32;
+    if (bound.op !== b.LtUInt32 && bound.op !== b.LeUInt32 && !reversed)
+        return expr;
+    const cursor = reversed ? bound.right : bound.left;
+    const endExpr = reversed ? bound.left : bound.right;
+    const window = (armSchedule || process.env["AS_SIMD_WINDOW_SCAN_GROUPS"] === "1") &&
+        as(cursor, b.BinaryId);
+    const remaining = armSchedule && as(endExpr, b.BinaryId);
+    const limitByDistance = bound.op !== b.LtUInt32 && remaining && remaining.op === b.SubInt32;
+    const lookahead = limitByDistance ? as(cursor, b.ConstId)?.value :
+        window && window.op === b.AddInt32 && bound.op !== b.LtUInt32
+            ? as(window.right, b.ConstId)?.value : undefined;
     const windowed = lookahead === 16 || lookahead === 32;
+    if (armSchedule && !windowed)
+        return expr;
     const blockBytes = windowed ? lookahead : 16;
-    const p = as(windowed && window ? window.left : bound.left, b.LocalGetId)?.index;
-    const end = as(bound.right, b.LocalGetId)?.index;
+    const p = as(windowed && limitByDistance ? remaining.right : windowed && window ? window.left : cursor, b.LocalGetId)?.index;
+    const end = as(windowed && limitByDistance ? remaining.left : endExpr, b.LocalGetId)?.index;
     if (p === undefined || end === undefined || p === end)
         return expr;
     const work = as(guard.ifTrue, b.BlockId);
     const body = work && scanBody(work);
     if (!body)
+        return expr;
+    if (body.exit && !armSchedule && body.exit.name !== work?.name)
         return expr;
     const { condition, hit, advance, again } = body;
     const jump = as(again, b.BreakId);
@@ -157,13 +173,15 @@ export function groupFirstMatch(m, expr) {
     const mask = as(saved?.value ?? condition, b.UnaryId);
     if (!mask ||
         !masks.has(mask.op) ||
-        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
+        m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes) ||
         m.getMemoryInfo().shared)
         return expr;
     let loads = 0, budget = 40;
     const vectorsPerBlock = blockBytes / 16;
     const loadedOffsets = new Set();
     const readLocals = new Set();
+    const endRelative = armSchedule && process.env["AS_SIMD_ENGINE"] === "wago";
+    const position = endRelative ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
     const copy = (e, offset) => {
         if (--budget < 0)
             return 0;
@@ -189,7 +207,9 @@ export function groupFirstMatch(m, expr) {
                 as(base, b.LocalGetId)?.index !== p)
                 return 0;
             loadedOffsets.add(literal);
-            return m.v128.load(offset + literal, load.align, m.copyExpression(base));
+            const addressExpr = position === undefined ? m.copyExpression(base) :
+                m.i32.add(m.copyExpression(base), m.local.get(position, b.i32));
+            return m.v128.load(offset + literal, load.align, addressExpr);
         }
         if (n.id === b.LocalSetId) {
             const tee = n;
@@ -231,8 +251,8 @@ export function groupFirstMatch(m, expr) {
         const a = copy(op.left, offset), c = copy(op.right, offset);
         return a && c ? raw._BinaryenBinary(m.ptr, op.op, a, c) : 0;
     };
-    const width = Number(process.env["AS_SIMD_SCAN_GROUP"] ?? 4);
-    const group = width === 8 || width === 16 ? width : 4;
+    const width = Number(process.env["AS_SIMD_SCAN_GROUP"] ?? (armSchedule && blockBytes === 32 ? 2 : 4));
+    const group = width === 2 || width === 8 || width === 16 ? width : 4;
     const span = group * blockBytes;
     const packed = !windowed && process.env["AS_SIMD_PACK_SCANS"] !== "0"
         ? packScanNeedles(m, mask, p, group)
@@ -274,15 +294,18 @@ export function groupFirstMatch(m, expr) {
             ].includes(test.op))
         ? b.BitmaskVecI8x16
         : mask.op;
-    const noMatch = m.i32.eqz(raw._BinaryenUnary(m.ptr, groupMask, union));
+    const canTestAny = armSchedule && predicateWidth(mask.value) >= (maskLaneBytes.get(mask.op) ?? 16);
+    const noMatch = m.i32.eqz(canTestAny ? m.v128.any_true(union) : raw._BinaryenUnary(m.ptr, groupMask, union));
     const ptr = () => m.local.get(p, b.i32), limit = () => m.local.get(end, b.i32);
     const label = loop.name + "-as-simd-scan";
-    const updates = [m.local.set(p, m.i32.add(ptr(), m.i32.const(span)))];
+    const updates = [];
+    if (position === undefined)
+        updates.push(m.local.set(p, m.i32.add(ptr(), m.i32.const(span))));
     if (packed?.restore)
         updates.unshift(packed.restore);
     if (saved)
         updates.push(m.local.set(saved.index, m.i32.const(0)));
-    updates.push(m.br(label));
+    updates.push(position === undefined ? m.br(label) : m.br(label, m.local.tee(position, m.i32.add(m.local.get(position, b.i32), m.i32.const(span)), b.i32)));
     const enough = m.i32.le_u(ptr(), m.i32.sub(limit(), m.i32.const(span)));
     const bytes = m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
     const valid = m.i32.and(m.i32.ge_u(limit(), m.i32.const(span)), m.i64.le_u(m.i64.extend_u(limit()), bytes));
@@ -305,7 +328,15 @@ export function groupFirstMatch(m, expr) {
             m.copyExpression(advance),
         ])))
         : [];
-    const bulk = m.if(valid, m.loop(label, m.if(enough, m.if(noMatch, m.block(null, updates)))));
+    const groups = position === undefined
+        ? m.loop(label, m.if(enough, m.if(noMatch, m.block(null, updates))))
+        : m.if(enough, m.block(null, [
+            m.local.set(position, m.i32.sub(m.i32.const(0), m.i32.and(m.i32.sub(limit(), ptr()), m.i32.const(-span)))),
+            m.local.set(p, m.i32.sub(ptr(), m.local.get(position, b.i32))),
+            m.loop(label, m.if(noMatch, m.block(null, updates))),
+            m.local.set(p, m.i32.add(ptr(), m.local.get(position, b.i32))),
+        ]));
+    const bulk = m.if(valid, groups);
     if (body.resume) {
         raw._BinaryenBlockSetChildAt(body.resume, 1, m.block(null, [bulk, again]));
         return m.block(null, [expr]);

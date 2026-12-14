@@ -149,7 +149,7 @@ const predicateCombiners = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndN
 
 // Comparison lanes contain all zeros or all ones. Boolean operations preserve
 // this property at the finest width shared by their two operands.
-function predicateWidth(expr: number, depth = 6): number {
+export function predicateWidth(expr: number, depth = 6): number {
   if (!depth) return 0;
   const id = b.getExpressionId(expr);
   if (id === b.LocalSetId) {

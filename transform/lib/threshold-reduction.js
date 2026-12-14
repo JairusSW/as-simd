@@ -128,7 +128,7 @@ for (const [width, lane] of [
     }
 }
 const predicateCombiners = new Set([b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
-function predicateWidth(expr, depth = 6) {
+export function predicateWidth(expr, depth = 6) {
     if (!depth)
         return 0;
     const id = b.getExpressionId(expr);
