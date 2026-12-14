@@ -3,14 +3,18 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const gates = process.argv.includes("--gates");
+const conditional = process.argv.includes("--conditional");
 const maps = process.argv.includes("--maps");
 const bias = process.argv.includes("--bias") || maps;
-const root = process.argv.slice(2).find(arg => arg !== "--bias" && arg !== "--maps" && arg !== "--gates") ??
-  (gates ? "build/difference-gates" : maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
-const kernels = gates ? ["lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"] : bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
+const root = process.argv.slice(2).find(arg => !arg.startsWith("--")) ??
+  (conditional ? "build/conditional-gates" : gates ? "build/difference-gates" :
+    maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
+const kernels = conditional ? ["lumaGate", "pcmGate"] :
+  gates ? ["lumaIncrease", "signedPixelMatch", "pcmFalling", "depthAtMost"] : bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
   ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
-const profiles = ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
-const pairs = [["plain-native", "plain", "native"], ["swar-control", "swar-control", "swar"], ["plain-swar", "plain", "swar"]];
+const profiles = conditional ? ["plain", "swar-control", "swar"] : ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
+const pairs = [["swar-control", "swar-control", "swar"], ["plain-swar", "plain", "swar"]];
+if (!conditional) pairs.unshift(["plain-native", "plain", "native"]);
 if (maps) {
   profiles.push("swar-one");
   pairs.push(["swar-hand", "swar-hand", "swar"], ["swar-one", "swar-one", "swar"]);
@@ -35,7 +39,7 @@ const mean = rates => {
 for (const size of [65536, 1048576]) {
   for (const engine of ["v8", "jsc", "wago"]) {
     const hashes = Object.fromEntries(profiles.map(profile => [profile, sha(`${engine}/${profile}.wasm`)]));
-    if (!bias) {
+    if (!bias && !conditional) {
       assert.equal(hashes.native, hashes.hand);
       assert.equal(hashes.swar, hashes["swar-hand"]);
     }
@@ -72,9 +76,14 @@ for (const size of [65536, 1048576]) {
     }
     for (const kernel of kernels) {
       const rate = (comparison, profile) => mean(rates.get([kernel, engine === "wago" ? "all" : comparison, profile].join("/")));
-      const plain = rate("plain-native", "plain"), native = rate("plain-native", "native");
       const wordControl = rate("swar-control", "swar-control"), word = rate("swar-control", "swar");
       const wordPlain = rate("plain-swar", "plain"), wordPaired = rate("plain-swar", "swar");
+      if (conditional) {
+        console.log(JSON.stringify({ size, engine, kernel, wordControl, word, wordPlain, wordPaired,
+          wordGain: word / wordControl, wordVsPlain: wordPaired / wordPlain }));
+        continue;
+      }
+      const plain = rate("plain-native", "plain"), native = rate("plain-native", "native");
       const extra = {};
       if (maps) {
         extra.wordHand = rate("swar-hand", "swar-hand");

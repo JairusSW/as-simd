@@ -9,6 +9,7 @@ profiles="plain hand native swar-control swar-hand swar"
 pairs="plain-native swar-control:swar plain-swar"
 case "$suite" in
   saturated-threshold|difference-gates) ;;
+  conditional-gates) profiles="plain swar-control swar"; pairs="swar-control:swar plain-swar" ;;
   saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
   saturated-bias-map)
     source=saturated-bias
@@ -19,6 +20,11 @@ case "$suite" in
 esac
 case "${1:?build or measure}" in
   build)
+    if [ "$suite" = conditional-gates ]; then
+      mkdir -p "$out"
+      node transform/__tests__/conditional-stores.test.mjs
+      node corpora/lane-clamp/check-saturated-threshold.mjs "$out/input.bin"
+    fi
     for engine in v8 jsc wago; do
       dir="$out/$engine"
       mkdir -p "$dir"
@@ -52,15 +58,27 @@ case "${1:?build or measure}" in
             esac
             ;;
         esac
+        if [ "$suite" = conditional-gates ]; then
+          export AS_SIMD_WORD_CONDITIONAL_STORES="$rule"
+        else
+          set -- --use "HAND=$hand" "$@"
+        fi
         AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_THRESHOLD="$threshold_rule" \
           AS_SIMD_SATURATED_BIAS="$bias_rule" AS_SIMD_WORD_BIAS_MAP="$map_width" \
           node_modules/.bin/asc "corpora/lane-clamp/$source.ts" --config none -O3 --exportRuntime \
-            --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+            "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         case "$profile" in
           swar*) wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm" ;;
           *) wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm" ;;
         esac
       done
+      if [ "$suite" = conditional-gates ]; then
+        if cmp -s "$dir/swar.wasm" "$dir/swar-control.wasm"; then
+          echo "Expected conditional word stores to change the $engine module" >&2
+          exit 1
+        fi
+        continue
+      fi
       if [ "$suite" = saturated-threshold ] || [ "$suite" = difference-gates ]; then
         if rg -q 'x(8|16)\.(add|sub)_sat' "$dir/native.wat"; then
           echo "Unexpected saturating arithmetic in $dir/native.wat" >&2

@@ -28,3 +28,13 @@ node transform/__tests__/conditional-stores.test.mjs
 The test emits the native SIMD module and both SIMD-free profiles under
 `build/conditional-store-tests`. Set `AS_SIMD_WORD_CONDITIONAL_STORES=0`
 to select the previous lowering in a SIMD-free build.
+
+The paired runner compares stock SIMD, the previous SIMD-free lowering,
+and the current SIMD-free lowering on V8, JavaScriptCore, and Wago:
+
+```sh
+sh corpora/lane-clamp/saturated-threshold.sh build conditional-gates
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: conditional store comparisons' -- \
+  sh corpora/lane-clamp/saturated-threshold.sh measure conditional-gates
+node corpora/lane-clamp/report-saturated-threshold.mjs --conditional
+```
