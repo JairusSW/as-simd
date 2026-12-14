@@ -4,7 +4,8 @@ import { writeFileSync } from "node:fs";
 const fixture = process.argv[3];
 const pairSpan = fixture === "fp4-pairs" ? Number(process.argv[4]) : 0;
 if (fixture === "fp4-pairs" && ![65536, 1048576].includes(pairSpan)) throw Error("invalid FP4 pair span");
-const input = Buffer.alloc(pairSpan ? 2 * pairSpan + 16 : 1048576);
+const input = Buffer.alloc(pairSpan ? 2 * pairSpan + 16 :
+  fixture === "signal" ? 2 * 1048576 + 16 : 1048576);
 let state = 0x46345038;
 for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;

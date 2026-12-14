@@ -13,6 +13,7 @@ round_bytes=33554432
 runtimes="node bun"
 fp4_pair_input=0
 profile_engines=0
+signal=0
 if [ "${2:-}" = swar ]; then
   suite=float-formats-swar
   modules="$out/decode"
@@ -21,6 +22,16 @@ if [ "${2:-}" = swar ]; then
   candidate=swar
 fi
 case "${2:-}" in
+  signal)
+    suite=float-formats-signal
+    modules="$out/signal/$(node -p 'process.arch')"
+    results="$out/signal-results"
+    candidate=auto
+    input="$modules/v8/input.bin"
+    profile_engines=1
+    signal=1
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
   fp8-convert|fp8-convert-simd|fp8-convert-swar)
     suite=float-formats-fp8-convert
     modules="$out/$2"
@@ -122,17 +133,27 @@ node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot
 for size in 65536 1048576; do
   if [ "$fp4_pair_input" = 1 ]; then input="$out/fp4-pairs-input-$size.bin"; fi
   for order in forward reverse; do
-    if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
+    controls=$base
+    if [ "$signal" = 1 ]; then controls="plain direct packed"; fi
     for runtime in $runtimes; do
       runtime_modules="$modules"
       if [ "$profile_engines" = 1 ]; then
         case "$runtime" in node) runtime_modules="$modules/v8" ;; bun) runtime_modules="$modules/jsc" ;; esac
       fi
-      "$runtime" corpora/applications/run.mjs "$runtime_modules/$1.wasm" "$runtime_modules/$2.wasm" "$input" "$size" "$round_bytes" \
-        > "$results/$runtime-$order-$size.jsonl"
+      for control in $controls; do
+        if [ "$order" = forward ]; then set -- "$control" "$candidate"; else set -- "$candidate" "$control"; fi
+        prefix=""
+        if [ "$signal" = 1 ]; then prefix="$control-"; fi
+        "$runtime" corpora/applications/run.mjs "$runtime_modules/$1.wasm" "$runtime_modules/$2.wasm" "$input" "$size" "$round_bytes" \
+          > "$results/$prefix$runtime-$order-$size.jsonl"
+      done
     done
     runtime_modules="$modules"
     if [ "$profile_engines" = 1 ]; then runtime_modules="$modules/wago"; fi
+    if [ "$signal" = 1 ]; then
+      node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
+        > "$results/wago-$order-$size-host.json"
+    fi
     AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$runtime_modules" "$input" "$order" \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$results/wago-$order-$size.jsonl"
   done

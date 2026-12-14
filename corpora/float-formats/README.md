@@ -155,12 +155,41 @@ sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-or
 dir="$root/arm64/wago"
 AS_SIMD_STREAM_SWEEP_BYTES=65536 "$root/wago-build/wago" "$dir" "$dir/input.bin" check \
   227dfd64ddb3760ae8547eb69a27da38c6cd8676 float-formats-signal
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: strict floating-point signal lanes' -- \
+  sh corpora/float-formats/measure.sh "$root/wago-build/wago" signal
+node corpora/float-formats/report.mjs build/float-formats/signal-results arm64 signal
 ```
 
-For timings, use `corpora/applications/run.mjs` with `plain.wasm`,
-`direct.wasm`, `packed.wasm`, or `auto.wasm` in pairs. With Wago,
-use `forward` and `reverse` in place of `check`. Collect both
-orders under the shared host lock. Throughput for the new corpus is pending.
+The timing script uses distinct deterministic input streams at both
+64 KiB and 1 MiB. The optimized module runs against native SIMD,
+the direct polyfill, and the optimizer with scalar FP lanes disabled.
+V8 and JavaScriptCore run separate pairs. Wago runs all four profiles
+in both orders. The reporter verifies both the fixture and module hashes.
+
+At 1 MiB on M4 Max, rates are MiB/s for one input span. The scalar-lane
+column uses the pair against the packed optimizer. Numbers in parentheses
+are paired speedups against that optimizer.
+
+| Kernel | Engine | Native SIMD | Direct polyfill | Packed optimizer | Scalar lanes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| FP32 amplitude quantizer | V8 | 26,614 | 58 | 2,093 | 5,544 (2.63×) |
+| FP32 amplitude quantizer | JavaScriptCore | 24,311 | 69 | 2,477 | 6,082 (2.46×) |
+| FP32 amplitude quantizer | Wago | 18,699 | 46 | 1,067 | 3,874 (3.63×) |
+| FP64 grid overlap | V8 | 35,284 | 64 | 18,192 | 18,070 (1.00×) |
+| FP64 grid overlap | JavaScriptCore | 29,527 | 77 | 13,986 | 13,792 (0.99×) |
+| FP64 grid overlap | Wago | 18,302 | 51 | 5,824 | 8,105 (1.39×) |
+| FP32 pseudo-clamp | V8 | 35,615 | 116 | 6,914 | 6,876 (1.00×) |
+| FP32 pseudo-clamp | JavaScriptCore | 29,678 | 139 | 7,507 | 7,559 (1.01×) |
+| FP32 pseudo-clamp | Wago | 5,864 | 94 | 4,181 | 4,149 (0.99×) |
+
+At 64 KiB the quantizer gained 2.41–3.65×. Wago's FP64 grid loop
+gained 1.41×, while both JavaScript engines stayed within 3% of the
+packed optimizer. Native SIMD led all three kernels at both sizes.
+The host ran on AC power with background VM and indexing activity.
+Extract the raw archive and point the report command at that directory
+to regenerate the rates against rebuilt modules.
+[Paired rates](results/arm64-signal.jsonl),
+[raw samples and host snapshots](results/arm64-signal.tar.gz).
 
 ### Direct rounding from binary16 and bfloat16 to OFP8
 

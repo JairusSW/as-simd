@@ -6,6 +6,7 @@ import { join } from "node:path";
 const out = "build/float-formats";
 const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
+const signal = process.argv[4] === "signal";
 const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
 const prepared = ["prepared-compact", "prepared-grouped"].includes(process.argv[4]);
@@ -15,7 +16,7 @@ const fp4Auto = process.argv[4] === "fp4-dot-auto";
 const fp4Split = process.argv[4] === "fp4-dot-split";
 const fp4Relaxed = fp4Auto || fp4Split || process.argv[4] === "fp4-dot-relaxed";
 const fp4PairInput = /^fp4-(pairs|batch)-/.test(process.argv[4] ?? "");
-const profileEngines = ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]);
+const profileEngines = signal || ["fp4-pairs-auto", "fp4-batch-auto"].includes(process.argv[4]);
 const fp4Dot = fp4PairInput || fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].includes(process.argv[4]);
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
@@ -28,12 +29,16 @@ const convert = process.argv[4] === "convert" || process.argv[4] === "convert-sw
 const fp16 = /^fp16(?:-encode(?:-branch)?)?-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
 const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16 || fp8Convert;
-const phaseZero = compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
+const phaseZero = signal || compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inputFile = fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
-const moduleRoot = join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench");
-const divisor = new Map(fp8Convert ? [
+const comparisons = signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
+const moduleRoot = signal ? join(out, "signal", arch) :
+  join(out, packed || mx ? process.argv[4] : swar ? "decode" : "bench");
+const divisor = new Map(signal ? [
+  ["quantizeEnvelope32", 1], ["gridOverlap64", 1], ["pseudoClamp32", 1],
+] : fp8Convert ? [
   ["f16ToE4M3", 1], ["f16ToE5M2", 1], ["bf16ToE4M3", 1], ["bf16ToE5M2", 1],
 ] : compactDots ? [
   ["e2m3Dot", 1], ["e3m2Dot", 1], ["e4m3Dot", 1], ["mxFp8Dot", 1],
@@ -89,53 +94,62 @@ function inputBytes(kernel, size, scale) {
 }
 
 for (const size of [65536, 1048576]) {
-  const inputHash = hash(join(out, fp4PairInput ? `fp4-pairs-input-${size}.bin` : inputFile));
+  const inputHash = hash(signal ? join(moduleRoot, "v8", "input.bin") :
+    join(out, fp4PairInput ? `fp4-pairs-input-${size}.bin` : inputFile));
   const calls = ((compactDots || fp4Dot || convert || mx || dotLookup || fp16 || fp8Convert ? 4 : 32) * 1048576) / size;
   for (const [runtime, engine] of [["node", "V8"], ["bun", "JavaScriptCore"], ["wago", "Wago"]]) {
     if (fp4Relaxed && runtime === "bun") continue;
     const dir = profileEngines ? join(moduleRoot, { node: "v8", bun: "jsc", wago: "wago" }[runtime]) : moduleRoot;
-    const hashes = profiles.map(profile => hash(join(dir, profile + ".wasm")));
     const orders = ["forward", "reverse"];
-    const captures = orders.map(order => read(runtime, order, size));
     const wago = runtime === "wago";
-    for (const rows of captures) assert.equal(rows.length, divisor.size * (wago ? 2 : 1));
-    for (const [kernel, scale] of divisor) {
-      const bytes = inputBytes(kernel, size, scale);
-      const rates = profiles.map((profile, i) => {
-        const times = captures.map((rows, j) => {
-          if (wago) {
-            const row = rows.find(row => row.kernel === kernel && row.name === profile);
+    const wagoCaptures = wago ? orders.map(order => read(runtime, order, size)) : undefined;
+    const profileCount = wago ? (signal ? 4 : 2) : 1;
+    for (const profiles of comparisons) {
+      const hashes = profiles.map(profile => hash(join(dir, profile + ".wasm")));
+      const receipt = signal ? `${profiles[0]}-${runtime}` : runtime;
+      const captures = wagoCaptures ?? orders.map(order => read(receipt, order, size));
+      for (const rows of captures) assert.equal(rows.length, divisor.size * profileCount);
+      for (const [kernel, scale] of divisor) {
+        const bytes = inputBytes(kernel, size, scale);
+        const paired = wago ? undefined : captures.map(rows => rows.find(row => row.name === kernel));
+        const rates = profiles.map((profile, i) => {
+          const times = captures.map((rows, j) => {
+            if (wago) {
+              const row = rows.find(row => row.kernel === kernel && row.name === profile);
+              assert.equal(row.inputSha256, inputHash);
+              assert.equal(row.sha256, hashes[i]);
+              assert.equal(row.order, orders[j]);
+              assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
+              assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
+              assert.equal(row.size, size);
+              assert.equal(row.calls, calls);
+              if (phaseZero) assert.equal(row.bufferPhase, 0);
+              assert.equal(row.medianNS, median(row.samplesNS));
+              return row.medianNS / 1e6;
+            }
+            const row = paired[j];
+            assert.equal(row.arch, arch);
+            assert.equal(row.engine, engine);
             assert.equal(row.inputSha256, inputHash);
-            assert.equal(row.sha256, hashes[i]);
-            assert.equal(row.order, orders[j]);
-            assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
-            assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
-            assert.equal(row.size, size);
-            assert.equal(row.calls, calls);
-            if (phaseZero) assert.equal(row.bufferPhase, 0);
-            assert.equal(row.medianNS, median(row.samplesNS));
-            return row.medianNS / 1e6;
-          }
-          const row = rows.find(row => row.name === kernel);
-          assert.equal(row.arch, arch);
-          assert.equal(row.engine, engine);
-          assert.equal(row.inputSha256, inputHash);
-          assert.deepEqual(row.moduleSha256, j ? hashes.toReversed() : hashes);
-          assert.equal(row.length, size);
-          assert.equal(row.callsPerRound, calls);
-          if (phaseZero) assert.deepEqual(row.bufferPhases, [0, 0]);
-          return median(row.samples.map(pair => pair[i ^ j]));
+            assert.deepEqual(row.moduleSha256, j ? hashes.toReversed() : hashes);
+            assert.equal(row.length, size);
+            assert.equal(row.callsPerRound, calls);
+            if (phaseZero) assert.deepEqual(row.bufferPhases, [0, 0]);
+            if (signal) assert.equal(row.median, median(row.samples.map(([a, b]) => a / b)));
+            return median(row.samples.map(pair => pair[i ^ j]));
+          });
+          return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
         });
-        return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
-      });
-      const [baseline, candidate] = rates;
-      const throughputs = fp4Split ? { chained: baseline, split: candidate } :
-        fp4Auto ? { hand: baseline, automatic: candidate } :
-        fp4Relaxed ? { simd: baseline, relaxed: candidate } :
-        packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, packed: candidate } :
-        swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
-      console.log(JSON.stringify({ arch, engine, kernel, bytes,
-        ...throughputs, speedup: candidate / baseline }));
+        const [baseline, candidate] = rates;
+        const throughputs = signal ? { control: profiles[0], baseline, automatic: candidate } :
+          fp4Split ? { chained: baseline, split: candidate } :
+          fp4Auto ? { hand: baseline, automatic: candidate } :
+          fp4Relaxed ? { simd: baseline, relaxed: candidate } :
+          packed && process.argv[4] !== "fp8-convert" ? { prior: baseline, packed: candidate } :
+          swar ? { prior: baseline, swar: candidate } : { scalar: baseline, simd: candidate };
+        const speedup = signal && paired ? Math.sqrt(paired[0].median / paired[1].median) : candidate / baseline;
+        console.log(JSON.stringify({ arch, engine, kernel, bytes, ...throughputs, speedup }));
+      }
     }
   }
 }
