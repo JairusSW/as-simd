@@ -443,6 +443,12 @@ export namespace FloatOps {
   return ((bound & top) == 0 ? (x | sum) : (x & sum)) & top;
 }
 
+@inline export function greaterByteFlags<LowBound>(value: u64, bias: u64): u64 {
+  const top: u64 = 0x8080808080808080;
+  const sum = (value & ~top) + bias;
+  return (isBoolean<LowBound>() ? value | sum : value & sum) & top;
+}
+
 @inline function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
   const top = laneTop<T>();
   if (isSigned<T>()) { x ^= top; bound ^= top; }

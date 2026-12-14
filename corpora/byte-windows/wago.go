@@ -208,6 +208,9 @@ func main() {
 	out := json.NewEncoder(os.Stdout)
 	wide := windowSuite == "wide"
 	kernels := []string{"maximum", "minimum", "parity"}
+	if windowSuite == "binary-morphology" {
+		kernels = []string{"dilateMask", "erodeMask"}
+	}
 	if wide {
 		kernels = []string{"minimum5", "maximum7", "signedMaximum7"}
 	}
@@ -243,6 +246,14 @@ func main() {
 					expected[i] = min(a, b, c)
 				case "parity":
 					expected[i] = a ^ b ^ c
+				case "dilateMask":
+					if max(a, b, c) > 63 {
+						expected[i] = 255
+					}
+				case "erodeMask":
+					if min(a, b, c) > 191 {
+						expected[i] = 255
+					}
 				}
 			}
 		}

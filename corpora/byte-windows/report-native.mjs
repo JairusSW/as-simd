@@ -6,10 +6,11 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["binary-morphology", "wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
+const binaryMorphology = mode === "binary-morphology";
 const digest = path => hash(join(dir, path + ".wasm"));
 const parse = name => {
   const bytes = readFileSync(join(receipts, name));
@@ -45,6 +46,7 @@ for (const file of readdirSync(receipts)) {
       "wide-swar": ["native", "fallback", "packed", "hand", "tree", "seeded"],
       "wide-swar-borrow": ["native", "fallback", "packed", "hand", "borrow", "shift"],
       "wide-swar-stream": ["native", "control", "hand", "stream"],
+      "binary-morphology": ["native", "control", "hand", "one", "two", "four"],
       rows: ["plain", "hand", "current", "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"],
       "rows-default": ["plain", "hand", "current", "default"],
       "rows-wide": ["plain", "hand", "current", "rows-tree2", "rows-tree4", "rows-tree-load4"],
@@ -68,13 +70,13 @@ for (const file of readdirSync(receipts)) {
     const shortStreams = { streams: 5, unary: 6, swizzle: 1, memory: 5, chacha: 1 };
     const streams = Object.hasOwn(shortStreams, suite);
     const cohort = suite === "cohort" || streams;
-    const kernels = suite === "chacha" ? 1 : !cohort ? 3 : streams && Number(size) < 65536 ? shortStreams[suite] : 24;
+    const kernels = binaryMorphology ? 2 : suite === "chacha" ? 1 : !cohort ? 3 : streams && Number(size) < 65536 ? shortStreams[suite] : 24;
     assert.equal(rows.length, kernels * expected[suite].length);
     for (const a of rows) {
       assert.ok(expected[suite].includes(a.name));
       const opposite = reverse.find(row => row.name === a.name && row.kernel === a.kernel);
       for (const [row, order] of [[a, "forward"], [opposite, "reverse"]]) {
-        const module = suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? `${target}/${a.name}` :
+        const module = binaryMorphology || suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? `${target}/${a.name}` :
           cohort ? `cohort/${arm64 ? "wago-arm64" : "wago"}${streams ? `-${suite}` : ""}/${a.name}` : a.name;
         assert.equal(row.sha256, digest(module));
         assert.equal(row.inputSha256, inputDigest);
@@ -84,7 +86,7 @@ for (const file of readdirSync(receipts)) {
         assert.equal(row.size, Number(size));
         assert.equal(row.calls, cohort
           ? (streams ? Math.min(33554432 / row.size, 32768) : 33554432 / row.size)
-          : Math.min((suite.startsWith("wide-swar") ? 4194304 : 16777216) / row.size, 32768));
+          : Math.min((binaryMorphology || suite.startsWith("wide-swar") ? 4194304 : 16777216) / row.size, 32768));
         assert.equal(row.samplesNS.length, 9);
         assert.equal(row.medianNS, median(row.samplesNS));
       }
@@ -102,13 +104,13 @@ for (const file of readdirSync(receipts)) {
   const pairCohort = suite === "pairs" && /^(current|plain)-cohort$/.exec(profile);
   const modules = pairCohort ? ["cohort/" + pairCohort[1], "cohort/auto"] :
     adaptive ? [target + "/" + adaptive[1], target + "/adaptive"] :
-    suite.startsWith("rows") || suite.startsWith("wide") ? profile.split("-to-").map(name => target + "/" + name) :
+    binaryMorphology || suite.startsWith("rows") || suite.startsWith("wide") ? profile.split("-to-").map(name => target + "/" + name) :
     suite === "pairs" ? [target + "/current", target + "/" + profile] :
     suite === "native" || suite === "overlap" ? ["current", profile] : suite === "size"
     ? [target + "-control", target + "-" + profile]
     : ["cohort/" + (profile === "control" ? target + "-control" : profile), "cohort/" + target + "-auto"];
   const hashes = modules.map(digest);
-  assert.equal(rows.length, suite === "cohort" || pairCohort ? 24 : 3);
+  assert.equal(rows.length, binaryMorphology ? 2 : suite === "cohort" || pairCohort ? 24 : 3);
   for (const a of rows) {
     const r = reverse.find(row => row.name === a.name);
     for (const row of [a, r]) {
@@ -117,7 +119,7 @@ for (const file of readdirSync(receipts)) {
       assert.equal(row.arch, arch);
       assert.equal(row.engine, engine === "node" ? "V8" : "JavaScriptCore");
       assert.equal(row.length, Number(size));
-      const bytes = suite.startsWith("wide-swar") ? 4194304 :
+      const bytes = binaryMorphology || suite.startsWith("wide-swar") ? 4194304 :
         suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
       assert.equal(row.callsPerRound, bytes / row.length);
