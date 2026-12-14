@@ -103,6 +103,41 @@ function checkFloat16Boundaries(call, data, memory, src, dst, record) {
   }
 }
 
+function checkBF16BufferRounding(call, data, memory, src, dst) {
+  const count = 65536;
+  const expected = new Uint8Array(2 * count);
+  // Sweep every retained halfword, rotating lane positions across discarded
+  // halves. Adjacent lanes can have unrelated signs, parities, and NaN status.
+  for (const [phase, low] of [0, 1, 0x7ffe, 0x7fff, 0x8000, 0x8001, 0xfffe, 0xffff].entries()) {
+    for (let lane = 0; lane < count; ++lane) {
+      const upper = (lane * 40503 + phase) & 0xffff;
+      const magnitude = upper & 0x7fff;
+      const nan = magnitude > 0x7f80 || magnitude === 0x7f80 && low !== 0;
+      const increment = low > 0x8000 || low === 0x8000 && (upper & 1) !== 0;
+      const code = nan ? upper | 0x40 : upper + Number(increment);
+      data.setUint32(src + 4 * lane, (upper << 16) | low, true);
+      expected[2 * lane] = code & 255;
+      expected[2 * lane + 1] = code >>> 8;
+    }
+    memory[dst - 1] = memory[dst + expected.length] = 0xa5;
+    call("encodeFloats", dst, src, count, 6, false);
+    assert.deepEqual(memory.subarray(dst, dst + expected.length), expected, `BF16 low word ${low}`);
+    exact(memory[dst - 1], 0xa5);
+    exact(memory[dst + expected.length], 0xa5);
+  }
+
+  // The first narrow store completes before the second scalar access traps.
+  const end = memory.length;
+  data.setUint32(end - 4, 0xbf800000, true);
+  memory.fill(0xa5, dst, dst + 4);
+  assert.throws(() => call("encodeFloats", dst, end - 4, 2, 6, false), WebAssembly.RuntimeError);
+  exact(data.getUint16(dst, true), 0xbf80);
+  exact(data.getUint16(dst + 2, true), 0xa5a5);
+  data.setUint32(src, 0x3f800000, true);
+  assert.throws(() => call("encodeFloats", end - 2, src, 2, 6, false), WebAssembly.RuntimeError);
+  exact(data.getUint16(end - 2, true), 0x3f80);
+}
+
 function checkOFP8Boundaries(call, data, memory, src, dst, record) {
   // OFP8 1.1 Appendix A and Table 3. These codes are independent of the
   // search oracle below. Each row covers the same boundary in FP32, F16,
@@ -398,6 +433,7 @@ for (const [index, path] of paths.entries()) {
     }
   }
   checkFloat16Boundaries(call, data, memory, src, dst, record);
+  checkBF16BufferRounding(call, data, memory, src, dst);
   checkOFP8Boundaries(call, data, memory, src, dst, record);
   checkFP8Conversions(call, data, memory, src, dst, record);
   for (const [id, spec] of formats.entries()) {

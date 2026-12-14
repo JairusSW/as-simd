@@ -188,9 +188,52 @@ export function encodeFloats(
     case FloatFormat.E4M3FN: encodeGroups(dst, src, count, FloatFormat.E4M3FN, saturate); return;
     case FloatFormat.E5M2: encodeGroups(dst, src, count, FloatFormat.E5M2, saturate); return;
     case FloatFormat.F16: encodeGroups(dst, src, count, FloatFormat.F16, false); return;
-    case FloatFormat.BF16: encodeGroups(dst, src, count, FloatFormat.BF16, false); return;
+    case FloatFormat.BF16: encodeBF16(dst, src, count); return;
     default: unreachable();
   }
+}
+
+@inline function encodeBF16(dst: usize, src: usize, count: usize): void {
+  if (ASC_FEATURE_SIMD) {
+    while (count >= 8) {
+      const x = v128.load(src);
+      let packed: v128;
+      if (isDefined(AS_SIMD_BF16_ENCODE) && AS_SIMD_BF16_ENCODE == 2 && !ASC_FEATURE_THREADS) {
+        const low = roundBF16(x);
+        const a = roundBF16Pair(load<u64>(src, 16));
+        const b = roundBF16Pair(load<u64>(src, 24));
+        packed = i64x2.replace_lane(i16x8.narrow_i32x4_u(low, low), 1, i64(u64(a) | (u64(b) << 32)));
+      } else if (isDefined(AS_SIMD_BF16_ENCODE) && AS_SIMD_BF16_ENCODE == 3) {
+        const low = roundBF16Upper(x);
+        const high = roundBF16Upper(v128.load(src, 16));
+        packed = i8x16.shuffle(low, high, 2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31);
+      } else {
+        packed = i16x8.narrow_i32x4_u(roundBF16(x), roundBF16(v128.load(src, 16)));
+      }
+      v128.store(dst, packed);
+      src += 32;
+      dst += 16;
+      count -= 8;
+    }
+  }
+  if ((!isDefined(AS_SIMD_BF16_ENCODE) || AS_SIMD_BF16_ENCODE != 0) &&
+      !ASC_FEATURE_SIMD && !ASC_FEATURE_THREADS && sizeof<usize>() == 4 && count >= 2) {
+    const srcEnd = u64(src) + u64(count) * 4;
+    const dstEnd = u64(dst) + u64(count) * 2;
+    const limit = u64(memory.size()) << 16;
+    // Forward overlap can change the next input. A trapping span can also
+    // expose the first store of a pair, so keep the original loop there.
+    if (srcEnd <= limit && dstEnd <= limit && (dst <= src || srcEnd <= u64(dst))) {
+      do {
+        store<u32>(dst, roundBF16Pair(load<u64>(src)));
+        src += 8;
+        dst += 4;
+        count -= 2;
+      } while (count >= 2);
+    }
+  }
+  for (let i: usize = 0; i < count; ++i)
+    store<u16>(dst + 2 * i, encodeFloat(load<f32>(src + 4 * i), FloatFormat.BF16));
 }
 
 @inline function encodeGroups(dst: usize, src: usize, count: usize, format: FloatFormat, saturate: bool): void {
@@ -199,8 +242,8 @@ export function encodeFloats(
     if (ASC_FEATURE_SIMD) {
       while (count >= 8) {
         const x = v128.load(src), y = v128.load(src, 16);
-        const low = format == FloatFormat.BF16 ? roundBF16(x) : encodeFourFloats(x, format, saturate);
-        const high = format == FloatFormat.BF16 ? roundBF16(y) : encodeFourFloats(y, format, saturate);
+        const low = encodeFourFloats(x, format, saturate);
+        const high = encodeFourFloats(y, format, saturate);
         v128.store(dst, i16x8.narrow_i32x4_u(low, high));
         src += 32;
         dst += 16;
@@ -364,6 +407,38 @@ export function convertFloat16BufferToFP8(
   const bias = i32x4.add(i32x4.splat(0x7fff), v128.and(upper, i32x4.splat(1)));
   const rounded = i32x4.shr_u(i32x4.add(bits, bias), 16);
   return v128.bitselect(v128.or(upper, i32x4.splat(0x40)), rounded, nan);
+}
+
+@inline function roundBF16Upper(bits: v128): v128 {
+  const magnitude = v128.and(bits, i32x4.splat(0x7fffffff));
+  const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
+  const parity = v128.and(i32x4.shr_u(bits, 16), i32x4.splat(1));
+  const rounded = i32x4.add(bits, i32x4.add(i32x4.splat(0x7fff), parity));
+  return v128.bitselect(v128.or(bits, i32x4.splat(0x00400000)), rounded, nan);
+}
+
+@inline function roundBF16Pair(bits: u64): u32 {
+  if (!isDefined(AS_SIMD_BF16_ENCODE) || AS_SIMD_BF16_ENCODE == 4) {
+    const magnitude = bits & 0x7fffffff7fffffff;
+    const upper = bits & 0xffff0000ffff0000;
+    const parity = (upper >> 16) & 0x0000000100000001;
+    const low = bits & 0x0000ffff0000ffff;
+    const carry = (low + 0x00007fff00007fff + parity) & 0x0001000000010000;
+    // Exactly the NaN magnitudes cross the guard bit. Use it both to
+    // suppress rounding and to set the quiet bit in the retained halfword.
+    const nan = (magnitude + 0x007fffff007fffff) & 0x8000000080000000;
+    const result = (upper + (carry & ~(nan >> 15))) | (nan >> 9);
+    return u32(((result >> 16) & 0xffff) | ((result >> 32) & 0xffff0000));
+  }
+  const signs = bits & 0x8000000080000000;
+  const magnitude = bits ^ signs;
+  // Clearing the signs leaves room for either bias without crossing lanes.
+  const parity = (magnitude >> 16) & 0x0000000100000001;
+  const rounded = (magnitude + 0x00007fff00007fff + parity) | signs;
+  const nan = (magnitude + 0x007fffff007fffff) & 0x8000000080000000;
+  const nanMask = nan | (nan - (nan >> 31));
+  const result = (rounded & ~nanMask) | ((bits | 0x0040000000400000) & nanMask);
+  return u32(((result >> 16) & 0xffff) | ((result >> 32) & 0xffff0000));
 }
 
 @inline function loadTail(src: usize, count: usize, width: i32): u32 {

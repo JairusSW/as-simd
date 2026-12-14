@@ -162,6 +162,38 @@ sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-form
 
 ## Benchmark
 
+### FP32 to BF16 buffer conversion
+
+The SIMD-free encoder rounds two binary32 values in a 64-bit register.
+It derives the nearest-even increment from each discarded halfword
+and uses one NaN test per packed word to preserve the retained payload
+and force the quiet bit. The ARM64 V8 and JSC transform profiles round
+eight values with SIMD and gather the retained halfwords in one byte
+shuffle. Wago keeps the shift-and-narrow SIMD schedule.
+
+Apple M4 Max on AC power, 1 MiB of binary32 input with mixed signs and
+exponents. Rates are input MiB/s, taken from nine measured rounds in
+each module order with 4 MiB of input per round. Wago was pinned at
+`227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+
+| Engine | Scalar | Packed integer | Shift-and-narrow SIMD | SIMD + integer | Shuffle SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 7,982 | 9,202 | 16,299 | 15,042 | 17,995 |
+| JavaScriptCore | 6,382 | 9,759 | 23,463 | 17,838 | 27,633 |
+| Wago | 4,690 | 7,538 | 15,725 | 11,688 | 14,611 |
+
+The conformance suite visits every retained BF16 halfword with eight
+discarded halfwords, including values on each side of a tie. It also
+checks unaligned buffers, signed zero, infinities, quieting of NaNs,
+and the stores visible when the next scalar access traps.
+
+```sh
+out=build/float-formats/bf16-wago
+sh corpora/json-as/digit-runs/build-wago.sh "$out" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd BF16 encode' -- \
+  sh corpora/float-formats/measure-bf16-encode.sh "$out/wago"
+```
+
 ### Strict FP32 and FP64 dot products without SIMD
 
 The optimizer recognizes the [ordinary SIMD dot loops](strict-dot.ts) in

@@ -19,8 +19,8 @@ for (let offset = 0; offset < input.length; offset += 4) {
     }
     continue;
   }
-  if (fixture === "fp8-convert") {
-    // Sample the raw 16-bit space, including signed zeros, NaNs and infinities.
+  if (fixture === "fp8-convert" || fixture === "bf16-encode") {
+    // Sample raw bits, including both signs and all exponents.
     input.writeUInt32LE(state >>> 0, offset);
     continue;
   }

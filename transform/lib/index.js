@@ -402,6 +402,10 @@ export default class AsSimdTransform extends Transform {
             process.env["AS_SIMD_FP4_BATCH"] !== "0" && fp4Source(parser)) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_FP4_BATCH", "1");
         }
+        if (speedProfile && canSpecialize && armJs && parser.sources.some(source => source.internalPath === "assembly/float/buffers" ||
+            source.internalPath === "~lib/as-simd/assembly/float/buffers")) {
+            (options.globalAliases ??= new Map()).set("AS_SIMD_BF16_ENCODE", "3");
+        }
     }
     afterInitialize(program) {
         if (this.fallbackSources && process.env["AS_SIMD_V128_FALLBACK"] !== "0" && !program.options.hasFeature(16))
