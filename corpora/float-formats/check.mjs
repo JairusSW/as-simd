@@ -52,6 +52,69 @@ function expectedNaN(bits, id) {
   return 0;
 }
 
+function checkOFP8Boundaries(call, data, memory, src, dst, record) {
+  // OFP8 1.1 Appendix A and Table 3. These codes are independent of the
+  // search oracle below. Each row covers the same boundary in FP32, F16,
+  // and BF16, using the adjacent representable value of each source.
+  const cases = [
+    [3, [
+      // FP32        F16     BF16    SAT   NONSAT
+      [0x00000000, 0x0000, 0x0000, 0x00, 0x00],
+      [0x3a7fffff, 0x13ff, 0x3a7f, 0x00, 0x00], // Below half the least subnormal
+      [0x3a800000, 0x1400, 0x3a80, 0x00, 0x00],
+      [0x3a800001, 0x1401, 0x3a81, 0x01, 0x01],
+      [0x43e00000, 0x5f00, 0x43e0, 0x7e, 0x7e], // 448
+      [0x43e7ffff, 0x5f3f, 0x43e7, 0x7e, 0x7e],
+      [0x43e80000, 0x5f40, 0x43e8, 0x7e, 0x7e], // 464, ties down
+      [0x43e80001, 0x5f41, 0x43e9, 0x7e, 0x7f],
+      [0x7f800000, 0x7c00, 0x7f80, 0x7e, 0x7f],
+    ]],
+    [4, [
+      [0x00000000, 0x0000, 0x0000, 0x00, 0x00],
+      [0x36ffffff, 0x007f, 0x36ff, 0x00, 0x00],
+      [0x37000000, 0x0080, 0x3700, 0x00, 0x00],
+      [0x37000001, 0x0081, 0x3701, 0x01, 0x01],
+      [0x47600000, 0x7b00, 0x4760, 0x7b, 0x7b], // 57,344
+      [0x476fffff, 0x7b7f, 0x476f, 0x7b, 0x7b],
+      [0x47700000, 0x7b80, 0x4770, 0x7b, 0x7c], // 61,440, ties up
+      [0x47700001, 0x7b81, 0x4771, 0x7b, 0x7c],
+      [0x7f800000, 0x7c00, 0x7f80, 0x7b, 0x7c],
+    ]],
+  ];
+  for (const [destination, rows] of cases) {
+    for (const saturate of [true, false]) {
+      for (const [column, source, bytes] of [[0, null, 4], [1, 5, 2], [2, 6, 2]]) {
+        const expected = new Uint8Array(rows.length * 2);
+        let lane = 0;
+        for (const row of rows) {
+          for (const negative of [false, true]) {
+            const bits = row[column] | (negative ? (source === null ? 0x80000000 : 0x8000) : 0);
+            // OFP8 leaves the NaN sign up to the implementation. as-simd
+            // retains the input sign on E4M3 overflow.
+            const want = row[saturate ? 3 : 4] | (negative ? 0x80 : 0);
+            expected[lane] = want;
+            if (source === null) {
+              data.setUint32(src + 4 * lane, bits, true);
+              exact(call("encodeFloat", fromBits(bits), destination, saturate), want);
+            } else {
+              data.setUint16(src + 2 * lane, bits, true);
+              exact(call("convertFloat16ToFP8", bits, source, destination, saturate), want);
+            }
+            ++lane;
+          }
+        }
+        const method = source === null ? "encodeFloats" : "convertFloat16BufferToFP8";
+        const args = source === null
+          ? [lane, destination, +saturate]
+          : [lane, source, destination, +saturate];
+        call(method, dst, src, ...args);
+        assert.deepEqual(memory.slice(dst, dst + lane), expected, `${method} OFP8 boundary codes`);
+        record?.(method, args, memory.subarray(src, src + bytes * lane), expected);
+      }
+    }
+  }
+}
+
 function checkFP8Conversions(call, data, memory, src, dst, record) {
   for (const source of [5, 6]) {
     for (let code = 0; code < 65536; ++code) data.setUint16(src + 2 * code, code, true);
@@ -217,6 +280,7 @@ for (const [index, path] of paths.entries()) {
     vectorsToWrite.push({ method, args, input: Buffer.from(input).toString("base64"),
       expected: Buffer.from(expected).toString("base64") });
   } : undefined;
+  checkOFP8Boundaries(call, data, memory, src, dst, record);
   checkFP8Conversions(call, data, memory, src, dst, record);
   for (const [id, spec] of formats.entries()) {
     const [, exponentBits, fractionBits, , kind] = spec;

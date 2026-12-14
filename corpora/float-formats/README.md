@@ -75,7 +75,11 @@ npm run test:float
 ```
 
 The oracle covers every 16-bit source encoding to both FP8 formats in
-both saturation modes. It also covers every encoded bit pattern, every
+both saturation modes. A separate bit-pattern fixture checks OFP8
+Appendix A's 464 and 61,440 overflow ties and their neighbors in FP32,
+binary16, and bfloat16, along with signed zero, subnormal rounding,
+and infinity. Both the scalar and buffer entry points use these cases.
+The oracle also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
 tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
 flush. Runtimes with `DataView.getFloat16` and `setFloat16` cross-check
@@ -136,7 +140,8 @@ from 52 to 12 in the FP32 quantizer and from nine to one in the FP64
 grid overlap.
 The pseudo-clamp retains its packed selection. The conformity checks
 cover nearest-even ties, signed zero, NaNs, and scratch writes before
-an out-of-bounds load.
+an out-of-bounds load. Raw-bit pseudo-extrema fixtures verify that
+selection preserves the original operand, including signaling NaNs.
 [WebAssembly floating-point semantics](https://www.w3.org/TR/wasm-core/).
 
 ```sh
