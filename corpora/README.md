@@ -1505,6 +1505,33 @@ The installed utf-as high-level encoder uses a full comparison mask for UTF-16 s
 
 Run `npm run build:transform && sh corpora/vector-equality/build.sh` from the repository root with the pinned utf-as sibling. Under the benchmark lock run `sh corpora/vector-equality/schedule.sh build/corpora/vector-equality corpora/applications/run.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json hub`. The `measure.sh` script also accepts `corpora/vector-equality/utf.mjs` between the application runner and payload to exercise the installed encoder. Use `mix.sh` with the same arguments as `schedule.sh` for GP versus SIMD. Run `sh corpora/vector-equality/models.sh` after building the pinned json-as model fixtures to reproduce the whole-model checks.
 
+### Whole-record equality without SIMD
+
+With SIMD disabled, `AS_SIMD_FULL_MASKS=1` reduces a whole integer comparison
+mask directly from two 64-bit words per input. The generated code XORs the
+word pairs, ORs the differences, and tests for zero. The rule applies when
+the mask samples every comparison lane and the word builder can emit both
+operands in source order. Floating-point comparisons retain their lane
+semantics for signed zero and NaNs.
+
+On ARM64, the record corpus built to 4,923 bytes with the rule, compared
+with 6,714 for the existing SWAR optimizer, 7,377 for the direct polyfill,
+and 5,091 for the handwritten GP program. The four integer lane-width
+exports share one Wasm function. The pinned Wago runner independently
+counts identical records and valid surrogate groups and checks every profile
+against those counts.
+
+```sh
+npm run build:transform
+for engine in v8 jsc wago; do
+  sh corpora/vector-equality/build.sh --swar-full arm64 "$engine"
+done
+root=build/corpora/vector-equality
+sh corpora/json-as/digit-runs/build-wago.sh "$root/full-wago-runner"
+"$root/full-wago-runner/wago" "$root/full-arm64-wago" build/twitter.min.json \
+  check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 full-equality
+```
+
 ### Horizontal integer sums and grayscale image comparison
 
 Scalar extraction of every lane moves data out of SIMD registers inside the loop. For an integer sum, each vector lane can accumulate across iterations and the loop can sum the lanes once on exit. The transform widens signed and unsigned byte and halfword inputs before adding. It retains 32- or 64-bit wraparound at the original scalar width, preserves observable scratch values, and checks that other operations and the loop guard are independent of each delayed sum. It can defer multiple independent sums in the same loop. [Optimizer](../transform/src/horizontal-sum.ts), [AssemblyScript kernels](horizontal-sum/index.ts), [narrow and 64-bit inputs](horizontal-sum/lanes.ts).

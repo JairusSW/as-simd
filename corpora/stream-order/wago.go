@@ -30,6 +30,17 @@ func must(err error) {
 	}
 }
 
+func validSurrogateRecord(record []byte) bool {
+	for lane := 0; lane < len(record); lane += 4 {
+		high := binary.LittleEndian.Uint16(record[lane:])
+		low := binary.LittleEndian.Uint16(record[lane+2:])
+		if high < 0xd800 || high > 0xdbff || low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+	}
+	return true
+}
+
 func main() {
 	if len(os.Args) < 5 || len(os.Args) > 6 || (os.Args[3] != "forward" && os.Args[3] != "reverse" && os.Args[3] != "check") {
 		panic("usage: stream-order-wago WASM_DIR PAYLOAD forward|reverse|check WAGO_REVISION [SUITE]")
@@ -92,6 +103,7 @@ func main() {
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
+	fullEquality := len(os.Args) == 6 && os.Args[5] == "full-equality"
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
@@ -164,6 +176,10 @@ func main() {
 		case "sign-scan":
 			profiles = []string{"scan-control-wago", "scan-lazy-wago", "scan-default-wago"}
 			kernels = []string{"firstStringEvent"}
+		case "full-equality":
+			profiles = []string{"plain", "direct", "control", "auto", "hand"}
+			kernels = []string{"bytes", "words", "pixels", "ids", "surrogateGroups"}
+			scalar = []string{"surrogateGroups"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"encodePackedFrame"}
@@ -896,7 +912,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (signScan || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || suite == "packed-saturation-stream" || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (signScan || fullEquality || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || suite == "packed-saturation-stream" || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" ||
 			suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -947,7 +963,7 @@ func main() {
 		}
 		calls = roundBytes / length
 	}
-	if hashFallback || horizontalExtrema {
+	if hashFallback || horizontalExtrema || fullEquality {
 		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && (os.Args[5] == "packed-saturation-stream" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline") {
@@ -992,6 +1008,29 @@ func main() {
 	input := make([]byte, inputSize)
 	for i := range input {
 		input[i] = payload[i%len(payload)]
+	}
+	var matchingRecords, surrogateRecords uint64
+	if fullEquality {
+		second := input[length+16:]
+		for offset := 0; offset < length; offset += 16 {
+			record := input[offset : offset+16]
+			if offset%32 == 0 {
+				for lane := 0; lane < 16; lane += 4 {
+					word := binary.LittleEndian.Uint32(record[lane:])
+					binary.LittleEndian.PutUint32(record[lane:], (word&0x03ff03ff)|0xdc00d800)
+				}
+			}
+			copy(second[offset:], record)
+			if offset%32 != 0 {
+				second[offset+(offset/32)%16] ^= 1
+			}
+			if bytes.Equal(record, second[offset:offset+16]) {
+				matchingRecords++
+			}
+			if validSurrogateRecord(record) {
+				surrogateRecords++
+			}
+		}
 	}
 
 	rt := wago.NewRuntime()
@@ -1118,6 +1157,15 @@ func main() {
 		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
 		must(err)
 		expectedResult = slices.Clone(expectedResult)
+		if fullEquality {
+			count := matchingRecords
+			if kernel == "surrogateGroups" {
+				count = surrogateRecords
+			}
+			if !slices.Equal(expectedResult, []uint64{count}) {
+				panic(fmt.Errorf("%s returned %v, expected %d records", kernel, expectedResult, count))
+			}
+		}
 		if (jsonStructural || signScan) && expectedResult[0] != 0 {
 			expectedResult[0] -= native.args[1]
 		}

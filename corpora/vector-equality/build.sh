@@ -4,6 +4,28 @@ cd "$(dirname "$0")/../.."
 out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
+if [ "${1:-}" = --swar-full ]; then
+  target=${2:?pass target architecture}
+  engine=${3:?pass v8, jsc or wago}
+  out="$out/full-$target-$engine"
+  mkdir -p "$out"
+  for profile in plain direct control auto hand; do
+    simd=--disable; optimize=1; full=0; hand=0
+    set -- --transform ./transform
+    case "$profile" in
+      plain) simd=--enable; set -- ;;
+      direct) optimize=0 ;;
+      auto) full=1 ;;
+      hand) hand=2 ;;
+    esac
+    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_FULL_MASKS="$full" \
+      node_modules/.bin/asc corpora/vector-equality/index.ts --config none "$simd" simd -O3 --use HAND="$hand" \
+      --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
+    if [ "$profile" != plain ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"; fi
+  done
+  node corpora/check.mjs "$out/plain.wasm" "$out/direct.wasm" "$out/control.wasm" "$out/auto.wasm" "$out/hand.wasm"
+  exit
+fi
 for mode in plain off on hand late combined gp mix vectors; do
   hand=0; on=0; late=0
   set -- --transform ./transform

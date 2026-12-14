@@ -542,6 +542,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let shadowed = false;
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const fullMasks = !observableScratch && process.env["AS_SIMD_FULL_MASKS"] === "1";
     const tunedWords = speedBuild && (target === "arm64" || target === "x64");
     const packedStateDefaults = speedBuild && (tunedWords || target === undefined) &&
         process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined &&
@@ -1141,6 +1142,28 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const mapStores = fuseStores || mapCounts?.size ? new Map() : undefined;
         const useSlot = (local, call) => Node.createBinaryExpression(101, Node.createIdentifierExpression(slots.get(local), call.range), call, call.range);
         const rewrite = (node, previous, reuse, packed, pairInput, scalarFloats = tuneFloat || floatMode === "1", memoryMode = directFloatMemory) => {
+            const comparison = fullMasks && node instanceof BinaryExpression &&
+                (node.operator === 76 || node.operator === 77) ? node : undefined;
+            let equality;
+            let constantOnLeft = false;
+            if (comparison) {
+                constantOnLeft = comparison.left instanceof IntegerLiteralExpression;
+                const literal = constantOnLeft ? comparison.left : comparison.right;
+                const gather = constantOnLeft ? comparison.right : comparison.left;
+                if (!(literal instanceof IntegerLiteralExpression) || !(gather instanceof CallExpression))
+                    return;
+                const width = Number(/^bitmask<[iu](8|16|32|64)>$/.exec(reduction(gather, injected) ?? "")?.[1]);
+                if (!width || i64_to_f64(literal.value) !== (1 << (128 / width)) - 1)
+                    return;
+                const predicate = gather.args[0];
+                if (!(predicate instanceof CallExpression) || predicate.args.length !== 2)
+                    return;
+                const lanes = Number(/^eq<[iu](8|16|32|64)>$/.exec(laneCall(predicate)?.[0] ?? "")?.[1]);
+                if (!(lanes >= width))
+                    return;
+                equality = predicate;
+                node = gather;
+            }
             if (node instanceof ReturnStatement &&
                 node.value &&
                 process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0") {
@@ -2087,7 +2110,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     mapLoads?.push({ argument: mapLoad, step: steps.length, word: name });
                 steps.push(`const ${name}lo = ${low}; const ${name}hi = ${high}; ` +
                     (publishI32 ? `${prefix}.remember_i32x4_high(${name}hi); ` : "") +
-                    `${prefix}.${shuffleScratch(shuffleLaneScratch)}(${name}hi);`);
+                    (equality && op === "load" ? "" : `${prefix}.${shuffleScratch(shuffleLaneScratch)}(${name}hi);`));
                 return name;
             };
             if (previous) {
@@ -2102,7 +2125,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if (countType && !range)
                 return;
             let result;
-            if (bitwise) {
+            let secondWord;
+            if (equality) {
+                result = match(equality.args[0]);
+                secondWord = result && match(equality.args[1]);
+                if (!secondWord)
+                    return;
+            }
+            else if (bitwise) {
                 result = match(bitwiseArg);
             }
             else if (sumHelper || laneRead) {
@@ -2179,6 +2209,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             let scalarResult = sumHelper
                 ? `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
                 : undefined;
+            if (secondWord) {
+                scalarResult = `i32(((${result}lo ^ ${secondWord}lo) | (${result}hi ^ ${secondWord}hi)) == 0)`;
+            }
             if (laneRead) {
                 const bit = laneRead.width * laneRead.lane;
                 const word = result + (bit < 64 ? "lo" : "hi");
@@ -2222,6 +2255,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             node.expression = IdentifierExpression.createIdentifierExpression(helper, node.range);
             node.args = args;
             node.typeArguments = null;
+            if (comparison) {
+                const literal = Node.createIntegerLiteralExpression(i64_new(1), comparison.range);
+                if (constantOnLeft)
+                    comparison.left = literal;
+                else
+                    comparison.right = literal;
+            }
             if (mapLoads?.length && !window && result)
                 mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction,
                     result, signedSaturation: mapSignedSaturation });
