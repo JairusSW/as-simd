@@ -8,6 +8,7 @@ case "$suite" in
   rows) source=rows.ts; output=build/row-windows; modes="rows-roll2 rows-roll4 rows-roll8 rows-pairs4"; check=--rows ;;
   rows-wide) source=rectangular.ts; output=build/rectangular-windows; modes="rows-tree2 rows-tree4 rows-tree-load4"; check=--rows-wide ;;
   rows-gradient) source=gradient.ts; output=build/gradient-windows; modes="rows-gradient2 rows-gradient4 rows-gradient8 rows-gradient-stream4 rows-gradient-stream8"; check=--rows ;;
+  rows-gradient-horizontal) source=horizontal-gradient.ts; output=build/horizontal-gradient; modes="horizontal-gradient2 horizontal-gradient4 horizontal-gradient8"; check=--wide ;;
   *) exit 2 ;;
 esac
 if [ "$suite" = rows-wide ]; then
@@ -45,6 +46,7 @@ for target in "$@"; do
   if [ "$suite" = rows-gradient ]; then
     if [ "$engine" = wago ]; then default=rows-gradient2; else default=; fi
   fi
+  if [ "$suite" = rows-gradient-horizontal ]; then default=; fi
   if [ -n "$default" ]; then profiles="$profiles default"; fi
   for profile in $profiles; do
     set --
@@ -54,9 +56,9 @@ for target in "$@"; do
       hand) hand=1 ;;
       current) set -- --transform ./transform; mode=0 ;;
       default) set -- --transform ./transform; mode= ;;
-      rows-*) set -- --transform ./transform ;;
+      rows-*|horizontal-gradient*) set -- --transform ./transform ;;
     esac
-    if [ "$suite" = rows-gradient ]; then set -- "$@" --use LOW_EXTRA=0; fi
+    case "$suite" in rows-gradient*) set -- "$@" --use LOW_EXTRA=0 ;; esac
     (
       if [ -n "$mode" ]; then
         export AS_SIMD_NATIVE_WINDOWS="$mode"
@@ -67,7 +69,7 @@ for target in "$@"; do
         "$asc" "$fixture/$source" --config none --enable simd -O3 --exportRuntime --use "HAND=$hand" \
         "$@" -o "$dir/$profile.wasm" --textFile "$dir/$profile.wat"
     )
-    if [ "${profile#rows-}" != "$profile" ]; then
+    if [ "${profile#rows-}" != "$profile" ] || [ "${profile#horizontal-gradient}" != "$profile" ]; then
       [ "$(rg --count --include-zero 'i8x16.shuffle' "$dir/$profile.wat")" -ge 6 ]
       if cmp -s "$dir/$profile.wasm" "$dir/current.wasm"; then
         echo "$profile did not change $target" >&2
@@ -84,13 +86,17 @@ for target in "$@"; do
     cmp "$dir/default.wasm" "$dir/checked-default.wasm"
     node "$fixture/check-native.mjs" "$check" "$dir/plain.wasm" "$dir/default.wasm"
   fi
-  if [ "$suite" = rows-gradient ] && [ "$target" = arm64-v8 ]; then
-    for mode in 0 rows-gradient4; do
+  if { [ "$suite" = rows-gradient ] || [ "$suite" = rows-gradient-horizontal ]; } && [ "$target" = arm64-v8 ]; then
+    case "$suite" in
+      rows-gradient) candidate=rows-gradient4 ;;
+      rows-gradient-horizontal) candidate=horizontal-gradient4 ;;
+    esac
+    for mode in 0 "$candidate"; do
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$mode" \
         "$asc" "$fixture/$source" --config none --enable simd -O3 --exportRuntime \
         --use HAND=0 --use LOW_EXTRA=1 --transform ./transform -o "$dir/different-window-$mode.wasm"
     done
-    cmp "$dir/different-window-0.wasm" "$dir/different-window-rows-gradient4.wasm"
+    cmp "$dir/different-window-0.wasm" "$dir/different-window-$candidate.wasm"
   fi
   set -- "$dir/plain.wasm" "$dir/hand.wasm" "$dir/current.wasm"
   for mode in $modes; do set -- "$@" "$dir/$mode.wasm"; done

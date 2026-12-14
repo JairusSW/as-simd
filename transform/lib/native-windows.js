@@ -67,6 +67,7 @@ export function nativeWindowSchedule() {
         "rows-tree1", "rows-tree1-chain", "rows-tree1-top", "rows-tree1-chain-top",
         "rows-tree2", "rows-tree4", "rows-tree-load4", "rows-tree1-chain-index", "rows-tree4-index",
         "rows-gradient2", "rows-gradient4", "rows-gradient8",
+        "horizontal-gradient2", "horizontal-gradient4", "horizontal-gradient8",
         "rows-gradient-stream4", "rows-gradient-stream8"].includes(layout))
         return;
     const requested = Number(process.env["AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS"]);
@@ -140,7 +141,8 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     }
     const rows = schedule.layout.startsWith("rows-");
     const rectangular = schedule.layout.startsWith("rows-tree");
-    const gradient = schedule.layout.startsWith("rows-gradient");
+    const horizontalGradient = schedule.layout.startsWith("horizontal-gradient");
+    const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
         body.length < 2 || body.length > (rectangular ? 7 : rows ? 6 : 4))
@@ -200,9 +202,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const streamed = layout.includes("-stream") && !gradient;
     const paired = layout.startsWith("pairs");
     const tree = layout.startsWith("tree");
-    const laneBytes = paired || tree || rows ? extremaWidth.get(operation) : 1;
+    const laneBytes = paired || tree || rows || horizontalGradient ? extremaWidth.get(operation) : 1;
     if (!laneBytes || (!rows && !tree && inputs.length !== 3) ||
-        (!rows && !paired && !tree && ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
+        (!rows && !paired && !tree && !horizontalGradient &&
+            ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
         return 0;
     const offsets = new Map();
     for (const { source, offset } of inputs) {
@@ -298,6 +301,23 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             m.if(safe, seed.length ? m.block(null, [...seed, loop, ...after]) : loop),
         ]));
     };
+    if (horizontalGradient && extrema) {
+        const columns = Array.from({ length: width + 1 }, () => slot(b.v128));
+        const shifted = [slot(b.v128), slot(b.v128)];
+        const masks = [laneBytes, tapBytes].map(shift => Array.from({ length: 16 }, (_, i) => i + shift));
+        const get = (index) => m.local.get(index, b.v128);
+        const load = (i) => m.local.set(columns[i], column(i * 16));
+        const steps = [];
+        for (let i = 0; i < width; i++) {
+            steps.push(load(i + 1));
+            for (const [j, mask] of masks.entries())
+                steps.push(m.local.set(shifted[j], m.i8x16.shuffle(get(columns[i]), get(columns[i + 1]), mask)));
+            const reduce = (kind) => raw._BinaryenBinary(m.ptr, kind, raw._BinaryenBinary(m.ptr, kind, get(columns[i]), get(shifted[0])), get(shifted[1]));
+            steps.push(m.v128.store(i * 16, 1, address(dst), raw._BinaryenBinary(m.ptr, outer.op, reduce(extrema[0]), reduce(extrema[1]))));
+        }
+        steps.push(m.local.set(columns[0], get(columns[width])));
+        return finish(steps, [load(0)], width + 1);
+    }
     if (extrema) {
         const sourceSlots = sources.map(() => slot(b.v128));
         const max = Array.from({ length: width + 1 }, () => slot(b.v128));

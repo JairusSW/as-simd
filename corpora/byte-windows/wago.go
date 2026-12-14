@@ -87,7 +87,7 @@ func rowReference(kernel string, width int, input, output []byte) {
 	}
 }
 
-func gradientReference(kernel string, input, output []byte) {
+func gradientReference(kernel string, rowCount int, input, output []byte) {
 	const pitch = 256
 	laneBytes := 1
 	if kernel == "gradient16" {
@@ -107,7 +107,7 @@ func gradientReference(kernel string, input, output []byte) {
 	}
 	for i := 0; i < len(output); i += laneBytes {
 		low, high := load(i), load(i)
-		for row := 0; row < 3; row++ {
+		for row := 0; row < rowCount; row++ {
 			for col := 0; col < 3; col++ {
 				value := load(i + row*pitch + col*laneBytes)
 				low = min(low, value)
@@ -159,8 +159,9 @@ func main() {
 		panic("empty payload")
 	}
 	windowSuite := os.Getenv("AS_SIMD_WINDOW_SUITE")
-	gradient := windowSuite == "rows-gradient"
-	rows := windowSuite == "rows" || windowSuite == "rows-wide" || gradient
+	horizontalGradient := windowSuite == "rows-gradient-horizontal"
+	gradient := windowSuite == "rows-gradient" || horizontalGradient
+	rows := windowSuite == "rows" || windowSuite == "rows-wide" || windowSuite == "rows-gradient"
 	rowWidth := 3
 	if windowSuite == "rows-wide" {
 		rowWidth = 5
@@ -223,7 +224,11 @@ func main() {
 	for _, kernel := range kernels {
 		expected := make([]byte, length)
 		if gradient {
-			gradientReference(kernel, input, expected)
+			rowCount := 3
+			if horizontalGradient {
+				rowCount = 1
+			}
+			gradientReference(kernel, rowCount, input, expected)
 		} else if rows {
 			rowReference(kernel, rowWidth, input, expected)
 		} else if wide {
