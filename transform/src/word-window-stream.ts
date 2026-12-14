@@ -10,6 +10,13 @@ export type WordWindow = {
   taps: number;
 };
 
+export function qualifiedPairedWindow(window: WordWindow): boolean {
+  return window.taps === 3 && window.lane === "u8" && window.start === 0;
+}
+
+type PairSchedule = "all" | "v8" | "jsc";
+const pairedMinimumBlocks = 4096;
+
 function rollingSteps({ laneBytes, taps }: WordWindow, combine: string) {
   const sizes = [taps];
   while (sizes[0] > 1) sizes.unshift(Math.ceil(sizes[0] / 2));
@@ -66,20 +73,37 @@ function pairedSteps({ lane, laneBytes, max }: WordWindow, prefix: string, combi
     carry: ["word = next;", "pairs = nextPairs;"], lo: "lo", hi: "hi" };
 }
 
-/** Carry intermediate extrema between pairs of output words. */
-function streamBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined, paired: boolean): string {
+function streamBody(window: WordWindow, helper: string, prefix: string, borrow: string | undefined, paired?: PairSchedule): string {
   const { lane, laneBytes, max, start, taps } = window;
   const ordering = max ? "bool" : "i32";
   const operation = borrow ? `borrowExtremum<${lane}, ${ordering}, ${borrow}>` :
     lane === "u8" ? `byteExtremum<${ordering}>` : `laneExtremum<${lane}, ${ordering}>`;
   const combine = `${prefix}.${operation}`;
-  const { seed, loop, carry, lo, hi } = paired && taps === 3 && laneBytes <= 4
-    ? pairedSteps(window, prefix, combine) : rollingSteps(window, combine);
+  function run({ seed, loop, carry, lo, hi }: ReturnType<typeof rollingSteps>): string {
+    return `${seed.join("\n")}
+      while (dst != stop) {
+        ${loop.join("\n")}
+        ${prefix}.write(dst, ${lo}, ${hi});
+        ${carry.join("\n")}
+        src += 16;
+        dst += 16;
+      }`;
+  }
+  const usePairs = paired === "all" ? taps === 3 && laneBytes <= 4 : paired !== undefined && qualifiedPairedWindow(window);
+  const rolling = () => run(rollingSteps(window, combine));
+  const loop = usePairs ? run(pairedSteps(window, prefix, combine)) : rolling();
+  const dispatch = usePairs && paired === "v8"
+    ? `if (blocks >= ${pairedMinimumBlocks}) {
+      ${loop}
+    } else {
+      ${rolling()}
+    }` : loop;
+  const minimum = usePairs && paired === "jsc" ? pairedMinimumBlocks : 8;
   // Leave two original vectors for the tail. Four reduction levels need
   // at most four words of read-ahead beyond the last fast store.
   return `
     function ${helper}(dst: usize, src: usize, blocks: u32): u32 {
-      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 8) return 0;
+      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < ${minimum}) return 0;
       const span = u64(blocks) << 4;
       const srcStart = u64(src) + ${start};
       const srcEnd = srcStart + span + ${(taps - 1) * laneBytes};
@@ -89,22 +113,16 @@ function streamBody(window: WordWindow, helper: string, prefix: string, borrow: 
       src = usize(srcStart);
       const blocksDone = blocks - 2;
       const stop = dst + (usize(blocksDone) << 4);
-      ${seed.join("\n")}
-      while (dst != stop) {
-        ${loop.join("\n")}
-        ${prefix}.write(dst, ${lo}, ${hi});
-        ${carry.join("\n")}
-        src += 16;
-        dst += 16;
-      }
+      ${dispatch}
       return blocksDone;
     }
   `;
 }
 
+/** Carry intermediate extrema between pairs of output words. */
 export function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined,
   match: (call: CallExpression) => WordWindow | undefined, definitions: string[],
-  statement: (text: string) => Statement, paired = false,
+  statement: (text: string) => Statement, paired?: PairSchedule,
 ): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   for (const stream of wordStreamLoops(fn, 2)) {

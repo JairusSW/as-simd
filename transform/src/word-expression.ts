@@ -51,7 +51,7 @@ import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, wordLaneInsert, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
-import { streamWordWindows, type WordWindow } from "./word-window-stream.js";
+import { qualifiedPairedWindow, streamWordWindows, type WordWindow } from "./word-window-stream.js";
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
 import { wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
@@ -615,10 +615,11 @@ export function lowerWordExpressions(
       wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
     : offsetSetting === "1";
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
-  const pairedWindows = windowMode === "pairs";
   const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
-  const streamDefault = windowMode === undefined && streamArm;
+  const largePairs = windowMode === "large-pairs" && streamArm && (engine === "v8" || engine === "jsc") ? engine : undefined;
+  const streamDefault = (windowMode === undefined || windowMode === "large-pairs") && streamArm;
+  const pairedWindows = windowMode === "pairs" ? "all" : largePairs;
   const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
   const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
   const saturationDefault = saturationMode === undefined && streamArm &&
@@ -1114,7 +1115,8 @@ export function lowerWordExpressions(
       ? streamWordWindows(fn, prefix, borrow, call => {
         if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2) return;
         const window = widerWordWindow(call.args[1], injected, 3);
-        return window && (!streamDefault || selectedStreamWindow(window, engine)) ? window : undefined;
+        return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
+          ? window : undefined;
       }, definitions, statement, pairedWindows) : [];
     const chooseSaturation = ({ bits, subtract }: { bits: number; subtract: boolean }) =>
       saturationSchedule ?? (bits === 8 || (engine === "wago" && subtract) ? "always" : "pair");

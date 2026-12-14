@@ -825,6 +825,20 @@ virtualization and desktop activity. [Verified rates](pairs-swar-results/arm64-s
 [samples and host snapshots](pairs-swar-results/arm64.tar.gz),
 [build and input hashes](pairs-swar-results/manifest.txt).
 
+`AS_SIMD_WORD_WINDOWS=large-pairs` is the ARM64 V8 and JavaScriptCore
+cutoff experiment. It pairs unsigned three-tap byte windows at 64 KiB
+and above. Below that size, V8 uses the rolling loop and JavaScriptCore
+uses the ordinary lowering. The build checks both sides of the cutoff,
+same-buffer and shifted overlap, and writes before a memory trap.
+
+```sh
+sh corpora/byte-windows/stream-swar.sh arm64 build-cutoff
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired SWAR cutoff' -- \
+  sh corpora/byte-windows/stream-swar.sh arm64 measure-cutoff build/twitter.min.json
+root=build/word-window-cutoff
+node corpora/byte-windows/report-native.mjs "$root" build/twitter.min.json "$root/results" wide-swar-cutoff
+```
+
 ```sh
 arch=arm64
 root=build/word-window-pairs

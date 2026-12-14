@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-pairs", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["binary-morphology", "native-binary-morphology", "wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "wide-swar-pairs", "wide-swar-cutoff", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
@@ -124,7 +124,7 @@ for (const file of readdirSync(receipts)) {
       const bytes = binaryMorphology || suite.startsWith("wide-swar") ? 4194304 :
         suite === "pairs" || suite.startsWith("rows") || suite.startsWith("wide") ? 16777216 : suite === "cohort" ? 33554432 :
         row.length >= 65536 ? 67108864 : 1048576;
-      assert.equal(row.callsPerRound, bytes / row.length);
+      assert.equal(row.callsPerRound, Math.floor(bytes / row.length));
       assert.equal(row.samples.length, 9);
       assert.equal(row.median, median(row.samples.map(([x, y]) => x / y)));
     }

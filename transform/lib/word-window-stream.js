@@ -1,4 +1,8 @@
 import { wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
+export function qualifiedPairedWindow(window) {
+    return window.taps === 3 && window.lane === "u8" && window.start === 0;
+}
+const pairedMinimumBlocks = 4096;
 function rollingSteps({ laneBytes, taps }, combine) {
     const sizes = [taps];
     while (sizes[0] > 1)
@@ -59,11 +63,29 @@ function streamBody(window, helper, prefix, borrow, paired) {
     const operation = borrow ? `borrowExtremum<${lane}, ${ordering}, ${borrow}>` :
         lane === "u8" ? `byteExtremum<${ordering}>` : `laneExtremum<${lane}, ${ordering}>`;
     const combine = `${prefix}.${operation}`;
-    const { seed, loop, carry, lo, hi } = paired && taps === 3 && laneBytes <= 4
-        ? pairedSteps(window, prefix, combine) : rollingSteps(window, combine);
+    function run({ seed, loop, carry, lo, hi }) {
+        return `${seed.join("\n")}
+      while (dst != stop) {
+        ${loop.join("\n")}
+        ${prefix}.write(dst, ${lo}, ${hi});
+        ${carry.join("\n")}
+        src += 16;
+        dst += 16;
+      }`;
+    }
+    const usePairs = paired === "all" ? taps === 3 && laneBytes <= 4 : paired !== undefined && qualifiedPairedWindow(window);
+    const rolling = () => run(rollingSteps(window, combine));
+    const loop = usePairs ? run(pairedSteps(window, prefix, combine)) : rolling();
+    const dispatch = usePairs && paired === "v8"
+        ? `if (blocks >= ${pairedMinimumBlocks}) {
+      ${loop}
+    } else {
+      ${rolling()}
+    }` : loop;
+    const minimum = usePairs && paired === "jsc" ? pairedMinimumBlocks : 8;
     return `
     function ${helper}(dst: usize, src: usize, blocks: u32): u32 {
-      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 8) return 0;
+      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < ${minimum}) return 0;
       const span = u64(blocks) << 4;
       const srcStart = u64(src) + ${start};
       const srcEnd = srcStart + span + ${(taps - 1) * laneBytes};
@@ -73,19 +95,12 @@ function streamBody(window, helper, prefix, borrow, paired) {
       src = usize(srcStart);
       const blocksDone = blocks - 2;
       const stop = dst + (usize(blocksDone) << 4);
-      ${seed.join("\n")}
-      while (dst != stop) {
-        ${loop.join("\n")}
-        ${prefix}.write(dst, ${lo}, ${hi});
-        ${carry.join("\n")}
-        src += 16;
-        dst += 16;
-      }
+      ${dispatch}
       return blocksDone;
     }
   `;
 }
-export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired = false) {
+export function streamWordWindows(fn, prefix, borrow, match, definitions, statement, paired) {
     const result = [];
     for (const stream of wordStreamLoops(fn, 2)) {
         const window = match(stream.call);

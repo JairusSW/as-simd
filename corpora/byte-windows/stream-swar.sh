@@ -9,6 +9,7 @@ profiles="native control hand stream"
 asc=node_modules/.bin/asc
 case "$action" in
   *-pairs) root=build/word-window-pairs; profiles="$profiles pairs" ;;
+  *-cutoff) root=build/word-window-cutoff ;;
 esac
 
 case "$action" in
@@ -73,6 +74,42 @@ case "$action" in
           "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 --exportRuntime \
             --transform ./transform -o "$dir/default.wasm"
         cmp "$dir/$reference.wasm" "$dir/default.wasm"
+      done
+    done
+    ;;
+  build-cutoff)
+    test "$arch" = arm64
+    for engine in v8 jsc; do
+      dir="$root/$arch-$engine"
+      mkdir -p "$dir"
+      "$asc" corpora/byte-windows/index.ts --config none --enable simd -O3 --exportRuntime -o "$dir/native.wasm"
+      for profile in previous cutoff; do
+        set --
+        if [ "$profile" = cutoff ]; then set -- AS_SIMD_WORD_WINDOWS=large-pairs; fi
+        env -u AS_SIMD_WORD_WINDOWS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$@" \
+          "$asc" corpora/byte-windows/index.ts --config none --disable simd -O3 --exportRuntime \
+          --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
+      done
+      awk '/^ \(func / { window = /\/(maximum|minimum) \(param / }
+           window && /i32.const 4096$/ { cutoffs++ }
+           END { exit !(cutoffs == 2) }' "$dir/cutoff.wat"
+      node corpora/byte-windows/check-native.mjs --large "$dir/native.wasm" "$dir/previous.wasm" "$dir/cutoff.wasm"
+    done
+    ;;
+  measure-cutoff)
+    input=${3:?payload}
+    out="$root/results"
+    mkdir -p "$out"
+    for engine in v8 jsc; do
+      case "$engine" in v8) runtime=node ;; jsc) runtime=bun ;; esac
+      dir="$root/$arch-$engine"
+      for size in 4096 65520 65536 65552 1048576; do
+        for order in forward reverse; do
+          if [ "$order" = forward ]; then set -- previous cutoff; else set -- cutoff previous; fi
+          "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" "$round_bytes" \
+            > "$out/$arch-$engine-previous-to-cutoff-$order-$size.jsonl"
+        done
       done
     done
     ;;
