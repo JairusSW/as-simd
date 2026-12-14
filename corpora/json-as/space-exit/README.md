@@ -22,6 +22,10 @@ node corpora/json-as/space-exit/check.mjs
 The focused fixture checks all UTF-16 values in each of eight lanes,
 both callers that specialize their vector and word loops, and
 truncated spans at the end of linear memory.
+It also builds the mask version with
+`AS_SIMD_FIRST_LANE_WORDS=branch`. The general optimizer can replace a
+guarded comparison-to-zero and bitmask with the GP lane search, without
+the JSON-specific `word` profile.
 
 ## Classic models
 

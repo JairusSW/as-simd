@@ -12,11 +12,15 @@ lane with either of two schedules:
   preserves those values and puts the two indicators in distinct nibbles.
   Halfword and word masks narrow directly.
 
-The rewrite requires a proven full-lane comparison mask. It retains the
-original predicate, reuses its local, and runs only in the arm where at least
-one lane matches. A raw sign mask, an intervening assignment to the vector,
-or a lane-width mismatch keeps the original code. The transform tests
-exercise both word halves, all byte patterns, and the no-match path.
+The rewrite retains the original predicate, reuses its local, and runs
+in the arm where at least one lane matches. With the branch schedule it
+can also start from an arbitrary vector tested by `v128.any_true`, then
+locate the first nonzero lane from an integer comparison to zero. If
+the mask uses smaller lanes, it scales the index to match that mask.
+A raw sign mask, an intervening assignment to the vector, or a mask
+that skips comparison lanes keeps the original code. The transform
+tests exercise both word halves, all byte patterns, and the no-match
+path.
 
 The Classic build uses json-as main `05a114f0` and the pinned compiler and
 Binaryen options from the [full comparison](../classic). JavaScript checks

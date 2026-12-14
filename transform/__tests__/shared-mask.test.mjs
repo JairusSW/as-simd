@@ -88,6 +88,55 @@ console.log(
   "Shared mask and sentinel reductions preserved every lane pattern and fallback.",
 );
 
+function rawLaneBranch(name, mask, compareOp, inverted = false, constant = zero, prefix = "") {
+  const bits = `(${mask}.bitmask (${compareOp} ${constant} (local.get $v)))`;
+  return `(func (export "${name}") (result i32) (local $v v128)
+    (if (result i32) (v128.any_true (local.tee $v ${input}))
+      (then ${prefix} (i32.ctz ${inverted ? `(i32.xor (i32.const -1) ${bits})` : bits}))
+      (else (i32.const 99))))`;
+}
+
+const rawFields = [
+  rawLaneBranch("rawBytes", "i8x16", "i8x16.ne"),
+  rawLaneBranch("rawHalfwords", "i16x8", "i16x8.ne"),
+  rawLaneBranch("repeatedHalfwords", "i8x16", "i16x8.eq", true, "(i16x8.splat (i32.const 0))"),
+  rawLaneBranch("repeatedWords", "i16x8", "i32x4.ne"),
+  rawLaneBranch("rawDoublewords", "i64x2", "i64x2.eq", true, "(i64x2.splat (i64.const 0))"),
+  rawLaneBranch("droppedLanes", "i16x8", "i8x16.ne"),
+  rawLaneBranch("nonzeroConstant", "i32x4", "i32x4.ne", false, "(v128.const i32x4 1 1 1 1)"),
+  rawLaneBranch("floatZero", "i32x4", "f32x4.ne"),
+  rawLaneBranch("overwritten", "i16x8", "i16x8.ne", false, zero, `(local.set $v ${zero})`),
+];
+const rawWat = '(module (memory (export "memory") 1)' + rawFields.join("\n") + ")";
+async function rawModule(mode) {
+  const module = b.parseText(rawWat);
+  module.setFeatures(b.Features.SIMD128);
+  if (mode) {
+    process.env.AS_SIMD_FIRST_LANE_WORDS = mode;
+    const optimizer = new VectorOptimizer(module);
+    optimizer.run();
+    assert.equal(optimizer.rewrites, mode === "branch" ? 5 : 0);
+    delete process.env.AS_SIMD_FIRST_LANE_WORDS;
+  }
+  assert.ok(module.validate());
+  const { instance } = await WebAssembly.instantiate(module.emitBinary());
+  module.dispose();
+  return instance.exports;
+}
+const rawPlain = await rawModule(), rawBranch = await rawModule("branch");
+await rawModule("packed");
+const rawInput = new Uint8Array(rawPlain.memory.buffer, 0, 16);
+const rawOutput = new Uint8Array(rawBranch.memory.buffer, 0, 16);
+for (let bit = 0; bit <= 128; ++bit) {
+  rawInput.fill(0);
+  if (bit < 128) rawInput[bit >>> 3] = 1 << (bit & 7);
+  rawOutput.set(rawInput);
+  for (const name of Object.keys(rawBranch)) {
+    if (name !== "memory") assert.equal(rawBranch[name](), rawPlain[name](), `${name} at bit ${bit}`);
+  }
+}
+console.log("GP first-lane scans matched every bit position, including repeated mask lanes.");
+
 const sentinelFields = [
   branch("ifByte", compare, "i8x16").replace("i32.const 99", "i32.const 16"),
   branch("rawByte", input, "i8x16").replace("i32.const 99", "i32.const 16"),

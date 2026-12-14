@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import binaryen from "assemblyscript/binaryen";
 
 const out = resolve("build/json-space-exit/check");
 const checkout = resolve(process.env.JSON_AS_DIR ?? "../json-as");
@@ -23,13 +24,15 @@ const fixture = readFileSync(new URL("./entry.ts", import.meta.url), "utf8");
 writeFileSync(cursor, readFileSync(cursor, "utf8") + "\n" + fixture);
 writeFileSync(out + "/entry.ts", 'export { wide, afterNewline, residual, raw } from "./assembly/deserialize/cursor";\n');
 const variants = [];
-for (const mode of ["0", "mask", "word"]) {
+for (const mode of ["0", "mask", "word", "auto"]) {
   const path = out + "/" + mode + ".wasm";
   execFileSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
     "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", path], {
     stdio: "inherit",
     env: { ...process.env, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
-      AS_SIMD_JSON_SPACE_EXIT: mode, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" },
+      AS_SIMD_JSON_SPACE_EXIT: mode === "auto" ? "mask" : mode,
+      AS_SIMD_FIRST_LANE_WORDS: mode === "auto" ? "branch" : "0",
+      AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" },
   });
   const bytes = readFileSync(path);
   const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
@@ -39,6 +42,17 @@ for (const mode of ["0", "mask", "word"]) {
   variants.push({ api, base, bytes, view: new DataView(api.memory.buffer) });
 }
 assert.equal(new Set(variants.map(v => v.bytes.toString("base64"))).size, variants.length);
+const countMasks = bytes => {
+  const module = binaryen.readBinary(bytes);
+  try {
+    return (module.emitText().match(/i8x16\.bitmask/g) ?? []).length;
+  } finally {
+    module.dispose();
+  }
+};
+const masks = countMasks(variants[1].bytes);
+assert.ok(masks > 0);
+assert.equal(countMasks(variants[3].bytes), 0);
 
 const methods = ["wide", "afterNewline", "residual", "raw"];
 function call(api, base, method, start, end) {

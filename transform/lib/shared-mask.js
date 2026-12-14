@@ -51,31 +51,89 @@ function packedLaneIndex(m, vector, width, leadingCountFunction = 0) {
     const position = leadingCountFunction ? inlineCtz(m, leadingCountFunction, word, 64) : m.i64.ctz(word);
     return m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(width) - 1));
 }
-function firstMask(expr, vector, set) {
+const nonzeroComparisons = [
+    [8, b.EqVecI8x16, b.NeVecI8x16],
+    [16, b.EqVecI16x8, b.NeVecI16x8],
+    [32, b.EqVecI32x4, b.NeVecI32x4],
+    [64, b.EqVecI64x2, b.NeVecI64x2],
+];
+function rawNonzeroMask(expr, vector) {
+    const invert = b.getExpressionInfo(expr);
+    const inverted = invert.id === b.BinaryId && invert.op === b.XorInt32;
+    if (inverted) {
+        const isAllOnes = (value) => {
+            const n = b.getExpressionInfo(value);
+            return n.id === b.ConstId && n.value === -1;
+        };
+        if (isAllOnes(invert.right))
+            expr = invert.left;
+        else if (isAllOnes(invert.left))
+            expr = invert.right;
+        else
+            return;
+    }
+    const mask = b.getExpressionInfo(expr);
+    const width = mask.id === b.UnaryId && widths.get(mask.op);
+    if (!width)
+        return;
+    const compare = b.getExpressionInfo(mask.value);
+    if (compare.id !== b.BinaryId)
+        return;
+    const rawWidth = nonzeroComparisons.find(([, eq, ne]) => compare.op === (inverted ? eq : ne))?.[0];
+    if (rawWidth === undefined || width > rawWidth)
+        return;
+    const isInput = (value) => {
+        const n = b.getExpressionInfo(value);
+        return n.id === b.LocalGetId && n.index === vector;
+    };
+    const isZero = (value) => {
+        const n = b.getExpressionInfo(value);
+        if (n.id === b.ConstId) {
+            const lanes = n.value;
+            return Array.isArray(lanes) && lanes.every(lane => lane === 0);
+        }
+        const splat = n;
+        if (splat.id !== b.UnaryId ||
+            ![b.SplatVecI8x16, b.SplatVecI16x8, b.SplatVecI32x4, b.SplatVecI64x2].includes(splat.op))
+            return false;
+        const scalar = b.getExpressionInfo(splat.value);
+        return scalar.id === b.ConstId && (scalar.value === 0 || scalar.value === 0n);
+    };
+    if ((isInput(compare.left) && isZero(compare.right)) ||
+        (isInput(compare.right) && isZero(compare.left)))
+        return { width, rawWidth };
+    return undefined;
+}
+function firstMask(expr, vector, inspectRaw, set) {
     if (!expr)
         return;
     const n = b.getExpressionInfo(expr);
     switch (n.id) {
         case b.BlockId:
-            return firstMask(n.children[0], vector, (x) => raw._BinaryenBlockSetChildAt(expr, 0, x));
+            return firstMask(n.children[0], vector, inspectRaw, (x) => raw._BinaryenBlockSetChildAt(expr, 0, x));
         case b.BreakId:
-            return firstMask(n.value, vector, (x) => raw._BinaryenBreakSetValue(expr, x));
+            return firstMask(n.value, vector, inspectRaw, (x) => raw._BinaryenBreakSetValue(expr, x));
         case b.ReturnId:
-            return firstMask(n.value, vector, (x) => raw._BinaryenReturnSetValue(expr, x));
+            return firstMask(n.value, vector, inspectRaw, (x) => raw._BinaryenReturnSetValue(expr, x));
         case b.LocalSetId:
-            return firstMask(n.value, vector, (x) => raw._BinaryenLocalSetSetValue(expr, x));
+            return firstMask(n.value, vector, inspectRaw, (x) => raw._BinaryenLocalSetSetValue(expr, x));
         case b.BinaryId: {
             const p = n;
             const left = b.getExpressionId(p.left);
             if (left === b.ConstId || left === b.LocalGetId)
-                return firstMask(p.right, vector, (x) => raw._BinaryenBinarySetRight(expr, x));
-            return firstMask(p.left, vector, (x) => raw._BinaryenBinarySetLeft(expr, x));
+                return firstMask(p.right, vector, inspectRaw, (x) => raw._BinaryenBinarySetRight(expr, x));
+            return firstMask(p.left, vector, inspectRaw, (x) => raw._BinaryenBinarySetLeft(expr, x));
         }
         case b.UnaryId: {
             const p = n;
+            if (inspectRaw && p.op === b.CtzInt32) {
+                const raw = rawNonzeroMask(p.value, vector);
+                if (raw)
+                    return { ...raw, set, ctz: set };
+            }
             const width = widths.get(p.op);
             if (!width) {
-                const inner = firstMask(p.value, vector, (x) => raw._BinaryenUnarySetValue(expr, x));
+                const inner = firstMask(p.value, vector, inspectRaw, (x) => raw._BinaryenUnarySetValue(expr, x));
                 const child = b.getExpressionInfo(p.value);
                 if (inner && p.op === b.CtzInt32 && child.id === b.UnaryId && widths.has(child.op))
                     inner.ctz = set;
@@ -104,10 +162,10 @@ export function shareBranchMask(m, expr, func, previous = 0, firstLane) {
     if (def.id !== b.LocalSetId ||
         (adjacent && def.index !== read.index))
         return false;
-    const use = firstMask(branch.ifTrue, def.index, (x) => raw._BinaryenIfSetIfTrue(expr, x));
-    if (!use || uniformBits(def.value) < use.width)
+    const use = firstMask(branch.ifTrue, def.index, firstLane === "branch", (x) => raw._BinaryenIfSetIfTrue(expr, x));
+    if (!use || (use.rawWidth === undefined && uniformBits(def.value) < use.width))
         return false;
-    if (firstLane && use.ctz && use.width <= 32) {
+    if (firstLane && use.ctz && (use.width <= 32 || use.rawWidth !== undefined)) {
         const vector = () => m.local.get(def.index, b.v128);
         if (firstLane === "packed") {
             use.ctz(packedLaneIndex(m, vector(), use.width));
@@ -119,7 +177,9 @@ export function shareBranchMask(m, expr, func, previous = 0, firstLane) {
         const first = m.i64.ctz(low());
         const second = m.i64.add(m.i64.const(64), m.i64.ctz(readLane(1)));
         const position = m.if(m.i64.eqz(m.local.tee(slot, readLane(0), b.i64)), second, first);
-        use.ctz(m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(use.width))));
+        const laneWidth = use.rawWidth ?? use.width;
+        const lane = m.i32.shr_u(m.i32.wrap(position), m.i32.const(Math.log2(laneWidth)));
+        use.ctz(laneWidth === use.width ? lane : m.i32.shl(lane, m.i32.const(Math.log2(laneWidth / use.width))));
         return true;
     }
     if (firstLane)
