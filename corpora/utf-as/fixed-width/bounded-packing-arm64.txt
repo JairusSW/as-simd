@@ -1,0 +1,123 @@
+[text]
+node plain ascii 41350.27 40168.38
+node plain mixed 2523.21 2528.35
+node plain three-byte 5910.33 5859.83
+node plain two-byte 7386.53 7393.30
+node plain ascii-to-three 3298.79 3228.24
+node narrow-shuffle ascii 39826.68 40629.14
+node narrow-shuffle mixed 2543.85 2535.41
+node narrow-shuffle three-byte 5779.72 5139.35
+node narrow-shuffle two-byte 8049.27 7998.32
+node narrow-shuffle ascii-to-three 3303.39 3326.97
+node narrow-swizzle ascii 41008.74 40617.42
+node narrow-swizzle mixed 2540.68 2539.31
+node narrow-swizzle three-byte 5759.73 5258.22
+node narrow-swizzle two-byte 7862.77 7954.00
+node narrow-swizzle ascii-to-three 3315.43 3327.50
+bun plain ascii 22188.07 21700.35
+bun plain mixed 2670.71 2551.30
+bun plain three-byte 7819.30 8147.18
+bun plain two-byte 9139.02 9500.84
+bun plain ascii-to-three 3504.65 3268.73
+bun narrow-shuffle ascii 42111.64 40164.32
+bun narrow-shuffle mixed 2681.65 2634.27
+bun narrow-shuffle three-byte 7628.12 8018.22
+bun narrow-shuffle two-byte 8833.06 8731.00
+bun narrow-shuffle ascii-to-three 3423.02 3463.22
+bun narrow-swizzle ascii 41322.69 41341.71
+bun narrow-swizzle mixed 2669.18 2654.86
+bun narrow-swizzle three-byte 7765.93 8085.81
+bun narrow-swizzle two-byte 8917.19 9095.87
+bun narrow-swizzle ascii-to-three 3459.68 3485.14
+wago narrow-control ascii 21495.66
+wago plain ascii 21508.57
+wago narrow-shuffle ascii 21492.30
+wago narrow-swizzle ascii 21412.62
+wago narrow-control mixed 2038.99
+wago plain mixed 2037.63
+wago narrow-shuffle mixed 2012.91
+wago narrow-swizzle mixed 1997.84
+wago narrow-control three-byte 4016.44
+wago plain three-byte 4102.64
+wago narrow-shuffle three-byte 3394.45
+wago narrow-swizzle three-byte 3898.26
+wago narrow-control two-byte 4756.53
+wago plain two-byte 5002.84
+wago narrow-shuffle two-byte 4954.75
+wago narrow-swizzle two-byte 4570.75
+wago narrow-control ascii-to-three 2775.43
+wago plain ascii-to-three 2771.06
+wago narrow-shuffle ascii-to-three 2707.01
+wago narrow-swizzle ascii-to-three 2700.85
+[files]
+node plain canada 29544.56 29643.71
+node plain citm_catalog 23003.38 23007.60
+node plain twitter 10720.19 10690.02
+node narrow-shuffle canada 28739.88 28734.83
+node narrow-shuffle citm_catalog 22710.19 22489.69
+node narrow-shuffle twitter 10605.62 10558.32
+node narrow-swizzle canada 29935.65 29739.06
+node narrow-swizzle citm_catalog 23238.14 23238.96
+node narrow-swizzle twitter 10739.67 10770.13
+bun plain canada 29826.57 30048.15
+bun plain citm_catalog 23200.98 22916.40
+bun plain twitter 11378.44 10368.00
+bun narrow-shuffle canada 29598.08 29732.37
+bun narrow-shuffle citm_catalog 23355.34 23534.69
+bun narrow-shuffle twitter 11431.65 11489.58
+bun narrow-swizzle canada 30117.53 30141.75
+bun narrow-swizzle citm_catalog 23603.07 23381.74
+bun narrow-swizzle twitter 11555.74 11651.33
+wago narrow-control canada 25359.17
+wago plain canada 25664.63
+wago narrow-shuffle canada 25864.40
+wago narrow-swizzle canada 25617.40
+wago narrow-control citm_catalog 22778.11
+wago plain citm_catalog 22700.28
+wago narrow-shuffle citm_catalog 22864.96
+wago narrow-swizzle citm_catalog 22742.25
+wago narrow-control twitter 8254.35
+wago plain twitter 8206.75
+wago narrow-shuffle twitter 7644.41
+wago narrow-swizzle twitter 7564.41
+[wiki]
+node plain chinese 6344.54 6437.38
+node plain english 19703.22 19498.28
+node plain japanese 5412.93 5487.05
+node plain russian 4135.49 4054.56
+node narrow-shuffle chinese 6253.87 6163.79
+node narrow-shuffle english 20079.55 19971.25
+node narrow-shuffle japanese 5694.79 5614.90
+node narrow-shuffle russian 4095.03 4570.24
+node narrow-swizzle chinese 6421.46 6276.77
+node narrow-swizzle english 19505.98 19640.62
+node narrow-swizzle japanese 5774.36 5750.89
+node narrow-swizzle russian 4265.69 4266.07
+bun plain chinese 7062.52 6001.45
+bun plain english 20402.40 19444.62
+bun plain japanese 6262.49 5536.17
+bun plain russian 4079.11 4004.67
+bun narrow-shuffle chinese 7274.74 7290.54
+bun narrow-shuffle english 20755.19 20743.33
+bun narrow-shuffle japanese 6210.08 6459.60
+bun narrow-shuffle russian 4550.30 4591.02
+bun narrow-swizzle chinese 7301.08 7251.95
+bun narrow-swizzle english 20757.83 20833.52
+bun narrow-swizzle japanese 6454.96 6473.83
+bun narrow-swizzle russian 4718.37 4602.22
+wago narrow-control chinese 4588.66
+wago plain chinese 4181.51
+wago narrow-shuffle chinese 4405.28
+wago narrow-swizzle chinese 4415.16
+wago narrow-control english 16258.53
+wago plain english 16144.20
+wago narrow-shuffle english 16173.96
+wago narrow-swizzle english 15864.69
+wago narrow-control japanese 3777.19
+wago plain japanese 4094.44
+wago narrow-shuffle japanese 3971.62
+wago narrow-swizzle japanese 3891.69
+wago narrow-control russian 3007.23
+wago plain russian 2955.44
+wago narrow-shuffle russian 3034.90
+wago narrow-swizzle russian 3042.33

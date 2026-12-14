@@ -16,19 +16,28 @@ for (const name of profiles) {
   variants.push(api);
 }
 
+function checkValid(text) {
+  const input = Buffer.from(text);
+  const expected = Buffer.from(text, "utf16le");
+  for (const api of variants) {
+    const src = api.memory.buffer.byteLength - 16381;
+    const dst = src + 8196;
+    new Uint8Array(api.memory.buffer, src, input.length).set(input);
+    assert.equal(api.utf8_to_utf16le(src, input.length, dst), text.length);
+    assert.deepEqual(Buffer.from(api.memory.buffer, dst, expected.length), expected);
+  }
+}
 const valid = Array.from({ length: 0x780 }, (_, i) => String.fromCodePoint(0x80 + i));
 for (const prefix of ["", "ASCII title ".repeat(13), "𐐷世界".repeat(14)]) {
   for (const offset of [0, 1, 15, 47, 59, 63]) {
-    const text = prefix + "Я".repeat(offset) + valid.join("") + "end";
-    const input = Buffer.from(text);
-    const expected = Buffer.from(text, "utf16le");
-    for (const api of variants) {
-      const src = api.memory.buffer.byteLength - 16381;
-      const dst = src + 8196;
-      new Uint8Array(api.memory.buffer, src, input.length).set(input);
-      assert.equal(api.utf8_to_utf16le(src, input.length, dst), text.length);
-      assert.deepEqual(Buffer.from(api.memory.buffer, dst, expected.length), expected);
-    }
+    checkValid(prefix + "Я".repeat(offset) + valid.join("") + "end");
+  }
+}
+for (const [first, end] of [[0x800, 0xd800], [0xe000, 0x10000]]) {
+  for (let start = first; start < end; start += 1024) {
+    const text = Array.from({ length: Math.min(1024, end - start) }, (_, i) => String.fromCodePoint(start + i)).join("");
+    checkValid(text);
+    checkValid("AЯ" + text + "end");
   }
 }
 

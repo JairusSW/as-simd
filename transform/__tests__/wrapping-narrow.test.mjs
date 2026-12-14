@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { fuseWrappingNarrow } from "../lib/wrapping-narrow.js";
+import { fuseWrappingNarrow, packBoundedNarrow } from "../lib/wrapping-narrow.js";
 
 function build(optimize) {
   const m = new b.Module();
@@ -164,3 +164,57 @@ assert.deepEqual(run(true), run(false));
 console.log(
   "Wrapping narrowing retained live vector assignments and rejected saturating or mismatched halves.",
 );
+
+function packed(mode) {
+  const m = new b.Module();
+  m.setFeatures(b.Features.SIMD128);
+  m.setMemory(1, 1, "memory");
+  const ptr = index => m.local.get(index, b.i32);
+  const local = () => m.local.get(3, b.v128);
+  for (const width of [16, 32]) {
+    const wide = width === 32 ? m.i32x4 : m.i16x8;
+    const narrow = width === 32 ? m.i16x8.narrow_i32x4_u : m.i8x16.narrow_i16x8_u;
+    const limit = 2 ** (width / 2);
+    const masked = (p, mask) => m.v128.and(m.v128.load(0, 1, ptr(p)), wide.splat(m.i32.const(mask)));
+    for (const repeat of [false, true]) {
+      const name = `pack${width}_${repeat}`;
+      const low = m.local.tee(3, masked(1, limit - 1), b.v128);
+      const high = repeat ? local() : wide.shr_u(masked(2, limit * 4 - 1), m.i32.const(2));
+      const value = narrow(low, high);
+      const result = mode ? packBoundedNarrow(m, value, mode === "swizzle") : value;
+      if (mode) assert.equal(b.getExpressionId(result),
+        repeat && mode === "swizzle" ? b.BinaryId : b.SIMDShuffleId);
+      m.addFunction(name, b.createType([b.i32, b.i32, b.i32]), b.none, [b.v128], m.block(null, [
+        m.v128.store(0, 1, ptr(0), result),
+        m.v128.store(16, 1, ptr(0), local()),
+      ]));
+      m.addFunctionExport(name, name);
+    }
+    const tooWide = narrow(masked(1, limit - 1), masked(2, limit));
+    assert.equal(packBoundedNarrow(m, tooWide, false), tooWide);
+  }
+  assert.ok(m.validate());
+  const api = new WebAssembly.Instance(new WebAssembly.Module(m.emitBinary())).exports;
+  m.dispose();
+  return api;
+}
+const [plainPack, ...packs] = [null, "shuffle", "swizzle"].map(packed);
+for (const name of Object.keys(plainPack).filter(key => key.startsWith("pack"))) {
+  for (const [dst, left, right] of [[7, 9, 33], [31, 3, 39], [7, 2, 65533], [65516, 9, 33]]) {
+    function snapshot(api) {
+      const bytes = new Uint8Array(api.memory.buffer);
+      for (let i = 0; i < 96; i++) bytes[i] = bytes[65535 - i] = (i * 37 + 21) & 255;
+      let trap = false;
+      try {
+        api[name](dst, left, right);
+      } catch (error) {
+        assert.ok(error instanceof WebAssembly.RuntimeError);
+        trap = true;
+      }
+      return [trap, bytes.slice(0, 96), bytes.slice(-96)];
+    }
+    const expected = snapshot(plainPack);
+    for (const api of packs) assert.deepEqual(snapshot(api), expected, name);
+  }
+}
+console.log("Bounded packing matched independent and repeated lanes, live writes, overlap and traps.");

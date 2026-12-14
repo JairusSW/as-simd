@@ -2,6 +2,52 @@ import b from "assemblyscript/binaryen";
 import { integerSplat } from "./integer-splat.js";
 import { LocalReadCounts } from "./mixed-lanes.js";
 import { narrowRightShift } from "./narrow-shift.js";
+export function packBoundedNarrow(m, expr, swizzle) {
+    const narrow = b.getExpressionInfo(expr);
+    const width = narrow.op === b.NarrowUVecI32x4ToVecI16x8 ? 32 :
+        narrow.op === b.NarrowUVecI16x8ToVecI8x16 ? 16 : 0;
+    if (!width)
+        return expr;
+    const logicalShift = width === 32 ? b.ShrUVecI32x4 : b.ShrUVecI16x8;
+    const fits = (value, bits, depth) => {
+        if (bits >= width)
+            return true;
+        if (!depth)
+            return false;
+        const n = b.getExpressionInfo(value);
+        if (n.id === b.LocalSetId && n.isTee)
+            return fits(n.value, bits, depth - 1);
+        if (n.id === b.SIMDShiftId) {
+            const shift = n;
+            if (shift.op !== logicalShift)
+                return false;
+            const distance = b.getExpressionInfo(shift.shift);
+            return distance.id === b.ConstId && typeof distance.value === "number" &&
+                fits(shift.vec, bits + (distance.value & (width - 1)), depth - 1);
+        }
+        const limit = 2 ** bits;
+        if (n.id === b.BinaryId) {
+            const { op, left, right } = n;
+            if (op === b.OrVec128 || op === b.XorVec128)
+                return fits(left, bits, depth - 1) && fits(right, bits, depth - 1);
+            if (op === b.AndVec128)
+                return (integerSplat(m, left, width) ?? limit) < limit ||
+                    (integerSplat(m, right, width) ?? limit) < limit;
+        }
+        return (integerSplat(m, value, width) ?? limit) < limit;
+    };
+    const { left, right } = narrow;
+    const a = b.getExpressionInfo(left);
+    const c = b.getExpressionInfo(right);
+    const repeated = c.id === b.LocalGetId && a.index === c.index &&
+        (a.id === b.LocalGetId || a.id === b.LocalSetId && a.isTee);
+    if (!fits(left, width / 2, 12) || !repeated && !fits(right, width / 2, 12))
+        return expr;
+    const single = repeated && swizzle;
+    const bytes = width / 16;
+    const indices = Array.from({ length: 16 }, (_, at) => (single ? 0 : (at & 8) * 2) + 2 * (at % 8 - at % bytes) + at % bytes);
+    return single ? m.i8x16.swizzle(left, m.v128.const(indices)) : m.i8x16.shuffle(left, right, indices);
+}
 function pureAddress(expr, remaining = 12) {
     if (!remaining)
         return false;

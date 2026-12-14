@@ -14,7 +14,7 @@ import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
-import { fuseWrappingNarrow } from "./wrapping-narrow.js";
+import { fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
@@ -201,6 +201,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly laneClamp = process.env["AS_SIMD_LANE_CLAMP"] !== "0";
   private readonly saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
   private readonly wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
+  private readonly narrowPack = process.env["AS_SIMD_NARROW_PACK"];
   private readonly sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
   private readonly narrowShifts =
     (process.env["AS_SIMD_BYTE_LANE_SHIFTS"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
@@ -445,6 +446,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         if (rewritten !== expr) break;
         if (this.wrappingNarrow)
           rewritten = fuseWrappingNarrow(this.module, expr, this.currentFunction);
+        if (rewritten !== expr) break;
+        if (this.narrowPack === "shuffle" || this.narrowPack === "swizzle")
+          rewritten = packBoundedNarrow(this.module, expr, this.narrowPack === "swizzle");
         if (rewritten !== expr) break;
         if (this.relaxSwizzles) rewritten = boundedSwizzle(this.module, expr);
         if (rewritten !== expr) break;

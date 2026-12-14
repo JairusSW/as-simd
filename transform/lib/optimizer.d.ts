@@ -71,6 +71,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly laneClamp;
     private readonly saturatingGain;
     private readonly wrappingNarrow;
+    private readonly narrowPack;
     private readonly sharedByteThreshold;
     private readonly narrowShifts;
     private readonly thresholds;

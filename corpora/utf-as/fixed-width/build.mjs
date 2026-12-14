@@ -109,7 +109,7 @@ const variants = new Map([
   ["ascii-long", source.replace(before, ascii(true) + before)],
   ["ascii-head", source.replace(before, ascii(false) + before)],
 ]);
-function compile(entry, profile, transform, fixed = "0", supplementary = "0", continuation = "0", decodeDispatch = "0") {
+function compile(entry, profile, transform, fixed = "0", supplementary = "0", continuation = "0", decodeDispatch = "0", narrowPack) {
   const args = [entry, "--config", "none", "--enable", "simd", "--exportRuntime", "-O3",
     ...(transform ? ["--transform", "as-simd"] : []), "-o", profileDir + "/" + profile + ".wasm"];
   execFileSync(root + "/node_modules/.bin/asc", args, { cwd: dir, stdio: "inherit", env: {
@@ -118,6 +118,7 @@ function compile(entry, profile, transform, fixed = "0", supplementary = "0", co
     AS_SIMD_UTF_FIXED_WIDTH: fixed,
     AS_SIMD_UTF_DECODE_DISPATCH: decodeDispatch,
     ...(continuation === "default" ? {} : { AS_SIMD_UTF_CONTINUATION: continuation }),
+    ...(narrowPack === undefined ? {} : { AS_SIMD_NARROW_PACK: narrowPack }),
   } });
 }
 if (!selected.length || selected.includes("plain")) compile("installed.ts", "plain", false);
@@ -164,6 +165,18 @@ for (const profile of decodePairProfiles) {
 const decodeTableProfiles = ["table-compact", "table-shared"];
 for (const profile of decodeTableProfiles) {
   if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", "default", profile);
+}
+const narrowProfiles = [["narrow-control", "0"], ["narrow-shuffle", "shuffle"], ["narrow-swizzle", "swizzle"]];
+for (const [profile, mode] of narrowProfiles) {
+  if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", "default", "0", mode);
+}
+if (selected.includes("narrow-test")) {
+  writeFileSync(dir + "/narrow-observe.ts", prefix +
+    'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
+  for (const [profile, mode] of narrowProfiles)
+    compile("narrow-observe.ts", "observe-" + profile, true, "0", "default", "default", "0", mode);
+  execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir,
+    ...narrowProfiles.map(([name]) => name)], { stdio: "inherit" });
 }
 if (selected.includes("pair-test")) {
   writeFileSync(dir + "/pair-observe.ts", prefix +

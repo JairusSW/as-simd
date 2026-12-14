@@ -331,6 +331,62 @@ as the candidates. For the table capture use
 `table-compact table-shared`. Extract either archive and give
 `report.mjs` the resulting directory.
 
+## Packing bounded lanes without saturation
+
+`AS_SIMD_NARROW_PACK=shuffle` rewrites unsigned narrowing when bit masks
+and logical shifts prove every wide lane fits the destination. It
+packs the low bytes from both operands directly. `swizzle` uses a
+one-input lookup for repeated operands. The rule applies to 32-bit lanes
+narrowed to 16 bits and 16-bit lanes narrowed to 8 bits. It preserves
+ordered evaluation of both operands, including live assignments and
+potentially trapping loads. Both forms remain opt-in.
+
+In utf-as v0.4.0, the optimizer replaces two narrowing sites in the
+mixed-width UTF-8 decoder. The ARM64 capture compares stock utf-as and
+both packing forms with the current as-simd decoder. Across three JSON
+and four HTML documents, the geometric means relative to as-simd were:
+
+| Runtime | Shuffle | Swizzle |
+| --- | ---: | ---: |
+| V8 | 1.009× | 0.997× |
+| JavaScriptCore | 1.010× | 0.996× |
+| Wago | 0.994× | 0.986× |
+
+V8's Russian HTML decode rose from 4,095 to 4,570 MiB/s with the shuffle,
+with gains of 7% and 16% in the two orders. Dense three-byte text slowed
+11% on V8 and 15% on Wago with that same form. The December 13 capture
+ran on M4 Max on AC power with a background VM and indexing activity.
+The exact-output checker covers every valid three-byte code point,
+mutated bytes and lookup tables, overlapping memory, bounds traps, and
+partial writes. Wago separately matched Go on the complete benchmark
+inputs. [Raw samples](bounded-packing-arm64.tar.gz),
+[MiB/s for all inputs](bounded-packing-arm64.txt).
+
+Use AssemblyScript 0.28.20 and utf-as `ed2a0b277ac90850c644b6d5f99c4f6c139a0345`.
+
+```sh
+npm run build:transform
+for engine in v8 jsc wago; do
+  node corpora/utf-as/fixed-width/build.mjs arm64 "$engine" \
+    plain narrow-control narrow-shuffle narrow-swizzle
+done
+node corpora/utf-as/fixed-width/build.mjs arm64 v8 narrow-test
+root=build/utf-fixed-width/narrow-pack
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/utf-as/threshold/wago.go
+json=../json-as/assembly/__benches__/payloads
+wiki=../utf-as/assembly/__benches__/fixtures/simdutf
+export UTF_FIXED_BASELINE=narrow-control
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: bounded narrowing' -- \
+  sh corpora/utf-as/fixed-width/measure-two.sh arm64 "$json" "$wiki" \
+  "$root/results" "$root/wago-build/wago" plain narrow-shuffle narrow-swizzle
+for suite in text files wiki; do
+  inputs="$json"
+  if [ "$suite" = wiki ]; then inputs="$wiki"; fi
+  node corpora/utf-as/fixed-width/report.mjs arm64 "$suite" "$inputs" "$root/results" '' \
+    plain narrow-shuffle narrow-swizzle
+done
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20 and utf-as revision
