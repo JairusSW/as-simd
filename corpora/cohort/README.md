@@ -11,6 +11,36 @@ module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
 
+## ARM64 correctness and code identity at `0fe8c6e4`
+
+The tuned and portable builds passed all 24 output comparisons on V8,
+JavaScriptCore, and Wago. The JavaScript checks cover tails, unaligned
+pointers, and overlapping spans. Wago checked 64 KiB and 1 MiB inputs.
+All SIMD-free builds passed feature validation with SIMD disabled.
+
+Every portable-profile binary and the tuned V8 native binary matched
+the direct-SWAR comparison below byte for byte. The tuned JavaScriptCore
+native binary changed the directly exported RAID parity body. The tuned
+Wago native binary matched the later end-relative tile capture byte for
+byte, including the plain and handwritten controls. Its archived 1 MiB
+run reached 1.5× plain SIMD on 21 of 24 programs. PCM mix reached 1.453×,
+PCM residual 1.495×, and RAID parity 1.379×. The timing receipts in this
+comparison retain their original runtime revisions.
+[Checked hashes and export bodies](results/code-identity-0fe8c6e4) ·
+[Wago tile capture](../bitmap/results/arm64-end-tiles.tar.gz).
+
+Use the build commands in the next section at both revisions and set
+`out` to a distinct directory for each. Then compare the two directories.
+The identity check validates the module hashes and lists the directly
+exported bodies that changed.
+
+```sh
+node corpora/cohort/compare-builds.mjs "$before/tuned" "$after/tuned" \
+  corpora/cohort/results/direct-swar-cd5c773b/arm64/tuned-manifest.json
+node corpora/cohort/compare-builds.mjs "$before/portable" "$after/portable" \
+  corpora/cohort/results/direct-swar-cd5c773b/arm64/default-manifest.json
+```
+
 ## Direct SIMD-free comparisons at `cd5c773b`
 
 The current ARM64 sweep compares default and runtime-tuned builds at
