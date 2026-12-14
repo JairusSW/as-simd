@@ -182,6 +182,8 @@ export { v128_swar as lane } from "./fallback";
 export namespace FloatOps {
   @inline export function minLane<T>(a: T, b: T): T { return min<T>(a, b); }
   @inline export function maxLane<T>(a: T, b: T): T { return max<T>(a, b); }
+  @inline export function pminLane<T>(a: T, b: T): T { return select<T>(b, a, b < a); }
+  @inline export function pmaxLane<T>(a: T, b: T): T { return select<T>(b, a, b > a); }
   @inline export function absLane<T>(a: T): T { return abs<T>(a); }
   @inline export function sqrtLane<T>(a: T): T { return sqrt<T>(a); }
   @inline export function ceilLane<T>(a: T): T { return ceil<T>(a); }

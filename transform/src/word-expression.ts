@@ -703,8 +703,14 @@ export function lowerWordExpressions(
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
   const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
   let streamFloatUnary = allowStream && [2, 4, 8].includes(floatUnaryWidth);
+  const floatBinaryOption = process.env["AS_SIMD_WORD_FLOAT_BINARY_STREAM"];
+  const floatBinaryPreset = floatBinaryOption === undefined && streamArm && (engine === "v8" || engine === "wago")
+    ? engine : undefined;
+  const floatBinaryWidth = Number(floatBinaryOption ?? (floatBinaryPreset ? "2" : "0"));
+  let streamFloatBinary = allowStream && [2, 4, 8].includes(floatBinaryWidth);
   const floatMemoryPreset = streamArm && engine === "wago" ? "words" : "direct";
   const pairFloatMemory = (process.env["AS_SIMD_WORD_FLOAT_STREAM_MEMORY"] ?? floatMemoryPreset) === "words";
+  const pairFloatBinaryMemory = (process.env["AS_SIMD_WORD_FLOAT_BINARY_MEMORY"] ?? floatMemoryPreset) === "words";
   let streamWindows = (windowMode === "stream" || pairedWindows || streamDefault) &&
     allowStream;
   let windows = windowMode === "1" || windowMode === "direct" ||
@@ -758,7 +764,8 @@ export function lowerWordExpressions(
         fuseStores = false;
         countWordMaps = false;
       }
-      if ((streamWindows || streamSaturation || streamUnary || streamFloatUnary || streamExtrema || floatDot || binaryMorphology) && (
+      if ((streamWindows || streamSaturation || streamUnary || streamFloatUnary || streamFloatBinary ||
+          streamExtrema || floatDot || binaryMorphology) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           streamMemoryNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
@@ -768,15 +775,19 @@ export function lowerWordExpressions(
         streamSaturation = false;
         streamUnary = false;
         streamFloatUnary = false;
+        streamFloatBinary = false;
         streamExtrema = false;
         floatDot = false;
         binaryMorphology = false;
       }
-      if (streamFloatUnary && (
+      if ((streamFloatUnary || streamFloatBinary) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && floatDotNames.has(node.name.text)) ||
         (node instanceof ImportStatement && (floatDotNames.has(node.namespaceName?.text ?? "") ||
           node.declarations?.some(decl => floatDotNames.has(decl.name.text))))
-      )) streamFloatUnary = false;
+      )) {
+        streamFloatUnary = false;
+        streamFloatBinary = false;
+      }
       if (streamExtrema && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) && ["min", "max"].includes(node.name.text)) ||
         (node instanceof ImportStatement && (["min", "max"].includes(node.namespaceName?.text ?? "") ||
@@ -832,6 +843,7 @@ export function lowerWordExpressions(
   const floatingArithmetic = hasFloatArithmetic(source.text);
   fuseStores &&= speedBuild;
   const populationHelpers = countWordMaps && speedBuild ? wordHelpers(source, ["u32"]) : undefined;
+  const floatStreamHelpers = streamFloatBinary ? wordHelpers(source, ["v128"]) : undefined;
   const inferMapOffsets = speedBuild && (target === "arm64" || fuseStores || countWordMaps);
   const tuneFloat = floatMode === undefined && speedBuild && floatingArithmetic;
   const automaticHelpers = helperMode === undefined && speedBuild && floatingArithmetic &&
@@ -1273,10 +1285,10 @@ export function lowerWordExpressions(
       streamLoops.push(...streamWordExtrema(fn, prefix, extremaMode, extremaHelpers, injected, seen, definitions, statement));
     if (binaryMorphology && statement)
       streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
-    if ((streamUnary || streamFloatUnary) && statement)
+    if ((streamUnary || streamFloatUnary || streamFloatBinary) && statement)
       streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
-        pairFloatMemory, operation,
-        call => laneOperation(call, injected)?.[0], definitions, statement));
+        pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, operation,
+        call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
     const mapStores = fuseStores || mapCounts?.size ? new Map<CallExpression, WordMapStore>() : undefined;
     const useSlot = (local: string, call: CallExpression): Expression =>

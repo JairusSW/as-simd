@@ -394,6 +394,9 @@ func main() {
 		case "float-formats-signal-memory":
 			profiles = []string{"plain", "auto", "direct-store", "direct-memory"}
 			kernels = []string{"quantizeEnvelope32", "gridOverlap64", "pseudoClamp32"}
+		case "float-formats-signal-stream":
+			profiles = []string{"plain", "auto", "direct2", "direct4", "direct8", "words4", "default"}
+			kernels = []string{"quantizeEnvelope32", "gridOverlap64", "pseudoClamp32"}
 		case "three-channel-fingerprint":
 			profiles = []string{"plain", "hand", "control", "index", "vector", "default"}
 			kernels = []string{"threeChannelFingerprint"}

@@ -1,5 +1,6 @@
 type FloatLane = "f32" | "f64";
 export type FloatMemoryMode = "store" | "direct" | "profile";
+export declare const floatBinaryOperators: ReadonlyMap<string, string>;
 export declare function hasFloatArithmetic(source: string): boolean;
 export declare function floatOperation(method: string): {
     type: FloatLane;

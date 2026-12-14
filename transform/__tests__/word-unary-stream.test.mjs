@@ -67,3 +67,39 @@ for (const [fn, bytes, expected] of [
   for (let i = 0; i < lanes; ++i)
     assert.equal(memory[get](dst + i * bytes, true), expected(memory[get](address + i * bytes, true)));
 }
+
+const signal = `${out}/signal.wasm`;
+const signalWat = `${out}/signal.wat`;
+for (const mode of ["direct", "words"]) {
+  execFileSync("node_modules/.bin/asc", ["corpora/float-formats/signal.ts", ...flags.slice(1), "--disable", "simd",
+    "--transform", "./transform", "-o", signal, "-t", signalWat], {
+    env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_WORD_FLOAT_BINARY_STREAM: "4",
+      AS_SIMD_WORD_FLOAT_BINARY_MEMORY: mode },
+  });
+  const loops = readFileSync(signalWat, "utf8").match(/^ *(?:block \S*FloatBinaryStream\d+\S*|\(func \S*FloatBinaryStream\d+ \(param)/gm);
+  assert.equal(loops?.length, 3);
+  const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(signal), {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
+  const src = api.memory.grow(1) * 65536 + 1;
+  const bound = src + 1024;
+  const dst = bound + 1024;
+  const data = new DataView(api.memory.buffer);
+  const codes = [0, 0x80000000, 0x7f800001, 0xffc12345, 0x7f800000, 0xff800000, 1, 0x80000001, 0x3f800000];
+  const count = 21; // Full unrolled groups and a one-vector tail.
+  const expected = [];
+  for (let i = 0; i < count * 4; ++i) {
+    const left = src + 4 * i;
+    const right = bound + 4 * i;
+    data.setUint32(left, codes[i % codes.length], true);
+    data.setUint32(right, codes[Math.floor(i / codes.length) % codes.length], true);
+    const a = data.getFloat32(left, true);
+    const b = data.getFloat32(right, true);
+    const lower = a < 0 ? 0 : a;
+    expected.push(b < lower ? data.getUint32(right, true) : a < 0 ? 0 : data.getUint32(left, true));
+  }
+  api.pseudoClamp32(dst, src, bound, count);
+  for (const [i, want] of expected.entries()) {
+    assert.equal(data.getUint32(dst + 4 * i, true), want, `${mode} pseudo-clamp lane ${i}`);
+  }
+}

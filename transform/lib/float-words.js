@@ -1,4 +1,4 @@
-const binaryOperators = new Map([
+export const floatBinaryOperators = new Map([
     ["add", "+"], ["sub", "-"], ["mul", "*"], ["div", "/"],
 ]);
 const operations = "add|sub|mul|div|min|max|abs|neg|sqrt|ceil|floor|trunc|nearest";
@@ -41,7 +41,7 @@ export class FloatWords {
     }
     evaluate(type, operation, values) {
         const operands = values.map(name => this.lanes(name, type));
-        const operator = binaryOperators.get(operation);
+        const operator = floatBinaryOperators.get(operation);
         return this.write(type, true, i => {
             const args = operands.map(lanes => lanes[i]);
             if (operator)

@@ -347,6 +347,59 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar floating-point memor
 node corpora/float-formats/report.mjs build/float-formats/signal-memory-results arm64 signal-memory
 ```
 
+#### Guarded streams with two floating-point inputs
+
+The SIMD-free transform can batch a loop that advances two input cursors
+and a destination by 16 bytes each iteration. It traces a straight-line
+floating-point expression, including private helpers such as `overlap`
+in [signal.ts](signal.ts). Each lane retains its operation order and
+precision. Pseudo-minimum and pseudo-maximum retain the first operand's
+bits on ties and unordered comparisons. The bulk loop checks both input
+spans, the output span, and forward aliasing. The single-vector fallback
+loads both inputs before storing and tests the last output lane first.
+Shared memory and memory64 use the ordinary lowering.
+
+The ARM64 V8 profile batches pairs of FP32 pseudo-clamp vectors. The Wago
+profile batches pairs of FP64 vectors for maps that round input edges with
+both `ceil` and `floor`. Set `AS_SIMD_WORD_FLOAT_BINARY_STREAM=0` to compare
+with the preceding SIMD-free optimizer. Set it to `2`, `4`, or `8` to try
+that batch width on any supported expression. Set
+`AS_SIMD_WORD_FLOAT_BINARY_MEMORY=words` to pack two FP32 lanes into each
+64-bit load and store, or `direct` for typed lane memory operations.
+
+At 1 MiB per input on the M4 Max, the paired SIMD-free measurements were
+as follows in MiB/s per input.
+
+| Runtime | FP32 pseudo-clamp, previous → default | FP64 grid overlap, previous → default |
+| --- | ---: | ---: |
+| V8 | 6,969 → 9,954 (1.43×) | 19,696 → 19,854 |
+| JavaScriptCore | 7,727 → 7,699 | 19,179 → 19,269 |
+| Wago | 4,226 → 4,206 | 9,032 → 10,208 (1.13×) |
+
+At 64 KiB the selected loops gained 1.50× and 1.13×, respectively.
+Plain SIMD led both selected loops. At 1 MiB it reached 37,050 MiB/s
+for the V8 pseudo-clamp and 18,919 MiB/s for Wago grid overlap.
+The sweep tested three batch widths and paired 64-bit memory. It also
+covered the FP32 envelope quantizer, where even the best improvement was
+small and runtime-specific. The host used AC power with background VM
+and indexing activity. [Verified rates](results/arm64-signal-stream.jsonl),
+[raw samples and host snapshots](results/arm64-signal-stream.tar.gz).
+
+```sh
+npm run build:transform
+arch=$(node -p process.arch)
+for engine in v8 jsc wago; do
+  sh corpora/float-formats/build-signal.sh "$arch" "$engine" stream
+done
+out=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$out/signal-stream-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: two-input floating-point streams' -- \
+  sh corpora/float-formats/measure.sh "$out/signal-stream-wago/wago" signal-stream
+node corpora/float-formats/report.mjs "$out/signal-stream-results" "$arch" signal-stream
+```
+
+#### Standalone cohort gain and bias
+
 For the standalone cohort's `vectorGain` and `vectorBias`, TurboFan goes
 from eight GP/FP transfers per function to zero. The direct build has
 16 static arithmetic instruction sites per function compared with four
