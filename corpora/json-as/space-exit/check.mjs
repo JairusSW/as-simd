@@ -4,9 +4,9 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import binaryen from "assemblyscript/binaryen";
 
-const out = resolve("build/json-space-exit/check");
+const out = resolve(process.env.AS_SIMD_SPACE_EXIT_CHECK_DIR ?? "build/json-space-exit/check");
 const checkout = resolve(process.env.JSON_AS_DIR ?? "../json-as");
-const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
+const revision = process.env.AS_SIMD_JSON_SPACE_REVISION ?? "05a114f0f7223ee59513ea6c56a856933496fa58";
 mkdirSync(out, { recursive: true });
 const sources = execFileSync("git", ["-C", checkout, "ls-tree", "--name-only", revision + ":assembly"],
   { encoding: "utf8" }).trim().split("\n").filter(name => !name.startsWith("__"));

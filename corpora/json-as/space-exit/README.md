@@ -59,3 +59,44 @@ models for both Twitter layouts. The full-module validator accepted
 all three binaries with relaxed SIMD disabled. After wasm-opt, the
 control was 679,115 bytes, the mask profile was 678,936 bytes, and
 the word profile was 678,997 bytes. Throughput is unmeasured.
+
+## Comparison against json-as main at 4bbe5d86
+
+The same indentation matcher passes the focused oracle at json-as
+`4bbe5d86a339419289c652954e5c192b98e537f6`. The full-model comparison
+includes both layouts of Twitter, Canada, and Poet. It pairs the
+plain json-as build with the as-simd control and both indentation
+schedules. Separate pairs against the control isolate the
+indentation rewrite. Wago runs all four variants in each order.
+
+```sh
+npm run build:transform
+export AS_SIMD_JSON_SPACE_REVISION=4bbe5d86a339419289c652954e5c192b98e537f6
+export AS_SIMD_SPACE_EXIT_DIR=build/json-space-exit-current
+source_dir=$(cd ../json-as && pwd)
+mkdir -p "$AS_SIMD_SPACE_EXIT_DIR/upstream"
+git -C "$source_dir" archive "$AS_SIMD_JSON_SPACE_REVISION" assembly bench lib transform package.json |
+  tar -x -C "$AS_SIMD_SPACE_EXIT_DIR/upstream"
+ln -sfn "$source_dir/node_modules" "$AS_SIMD_SPACE_EXIT_DIR/upstream/node_modules"
+AS_SIMD_SPACE_EXIT_CHECK_DIR="$AS_SIMD_SPACE_EXIT_DIR/check" node corpora/json-as/space-exit/check.mjs
+AS_SIMD_CLASSIC_SOURCE_DIR="$AS_SIMD_SPACE_EXIT_DIR" AS_SIMD_SPACE_EXIT_MAIN=1 \
+  sh corpora/json-as/space-exit/build.sh twitter canada poet
+```
+
+Use the [Classic Wago runner](../classic#reproduction) at revision
+`40aa8e2f4d6be40040bc2dca142cf85482c389a0`. The measurement
+driver sets the same alternate code-generation flags as the Classic
+correctness follow-up.
+
+```sh
+results="$AS_SIMD_SPACE_EXIT_DIR/results"
+sh corpora/json-as/space-exit/measure.sh "$results" "$WAGO_RUNNER" check
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: JSON indentation on Classic models' -- \
+  sh corpora/json-as/space-exit/measure.sh "$results" "$WAGO_RUNNER"
+export AS_SIMD_CLASSIC_DIR="$AS_SIMD_SPACE_EXIT_DIR"
+export AS_SIMD_CLASSIC_WAGO_REVISION=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+for pair in native-0 native-mask native-word 0-mask 0-word; do
+  node corpora/json-as/report-classic.mjs "$results" "$pair"
+done
+```

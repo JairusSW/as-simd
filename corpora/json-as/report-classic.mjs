@@ -4,12 +4,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [receipts] = process.argv.slice(2);
+const [receipts, spacePair] = process.argv.slice(2);
 assert.ok(receipts);
 const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const wagoRevision = process.env.AS_SIMD_CLASSIC_WAGO_REVISION ?? "227dfd64ddb3760ae8547eb69a27da38c6cd8676";
 const engines = (process.env.AS_SIMD_CLASSIC_ENGINES ?? "v8 jsc wago").trim().split(/\s+/);
 const matched = process.env.AS_SIMD_CLASSIC_MATCHED === "1";
+if (spacePair) assert.ok(["native-0", "native-mask", "native-word", "0-mask", "0-word"].includes(spacePair), spacePair);
 assert.ok(engines.every(engine => ["v8", "jsc", "wago"].includes(engine)) && new Set(engines).size === engines.length);
 const railIRDisabled = process.env.WAGO_RAILIR_DISABLE === "1";
 const arm64X8PinDisabled = process.env.WAGO_ARM64_NO_X8PIN === "1";
@@ -23,18 +24,21 @@ const median = values => {
   return values.toSorted((a, b) => a - b)[4];
 };
 const read = (fixture, engine, order) => {
-  const path = join(receipts, `${fixture}-${engine}-${order}.jsonl`);
+  const pair = spacePair && engine !== "wago" ? `-${spacePair}` : "";
+  const path = join(receipts, `${fixture}-${engine}${pair}-${order}.jsonl`);
   const bytes = existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(path + ".gz"));
   return bytes.toString("utf8").trim().split("\n").map(JSON.parse);
 };
 for (const { name, layouts } of corpora) {
+  if (spacePair && !["twitter", "canada", "poet"].includes(name)) continue;
   for (const layout of layouts) {
     const fixture = name + "." + layout;
     const input = join(upstream, "assembly/__benches__/payloads", fixture + ".json");
     const bytes = readFileSync(input).length;
     const inputSha256 = digest(input);
     for (const engine of engines) {
-      const profiles = [matched ? "control-" + engine : "native", "classic-" + engine];
+      const profiles = spacePair ? spacePair.split("-").map(mode => mode === "native" ? mode : `space-${mode}-${engine}`) :
+        [matched ? "control-" + engine : "native", "classic-" + engine];
       const modules = profiles.map(profile => digest(join(root, "models", name + "-" + profile + ".wasm")));
       if (engine === "wago" && ["forward", "reverse"].some(order =>
         existsSync(join(receipts, `${fixture}-wago-${order}.error`)))) {
@@ -42,12 +46,13 @@ for (const { name, layouts } of corpora) {
         continue;
       }
       const captures = ["forward", "reverse"].map(order => read(fixture, engine, order));
-      for (const rows of captures) assert.equal(rows.length, engine === "wago" ? 6 : 3);
+      for (const rows of captures) assert.equal(rows.length, engine === "wago" ? (spacePair ? 12 : 6) : 3);
       for (const phase of ["parse", "serialize", "validate"]) {
         let calls;
         let arch;
         const times = captures.map((capture, index) => {
-          const rows = capture.filter(row => row.phase === phase);
+          const rows = capture.filter(row => row.phase === phase &&
+            (!spacePair || engine !== "wago" || profiles.includes(row.profile)));
           for (const row of rows) {
             assert.equal(row.inputSha256, inputSha256);
             calls ??= row.calls;
@@ -79,7 +84,8 @@ for (const { name, layouts } of corpora) {
         });
         const [main, candidate] = [0, 1].map(i => calls * bytes * 1000 / (1048576 * Math.sqrt(times[0][i] * times[1][i])));
         console.log(JSON.stringify({ arch, engine, fixture, phase, main, candidate, speedup: candidate / main,
-          ...(matched ? { baselineProfile: profiles[0] } : {}),
+          ...(matched || spacePair ? { baselineProfile: profiles[0] } : {}),
+          ...(spacePair ? { candidateProfile: profiles[1] } : {}),
           identical: modules[0] === modules[1], ...(engine === "wago" && codegen ? { codegen } : {}) }));
       }
     }
