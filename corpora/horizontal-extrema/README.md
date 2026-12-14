@@ -66,3 +66,63 @@ node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results"
 
 Extract the raw archive and pass its `results` directory to the reporter
 to replay the capture against rebuilt modules.
+
+## SIMD-free reductions in GP registers
+
+The SIMD-free optimizer recognizes the same counted AssemblyScript
+reductions in a local helper or directly in the loop body. On the ARM64
+speed profiles, it uses two independent sets of packed 8- or 16-bit
+extrema and scalar 32-bit extrema for depth values. The loop reads each
+vector in source order and combines the original scalar seed only after
+reading the input. The source cursor and the postdecrement counter retain
+their values on exit. The pass skips shared memory and loops that publish
+intermediate results.
+
+The previous SIMD-free lowering allocated a temporary vector object
+and extracted each lane on every iteration. The new path is
+allocation-free. It preserves the original memory trap behavior by
+forming each vector's wrapping base before loading its words.
+
+At 1 MiB on M4 Max, rates in MiB/s and ratios to the previous SIMD-free
+optimizer were as follows. JavaScript used independent two-order pairs
+and Wago rotated the builds. The capture ran on AC with background VM
+and indexing activity.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Unsigned 32-bit depth minimum | 15,515 (32.86×) | 26,648 (45.06×) | 13,667 (36.22×) |
+| Signed 16-bit PCM peak | 12,316 (34.40×) | 12,420 (29.88×) | 11,577 (38.70×) |
+| Unsigned byte luminance maximum | 12,249 (46.62×) | 12,192 (48.28×) | 11,664 (57.16×) |
+
+The selected path reached 1.74–3.75× handwritten GP throughput across
+the nine 1 MiB comparisons. Compared with the plain SIMD loop that
+extracts each lane, byte luminance reached 3.27× on V8, 2.31× on
+JavaScriptCore, and 3.15× on Wago. The optimized native SIMD schedules
+above still lead at 1 MiB.
+[Module hashes, raw samples, and per-kernel comparisons](swar-results/arm64).
+
+Set `AS_SIMD_WORD_HORIZONTAL_EXTREMA=0` to restore the previous fallback.
+The corpus also compares a guarded one-bank schedule (`packed`), a
+guarded two-bank schedule (`banks`), a guarded hybrid (`scalar32`),
+and two allocation-free forms (`direct` and `direct32`). The default
+reproduces the measured `direct32` Wasm byte for byte on V8,
+JavaScriptCore, and Wago. The build validates the SIMD-free Wasm with
+SIMD features disabled and checks the direct variants against native
+SIMD on overlap and trap cases. The CI suite also checks the live cursor
+case and compares shared-memory code with the optimization disabled.
+
+```sh
+npm run build:transform
+root=build/horizontal-extrema-swar
+input=build/twitter.min.json
+sh corpora/horizontal-extrema/swar.sh arm64 build
+sh corpora/horizontal-extrema/swar.sh arm64 verify-default
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+sh corpora/horizontal-extrema/swar.sh arm64 check "$input" "$root/wago-build/wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: packed GP horizontal extrema' -- \
+  sh corpora/horizontal-extrema/swar.sh arm64 measure "$input" "$root/wago-build/wago"
+node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results"
+```
+
+For archive replay, extract `samples.tar.gz` and pass the extracted
+`results` directory to the same reporter.
