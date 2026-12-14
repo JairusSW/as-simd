@@ -1226,3 +1226,67 @@ node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" binary-c
 
 Extract the archived samples and pass the extracted directory as
 `"$out"` to replay the report against the rebuilt modules.
+
+### ARM64 Wago single-input load pipeline
+
+The default schedules 64-byte groups for one-operation maps once the input
+reaches 64 KiB and both effective buffer addresses are 16-byte aligned.
+It loads the first pair of the next group before retiring the current
+group's final pair. The compiler checks full spans and forward-safe
+overlap before moving those loads, and drains the final group without a
+lookahead. The original loop handles the tail and unsafe spans. Existing
+in-place fixed-point paths precede this schedule.
+
+The six changed programs are PCM magnitude, luminance adjustment,
+image thresholding, floating-point gain and bias, and complex conjugation.
+The final build matches native SIMD for shifted aliases, threshold-sized
+spans, partial groups, and trap prefixes. The Wago default is byte-identical
+to explicitly selecting `AS_SIMD_UNARY_STREAM_SCHEDULE=pipe4`. Setting it
+to `0` produces the previous Wago module byte-for-byte. The V8 and
+JavaScriptCore defaults are also byte-identical to their previous builds.
+
+Rates are geometric mean input MiB/s across the six maps on M4 Max.
+
+| Buffer addresses | Input size | Plain SIMD | Handwritten SIMD | Previous transform | New default | Gain vs. previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Aligned | 64 KiB | 23,974 | 31,970 | 35,245 | 47,814 | 1.36× |
+| Aligned | 1 MiB | 26,535 | 37,303 | 42,603 | 54,922 | 1.29× |
+| One byte misaligned | 64 KiB | 23,080 | 30,694 | 34,471 | 34,372 | 1.00× |
+| One byte misaligned | 1 MiB | 25,743 | 35,692 | 39,134 | 39,227 | 1.00× |
+
+At 1 MiB aligned, the six maps reached 2.04–2.09× plain SIMD. The
+full cohort reached 42,833 MiB/s, 3.14× plain SIMD and 6.3% above the
+previous Wago transform. Twenty-three of 24 programs met 1.5× plain
+SIMD, and all 24 met or exceeded handwritten SIMD. RAID parity reached
+1.43× plain SIMD. At one-byte misalignment, 15 of 24 met 1.5× plain SIMD.
+The geometric mean for the six maps stayed within 0.3% of the previous
+transform at 16 KiB in both address phases.
+
+The aligned schedule sweep at `f69383e1` compared end-relative pairs
+with four- and eight-vector pipelines. The four-vector pipeline measured
+0.87× the previous V8 default and 0.99× the previous JavaScriptCore default
+at 1 MiB. On Wago, the first default at `07b71932` let unaligned spans
+enter the pipeline and reached 0.29× its previous 64 KiB throughput.
+The 16-byte alignment guard at `2a357933` restored that throughput.
+Both captures record background desktop and VM activity on AC power.
+[Aligned schedule sweep](results/arm64-unary-pipeline-sweep.tar.gz),
+[default comparisons and host snapshots](results/arm64-wago-unary-pipeline.tar.gz).
+
+```sh
+npm run build:transform
+root=build/unary-pipeline-aligned
+input=build/twitter.min.json
+export AS_SIMD_COHORT_DIR="$root/arm64"
+export AS_SIMD_COHORT_ROUND_BYTES=16777216 AS_SIMD_COHORT_ALTERNATIVES=unary-control-wago
+node corpora/cohort/build-unary-pipeline.mjs selected
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ARM64 Wago unary pipeline' -- sh -eu -c '
+  for phase in 0 1; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    sh corpora/cohort/measure.sh arm64 "$1" "$2/results/phase-$phase" wago "$2/wago-build/wago" 16384 65536 1048576
+  done
+' sh "$input" "$root"
+for phase in 0 1; do
+  AS_SIMD_BUFFER_PHASE="$phase" node corpora/cohort/report.mjs arm64 "$input" "$root/results/phase-$phase" wago 16384 65536 1048576
+done
+```
