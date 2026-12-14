@@ -149,12 +149,14 @@ function operation(expr: Expression): string | undefined {
   return undefined;
 }
 
-function splitConditionalWordStores(fn: FunctionDeclaration, prefix: string, lane: LaneCall): void {
+function splitConditionalWordStores(fn: FunctionDeclaration, prefix: string, lane: LaneCall,
+  helpers?: ReadonlyMap<string, WordHelper>): void {
   let addresses = 0;
   const vectorCall = (expr: Expression): boolean => {
     if (!(expr instanceof CallExpression)) return false;
     const op = operation(expr);
-    return op === "load" || operations.has(op ?? "") || !!lane(expr);
+    return op === "load" || operations.has(op ?? "") || !!lane(expr) ||
+      (expr.expression instanceof IdentifierExpression && !!helpers?.has(expr.expression.text));
   };
   walk(fn.body!, node => {
     if (!(node instanceof BlockStatement)) return;
@@ -935,9 +937,10 @@ export function lowerWordExpressions(
   const tuneFloat = floatMode === undefined && speedBuild && floatingArithmetic;
   const automaticHelpers = helperMode === undefined && speedBuild && floatingArithmetic &&
     process.env["AS_SIMD_WORD_VALUES"] !== "0";
+  const helperAliases = process.env["AS_SIMD_WORD_HELPER_BRANCHES"] === "0" ? undefined : globalAliases;
   let vectorHelpers = (standaloneValues && (helperMode === "1" ||
     (packedStateDefaults && helperMode === undefined))) || automaticHelpers
-    ? wordHelpers(source, ["v128"]) : undefined;
+    ? wordHelpers(source, ["v128"], helperAliases) : undefined;
   let automaticWordStores = false;
   let fusedWordMapCount = false;
   const wordConstants = new Map<string, IntegerLiteralExpression>();
@@ -1135,7 +1138,7 @@ export function lowerWordExpressions(
     }
     if (folded.size && helperMode !== "0" && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
       vectorHelpers ??= new Map();
-      for (const [name, helper] of wordHelpers(source, ["v128"]))
+      for (const [name, helper] of wordHelpers(source, ["v128"], helperAliases))
         if (folded.has(name)) vectorHelpers.set(name, helper);
     }
   }
@@ -1155,7 +1158,7 @@ export function lowerWordExpressions(
   const splitConditionalLocals = !observableScratch && !!statement && speedBuild &&
     source.text.includes("?") && localsMode !== "0" && process.env["AS_SIMD_WORD_CONDITIONAL_LOCALS"] !== "0";
   for (const fn of functions) {
-    if (splitConditionalStores) splitConditionalWordStores(fn, prefix, laneCall);
+    if (splitConditionalStores) splitConditionalWordStores(fn, prefix, laneCall, vectorHelpers);
     if (foldSaturatedThreshold) foldWordSaturatedThresholds(fn, laneMethod);
     if (foldSaturatedBias) foldWordSaturatedBiases(fn, laneMethod);
     if (foldNibblePopcount)
@@ -2219,8 +2222,11 @@ export function lowerWordExpressions(
           }
           if (scalar) {
             const literal = expr.args[0];
-            const globalWord = method === "splat<i64>" && literal instanceof IdentifierExpression &&
-              unshadowed(literal, bindings) ? wordConstants.get(literal.text) : undefined;
+            const word = literal instanceof CallExpression && literal.expression instanceof IdentifierExpression &&
+              (literal.expression.text === "i64" || literal.expression.text === "u64") &&
+              literal.args.length === 1 && !literal.typeArguments?.length ? literal.args[0] : literal;
+            const globalWord = method === "splat<i64>" && word instanceof IdentifierExpression &&
+              unshadowed(word, bindings) ? wordConstants.get(word.text) : undefined;
             const halfword = !bindings && halfwordScalars && method === "splat<i16>" &&
               literal instanceof IdentifierExpression && halfwords.get(literal.text);
             const localHalfword = halfword && literal.range.start >= halfword.declared.range.end &&

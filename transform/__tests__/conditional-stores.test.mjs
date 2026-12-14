@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import binaryen from "assemblyscript/binaryen";
+import { allocationCounter } from "../../corpora/allocation-counter.mjs";
 
 const dir = "build/conditional-store-tests";
 mkdirSync(dir, { recursive: true });
@@ -108,32 +108,16 @@ const snapshots = exports.map(api => {
 for (const outputs of snapshots.slice(1)) assert.deepEqual(outputs, snapshots[0]);
 
 for (const name of ["prior", "packed"]) {
-  const module = binaryen.readBinary(readFileSync(dir + "/" + name + ".wasm"));
-  try {
-    module.setFeatures(binaryen.Features.All);
-    const allocator = module.getFunction(binaryen.getExportInfo(module.getExport("__new")).value);
-    const { body } = binaryen.getFunctionInfo(allocator);
-    module.addGlobal("allocations", binaryen.i64, true, module.i64.const(0n));
-    module.addGlobalExport("allocations", "allocations");
-    const add = module.i64.add(module.global.get("allocations", binaryen.i64), module.i64.const(1n));
-    const increment = module.global.set("allocations", add);
-    binaryen._BinaryenFunctionSetBody(allocator, module.block(null, [increment, body], binaryen.i32));
-    assert.ok(module.validate());
-    const { instance: { exports: api } } = await WebAssembly.instantiate(module.emitBinary(), {
-      env: { abort() { throw Error("abort"); } },
-    });
-    const bytes = 65536;
-    const start = api.__pin(api.__new(bytes * 3, 1));
-    for (const gate of kernels) {
-      const before = api.allocations.value;
-      api[gate](start + bytes * 2, start, start + bytes, bytes / 16);
-      const count = api.allocations.value - before;
-      if (name === "packed") assert.equal(count, 0n, gate);
-      else assert.ok(count > 0n, gate);
-      console.log(`${name} ${gate} allocated ${count} objects per 64 KiB.`);
-    }
-  } finally {
-    module.dispose();
+  const api = await allocationCounter(dir + "/" + name + ".wasm");
+  const bytes = 65536;
+  const start = api.__pin(api.__new(bytes * 3, 1));
+  for (const gate of kernels) {
+    const before = api.allocations.value;
+    api[gate](start + bytes * 2, start, start + bytes, bytes / 16);
+    const count = api.allocations.value - before;
+    if (name === "packed") assert.equal(count, 0n, gate);
+    else assert.ok(count > 0n, gate);
+    console.log(`${name} ${gate} allocated ${count} objects per 64 KiB.`);
   }
 }
 console.log("Conditional stores preserve lazy loads, address order, offsets, overlap and traps.");
