@@ -1,0 +1,36 @@
+Measured as-simd 9796be1e02393d9b6b988c3dc5c9611ff37bd34e
+Selected as-simd 7625eefe96242c2ab96995bf40411b6b1300f94f
+Wago 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+Version 0.28.20
+v26.4.0
+1.4.0
+Apple M4 Max, AC power, powermode 2, 2026-12-14 06:42:30 to 06:42:37 UTC.
+Virtualization used 85.9% CPU before capture and 69.2% at the end. Spotlight indexing was active.
+5b22b03a00e05f2cd377424e9b836ca722daaa24351b8775aca18dd80905c4f4  build/binary-morphology/input.bin
+3b31add2341d9429d13b01390c708a809fdf5c02dc56706659e35e283df92c43  build/binary-morphology/arm64-jsc/control.wasm
+cb2b1acc2e1374533f9135bfebb1c6c29458c29f637d07d9dcc2bc115527c989  build/binary-morphology/arm64-jsc/default.wasm
+cb2b1acc2e1374533f9135bfebb1c6c29458c29f637d07d9dcc2bc115527c989  build/binary-morphology/arm64-jsc/four.wasm
+89300c4f122faa74f9625710b583457812f09ae066ae08fceab425c69583a6de  build/binary-morphology/arm64-jsc/hand.wasm
+c7cff28a66b70b7665ed694bb3554c804691ea23d96f4a3c409b93231f6ab647  build/binary-morphology/arm64-jsc/native.wasm
+d4b5ec8257525861e5316379265446f3ccdfc59383422cbd954d147d3734a0dd  build/binary-morphology/arm64-jsc/one.wasm
+ee8ebfbe73c8d5bab1ba493585e343c9daee5d2e8dddc29c97ee5a3e699c8420  build/binary-morphology/arm64-jsc/shared-control.wasm
+ee8ebfbe73c8d5bab1ba493585e343c9daee5d2e8dddc29c97ee5a3e699c8420  build/binary-morphology/arm64-jsc/shared-two.wasm
+c1cf2d075753ae621d4972ce652c9d2d242d987aeb86d52c5b99ac2d9039aa21  build/binary-morphology/arm64-jsc/two.wasm
+3b31add2341d9429d13b01390c708a809fdf5c02dc56706659e35e283df92c43  build/binary-morphology/arm64-v8/control.wasm
+cb2b1acc2e1374533f9135bfebb1c6c29458c29f637d07d9dcc2bc115527c989  build/binary-morphology/arm64-v8/default.wasm
+cb2b1acc2e1374533f9135bfebb1c6c29458c29f637d07d9dcc2bc115527c989  build/binary-morphology/arm64-v8/four.wasm
+89300c4f122faa74f9625710b583457812f09ae066ae08fceab425c69583a6de  build/binary-morphology/arm64-v8/hand.wasm
+c7cff28a66b70b7665ed694bb3554c804691ea23d96f4a3c409b93231f6ab647  build/binary-morphology/arm64-v8/native.wasm
+d4b5ec8257525861e5316379265446f3ccdfc59383422cbd954d147d3734a0dd  build/binary-morphology/arm64-v8/one.wasm
+ee8ebfbe73c8d5bab1ba493585e343c9daee5d2e8dddc29c97ee5a3e699c8420  build/binary-morphology/arm64-v8/shared-control.wasm
+ee8ebfbe73c8d5bab1ba493585e343c9daee5d2e8dddc29c97ee5a3e699c8420  build/binary-morphology/arm64-v8/shared-two.wasm
+c1cf2d075753ae621d4972ce652c9d2d242d987aeb86d52c5b99ac2d9039aa21  build/binary-morphology/arm64-v8/two.wasm
+3b31add2341d9429d13b01390c708a809fdf5c02dc56706659e35e283df92c43  build/binary-morphology/arm64-wago/control.wasm
+c1cf2d075753ae621d4972ce652c9d2d242d987aeb86d52c5b99ac2d9039aa21  build/binary-morphology/arm64-wago/default.wasm
+cb2b1acc2e1374533f9135bfebb1c6c29458c29f637d07d9dcc2bc115527c989  build/binary-morphology/arm64-wago/four.wasm
+89300c4f122faa74f9625710b583457812f09ae066ae08fceab425c69583a6de  build/binary-morphology/arm64-wago/hand.wasm
+c7cff28a66b70b7665ed694bb3554c804691ea23d96f4a3c409b93231f6ab647  build/binary-morphology/arm64-wago/native.wasm
+d4b5ec8257525861e5316379265446f3ccdfc59383422cbd954d147d3734a0dd  build/binary-morphology/arm64-wago/one.wasm
+ee8ebfbe73c8d5bab1ba493585e343c9daee5d2e8dddc29c97ee5a3e699c8420  build/binary-morphology/arm64-wago/shared-control.wasm
+ee8ebfbe73c8d5bab1ba493585e343c9daee5d2e8dddc29c97ee5a3e699c8420  build/binary-morphology/arm64-wago/shared-two.wasm
+c1cf2d075753ae621d4972ce652c9d2d242d987aeb86d52c5b99ac2d9039aa21  build/binary-morphology/arm64-wago/two.wasm
