@@ -885,6 +885,8 @@ export namespace v128_swar {
   }
   // @ts-expect-error: decorator
   @inline export function abs<T>(aLo: u64, aHi: u64): u64 {
+    // AssemblyScript's generic unsigned absolute value is an identity.
+    if (isInteger<T>() && !isSigned<T>()) return set_pair(aLo, aHi);
     if (ASC_FEATURE_SIMD && (sizeof<T>() == 1 || isFloat<T>())) {
       const a = native_value(aLo, aHi);
       if (sizeof<T>() == 1) return native_pair(v128.abs<i8>(a));
