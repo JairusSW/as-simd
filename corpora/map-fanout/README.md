@@ -1006,6 +1006,52 @@ JavaScriptCore. The M4 ran on AC power with background VM activity.
 [Default-build samples](fingerprint-vector-default-results),
 [pipeline comparison samples](fingerprint-vector-pipeline-results).
 
+#### Interleaving the PCM vector and fingerprint stores
+
+The four-block PCM loop shares two SIMD input streams. The automatic
+schedule writes the four mix vectors together and then publishes the
+corresponding GP hash words. The store-order experiment anchors GP
+work with its stores, so the order survives Binaryen cleanup. It
+compares placing a hash store on either side of each mix store,
+publishing the mix before both hashes, using advancing pointers with
+that order, and loading the full group before any stores.
+
+At 1 MiB on the M4 Max, these rates are MiB/s per input stream.
+Parentheses give the ratio to the existing automatic scheduler in
+each comparison.
+
+| Order | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Hash, mix, hash | 9,294 (0.47×) | 9,884 (0.48×) | 8,713 (1.01×) |
+| Mix, both hashes | 9,638 (0.46×) | 9,853 (0.47×) | 8,698 (1.01×) |
+| Mix, both hashes, advancing pointers | 9,699 (0.47×) | 9,891 (0.46×) | 8,191 (0.97×) |
+| Preload all inputs, then mix and hashes per block | 9,506 (0.45×) | 9,871 (0.47×) | 8,728 (1.00×) |
+
+All three runtimes retain their existing defaults. Wago's handwritten
+loop was 8–9% ahead of that default at 1 MiB across the four captures.
+The V8 TurboFan listings for the existing and preloaded versions
+have the same static instruction counts but differ in ordering.
+The timings do not identify the cause or measure same-cycle issue.
+The runs used AC power with a background VM. All variants passed
+stock-output, overlap, and trap checks.
+[Raw samples, verified summaries, host snapshots, and TurboFan listings](runtime-store-order-arm64.tar.gz).
+
+```sh
+npm run build:transform
+export AS_SIMD_MAP_RUNTIME_FIXTURE=1 AS_SIMD_BUFFER_PHASE=0
+for schedule in stores stores-first stores-cursors stores-preload; do
+  export AS_SIMD_MAP_RUNTIME_STAGGER="$schedule" AS_SIMD_ROTATED_FINGERPRINT_ROOT="build/map-runtime-$schedule"
+  sh corpora/map-fanout/rotations.sh arm64 build
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: PCM store ordering' -- sh -eu -c '
+  for schedule in stores stores-first stores-cursors stores-preload; do
+    export AS_SIMD_MAP_RUNTIME_STAGGER="$schedule" AS_SIMD_ROTATED_FINGERPRINT_ROOT="build/map-runtime-$schedule"
+    sh corpora/map-fanout/rotations.sh arm64 measure build/twitter.min.json "$1"
+    node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$AS_SIMD_ROTATED_FINGERPRINT_ROOT/results/arm64"
+  done
+' sh "$WAGO_STREAM_RUNNER"
+```
+
 #### Floating-point preview with GP fingerprints
 
 `float-fingerprint.ts` mixes two streams of packed converter readings and

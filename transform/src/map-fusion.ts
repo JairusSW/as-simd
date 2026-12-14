@@ -570,7 +570,8 @@ function mapWord(m: b.Module, expr: number, lane: number, load: (index: number) 
 const wordOutputSchedules = new Set(["words", "words2", "word-pack", "word-extract", "word-gather",
   "words-pipeline2", "words-pipeline4", "words-index", "words-pipeline-index", "words-pipeline-vector",
   "words-pipeline-shared", "words-pipeline-shared-first", "words-pipeline-vector2",
-  "words-pipeline-stagger2", "words-pipeline-stagger4"]);
+  "words-pipeline-stagger2", "words-pipeline-stagger4", "words-pipeline-stores",
+  "words-pipeline-stores-first", "words-pipeline-stores-cursors", "words-pipeline-stores-preload"]);
 const outputSchedules = new Set(["1", "4", "mixed", "extract", ...wordOutputSchedules]);
 
 class SubstituteLoad extends ExpressionRewriter {
@@ -1073,16 +1074,20 @@ export class VectorMapFusion extends ExpressionRewriter {
         wordMultiplyCount(hash.value) < 2 || !hash.sources.every(src => first.sources.includes(src))) return;
     const width = process.env["AS_SIMD_MAP_RUNTIME_STAGGER"];
     const stagger = width === "2" || width === "4" ? "words-pipeline-stagger" + width : undefined;
+    const stores = width === "stores" || width === "stores-first" || width === "stores-cursors" ||
+      width === "stores-preload";
     if (hash.sources.length === 1 && first.sources.every(src => src === hash.sources[0])) {
       if (stagger) return { outputs, schedule: stagger };
-      if (width === undefined && engine === "v8" && binary(first.value, b.MulVecF32x4))
+      const defaultPreview = width === undefined || stores || width === "prior-stores";
+      if (defaultPreview && engine === "v8" && binary(first.value, b.MulVecF32x4))
         return { outputs, schedule: "words-pipeline-stagger4" };
       const schedule = engine === "jsc" ? "words-pipeline-shared-first" :
         engine === "wago" ? "words-pipeline-vector2" : "word-gather";
       return { outputs, schedule };
     }
     const seed = vectorSeed(hash.value, hash.sources, new Set(first.sources));
-    if (seed?.count === hash.sources.length) return { outputs, schedule: stagger ?? "words-pipeline-vector" };
+    if (seed?.count === hash.sources.length)
+      return { outputs, schedule: stores ? "words-pipeline-" + width : stagger ?? "words-pipeline-vector" };
     return undefined;
   }
 
@@ -1173,12 +1178,17 @@ export class VectorMapFusion extends ExpressionRewriter {
     const sources = exactAliases ? [...lastReads.keys()] : forward ? inputs.filter(ptr => !outputs.includes(ptr)) : inputs;
     const addresses = [...new Set([...sources, ...outputs])];
     const staggerPipeline = schedule === "words-pipeline-stagger2" || schedule === "words-pipeline-stagger4";
+    const perBlockStores = schedule.startsWith("words-pipeline-stores");
+    const hashFirst = schedule === "words-pipeline-stores";
+    const preloadGroup = schedule === "words-pipeline-stores-preload";
     const shortVectorPipeline = schedule === "words-pipeline-vector2" || schedule === "words-pipeline-stagger2";
-    const vectorWordInputs = schedule === "words-pipeline-vector" || shortVectorPipeline || staggerPipeline;
+    const vectorWordInputs = schedule === "words-pipeline-vector" || shortVectorPipeline || staggerPipeline || perBlockStores;
     const sharedFirst = schedule === "words-pipeline-shared-first";
     const sharedPipeline = schedule === "words-pipeline-shared" || sharedFirst;
+    const loadGroupEarly = sharedPipeline || preloadGroup;
+    const captureInputs = loadGroupEarly || staggerPipeline;
     const indexed = schedule === "words-index" || schedule === "words-pipeline-index" ||
-      vectorWordInputs || sharedPipeline;
+      (vectorWordInputs && schedule !== "words-pipeline-stores-cursors") || sharedPipeline;
     const offset = indexed ? slot(b.i32) : undefined;
     const cursors = new Map(indexed ? [] : addresses.map(ptr => [ptr, slot(b.i32)]));
     const vectors = new Map(inputs.map(src => [src, slot(b.v128)]));
@@ -1286,9 +1296,10 @@ export class VectorMapFusion extends ExpressionRewriter {
       let pending: number[] = [];
       for (let offset = 0; offset < width * 16; offset += 16) {
         const firstChain = chains.length;
-        const saved = sharedPipeline || staggerPipeline ? new Map([...vectorSources].map(src => [src, slot(b.v128)])) : vectors;
-        const vectorOutputs = staggerPipeline ? [] : vectorSteps;
-        (sharedPipeline ? sharedLoads : vectorSteps).push(...preload(offset, saved));
+        const saved = captureInputs
+          ? new Map([...vectorSources].map(src => [src, slot(b.v128)])) : vectors;
+        const vectorOutputs = staggerPipeline || perBlockStores ? [] : vectorSteps;
+        (loadGroupEarly ? sharedLoads : vectorSteps).push(...preload(offset, saved));
         for (const [i, stage] of stages.entries()) {
           if (!eligible[i]) {
             vectorOutputs.push(emitVector(stage, offset, saved));
@@ -1316,7 +1327,7 @@ export class VectorMapFusion extends ExpressionRewriter {
                 }
                 return m.local.get(word, b.i64);
               }
-              const shared = sharedPipeline || staggerPipeline ? saved.get(src) : undefined;
+              const shared = captureInputs ? saved.get(src) : undefined;
               return shared === undefined ? m.i64.load(address, 1, cursor(src)) :
                 m.i64x2.extract_lane(m.local.get(shared, b.v128), lane);
             };
@@ -1339,7 +1350,15 @@ export class VectorMapFusion extends ExpressionRewriter {
           vectorSteps.push(...pending);
           pending = vectorOutputs;
         }
+        if (perBlockStores) {
+          // The span guard makes output stores independent. Place the vector
+          // before either word store or between them to vary the schedule.
+          const block = chains.splice(firstChain);
+          if (hashFirst) vectorSteps.push(...(block.shift() ?? []));
+          vectorSteps.push(...vectorOutputs, ...block.flat());
+        }
       }
+      if (perBlockStores) return [...sharedLoads, ...vectorSteps];
       const phases = Math.max(...chains.map(chain => chain.length));
       const issue = (phase: number) => chains.flatMap(chain => phase < chain.length ? [chain[phase]] : []);
       const heads = issue(0);

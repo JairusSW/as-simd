@@ -33,6 +33,7 @@ case "$action" in
             auto) width=$stagger ;;
           esac
         fi
+        case "$stagger:$profile" in stores*:control) width=prior-stores ;; esac
         if [ "$stagger" = 0 ] || [ "$width" = default ]; then
           unset AS_SIMD_MAP_RUNTIME_STAGGER
         else
@@ -52,7 +53,10 @@ case "$action" in
         unset AS_SIMD_MAP_ROTATES
         unset AS_SIMD_MAP_RUNTIME_INPUTS
         unset AS_SIMD_MAP_RUNTIME_STAGGER
-        case "$stagger" in 2|4) export AS_SIMD_MAP_RUNTIME_STAGGER=0 ;; esac
+        case "$stagger" in
+          2|4) export AS_SIMD_MAP_RUNTIME_STAGGER=0 ;;
+          stores*) export AS_SIMD_MAP_RUNTIME_STAGGER=prior-stores ;;
+        esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           node_modules/.bin/asc "$fixture" --config none --enable simd -O3 --exportRuntime --use HAND=0 --use SHIFTED=3 \
             --transform ./transform -o "$out/default.wasm"
@@ -60,7 +64,7 @@ case "$action" in
       selected=control
       if [ "$runtime" = 0 ] && [ "$arch-$engine" = arm64-wago ]; then selected=auto; fi
       if [ "$runtime" = 1 ] && [ "$arch" = arm64 ]; then selected=auto; fi
-      case "$stagger" in 2|4) selected=control ;; esac
+      case "$stagger" in 2|4|stores*) selected=control ;; esac
       cmp "$out/$selected.wasm" "$out/default.wasm"
       node corpora/map-fanout/check.mjs "$out"/plain.wasm "$out"/control.wasm "$out"/hand.wasm "$out"/auto.wasm
     done
