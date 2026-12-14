@@ -182,6 +182,38 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: strict 
 node corpora/float-formats/report.mjs "$out/results" arm64 strict-dot
 ```
 
+### Native SIMD scheduling for strict dot products
+
+The native scheduler recognizes both vector-count loops and the
+scalar-element-count loops used by `dotF32` and `dotF64`. It checks that
+both grouped input spans fit in memory before using static load offsets.
+The original loop handles the remainder and unchecked spans. Staged
+schedules compute several products before consuming them in the original
+add chain. Ordered schedules interleave each multiply with its add.
+
+At 1 MiB on M4 Max, the four-vector staged schedule measured 1.08–1.11×
+plain SIMD on V8, 1.13–1.14× on JavaScriptCore, and 0.99× on Wago. Against
+the existing optimizer, it measured 0.98–1.02× across the same cases.
+The ordered and eight-vector schedules showed similarly small differences
+against the existing optimizer. The schedule is opt-in.
+[Raw samples, module hashes, and paired rates](results/arm64-native-strict-dot).
+
+Set `AS_SIMD_NATIVE_STRICT_DOT=staged4` to enable the four-vector staged
+schedule. The benchmark also builds `staged2`, `staged8`, and
+`ordered4`. The capture ran on AC power with background virtualization
+and indexing.
+
+```sh
+npm run build:transform
+sh corpora/float-formats/build-native-strict-dot.sh
+out=build/float-formats/native-strict-dot
+node corpora/float-formats/input.mjs "$out/input.bin"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: native strict FP dots' -- \
+  sh corpora/float-formats/measure-strict-dot.sh "$out/wago-build/wago" native-strict-dot
+node corpora/float-formats/report.mjs "$out/results" arm64 native-strict-dot
+```
+
 ### SIMD-free signal arithmetic
 
 The [signal corpus](signal.ts) exercises FP32 amplitude quantization,

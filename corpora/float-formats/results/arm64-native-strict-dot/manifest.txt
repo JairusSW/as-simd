@@ -1,0 +1,18 @@
+Measured as-simd 040b28352f591107469e1b849c52441ec16c3548
+Wago 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+Version 0.28.20
+v26.4.0
+1.4.0
+Apple M4 Max, AC power, powermode 2, 2026-12-14 06:35:07 to 06:35:16 UTC.
+Virtualization used 46.5% CPU before capture and 301.7% at the end. Spotlight indexing was active.
+1e888e3c6bcd882e5ddfc2b5b3611519d8509df51b8f42e09c307c843ae278b3  build/float-formats/native-strict-dot/input.bin
+e9ad55d587b9c8c241986c71b351b18fb0d26d652aa0b29bedac0428243a1afa  build/float-formats/native-strict-dot/control.wasm
+2760b6d2807934070d6821776fd7deb63ba99c3043ec60e4f3a2cc1192b9796f  build/float-formats/native-strict-dot/hand-staged4.wasm
+177d005932ce3fc07a0cc7da6214dd7cb94921062dbf46b0716c05a023c05a16  build/float-formats/native-strict-dot/hand.wasm
+329ccd2e52aea7a6189cc8d05256b9065205a104d1c5a67d46552d473d85f7ee  build/float-formats/native-strict-dot/ordered4.wasm
+84ac0df2543017e44fb3a44f61d0635f70c1b84c4c01f287a9a19f25fbcc034e  build/float-formats/native-strict-dot/plain.wasm
+b42db86a365a695c6b0ad75a18857b76f0a29a3fdf5a4113fd9ae083a8f02acc  build/float-formats/native-strict-dot/staged2.wasm
+329ccd2e52aea7a6189cc8d05256b9065205a104d1c5a67d46552d473d85f7ee  build/float-formats/native-strict-dot/staged4.wasm
+0698f205941fc8fab2db984d938599934a625d14fd2900fb02a96e65ff08dd42  build/float-formats/native-strict-dot/staged8.wasm
+a89d8aa8b7c378dcd8c2019a278246b4fc8d97b9b8f322476d711143e51f747a  build/float-formats/native-strict-dot/thread-control.wasm
+a89d8aa8b7c378dcd8c2019a278246b4fc8d97b9b8f322476d711143e51f747a  build/float-formats/native-strict-dot/thread-staged4.wasm
