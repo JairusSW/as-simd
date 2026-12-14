@@ -74,6 +74,25 @@ The handwritten version starts with `i8x16.popcnt` directly.
 `all` mode also tries standalone nibble lookups as population counts and
 arithmetic ramps, where it can prove all indices are in range.
 
+On the M4 Max, the automatic Hamming-distance loop reached these rates in
+the direct plain-SIMD comparison. Rates are MiB/s of input at 1 MiB.
+
+| Engine | Plain SIMD | Automatic SIMD | Speedup at 1 MiB | Speedup at 64 KiB |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 14,912 | 36,103 | 2.42× | 3.15× |
+| JavaScriptCore | 29,331 | 35,577 | 1.21× | 2.33× |
+| Wago | 17,638 | 29,450 | 1.67× | 1.59× |
+
+At 1 MiB, the generated loop matched handwritten SIMD within 3% on V8 and
+JavaScriptCore and exceeded it by 24% on Wago. It gained 2.28×, 1.02×,
+and 1.18× over the previous transform on those engines, respectively.
+The standalone arithmetic mode lost 6–17% on hex digits at 1 MiB and stays
+opt-in. Measurements use both module orders. The host was on AC with
+background virtualization and desktop activity.
+[Raw samples and host snapshots](results/native-arm64/samples.tar.gz),
+[Verified summary](results/native-arm64/summary.jsonl),
+[Input and Wasm hashes](results/native-arm64/sha256.txt).
+
 ```sh
 npm run build:transform
 root=build/native-nibble-lookup
