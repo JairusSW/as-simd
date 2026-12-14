@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const bias = process.argv.includes("--bias");
-const root = process.argv.slice(2).find(arg => arg !== "--bias") ??
-  (bias ? "build/saturated-bias" : "build/saturated-threshold");
+const maps = process.argv.includes("--maps");
+const bias = process.argv.includes("--bias") || maps;
+const root = process.argv.slice(2).find(arg => arg !== "--bias" && arg !== "--maps") ??
+  (maps ? "build/saturated-bias-map" : bias ? "build/saturated-bias" : "build/saturated-threshold");
 const kernels = bias ? ["exposureBias", "blackLevel", "pcmOffset", "pcmDcRecovery"] :
   ["highlightMask", "shadowMask", "pcmGate", "pcmFloor"];
 const profiles = ["plain", "hand", "native", "swar-control", "swar-hand", "swar"];
 const pairs = [["plain-native", "plain", "native"], ["swar-control", "swar-control", "swar"], ["plain-swar", "plain", "swar"]];
-if (bias) {
+if (maps) {
+  profiles.push("swar-one");
+  pairs.push(["swar-hand", "swar-hand", "swar"], ["swar-one", "swar-one", "swar"]);
+} else if (bias) {
   profiles.push("control");
   pairs.push(["control-native", "control", "native"], ["hand-native", "hand", "native"]);
 }
@@ -56,8 +60,8 @@ for (const size of [65536, 1048576]) {
         const rows = load(`${engine}-${id}-${order}-${size}`);
         assert.deepEqual(rows.map(row => row.name), kernels);
         for (const row of rows) {
-          assert.deepEqual([row.arch, row.inputSha256, row.length, row.callsPerRound, row.bufferPhases],
-            ["arm64", input, size, 8388608 / size, [0, 0]]);
+          assert.deepEqual([row.arch, row.engine, row.inputSha256, row.length, row.callsPerRound, row.bufferPhases],
+            ["arm64", engine === "v8" ? "V8" : "JavaScriptCore", input, size, 8388608 / size, [0, 0]]);
           const modules = index ? [hashes[right], hashes[left]] : [hashes[left], hashes[right]];
           assert.deepEqual(row.moduleSha256, modules);
           save(row.name, id, left, 8000 / median(row.samples.map(samples => samples[index])));
@@ -70,14 +74,25 @@ for (const size of [65536, 1048576]) {
       const plain = rate("plain-native", "plain"), native = rate("plain-native", "native");
       const wordControl = rate("swar-control", "swar-control"), word = rate("swar-control", "swar");
       const wordPlain = rate("plain-swar", "plain"), wordPaired = rate("plain-swar", "swar");
-      const nativeControl = bias && rate("control-native", "control");
-      const nativePairedControl = bias && rate("control-native", "native");
-      const hand = bias && rate("hand-native", "hand");
-      const nativePairedHand = bias && rate("hand-native", "native");
+      const extra = {};
+      if (maps) {
+        extra.wordHand = rate("swar-hand", "swar-hand");
+        extra.wordPairedHand = rate("swar-hand", "swar");
+        extra.wordSingle = rate("swar-one", "swar-one");
+        extra.wordPairedSingle = rate("swar-one", "swar");
+        extra.wordVsHand = extra.wordPairedHand / extra.wordHand;
+        extra.wordVsSingle = extra.wordPairedSingle / extra.wordSingle;
+      } else if (bias) {
+        extra.nativeControl = rate("control-native", "control");
+        extra.nativePairedControl = rate("control-native", "native");
+        extra.hand = rate("hand-native", "hand");
+        extra.nativePairedHand = rate("hand-native", "native");
+        extra.nativeVsControl = extra.nativePairedControl / extra.nativeControl;
+        extra.nativeVsHand = extra.nativePairedHand / extra.hand;
+      }
       console.log(JSON.stringify({ size, engine, kernel, plain, native, wordControl, word, wordPlain, wordPaired,
         nativeGain: native / plain, wordGain: word / wordControl, wordVsPlain: wordPaired / wordPlain,
-        ...(bias ? { nativeControl, nativePairedControl, hand, nativePairedHand,
-          nativeVsControl: nativePairedControl / nativeControl, nativeVsHand: nativePairedHand / hand } : {}) }));
+        ...extra }));
     }
   }
 }

@@ -61,8 +61,9 @@ function shiftedPointer(expr: Expression, index: string, shift: number, pointers
   return undefined;
 }
 
-export function wordFor(loop: Statement) {
-  if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement)) return;
+export function wordFor(loop: Statement, allowSingleStore = false) {
+  if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement ||
+      allowSingleStore && loop.body instanceof ExpressionStatement)) return;
   const index = oneDeclaration(loop.initializer);
   if (!index || !(index.flags & CommonFlags.Let) ||
       !simpleType(index.type ?? undefined, "u32") || !literal(index.initializer, 0)) return;
@@ -73,7 +74,7 @@ export function wordFor(loop: Statement) {
         incrementor.operator === Token.Plus_Plus && name(incrementor.operand) === i)) return;
   const blocks = name(condition.right);
   if (blocks === undefined) return;
-  return { i, blocks, statements: loop.body.statements };
+  return { i, blocks, statements: loop.body instanceof BlockStatement ? loop.body.statements : [loop.body] };
 }
 
 function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: ReadonlySet<string>,

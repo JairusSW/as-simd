@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 suite=${2:-saturated-threshold}
+source=$suite
 out="build/$suite"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 profiles="plain hand native swar-control swar-hand swar"
@@ -9,6 +10,11 @@ pairs="plain-native swar-control:swar plain-swar"
 case "$suite" in
   saturated-threshold) ;;
   saturated-bias) profiles="$profiles control"; pairs="$pairs control-native hand-native" ;;
+  saturated-bias-map)
+    source=saturated-bias
+    profiles="$profiles swar-one"
+    pairs="$pairs swar-hand:swar swar-one:swar"
+    ;;
   *) exit 2 ;;
 esac
 case "${1:?build or measure}" in
@@ -31,10 +37,21 @@ case "${1:?build or measure}" in
         esac
         threshold_rule=1
         bias_rule=0
-        if [ "$suite" = saturated-bias ]; then bias_rule=$rule; else threshold_rule=$rule; fi
+        map_width=0
+        case "$suite" in
+          saturated-threshold) threshold_rule=$rule ;;
+          saturated-bias) bias_rule=$rule ;;
+          saturated-bias-map)
+            bias_rule=1
+            case "$profile" in
+              swar) map_width=4 ;;
+              swar-one) map_width=1 ;;
+            esac
+            ;;
+        esac
         AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_SATURATED_THRESHOLD="$threshold_rule" \
-          AS_SIMD_SATURATED_BIAS="$bias_rule" \
-          node_modules/.bin/asc "corpora/lane-clamp/$suite.ts" --config none -O3 --exportRuntime \
+          AS_SIMD_SATURATED_BIAS="$bias_rule" AS_SIMD_WORD_BIAS_MAP="$map_width" \
+          node_modules/.bin/asc "corpora/lane-clamp/$source.ts" --config none -O3 --exportRuntime \
             --use "HAND=$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         case "$profile" in
           swar*) wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm" ;;
@@ -48,7 +65,7 @@ case "${1:?build or measure}" in
         fi
         cmp "$dir/native.wasm" "$dir/hand.wasm"
         cmp "$dir/swar.wasm" "$dir/swar-hand.wasm"
-      else
+      elif [ "$suite" = saturated-bias ]; then
         test "$(rg -c 'loop .*as-simd-fused-map$' "$dir/native.wat")" -eq 2
         if cmp -s "$dir/control.wasm" "$dir/native.wasm" || cmp -s "$dir/swar-control.wasm" "$dir/swar.wasm"; then
           echo "Expected saturated-bias lowering to change both builds for $engine" >&2
@@ -69,9 +86,37 @@ for (const name of ["blackLevel", "pcmOffset"]) {
   assert.equal(body("swar", name), body("swar-hand", name), name);
 }
 JS
+      else
+        env -u AS_SIMD_WORD_BIAS_MAP AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+          AS_SIMD_SATURATED_THRESHOLD=1 AS_SIMD_SATURATED_BIAS=1 \
+          node_modules/.bin/asc "corpora/lane-clamp/$source.ts" --config none --disable simd -O3 --exportRuntime \
+            --use HAND=0 --transform ./transform -o "$dir/default.wasm"
+        cmp "$dir/default.wasm" "$dir/swar.wasm"
+        for profile in swar swar-one; do
+          group=4
+          if [ "$profile" = swar-one ]; then group=1; fi
+          if ! awk -v perGroup="$((2 * group))" '
+            /^ \(func / {
+              candidate = /BiasMap[0-9]+ \(param/ || /saturated-bias\/(exposureBias|pcmDcRecovery) \(param/
+              fast = 0
+            }
+            candidate && /loop .*while-continue\|0$/ { fast = 1; loads = stores = 0 }
+            fast && /i64\.load/ { loads++ }
+            fast && /i64\.store/ { stores++ }
+            fast && /call .*__new/ { allocates = 1 }
+            fast && /br(_if)? .*while-continue\|0$/ {
+              if (loads == perGroup && stores == perGroup) loops++
+              fast = 0
+            }
+            END { exit !(loops == 2 && !allocates) }
+          ' "$dir/$profile.wat"; then
+            echo "Expected two allocation-free packed bias loops in $dir/$profile.wat" >&2
+            exit 1
+          fi
+        done
       fi
       if [ "$engine" = jsc ]; then runtime=bun; else runtime=node; fi
-      "$runtime" "corpora/lane-clamp/check-$suite.mjs" "$out/input.bin" "$dir"/*.wasm
+      "$runtime" "corpora/lane-clamp/check-$source.mjs" "$out/input.bin" "$dir"/*.wasm
     done
     sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/stream-order/wago.go "$revision"
     AS_SIMD_STREAM_SWEEP_BYTES=131072 "$out/wago-build/wago" "$out/wago" "$out/input.bin" check "$revision" "$suite"
@@ -90,6 +135,7 @@ JS
             case "$pair" in
               plain-native) set -- plain native ;;
               swar-control:swar) set -- swar-control swar ;;
+              swar-hand:swar|swar-one:swar) set -- "${pair%:*}" swar ;;
               plain-swar) set -- plain swar ;;
               control-native|hand-native) set -- "${pair%-*}" native ;;
             esac

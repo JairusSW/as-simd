@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
+import { FunctionDeclaration, Parser } from "assemblyscript/dist/assemblyscript.js";
 import { foldSaturatedBias, laneValue, saturatedBias } from "../lib/saturated-bias.js";
+import { fuseWordBiasMaps } from "../lib/word-bias-map.js";
+import { wordLanes } from "../lib/word-lanes.js";
 
 function check(bits, signed, offsets, inputs) {
   const min = signed ? -(2 ** (bits - 1)) : 0;
@@ -51,3 +54,33 @@ assert.equal(folded.id, b.BlockId);
 assert.equal(b.getExpressionId(folded.children[0]), b.DropId);
 assert.equal(b.getExpressionId(b.getExpressionInfo(folded.children[0]).value), b.LoadId);
 module.dispose();
+
+function parse(source) {
+  const parser = new Parser();
+  parser.parseFile(source, "test.ts", true);
+  return parser.sources[0].statements;
+}
+function pass(output, input, bias) {
+  return `for (let i: u32 = 0; i < blocks; ++i) {
+    const offset = usize(i) << 4;
+    v128.store(${output} + offset, i8x16.add_sat_u(v128.load(${input} + offset), i8x16.splat(${bias})));
+  }`;
+}
+for (const [output, input, expected] of [
+  ["dst", "dst", true],
+  ["other", "dst", false],
+  ["dst", "src", false],
+]) {
+  const [fn] = parse(`function run(dst: usize, src: usize, other: usize, blocks: u32): void {
+    ${pass("dst", "src", 24)}
+    ${pass(output, input, 16)}
+  }`);
+  assert.ok(fn instanceof FunctionDeclaration);
+  const original = fn.body.statements.slice();
+  const definitions = [];
+  fuseWordBiasMaps(fn, "__testWords", definitions, text => parse(text)[0], call =>
+    wordLanes.get(call.expression.expression?.text + "." + call.expression.property?.text)?.[0], 4);
+  assert.equal(definitions.length, Number(expected));
+  if (expected) assert.deepEqual(fn.body.statements[0].ifTrue.statements, original);
+  else assert.deepEqual(fn.body.statements, original);
+}

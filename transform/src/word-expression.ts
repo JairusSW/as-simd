@@ -58,6 +58,7 @@ import { qualifiedPairedWindow, streamWordWindows, type WordWindow } from "./wor
 import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
 import { foldWordSaturatedThresholds } from "./word-saturated-threshold.js";
 import { foldWordSaturatedBiases } from "./word-saturated-bias.js";
+import { fuseWordBiasMaps } from "./word-bias-map.js";
 import { wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
@@ -713,6 +714,9 @@ export function lowerWordExpressions(
   const saturationDefault = saturationMode === undefined && streamArm &&
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
+  const biasMapWidth = Number(process.env["AS_SIMD_WORD_BIAS_MAP"] ?? "4");
+  let streamBias = allowStream && fuseStores && [1, 4].includes(biasMapWidth) &&
+    process.env["AS_SIMD_SATURATED_BIAS"] !== "0" && source.text.includes("_sat");
   const floatNarrow = allowStream && (process.env["AS_SIMD_WORD_FLOAT_NARROW"] ??
     (streamArm ? "1" : "0")) === "1";
   const packedMeter = floatNarrow && countWordMaps === "private" && process.env["AS_SIMD_WORD_PACKED_METER"] !== "0";
@@ -794,7 +798,7 @@ export function lowerWordExpressions(
         fuseStores = false;
         countWordMaps = false;
       }
-      if ((streamWindows || streamSaturation || streamUnary || streamFloatUnary || streamFloatBinary ||
+      if ((streamWindows || streamSaturation || streamBias || streamUnary || streamFloatUnary || streamFloatBinary ||
           streamExtrema || floatDot || binaryMorphology) && (
         ((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
           streamMemoryNames.has(node.name.text)) ||
@@ -803,6 +807,7 @@ export function lowerWordExpressions(
       )) {
         streamWindows = false;
         streamSaturation = false;
+        streamBias = false;
         streamUnary = false;
         streamFloatUnary = false;
         streamFloatBinary = false;
@@ -1099,6 +1104,7 @@ export function lowerWordExpressions(
     process.env["AS_SIMD_SATURATED_BIAS"] !== "0";
   for (const fn of functions) {
     if (foldSaturatedThreshold) foldWordSaturatedThresholds(fn, laneMethod);
+    if (streamBias && statement) fuseWordBiasMaps(fn, prefix, mapDefinitions, statement, laneMethod, biasMapWidth);
     if (foldSaturatedBias) foldWordSaturatedBiases(fn, laneMethod);
     if (foldNibblePopcount)
       foldWordNibblePopcounts(fn, laneMethod, operation, call => wordShift(call, injected));

@@ -554,7 +554,7 @@ export namespace FloatOps {
   return isBoolean<Invert>() ? ~result : result;
 }
 
-@inline function uniformExtremumWord<T, Max>(x: u64, bound: u64): u64 {
+@inline export function uniformExtremumWord<T, Max>(x: u64, bound: u64): u64 {
   const mask = greaterThanUniformWord<T, i32, i32>(x, bound);
   return (isBoolean<Max>() ? bound : x) ^ ((x ^ bound) & mask);
 }
@@ -563,7 +563,7 @@ export namespace FloatOps {
   return publishLanePair<T>(uniformExtremumWord<T, Max>(xLo, bound), uniformExtremumWord<T, Max>(xHi, bound));
 }
 
-@inline function uniformClampWord<T>(x: u64, lower: u64, upper: u64): u64 {
+@inline export function uniformClampWord<T>(x: u64, lower: u64, upper: u64): u64 {
   const top = laneTop<T>();
   const bias = isSigned<T>() ? top : 0;
   const biased = x ^ bias;
@@ -592,6 +592,10 @@ export namespace FloatOps {
   // Bias each lane into an unsigned range starting at zero. Keeping each
   // operand's top bit out of the sum prevents carry into the next lane.
   return ((word & ~top) + (bias & ~top)) ^ ((word ^ bias) & top);
+}
+
+@inline export function wrappingBiasWord<T>(word: u64, bias: u64): u64 {
+  return biasRangeWord(word, bias, laneTop<T>());
 }
 
 @inline function publishRangeHigh<T, LastLower>(hi: u64, inRange: u64, lastLimit: u64): void {

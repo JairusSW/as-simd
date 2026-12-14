@@ -2,38 +2,45 @@ import { CallExpression, IdentifierExpression, Node, PropertyAccessExpression, }
 import { laneValue, saturatedBias } from "./saturated-bias.js";
 import { walk } from "./source-tree.js";
 import { wordBiasLiteral } from "./word-saturated-threshold.js";
+export function wordBiasChain(node, method) {
+    const op = /^(?:add_sat|sub_sat)<([iu])(8|16)>$/.exec(method(node) ?? "");
+    if (!op)
+        return;
+    const [, kind, width] = op;
+    const bits = Number(width);
+    const signed = kind === "i";
+    const type = kind + width;
+    const offsets = [];
+    let input = node;
+    while (input instanceof CallExpression && input.args.length === 2) {
+        const operation = method(input);
+        const subtract = operation === `sub_sat<${type}>`;
+        if (!subtract && operation !== `add_sat<${type}>`)
+            break;
+        const right = wordBiasLiteral(input.args[1], bits, method);
+        const literal = right ?? (subtract ? undefined : wordBiasLiteral(input.args[0], bits, method));
+        if (literal === undefined)
+            break;
+        const offset = laneValue(bits, signed, literal);
+        offsets.push(subtract ? -offset : offset);
+        input = input.args[right === undefined ? 1 : 0];
+    }
+    if (!offsets.length)
+        return;
+    return { bits, signed, type, offsets, input };
+}
 export function foldWordSaturatedBiases(fn, method) {
     if (!fn.body)
         return;
     walk(fn.body, node => {
-        if (!(node instanceof CallExpression) || node.args.length !== 2 ||
-            !(node.expression instanceof PropertyAccessExpression) ||
+        if (!(node instanceof CallExpression) || !(node.expression instanceof PropertyAccessExpression) ||
             !(node.expression.expression instanceof IdentifierExpression))
             return;
-        const op = /^(?:add_sat|sub_sat)<([iu])(8|16)>$/.exec(method(node) ?? "");
-        if (!op)
+        const chain = wordBiasChain(node, method);
+        if (!chain)
             return;
-        const [, kind, width] = op;
-        const bits = Number(width);
-        const signed = kind === "i";
-        const type = kind + width;
-        const offsets = [];
-        let input = node;
-        for (;;) {
-            if (!(input instanceof CallExpression) || input.args.length !== 2)
-                break;
-            const operation = method(input);
-            const subtract = operation === `sub_sat<${type}>`;
-            if (!subtract && operation !== `add_sat<${type}>`)
-                break;
-            const right = wordBiasLiteral(input.args[1], bits, method);
-            const literal = right ?? (subtract ? undefined : wordBiasLiteral(input.args[0], bits, method));
-            if (literal === undefined)
-                break;
-            const offset = laneValue(bits, signed, literal);
-            offsets.push(subtract ? -offset : offset);
-            input = input.args[right === undefined ? 1 : 0];
-        }
+        const { bits, signed, type, offsets, input } = chain;
+        const width = String(bits);
         const plan = saturatedBias(bits, signed, offsets);
         if (!plan)
             return;

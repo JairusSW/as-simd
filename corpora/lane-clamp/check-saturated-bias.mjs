@@ -17,8 +17,11 @@ for (const path of modules) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(path), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const base = api.memory.grow(6) * 65536;
-  const memory = Buffer.from(api.memory.buffer);
+  const base = api.__pin(api.__new(6 * 65536, 1));
+  let memory = Buffer.from(api.memory.buffer);
+  const refresh = () => {
+    if (memory.buffer !== api.memory.buffer) memory = Buffer.from(api.memory.buffer);
+  };
   const src = base + 1;
   const dst = src + input.length + 2;
   for (const [name, width, offsets, separate] of cases) {
@@ -36,6 +39,7 @@ for (const path of modules) {
       memory.set(input.subarray(0, bytes), src);
       memory.fill(0xa5, dst - 1, dst + bytes + 1);
       api[name](dst, src, 0, blocks);
+      refresh();
       assert.deepEqual(memory.subarray(dst, dst + bytes), expected.subarray(0, bytes), `${path} ${name} ${blocks}`);
       assert.equal(memory[dst - 1], 0xa5);
       assert.equal(memory[dst + bytes], 0xa5);
@@ -54,16 +58,23 @@ for (const path of modules) {
         }
       }
       api[name](base + 8 + shift, base + 8, 0, 19);
+      refresh();
       assert.deepEqual(memory.subarray(base, base + region.length), region, `${name} overlap ${shift}`);
     }
-    const end = memory.length;
-    for (const [from, to] of [[end - 16, dst], [src, end - 16]]) {
+    for (const sourceTrap of [true, false]) {
+      // Place the edge outside the managed heap. The allocator can use
+      // metadata near the end of its current pages.
+      api.memory.grow(1);
+      refresh();
+      const end = memory.length;
+      const [from, to] = sourceTrap ? [end - 16, dst] : [src, end - 16];
       input.copy(memory, from, 0, 16);
       memory.fill(0xa5, to - 1, to + 16);
       assert.throws(() => api[name](to, from, 0, 9), WebAssembly.RuntimeError);
+      refresh();
       for (let lane = 0; lane < 16; lane += width) {
         const expectedLane = separate ? clip(read(input, lane), offsets[0]) : read(expected, lane);
-        assert.equal(read(memory, to + lane), expectedLane, `${name} trap prefix`);
+        assert.equal(read(memory, to + lane), expectedLane, `${path} ${name} trap prefix at ${to + lane}`);
       }
       assert.equal(memory[to - 1], 0xa5);
     }

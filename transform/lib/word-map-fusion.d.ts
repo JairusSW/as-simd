@@ -19,7 +19,7 @@ export type WordMapStore = {
     packedLoads?: PackedMapLoad[];
 };
 export declare function wordMapOffset(expr: Expression | null | undefined, index?: string, shift?: number): boolean;
-export declare function wordFor(loop: Statement): {
+export declare function wordFor(loop: Statement, allowSingleStore?: boolean): {
     i: string;
     blocks: string;
     statements: Statement[];
