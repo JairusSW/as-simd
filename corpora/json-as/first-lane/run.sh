@@ -11,7 +11,8 @@ layouts="citm_catalog.min github_events.min poet.min twitter.min twitter.pretty"
 setting=AS_SIMD_FIRST_LANE_WORDS
 profiles="branch packed"
 rebuild_native=0
-if [ "${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}" = 1 ]; then
+events=${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}
+if [ "$events" = 1 ] || [ "$events" = long ]; then
   out="$root/string-events"
   mkdir -p "$out"
   setting=AS_SIMD_JSON_STRING_EVENTS
@@ -19,6 +20,15 @@ if [ "${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}" = 1 ]; then
   workloads="github_events poet twitter"
   layouts="github_events.min poet.min twitter.min twitter.pretty"
   rebuild_native=1
+fi
+if [ "$events" = long ]; then
+  out="$root/string-events-long"
+  mkdir -p "$out"
+  profiles="long long-gp"
+  workloads=$(node -e 'for (const {name} of require(process.argv[1]).corpora) console.log(name)' \
+    "$upstream/bench/simdjson/workloads.json")
+  layouts=$(node -e 'for (const {name, layouts} of require(process.argv[1]).corpora)
+    for (const layout of layouts) console.log(`${name}.${layout}`)' "$upstream/bench/simdjson/workloads.json")
 fi
 build() {
   model=$1
@@ -82,7 +92,7 @@ case "${1:-}" in
     wago_profiles="native wago-control"
     for mode in $profiles; do
       pairs="$pairs control:$mode"
-      if [ "$rebuild_native" = 1 ]; then pairs="$pairs native:$mode"; fi
+      if [ "$events" = 1 ]; then pairs="$pairs native:$mode"; fi
       wago_profiles="$wago_profiles wago-$mode"
     done
     for fixture in $layouts; do

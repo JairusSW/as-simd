@@ -22,7 +22,8 @@ export function owned(start: usize, end: usize): usize { return plainStringEnd<b
 `);
 writeFileSync(out + "/entry.ts", 'export { discard, owned } from "./assembly/deserialize/cursor";\n');
 const modules = [];
-for (const mode of ["0", "pair", "tail", "both"]) {
+const modes = ["0", "pair", "tail", "both", "long", "long-gp"];
+for (const mode of modes) {
   const file = out + "/" + mode + ".wasm";
   const build = spawnSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
     "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", file],
@@ -38,7 +39,7 @@ for (const mode of ["0", "pair", "tail", "both"]) {
   const base = api.memory.grow(1) * 65536;
   modules.push({ api, base, view: new DataView(api.memory.buffer), hash: bytes.toString("base64") });
 }
-assert.equal(new Set(modules.map(entry => entry.hash)).size, 4);
+assert.equal(new Set(modules.map(entry => entry.hash)).size, modes.length);
 
 function invoke(entry, method, start, end) {
   try { return (entry.api[method](entry.base + start, entry.base + end) >>> 0) - entry.base; }

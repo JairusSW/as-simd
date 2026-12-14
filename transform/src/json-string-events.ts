@@ -5,7 +5,7 @@ import {
 
 const signature = "dbe911719b2d98c5d203a37f3fe1b86975f6d3bc49de194bae2c875c91882d1e";
 const flagName = "__asSimdStringEventFlags";
-export type JsonStringEvents = "pair" | "tail" | "both";
+export type JsonStringEvents = "pair" | "tail" | "both" | "long" | "long-gp";
 
 /** Compact the discard entry independently from the ordered UTF-16 tail. */
 export function scheduleJsonStringEvents(parser: Parser, mode: JsonStringEvents): boolean {
@@ -17,8 +17,50 @@ export function scheduleJsonStringEvents(parser: Parser, mode: JsonStringEvents)
     if (owner.text.includes(flagName)) return false;
     const vector = scan.body.statements[1];
     if (!(vector instanceof IfStatement) || !(vector.ifTrue instanceof BlockStatement)) return false;
-    const [entry, , tail] = vector.ifTrue.statements;
-    if (!(entry instanceof IfStatement) || !(tail instanceof WhileStatement)) return false;
+    const [entry, long, tail] = vector.ifTrue.statements;
+    if (!(entry instanceof IfStatement) || !(long instanceof WhileStatement) || !(tail instanceof WhileStatement)) return false;
+
+    if (mode === "long" || mode === "long-gp") {
+      const source = new Source(SourceKind.User, owner.normalizedPath, `
+function __asSimdJsonLongEvents(): void {
+  while (ptr + 32 <= end) {
+    const bytes = i8x16.narrow_i16x8_s(v128.load(ptr), v128.load(ptr + 16));
+    const controls = isBoolean<ExactLong>()
+      ? i8x16.lt_u(bytes, i8x16.splat(32))
+      : i8x16.lt_s(bytes, i8x16.splat(32));
+    const special = v128.or(v128.or(i8x16.eq(bytes, i8x16.splat(34)), i8x16.eq(bytes, i8x16.splat(92))), controls);
+    if (v128.any_true(special)) {
+      if (isBoolean<ExactLong>()) return ptr + usize(ctz(i8x16.bitmask(special)) << 1);
+      if (ptr + 32 < ptr) break;
+      // Negative narrowed bytes are conservative candidates, never actual
+      // events. Both original vectors have already been loaded.
+      const exact = v128.andnot(special, i8x16.lt_s(bytes, i8x16.splat(0)));
+      ${mode === "long-gp" ? `
+      const lo = i64x2.extract_lane(exact, 0);
+      if (lo) return ptr + usize(ctz(lo) >> 2);
+      const hi = i64x2.extract_lane(exact, 1);
+      if (hi) return ptr + 16 + usize(ctz(hi) >> 2);` : `
+      const mask = i8x16.bitmask(exact);
+      if (mask) return ptr + usize(ctz(mask) << 1);`}
+      // An overstated end needs the original 16-byte tail: it can find an
+      // event before the second load of a later 32-byte window would trap.
+      if (<u64>end > (<u64>memory.size() << 16)) break;
+    }
+    ptr += 32;
+  }
+}
+`);
+      const previous = parser.currentSource;
+      parser.currentSource = owner;
+      try {
+        const fragment = parser.parseTopLevelStatement(new Tokenizer(source));
+        if (!(fragment instanceof FunctionDeclaration) || !(fragment.body instanceof BlockStatement)) return false;
+        vector.ifTrue.statements[1] = fragment.body.statements[0];
+        return true;
+      } finally {
+        parser.currentSource = previous;
+      }
+    }
 
     const source = new Source(SourceKind.User, owner.normalizedPath, `
 @inline function ${flagName}(word: u64): u64 {

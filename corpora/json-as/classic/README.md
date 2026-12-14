@@ -61,6 +61,11 @@ UTF-16 string events. The GP tail helped GitHub Events validation on
 V8 and Wago. Poet validation regressed, so the schedules remain opt-in.
 [String-event comparisons](../string-events).
 
+A later exact packed continuation test covered all 16 layouts in all
+three engines. Extracting the event position in GP registers improved
+V8 validation by 2.3% across the corpus and by 24% on pretty Poet.
+The schedule remains opt-in. [Exact continuation results](../string-events#exact-events-in-the-long-discard-scan).
+
 ### Wago correctness follow-up
 
 Both failures reproduced in the baseline module built without as-simd.

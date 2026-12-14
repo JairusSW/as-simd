@@ -8,12 +8,16 @@ assert.ok(receipts && revision);
 const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const orders = ["forward", "reverse"];
-const stringEvents = process.env.AS_SIMD_JSON_STRING_EVENTS_CORPUS === "1";
-const profiles = stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+const eventMode = process.env.AS_SIMD_JSON_STRING_EVENTS_CORPUS;
+const stringEvents = eventMode === "1" || eventMode === "long";
+const profiles = eventMode === "long" ? ["long", "long-gp"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
 const pairs = [["native", "control"], ...profiles.flatMap(profile =>
-  stringEvents ? [["control", profile], ["native", profile]] : [["control", profile]])];
-const fixtures = stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
+  eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
+const fixtures = eventMode === "long" ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
+  .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
+  stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
+const modules = eventMode === "long" ? "string-events-long" : stringEvents ? "string-events" : "first-lane";
 const phases = ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(values) {
@@ -29,7 +33,7 @@ for (const fixture of fixtures) {
   const payload = join(root, "upstream/assembly/__benches__/payloads", fixture + ".json");
   const inputSha256 = digest(payload);
   const size = readFileSync(payload).length;
-  const wasm = name => digest(join(root, stringEvents ? "string-events" : "first-lane", `${model}-${name}.wasm`));
+  const wasm = name => digest(join(root, modules, `${model}-${name}.wasm`));
   for (const engine of ["v8", "jsc"]) {
     for (const [before, after] of pairs) {
       const names = [before === "native" ? before : `${engine}-${before}`, `${engine}-${after}`];

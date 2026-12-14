@@ -64,3 +64,63 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: Classic
   sh corpora/json-as/first-lane/run.sh measure "$out" "$wago/wago" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
+
+## Exact events in the long discard scan
+
+The stock discard scanner leaves its 32-byte SIMD loop on either an
+actual JSON string event or a UTF-16 code unit that narrowed to a
+negative byte. The `long` schedule keeps the stock early test and
+filters the negative candidates only when that test hits. A confirmed
+quote, backslash, or control character can return directly from the
+already loaded vectors. If the hit consisted only of negative bytes,
+the packed loop resumes when the declared span fits in memory. The
+stock 16-byte fallback handles overstated spans, where a later paired
+load could otherwise trap before the next event. `long-gp` extracts
+the exact mask as two 64-bit words instead of taking a byte bitmask.
+
+The `long` corpus mode builds the same nine upstream Classic models
+as the original comparison and runs all 16 layouts using matched
+compiler settings. Each JavaScript run checks the upstream Python
+model projection and compares exact serialized output. Wago uses the
+alternate code-generation settings that also support Twitter and
+Lottie in the upstream control.
+
+All 16 layouts completed on each runtime. The table gives geometric
+mean ratios against the preceding as-simd profile on M4 Max. Wago ran
+all four modules in the same process and both module orders.
+
+| Schedule | Runtime | Typed parse | Owned serialize | Validate |
+| --- | --- | ---: | ---: | ---: |
+| `long` | V8 | 0.994× | 1.002× | 0.997× |
+| `long` | JavaScriptCore | 1.005× | 1.003× | 0.962× |
+| `long` | Wago | 1.001× | 1.006× | 0.956× |
+| `long-gp` | V8 | 0.998× | 1.005× | 1.023× |
+| `long-gp` | JavaScriptCore | 0.988× | 1.004× | 1.014× |
+| `long-gp` | Wago | 1.003× | 1.010× | 0.992× |
+
+On V8, `long-gp` raised pretty Poet validation from 6,074 to 7,533
+MiB/s in the paired comparison and lowered minified Lottie validation
+from 1,789 to 1,715 MiB/s. The plain `long` variant lost 9–13% on
+minified GitHub Events validation across the three engines. Both
+schedules remain opt-in. The build checked json-as `05a114f0` with
+AssemblyScript 0.28.20 and wasm-opt 130. The scanner also passed the
+exhaustive event and trap oracle on json-as main `4bbe5d86`. Host
+snapshots and complete input and module hashes are included in the
+capture.
+[Full Classic receipts and rates](results/long-arm64.tar.gz).
+
+```sh
+npm run build:transform
+node corpora/json-as/string-events/check.mjs
+export AS_SIMD_JSON_STRING_EVENTS_CORPUS=long
+export WAGO_RAILIR_DISABLE=1 WAGO_ARM64_NO_X8PIN=1
+revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+wago=build/json-string-events/long-wago
+out=build/json-classic/string-events-long/results
+python3 ~/benchmark-lock.py --wait --planned-minutes 20 --owner 'as-simd: full Classic JSON string scan' -- sh -eu -c '
+  AS_SIMD_FIRST_LANE_JOBS=4 sh corpora/json-as/first-lane/run.sh build
+  sh corpora/json-as/digit-runs/build-wago.sh "$1" corpora/json-as/window-scan/wago.go "$2"
+  sh corpora/json-as/first-lane/run.sh measure "$3" "$1/wago" "$2"
+' sh "$wago" "$revision" "$out"
+node corpora/json-as/first-lane/report.mjs "$out" "$revision"
+```
