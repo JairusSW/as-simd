@@ -48,10 +48,13 @@ if [ "$mode" = factored-production ] || [ "${mode#interval-}" != "$mode" ]; then
         fi
       done
     fi
-    if [ "$arch" = arm64 ] && [ "$mode" = factored-production ]; then
+    if [ "$arch" = arm64 ] && {
+      { [ "$mode" = interval-wrap ] && [ "$engine" = wago ]; } ||
+      { [ "$mode" = interval-xor ] && [ "$engine" != wago ]; }
+    }; then
       (
-        unset AS_SIMD_WORD_BYTE_COUNTS
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_REDUCTION=ordinary \
+        unset AS_SIMD_WORD_BYTE_COUNTS AS_SIMD_WORD_BYTE_REDUCTION
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd \
           --transform ./transform -o "$out/$engine/default.wasm"
       )

@@ -154,7 +154,8 @@ export function injectPortableVectors(parser, injectV128, baseDir, privateSimd, 
             const speedProfile = target === "x64" && speedBuild;
             const inline = mode === "1" ? "all" : mode === "masks" || (speedProfile && mode !== "0") ? "masks" : false;
             const factorCounts = target === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
-            const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (!speedBuild ? "0" : factorCounts ? "factored" : "direct");
+            const intervalMode = engine === "wago" ? "factored-wrap" : "factored-xor";
+            const counts = process.env["AS_SIMD_WORD_BYTE_COUNTS"] ?? (!speedBuild ? "0" : factorCounts ? intervalMode : "direct");
             const lowered = lowerWordExpressions(source, alias, needed, inline, counts, speedBuild, (text) => parseStatement(parser, text, source), fuseWordStores, tuneByteDotScratch, countWordMaps, defaultPairwisePopcount, stereoWordStores, observableScratch);
             const { helpers } = lowered;
             automaticWordStores ||= lowered.automaticWordStores;
