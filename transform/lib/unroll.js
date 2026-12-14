@@ -223,7 +223,7 @@ class InductionOffsets extends ExpressionRewriter {
             : expr;
     }
 }
-function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterIndex, savedIndex, groupedCursor, minimumBlocks }) {
+function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterIndex, savedIndex, groupedCursor, minimumBlocks, independentCursors = false }) {
     const loop = b.getExpressionInfo(expr);
     const getCount = () => m.local.get(counterIndex, b.i32);
     const api = b;
@@ -232,7 +232,7 @@ function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterInde
     const deltas = new Map();
     const init = [], restore = [];
     for (const index of strides.keys()) {
-        if (index === dst)
+        if (independentCursors || index === dst)
             continue;
         const delta = local();
         deltas.set(index, delta);
@@ -240,16 +240,17 @@ function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterInde
         restore.push(m.local.set(index, m.i32.add(ptr(dst), ptr(delta))));
     }
     const n = local(), stop = local();
-    const label = loop.name + "-as-simd-bulk";
+    const label = loop.name + (independentCursors ? "-as-simd-end" : "-as-simd-bulk");
     const chunk = loop.name + "-as-simd-chunk";
-    const relative = new RelativePointers(m, dst, deltas);
     const max = () => m.i32.const(0x0fffffff);
     const iterations = groupedCursor ? 4 : 1;
-    const template = relative.copy(store);
+    const template = independentCursors ? m.copyExpression(store) : new RelativePointers(m, dst, deltas).copy(store);
     const operations = [template];
-    const cursorStride = new Map([[dst, 16]]);
+    const cursorStride = independentCursors ? strides : new Map([[dst, 16]]);
     for (let i = 1; i < iterations; ++i)
         operations.push(new InductionOffsets(m, cursorStride, i).copy(template));
+    for (const index of cursorStride.keys())
+        operations.push(m.local.set(index, m.i32.add(ptr(index), m.i32.const(16 * iterations))));
     const hasChunk = () => groupedCursor ? m.i32.ge_u(getCount(), m.i32.const(4)) : getCount();
     const enter = minimumBlocks === undefined ? hasChunk() : m.i32.ge_u(getCount(), m.i32.const(minimumBlocks));
     const bounded = m.select(m.i32.lt_u(getCount(), max()), getCount(), max());
@@ -259,7 +260,6 @@ function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterInde
                 m.local.set(stop, m.i32.add(ptr(dst), m.i32.shl(ptr(n), m.i32.const(4)))),
                 m.loop(label, m.block(null, [
                     ...operations,
-                    m.local.set(dst, m.i32.add(ptr(dst), m.i32.const(16 * iterations))),
                     m.br(label, m.i32.ne(ptr(dst), ptr(stop))),
                 ])),
                 m.local.set(counterIndex, m.i32.sub(getCount(), ptr(n))),
@@ -661,7 +661,8 @@ export class VectorLoopUnroller {
         const requestedStreamFactor = unaryStream ? (process.env["AS_SIMD_STREAM_FACTOR"] ?? adaptiveStreamPreset) :
             simdTarget() === "x64" && budget.stores === 1 && budget.loads >= 2
                 ? process.env["AS_SIMD_MULTI_STREAM_FACTOR"] : undefined;
-        const adaptiveUnary = unaryStream && requestedStreamFactor === "adaptive" && !tail && !range &&
+        const adaptiveEnd = requestedStreamFactor === "adaptive-end";
+        const adaptiveUnary = unaryStream && (requestedStreamFactor === "adaptive" || adaptiveEnd) && !tail && !range &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined;
         const streamFactor = Number((adaptiveUnary ? undefined : requestedStreamFactor) ??
             (wagoWideStream ? 16 : wagoArm64Streams || wagoArm64Unary ? 8 : 4));
@@ -790,6 +791,14 @@ export class VectorLoopUnroller {
             return bulk.expression;
         if (compactUnary)
             return bulk ? m.block(null, [bulk.expression, expr]) : expr;
+        const largeStream = adaptiveUnary && adaptiveEnd && header && !bulk && body.length === 1 && strides.size === 2 &&
+            [...strides.values()].every(step => step === 16) ? unaryStore : undefined;
+        const largeDst = largeStream && largeStream.bytes === 16 && node(largeStream.ptr, b.LocalGetId);
+        const longLoop = largeDst && strides.has(largeDst.index)
+            ? pointerTerminatedLoop(m, func, expr, body[0], strides, {
+                dst: largeDst.index, counterIndex, savedIndex, groupedCursor: false, independentCursors: true,
+            })
+            : undefined;
         let template = body;
         if (budget.indexed &&
             strides.size &&
@@ -879,8 +888,8 @@ export class VectorLoopUnroller {
             : expr;
         const capUnary = adaptiveUnary && strides.size > 0 && [...strides.values()].every(step => step === 16);
         const enter = gateWideStream ? m.i32.and(enough(), m.i32.ge_u(getCount(), m.i32.const(256))) :
-            capUnary ? m.i32.and(enough(), m.i32.le_u(getCount(), m.i32.const(16384))) : enough();
-        return m.block(null, [
+            capUnary && !adaptiveEnd ? m.i32.and(enough(), m.i32.le_u(getCount(), m.i32.const(16384))) : enough();
+        const scheduled = m.block(null, [
             ...(batchedCounts ? [batchedCounts] : []),
             ...(bulk ? [bulk.expression] : []),
             m.if(enter, initializers.length
@@ -888,5 +897,6 @@ export class VectorLoopUnroller {
                 : unrolled),
             remainder,
         ]);
+        return longLoop ? m.if(m.i32.gt_u(getCount(), m.i32.const(16384)), longLoop, scheduled) : scheduled;
     }
 }
