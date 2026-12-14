@@ -23,10 +23,11 @@ export function floatOperation(method: string) {
 export class FloatWords {
   private readonly values = new Map<string, FloatVector>();
   private readonly unpacked = new Map<string, string[]>();
+  private readonly loads = new Map<string, { step: number; ptr: string }>();
   private pending: string | undefined;
   reusedArithmetic = false;
 
-  constructor(private readonly steps: string[], private readonly prefix: string) {}
+  constructor(private readonly steps: string[], private readonly prefix: string, private readonly privateScratch = false) {}
 
   get hasValues(): boolean { return this.values.size > 0; }
 
@@ -49,6 +50,23 @@ export class FloatWords {
     return name;
   }
 
+  load(ptr: string, low: string, high: string): string {
+    const name = "w" + this.steps.length;
+    this.loads.set(name, { step: this.steps.length, ptr });
+    this.steps.push(`const ${name}lo = ${low}; const ${name}hi = ${high}; ${this.prefix}.remember(${name}hi);`);
+    return name;
+  }
+
+  store(name: string, ptr: string): string | undefined {
+    const value = this.values.get(name);
+    if (!value) return;
+    const { type, lanes } = value;
+    const stride = type === "f32" ? 4 : 8;
+    // Check the final byte before changing memory, just as the original
+    // high-word store does. Immediate offsets cannot wrap the address.
+    return lanes.map((lane, i) => `store<${type}>(${ptr}, ${lane}, ${stride * i});`).reverse().join("\n");
+  }
+
   lanes(name: string, type: FloatLane): string[] {
     const value = this.values.get(name);
     if (value?.type === type) {
@@ -58,6 +76,18 @@ export class FloatWords {
     const key = name + type;
     const cached = this.unpacked.get(key);
     if (cached) return cached;
+    const load = this.loads.get(name);
+    if (load) {
+      this.loads.delete(name);
+      const stride = type === "f32" ? 4 : 8;
+      const lanes = Array.from({ length: 16 / stride }, (_, i) => `${name}lane${i}`);
+      // The consumer supplies the lane type, but the loads still run at
+      // the source expression's position, before later arguments.
+      this.steps[load.step] = lanes.map((lane, i) =>
+        `const ${lane} = load<${type}>(${load.ptr}, ${stride * i});`).join("\n");
+      this.values.set(name, { type, lanes, halves: [false, false], arithmetic: false });
+      return lanes;
+    }
     this.pack(name);
     const lanes = this.declare(key, type, i => type === "f64"
       ? `${this.prefix}.float64(${name}${i ? "hi" : "lo"})`
@@ -67,14 +97,17 @@ export class FloatWords {
   }
 
   pack(name: string): void {
+    this.loads.delete(name);
     this.half(name, 0);
     this.half(name, 1);
   }
 
   publish(): void {
     if (this.pending === undefined) return;
-    this.half(this.pending, 1);
-    this.steps.push(`${this.prefix}.remember(${this.pending}hi);`);
+    if (!this.privateScratch) {
+      this.half(this.pending, 1);
+      this.steps.push(`${this.prefix}.remember(${this.pending}hi);`);
+    }
     this.pending = undefined;
   }
 

@@ -7,7 +7,8 @@ const out = "build/float-formats";
 const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const signalNative = process.argv[4] === "signal-native";
-const signal = process.argv[4] === "signal" || signalNative;
+const signalMemory = process.argv[4] === "signal-memory";
+const signal = process.argv[4] === "signal" || signalNative || signalMemory;
 const nativeStrictDot = process.argv[4] === "native-strict-dot";
 const strictDot = process.argv[4] === "strict-dot" || nativeStrictDot;
 const swar = process.argv[4] === "swar";
@@ -41,7 +42,8 @@ const comparisons = strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "stag
   ["control", "plain", "hand"].map(control => [control, schedule])) : signalNative ? [
   ...["hand", "default", "loads4", ...stagedProfiles].map(candidate => ["plain", candidate]),
   ...stagedProfiles.map(candidate => ["hand", candidate]),
-] : signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
+] : signalMemory ? [["plain", "direct-memory"], ["auto", "direct-store"], ["auto", "direct-memory"],
+  ["direct-store", "direct-memory"]] : signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
 const moduleRoot = signal ? join(out, process.argv[4], arch) :
   join(out, strictDot || packed || mx ? process.argv[4] : swar ? "decode" : "bench");
 const divisor = new Map(signal ? [
@@ -116,7 +118,7 @@ for (const size of [65536, 1048576]) {
     const profileCount = wago ? new Set(comparisons.flat()).size : 1;
     for (const profiles of comparisons) {
       const hashes = profiles.map(profile => hash(join(dir, profile + ".wasm")));
-      const receipt = strictDot || signalNative ? `${profiles.join("-")}-${runtime}` :
+      const receipt = strictDot || signalNative || signalMemory ? `${profiles.join("-")}-${runtime}` :
         signal ? `${profiles[0]}-${runtime}` : runtime;
       const captures = wagoCaptures ?? orders.map(order => read(receipt, order, size));
       for (const rows of captures) assert.equal(rows.length, divisor.size * profileCount);
@@ -152,7 +154,7 @@ for (const size of [65536, 1048576]) {
           return 1000 * bytes * calls / (1048576 * Math.sqrt(times[0] * times[1]));
         });
         const [baseline, candidate] = rates;
-        const throughputs = strictDot || signalNative ? { control: profiles[0], variant: profiles[1], baseline, candidate } :
+        const throughputs = strictDot || signalNative || signalMemory ? { control: profiles[0], variant: profiles[1], baseline, candidate } :
           signal ? { control: profiles[0], baseline, automatic: candidate } :
           fp4Split ? { chained: baseline, split: candidate } :
           fp4Auto ? { hand: baseline, automatic: candidate } :

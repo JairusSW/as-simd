@@ -576,6 +576,7 @@ export function lowerWordExpressions(
   defaultPairwisePopcount = false,
   stereoWordStores: false | "all" | "halfwords" = false,
   observableScratch = false,
+  floatMemory?: "store" | "direct",
 ): { helpers: string[]; automaticWordStores: boolean; fusedWordMaps: boolean; privateWordScratch: boolean;
   packedStoreScratch: boolean } {
   const reserved = new Set([
@@ -1236,7 +1237,8 @@ export function lowerWordExpressions(
       const steps: string[] = [];
       let mapLoads: WordMapLoad[] | undefined = mapStores && store && !offsetStore && !wide ? [] : undefined;
       let mapSignedSaturation = false;
-      const floats = store && scalarFloats ? new FloatWords(steps, prefix) : undefined;
+      const directFloatStore = store && scalarFloats && !observableScratch && !offsetStore && !!floatMemory;
+      const floats = store && scalarFloats ? new FloatWords(steps, prefix, directFloatStore) : undefined;
       const products = affineFusion
         ? new Map<Expression, { index: number; operands: string[] }>() : undefined;
       const shiftedProducts = shiftBroadcast
@@ -1426,6 +1428,11 @@ export function lowerWordExpressions(
             else mapLoads = undefined;
             args.push(ptr);
             argTypes.push("usize");
+          }
+          if (floats && directFloatStore && floatMemory === "direct" && !wide && expr.args.length === 1) {
+            floats.publish();
+            mapLoads = undefined;
+            return floats.load(base, low, high);
           }
           if (expr.args.length === 2) {
             const offset = expr.args[1];
@@ -2039,7 +2046,7 @@ export function lowerWordExpressions(
         const words = bindHelper(maskHelper, node);
         if (words) result = match(maskResult.args[0], words);
       } else {
-        result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]));
+        result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]), undefined, directFloatStore);
       }
       if ((!result && !saturatingStore) || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
           (previous && !usedPrior)) return;
@@ -2047,8 +2054,11 @@ export function lowerWordExpressions(
         rewrite(node, previous, reuse, packed, pairInput, false);
         return;
       }
+      const floatStore = result && directFloatStore ? floats?.store(result, "p0") : undefined;
+      if (result && directFloatStore && !floatStore) floats?.pack(result);
+      if (floatStore) mapLoads = undefined;
       floats?.publish();
-      let storeInstruction = saturatingStore ?? `${prefix}.write(p0, ${result}lo, ${result}hi);`;
+      let storeInstruction = floatStore ?? saturatingStore ?? `${prefix}.write(p0, ${result}lo, ${result}hi);`;
       if (store && offsetStore) {
         if (storeOffset !== undefined) {
           // The high store must pass before the low half can change. Both

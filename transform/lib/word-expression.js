@@ -487,7 +487,7 @@ function windowStore(window, prefix, result, store, reuseLoads, borrow) {
     }
   `;
 }
-export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, observableScratch = false) {
+export function lowerWordExpressions(source, prefix, injected, inlineHelpers, byteCounts, speedBuild, statement, fuseStores = false, tuneByteDotScratch = false, countWordMaps = false, defaultPairwisePopcount = false, stereoWordStores = false, observableScratch = false, floatMemory) {
     const reserved = new Set([
         ...injected,
         "usize",
@@ -1146,7 +1146,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const steps = [];
             let mapLoads = mapStores && store && !offsetStore && !wide ? [] : undefined;
             let mapSignedSaturation = false;
-            const floats = store && scalarFloats ? new FloatWords(steps, prefix) : undefined;
+            const directFloatStore = store && scalarFloats && !observableScratch && !offsetStore && !!floatMemory;
+            const floats = store && scalarFloats ? new FloatWords(steps, prefix, directFloatStore) : undefined;
             const products = affineFusion
                 ? new Map() : undefined;
             const shiftedProducts = shiftBroadcast
@@ -1326,6 +1327,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             mapLoads = undefined;
                         args.push(ptr);
                         argTypes.push("usize");
+                    }
+                    if (floats && directFloatStore && floatMemory === "direct" && !wide && expr.args.length === 1) {
+                        floats.publish();
+                        mapLoads = undefined;
+                        return floats.load(base, low, high);
                     }
                     if (expr.args.length === 2) {
                         const offset = expr.args[1];
@@ -1970,7 +1976,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     result = match(maskResult.args[0], words);
             }
             else {
-                result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]));
+                result = match(pairInput ?? (value ? node : node.args[store ? 1 : 0]), undefined, directFloatStore);
             }
             if ((!result && !saturatingStore) || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
                 (previous && !usedPrior))
@@ -1979,8 +1985,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 rewrite(node, previous, reuse, packed, pairInput, false);
                 return;
             }
+            const floatStore = result && directFloatStore ? floats?.store(result, "p0") : undefined;
+            if (result && directFloatStore && !floatStore)
+                floats?.pack(result);
+            if (floatStore)
+                mapLoads = undefined;
             floats?.publish();
-            let storeInstruction = saturatingStore ?? `${prefix}.write(p0, ${result}lo, ${result}hi);`;
+            let storeInstruction = floatStore ?? saturatingStore ?? `${prefix}.write(p0, ${result}lo, ${result}hi);`;
             if (store && offsetStore) {
                 if (storeOffset !== undefined) {
                     storeInstruction = `if (ASC_FEATURE_THREADS) {

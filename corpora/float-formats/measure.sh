@@ -15,6 +15,7 @@ fp4_pair_input=0
 profile_engines=0
 signal=0
 signal_native=0
+signal_memory=0
 if [ "${2:-}" = swar ]; then
   suite=float-formats-swar
   modules="$out/decode"
@@ -40,6 +41,15 @@ case "${2:-}" in
     input="$modules/v8/input.bin"
     profile_engines=1
     signal=1
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
+  signal-memory)
+    suite=float-formats-signal-memory
+    modules="$out/signal-memory/$(node -p 'process.arch')"
+    results="$out/signal-memory-results"
+    input="$modules/v8/input.bin"
+    profile_engines=1
+    signal_memory=1
     export AS_SIMD_BUFFER_PHASE=0
     ;;
   fp8-convert|fp8-convert-simd|fp8-convert-swar)
@@ -148,6 +158,9 @@ for size in 65536 1048576; do
     if [ "$signal_native" = 1 ]; then
       comparisons="plain:hand plain:default plain:loads4 plain:floatStages2 plain:floatStages4 plain:floatStages8 hand:floatStages2 hand:floatStages4 hand:floatStages8"
     fi
+    if [ "$signal_memory" = 1 ]; then
+      comparisons="plain:direct-memory auto:direct-store auto:direct-memory direct-store:direct-memory"
+    fi
     for runtime in $runtimes; do
       runtime_modules="$modules"
       if [ "$profile_engines" = 1 ]; then
@@ -159,14 +172,14 @@ for size in 65536 1048576; do
         if [ "$order" = forward ]; then set -- "$control" "$compare"; else set -- "$compare" "$control"; fi
         prefix=""
         if [ "$signal" = 1 ]; then prefix="$control-"; fi
-        if [ "$signal_native" = 1 ]; then prefix="$control-$compare-"; fi
+        if [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ]; then prefix="$control-$compare-"; fi
         "$runtime" corpora/applications/run.mjs "$runtime_modules/$1.wasm" "$runtime_modules/$2.wasm" "$input" "$size" "$round_bytes" \
           > "$results/$prefix$runtime-$order-$size.jsonl"
       done
     done
     runtime_modules="$modules"
     if [ "$profile_engines" = 1 ]; then runtime_modules="$modules/wago"; fi
-    if [ "$signal" = 1 ] || [ "$signal_native" = 1 ]; then
+    if [ "$signal" = 1 ] || [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ]; then
       node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
         > "$results/wago-$order-$size-host.json"
     fi

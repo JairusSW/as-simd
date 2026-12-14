@@ -359,13 +359,14 @@ export default class AsSimdTransform extends Transform {
         const scalarBulk = scalarMemory && process.env["AS_SIMD_BULK_MEMORY"] !== "0" && options.hasFeature(8);
         const indexedChecksum = scalarMemory && indexedCopySchedule(speedProfile) !== undefined &&
             weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true);
+        const floatMemory = process.env["AS_SIMD_WORD_FLOAT_MEMORY"];
         const fallback = injectPortableVectors(parser, injectV128, this.baseDir, this.program.options.hasFeature(16) &&
             !this.program.options.hasFeature(32), injectV128 && wordMapFusion === "1" &&
             !options.isWasm64 && !options.sharedMemory && !options.hasFeature(2048) &&
             !options.hasFeature(32) && !options.hasFeature(32768), { reverse: scalarBulk && reverseWordBulk, patterns: scalarBulk && patternWordFill,
             forward: scalarBulk && forwardWordBulk, checksum: indexedChecksum }, injectV128 && privateMemory && speedProfile && armJs && engine === "jsc" &&
             process.env["AS_SIMD_WORD_SCRATCH"] === undefined, countWordMaps && (privateMapCountScratch ? "private" : true), tunedWordPopcount, injectV128 && privateMemory && speedProfile &&
-            (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"));
+            (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"), scalarMemory && (floatMemory === "store" || floatMemory === "direct") ? floatMemory : undefined);
         this.fallbackSources = fallback.rewritten;
         if (simdTarget() === "arm64") {
             if (engine === "wago" && fallback.fusedWordMaps)

@@ -7,14 +7,18 @@ export declare function floatOperation(method: string): {
 export declare class FloatWords {
     private readonly steps;
     private readonly prefix;
+    private readonly privateScratch;
     private readonly values;
     private readonly unpacked;
+    private readonly loads;
     private pending;
     reusedArithmetic: boolean;
-    constructor(steps: string[], prefix: string);
+    constructor(steps: string[], prefix: string, privateScratch?: boolean);
     get hasValues(): boolean;
     evaluate(type: FloatLane, operation: string, values: string[]): string;
     write(type: FloatLane, arithmetic: boolean, lane: (i: number) => string): string;
+    load(ptr: string, low: string, high: string): string;
+    store(name: string, ptr: string): string | undefined;
     lanes(name: string, type: FloatLane): string[];
     pack(name: string): void;
     publish(): void;

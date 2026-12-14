@@ -36,6 +36,15 @@ export function pseudoExtrema(dst: usize, a: usize, b: usize): void {
   v128.store(dst + 48, f64x2.pmax(x, y));
 }
 
+@inline function mixedLaneTypes(x: v128): v128 {
+  const negated = f32x4.neg(x);
+  return v128.xor(negated, f64x2.abs(x));
+}
+
+export function mixedTypes(dst: usize, a: usize): void {
+  v128.store(dst, mixedLaneTypes(v128.load(a)));
+}
+
 export function trap(dst: usize, a: usize, b: usize): void {
   v128.store(dst, f32x4.mul(f32x4.add(v128.load(a), f32x4.splat(0.5)), v128.load(b)));
 }
@@ -48,9 +57,15 @@ export function trapAfterRoot(dst: usize, a: usize, b: usize): void {
 async function build(mode) {
   const wasm = `${dir}/${mode}.wasm`, wat = `${dir}/${mode}.wat`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" };
+  delete env.AS_SIMD_WORD_FLOAT_MEMORY;
   if (mode === "default") delete env.AS_SIMD_WORD_FLOAT_LANES;
   else env.AS_SIMD_WORD_FLOAT_LANES = mode === "lanes" ? "1" : "0";
-  execFileSync("node_modules/.bin/asc", [path, "--config", "none", "-O3", "-o", wasm, "-t", wat,
+  if (["direct-store", "direct-memory", "observable"].includes(mode)) {
+    env.AS_SIMD_WORD_FLOAT_LANES = "1";
+    env.AS_SIMD_WORD_FLOAT_MEMORY = mode === "direct-store" ? "store" : "direct";
+  }
+  const input = mode === "direct-store" || mode === "direct-memory" ? `${dir}/private.ts` : path;
+  execFileSync("node_modules/.bin/asc", [input, "--config", "none", "-O3", "-o", wasm, "-t", wat,
     ...(mode === "native" ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"])], {
     env,
   });
@@ -60,7 +75,9 @@ async function build(mode) {
   return { api: instance.exports, base, wat: readFileSync(wat, "utf8") };
 }
 
-const [native, packed, lanes, automatic] = await Promise.all(["native", "packed", "lanes", "default"].map(build));
+writeFileSync(`${dir}/private.ts`, readFileSync(path, "utf8").replace(/^.*\btake_hi\(\).*\n/m, ""));
+const [native, packed, lanes, automatic, directStore, directMemory, observable] = await Promise.all(
+  ["native", "packed", "lanes", "default", "direct-store", "direct-memory", "observable"].map(build));
 const body = ({ wat }, name) => new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 const packCount = variant => (body(variant, "mix32").match(/i32\.reinterpret_f32/g) ?? []).length;
 assert.ok(packCount(packed) > packCount(lanes));
@@ -68,6 +85,12 @@ assert.equal(body(automatic, "mix32"), body(lanes, "mix32"));
 assert.equal(body(automatic, "mix64"), body(lanes, "mix64"));
 assert.match(body(lanes, "mix32"), /f32\.div/);
 assert.match(body(lanes, "mix64"), /f64\.div/);
+for (const [name, bits] of [["mix32", 32], ["mix64", 64]]) {
+  assert.match(body(directStore, name), new RegExp(`f${bits}\\.store`));
+  assert.match(body(directMemory, name), new RegExp(`f${bits}\\.load`));
+  assert.doesNotMatch(body(directMemory, name), /i64\.(?:load|store)|reinterpret/);
+  assert.equal(body(observable, name), body(lanes, name));
+}
 for (const [name, bits, ops] of [
   ["quantizeEnvelope32", 32, ["abs", "sqrt", "min", "max", "nearest"]],
   ["gridOverlap64", 64, ["ceil", "floor", "neg", "trunc", "max"]],
@@ -90,7 +113,7 @@ for (const [name, bits, blocks] of [
   const width = bits / 8;
   for (let seed = 0; seed < cases.length ** 2; seed++) {
     for (const offset of [1, 17, 49]) {
-      const result = [native, packed, lanes, automatic].map(({ api, base }) => {
+      const result = [native, packed, lanes, automatic, directStore, directMemory].map(({ api, base }) => {
         const view = new DataView(api.memory.buffer, base);
         for (let i = 0; i < 32 / width; i++)
           view[`setFloat${bits}`](1 + i * width, cases[(seed * (i + 1) + (seed / cases.length | 0)) % cases.length], true);
@@ -100,7 +123,7 @@ for (const [name, bits, blocks] of [
       });
       assert.deepEqual(result[2], result[0], `${name} seed ${seed} offset ${offset}`);
       assert.deepEqual(result[2], result[1]);
-      assert.deepEqual(result[3], result[2]);
+      for (const variant of result.slice(3)) assert.deepEqual(variant, result[2]);
     }
   }
 }
@@ -138,7 +161,7 @@ for (const [bits, samples] of [
   }
 }
 
-for (const { api, base } of [packed, lanes, automatic]) {
+for (const { api, base } of [packed, lanes, automatic, observable]) {
   const view = new DataView(api.memory.buffer, base);
   for (const [i, sample] of [0.25, 0.5, 1, 2, 2, 2, 2, 2].entries()) view.setFloat32(i * 4, sample, true);
   const invalid = api.memory.buffer.byteLength - 8;
@@ -152,5 +175,31 @@ for (const { api, base } of [packed, lanes, automatic]) {
   view.setFloat32(12, 9, true);
   assert.throws(() => api.trapAfterRoot(base + 32, base, invalid), WebAssembly.RuntimeError);
   assert.equal(BigInt.asUintN(64, api.scratch()), 0x4040000040000000n);
+}
+for (const { api, base } of [directStore, directMemory]) {
+  const data = new Uint8Array(api.memory.buffer);
+  const end = data.length;
+  for (const name of ["mix32", "mix64"]) {
+    for (let missing = 1; missing < 16; missing++) {
+      data.fill(0x6a, end - 32);
+      assert.throws(() => api[name](end - 16 + missing, base, base + 16), WebAssembly.RuntimeError);
+      assert.deepEqual(data.slice(end - 32), new Uint8Array(32).fill(0x6a));
+      data.fill(0x64, base, base + 48);
+      assert.throws(() => api[name](base + 32, base, end - 16 + missing), WebAssembly.RuntimeError);
+      assert.deepEqual(data.slice(base + 32, base + 48), new Uint8Array(16).fill(0x64));
+    }
+  }
+}
+for (const bytes of [
+  [0x80000000, 0xff800123, 0x7f812345, 0x00000001],
+  [0xdeadbeef, 0x3f800000, 0xffc54321, 0x80000000],
+]) {
+  const values = [native, lanes, directStore, directMemory].map(({ api, base }) => {
+    const view = new DataView(api.memory.buffer, base);
+    bytes.forEach((value, lane) => view.setUint32(1 + lane * 4, value, true));
+    api.mixedTypes(base + 2, base + 1);
+    return Array.from({ length: 4 }, (_, lane) => view.getUint32(2 + lane * 4, true));
+  });
+  for (const value of values.slice(1)) assert.deepEqual(value, values[0]);
 }
 console.log("Scalar float lanes preserve finite values, signed zeros, NaNs, pseudo-extrema bits, overlap, and scratch on traps.");

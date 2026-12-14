@@ -280,6 +280,30 @@ to regenerate the rates against rebuilt modules.
 [Paired rates](results/arm64-signal.jsonl),
 [raw samples and host snapshots](results/arm64-signal.tar.gz).
 
+#### Direct scalar float loads and stores
+
+`AS_SIMD_WORD_FLOAT_MEMORY=direct` loads and stores scalar FP lanes
+with typed memory instructions on private SIMD-free memory. In the
+FP32 quantizer it replaces four `i64.load`, two `i64.store`, and twelve
+reinterpret instructions with eight `f32.load` and four `f32.store`
+instructions. The arithmetic stays in scalar float locals. The last lane
+is stored first, so a short destination traps before any lane changes.
+The original paths handle shared memory and explicit scratch readers.
+`AS_SIMD_WORD_FLOAT_MEMORY=store` uses the typed stores with the original
+packed loads. Both schedules are opt-in.
+[WebAssembly memory semantics](https://www.w3.org/TR/wasm-core/).
+
+```sh
+for engine in v8 jsc wago; do
+  sh corpora/float-formats/build-signal.sh arm64 "$engine" memory
+done
+root=build/float-formats/signal-memory
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: scalar floating-point memory' -- \
+  sh corpora/float-formats/measure.sh "$root/wago-build/wago" signal-memory
+node corpora/float-formats/report.mjs build/float-formats/signal-memory-results arm64 signal-memory
+```
+
 ### Staged native SIMD square roots
 
 The ARM64 speed profiles stage independent square roots in FP32

@@ -17,13 +17,16 @@ export function floatOperation(method) {
 export class FloatWords {
     steps;
     prefix;
+    privateScratch;
     values = new Map();
     unpacked = new Map();
+    loads = new Map();
     pending;
     reusedArithmetic = false;
-    constructor(steps, prefix) {
+    constructor(steps, prefix, privateScratch = false) {
         this.steps = steps;
         this.prefix = prefix;
+        this.privateScratch = privateScratch;
     }
     get hasValues() { return this.values.size > 0; }
     evaluate(type, operation, values) {
@@ -45,6 +48,20 @@ export class FloatWords {
         this.pending = name;
         return name;
     }
+    load(ptr, low, high) {
+        const name = "w" + this.steps.length;
+        this.loads.set(name, { step: this.steps.length, ptr });
+        this.steps.push(`const ${name}lo = ${low}; const ${name}hi = ${high}; ${this.prefix}.remember(${name}hi);`);
+        return name;
+    }
+    store(name, ptr) {
+        const value = this.values.get(name);
+        if (!value)
+            return;
+        const { type, lanes } = value;
+        const stride = type === "f32" ? 4 : 8;
+        return lanes.map((lane, i) => `store<${type}>(${ptr}, ${lane}, ${stride * i});`).reverse().join("\n");
+    }
     lanes(name, type) {
         const value = this.values.get(name);
         if (value?.type === type) {
@@ -55,6 +72,15 @@ export class FloatWords {
         const cached = this.unpacked.get(key);
         if (cached)
             return cached;
+        const load = this.loads.get(name);
+        if (load) {
+            this.loads.delete(name);
+            const stride = type === "f32" ? 4 : 8;
+            const lanes = Array.from({ length: 16 / stride }, (_, i) => `${name}lane${i}`);
+            this.steps[load.step] = lanes.map((lane, i) => `const ${lane} = load<${type}>(${load.ptr}, ${stride * i});`).join("\n");
+            this.values.set(name, { type, lanes, halves: [false, false], arithmetic: false });
+            return lanes;
+        }
         this.pack(name);
         const lanes = this.declare(key, type, i => type === "f64"
             ? `${this.prefix}.float64(${name}${i ? "hi" : "lo"})`
@@ -63,14 +89,17 @@ export class FloatWords {
         return lanes;
     }
     pack(name) {
+        this.loads.delete(name);
         this.half(name, 0);
         this.half(name, 1);
     }
     publish() {
         if (this.pending === undefined)
             return;
-        this.half(this.pending, 1);
-        this.steps.push(`${this.prefix}.remember(${this.pending}hi);`);
+        if (!this.privateScratch) {
+            this.half(this.pending, 1);
+            this.steps.push(`${this.prefix}.remember(${this.pending}hi);`);
+        }
         this.pending = undefined;
     }
     declare(name, type, lane) {

@@ -365,6 +365,7 @@ export default class AsSimdTransform extends Transform {
     const scalarBulk = scalarMemory && process.env["AS_SIMD_BULK_MEMORY"] !== "0" && options.hasFeature(Feature.BulkMemory);
     const indexedChecksum = scalarMemory && indexedCopySchedule(speedProfile) !== undefined &&
       weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true);
+    const floatMemory = process.env["AS_SIMD_WORD_FLOAT_MEMORY"];
     const fallback = injectPortableVectors(
       parser,
       injectV128,
@@ -382,6 +383,7 @@ export default class AsSimdTransform extends Transform {
       tunedWordPopcount,
       injectV128 && privateMemory && speedProfile &&
         (stereoStores === "1" ? "all" : stereoStores === "16" && "halfwords"),
+      scalarMemory && (floatMemory === "store" || floatMemory === "direct") ? floatMemory : undefined,
     );
     this.fallbackSources = fallback.rewritten;
     if (simdTarget() === "arm64") {
