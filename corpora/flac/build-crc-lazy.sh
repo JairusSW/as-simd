@@ -34,6 +34,12 @@ case "$experiment" in
     checked="words split"
     baseline=control
     ;;
+  copy-entry)
+    root=build/flac-pack-crc-copy-entry
+    profiles="control words split entry"
+    checked="words split entry"
+    baseline=control
+    ;;
   *) exit 2 ;;
 esac
 asc=node_modules/.bin/asc
@@ -57,7 +63,7 @@ import { samples } from "./corpora/flac/input.mjs";
 const wav = readFileSync("corpora/flac/tone.wav");
 for (const bits of [12, 16]) writeFileSync(process.argv[2] + "/pcm-" + bits + ".bin", samples(wav, 32768, 16 - bits));
 JS
-for engine in v8 jsc wago; do
+for engine in ${AS_SIMD_FLAC_ENGINES:-v8 jsc wago}; do
   out="$root/$arch/$engine"
   mkdir -p "$out"
   for profile in $profiles; do
@@ -81,9 +87,9 @@ for engine in v8 jsc wago; do
         ;;
       gp|extract) mixed=$profile ;;
       simd) fused=1 ;;
-      late|split) fused=$profile ;;
+      late|split|entry) fused=$profile ;;
       words-control|words)
-        if [ "$experiment" = copy-schedule ] || [ "$experiment" = copy-split ]; then
+        if [ "$experiment" = copy-schedule ] || [ "$experiment" = copy-split ] || [ "$experiment" = copy-entry ]; then
           fused=words
         else
           feature=--disable
@@ -108,6 +114,7 @@ for engine in v8 jsc wago; do
   if [ "$experiment" = copy ]; then pairs="control:hand"; fi
   if [ "$experiment" = copy-schedule ]; then pairs="control:simd simd:words simd:late"; fi
   if [ "$experiment" = copy-split ]; then pairs="control:words words:split"; fi
+  if [ "$experiment" = copy-entry ]; then pairs="control:words words:split split:entry"; fi
   for pair in $pairs; do
     before=${pair%:*}
     after=${pair#*:}
@@ -149,19 +156,24 @@ for engine in v8 jsc wago; do
     else
       cmp "$out/control.wasm" "$out/default-auto.wasm"
     fi
-  elif [ "$experiment" = copy-schedule ] || [ "$experiment" = copy-split ]; then
-    other=late
-    if [ "$experiment" = copy-split ]; then other=split; fi
-    for mode in 0 words "$other"; do
+  elif [ "${experiment#copy-}" != "$experiment" ]; then
+    modes="words late"
+    if [ "$experiment" = copy-split ]; then modes="words split"; fi
+    if [ "$experiment" = copy-entry ]; then modes="words split entry"; fi
+    for mode in 0 $modes; do
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_LAZY=1 AS_SIMD_CRC_MIXED=0 AS_SIMD_FLAC_COPY_CRC="$mode" \
         "$asc" "$root/hand/encode-control.ts" --config none --enable simd --exportRuntime --use HAND=0 \
         -O3 --transform ./transform -o "$out/test-$mode.wasm" -t "$out/test-$mode.wat"
     done
-    node corpora/flac/check-copy-crc.mjs "$out/test-0.wasm" "$out/test-words.wasm"
-    node corpora/flac/check-copy-crc.mjs "$out/test-0.wasm" "$out/test-$other.wasm"
-    if [ "$experiment" = copy-split ]; then
+    for mode in $modes; do
+      node corpora/flac/check-copy-crc.mjs "$out/test-0.wasm" "$out/test-$mode.wasm"
+    done
+    if [ "$experiment" = copy-split ] || [ "$experiment" = copy-entry ]; then
       rg -q 'call .*ordinaryFlacEncode' "$out/test-split.wat"
       rg -q 'call .*fusedFlacEncode' "$out/test-split.wat"
+    fi
+    if [ "$experiment" = copy-entry ]; then
+      rg -q 'call .*fusedFlacEncode' "$out/test-entry.wat"
     fi
   else
     wasm-tools validate --features all,-simd,-relaxed-simd "$out/words.wasm"
