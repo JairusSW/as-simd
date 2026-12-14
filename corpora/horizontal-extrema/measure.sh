@@ -6,9 +6,10 @@ input=$2
 runner=$3
 action=${4:-measure}
 root=build/horizontal-extrema
+if [ "${AS_SIMD_EXTREMA_INDEXED:-0}" = 1 ]; then root="$root-indexed"; fi
 out="$root/results"
 mkdir -p "$out"
-for size in 512 65536 1048576; do
+for size in ${AS_SIMD_EXTREMA_SIZES:-512 65536 1048576}; do
   if [ "$action" = check ]; then
     AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch/wago" "$input" check \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 horizontal-extrema

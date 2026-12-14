@@ -16,6 +16,15 @@ exercise unaligned pointers, overlap, and memory traps. A separate test
 checks that a loop publishing each intermediate extremum keeps its
 original lowering.
 
+Both passes also recognize indexed `for` loops. The native pass accepts
+an entry comparison between integer locals or constants and preserves the
+original scalar seed when that comparison is false. The SIMD-free pass
+recognizes a local `u32` counter starting at zero, increasing to a
+`u32` bound, and loading from `src + (usize(i) << 4)` with an optional
+constant offset binding. It preserves the caller's source pointer and
+bound. The tests exercise both address forms, reject truncated offset
+bindings, and verify the SIMD-free shared-memory fallback.
+
 On ARM64, the V8 and JavaScriptCore speed profiles use four independent
 SIMD accumulators. Wago uses two. Set `AS_SIMD_HORIZONTAL_EXTREMA=0`
 to disable the pass or set it to `1`, `2`, or `4` to select an
@@ -66,6 +75,12 @@ node corpora/stream-cursors/report-tiles.mjs "$input" "$root/results"
 
 Extract the raw archive and pass its `results` directory to the reporter
 to replay the capture against rebuilt modules.
+
+Set `AS_SIMD_EXTREMA_INDEXED=1` for the build, check, measurement, and
+report commands to select the indexed versions of these same kernels.
+The native and SIMD-free scripts write to `build/horizontal-extrema-indexed`
+and `build/horizontal-extrema-swar-indexed` respectively. Set
+`AS_SIMD_EXTREMA_SIZES=1048576` to run the 1 MiB cases only.
 
 ## SIMD-free reductions in GP registers
 

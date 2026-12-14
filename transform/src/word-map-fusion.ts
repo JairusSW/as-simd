@@ -47,10 +47,11 @@ export function wordMapOffset(expr: Expression | null | undefined, index?: strin
   return cursor !== undefined && (index === undefined || cursor === index);
 }
 
-function wordFor(loop: Statement) {
+export function wordFor(loop: Statement) {
   if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement)) return;
   const index = oneDeclaration(loop.initializer);
-  if (!index || !simpleType(index.type ?? undefined, "u32") || !literal(index.initializer, 0)) return;
+  if (!index || !(index.flags & CommonFlags.Let) ||
+      !simpleType(index.type ?? undefined, "u32") || !literal(index.initializer, 0)) return;
   const i = index.name.text;
   const { condition, incrementor } = loop;
   if (!(condition instanceof BinaryExpression) || condition.operator !== Token.LessThan || name(condition.left) !== i ||

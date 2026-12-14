@@ -133,11 +133,19 @@ function matchExtremum(expr: number, counter: number, saved: number) {
   return { scalar, input, scratch: scratchNames, bytes: lane.bytes, ...kind };
 }
 
+function plainRangeGuard(expr: number): boolean {
+  const range = node<b.BinaryInfo>(expr, b.BinaryId);
+  return !!range && [b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op) &&
+    [range.left, range.right].every(operand =>
+      local(operand) !== undefined || b.getExpressionId(operand) === b.ConstId);
+}
+
 export function deferHorizontalExtrema(
   m: b.Module, func: number, schedule: (banks: ReadonlyMap<number, readonly number[]>) => number,
   work: number, guard: number, body: number[], counter: number, saved: number, width: number,
 ): number {
-  if (counter < 0 || body.length > 64 || m.getFeatures() & b.Features.ExceptionHandling) return 0;
+  if ((counter < 0 && !plainRangeGuard(guard)) || body.length > 64 ||
+      m.getFeatures() & b.Features.ExceptionHandling) return 0;
   const entry = b.getFunctionInfo(func).body;
   const updates = body.flatMap((expr, index) => {
     const update = matchExtremum(expr, counter, saved);
@@ -154,8 +162,10 @@ export function deferHorizontalExtrema(
   };
   const init: number[] = [], flush: number[] = [];
   const banks = new Map<number, readonly number[]>();
-  const savedCount = raw._BinaryenFunctionAddVar(func, b.i32);
-  init.push(m.local.set(savedCount, m.local.get(counter, b.i32)));
+  // Only fold the vector identity into the scalar seed if the loop ran.
+  // A narrow lane identity can change an out-of-range seed on empty input.
+  const entered = raw._BinaryenFunctionAddVar(func, b.i32);
+  init.push(m.local.set(entered, counter < 0 ? m.copyExpression(guard) : m.local.get(counter, b.i32)));
   for (const { index, scalar, input, bytes, signed, maximum } of updates) {
     const locals = Array.from({ length: width }, () => raw._BinaryenFunctionAddVar(func, b.v128));
     const [acc] = locals;
@@ -180,7 +190,7 @@ export function deferHorizontalExtrema(
     const result = () => m.local.get(extreme, b.i32);
     const seed = () => m.local.get(scalar, b.i32);
     const compare = maximum ? signed ? m.i32.gt_s : m.i32.gt_u : signed ? m.i32.lt_s : m.i32.lt_u;
-    flush.push(m.if(m.local.get(savedCount, b.i32), m.block(null, [
+    flush.push(m.if(m.local.get(entered, b.i32), m.block(null, [
       ...reduce,
       m.local.set(extreme, extracted),
       m.local.set(scalar, m.select(compare(seed(), result()), seed(), result())),

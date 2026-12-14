@@ -26,11 +26,12 @@ export function wordMapOffset(expr, index) {
     const cursor = name(cast.args[0]);
     return cursor !== undefined && (index === undefined || cursor === index);
 }
-function wordFor(loop) {
+export function wordFor(loop) {
     if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement))
         return;
     const index = oneDeclaration(loop.initializer);
-    if (!index || !simpleType(index.type ?? undefined, "u32") || !literal(index.initializer, 0))
+    if (!index || !(index.flags & 16) ||
+        !simpleType(index.type ?? undefined, "u32") || !literal(index.initializer, 0))
         return;
     const i = index.name.text;
     const { condition, incrementor } = loop;

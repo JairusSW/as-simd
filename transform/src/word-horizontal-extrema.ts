@@ -1,10 +1,11 @@
 import {
   BinaryExpression, BlockStatement, CallExpression, CommonFlags, DecoratorKind, Expression, ExpressionStatement,
-  FunctionDeclaration, IfStatement, IntegerLiteralExpression, Node, ParameterKind, ParenthesizedExpression, PropertyAccessExpression,
+  ForStatement, FunctionDeclaration, IfStatement, IntegerLiteralExpression, Node, ParameterKind, ParenthesizedExpression, PropertyAccessExpression,
   ReturnStatement, Source, Statement, Token, UnaryPostfixExpression, VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
 import { wordLaneRead } from "./word-scalar-reads.js";
+import { wordFor, wordMapOffset } from "./word-map-fusion.js";
 import { wordStreamName as name, type WordStreamSetup } from "./word-stream-loop.js";
 
 type Scalar = "i32" | "u32";
@@ -91,6 +92,22 @@ function ordinaryLoad(expr: Expression): CallExpression | undefined {
   return undefined;
 }
 
+function assignment(statement: Statement | undefined): BinaryExpression | undefined {
+  const expr = statement instanceof ExpressionStatement ? statement.expression : undefined;
+  return expr instanceof BinaryExpression && expr.operator === Token.Equals ? expr : undefined;
+}
+
+function constant(statement: Statement | undefined) {
+  if (!(statement instanceof VariableStatement) || statement.declarations.length !== 1) return;
+  const decl = statement.declarations[0];
+  return decl.flags & CommonFlags.Const ? decl : undefined;
+}
+
+function unparenthesized(expr: Expression): Expression {
+  while (expr instanceof ParenthesizedExpression) expr = expr.expression;
+  return expr;
+}
+
 function helperBody(prefix: string, helper: string, shape: Shape, mode: string): string {
   const { type, width, lane, comparator } = shape;
   const max = comparator === "max";
@@ -166,42 +183,79 @@ export function streamWordExtrema(fn: FunctionDeclaration, prefix: string, mode:
         if (loop.ifTrue instanceof BlockStatement) scan(loop.ifTrue, scalarLocals, hiddenParams);
         if (loop.ifFalse instanceof BlockStatement) scan(loop.ifFalse, scalarLocals, hiddenParams);
       }
-      if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement) ||
-          !(loop.condition instanceof UnaryPostfixExpression) || loop.condition.operator !== Token.Minus_Minus)
-        continue;
-      const blocks = name(loop.condition.operand);
+      if (!(loop instanceof ForStatement || loop instanceof WhileStatement)) continue;
+      const indexed = wordFor(loop);
+      let blocks: string | undefined, cursor: string | undefined, offset: string | undefined;
+      let statements: Statement[];
+      if (indexed) {
+        ({ blocks, statements } = indexed);
+        if (blocks === indexed.i) continue;
+        const decl = constant(statements[0]);
+        if (decl?.initializer && wordMapOffset(decl.initializer, indexed.i)) {
+          if ((decl.type && !simpleType(decl.type, "usize")) || decl.name.text === indexed.i ||
+              decl.name.text === blocks) continue;
+          offset = decl.name.text;
+          statements = statements.slice(1);
+        }
+      } else {
+        if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement) ||
+            !(loop.condition instanceof UnaryPostfixExpression) || loop.condition.operator !== Token.Minus_Minus)
+          continue;
+        blocks = name(loop.condition.operand);
+        const last = loop.body.statements.at(-1);
+        const step = last instanceof ExpressionStatement ? last.expression : undefined;
+        if (!(step instanceof BinaryExpression) || step.operator !== Token.Plus_Equals ||
+            !(step.right instanceof IntegerLiteralExpression) || i64_to_f64(step.right.value) !== 16) continue;
+        cursor = name(step.left);
+        if (!cursor) continue;
+        statements = loop.body.statements.slice(0, -1);
+      }
       if (!blocks || hiddenParams.has(blocks) || !simpleType(types.get(blocks), "u32")) continue;
-      const statements = loop.body.statements;
-      const last = statements.at(-1), penultimate = statements.at(-2);
-      const step = last instanceof ExpressionStatement ? last.expression : undefined;
-      const update = penultimate instanceof ExpressionStatement ? penultimate.expression : undefined;
-      if (!(step instanceof BinaryExpression) || step.operator !== Token.Plus_Equals ||
-          !(step.right instanceof IntegerLiteralExpression) || i64_to_f64(step.right.value) !== 16 ||
-          !(update instanceof BinaryExpression) || update.operator !== Token.Equals) continue;
-      const src = name(step.left), accumulator = name(update.left);
+      const update = assignment(statements.at(-1));
+      if (!update) continue;
+      const accumulator = name(update.left);
       const type = accumulator && scalarLocals.get(accumulator);
-      if (!src || hiddenParams.has(src) || !simpleType(types.get(src), "usize") ||
-          !accumulator || accumulator === blocks || !type) continue;
+      if (!accumulator || accumulator === blocks || accumulator === indexed?.i || accumulator === offset || !type) continue;
+      function source(load: CallExpression): string | undefined {
+        const ptr = unparenthesized(load.args[0]);
+        if (!indexed) return name(ptr) === cursor ? cursor : undefined;
+        if (!(ptr instanceof BinaryExpression) || ptr.operator !== Token.Plus) return;
+        const left = unparenthesized(ptr.left), right = unparenthesized(ptr.right);
+        const position = (expr: Expression) => offset === undefined ?
+          wordMapOffset(expr, indexed.i) : name(expr) === offset;
+        const base = position(right) ? name(left) : position(left) ? name(right) : undefined;
+        return base !== indexed.i && base !== offset ? base : undefined;
+      }
       let shape: Shape | undefined;
+      let src: string | undefined;
       const value = update.right;
       const helperName = value instanceof CallExpression ? name(value.expression) : undefined;
       const helper = helperName && !shadowed.has(helperName) ? helpers.get(helperName) : undefined;
       if (helper && value instanceof CallExpression && helper.type === type && !value.typeArguments?.length &&
           value.args.length === 2 && name(value.args[1 - helper.vectorParam]) === accumulator &&
-          statements.length === 2) {
+          statements.length === 1) {
         const load = ordinaryLoad(value.args[helper.vectorParam]);
-        if (load && name(load.args[0]) === src) shape = helper;
+        if (load && (src = source(load))) shape = helper;
       } else {
-        const first = statements[0];
-        const decl = first instanceof VariableStatement && first.declarations.length === 1 ? first.declarations[0] : undefined;
+        const decl = constant(statements[0]);
         const load = decl?.initializer && ordinaryLoad(decl.initializer);
-        if (decl && decl.flags & CommonFlags.Const && (!decl.type || simpleType(decl.type, "v128")) &&
-            load && name(load.args[0]) === src && statements.length >= 3 && statements.length <= 25)
-          shape = matchTree(statements.slice(1, -2), value, decl.name.text, accumulator, type, injected);
+        if (decl && (!decl.type || simpleType(decl.type, "v128")) &&
+            load && (src = source(load)) && statements.length >= 2 && statements.length <= 24)
+          shape = matchTree(statements.slice(1, -1), value, decl.name.text, accumulator, type, injected);
       }
-      if (!shape) continue;
+      if (!shape || !src || hiddenParams.has(src) || !simpleType(types.get(src), "usize")) continue;
       const generated = prefix + "Extrema" + definitions.length;
       definitions.push(helperBody(prefix, generated, shape, mode));
+      if (!(loop instanceof WhileStatement)) {
+        const direct = mode === "direct" || mode === "direct32";
+        const fallback = direct ? "ASC_FEATURE_THREADS" : `ASC_FEATURE_THREADS || sizeof<usize>() != 4 ||
+          ${blocks} < 8 || u64(${src}) + (u64(${blocks}) << 4) > u64(memory.size()) << 16`;
+        const setup = statement(`if (${fallback}) {} else if (${blocks} != 0)
+          ${accumulator} = ${generated}(${src}, ${blocks}, ${accumulator});`) as IfStatement;
+        setup.ifTrue = loop;
+        result.push({ loop, parent, replace: true, setup });
+        continue;
+      }
       const run = `
           ${accumulator} = ${generated}(${src}, ${blocks}, ${accumulator});
           ${src} += usize(${blocks}) << 4;

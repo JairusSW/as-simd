@@ -211,7 +211,9 @@ for (const file of readdirSync(receipts)) {
   const bufferPreset = suite.startsWith("buffer-addressing") && suite.endsWith("-preset");
   const ternaryRoot = suite.startsWith("stream-ternary") ? process.env.AS_SIMD_TERNARY_MODULES : undefined;
   const fingerprintRoot = rotatedFingerprint ? process.env.AS_SIMD_ROTATED_FINGERPRINT_ROOT : undefined;
-  const compareRoot = ternaryRoot ?? fingerprintRoot;
+  const extremaRoot = suite.startsWith("horizontal-extrema") && process.env.AS_SIMD_EXTREMA_INDEXED === "1"
+    ? join("build", suite + "-indexed") : undefined;
+  const compareRoot = ternaryRoot ?? fingerprintRoot ?? extremaRoot;
   const dir = mixed ? join("build/alu-mix/two-source", arch, engine) : compareRoot ? join(compareRoot, arch, engine) :
     byteDots ? join("build", strictDots || constantDots ? suite : "byte-dots", arch, engine) :
     bufferPreset ? join("build", suite.slice(0, -"-preset".length), "preset") :

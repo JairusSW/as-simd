@@ -14,6 +14,11 @@ export type WordMapStore = {
     signedSaturation: boolean;
 };
 export declare function wordMapOffset(expr: Expression | null | undefined, index?: string): boolean;
+export declare function wordFor(loop: Statement): {
+    i: string;
+    blocks: string;
+    statements: Statement[];
+} | undefined;
 type MapCount = {
     blocks: string;
     pointer: string;

@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 arch=$1
 action=$2
 root=build/horizontal-extrema-swar
+if [ "${AS_SIMD_EXTREMA_INDEXED:-0}" = 1 ]; then root="$root-indexed"; fi
 if [ "$action" = build ]; then
   for engine in v8 jsc wago; do
     out="$root/$arch/$engine"
@@ -18,6 +19,7 @@ if [ "$action" = build ]; then
         control) schedule=0 ;;
         hand) set -- --disable simd; src=word-hand; schedule=0 ;;
       esac
+      if [ "${AS_SIMD_EXTREMA_INDEXED:-0}" = 1 ]; then set -- "$@" --use INDEXED=1; fi
       AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_HORIZONTAL_EXTREMA="$schedule" \
         node_modules/.bin/asc "corpora/horizontal-extrema/$src.ts" --config none "$@" -O3 --exportRuntime \
           --use HAND=0 -o "$out/$mode.wasm"
@@ -40,9 +42,11 @@ if [ "$action" = verify-default ]; then
   test "$arch" = arm64
   for engine in v8 jsc wago; do
     out="$root/$arch/$engine"
+    set --
+    if [ "${AS_SIMD_EXTREMA_INDEXED:-0}" = 1 ]; then set -- --use INDEXED=1; fi
     env -u AS_SIMD_WORD_HORIZONTAL_EXTREMA AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
       node_modules/.bin/asc corpora/horizontal-extrema/index.ts --config none --disable simd -O3 --exportRuntime \
-        --use HAND=0 --transform ./transform -o "$out/default.wasm"
+        --use HAND=0 "$@" --transform ./transform -o "$out/default.wasm"
     cmp "$out/direct32.wasm" "$out/default.wasm"
   done
   exit
@@ -52,7 +56,7 @@ input=${3:?payload}
 runner=${4:?Wago runner}
 out="$root/results"
 mkdir -p "$out"
-for size in 512 65536 1048576; do
+for size in ${AS_SIMD_EXTREMA_SIZES:-512 65536 1048576}; do
   if [ "$action" = check ]; then
     AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch/wago" "$input" check \
       227dfd64ddb3760ae8547eb69a27da38c6cd8676 horizontal-extrema-swar

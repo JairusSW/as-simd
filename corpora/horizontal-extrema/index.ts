@@ -53,9 +53,15 @@ export function minimumDepth(dst: usize, src: usize, blocks: u32): void {
   if (HAND) {
     if (blocks != 0) result = depth(hand<u32>(src, blocks, i32x4.splat(-1)), result);
   } else {
-    while (blocks--) {
-      result = depth(v128.load(src), result);
-      src += 16;
+    if (isDefined(INDEXED)) {
+      for (let i: u32 = 0; i < blocks; ++i) {
+        result = depth(v128.load(src + (usize(i) << 4)), result);
+      }
+    } else {
+      while (blocks--) {
+        result = depth(v128.load(src), result);
+        src += 16;
+      }
     }
   }
   store<u32>(dst, result);
@@ -66,9 +72,16 @@ export function pcmPeak(dst: usize, src: usize, blocks: u32): void {
   if (HAND) {
     if (blocks != 0) result = peak(hand<i16>(src, blocks, i16x8.splat(-32768)), result);
   } else {
-    while (blocks--) {
-      result = peak(v128.load(src), result);
-      src += 16;
+    if (isDefined(INDEXED)) {
+      for (let i: u32 = 0; i < blocks; ++i) {
+        const offset: usize = usize(i) << 4;
+        result = peak(v128.load(offset + src), result);
+      }
+    } else {
+      while (blocks--) {
+        result = peak(v128.load(src), result);
+        src += 16;
+      }
     }
   }
   store<i32>(dst, result);
@@ -79,9 +92,15 @@ export function maximumLuma(dst: usize, src: usize, blocks: u32): void {
   if (HAND) {
     if (blocks != 0) result = brightness(hand<u8>(src, blocks, i8x16.splat(0)), result);
   } else {
-    while (blocks--) {
-      result = brightness(v128.load(src), result);
-      src += 16;
+    if (isDefined(INDEXED)) {
+      for (let i: u32 = 0; i < blocks; ++i) {
+        result = brightness(v128.load(src + (usize(i) << 4)), result);
+      }
+    } else {
+      while (blocks--) {
+        result = brightness(v128.load(src), result);
+        src += 16;
+      }
     }
   }
   store<u32>(dst, result);

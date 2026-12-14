@@ -1,5 +1,5 @@
 import {
-  BinaryExpression, BlockStatement, CallExpression, Expression, ExpressionStatement, FunctionDeclaration,
+  BinaryExpression, BlockStatement, CallExpression, Expression, ExpressionStatement, ForStatement, FunctionDeclaration,
   IdentifierExpression, IntegerLiteralExpression, Statement, Token, UnaryPostfixExpression, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
@@ -9,7 +9,7 @@ export function wordStreamName(expr: Expression): string | undefined {
 }
 
 type WordStream = { loop: WhileStatement; call: CallExpression; dst: string; cursors: string[]; blocks: string };
-export type WordStreamSetup = { loop: WhileStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
+export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
 
 export function wordStreamLoops(fn: FunctionDeclaration, count: number): WordStream[] {
   if (!(fn.body instanceof BlockStatement)) return [];
