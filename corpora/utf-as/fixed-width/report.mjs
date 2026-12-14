@@ -23,6 +23,8 @@ const aliases = new Map([
   ["世界漢字中文東京京都。", "three-byte"],
   ["ПриветмирЗдравствуй", "two-byte"],
   ["Heading. Heading. 世界漢字中文東京京都。", "ascii-to-three"],
+  ["é" + "ASCII text. ".repeat(4) + "文", "mixed-ascii-48"],
+  ["é" + "ASCII text. ".repeat(9) + "文", "mixed-ascii-108"],
 ]);
 function data(name, repeats) {
   return suite === "text"

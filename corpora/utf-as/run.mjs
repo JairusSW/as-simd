@@ -36,6 +36,9 @@ const inputs = documents
       ...(process.env.UTF_BENCH_FIXED_WIDTH === "1"
         ? ["世界漢字中文東京京都。", "ПриветмирЗдравствуй", "Heading. Heading. 世界漢字中文東京京都。"]
         : []),
+      ...(process.env.UTF_BENCH_ASCII_RUNS === "1"
+        ? ["é" + "ASCII text. ".repeat(4) + "文", "é" + "ASCII text. ".repeat(9) + "文"]
+        : []),
     ].map((seed) => ({ seed, text: seed.repeat(repeats) }));
 const dst = documents
   ? Math.ceil(

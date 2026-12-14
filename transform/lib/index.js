@@ -258,7 +258,8 @@ export default class AsSimdTransform extends Transform {
             bmpSetting === "1" ? "single" : undefined;
         const decodeDispatchSetting = process.env["AS_SIMD_UTF_DECODE_DISPATCH"];
         const decodeDispatch = decodeDispatchSetting === "plan" || decodeDispatchSetting === "loads" || decodeDispatchSetting === "pack" ||
-            decodeDispatchSetting === "table-compact" || decodeDispatchSetting === "table-shared"
+            decodeDispatchSetting === "table-compact" || decodeDispatchSetting === "table-shared" ||
+            decodeDispatchSetting === "ascii-pairs" || decodeDispatchSetting === "ascii-runs" || decodeDispatchSetting === "ascii-fused"
             ? decodeDispatchSetting : undefined;
         const probePreset = speedProfile && arm64 && (engine === "jsc" || engine === "wago") ? "lazy" : undefined;
         const probeSetting = process.env["AS_SIMD_UTF_ENCODE_PROBES"] ?? probePreset;

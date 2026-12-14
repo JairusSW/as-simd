@@ -51,6 +51,48 @@ also showed variation between process orders. [M4 HTML samples](../../results/ar
 [JavaScriptCore HTML](../../results/hub-utf-fixed-bun-auto-wiki-forward.jsonl),
 [Wago HTML](../../results/hub-utf-fixed-wago-plain-wiki-forward.jsonl).
 
+## ASCII runs inside mixed UTF-8
+
+The transform can combine two or four of the stock decoder's 12-byte
+ASCII iterations. It checks the same continuation bits as those
+iterations, writes the same final scratch bytes, and resumes using the
+remaining mask. The wider accesses require in-bounds spans and guard
+against stores overwriting unread input. Short runs and potentially
+trapping accesses use the original-width stores.
+
+On M4 Max, a separate fused version moved the ASCII test out of the
+table helper and used it for both the original-width and grouped stores.
+It recovered most of the regressions seen with a separate grouping test.
+Throughput is UTF-8 input MiB/s against the same as-simd profile with the
+experiment disabled.
+
+| Input | V8, control → fused | JavaScriptCore, control → fused | Wago, control → fused |
+| --- | ---: | ---: | ---: |
+| Twitter JSON | 10,774 → 10,843 | 11,369 → 11,419 | 7,885 → 7,800 |
+| Canada JSON | 29,546 → 29,177 | 29,670 → 29,783 | 25,283 → 24,879 |
+| CITM catalog | 21,852 → 22,198 | 22,825 → 22,893 | 22,235 → 21,826 |
+| 108 ASCII bytes between multibyte characters | 3,762 → 4,011 | 4,187 → 4,458 | |
+
+Set `AS_SIMD_UTF_DECODE_DISPATCH=ascii-fused` to opt in. The 48-byte fixture lost 2.4% on
+V8 and 1.6% on JavaScriptCore, and dense three-byte text lost 10.6% on
+JavaScriptCore. Differential checks cover valid output, malformed bytes,
+partial writes on traps, overlapping buffers, and mutable lookup tables.
+[Raw samples and verified rates](ascii-dispatch-arm64.tar.gz).
+
+```sh
+npm run build:transform
+out=build/utf-fixed-width/ascii-dispatch
+json=../json-as/assembly/__benches__/payloads
+for engine in v8 jsc wago; do
+  node corpora/utf-as/fixed-width/build.mjs arm64 "$engine" \
+    plain ascii-control ascii-pairs ascii-runs ascii-fused ascii-test
+done
+export UTF_FIXED_BASELINE=ascii-control UTF_BENCH_ASCII_RUNS=1
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: mixed UTF decoding' -- \
+  sh corpora/utf-as/fixed-width/measure.sh arm64 "$json" "$out" "$WAGO_RUNNER" \
+    plain ascii-pairs ascii-runs ascii-fused
+```
+
 ## Two-byte runs
 
 Use `AS_SIMD_UTF_FIXED_WIDTH=two` to combine the three direct decodes in

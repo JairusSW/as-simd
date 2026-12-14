@@ -1,4 +1,39 @@
 import { BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+function asciiLoop(runs, fused) {
+    function widen(bytes) {
+        const stores = [];
+        for (let offset = 0; offset + 16 <= bytes; offset += 16)
+            stores.push(`store_ascii_as_utf16le(v128.load(p, ${offset}), out + ${2 * offset});`);
+        if (bytes % 16)
+            stores.push(`v128.store(out + ${2 * (bytes - 8)}, i16x8.extend_low_i8x16_u(v128.load64_zero(p, ${bytes - 8})));`);
+        stores.push(`const tail = i16x8.extend_low_i8x16_u(v128.load32_zero(p, ${bytes}));`, `v128.store64_lane(out + ${2 * bytes}, tail, 0);`, `pos += ${bytes}; out += ${2 * bytes}; endOfCpMask >>= ${bytes}; continue;`);
+        return stores.join("\n");
+    }
+    return `
+function __asSimdUtfAsciiBounds(): void {
+  const __utfInputEnd = u64(src) + u32(len);
+  const __utfMemoryEnd = u64(memory.size()) << 16;
+  const __utfGroupSafe = len <= 0x3fffffff && __utfInputEnd <= __utfMemoryEnd;
+}
+function __asSimdUtfAsciiRuns(): void {
+  ${fused ? "if ((endOfCpMask & 0xfff) == 0xfff) {" : ""}
+  if ((endOfCpMask & 0xffffff) == 0xffffff && pos < maxStart - 12 && __utfGroupSafe && out >= dst) {
+    const p = src + usize(pos);
+    ${runs ? `if ((endOfCpMask & 0xffffffffffff) == 0xffffffffffff && pos < maxStart - 36 &&
+        u64(out) + 104 <= __utfMemoryEnd && (u64(out) >= __utfInputEnd || u64(out) + 104 <= u64(p))) {
+      ${widen(48)}
+    }` : ""}
+    if (u64(out) + 56 <= __utfMemoryEnd && (u64(out) >= __utfInputEnd || u64(out) + 56 <= u64(p))) {
+      ${widen(24)}
+    }
+  }
+  ${fused ? `
+    store_ascii_as_utf16le(v128.load(src + usize(pos)), out);
+    pos += 12; out += 24; endOfCpMask >>= 12; continue;
+  }` : ""}
+}
+`;
+}
 const kernels = `
 @inline function __asSimdUtfPlan(mask: u32): u32 {
   // Keep the live table's index and length in the low halfword. Tag
@@ -153,26 +188,38 @@ export function scheduleUtfDecodeDispatch(parser, owner, schedule) {
     if (!(outer instanceof WhileStatement) || !(outer.body instanceof BlockStatement))
         return false;
     const inner = outer.body.statements.at(-1);
-    if (!(inner instanceof WhileStatement))
+    if (!(inner instanceof WhileStatement) || !(inner.body instanceof BlockStatement))
         return false;
-    const source = new Source(0, owner.normalizedPath, kernels + pairedLoop(schedule));
+    const fused = schedule === "ascii-fused";
+    const ascii = schedule === "ascii-pairs" || schedule === "ascii-runs" || fused;
+    const helper = fused && owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "convert_masked_utf8_to_utf16le");
+    const helperBody = helper instanceof FunctionDeclaration && helper.body instanceof BlockStatement ? helper.body : undefined;
+    const asciiArm = helperBody?.statements[2];
+    if (fused && !(asciiArm instanceof IfStatement))
+        return false;
+    const source = new Source(0, owner.normalizedPath, ascii ? asciiLoop(schedule !== "ascii-pairs", fused) : kernels + pairedLoop(schedule));
     const tokenizer = new Tokenizer(source);
     const previous = parser.currentSource;
     parser.currentSource = owner;
     try {
         const nodes = [];
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < (ascii ? 2 : 5); i++) {
             const node = parser.parseTopLevelStatement(tokenizer);
             if (!(node instanceof FunctionDeclaration))
                 return false;
             nodes.push(node);
         }
-        const guard = nodes[3], dispatch = nodes[4];
+        const [guard, dispatch] = nodes.slice(-2);
         if (!(guard.body instanceof BlockStatement) || !(dispatch.body instanceof BlockStatement))
             return false;
-        owner.statements.push(...nodes.slice(0, 3));
+        owner.statements.push(...nodes.slice(0, -2));
         decoder.body.statements.splice(decoder.body.statements.indexOf(outer), 0, ...guard.body.statements);
-        outer.body.statements.splice(outer.body.statements.length - 1, 0, ...dispatch.body.statements);
+        if (ascii)
+            inner.body.statements.unshift(...dispatch.body.statements);
+        else
+            outer.body.statements.splice(outer.body.statements.length - 1, 0, ...dispatch.body.statements);
+        if (helperBody)
+            helperBody.statements.splice(2, 1);
         return true;
     }
     finally {

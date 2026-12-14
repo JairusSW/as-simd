@@ -166,6 +166,20 @@ const decodeTableProfiles = ["table-compact", "table-shared"];
 for (const profile of decodeTableProfiles) {
   if (selected.includes(profile)) compile("installed.ts", profile, true, "0", "default", "default", profile);
 }
+const asciiProfiles = ["ascii-control", "ascii-pairs", "ascii-runs", "ascii-fused"];
+for (const profile of asciiProfiles) {
+  if (selected.includes(profile))
+    compile("installed.ts", profile, true, "default", "default", "default", profile === "ascii-control" ? "0" : profile);
+}
+if (selected.includes("ascii-test")) {
+  writeFileSync(dir + "/ascii-observe.ts", prefix +
+    'export { UTF8_BIG_INDEX_PTR, SHUF_UTF8_PTR } from "utf-as/assembly/utf/tables";\n');
+  for (const profile of asciiProfiles)
+    compile("ascii-observe.ts", "observe-" + profile, true, "default", "default", "default",
+      profile === "ascii-control" ? "0" : profile);
+  execFileSync(process.execPath, [root + "/corpora/utf-as/fixed-width/check-two.mjs", profileDir, ...asciiProfiles],
+    { stdio: "inherit" });
+}
 const tripleModes = ["0", "reuse", "three-halves", "three-mixed", "three-runs", "three-early", "three-prefix"];
 const tripleNames = ["triplet-control", "triplet-reuse", "triplet-halves", "triplet-mixed", "triplet-runs", "triplet-early", "triplet-prefix"];
 for (const [i, name] of tripleNames.entries()) {

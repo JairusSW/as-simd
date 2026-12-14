@@ -52,6 +52,12 @@ function observe(api, input, src, dst, mutation) {
   const savedEntry = table.getUint16(entry, true);
   const shuffle = Number(api.SHUF_UTF8_PTR.value) + 16 * (savedEntry & 255);
   const savedRow = bytes.slice(shuffle, shuffle + 16);
+  // An output in the table region can overwrite more than the row used
+  // by the first lookup. Save both tables so later cases start clean.
+  const liveTables = dst < region.byteOffset ? [
+    [Number(api.UTF8_BIG_INDEX_PTR.value), 4096 * 2],
+    [Number(api.SHUF_UTF8_PTR.value), 209 * 16],
+  ].map(([start, length]) => [start, bytes.slice(start, start + length)]) : [];
   region.fill(0xb9);
   bytes.set(input.subarray(0, end - src), src);
   if (kind === "entry") table.setUint16(entry, 0x0cd1, true);
@@ -65,6 +71,7 @@ function observe(api, input, src, dst, mutation) {
     trapped = true;
   }
   const out = bytes.slice(dst, Math.min(end, dst + input.length * 2 + 4));
+  for (const [start, original] of liveTables) bytes.set(original, start);
   table.setUint16(entry, savedEntry, true);
   bytes.set(savedRow, shuffle);
   return { returned, trapped, bytes: region.slice(), out };
@@ -92,6 +99,24 @@ for (const [src, dst] of [[7001, 4003], [63, 4097], [4097, 63], [4097, 128], [40
 }
 for (const mutation of ["entry", "row"]) compare(data, 7001, 4003, mutation);
 compare(data, 7001, "row");
+if (profiles.includes("ascii-pairs")) {
+  for (const count of [23, 24, 25, 35, 36, 47, 48, 49, 51, 59, 64]) {
+    const ascii = "0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ".slice(0, count);
+    for (const text of [ascii + "é文".repeat(16), "é" + ascii + "文".repeat(16), "é1234567" + ascii + "𐐷".repeat(16)]) {
+      checkValid(text);
+      const original = Buffer.from(text);
+      for (const offset of [22, 23, 24, 46, 47, 48, 52, 63]) {
+        for (const byte of [0, 0x80, 0xc0, 0xe0, 0xf4, 0xf5]) {
+          const input = Buffer.from(original);
+          input[offset] = byte;
+          for (const [src, dst] of [[7001, 4003], [7001, 7003], [7001, 6987], [7001, 54], [7001, 101], [79, 4003]])
+            compare(input, src, dst);
+        }
+      }
+    }
+  }
+}
+
 if (selection.length) {
   const mixed = Buffer.from("Яaݓb€世界!𐐷".repeat(8));
   for (const offset of [0, 1, 7, 8, 15, 16, 23, 24, 31, 32, 39, 40, 47, 48, 55, 56, 62, 63]) {
