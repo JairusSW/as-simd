@@ -421,8 +421,13 @@ export namespace FloatOps {
 @inline function saturatingSubtractWord<T>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const difference = (a | top) - (b & ~top);
-  const wrapped = difference ^ ((a ^ ~b) & top);
-  return wrapped & ~expandLaneFlags<T>(lessLaneFlags(a, b, top, difference));
+  // The guard bit in difference is set when the low bits need no borrow.
+  // A set lhs top bit and clear rhs top bit also suffice to keep the
+  // low bits. The result's top bit needs both conditions.
+  const highInput = a & ~b;
+  const keep = (highInput | ((a | ~b) & difference)) & top;
+  const high = highInput & difference & top;
+  return (difference & (keep - (keep >> (sizeof<T>() * 8 - 1)))) | high;
 }
 
 @inline export function saturatingSubtractUnsigned<T>(
