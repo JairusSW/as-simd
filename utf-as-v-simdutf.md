@@ -625,6 +625,67 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 1 --owner 'as-simd: tuned W
 UTF_WASM_DIR="$tuned" node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$tuned" "$out" --swar-bmp-entry --tuned-wago
 ```
 
+### Dense BMP after an ASCII heading
+
+The experimental `AS_SIMD_UTF_SWAR_TRANSCODE=bmp-heading` encoder samples
+the middle of a long input after checking that the source and destination
+spans are bounded and disjoint. If the first four units are ASCII and the
+sample consists of three-byte BMP characters, it packs eight ASCII units
+per store, then starts the dense BMP loop at the first non-ASCII unit.
+The ordinary encoder handles the remainder.
+
+UTF-16 → UTF-8 throughput in MiB/s on an Apple M4 Max. The short heading
+is nine ASCII units. The Wago rows use the tuned ARM64 builds.
+
+| Runtime | Fixture | Stock SIMD | Old SWAR | BMP entry | BMP heading |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | Long heading | 5,937 | 2,513 | 2,516 | 5,493 |
+| V8 | Short heading | 4,459 | 1,930 | 1,926 | 4,453 |
+| JavaScriptCore | Long heading | 6,649 | 2,470 | 2,482 | 6,190 |
+| JavaScriptCore | Short heading | 4,999 | 1,850 | 1,845 | 5,102 |
+| Wago | Long heading | 3,714 | 1,260 | 1,432 | 4,189 |
+| Wago | Short heading | 2,768 | 939 | 1,075 | 3,346 |
+
+The heading path remains opt-in. The tuned Wago run gained 2.93× and
+3.11× over the current BMP entry path on the two heading fixtures.
+Pure BMP encoding fell from 3,463 to 3,127 MiB/s. The two heading
+fixtures also recorded 9–13% lower decode throughput despite sharing
+the decoder source. The host was on AC power with background VM and
+compiler activity. Both timed orders and host snapshots are in the
+[portable and tuned captures](corpora/utf-as/native-simdutf/results/swar-bmp-heading-arm64).
+
+The exact-output checks cover all three-byte BMP code points, heading
+lengths that cross packed word boundaries, malformed tails, overlapping
+buffers, and page edges. V8 and JavaScriptCore checked all 12 fixtures
+against native simdutf. The same portable and tuned Wago modules matched
+Go in both directions.
+
+After building the native simdutf addon as above, reproduce both capture
+profiles in one shared-lock batch.
+
+```sh
+export UTF_WASM_DIR=build/utf-swar-bmp-heading
+tuned="$UTF_WASM_DIR/tuned"
+out="$UTF_WASM_DIR/results"
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-heading
+node corpora/utf-as/native-simdutf/check-swar-transcode.mjs --bmp-heading
+UTF_WASM_DIR="$tuned" node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-heading --tuned-wago
+sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago" corpora/utf-as/threshold/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: BMP heading' -- sh -ec '
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$1" "$UTF_WASM_DIR/wago/wago" --swar-bmp-heading
+  export UTF_BENCH_NATIVE_BATCH=scalar-bmp-heading UTF_BENCH_LATE_RUNS=1
+  export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
+  for order in forward reverse; do
+    node --input-type=module -e '"'"'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))'"'"' > "$2/wago-$order-host.json"
+    "$UTF_WASM_DIR/wago/wago" "$2" "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" "$order" \
+      227dfd64ddb3760ae8547eb69a27da38c6cd8676 stock scalar-control scalar-bmp-entry scalar-bmp-heading > "$2/wago-$order.jsonl"
+  done
+' sh "$out" "$tuned"
+node corpora/utf-as/native-simdutf/report.mjs "$out" --swar-bmp-heading
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --swar-bmp-heading
+UTF_WASM_DIR="$tuned" node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$tuned" "$out" --swar-bmp-heading --tuned-wago
+```
+
 ## Earlier ARM64 tuning runs
 
 Optimized `utf-as` beat native simdutf on **supplementary-only UTF-8 decoding** and **ASCII UTF-16 encoding** on M4 Max. Native simdutf's valid-input API led on the mixed-width documents and on encoding supplementary characters.
