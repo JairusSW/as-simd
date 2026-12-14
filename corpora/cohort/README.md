@@ -1290,3 +1290,53 @@ for phase in 0 1; do
   AS_SIMD_BUFFER_PHASE="$phase" node corpora/cohort/report.mjs arm64 "$input" "$root/results/phase-$phase" wago 16384 65536 1048576
 done
 ```
+
+### Peeling misaligned unary maps
+
+`AS_SIMD_UNARY_STREAM_ALIGN=1` uses the same pipeline in the middle of a
+misaligned unary map when the input and output share an address phase and
+peeling preserves the SIMD lane boundaries. The existing alignment pass
+handles the two edges. Exact aliases write each byte once. Full-span and
+alias checks keep shifted overlaps and faults on the original path.
+
+The table shows geometric means across the six unary maps on M4 Max with
+Wago. Both sizes use paired module orders. Byte offsets are relative to a
+16-byte boundary in both buffers.
+
+| Shared offset | Inline peel at 64 KiB vs. default | Inline peel at 1 MiB vs. default | Inline peel at 1 MiB, MiB/s |
+| --- | ---: | ---: | ---: |
+| 0 | 0.94× | 0.98× | 54,748 |
+| 1 | 1.00× | 1.03× | 41,494 |
+| 4 | 0.54× | 1.07× | 46,421 |
+| 8 | 0.42× | 1.09× | 49,627 |
+
+At 1 MiB with an eight-byte offset, all six maps gained 3.0–13.0%
+over the default and reached 1.76–1.90× plain SIMD. The two byte maps
+also gained 7.4% and 11.1% with a one-byte offset, where the wider
+lane maps retain their original lane boundaries. Cache-sized buffers
+regressed, so the inline peel remains opt-in. An outlined candidate at
+`3729223b` moved the peeled work into a separate function and used a
+256 KiB cutoff. It reached 0.31× the default on aligned 1 MiB inputs
+even though those inputs skip the helper. That variant was reverted.
+The existing V8, JavaScriptCore, and Wago defaults are byte-identical
+to the builds before this experiment. Both runs logged background activity
+on AC power. [Both variants, raw receipts and build manifests](results/arm64-wago-unary-peel.tar.gz).
+
+```sh
+npm run build:transform
+root=build/unary-peeled
+input=build/twitter.min.json
+export AS_SIMD_COHORT_DIR="$root/arm64"
+export AS_SIMD_COHORT_ROUND_BYTES=16777216 AS_SIMD_COHORT_ALTERNATIVES=peel-wago
+node corpora/cohort/build-unary-pipeline.mjs peeled
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: Wago unary alignment peel' -- sh -eu -c '
+  for phase in 0 1 4 8; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    sh corpora/cohort/measure.sh arm64 "$1" "$2/results/phase-$phase" wago "$2/wago-build/wago" 65536 1048576
+  done
+' sh "$input" "$root"
+for phase in 0 1 4 8; do
+  AS_SIMD_BUFFER_PHASE="$phase" node corpora/cohort/report.mjs arm64 "$input" "$root/results/phase-$phase" wago
+done
+```
