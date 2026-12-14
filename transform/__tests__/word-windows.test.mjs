@@ -200,3 +200,22 @@ for (const [kernel, lastReadable] of [["wideByte", 108], ["wideHalfword", 100], 
 console.log(
   "Byte windows preserved aliasing, scratch words at each trapping load, shared memory and all unsigned byte comparisons.",
 );
+
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
+for (const fixture of ["wide", "stream-swar-live"]) {
+  const native = `${dir}/${fixture}-native.wasm`;
+  const streamed = `${dir}/${fixture}-streamed.wasm`;
+  const wat = `${dir}/${fixture}-streamed.wat`;
+  const flags = [`corpora/byte-windows/${fixture}.ts`, "--config", "none", "--use", "HAND=0", "-O3", "--runtime", "stub"];
+  execFileSync("node_modules/.bin/asc", [...flags, "--enable", "simd", "-o", native]);
+  execFileSync("node_modules/.bin/asc",
+    [...flags, "--disable", "simd", "--transform", "./transform", "-o", streamed, "-t", wat], {
+      env: {
+        ...cleanEnv, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "wago",
+        ...(fixture === "stream-swar-live" ? { AS_SIMD_WORD_WINDOWS: "stream" } : {}),
+      },
+    });
+  assert.match(readFileSync(wat, "utf8"), /__as_simd_wordsWindow\d+/);
+  execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", "--wide", native, streamed],
+    { stdio: "inherit" });
+}
