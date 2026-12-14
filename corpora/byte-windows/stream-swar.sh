@@ -69,7 +69,12 @@ case "$action" in
       for engine in v8 jsc wago; do
         dir="$root/$suite/$arch-$engine"
         reference=stream
-        if [ "$suite:$engine" = three:jsc ]; then reference=control; fi
+        if [ "$suite" = three ] && [ "$engine" != wago ]; then
+          reference=cutoff
+          AS_SIMD_WORD_WINDOWS=large-pairs AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 --exportRuntime \
+              --transform ./transform -o "$dir/$reference.wasm"
+        fi
         env -u AS_SIMD_WORD_WINDOWS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           "$asc" "corpora/byte-windows/$src.ts" --config none --disable simd -O3 --use HAND=0 --exportRuntime \
             --transform ./transform -o "$dir/default.wasm"
@@ -84,13 +89,17 @@ case "$action" in
       mkdir -p "$dir"
       "$asc" corpora/byte-windows/index.ts --config none --enable simd -O3 --exportRuntime -o "$dir/native.wasm"
       for profile in previous cutoff; do
-        set --
-        if [ "$profile" = cutoff ]; then set -- AS_SIMD_WORD_WINDOWS=large-pairs; fi
-        env -u AS_SIMD_WORD_WINDOWS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$@" \
+        schedule=previous
+        if [ "$profile" = cutoff ]; then schedule=large-pairs; fi
+        AS_SIMD_WORD_WINDOWS="$schedule" AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           "$asc" corpora/byte-windows/index.ts --config none --disable simd -O3 --exportRuntime \
           --transform ./transform -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
       done
+      env -u AS_SIMD_WORD_WINDOWS AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+        "$asc" corpora/byte-windows/index.ts --config none --disable simd -O3 --exportRuntime \
+          --transform ./transform -o "$dir/default.wasm"
+      cmp "$dir/cutoff.wasm" "$dir/default.wasm"
       awk '/^ \(func / { window = /\/(maximum|minimum) \(param / }
            window && /i32.const 4096$/ { cutoffs++ }
            END { exit !(cutoffs == 2) }' "$dir/cutoff.wat"

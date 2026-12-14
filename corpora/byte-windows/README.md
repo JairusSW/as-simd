@@ -825,17 +825,19 @@ virtualization and desktop activity. [Verified rates](pairs-swar-results/arm64-s
 [samples and host snapshots](pairs-swar-results/arm64.tar.gz),
 [build and input hashes](pairs-swar-results/manifest.txt).
 
-`AS_SIMD_WORD_WINDOWS=large-pairs` is the ARM64 V8 and JavaScriptCore
-cutoff experiment. It pairs unsigned three-tap byte windows at 64 KiB
-and above. Below that size, V8 uses the rolling loop and JavaScriptCore
-uses the ordinary lowering. The build checks both sides of the cutoff,
-same-buffer and shifted overlap, and writes before a memory trap.
+The ARM64 V8 and JavaScriptCore SIMD-free speed profiles pair unsigned
+three-tap byte windows at 64 KiB and above. Below that size, V8 uses the
+rolling loop and JavaScriptCore uses the ordinary lowering. Set
+`AS_SIMD_WORD_WINDOWS=previous` to reproduce the prior profiles. The
+build checks both sides of the cutoff, same-buffer and shifted overlap,
+and writes before a memory trap. The default modules match the timed
+`AS_SIMD_WORD_WINDOWS=large-pairs` builds byte for byte.
 
 At 1 MiB on M4 Max, the cutoff build reached 6,410 MiB/s for maximum
 and 6,235 MiB/s for minimum on V8, up 3.6% and 2.3% from the previous
 schedule. JavaScriptCore reached 6,820 and 6,596 MiB/s, up 19.1% and
 13.5%. At 64 KiB, V8 gained 6.9% and 3.0% and JavaScriptCore gained
-16.7% and 12.4%. The cutoff remains opt-in. The host ran on AC with
+16.7% and 12.4%. The host ran on AC with
 background virtualization and Docker activity.
 [Verified rates](pairs-swar-results/arm64-cutoff-summary.jsonl),
 [raw samples and host snapshots](pairs-swar-results/arm64-cutoff.tar.gz),

@@ -655,8 +655,9 @@ export function lowerWordExpressions(
   const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
   const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
     (engine === "v8" || engine === "jsc" || engine === "wago");
-  const largePairs = windowMode === "large-pairs" && streamArm && (engine === "v8" || engine === "jsc") ? engine : undefined;
-  const streamDefault = (windowMode === undefined || windowMode === "large-pairs") && streamArm;
+  const largePairs = (windowMode === undefined || windowMode === "large-pairs") && streamArm &&
+    (engine === "v8" || engine === "jsc") ? engine : undefined;
+  const streamDefault = (windowMode === undefined || windowMode === "large-pairs" || windowMode === "previous") && streamArm;
   const pairedWindows = windowMode === "pairs" ? "all" : largePairs;
   const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
   const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
