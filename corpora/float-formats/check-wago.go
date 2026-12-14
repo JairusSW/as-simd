@@ -72,7 +72,7 @@ func checkModule(rt *wago.Runtime, path string, vectors []conversion) {
 	for i, vector := range vectors {
 		writeMemory(instance, src, vector.Input)
 		switch vector.Method {
-		case "addF32", "mulF32", "addF64", "mulF64":
+		case "addF32", "mulF32", "addF64", "mulF64", "checkDotF32", "checkDotF64":
 			checkArithmeticFixture(instance, path, i, src, dst, vector)
 			continue
 		}
@@ -134,19 +134,21 @@ func checkArithmeticFixture(instance *wago.Instance, path string, index int, src
 	width := 4
 	sign, infinity, nan := uint64(0x80000000), uint64(0x7f800000), uint64(0x7fc00000)
 	read := func(bits []byte) uint64 { return uint64(binary.LittleEndian.Uint32(bits)) }
-	if vector.Method == "addF64" || vector.Method == "mulF64" {
+	if vector.Method == "addF64" || vector.Method == "mulF64" || vector.Method == "checkDotF64" {
 		width = 8
 		sign, infinity, nan = 0x8000000000000000, 0x7ff0000000000000, 0x7ff8000000000000
 		read = binary.LittleEndian.Uint64
 	}
 	count := vector.Args[0]
-	_, err := instance.Invoke(vector.Method, dst, src, src+count*uint64(width), count)
+	size := int(count) * width
+	_, err := instance.Invoke(vector.Method, dst, src, src+uint64(size), count)
 	must(err)
 	actual := readMemory(instance, dst, len(vector.Expected))
 	nonCanonicalNaN := func(bits uint64) bool {
 		magnitude := bits &^ sign
 		return magnitude > infinity && magnitude != nan
 	}
+	dot := vector.Method == "checkDotF32" || vector.Method == "checkDotF64"
 	for offset := 0; offset < len(actual); offset += width {
 		got, want := read(actual[offset:]), read(vector.Expected[offset:])
 		if got == want {
@@ -154,9 +156,22 @@ func checkArithmeticFixture(instance *wago.Instance, path string, index int, src
 		}
 		if want == nan {
 			magnitude := got &^ sign
-			left, right := read(vector.Input[offset:]), read(vector.Input[len(actual)+offset:])
-			if magnitude == nan || (magnitude > nan && (nonCanonicalNaN(left) || nonCanonicalNaN(right))) {
+			if magnitude == nan {
 				continue
+			}
+			if magnitude > nan {
+				first, end := offset, offset+width
+				if dot {
+					first, end = 0, size
+				}
+				hasPayload := false
+				for lane := first; lane < end; lane += width {
+					left, right := read(vector.Input[lane:]), read(vector.Input[size+lane:])
+					hasPayload = hasPayload || nonCanonicalNaN(left) || nonCanonicalNaN(right)
+				}
+				if hasPayload {
+					continue
+				}
 			}
 		}
 		panic(fmt.Sprintf("%s %s case %d lane %d: got %#x, want %#x", path, vector.Method, index, offset/width, got, want))

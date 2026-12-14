@@ -112,10 +112,12 @@ the normal/subnormal boundary, overflow at the signed halfway point,
 signed zero, invalid operations, and dot products that would change with
 fused multiply-add or a reordered reduction. An integer-only oracle also
 checks 4,581 operand pairs for each precision through addition and
-multiplication. It compares raw result bits for signed zeros, finite
-values, and infinities. It checks the quiet bit and WebAssembly's
-canonical-payload rule for arithmetic NaNs. The operand pairs include
-raw signaling NaNs and exercise both the vector body and the scalar tail.
+multiplication and rounds each operation in 1,977 dot products across
+both precisions. The dot cases cover empty reductions, varying vector
+tails, cancellations, and raw signaling NaNs in each lane. The checks
+compare raw result bits for signed zeros, finite values, and infinities.
+Arithmetic NaNs must satisfy WebAssembly's quiet-bit and canonical-payload
+rules. Wago replays the same raw-bit arithmetic fixtures.
 The build checks SIMD-free
 modules with SIMD features disabled in the validator and exercises the
 as-simd transform entry point. [WebAssembly Core Specification, numeric semantics](https://www.w3.org/TR/wasm-core/).

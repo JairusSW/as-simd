@@ -70,13 +70,14 @@ function oracle(exponentBits, fractionBits) {
     return round(a.significand * b.significand, a.exponent + b.exponent, negative);
   }
 
-  function acceptsNaN(actual, left, right) {
+  const isNonCanonicalNaN = bits => unpack(bits).nan && (bits & (signBit - 1n)) !== nan;
+
+  function acceptsNaN(actual, hasNonCanonicalNaN) {
     const magnitude = actual & (signBit - 1n);
-    const nonCanonical = bits => unpack(bits).nan && (bits & (signBit - 1n)) !== nan;
-    return nonCanonical(left) || nonCanonical(right) ? magnitude >= nan : magnitude === nan;
+    return hasNonCanonicalNaN ? magnitude >= nan : magnitude === nan;
   }
 
-  return { add, mul, nan, acceptsNaN };
+  return { add, mul, nan, isNonCanonicalNaN, acceptsNaN };
 }
 
 function operands(exponentBits, fractionBits) {
@@ -108,6 +109,49 @@ function operands(exponentBits, fractionBits) {
   return pairs;
 }
 
+function dotBits(pairs, laneCount, { add, mul }) {
+  const lanes = Array(laneCount).fill(0n);
+  const end = pairs.length - pairs.length % laneCount;
+  for (let i = 0; i < end; ++i) {
+    const [a, b] = pairs[i];
+    const lane = i % laneCount;
+    lanes[lane] = add(lanes[lane], mul(a, b));
+  }
+  let sum = add(lanes[0], lanes[1]);
+  if (laneCount === 4) sum = add(sum, add(lanes[2], lanes[3]));
+  for (let i = end; i < pairs.length; ++i) sum = add(sum, mul(...pairs[i]));
+  return sum;
+}
+
+function dotCases(pairs, laneCount, exponentBits, fractionBits) {
+  const binade = 1n << BigInt(fractionBits);
+  const bias = (1n << BigInt(exponentBits - 1)) - 1n;
+  const one = bias * binade;
+  const infinity = (2n * bias + 1n) * binade;
+  const sign = infinity + binade;
+  const cases = [[]];
+  // Put raw signaling NaNs, canonical NaNs, and invalid products in every
+  // position of two vectors and each possible remainder.
+  for (let count = 1; count < 3 * laneCount; ++count) {
+    cases.push(Array(count).fill([sign | 1n, one - binade]));
+    for (let lane = 0; lane < count; ++lane) {
+      for (const pair of [[sign | infinity | 1n, one], [infinity | (binade >> 1n), one], [0n, infinity]]) {
+        const values = Array(count).fill([one, one]);
+        values[lane] = pair;
+        cases.push(values);
+      }
+    }
+  }
+  for (let i = 0; i + 4 * laneCount < pairs.length; i += 4 * laneCount) {
+    const span = pairs.slice(i, i + 3 * laneCount + (i / (4 * laneCount)) % laneCount);
+    cases.push(span);
+    // Rebase the same varied signs and significands near one to get longer
+    // finite reductions whose low bits depend on the accumulation order.
+    cases.push(span.map(pair => pair.map(bits => (bits & (sign | (binade - 1n))) | one)));
+  }
+  return cases;
+}
+
 export function checkExactArithmetic(api, memory, a, b, dst, record) {
   const data = new DataView(memory.buffer);
   for (const [precision, exponentBits, fractionBits] of [[32, 8, 23], [64, 11, 52]]) {
@@ -133,12 +177,34 @@ export function checkExactArithmetic(api, memory, a, b, dst, record) {
         const actual = read(dst + i * width);
         if (bits === model.nan) {
           const [left, right] = pairs[i];
-          assert.ok(model.acceptsNaN(actual, left, right), method + " arithmetic NaN at lane " + i);
+          const hasPayload = model.isNonCanonicalNaN(left) || model.isNonCanonicalNaN(right);
+          assert.ok(model.acceptsNaN(actual, hasPayload), method + " arithmetic NaN at lane " + i);
         } else assert.equal(actual, bits, method + " at lane " + i);
       });
       if (record) {
         expected.forEach((bits, i) => write(dst + i * width, bits));
         record(method, [pairs.length], inputs, memory.subarray(dst, dst + size));
+      }
+    }
+    const method = "checkDotF" + precision;
+    const laneCount = 16 / width;
+    for (const [i, terms] of dotCases(pairs, laneCount, exponentBits, fractionBits).entries()) {
+      const bytes = terms.length * width;
+      terms.forEach(([left, right], lane) => {
+        write(a + lane * width, left);
+        write(b + lane * width, right);
+      });
+      api[method](dst, a, b, terms.length);
+      const actual = read(dst);
+      const expected = dotBits(terms, laneCount, model);
+      if (expected === model.nan) {
+        const hasPayload = terms.some(pair => pair.some(model.isNonCanonicalNaN));
+        assert.ok(model.acceptsNaN(actual, hasPayload), method + " arithmetic NaN in case " + i);
+      } else assert.equal(actual, expected, method + " case " + i);
+      if (record) {
+        write(dst, expected);
+        const inputs = Buffer.concat([memory.subarray(a, a + bytes), memory.subarray(b, b + bytes)]);
+        record(method, [terms.length], inputs, memory.subarray(dst, dst + width));
       }
     }
   }
