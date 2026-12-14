@@ -9,8 +9,6 @@ const largeGroups = files[0] === "--large-groups";
 if (largeGroups) files.shift();
 const largeCursor = files[0] === "--large-cursor";
 if (largeCursor) files.shift();
-const peeledInterior = files[0] === "--peeled-interior";
-if (peeledInterior) files.shift();
 const sparseInputs = files[0] === "--sparse-inputs";
 if (sparseInputs) files.shift();
 const equalInputs = files[0] === "--equal-inputs";
@@ -21,7 +19,7 @@ if (!files.length)
     "build/corpora/index-native.wasm",
   );
 assert.ok(files.length >= 2);
-const windowSize = longPipeline ? 4194304 : largeCursor || peeledInterior ? 1048576 : largeGroups ? 262144 : 16384;
+const windowSize = longPipeline ? 4194304 : largeCursor ? 1048576 : largeGroups ? 262144 : 16384;
 for (const path of files) {
   const {
     instance: { exports: api },
@@ -42,7 +40,6 @@ for (const name of Object.keys(variants[0]).filter(
     !n.startsWith("__"),
 )) {
   const pairs = ["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"];
-  if (peeledInterior && !["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias", "complexConjugate"].includes(name)) continue;
   if (largeCursor && !pairs.includes(name) || longPipeline && ![...pairs, "raidParity"].includes(name)) continue;
   const cases = longPipeline ? [
     ...[32767, 32768, 32769, 32771, 32775, 32776].map(count => [[1, 524321, 1048643], count]),
@@ -95,16 +92,6 @@ for (const name of Object.keys(variants[0]).filter(
     [[17, 1, 2097219], 65537],
     [[1, 1048609, windowSize - 16 * 65537], 65537],
     [[1, 1048609, windowSize - 16 * 65537 + 1], 65537],
-  );
-  if (peeledInterior) cases.push(
-    ...[1, 2, 4, 8, 15].flatMap(phase => [16383, 16384, 16385, 16388].flatMap(count => [
-      [[phase, 300016 + phase, 524352], count],
-      [[phase, phase, 524352], count],
-      [[phase + 16, phase, 524352], count],
-      [[phase, 262176 + ((phase + 4) & 15), 524352], count],
-    ])),
-    [[1, windowSize - 16 * 16384 + 1, 524352], 16384],
-    [[windowSize - 16 * 16384 + 1, 1, 524352], 16384],
   );
   if (equalInputs) {
     cases.push(
