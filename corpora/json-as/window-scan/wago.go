@@ -92,6 +92,10 @@ func main() {
 	if phase == "" {
 		phase = "parse"
 	}
+	directValidation := phase == "validate-direct"
+	if directValidation {
+		phase = "validate"
+	}
 	if phase != "parse" && phase != "serialize" && phase != "validate" && phase != "all" {
 		panic("invalid AS_SIMD_JSON_PHASE")
 	}
@@ -121,14 +125,21 @@ func main() {
 		for _, u := range units {
 			input = binary.LittleEndian.AppendUint16(input, u)
 		}
-		run(dir, name, order, rev, phase, profiles, input, src, out, checkRepeats)
+		run(dir, name, order, rev, phase, profiles, input, src, out, checkRepeats, directValidation)
 	}
 	if order == "check" {
-		fmt.Println("All Wago typed models matched the first profile's serialization.")
+		if directValidation {
+			fmt.Println("All Wago validators accepted the input documents.")
+		} else {
+			fmt.Println("All Wago typed models matched the first profile's serialization.")
+		}
 	}
 }
 
-func run(dir, model, order, rev, phase string, profiles []string, input, src []byte, out *json.Encoder, checkRepeats int) {
+func run(dir, model, order, rev, phase string, profiles []string, input, src []byte, out *json.Encoder, checkRepeats int, directValidation bool) {
+	if directValidation && (!json.Valid(src) || checkRepeats != 0) {
+		panic("direct validation requires a valid JSON input and does not check repeated typed parsing")
+	}
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	var variants []*variant
@@ -156,15 +167,19 @@ func run(dir, model, order, rev, phase string, profiles []string, input, src []b
 		if !instance.Write(uint32(v.input), input) {
 			panic("input write failed")
 		}
-		v.model = invoke(v, "__pin", invoke(v, "parse", v.input))
+		if !directValidation {
+			v.model = invoke(v, "__pin", invoke(v, "parse", v.input))
+		}
 		if (phase == "all" || phase == "validate") && invoke(v, "validate", v.input) != 1 {
 			panic("JSON validation failed")
 		}
-		data := serialize(v, v.model)
-		if expected == nil {
-			expected = bytes.Clone(data)
-		} else if !bytes.Equal(data, expected) {
-			panic("serialized output differs on " + model + " profile " + profile)
+		if !directValidation {
+			data := serialize(v, v.model)
+			if expected == nil {
+				expected = bytes.Clone(data)
+			} else if !bytes.Equal(data, expected) {
+				panic("serialized output differs on " + model + " profile " + profile)
+			}
 		}
 		variants = append(variants, v)
 	}

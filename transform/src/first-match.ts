@@ -125,7 +125,7 @@ function scanBody(work: b.BlockInfo) {
 
 /** Skip four predicate-free vectors in a private memory scan. The original
  * loop handles the first nonempty group, the tail, and all trapping ranges. */
-export function groupFirstMatch(m: b.Module, expr: number, func: number, armSchedule = false): number {
+export function groupFirstMatch(m: b.Module, expr: number, func: number, armSchedule?: "group" | "probe"): number {
   const loop = as<b.LoopInfo>(expr, b.LoopId);
   if (!loop || loop.type !== b.none) return expr;
   const guard = as<b.IfInfo>(loop.body, b.IfId);
@@ -374,6 +374,23 @@ export function groupFirstMatch(m: b.Module, expr: number, func: number, armSche
       m.local.set(p, m.i32.add(ptr(), m.local.get(position, b.i32))),
     ]));
   const bulk = m.if(valid, groups);
+  if (armSchedule === "probe") {
+    // The first source iteration decides whether this call needs the bulk
+    // path. On a hit keep the exact predicate and its saved locals, and
+    // leave just as the source loop would have done.
+    const found = body.exit ?? as<b.BreakInfo>(hit, b.BreakId);
+    const finished = loop.name + "-as-simd-scan-finished";
+    const terminal = found && !found.value && (body.exit || !found.condition);
+    const hitsWorkEnd = terminal && found.name === work?.name;
+    const externalExit = terminal && found.name !== loop.name && !hitsWorkEnd;
+    if (body.resume || (!immediate && !hitsWorkEnd && !externalExit)) return expr;
+    const onHit = hitsWorkEnd ? m.br(finished) : body.exit && externalExit ? m.br(found.name) : m.copyExpression(hit);
+    const probe = () => m.if(m.copyExpression(guard.condition), m.block(null, [
+      m.if(m.copyExpression(condition), m.copyExpression(onHit)),
+      m.copyExpression(advance),
+    ]), m.br(finished));
+    return m.block(finished, [...Array.from({ length: Math.max(1, entries) }, probe), bulk, expr]);
+  }
   if (body.resume) {
     // A hit can update the pointer and resume scanning (for example after an
     // escape). Re-enter the bulk path only after the next ordinary clean block.

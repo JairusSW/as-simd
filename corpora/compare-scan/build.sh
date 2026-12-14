@@ -4,12 +4,14 @@ cd "$(dirname "$0")/../.."
 suite=${1:-default}
 out=build/compare-scan
 source=corpora/compare-scan/index.ts
+events=
 case "$suite" in
   default) ;;
   all-true) out=build/compare-scan-all-true ;;
   constant) out=build/compare-scan-constant; source=corpora/compare-scan/constant.ts ;;
   bit-test) out=build/compare-scan-bit-test; source=corpora/compare-scan/bit-test.ts ;;
-  events) out=build/compare-scan-events; source=corpora/compare-scan/events.ts ;;
+  events) out=build/compare-scan-events; source=corpora/compare-scan/events.ts; events=1 ;;
+  events-probe) out=build/compare-scan-events-probe; source=corpora/compare-scan/events.ts; events=probe ;;
   *) exit 2 ;;
 esac
 mkdir -p "$out"
@@ -32,20 +34,20 @@ for variant in plain control hand simd mixed offset end-index auto auto-wago sha
     export AS_SIMD_COMPARE_SCANS=$schedule
   fi
   if [ "$suite" = all-true ]; then set -- "$@" --use COMPARE_ALL_TRUE=1; fi
-  if [ "$suite" = events ] && [ "$variant" != control ]; then export AS_SIMD_ARM_EVENT_SCANS=1; fi
+  if [ -n "$events" ] && [ "$variant" != control ]; then export AS_SIMD_ARM_EVENT_SCANS=$events; fi
   AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=$engine node_modules/.bin/asc \
     "$source" --config none -O3 --enable simd --exportRuntime \
     "$@" -o "$out/$variant.wasm" -t "$out/$variant.wat"
   wasm-tools validate "$out/$variant.wasm"
   label=as-simd-compare
-  if [ "$suite" = events ]; then label=as-simd-scan; fi
+  if [ -n "$events" ]; then label=as-simd-scan; fi
   case "$variant" in
     simd|mixed|offset|end-index|auto|auto-wago) test "$(rg -c "loop .*$label" "$out/$variant.wat")" = 3 ;;
     *) if rg -q "loop .*$label" "$out/$variant.wat"; then exit 1; fi ;;
   esac
 done
 cmp "$out/simd.wasm" "$out/auto.wasm"
-if [ "$suite" != events ]; then cmp "$out/end-index.wasm" "$out/auto-wago.wasm"; fi
+if [ -z "$events" ]; then cmp "$out/end-index.wasm" "$out/auto-wago.wasm"; fi
 if [ "$suite" != default ]; then
   unset AS_SIMD_COMPARE_SCANS
   set --

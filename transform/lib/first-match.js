@@ -114,7 +114,7 @@ function scanBody(work) {
         again: third,
     };
 }
-export function groupFirstMatch(m, expr, func, armSchedule = false) {
+export function groupFirstMatch(m, expr, func, armSchedule) {
     const loop = as(expr, b.LoopId);
     if (!loop || loop.type !== b.none)
         return expr;
@@ -337,6 +337,21 @@ export function groupFirstMatch(m, expr, func, armSchedule = false) {
             m.local.set(p, m.i32.add(ptr(), m.local.get(position, b.i32))),
         ]));
     const bulk = m.if(valid, groups);
+    if (armSchedule === "probe") {
+        const found = body.exit ?? as(hit, b.BreakId);
+        const finished = loop.name + "-as-simd-scan-finished";
+        const terminal = found && !found.value && (body.exit || !found.condition);
+        const hitsWorkEnd = terminal && found.name === work?.name;
+        const externalExit = terminal && found.name !== loop.name && !hitsWorkEnd;
+        if (body.resume || (!immediate && !hitsWorkEnd && !externalExit))
+            return expr;
+        const onHit = hitsWorkEnd ? m.br(finished) : body.exit && externalExit ? m.br(found.name) : m.copyExpression(hit);
+        const probe = () => m.if(m.copyExpression(guard.condition), m.block(null, [
+            m.if(m.copyExpression(condition), m.copyExpression(onHit)),
+            m.copyExpression(advance),
+        ]), m.br(finished));
+        return m.block(finished, [...Array.from({ length: Math.max(1, entries) }, probe), bulk, expr]);
+    }
     if (body.resume) {
         raw._BinaryenBlockSetChildAt(body.resume, 1, m.block(null, [bulk, again]));
         return m.block(null, [expr]);

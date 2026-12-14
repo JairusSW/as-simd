@@ -82,7 +82,9 @@ export class VectorOptimizer extends ExpressionRewriter {
         const engine = process.env["AS_SIMD_ENGINE"];
         const armCompareScans = engine === "wago" ? "end-index" : "simd";
         this.compareScans = process.env["AS_SIMD_COMPARE_SCANS"] ?? (speedBuild && target === "arm64" ? armCompareScans : undefined);
-        this.armEventScans = speedBuild && target === "arm64" && process.env["AS_SIMD_ARM_EVENT_SCANS"] === "1";
+        const eventScans = process.env["AS_SIMD_ARM_EVENT_SCANS"];
+        if (speedBuild && target === "arm64")
+            this.armEventScans = eventScans === "1" ? "group" : eventScans === "probe" ? "probe" : undefined;
         const ranges = process.env["AS_SIMD_VECTOR_RANGES"];
         const unsigned = process.env["AS_SIMD_UNSIGNED_RANGES"];
         const tunedUnsigned = target === "x64" || (target === "arm64" && engine === "wago");
