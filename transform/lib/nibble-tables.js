@@ -232,7 +232,7 @@ function synthesize(m, func, root, scalar, mode) {
     let remaining = 256;
     let operations = 0;
     function evaluate(expr) {
-        if (--remaining < 0)
+        if (!expr || --remaining < 0 || b.getExpressionType(expr) === b.unreachable)
             return;
         const n = b.getExpressionInfo(expr);
         if (mode === "word" && !anchor && !locals.size && n.id === b.LocalGetId && n.type === b.i64) {
