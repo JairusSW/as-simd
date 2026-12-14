@@ -558,7 +558,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const offset = i64_to_f64(expr.value);
         return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
     };
-    const definitions = byteCounts === "1" || byteCounts === "direct" || byteCounts === "pack" || byteCounts === "factored"
+    const definitions = ["1", "direct", "pack", "factored", "factored-xor", "factored-wrap"].includes(byteCounts)
         ? lowerWordByteCounts(source, prefix, injected, byteCounts)
         : [];
     const mapDefinitions = [];

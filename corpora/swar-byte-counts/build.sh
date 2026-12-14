@@ -30,6 +30,24 @@ if [ "$mode" = factored-production ] || [ "${mode#interval-}" != "$mode" ]; then
           --transform ./transform -o "$out/$engine/$variant.wasm" -t "$out/$engine/$variant.wat"
       )
     done
+    if [ "${mode#interval-}" != "$mode" ]; then
+      # Require the candidate to lower the expected classifiers directly,
+      # and require the interval arithmetic to differ from the control.
+      for name in hexDigits base64Alphabet uriUnreserved; do
+        for variant in value auto; do
+          awk -v name="\$corpora/applications/text/$name" '
+            /^ \(func / { active = $2 == name }
+            active && ($1 ~ /^i64\.(and|or|xor|add|sub|shr_u|load|popcnt)$/ || $1 == "call") { print $1 }
+          ' "$out/$engine/$variant.wat" > "$out/$engine/$name-$variant.ops"
+        done
+        if cmp -s "$out/$engine/$name-value.ops" "$out/$engine/$name-auto.ops" ||
+            ! rg -q '^i64.load$' "$out/$engine/$name-auto.ops" ||
+            rg -q '^call$' "$out/$engine/$name-auto.ops"; then
+          echo "Expected packed interval arithmetic for $engine/$name" >&2
+          exit 1
+        fi
+      done
+    fi
     if [ "$arch" = arm64 ] && [ "$mode" = factored-production ]; then
       (
         unset AS_SIMD_WORD_BYTE_COUNTS
