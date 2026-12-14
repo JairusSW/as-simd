@@ -310,6 +310,12 @@ export function groupVectorStores(
     valid = m.i32.and(valid, m.i64.lt_u(m.local.get(bytes, b.i64), m.i64.const(0x100000000n)));
   for (const [src, offset] of reads) {
     valid = m.i32.and(valid, inside(src, offset));
+    if (singleInput) {
+      // The Wago schedule favors aligned vector pairs. Run an unaligned
+      // span through the original loop and its alignment handling.
+      const addresses = m.i32.or(get(dst), m.i32.add(get(src), m.i32.const(offset)));
+      valid = m.i32.and(valid, m.i32.eqz(m.i32.and(addresses, m.i32.const(15))));
+    }
     if (src !== dst && !ordered) {
       // Forward writes cannot affect later reads when the destination starts
       // at or below the input. Otherwise require disjoint spans.
