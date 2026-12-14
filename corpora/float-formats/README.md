@@ -140,6 +140,48 @@ sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-form
 
 ## Benchmark
 
+### Strict FP32 and FP64 dot products without SIMD
+
+The optimizer recognizes the [ordinary SIMD dot loops](strict-dot.ts) in
+both lane-specific and generic `v128` syntax. When SIMD is disabled, it
+keeps each partial sum in an FP local and schedules independent products
+ahead of the additions. Each lane still receives its products in input
+order, with individual rounding after multiplication and addition.
+The final horizontal sum retains the source tree. The conformance
+cases distinguish fused multiply-add and reassociated sums and cover
+NaNs, underflow, aliases, and traps. Shared-memory builds retain the
+original lowering.
+
+On ARM64, the V8 and JavaScriptCore speed profiles use one FP32 vector's
+worth of products per batch and four FP64 vectors' worth. Wago uses four
+for FP32 and two for FP64. The settings reflect the measured schedules.
+Set `AS_SIMD_WORD_FLOAT_DOT=0` to disable the pass, or set it to
+`1`, `2`, or `4` to pick the batch size for both precisions.
+
+Rates are MiB/s per input at 1 MiB, paired with the handwritten scalar
+kernel. Parentheses give the speedup against that kernel.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP32 correlation | 19,130 (0.99×) | 19,661 (1.00×) | 15,058 (1.32×) |
+| FP64 correlation | 23,432 (1.06×) | 23,611 (1.07×) | 21,044 (1.13×) |
+
+Against the previous SIMD-free polyfill, the selected schedules reach
+112–170×. Against plain SIMD they reach 0.73–1.07×. This capture ran on
+AC power with background virtualization and indexing.
+[Raw samples, module hashes, and paired rates](results/arm64-strict-dot).
+
+```sh
+npm run build:transform
+sh corpora/float-formats/build-strict-dot.sh
+out=build/float-formats/strict-dot
+node corpora/float-formats/input.mjs "$out/input.bin"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: strict floating-point dots' -- \
+  sh corpora/float-formats/measure-strict-dot.sh "$out/wago-build/wago"
+node corpora/float-formats/report.mjs "$out/results" arm64 strict-dot
+```
+
 ### SIMD-free signal arithmetic
 
 The [signal corpus](signal.ts) exercises FP32 amplitude quantization,
