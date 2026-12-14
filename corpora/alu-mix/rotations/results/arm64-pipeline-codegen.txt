@@ -1,0 +1,48 @@
+Apple M4 Max, arm64
+v26.4.0 / V8 14.6.202.34-node.21
+as-simd b1e729fd864d453111ec871410d5ec60c4be5a65
+rotateScramble, wasm-function[0], first staged pair in guarded loop
+
+serial
+Wasm SHA-256 c19dbc42ce603cacb38062b845380ee994ff90dadf9a2d5cfff55b8f56686179
+ec  cac65506       eor x6, x8, x6, ror #21
+f0  8b050065       add x5, x3, x5
+f4  f94004a9       ldr x9, [x5, #8]
+f8  cac9e4e9       eor x9, x7, x9, ror #57
+fc  cac95509       eor x9, x8, x9, ror #21
+100  2a0003ea       mov w10, w0
+104  8b0a006b       add x11, x3, x10
+108  f9000569       str x9, [x11, #8]
+10c  f82a6866       str x6, [x3, x10]
+110  3dc004a2       ldr q2, [x5, #16]
+114  4f475443       shl v3.2d, v2.2d, #7
+118  6f470442       ushr v2.2d, v2.2d, #57
+11c  4ea21c62       orr v2.16b, v3.16b, v2.16b
+120  6e211c42       eor v2.16b, v2.16b, v1.16b
+124  6f6b0443       ushr v3.2d, v2.2d, #21
+128  4f6b5442       shl v2.2d, v2.2d, #43
+12c  4ea01c04       mov v4.16b, v0.16b
+130  ce030884       eor3 v4.16b, v4.16b, v3.16b, v2.16b
+134  3d800564       str q4, [x11, #16]
+
+interleaved
+Wasm SHA-256 230cf2bf48d0616a255a7e6016f22d7f5bd488ec15fa732c7e1ab3e48fc508d5
+ec  cac65506       eor x6, x8, x6, ror #21
+f0  8b050065       add x5, x3, x5
+f4  3dc004a2       ldr q2, [x5, #16]
+f8  4f475443       shl v3.2d, v2.2d, #7
+fc  6f470442       ushr v2.2d, v2.2d, #57
+100  4ea21c62       orr v2.16b, v3.16b, v2.16b
+104  6e211c42       eor v2.16b, v2.16b, v1.16b
+108  f94004a9       ldr x9, [x5, #8]
+10c  cac9e4e9       eor x9, x7, x9, ror #57
+110  cac95509       eor x9, x8, x9, ror #21
+114  2a0003ea       mov w10, w0
+118  8b0a006b       add x11, x3, x10
+11c  f9000569       str x9, [x11, #8]
+120  f82a6866       str x6, [x3, x10]
+124  6f6b0443       ushr v3.2d, v2.2d, #21
+128  4f6b5442       shl v2.2d, v2.2d, #43
+12c  4ea01c04       mov v4.16b, v0.16b
+130  ce030884       eor3 v4.16b, v4.16b, v3.16b, v2.16b
+134  3d800564       str q4, [x11, #16]

@@ -24,6 +24,7 @@ word's load and rotate-XORs preceded the vector load. In the interleaved
 loop, `ldr q`, `shl`, `ushr`, `orr`, and a vector `eor` followed the first
 GP word's rotate-XORs and preceded the second GP word's load. The scalar
 stores still preceded the staged vector store.
+[Instruction excerpt and Wasm hashes](results/arm64-pipeline-codegen.txt).
 
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
