@@ -19,14 +19,15 @@ const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 assert.equal(manifest.arch, arch);
 const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
+const swarOnly = process.env.AS_SIMD_COHORT_SWAR_ONLY === "1";
 const optimized = portable ? "portable" : engine;
-const profiles = ["plain", "hand", optimized];
+const profiles = swarOnly ? [] : ["plain", "hand", optimized];
 const swar = "swar-" + optimized;
 const swarSetting = process.env.AS_SIMD_COHORT_SWAR;
 assert.ok(swarSetting === undefined || swarSetting === "0" || swarSetting === "1",
   "AS_SIMD_COHORT_SWAR must be 0 or 1");
-const includeSwar = swarSetting === undefined
-  ? manifest.sha256.polyfill !== undefined : swarSetting === "1";
+const includeSwar = swarOnly ||
+  (swarSetting === undefined ? manifest.sha256.polyfill !== undefined : swarSetting === "1");
 if (includeSwar) assert.ok(manifest.sha256.polyfill && manifest.sha256[swar],
   "rebuild with AS_SIMD_COHORT_SWAR=1 to verify the SIMD-free profiles");
 if (includeSwar) profiles.push("polyfill", swar);
@@ -38,7 +39,7 @@ const wasm = Object.fromEntries(profiles.map(profile => {
   assert.equal(hash(bytes), manifest.sha256[profile]);
   return [profile, bytes];
 }));
-const names = WebAssembly.Module.exports(new WebAssembly.Module(wasm.plain))
+const names = WebAssembly.Module.exports(new WebAssembly.Module(wasm[swarOnly ? "polyfill" : "plain"]))
   .filter(({ kind, name }) => kind === "function" && !name.startsWith("__"))
   .map(({ name }) => name);
 assert.equal(names.length, 24);
@@ -89,13 +90,16 @@ for (const sizeText of stocks) {
         const key = name + "/" + profile;
         return [profile, throughput(runs[0].get(key), runs[1].get(key), 1e9)];
       }));
+      if (swarOnly) return { name, polyfill: rates.polyfill, swar: rates[swar],
+        swarVsPolyfill: rates[swar] / rates.polyfill };
       return { name, plain: rates.plain, hand: rates.hand, automatic: rates[optimized],
         vsPlain: rates[optimized] / rates.plain, vsHand: rates[optimized] / rates.hand,
         ...(includeSwar ? { polyfill: rates.polyfill, swar: rates[swar],
           vsPolyfill: rates[optimized] / rates.polyfill, swarVsPolyfill: rates[swar] / rates.polyfill } : {}) };
     });
   } else {
-    const comparisons = Object.fromEntries((includeSwar ? ["plain", "hand", "polyfill", "swar"] : ["plain", "hand"]).map(profile => [
+    const pairs = swarOnly ? ["swar"] : includeSwar ? ["plain", "hand", "polyfill", "swar"] : ["plain", "hand"];
+    const comparisons = Object.fromEntries(pairs.map(profile => [
       profile, orders.map((order, i) => {
         const rows = read([engine, profile, order, size].join("-"));
         assert.deepEqual(rows.map(row => row.name).sort(), names.toSorted());
@@ -120,6 +124,10 @@ for (const sizeText of stocks) {
       return [0, 1].map(i => throughput(a[i], b[i], 1000, profile === "swar" ? swarCalls : calls));
     };
     kernels = names.map(name => {
+      if (swarOnly) {
+        const [polyfill, tunedSwar] = pair("swar", name);
+        return { name, polyfill, swar: tunedSwar, swarVsPolyfill: tunedSwar / polyfill };
+      }
       const [plain, automatic] = pair("plain", name);
       const [hand, handControl] = pair("hand", name);
       const fields = { name, plain, hand, automatic, vsPlain: automatic / plain, vsHand: handControl / hand };
@@ -129,19 +137,22 @@ for (const sizeText of stocks) {
       return { ...fields, polyfill, swar: tunedSwar, vsPolyfill: simdControl / polyfill, swarVsPolyfill: tunedSwar / swarControl };
     });
   }
-  const keys = ["plain", "hand", "automatic", "vsPlain", "vsHand"];
-  if (includeSwar) keys.push("polyfill", "swar", "vsPolyfill", "swarVsPolyfill");
+  const keys = swarOnly ? ["polyfill", "swar", "swarVsPolyfill"] : ["plain", "hand", "automatic", "vsPlain", "vsHand"];
+  if (includeSwar && !swarOnly) keys.push("polyfill", "swar", "vsPolyfill", "swarVsPolyfill");
   const summary = Object.fromEntries(keys
     .map(key => [key, geo(kernels.map(row => row[key]))]));
   console.log(JSON.stringify({
     arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase,
     deployment: portable ? "portable" : undefined,
+    swarOnly: swarOnly || undefined,
     roundBytes: process.env.AS_SIMD_COHORT_ROUND_BYTES === undefined ? undefined : roundBytes,
     swarRoundBytes: swarRoundText === undefined ? undefined : swarRoundBytes,
     summary: { ...summary,
-      at130: kernels.filter(row => row.vsPlain >= 1.3).length,
-      at150: kernels.filter(row => row.vsPlain >= 1.5).length,
-      atHand: kernels.filter(row => row.vsHand >= 1).length },
+      ...(!swarOnly ? {
+        at130: kernels.filter(row => row.vsPlain >= 1.3).length,
+        at150: kernels.filter(row => row.vsPlain >= 1.5).length,
+        atHand: kernels.filter(row => row.vsHand >= 1).length,
+      } : {}) },
     kernels,
   }));
 }

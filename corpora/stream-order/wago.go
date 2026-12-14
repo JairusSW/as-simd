@@ -776,9 +776,14 @@ func main() {
 				if os.Getenv("AS_SIMD_COHORT_PORTABLE") == "1" {
 					optimized = "portable"
 				}
-				profiles = []string{"plain", "hand", optimized}
-				if os.Getenv("AS_SIMD_COHORT_SWAR") == "1" {
-					profiles = append(profiles, "polyfill", "swar-"+optimized)
+				swarOnly := os.Getenv("AS_SIMD_COHORT_SWAR_ONLY") == "1"
+				if swarOnly {
+					profiles = []string{"polyfill", "swar-" + optimized}
+				} else {
+					profiles = []string{"plain", "hand", optimized}
+					if os.Getenv("AS_SIMD_COHORT_SWAR") == "1" {
+						profiles = append(profiles, "polyfill", "swar-"+optimized)
+					}
 				}
 			}
 			if suite == "word-scratch-cohort" {
