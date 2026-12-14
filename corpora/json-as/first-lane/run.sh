@@ -21,6 +21,15 @@ if [ "$events" = 1 ] || [ "$events" = long ]; then
   layouts="github_events.min poet.min twitter.min twitter.pretty"
   rebuild_native=1
 fi
+if [ "$events" = escape ]; then
+  out="$root/string-escapes"
+  mkdir -p "$out"
+  setting=AS_SIMD_JSON_ESCAPES
+  profiles="1"
+  rebuild_native=1
+  workloads="github_events gsoc-2018 poet twitter"
+  layouts="github_events.min gsoc-2018.min poet.min twitter.min"
+fi
 if [ "$events" = long ]; then
   out="$root/string-events-long"
   mkdir -p "$out"
@@ -50,7 +59,7 @@ build() {
     return 1
   fi
   if [ "$rebuild_native" = 1 ] && [ "$mode" != control ]; then
-    rg -q "scheduled exact JSON cursor string events" "$out/$model-$variant.build.log"
+    rg -q "scheduled exact JSON cursor string events|packed JSON cursor escape decoding" "$out/$model-$variant.build.log"
   fi
   wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
     --enable-bulk-memory --enable-nontrapping-float-to-int --enable-tail-call \
