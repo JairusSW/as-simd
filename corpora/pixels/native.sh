@@ -3,27 +3,47 @@ set -eu
 cd "$(dirname "$0")/../.."
 action=${1:?choose build or measure}
 target=${2:?set target to arm64 or x64}
-root=${AS_SIMD_NATIVE_WIDEN_ROOT:-build/native-widen}
-profiles="auto pairs2 pairs4 pairs8 zip4 zip8 default"
+input=corpora/pixels/native-streams.ts
+comparisons="auto pairs2 pairs4 pairs8 zip4 zip8"
+suite=pixel-widen-native
+case "${AS_SIMD_WIDEN_CORPUS:-streams}" in
+  streams) root=${AS_SIMD_NATIVE_WIDEN_ROOT:-build/native-widen} ;;
+  maps)
+    root=${AS_SIMD_NATIVE_WIDEN_ROOT:-build/native-widen-maps}
+    input=corpora/pixels/widen-maps.ts
+    comparisons="hand auto pairs2 pairs4 pairs8 unfused8"
+    suite=pixel-widen-maps
+    ;;
+  *) exit 2 ;;
+esac
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
 case "$action" in
   build)
     for engine in v8 jsc wago; do
       out=$root/$engine
       mkdir -p "$out"
-      for profile in plain $profiles; do
+      for profile in plain $comparisons default; do
         set --
-        if [ "$profile" != plain ]; then set -- --transform ./transform; fi
+        entry=$input
+        case "$profile" in
+          plain) ;;
+          hand) entry=corpora/pixels/widen-maps-hand.ts ;;
+          *) set -- --transform ./transform ;;
+        esac
         (
-          if [ "$profile" = default ]; then unset AS_SIMD_WIDEN_STREAM; else
-            export AS_SIMD_WIDEN_STREAM="$profile"
-          fi
-          AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/pixels/native-streams.ts \
+          case "$profile" in
+            default) unset AS_SIMD_WIDEN_STREAM ;;
+            unfused8) export AS_SIMD_WIDEN_STREAM=pairs8 AS_SIMD_WIDEN_MULTIPLY=0 ;;
+            *) export AS_SIMD_WIDEN_STREAM="$profile" ;;
+          esac
+          AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "$entry" \
             --config none --enable simd --exportRuntime -O3 "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
         )
         wasm-tools validate "$out/$profile.wasm"
       done
-      node corpora/pixels/check-native.mjs "$out/plain.wasm" "$out"/auto.wasm "$out"/pairs*.wasm "$out"/zip*.wasm "$out/default.wasm"
+      set -- "$out/plain.wasm"
+      for profile in $comparisons default; do set -- "$@" "$out/$profile.wasm"; done
+      node corpora/pixels/check-native.mjs "$@"
     done
     ;;
   measure)
@@ -36,9 +56,12 @@ case "$action" in
       for engine in v8 jsc; do
         runtime=node
         if [ "$engine" = jsc ]; then runtime=bun; fi
-        for profile in auto pairs2 pairs4 pairs8 zip4 zip8; do
+        for profile in $comparisons; do
           base=auto
-          if [ "$profile" = auto ]; then base=plain; fi
+          case "$profile" in
+            auto|hand) base=plain ;;
+            unfused8) base=pairs8 ;;
+          esac
           "$runtime" corpora/applications/run.mjs "$root/$engine/$base.wasm" "$root/$engine/$profile.wasm" \
             "$root/input.bin" "$size" 16777216 > "$out/$engine-$size-$profile.jsonl"
         done
@@ -46,7 +69,7 @@ case "$action" in
       for order in forward reverse; do
         node --input-type=module -e 'import { hostSnapshot } from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$out/wago-$size-$order-host.json"
-        AS_SIMD_STREAM_SWEEP_BYTES=$size "$wago" "$root/wago" "$root/input.bin" "$order" "$revision" pixel-widen-native \
+        AS_SIMD_STREAM_SWEEP_BYTES=$size "$wago" "$root/wago" "$root/input.bin" "$order" "$revision" "$suite" \
           > "$out/wago-$size-$order.jsonl"
       done
     done

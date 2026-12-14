@@ -179,6 +179,9 @@ func main() {
 		case "pixel-widen-native":
 			profiles = []string{"plain", "auto", "pairs2", "pairs4", "pairs8", "zip4", "zip8"}
 			kernels = []string{"luma8To10", "pcm8To16", "depth16To32"}
+		case "pixel-widen-maps":
+			profiles = []string{"plain", "hand", "auto", "pairs2", "pairs4", "pairs8", "unfused8"}
+			kernels = []string{"lumaAlpha", "pcmMix32", "pcmWindow", "pcmGain"}
 		case "sign-scan":
 			profiles = []string{"scan-control-wago", "scan-lazy-wago", "scan-default-wago"}
 			kernels = []string{"firstStringEvent"}

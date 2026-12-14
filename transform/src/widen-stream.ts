@@ -1,5 +1,6 @@
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
+import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 
 const raw = b as unknown as {
   _BinaryenFunctionAddVar(func: number, type: number): number;
@@ -22,17 +23,17 @@ const widen = new Map<number, (m: b.Module, input: number, high: boolean) => num
 ]);
 
 class WideningInput extends ExpressionRewriter {
-  load?: b.SIMDLoadInfo;
+  private readonly loads: b.SIMDLoadInfo[] = [];
   private budget = 48;
   private valid = true;
 
-  constructor(module: b.Module, private readonly replacement?: () => number) {
+  constructor(module: b.Module, private readonly replacement?: (load: b.SIMDLoadInfo) => number) {
     super(module);
   }
 
-  match(value: number): b.SIMDLoadInfo | undefined {
+  match(value: number): b.SIMDLoadInfo[] | undefined {
     this.visit(value);
-    return this.valid ? this.load : undefined;
+    return this.valid && this.loads.length ? this.loads : undefined;
   }
 
   replace(value: number): number {
@@ -41,28 +42,34 @@ class WideningInput extends ExpressionRewriter {
 
   protected visit(expr: number): number {
     if (!this.valid) return expr;
-    const info = b.getExpressionInfo(expr);
-    if (info.id === b.SIMDLoadId && info.type === b.v128 && !this.load &&
-        widen.has((info as b.SIMDLoadInfo).op)) {
-      this.load = info as b.SIMDLoadInfo;
-      return this.replacement?.() ?? expr;
+    const id = b.getExpressionId(expr);
+    const type = b.getExpressionType(expr);
+    if (id === b.SIMDLoadId && type === b.v128 && this.loads.length < 3) {
+      const load = b.getExpressionInfo(expr) as b.SIMDLoadInfo;
+      if (widen.has(load.op) && local(load.ptr) !== undefined) {
+        this.loads.push(load);
+        return this.replacement?.(load) ?? expr;
+      }
     }
     if (--this.budget < 0) {
       this.valid = false;
       return expr;
     }
-    if (info.id === b.ConstId || info.id === b.LocalGetId && info.type === b.v128) return expr;
-    if (info.type === b.v128 && (info.id === b.UnaryId || info.id === b.BinaryId ||
-        info.id === b.SIMDShuffleId || info.id === b.SIMDShiftId || info.id === b.SIMDTernaryId ||
-        info.id === b.LocalSetId && (info as b.LocalSetInfo).isTee)) return super.visit(expr);
+    if (id === b.ConstId || id === b.LocalGetId && type === b.v128) return expr;
+    if (type === b.v128 && (id === b.UnaryId || id === b.BinaryId ||
+        id === b.SIMDShuffleId || id === b.SIMDShiftId || id === b.SIMDTernaryId ||
+        id === b.LocalSetId && (b.getExpressionInfo(expr) as b.LocalSetInfo).isTee)) return super.visit(expr);
     this.valid = false;
     return expr;
   }
 
   protected rewrite(expr: number): number {
-    return expr;
+    return this.replacement && b.getExpressionId(expr) === b.BinaryId &&
+      process.env["AS_SIMD_WIDEN_MULTIPLY"] !== "0" ? fuseWidenedArithmetic(this.module, expr) : expr;
   }
 }
+
+const loadKey = (load: b.SIMDLoadInfo) => `${local(load.ptr)}:${load.offset >>> 0}`;
 
 function repeatedByte(value: number) {
   const or = node<b.BinaryInfo>(value, b.BinaryId);
@@ -81,38 +88,46 @@ function repeatedByte(value: number) {
 /** Share one 16-byte load between two adjacent widening iterations. */
 export function scheduleWideningStream(
   m: b.Module, func: number, body: number[], count: number, savedCount: number, label: string,
-  width: number, duplication: "off" | "try" | "require",
+  width: number, selection: "pairs" | "zip" | "repeat" | "jsc", maximumInputs: number,
 ): number {
-  if (body.length !== 3 || !m.hasMemory() || m.getMemoryInfo().shared ||
+  if (body.length < 3 || body.length > 5 || !m.hasMemory() || m.getMemoryInfo().shared ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)) return 0;
   const store = node<b.StoreInfo>(body[0], b.StoreId);
   if (!store || store.isAtomic || store.bytes !== 16 || b.getExpressionType(store.value) !== b.v128) return 0;
-  const load = new WideningInput(m).match(store.value);
-  const src = load && local(load.ptr);
+  const loads = new WideningInput(m).match(store.value);
   const dst = local(store.ptr);
-  if (!load || src === undefined || dst === undefined || src === dst ||
-      [src, dst].some(index => index === count || index === savedCount)) return 0;
-  const repeated = duplication !== "off" ? repeatedByte(store.value) : undefined;
-  if (duplication === "require" && !repeated) return 0;
+  if (!loads || loads.length > maximumInputs || dst === undefined || dst === count || dst === savedCount) return 0;
+  const sources = new Set(loads.map(load => local(load.ptr)!));
+  if ([...sources].some(index => index === dst || index === count || index === savedCount)) return 0;
+  const repeated = selection !== "pairs" ? repeatedByte(store.value) : undefined;
+  if (!repeated && (selection === "repeat" || selection === "jsc" && sources.size < 2)) return 0;
   const steps = new Map<number, number>();
   for (const expr of body.slice(1)) {
     const set = node<b.LocalSetInfo>(expr, b.LocalSetId);
     const add = set && node<b.BinaryInfo>(set.value, b.BinaryId);
-    if (!set || set.isTee || add?.op !== b.AddInt32 || local(add.left) !== set.index) return 0;
+    if (!set || set.isTee || steps.has(set.index) || add?.op !== b.AddInt32 || local(add.left) !== set.index) return 0;
     const step = literal(add.right);
     if (typeof step !== "number") return 0;
     steps.set(set.index, step);
   }
-  if (steps.get(src) !== 8 || steps.get(dst) !== 16) return 0;
-  const srcOffset = load.offset >>> 0;
+  if (steps.get(dst) !== 16 || steps.size !== sources.size + 1 ||
+      [...sources].some(src => steps.get(src) !== 8)) return 0;
   const dstOffset = store.offset >>> 0;
-  if (srcOffset > 0xffffffff - width * 8 || dstOffset > 0xffffffff - width * 16) return 0;
+  if (loads.some(load => (load.offset >>> 0) > 0xffffffff - width * 8) ||
+      dstOffset > 0xffffffff - width * 16) return 0;
 
   const addVar = (type: b.Type) => raw._BinaryenFunctionAddVar(func, type);
-  const packed = addVar(b.v128), groups = addVar(b.i32);
-  const sourceStart = addVar(b.i64), sourceEnd = addVar(b.i64);
+  const inputs = new Map<string, { ptr: number; offset: number; align: number; packed: number }>();
+  for (const load of loads) {
+    const key = loadKey(load);
+    if (!inputs.has(key)) inputs.set(key, {
+      ptr: local(load.ptr)!, offset: load.offset >>> 0, align: load.align, packed: addVar(b.v128),
+    });
+  }
+  const groups = addVar(b.i32);
+  const spans = [...inputs.values()].map(input => ({ ...input, start: addVar(b.i64), end: addVar(b.i64) }));
   const targetStart = addVar(b.i64), targetEnd = addVar(b.i64), limit = addVar(b.i64);
-  const read = () => m.local.get(packed, b.v128);
+  const read = (load: b.SIMDLoadInfo) => m.local.get(inputs.get(loadKey(load))!.packed, b.v128);
   const get = (index: number) => m.local.get(index, b.i32);
   const start = (index: number, offset: number) =>
     m.i64.add(m.i64.extend_u(get(index)), m.i64.const(offset));
@@ -123,33 +138,36 @@ export function scheduleWideningStream(
 
   const schedule: number[] = [];
   for (let i = 0; i < width; i += 2) {
-    schedule.push(m.local.set(packed, m.v128.load(srcOffset + i * 8, load.align, get(src))));
+    for (const input of inputs.values())
+      schedule.push(m.local.set(input.packed, m.v128.load(input.offset + i * 8, input.align, get(input.ptr))));
     for (const high of [false, true]) {
-      const extend = () => widen.get(load.op)!(m, read(), high);
+      const extend = (load: b.SIMDLoadInfo) => widen.get(load.op)!(m, read(load), high);
       let value: number;
       if (repeated) {
         const mask = Array.from({ length: 16 }, (_, lane) => (high ? 8 : 0) + (lane >> 1) + (lane & 1) * 16);
         // Keep the original assignment if the widening local is live out.
         value = m.block(null, [
-          m.local.set(repeated.slot, extend()),
-          m.i16x8.shr_u(m.i8x16.shuffle(read(), read(), mask), m.i32.const(repeated.shift)),
+          m.local.set(repeated.slot, extend(loads[0])),
+          m.i16x8.shr_u(m.i8x16.shuffle(read(loads[0]), read(loads[0]), mask), m.i32.const(repeated.shift)),
         ], b.v128);
       } else value = new WideningInput(m, extend).replace(store.value);
       schedule.push(m.v128.store(dstOffset + (i + Number(high)) * 16, store.align, get(dst), value));
     }
   }
-  const valid = m.i32.and(m.i32.and(fits(sourceEnd), fits(targetEnd)),
-    m.i32.or(before(sourceEnd, targetStart), before(targetEnd, sourceStart)));
+  const valid = spans.reduce((ok, input) => m.i32.and(m.i32.and(fits(input.end), ok),
+    m.i32.or(before(input.end, targetStart), before(targetEnd, input.start))), fits(targetEnd));
   return m.if(m.i32.ge_u(get(count), m.i32.const(width * 4)), m.block(null, [
-    m.local.set(sourceStart, start(src, srcOffset)), m.local.set(targetStart, start(dst, dstOffset)),
-    m.local.set(sourceEnd, end(sourceStart, 3)), m.local.set(targetEnd, end(targetStart, 4)),
+    ...spans.map(input => m.local.set(input.start, start(input.ptr, input.offset))),
+    m.local.set(targetStart, start(dst, dstOffset)),
+    ...spans.map(input => m.local.set(input.end, end(input.start, 3))),
+    m.local.set(targetEnd, end(targetStart, 4)),
     m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
     m.if(valid, m.block(null, [
       m.local.set(groups, m.i32.shr_u(get(count), m.i32.const(Math.log2(width)))),
       m.local.set(count, m.i32.and(get(count), m.i32.const(width - 1))),
       m.loop(label, m.block(null, [
         ...schedule,
-        m.local.set(src, m.i32.add(get(src), m.i32.const(width * 8))),
+        ...[...sources].map(src => m.local.set(src, m.i32.add(get(src), m.i32.const(width * 8)))),
         m.local.set(dst, m.i32.add(get(dst), m.i32.const(width * 16))),
         m.br(label, m.local.tee(groups, m.i32.sub(get(groups), m.i32.const(1)), b.i32)),
       ])),

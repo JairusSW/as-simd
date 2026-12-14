@@ -113,3 +113,55 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired widening loads' -- \
 Set `AS_SIMD_WIDEN_STREAM=0` to disable this schedule. The comparison uses
 `pairs2`, `pairs4`, and `pairs8` for the load-only change, and `zip4` and
 `zip8` to also try the byte-duplication rewrite.
+
+## Widening maps with two inputs
+
+[`widen-maps.ts`](widen-maps.ts) covers an alpha product and three PCM
+maps. The transform shares each input load between two iterations. It
+combines matching signed or unsigned extensions and multiplication into
+`extmul_low` and `extmul_high`. Mixed signedness retains the separate
+extensions. The span guard checks every input against the output. Inputs
+may overlap each other, and repeated reads of the same bytes can share one
+load even when they use different extensions.
+
+The ARM64 Wago default uses eight-wide groups. JavaScriptCore uses
+four-wide groups for these maps. The table reports input MiB/s per
+source at 1 MiB on M4 Max. The handwritten baseline uses explicit
+low and high extensions and a separately authored eight-wide loop.
+
+| Runtime | Kernel | Stock SIMD | Handwritten | Previous as-simd | Paired as-simd |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Wago | Luma alpha | 10,355 | 19,754 | 11,015 | 20,171 |
+| Wago | PCM mix | 10,680 | 18,405 | 11,138 | 18,007 |
+| Wago | PCM window | 10,477 | 19,893 | 10,832 | 20,019 |
+| Wago | PCM gain | 9,848 | 18,202 | 11,200 | 17,881 |
+| JavaScriptCore | Luma alpha | 22,676 | 24,568 | 23,625 | 27,702 |
+| JavaScriptCore | PCM mix | 22,830 | 24,246 | 24,350 | 28,091 |
+| JavaScriptCore | PCM window | 23,030 | 24,434 | 25,233 | 28,115 |
+| JavaScriptCore | PCM gain | 22,393 | 24,543 | 23,355 | 27,883 |
+
+At 64 KiB, the selected schedules reached 1.66–1.87× stock SIMD on
+Wago and 1.70–2.12× on JavaScriptCore. Turning off just widening-multiply
+fusion on Wago dropped luma alpha and PCM window throughput by about 12%
+at 1 MiB. V8 gains were small and size-dependent, so that profile keeps
+its existing lowering. JavaScriptCore rates come from separate pairs.
+Wago rates combine medians from forward and reverse profile orders.
+The host used AC power with background virtualization and indexing.
+[Raw samples and host snapshots](arm64-widen-maps-results.tar.gz).
+
+```sh
+npm run build:transform
+export AS_SIMD_WIDEN_CORPUS=maps
+sh corpora/pixels/native.sh build arm64
+sh corpora/json-as/digit-runs/build-wago.sh build/native-widen-maps/wago-runner
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: paired widening maps' -- \
+  sh corpora/pixels/native.sh measure arm64
+```
+
+Use `AS_SIMD_WIDEN_MULTIPLY=0` to isolate the multiply fusion. Tests
+cover mixed signedness, an out-of-bounds second input, aliased inputs,
+and an overlapping destination. The word-memory regression also checks
+three input cursors with different offsets and a shared signed/unsigned read.
+The default modules matched their measured profiles byte for byte. The
+24-program application cohort also rebuilt byte for byte with the new
+schedule enabled or disabled on all three ARM64 profiles.

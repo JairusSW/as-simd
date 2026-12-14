@@ -53,6 +53,24 @@ export function orderedWiden(src: usize, dst: usize): i32 {
   v128.store(traceAddress(dst, 1), v128.load8x8_s(traceAddress(src, 2)));
   return addressOrder;
 }
+export function triple(dst: usize, a: usize, b: usize, c: usize, blocks: u32): void {
+  while (blocks--) {
+    const x = v128.load16x4_s(a), y = v128.load16x4_s(b, 1), z = v128.load16x4_s(c, 2);
+    v128.store(dst, i32x4.add(i32x4.add(x, y), z), 3);
+    dst += 16;
+    a += 8;
+    b += 8;
+    c += 8;
+  }
+}
+export function repeated(dst: usize, src: usize, blocks: u32): void {
+  while (blocks--) {
+    const x = v128.load16x4_s(src, 5), y = v128.load16x4_u(src, 5);
+    v128.store(dst, i32x4.add(x, y));
+    dst += 16;
+    src += 8;
+  }
+}
 `,
 );
 
@@ -79,6 +97,7 @@ async function compile(name, featureArgs, offsets, entry = source) {
         ...process.env,
         AS_SIMD_WORD_ARITHMETIC: "1",
         AS_SIMD_WORD_IMMEDIATE_OFFSETS: offsets ? "1" : "0",
+        AS_SIMD_WIDEN_STREAM: "pairs8",
       },
     },
   );
@@ -209,3 +228,39 @@ const shadowedImmediate = await compile(
 assert.equal(shadowedImmediate.wat, shadowedControl.wat);
 assert.equal(shadowedImmediate.api.marker(), 42n);
 assert.deepEqual(run(shadowedImmediate), expected);
+
+const paired = await compile("paired-native", ["--enable", "simd", "--transform", "./transform"], false);
+function runPaired({ api }) {
+  const base = api.memory.grow(1) * 65536;
+  const page = new Uint8Array(api.memory.buffer, base, 65536);
+  const seed = Uint8Array.from(page, (_, i) => (i * 73 + (i >>> 8)) & 255);
+  return [
+    ["triple", [5, 13, 2051, 4099, 129]],
+    ["triple", [8193, 13, 2051, 4099, 128]],
+    ["triple", [8193, 13, 2051, 65536 - 128 * 8 - 1, 128]],
+    ["triple", [65536 - 128 * 16 - 2, 13, 2051, 4099, 128]],
+    ["repeated", [8193, 2049, 129]],
+    ["repeated", [2049, 2055, 129]],
+  ].map(([name, args]) => {
+    page.set(seed);
+    const pointers = args.slice(0, -1).map(value => base + value);
+    let trapped = false;
+    try {
+      api[name](...pointers, args.at(-1));
+    } catch (error) {
+      assert.ok(error instanceof WebAssembly.RuntimeError);
+      trapped = true;
+    }
+    return [trapped, page.slice()];
+  });
+}
+assert.deepEqual(runPaired(paired), runPaired(native));
+for (const [name, reads] of [["triple", 12], ["repeated", 4]]) {
+  const label = "$build/word-memory-offsets/input/" + name + " ";
+  const body = paired.wat.split(/\n \(func /).find(part => part.startsWith(label));
+  assert.ok(body);
+  const start = body.indexOf("-as-simd-widen-pairs");
+  assert.ok(start >= 0);
+  assert.equal(body.slice(start, body.indexOf("br_if", start)).match(/\bv128\.load\b/g)?.length, reads);
+}
+console.log("Paired widening supports multiple cursors and shares repeated signed and unsigned reads.");

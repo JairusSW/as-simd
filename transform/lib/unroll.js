@@ -545,11 +545,12 @@ export class VectorLoopUnroller {
         const widenPreset = target === "arm64" && groupOption === undefined &&
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
             process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined
-            ? engine === "wago" ? "pairs8" : engine === "jsc" ? "repeat4" : "" : "";
-        const widen = /^(pairs|zip|repeat)(2|4|8)$/.exec(process.env["AS_SIMD_WIDEN_STREAM"] ?? widenPreset);
+            ? engine === "wago" ? "pairs8" : engine === "jsc" ? "jsc4" : "" : "";
+        const widenSetting = process.env["AS_SIMD_WIDEN_STREAM"];
+        const widen = /^(pairs|zip|repeat|jsc)(2|4|8)$/.exec(widenSetting ?? widenPreset);
         if (this.speedBuild && header && grouped && !tail && widen) {
-            const duplication = widen[1] === "repeat" ? "require" : widen[1] === "zip" ? "try" : "off";
-            const fast = scheduleWideningStream(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-widen-pairs", Number(widen[2]), duplication);
+            const selection = widen[1];
+            const fast = scheduleWideningStream(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-widen-pairs", Number(widen[2]), selection, widenSetting === undefined ? 2 : 3);
             if (fast)
                 return this.module.block(null, [
                     fast, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align),
