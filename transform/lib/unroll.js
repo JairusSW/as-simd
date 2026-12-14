@@ -455,7 +455,7 @@ export class VectorLoopUnroller {
             if (fast)
                 return fast;
         }
-        const windows = header && reuseWindows && !tail && nativeWindowSchedule();
+        const windows = header && reuseWindows && !tail && nativeWindowSchedule(this.speedBuild);
         if (windows) {
             const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, windows);
             if (fast)

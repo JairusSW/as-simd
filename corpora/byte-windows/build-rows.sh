@@ -46,7 +46,9 @@ for target in "$@"; do
   if [ "$suite" = rows-gradient ]; then
     if [ "$engine" = wago ]; then default=rows-gradient2; else default=; fi
   fi
-  if [ "$suite" = rows-gradient-horizontal ]; then default=; fi
+  if [ "$suite" = rows-gradient-horizontal ]; then
+    if [ "$target" = arm64-wago ]; then default=horizontal-gradient4; else default=; fi
+  fi
   if [ -n "$default" ]; then profiles="$profiles default"; fi
   for profile in $profiles; do
     set --
@@ -79,7 +81,7 @@ for target in "$@"; do
   done
   if [ -n "$default" ]; then
     set --
-    if [ "$suite" = rows-gradient ]; then set -- --use LOW_EXTRA=0; fi
+    case "$suite" in rows-gradient*) set -- --use LOW_EXTRA=0 ;; esac
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_WINDOWS="$default" \
       AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64 "$asc" "$fixture/$source" --config none --enable simd -O3 \
       --exportRuntime --use HAND=0 --transform ./transform "$@" -o "$dir/checked-default.wasm"

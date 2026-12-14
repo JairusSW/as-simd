@@ -51,7 +51,7 @@ function windowReader(rows: boolean, shared: boolean, reserved: Set<number>) {
   return { readLoad, rowAliases };
 }
 
-export function nativeWindowSchedule() {
+export function nativeWindowSchedule(speedBuild: boolean) {
   const setting = process.env["AS_SIMD_NATIVE_WINDOWS"];
   const engine = process.env["AS_SIMD_ENGINE"];
   const target = simdTarget();
@@ -88,6 +88,7 @@ export function nativeWindowSchedule() {
     if (target === "arm64" || engine === "v8" || engine === "jsc")
       rowLayouts.push(armWago ? "rows-tree4-index" : "rows-tree4");
     if (engine === "wago") rowLayouts.push("rows-gradient2");
+    if (armWago && speedBuild) rowLayouts.push("horizontal-gradient4");
   }
   return {
     layout, minimum: minimumOverride ?? cutoff,

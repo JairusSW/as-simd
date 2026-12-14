@@ -1,5 +1,5 @@
 import b from "assemblyscript/binaryen";
-export declare function nativeWindowSchedule(): {
+export declare function nativeWindowSchedule(speedBuild: boolean): {
     layout: string;
     minimum: number;
     adaptive: boolean;

@@ -530,7 +530,7 @@ export class VectorLoopUnroller {
         () => this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, false));
       if (fast) return fast;
     }
-    const windows = header && reuseWindows && !tail && nativeWindowSchedule();
+    const windows = header && reuseWindows && !tail && nativeWindowSchedule(this.speedBuild);
     if (windows) {
       const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, windows);
       if (fast) return this.module.block(null, [fast, this.rewriteLoop(expr, func, tail, grouped, false, true, true, align)]);
