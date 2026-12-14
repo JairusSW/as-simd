@@ -162,6 +162,7 @@ function wordLoadConstructor(expr) {
     return { method: `${name}<${type}>`, immediateType: "usize", bytes };
 }
 const genericLanes = new Map([...wordLanes.values()].map((spec) => [spec[0], spec]));
+const signIndependentIntegerOps = new Set(["add", "sub", "mul", "neg", "eq", "ne", "popcnt"]);
 function laneOperation(expr, injected, unsignedSplats = false) {
     const member = expr.expression;
     if (!(member instanceof PropertyAccessExpression) ||
@@ -179,9 +180,20 @@ function laneOperation(expr, injected, unsignedSplats = false) {
         !simpleType(type, type.name.identifier.text))
         return;
     const scalar = type.name.identifier.text;
-    const method = member.property.text + "<" + scalar + ">";
-    if (unsignedSplats && member.property.text === "splat" && /^u(?:8|16|32)$/.test(scalar))
-        return [method, 1, scalar];
+    const op = member.property.text;
+    const method = op + "<" + scalar + ">";
+    if (/^u(?:8|16|32|64)$/.test(scalar)) {
+        if (process.env["AS_SIMD_WORD_UNSIGNED_GENERICS"] !== "0") {
+            if (op === "splat")
+                return [method, 1, scalar];
+            if (op === "abs")
+                return [method, 1, ""];
+            if (signIndependentIntegerOps.has(op))
+                return genericLanes.get(`${op}<i${scalar.slice(1)}>`);
+        }
+        if (unsignedSplats && op === "splat" && scalar !== "u64")
+            return [method, 1, scalar];
+    }
     return genericLanes.get(method);
 }
 function wordShift(expr, injected) {
@@ -637,6 +649,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined &&
         /\b(?:i64x2\.mul\s*\(|v128\.mul\s*<\s*[iu]64\s*>)/.test(source.text) &&
         /\b(?:i64x2\.replace_lane\s*\(|v128\.replace_lane\s*<\s*[iu]64\s*>)/.test(source.text);
+    const unsignedLocals = speedBuild && !observableScratch &&
+        process.env["AS_SIMD_WORD_ARITHMETIC"] === undefined && process.env["AS_SIMD_WORD_UNSIGNED_GENERICS"] !== "0" &&
+        /\bv128\.(?:abs|add|sub|mul|neg|eq|ne|popcnt)\s*<\s*u(?:8|16|32|64)\s*>/.test(source.text);
     const wordStateProfile = (setting) => wordProfileEnabled(setting) ||
         (packedStateDefaults && process.env[setting] === undefined);
     const generalRangeOption = process.env["AS_SIMD_GENERAL_WORD_RANGES"];
@@ -819,7 +834,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const privateScratchHelpers = new Set();
     const helpers = new Map(definitions.map((_, i) => [`byte count ${i}`, prefix + i]));
     const reuseSlots = statement && wordStateProfile("AS_SIMD_WORD_REUSE_RESULTS");
-    const standaloneValues = wordStateProfile("AS_SIMD_WORD_VALUES");
+    const standaloneValues = wordStateProfile("AS_SIMD_WORD_VALUES") ||
+        unsignedLocals && process.env["AS_SIMD_WORD_VALUES"] === undefined;
     const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
     const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
     const maxFloatOffset = 0xffffffff - 12;
@@ -861,7 +877,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         ? vectorHelpers ?? wordHelpers(source, ["v128"]) : undefined;
     const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
-    const splitLocals = statement && standaloneValues && wordStateProfile("AS_SIMD_WORD_LOCALS");
+    const splitLocals = statement && standaloneValues &&
+        (wordStateProfile("AS_SIMD_WORD_LOCALS") || unsignedLocals && localsMode === undefined);
     const insertLanes = splitLocals && profileScalarReads && process.env["AS_SIMD_WORD_LANE_INSERT"] !== "0";
     const laneInsert = (call) => insertLanes ? wordLaneInsert(call, injected) : undefined;
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
@@ -2278,7 +2295,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         const word = literal instanceof CallExpression && literal.expression instanceof IdentifierExpression &&
                             (literal.expression.text === "i64" || literal.expression.text === "u64") &&
                             literal.args.length === 1 && !literal.typeArguments?.length ? literal.args[0] : literal;
-                        const globalWord = method === "splat<i64>" && word instanceof IdentifierExpression &&
+                        const globalWord = /^splat<[iu]64>$/.test(method) && word instanceof IdentifierExpression &&
                             unshadowed(word, bindings) ? wordConstants.get(word.text) : undefined;
                         const halfword = !bindings && halfwordScalars && method === "splat<i16>" &&
                             literal instanceof IdentifierExpression && halfwords.get(literal.text);
