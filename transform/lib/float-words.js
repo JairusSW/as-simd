@@ -1,11 +1,18 @@
 const binaryOperators = new Map([
     ["add", "+"], ["sub", "-"], ["mul", "*"], ["div", "/"],
 ]);
+const operations = "add|sub|mul|div|min|max|abs|neg|sqrt|ceil|floor|trunc|nearest";
+const wordMethod = new RegExp(`^(splat|${operations})<(f32|f64)>$`);
+const standardCall = new RegExp(`\\bf(?:32x4|64x2)\\.(?:${operations})\\s*\\(`);
+const genericCall = new RegExp(`\\bv128\\.(?:${operations})\\s*<\\s*f(?:32|64)\\s*>\\s*\\(`);
+export function hasFloatArithmetic(source) {
+    return standardCall.test(source) || genericCall.test(source);
+}
 export function floatOperation(method) {
-    const match = /^(splat|add|sub|mul|div)<(f32|f64)>$/.exec(method);
+    const match = wordMethod.exec(method);
     if (!match)
         return;
-    return { type: match[2], operator: binaryOperators.get(match[1]) };
+    return { type: match[2], name: match[1] };
 }
 export class FloatWords {
     steps;
@@ -19,6 +26,18 @@ export class FloatWords {
         this.prefix = prefix;
     }
     get hasValues() { return this.values.size > 0; }
+    evaluate(type, operation, values) {
+        const operands = values.map(name => this.lanes(name, type));
+        const operator = binaryOperators.get(operation);
+        return this.write(type, true, i => {
+            const args = operands.map(lanes => lanes[i]);
+            if (operator)
+                return `${args[0]} ${operator} ${args[1]}`;
+            if (operation === "neg")
+                return `-${args[0]}`;
+            return `${this.prefix}.FloatOps.${operation}Lane<${type}>(${args.join(", ")})`;
+        });
+    }
     write(type, arithmetic, lane) {
         const name = "w" + this.steps.length;
         const lanes = this.declare(name, type, lane);

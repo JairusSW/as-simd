@@ -5,7 +5,7 @@ import { lowerWordByteCounts } from "./word-byte-count.js";
 import { wordLanes } from "./word-lanes.js";
 import { foldWordNarrowing } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
-import { FloatWords, floatOperation } from "./float-words.js";
+import { FloatWords, floatOperation, hasFloatArithmetic } from "./float-words.js";
 import { fuseWordMaps, wordMapCounts, wordMapOffset } from "./word-map-fusion.js";
 import { constantByteDot, narrowedByteDot, packedByteDotHalf } from "./word-byte-dot.js";
 import { boundedHalfwordDot, halfwordCoefficients, halfwordDotWeights, packedBoundedDot, packedHalfwordDot, signedDotLiteral, } from "./word-halfword-dot.js";
@@ -552,13 +552,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const standaloneValues = wordStateProfile("AS_SIMD_WORD_VALUES");
     const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
     const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
-    const hasFloatArithmetic = /\bf(?:32x4|64x2)\.(?:add|sub|mul|div)\s*\(/.test(source.text) ||
-        /\bv128\.(?:add|sub|mul|div)\s*<\s*f(?:32|64)\s*>\s*\(/.test(source.text);
+    const floatingArithmetic = hasFloatArithmetic(source.text);
     fuseStores &&= speedBuild;
     const populationHelpers = countWordMaps && speedBuild ? wordHelpers(source, ["u32"]) : undefined;
     const inferMapOffsets = speedBuild && (target === "arm64" || fuseStores || countWordMaps);
-    const tuneFloat = floatMode === undefined && speedBuild && hasFloatArithmetic;
-    const automaticHelpers = helperMode === undefined && speedBuild && hasFloatArithmetic &&
+    const tuneFloat = floatMode === undefined && speedBuild && floatingArithmetic;
+    const automaticHelpers = helperMode === undefined && speedBuild && floatingArithmetic &&
         process.env["AS_SIMD_WORD_VALUES"] !== "0";
     let vectorHelpers = (standaloneValues && (helperMode === "1" ||
         (packedStateDefaults && helperMode === undefined))) || automaticHelpers
@@ -1584,14 +1583,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             return floats.write(floating.type, false, () => operands[0]);
                     }
                     else {
-                        if (floats && floating?.operator) {
-                            const [a, d] = terms;
-                            const left = match(a, bindings, true);
-                            const right = left && match(d, bindings, true);
-                            if (!left || !right)
-                                return;
-                            const x = floats.lanes(left, floating.type), y = floats.lanes(right, floating.type);
-                            return floats.write(floating.type, true, i => `${x[i]} ${floating.operator} ${y[i]}`);
+                        if (floats && floating) {
+                            for (const child of terms) {
+                                const value = match(child, bindings, true);
+                                if (!value)
+                                    return;
+                                operands.push(value);
+                            }
+                            return floats.evaluate(floating.type, floating.name, operands);
                         }
                         for (const child of terms) {
                             const value = match(child, bindings);

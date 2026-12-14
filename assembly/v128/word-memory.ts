@@ -154,6 +154,16 @@ export { v128_swar as lane } from "./fallback";
   return reinterpret<u64>(value);
 }
 
+export namespace FloatOps {
+  @inline export function minLane<T>(a: T, b: T): T { return min<T>(a, b); }
+  @inline export function maxLane<T>(a: T, b: T): T { return max<T>(a, b); }
+  @inline export function absLane<T>(a: T): T { return abs<T>(a); }
+  @inline export function sqrtLane<T>(a: T): T { return sqrt<T>(a); }
+  @inline export function ceilLane<T>(a: T): T { return ceil<T>(a); }
+  @inline export function floorLane<T>(a: T): T { return floor<T>(a); }
+  @inline export function truncLane<T>(a: T): T { return trunc<T>(a); }
+  @inline export function nearestLane<T>(a: T): T { return nearest<T>(a); }
+}
 
 @inline export function write(ptr: usize, lo: u64, hi: u64): void {
   v128_swar.store(ptr, lo, hi);

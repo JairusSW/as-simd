@@ -342,6 +342,9 @@ func main() {
 		case "float-scratch":
 			profiles = []string{"plain", "hand", "fused", "local", "fp", "private"}
 			kernels = []string{"signalFingerprint"}
+		case "float-formats-signal":
+			profiles = []string{"plain", "direct", "packed", "auto"}
+			kernels = []string{"quantizeEnvelope32", "gridOverlap64", "pseudoClamp32"}
 		case "three-channel-fingerprint":
 			profiles = []string{"plain", "hand", "control", "index", "vector", "default"}
 			kernels = []string{"threeChannelFingerprint"}

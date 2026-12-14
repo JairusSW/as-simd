@@ -7,6 +7,7 @@ mkdirSync(dir, { recursive: true });
 const path = `${dir}/input.ts`;
 writeFileSync(path, `
 import { v128_swar } from "../../assembly/v128/fallback";
+export { quantizeEnvelope32, gridOverlap64, pseudoClamp32 } from "../../corpora/float-formats/signal";
 
 export function scratch(): u64 { return v128_swar.take_hi(); }
 
@@ -29,6 +30,10 @@ export function mix64(dst: usize, a: usize, b: usize): void {
 
 export function trap(dst: usize, a: usize, b: usize): void {
   v128.store(dst, f32x4.mul(f32x4.add(v128.load(a), f32x4.splat(0.5)), v128.load(b)));
+}
+
+export function trapAfterRoot(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, f32x4.min(f32x4.sqrt(v128.load(a)), v128.load(b)));
 }
 `);
 
@@ -55,17 +60,34 @@ assert.equal(body(automatic, "mix32"), body(lanes, "mix32"));
 assert.equal(body(automatic, "mix64"), body(lanes, "mix64"));
 assert.match(body(lanes, "mix32"), /f32\.div/);
 assert.match(body(lanes, "mix64"), /f64\.div/);
+for (const [name, bits, ops] of [
+  ["quantizeEnvelope32", 32, ["abs", "sqrt", "min", "max", "nearest"]],
+  ["gridOverlap64", 64, ["ceil", "floor", "neg", "trunc", "max"]],
+]) {
+  const kept = body(lanes, name);
+  for (const op of ops) assert.match(kept, new RegExp(`f${bits}\\.${op}`));
+  assert.equal(body(automatic, name), kept);
+  const reinterprets = text => (text.match(new RegExp(`[if]${bits}\\.reinterpret_[if]${bits}`, "g")) ?? []).length;
+  assert.ok(reinterprets(kept) < reinterprets(body(packed, name)), name);
+}
+// Pseudo extrema already select the original packed bits.
+assert.equal(body(automatic, "pseudoClamp32"), body(packed, "pseudoClamp32"));
 
-const cases = [0, -0, 1, -1, Number.MIN_VALUE, 2 ** -149, 2 ** -126, 2 ** 54, Infinity, -Infinity, NaN];
-for (const bits of [32, 64]) {
-  const name = `mix${bits}`, width = bits / 8;
+const cases = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5,
+  Number.MIN_VALUE, 2 ** -149, 2 ** -126, 2 ** 54, Infinity, -Infinity, NaN];
+for (const [name, bits, blocks] of [
+  ["mix32", 32], ["mix64", 64],
+  ["quantizeEnvelope32", 32, 1], ["gridOverlap64", 64, 1], ["pseudoClamp32", 32, 1],
+]) {
+  const width = bits / 8;
   for (let seed = 0; seed < cases.length ** 2; seed++) {
     for (const offset of [1, 17, 49]) {
       const result = [native, packed, lanes, automatic].map(({ api, base }) => {
         const view = new DataView(api.memory.buffer, base);
         for (let i = 0; i < 32 / width; i++)
           view[`setFloat${bits}`](1 + i * width, cases[(seed * (i + 1) + (seed / cases.length | 0)) % cases.length], true);
-        api[name](base + offset, base + 1, base + 17);
+        if (blocks === undefined) api[name](base + offset, base + 1, base + 17);
+        else api[name](base + offset, base + 1, base + 17, blocks);
         return Array.from({ length: 16 / width }, (_, i) => view[`getFloat${bits}`](offset + i * width, true));
       });
       assert.deepEqual(result[2], result[0], `${name} seed ${seed} offset ${offset}`);
@@ -85,5 +107,9 @@ for (const { api, base } of [packed, lanes, automatic]) {
   assert.throws(() => api.trap(invalid, base, base + 16), WebAssembly.RuntimeError);
   assert.equal(view.getBigUint64(invalid - base, true), 0x123456789abcdn);
   assert.equal(BigInt.asUintN(64, api.scratch()), 0x40a0000040400000n);
+  view.setFloat32(8, 4, true);
+  view.setFloat32(12, 9, true);
+  assert.throws(() => api.trapAfterRoot(base + 32, base, invalid), WebAssembly.RuntimeError);
+  assert.equal(BigInt.asUintN(64, api.scratch()), 0x4040000040000000n);
 }
 console.log("Scalar float lanes preserve finite values, signed zeros, NaNs, overlap, and scratch on traps.");

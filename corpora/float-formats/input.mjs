@@ -10,6 +10,14 @@ for (let offset = 0; offset < input.length; offset += 4) {
   state ^= state << 13;
   state ^= state >>> 17;
   state ^= state << 5;
+  if (fixture === "signal") {
+    // Keep both FP32 halves and FP64 words finite with useful signed values.
+    if ((offset & 7) === 0) {
+      input.writeDoubleLE((state % 2047) / 8, offset);
+      input.writeFloatLE(((state >> 16) % 2047) / 32, offset);
+    }
+    continue;
+  }
   if (fixture === "fp8-convert") {
     // Sample the raw 16-bit space, including signed zeros, NaNs and infinities.
     input.writeUInt32LE(state >>> 0, offset);

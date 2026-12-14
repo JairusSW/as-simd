@@ -126,6 +126,37 @@ sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-float" corpora/float-form
 
 ## Benchmark
 
+### SIMD-free signal arithmetic
+
+The [signal corpus](signal.ts) exercises FP32 amplitude quantization,
+FP64 grid overlap, and a packed pseudo-clamp control. The transform keeps
+strict square roots, clamps, and rounding in scalar FP locals across
+each supported chain. The generated Wasm cuts reinterpret operations
+from 52 to 12 in the FP32 quantizer and from nine to one in the FP64
+grid overlap.
+The pseudo-clamp retains its packed selection. The conformity checks
+cover nearest-even ties, signed zero, NaNs, and scratch writes before
+an out-of-bounds load.
+[WebAssembly floating-point semantics](https://www.w3.org/TR/wasm-core/).
+
+```sh
+npm run build:transform
+node transform/__tests__/float-lanes.test.mjs
+for engine in v8 jsc wago; do
+  sh corpora/float-formats/build-signal.sh arm64 "$engine"
+done
+root=build/float-formats/signal
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
+dir="$root/arm64/wago"
+AS_SIMD_STREAM_SWEEP_BYTES=65536 "$root/wago-build/wago" "$dir" "$dir/input.bin" check \
+  227dfd64ddb3760ae8547eb69a27da38c6cd8676 float-formats-signal
+```
+
+For timings, use `corpora/applications/run.mjs` with `plain.wasm`,
+`direct.wasm`, `packed.wasm`, or `auto.wasm` in pairs. With Wago,
+use `forward` and `reverse` in place of `check`. Collect both
+orders under the shared host lock. Throughput for the new corpus is pending.
+
 ### Direct rounding from binary16 and bfloat16 to OFP8
 
 Binary16 → E4M3 and both bfloat16 conversions now round normal

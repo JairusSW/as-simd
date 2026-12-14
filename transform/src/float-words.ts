@@ -4,11 +4,19 @@ type FloatVector = { type: FloatLane; lanes: string[]; halves: [boolean, boolean
 const binaryOperators: ReadonlyMap<string, string> = new Map([
   ["add", "+"], ["sub", "-"], ["mul", "*"], ["div", "/"],
 ]);
+const operations = "add|sub|mul|div|min|max|abs|neg|sqrt|ceil|floor|trunc|nearest";
+const wordMethod = new RegExp(`^(splat|${operations})<(f32|f64)>$`);
+const standardCall = new RegExp(`\\bf(?:32x4|64x2)\\.(?:${operations})\\s*\\(`);
+const genericCall = new RegExp(`\\bv128\\.(?:${operations})\\s*<\\s*f(?:32|64)\\s*>\\s*\\(`);
+
+export function hasFloatArithmetic(source: string): boolean {
+  return standardCall.test(source) || genericCall.test(source);
+}
 
 export function floatOperation(method: string) {
-  const match = /^(splat|add|sub|mul|div)<(f32|f64)>$/.exec(method);
+  const match = wordMethod.exec(method);
   if (!match) return;
-  return { type: match[2] as FloatLane, operator: binaryOperators.get(match[1]) };
+  return { type: match[2] as FloatLane, name: match[1] };
 }
 
 /** Keep arithmetic lanes in scalar locals until a word consumer needs them. */
@@ -21,6 +29,17 @@ export class FloatWords {
   constructor(private readonly steps: string[], private readonly prefix: string) {}
 
   get hasValues(): boolean { return this.values.size > 0; }
+
+  evaluate(type: FloatLane, operation: string, values: string[]): string {
+    const operands = values.map(name => this.lanes(name, type));
+    const operator = binaryOperators.get(operation);
+    return this.write(type, true, i => {
+      const args = operands.map(lanes => lanes[i]);
+      if (operator) return `${args[0]} ${operator} ${args[1]}`;
+      if (operation === "neg") return `-${args[0]}`;
+      return `${this.prefix}.FloatOps.${operation}Lane<${type}>(${args.join(", ")})`;
+    });
+  }
 
   write(type: FloatLane, arithmetic: boolean, lane: (i: number) => string): string {
     const name = "w" + this.steps.length;
