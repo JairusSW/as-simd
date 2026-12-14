@@ -39,6 +39,41 @@ function __jsonWordField(a: u64, b: u64, c: u64, d: u64, shift: i32): u64 {
 }
 
 @inline
+function __jsonWordPackedClasses(word: u64): u64 {
+  const folded = word & 0xffdfffdfffdfffdf;
+  const quotes = __jsonWordZero(word ^ 0x0022002200220022);
+  const slashes = __jsonWordZero(word ^ 0x005c005c005c005c);
+  const opens = __jsonWordZero(folded ^ 0x005b005b005b005b);
+  const closes = __jsonWordZero(folded ^ 0x005d005d005d005d);
+  // Put the class bits at offsets 0, 4, 8 and 12 in each halfword.
+  // The multiplier gathers one bit from each lane into each of the four
+  // high nibbles. None of the shifted contributions overlap.
+  const lanes = (quotes >> 15) | (slashes >> 11) | (opens >> 7) | (closes >> 3);
+  return (lanes * 0x0001000200040008) >> 48;
+}
+
+@inline
+function __jsonWordPackedGroup(ptr: usize): u64 {
+  return __jsonWordPackedClasses(load<u64>(ptr)) |
+    (__jsonWordPackedClasses(load<u64>(ptr, 8)) << 16) |
+    (__jsonWordPackedClasses(load<u64>(ptr + 16)) << 32) |
+    (__jsonWordPackedClasses(load<u64>(ptr + 16, 8)) << 48);
+}
+
+@inline
+function __jsonWordPackNibbles(group: u64, shift: i32): u64 {
+  const nibbles = (group >> shift) & 0x000f000f000f000f;
+  return (nibbles * 0x0001001001001000) >> 48;
+}
+
+@inline
+function __jsonWordPackedField(a: u64, b: u64, c: u64, d: u64, field: i32): u64 {
+  const shift = field >> 2;
+  return __jsonWordPackNibbles(a, shift) | (__jsonWordPackNibbles(b, shift) << 16) |
+    (__jsonWordPackNibbles(c, shift) << 32) | (__jsonWordPackNibbles(d, shift) << 48);
+}
+
+@inline
 function __jsonWordQuoteMask(word: u64): u64 {
   return __jsonWordBits(__jsonWordZero(word ^ 0x0022002200220022) |
     __jsonWordZero(word ^ 0x005c005c005c005c));
@@ -64,11 +99,11 @@ function __jsonWordTerminatorMask(word: u64): u32 {
 }
 `;
 
-export const jsonStructuralWordQuotes = `    const a = __jsonWordGroup(ptr), b = __jsonWordGroup(ptr + 32);
-    const c = __jsonWordGroup(ptr + 64), d = __jsonWordGroup(ptr + 96);
-    const quotes = __jsonWordField(a, b, c, d, 0);
+export const jsonStructuralWordQuotes = (group: string, field: string) => `    const a = ${group}(ptr), b = ${group}(ptr + 32);
+    const c = ${group}(ptr + 64), d = ${group}(ptr + 96);
+    const quotes = ${field}(a, b, c, d, 0);
 `;
 
-export const jsonStructuralWordEvents = `    const closingCandidates = __jsonWordField(a, b, c, d, 48);
-    let events = quotes | __jsonWordField(a, b, c, d, 32) | closingCandidates;
+export const jsonStructuralWordEvents = (field: string) => `    const closingCandidates = ${field}(a, b, c, d, 48);
+    let events = quotes | ${field}(a, b, c, d, 32) | closingCandidates;
 `;

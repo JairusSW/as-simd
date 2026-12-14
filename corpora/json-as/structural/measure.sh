@@ -68,6 +68,11 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials=words
     suite=json-structural-words-vs-polyfill
     ;;
+  words-packed)
+    control_mode=words
+    trials="plain words-packed"
+    suite=json-structural-words-packed
+    ;;
   *) exit 2 ;;
 esac
 input_file() {

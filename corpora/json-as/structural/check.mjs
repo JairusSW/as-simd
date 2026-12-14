@@ -5,6 +5,10 @@ const [oracleFile, ...arguments_] = process.argv.slice(2);
 const managed = arguments_[0] === "--managed";
 const files = managed ? arguments_.slice(1) : arguments_;
 const { instance: { exports: oracle } } = await WebAssembly.instantiate(readFileSync(oracleFile));
+if (files.some(file => file.endsWith("/words-packed.wasm"))) {
+  assert.equal(typeof oracle.packedWordClasses, "function");
+  assert.equal(typeof oracle.packNibbles, "function");
+}
 const variants = await Promise.all(files.map(async file => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("abort"); } },
@@ -59,6 +63,23 @@ for (let lane = 0; lane < 4; lane++) {
       }
     }
     assert.equal(BigInt.asUintN(64, oracle.wordClasses(word)), expected);
+    if (oracle.packedWordClasses) {
+      let compact = 0n;
+      for (let i = 0n; i < 4n; i++) compact |= ((expected >> (16n * i)) & 15n) << (4n * i);
+      assert.equal(oracle.packedWordClasses(word), compact);
+    }
+  }
+}
+if (oracle.packNibbles) {
+  // Exhaust the selected nibble from each halfword. Other class nibbles
+  // are set to ones so a bad mask cannot accidentally pass.
+  for (let value = 0n; value <= 65535n; value++) {
+    const input = (value & 0xfn) | ((value & 0xf0n) << 12n) |
+      ((value & 0xf00n) << 24n) | ((value & 0xf000n) << 36n);
+    for (const shift of [0n, 4n, 8n, 12n]) {
+      const group = (input << shift) | (0xffffffffffffffffn ^ (0x000f000f000f000fn << shift));
+      assert.equal(oracle.packNibbles(BigInt.asIntN(64, group), Number(shift)), value);
+    }
   }
 }
 

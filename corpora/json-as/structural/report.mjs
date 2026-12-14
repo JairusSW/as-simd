@@ -19,6 +19,7 @@ const profiles = {
   polyfill: ["plain", "polyfill"],
   words: ["plain", "words"],
   "words-vs-polyfill": ["polyfill", "words"],
+  "words-packed": ["words", "plain", "words-packed"],
 };
 assert.ok(Object.hasOwn(profiles, sweep));
 const modes = profiles[sweep];

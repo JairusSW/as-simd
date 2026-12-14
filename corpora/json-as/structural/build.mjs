@@ -52,11 +52,14 @@ const oracleSource = fixture + "/oracle.ts";
 writeFileSync(oracleSource, hand + "\n" + subtract + jsonStructuralWordHelpers + `
 const COMMA = 44, BRACE_RIGHT = 125, BRACKET_RIGHT = 93;
 export function wordClasses(word: u64): u64 { return __jsonWordClasses(word); }
+export function packedWordClasses(word: u64): u64 { return __jsonWordPackedClasses(word); }
+export function packNibbles(group: u64, shift: i32): u64 { return __jsonWordPackNibbles(group, shift); }
 `);
 execFileSync(resolve("node_modules/.bin/asc"), [
   oracleSource, "--config", "none", "--enable", "simd", "-O3", "-o", out + "/oracle.wasm",
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "default-words"] :
+  stage === "words-packed" ? ["plain", "words", "words-packed"] :
   stage === "depth" ? ["plain", "auto-bits", "auto-depth"] :
   stage === "half" ? ["plain", "shipping", "auto-half"] :
   stage === "half-tail" ? ["plain", "shipping", "auto-half-tail", "default"] :
@@ -73,7 +76,7 @@ if (stage === "auto") {
 }
 try {
   for (const mode of profiles) {
-    const forceScanner = mode === "polyfill" || mode === "words" || mode === "default-words";
+    const forceScanner = mode === "polyfill" || mode === "words" || mode === "default-words" || mode === "words-packed";
     const noSimd = mode === "swar" || forceScanner;
     writeFileSync(dispatcherPath, forceScanner ?
       originalDispatcher.replace(simdDispatch, "if (true) return scanValueEnd_SIMD<T>(ptr, srcEnd);") :
@@ -95,7 +98,7 @@ try {
       const wideDefault = arch === "arm64" ? engine === "wago" ? "sparse" : "late" : "0";
       const maskSchedule = stage === "late-events" && mode === "default" ? previous :
         mode === "shipping" ? wideDefault : mode === "default" || mode === "default-words" ? undefined :
-          mode.startsWith("auto-") ? mode.slice(5) : mode === "words" ? "words" : "0";
+          mode.startsWith("auto-") ? mode.slice(5) : forceScanner && mode !== "polyfill" ? mode : "0";
       mkdirSync(dir, { recursive: true });
       execFileSync(resolve("node_modules/.bin/asc"), [
         fixture + "/index.ts", "--config", "none", "-O3", "--exportRuntime",
@@ -127,6 +130,17 @@ if (stage === "words") {
   const dir = out + "/" + arch + "/v8";
   assert.ok(readFileSync(dir + "/default-words.wasm").equals(readFileSync(dir + "/words.wasm")),
     arch + " must select the word scanner by default when SIMD is unavailable");
+}
+if (stage === "words-packed") {
+  const dir = out + "/" + arch + "/v8";
+  const multiplies = ["words", "words-packed"].map(profile => {
+    const path = dir + "/" + profile + ".wasm";
+    execFileSync("wasm-tools", ["validate", "--features", "all,-simd,-relaxed-simd", path]);
+    const wat = execFileSync("wasm-tools", ["print", path], { encoding: "utf8" });
+    return wat.match(/\bi64\.mul\b/g)?.length ?? 0;
+  });
+  assert.ok(multiplies[1] > 0 && multiplies[1] < multiplies[0],
+    arch + " packed class gathering must use fewer multiplications");
 }
 if (childStage) {
   for (const engine of ["v8", "jsc", "wago"]) {

@@ -313,8 +313,8 @@ export default class AsSimdTransform extends Transform {
         if (injectV128 && privateMemory && isJsonStringWordSchedule(jsonStringWords) &&
             lowerJsonStringWords(parser, jsonStringWords) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] lowered JSON string copies to packed words");
-        if (injectV128 && privateMemory && jsonWordStructural === "words" &&
-            scheduleJsonStructural(parser, "words") &&
+        if (injectV128 && privateMemory && (jsonWordStructural === "words" || jsonWordStructural === "words-packed") &&
+            scheduleJsonStructural(parser, jsonWordStructural) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] lowered JSON structural scanning to allocation-free words");
         }

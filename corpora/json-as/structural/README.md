@@ -234,6 +234,26 @@ node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/word-rates
 Use `JSON_STRUCTURAL_SWEEP=words-vs-polyfill` with a separate output directory
 to compare the two SIMD-free builds directly.
 
+### Joint packing of the four classes
+
+`AS_SIMD_JSON_STRUCTURAL=words-packed` gathers the quote, backslash, opening,
+and closing masks with one multiplication per 64-bit input word. It packs
+the masks into four nibbles and extracts each class when the scanner needs
+it. The generated ARM64 profile contains 37 `i64.mul` instructions, down
+from 69 with the separate gathers. The fit is exact for all UTF-16 inputs,
+including unpaired surrogates. The schedule is opt-in.
+
+```sh
+export JSON_STRUCTURAL_SWEEP=words-packed
+node corpora/json-as/structural/build.mjs "$arch" words-packed
+node corpora/json-as/structural/check.mjs "$out/oracle.wasm" \
+  "$out/$arch/v8/plain.wasm" "$out/$arch/v8/words.wasm" "$out/$arch/v8/words-packed.wasm"
+sh corpora/json-as/digit-runs/build-wago.sh "$out/packed-word-runner"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON class packing' -- \
+  sh corpora/json-as/structural/measure.sh "$arch" "$out/input" "$out/packed-word-rates" "$out/packed-word-runner/wago"
+node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/packed-word-rates"
+```
+
 ## Sparse bracket windows
 
 The `empty` experiment computes the final quote parity with one word

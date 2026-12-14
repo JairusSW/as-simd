@@ -268,6 +268,9 @@ func main() {
 		case "json-structural-words-vs-polyfill":
 			profiles = []string{"polyfill", "words"}
 			kernels = []string{"scan"}
+		case "json-structural-words-packed":
+			profiles = []string{"words", "plain", "words-packed"}
+			kernels = []string{"scan"}
 		case "word-mask-helpers":
 			profiles = []string{"plain", "control", "auto", "hand"}
 			kernels = []string{"structuralMasks", "nonAsciiBlocks", "quietBlocks"}

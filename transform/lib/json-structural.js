@@ -155,7 +155,10 @@ function scannerLoop(mode, prefix) {
     const step = half ? 64 : 128;
     const mask = (lane) => half
         ? `__structuralBits32(${lane("a")}, ${lane("b")})` : gather(lane);
-    const words = mode === "words";
+    const packedWords = mode === "words-packed";
+    const words = mode === "words" || packedWords;
+    const wordGroup = packedWords ? "__jsonWordPackedGroup" : "__jsonWordGroup";
+    const wordField = packedWords ? "__jsonWordPackedField" : "__jsonWordField";
     const classify = mode === "classify";
     const lut = mode === "lut";
     const late = mode === "late" || lut || half;
@@ -169,7 +172,7 @@ function scannerLoop(mode, prefix) {
     const closingCandidates = words ? "closingCandidates" :
         mask(v => lut ? `i8x16.shl(${v}Class, 2)` : `i8x16.shl(${v}, 5)`);
     const initialEvents = deferred ? "    let outside: u64 = ~<u64>0;\n" :
-        words ? jsonStructuralWordEvents : simdEvents;
+        words ? jsonStructuralWordEvents(wordField) : simdEvents;
     const brackets = lut ? classBrackets : half ? mask(v => `__structuralBracket(${v})`) : lateBrackets;
     const quotes = half ? shortInput + `    const quote = i8x16.splat(34);
     const quotes = ${mask(v => `i8x16.eq(${v}, quote)`)};
@@ -213,12 +216,12 @@ ${late ? lateEvents : classifiedEvents}` : `      events &= ~inside & ~quotes;
   }
 ` : prefix ? "  const prefixEnd = ptr <= srcEnd64 ? min(srcEnd64, ptr + 64) : 0;\n" : "";
     return `${halfLimit}${prefixLimit}  while (ptr <= ${prefix ? "prefixEnd" : "srcEnd" + step}) {
-${words ? jsonStructuralWordQuotes : lut ? classQuotes : quotes}    if (!quotes && inString) {
+${words ? jsonStructuralWordQuotes(wordGroup, wordField) : lut ? classQuotes : quotes}    if (!quotes && inString) {
       ptr += ${step};
       continue;
     }
 ${initialEvents}    if (quotes) {
-${words ? "      const slashes = __jsonWordField(a, b, c, d, 16);\n" : slashVectors}      let carried = false;
+${words ? `      const slashes = ${wordField}(a, b, c, d, 16);\n` : slashVectors}      let carried = false;
       if (inString) {
         let before = ptr - 2;
         while (before > srcStart && load<u16>(before) == BACK_SLASH) {
@@ -312,7 +315,7 @@ export function scheduleJsonStructural(parser, mode, armWago = false) {
         const wide = body.findIndex(node => node instanceof WhileStatement);
         if (wide < 0)
             return false;
-        const words = mode === "words";
+        const words = mode === "words" || mode === "words-packed";
         const half = mode === "half";
         const prefix = mode === "half-prefix" ? "all" : mode === "half-prefix-first" ? "first" :
             mode === "half-prefix-select" ? "select" : undefined;
