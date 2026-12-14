@@ -80,6 +80,54 @@ build matches the measured end-relative module byte for byte. All five
 modules in the existing ARM64 24-program cohort remained byte-identical
 after selecting the new Wago schedule.
 
+## Scans written as full-lane equality
+
+The same grouped loop recognizes `!all_true(eq(a, b))` with integer
+SIMD lanes. It also recognizes loads saved in vector locals for the
+mismatch handler. A successful group publishes the final loaded vectors
+and advances both cursors. If the group contains a mismatch, the original
+loop locates it and publishes its own loads. The optimizer requires the
+equality lane width to be at least the `all_true` lane width. A comparison
+on halfwords followed by a word-wide `all_true` can hide differing
+halfwords, so that pattern keeps the original loop.
+
+These rates are MiB/s of one input on M4 Max with matching spans. Each
+number in parentheses is relative to plain SIMD using the same
+full-lane equality source.
+
+| Runtime | Matching span | Byte prefix | UTF-16 prefix | Unchanged records |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 65,403 (1.59×) | 67,710 (1.56×) | 66,909 (1.55×) |
+| JavaScriptCore | 64 KiB | 62,208 (1.47×) | 62,409 (1.62×) | 60,240 (1.59×) |
+| Wago | 64 KiB | 42,375 (1.77×) | 43,045 (1.85×) | 43,107 (1.84×) |
+| V8 | 1 MiB | 50,381 (1.21×) | 50,575 (1.15×) | 50,727 (1.16×) |
+| JavaScriptCore | 1 MiB | 50,305 (1.11×) | 51,859 (1.18×) | 51,841 (1.19×) |
+| Wago | 1 MiB | 45,146 (1.72×) | 49,741 (1.73×) | 47,835 (1.81×) |
+
+At 1 MiB with matching buffers, the grouped code was within 2% of
+handwritten SIMD in all nine comparisons. A mismatch at the first block
+was at most about 5% slower than plain SIMD across the tested sizes. The
+correctness suite checks every position of a mismatch, memory traps, overlapping
+spans, final vector locals, and the wider-reduction case. V8 and
+JavaScriptCore use byte-identical automatic modules. The host was on AC
+power with background VM and desktop activity.
+[Raw samples, validated rates, and module hashes](arm64-all-true-samples.tar.gz).
+
+```sh
+npm run build:transform
+sh corpora/compare-scan/build.sh all-true
+export AS_SIMD_COMPARE_DIR=build/compare-scan-all-true
+export AS_SIMD_COMPARE_PROFILES='plain control hand auto auto-wago'
+node corpora/compare-scan/check.mjs "$AS_SIMD_COMPARE_DIR"
+bun corpora/compare-scan/check.mjs "$AS_SIMD_COMPARE_DIR"
+node corpora/compare-scan/check-live.mjs
+rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+runner="$AS_SIMD_COMPARE_DIR/wago-build"
+sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped full-lane equality scans' -- \
+  sh corpora/compare-scan/measure.sh build/twitter.min.json "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
+```
+
 ## Reproduction
 
 ```sh

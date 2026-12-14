@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+
+mkdirSync("build/compare-scan", { recursive: true });
 
 for (const profile of ["offset", "end-index", "mixed"]) {
   const wasm = "build/compare-scan/live-" + profile + ".wasm";
