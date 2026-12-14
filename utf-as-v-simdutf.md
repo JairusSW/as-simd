@@ -559,6 +559,72 @@ node corpora/utf-as/native-simdutf/report.mjs "$out" --swar-bmp
 node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --swar-bmp
 ```
 
+### BMP prefix dispatch without Wasm SIMD
+
+The prefix schedule tries a validating packed run at entry, then passes
+the suffix to the ordinary transcoder. The ordinary loops have no BMP
+probes. The encoder places pairs of UTF-16 values in 24-bit fields so
+the resulting UTF-8 triplets are adjacent. The decoder uses the same
+four-triplet conversion as the in-loop schedule.
+
+The ARM64 Wago profile now selects the prefix schedule for SIMD-free
+`-O3` builds of the pinned utf-as source. Other profiles can select
+it with `AS_SIMD_UTF_SWAR_TRANSCODE=bmp-entry`. Set the variable to
+`0` to isolate the previous SWAR path.
+
+On the dense three-byte BMP fixture, the portable prefix schedule
+measured these rates in MiB/s on M4 Max:
+
+| Runtime | Decode, SWAR control | Decode, prefix | Encode, SWAR control | Encode, prefix | Encode, stock SIMD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 1,892 | 4,412 | 1,913 | 4,515 | 4,443 |
+| JavaScriptCore | 2,342 | 3,958 | 1,892 | 4,792 | 5,039 |
+| Wago | 1,019 | 3,130 | 941 | 3,687 | 2,796 |
+
+On Chinese HTML, portable encoding returned to within 3.4% of the SWAR
+control on all three runtimes. JavaScriptCore decoded that document at
+0.92× the control, so the JS profiles keep the prefix schedule opt-in.
+The in-loop mode still handles BMP runs after an ASCII heading more
+aggressively than the prefix mode.
+
+An independent run of the ARM64 Wago deployment binaries verified the
+default choice. Dense BMP decoding reached 3,124 MiB/s against 1,004
+for the old SWAR path. Encoding reached 3,737 MiB/s against 961 for old
+SWAR and 2,831 for stock SIMD. Across the ten other fixtures, the
+geometric mean was 1.006× old SWAR for decoding and 1.032× for encoding.
+The default build reproduced the measured binary byte for byte.
+[Portable and tuned captures](corpora/utf-as/native-simdutf/results/swar-bmp-entry-arm64).
+
+```sh
+export UTF_WASM_DIR=build/utf-swar-bmp-entry
+node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-entry
+node corpora/utf-as/native-simdutf/check-swar-transcode.mjs --bmp-entry
+sh corpora/json-as/digit-runs/build-wago.sh "$UTF_WASM_DIR/wago" corpora/utf-as/threshold/wago.go
+out="$UTF_WASM_DIR/results"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: BMP prefix dispatch' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$UTF_WASM_DIR/wago/wago" --swar-bmp-entry
+node corpora/utf-as/native-simdutf/report.mjs "$out" --swar-bmp-entry
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --swar-bmp-entry
+```
+
+Reproduce the tuned Wago run using the portable capture for the fixture
+hashes. The tuned build uses `AS_SIMD_TARGET=arm64` and
+`AS_SIMD_ENGINE=wago` with no UTF-specific override for the candidate.
+
+```sh
+tuned="$UTF_WASM_DIR/tuned"
+UTF_WASM_DIR="$tuned" node corpora/utf-as/native-simdutf/build-bmp.mjs arm64 --swar-bmp-entry --tuned-wago
+export UTF_BENCH_NATIVE_BATCH=scalar-bmp-entry UTF_BENCH_LATE_RUNS=1
+export UTF_BENCH_WIKIPEDIA="${UTF_AS_DIR:-../utf-as}/assembly/__benches__/fixtures/simdutf"
+python3 ~/benchmark-lock.py --wait --planned-minutes 1 --owner 'as-simd: tuned Wago BMP prefix' -- sh -ec '
+  for order in forward reverse; do
+    "$1" "$2" "${JSON_PAYLOADS:-../json-as/assembly/__benches__/payloads}" "$order" \
+      227dfd64ddb3760ae8547eb69a27da38c6cd8676 stock scalar-control scalar-bmp-entry > "$2/wago-$order.jsonl"
+  done
+' sh "$UTF_WASM_DIR/wago/wago" "$tuned"
+UTF_WASM_DIR="$tuned" node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$tuned" "$out" --swar-bmp-entry --tuned-wago
+```
+
 ## Earlier ARM64 tuning runs
 
 Optimized `utf-as` beat native simdutf on **supplementary-only UTF-8 decoding** and **ASCII UTF-16 encoding** on M4 Max. Native simdutf's valid-input API led on the mixed-width documents and on encoding supplementary characters.

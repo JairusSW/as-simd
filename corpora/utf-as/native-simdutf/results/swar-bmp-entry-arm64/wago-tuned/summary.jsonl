@@ -1,0 +1,22 @@
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"ASCII","rates":{"stock":25473.853963089467,"scalar-control":9575.645287622187,"scalar-bmp-entry":9461.519841129515}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"ASCII","rates":{"stock":30030.66811863678,"scalar-control":12182.901275806802,"scalar-bmp-entry":12020.385190960184}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Supplementary","rates":{"stock":2273.3256534525704,"scalar-control":1180.9289548395736,"scalar-bmp-entry":1151.9093026774833}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"Supplementary","rates":{"stock":857.5387981844123,"scalar-control":1518.355226853766,"scalar-bmp-entry":1517.865754227685}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Canada JSON","rates":{"stock":24348.2647362267,"scalar-control":9012.748325765386,"scalar-bmp-entry":9101.592046131396}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"Canada JSON","rates":{"stock":30348.81930457674,"scalar-control":11940.06230460894,"scalar-bmp-entry":11831.230043439575}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Twitter JSON","rates":{"stock":8373.187040115174,"scalar-control":2880.3129042550213,"scalar-bmp-entry":2837.2432038182933}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"Twitter JSON","rates":{"stock":13598.64739678993,"scalar-control":5595.55868617021,"scalar-bmp-entry":5957.608903847429}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Chinese HTML","rates":{"stock":4781.93220270182,"scalar-control":3012.560500939939,"scalar-bmp-entry":3040.202414167716}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"Chinese HTML","rates":{"stock":12819.665239983435,"scalar-control":5778.542233033924,"scalar-bmp-entry":5913.542855253296}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"after-ascii","rates":{"stock":2457.368407238626,"scalar-control":1233.3811379386657,"scalar-bmp-entry":1279.4887541901298}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"after-ascii","rates":{"stock":1037.9134427091988,"scalar-control":1803.2503733230817,"scalar-bmp-entry":1792.3795705732932}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"after-bmp","rates":{"stock":2349.2989828194386,"scalar-control":1162.099910229477,"scalar-bmp-entry":1259.9471784194218}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"after-bmp","rates":{"stock":893.673026903601,"scalar-control":1468.2152004073578,"scalar-bmp-entry":1582.4939935135849}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"repeated-runs","rates":{"stock":2443.964206255016,"scalar-control":1509.4143079851885,"scalar-bmp-entry":1471.0282886159384}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"repeated-runs","rates":{"stock":1529.4117520089626,"scalar-control":2497.2617013447893,"scalar-bmp-entry":2524.1650191234557}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Three-byte BMP","rates":{"stock":4301.568156132445,"scalar-control":1004.193266453993,"scalar-bmp-entry":3124.1701773920718}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"Three-byte BMP","rates":{"stock":2831.225637506117,"scalar-control":960.6061766062558,"scalar-bmp-entry":3736.5546016826015}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Three-byte after ASCII","rates":{"stock":4712.152185587647,"scalar-control":1131.860102695288,"scalar-bmp-entry":1163.6074064531158}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"Three-byte after ASCII","rates":{"stock":3750.883854833707,"scalar-control":1276.153751800114,"scalar-bmp-entry":1454.1811388209212}}
+{"arch":"arm64","direction":"UTF-8 to UTF-16","fixture":"Mixed BMP widths","rates":{"stock":1581.0818158740155,"scalar-control":807.7559992000704,"scalar-bmp-entry":788.4754335268441}}
+{"arch":"arm64","direction":"UTF-16 to UTF-8","fixture":"Mixed BMP widths","rates":{"stock":2708.8617289131603,"scalar-control":980.3158238291131,"scalar-bmp-entry":1024.3173796293545}}
