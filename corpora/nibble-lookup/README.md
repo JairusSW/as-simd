@@ -70,6 +70,11 @@ fixture the bitwise combination of the original input loads stays packed
 through the store. The Wago-targeted ARM64 loop drops all ten allocation
 or swizzle call sites. `AS_SIMD_WORD_NIBBLE_POPCOUNT=0` isolates the fusion.
 
+The same build checks the direct `i8x16.popcnt` spelling. The transform
+keeps the packed byte counts in locals when it proves the fallback
+scratch state is private. In the AMD64 V8 profile this removes eight
+scratch-global accesses per 16-byte iteration of the Hamming loop.
+
 ```sh
 npm run build:transform
 sh corpora/nibble-lookup/build-distance.sh arm64

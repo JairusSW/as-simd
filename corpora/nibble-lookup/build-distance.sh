@@ -15,12 +15,19 @@ for engine in ${AS_SIMD_NIBBLE_ENGINES:-v8 jsc wago}; do
     compile --disable simd --transform ./transform -o "$out/control.wasm" -t "$out/control.wat"
   AS_SIMD_OPTIMIZE=1 AS_SIMD_WORD_NIBBLE_POPCOUNT=1 \
     compile --disable simd --transform ./transform -o "$out/auto.wasm" -t "$out/auto.wat"
-  for profile in polyfill control auto; do
+  compile --disable simd --transform ./transform --use AS_SIMD_HAND_POPCOUNT=1 \
+    -o "$out/direct.wasm" -t "$out/direct.wat"
+  for profile in polyfill control auto direct; do
     wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
   done
   awk '/^ \(func .*\/byteDistance \(param /{ selected=1; next } /^ \(func /{ selected=0 }
        selected && /i64.sub/ { packed=1 }
        selected && /call .*(__new|swizzle)/ { fallback=1 }
        END { exit !(packed && !fallback) }' "$out/auto.wat"
-  node corpora/nibble-lookup/check.mjs "$out/plain.wasm" "$out/polyfill.wasm" "$out/control.wasm" "$out/auto.wasm"
+  awk '/^ \(func .*\/byteDistance \(param /{ selected=1; next } /^ \(func /{ selected=0 }
+       selected && /i64.sub/ { packed=1 }
+       selected && /global\.(get|set).*__as_simd_.*_hi|call .*(__new|popcnt)/ { fallback=1 }
+       END { exit !(packed && !fallback) }' "$out/direct.wat"
+  node corpora/nibble-lookup/check.mjs "$out/plain.wasm" "$out/polyfill.wasm" "$out/control.wasm" \
+    "$out/auto.wasm" "$out/direct.wasm"
 done

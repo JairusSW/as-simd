@@ -2153,6 +2153,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const privatePopcountScratch = defaultPairwisePopcount && pairwisePopcount &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
         definitions.some(def => def.includes(`${prefix}.pairwisePopcount`));
+    const isBytePopcountHelper = (definition) => definition.includes(`${prefix}.lane.popcnt<i8>(`);
+    const privateBytePopcount = speedBuild && !observableScratch &&
+        process.env["AS_SIMD_WORD_SCRATCH"] === undefined && definitions.some(isBytePopcountHelper);
     const privateStereoScratch = (fusedStereoStores || fusedHalfwordStereoStores) &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined;
     const privateStateScratch = packedStateDefaults && process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&
@@ -2164,11 +2167,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         privateStateScratch || (countWordMaps === "private" && fusedWordMapCount) ||
         [...privateScratchHelpers].some(key => helpers.has(key));
     packedStoreScratch &&= !automaticWordStores && !mapDefinitions.length;
+    const defaultInlining = process.env["AS_SIMD_INLINE_WORDS"] === undefined;
     const inlineAll = inlineHelpers === "all" ||
-        ((privateWordScratch || packedStoreScratch) && process.env["AS_SIMD_INLINE_WORDS"] === undefined);
+        ((privateWordScratch || packedStoreScratch) && defaultInlining);
+    const inlineBytePopcount = privateBytePopcount && defaultInlining;
     return {
-        helpers: [...(inlineAll
-                ? definitions.map(definition => definition.startsWith("@inline ") ? definition : "@inline " + definition)
+        helpers: [...(inlineAll || inlineBytePopcount
+                ? definitions.map(definition => (inlineAll || isBytePopcountHelper(definition)) && !definition.startsWith("@inline ")
+                    ? "@inline " + definition : definition)
                 : definitions),
             ...mapDefinitions, ...(fusedStereoStores ? [
                 `@inline function ${stereoHelper}(d: usize, e: usize, a: usize, b: usize, oddFirst: bool, ` +
@@ -2180,7 +2186,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             ] : [])],
         automaticWordStores,
         fusedWordMaps: mapDefinitions.length > 0,
-        privateWordScratch,
+        privateWordScratch: privateWordScratch || privateBytePopcount,
         packedStoreScratch,
     };
 }
