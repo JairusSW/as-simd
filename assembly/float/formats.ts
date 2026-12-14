@@ -133,32 +133,22 @@ export enum FloatFormat {
 ): u16 {
   const sign = (bits >> 31) << (expBits + mantBits);
   const magnitude = bits & 0x7fffffff;
-  const expMask = (1 << expBits) - 1;
-  const infinity = u32(expMask << mantBits);
+  const infinity = u32(((1 << expBits) - 1) << mantBits);
   const lastCode = infinity | ((1 << mantBits) - 1);
   const maxFinite = specials == 2 ? infinity - 1 : specials == 1 ? lastCode - 1 : lastCode;
-  const nan = specials == 2 ? infinity | (1 << (mantBits - 1)) : lastCode;
+  const nan = specials == 2 ? infinity | (1 << (mantBits - 1)) : specials == 1 ? lastCode : 0;
   const overflow = saturate || specials == 0 ? maxFinite : specials == 2 ? infinity : nan;
-  if (magnitude >= 0x7f800000) {
-    if (magnitude == 0x7f800000) return u16(sign | overflow);
-    return specials == 0 ? 0 : u16(nan);
-  }
-
-  const exponent = i32(magnitude >> 23) - 127 + bias;
-  const fraction = magnitude & 0x007fffff;
-  if (exponent <= 0) {
-    // A binary32 ulp at this bias is one unit of the compact subnormal grid.
-    if (expBits < 4) {
-      const grid = u32(151 - bias - mantBits) << 23;
-      const rounded = reinterpret<u32>(reinterpret<f32>(magnitude) + reinterpret<f32>(grid)) - grid;
-      return u16(sign | rounded);
-    }
-    const shift = 24 - mantBits - exponent;
-    if (shift > 24) return u16(sign);
-    return u16(sign | roundRight(fraction | 0x00800000, shift));
-  }
-  const rounded = (u32(exponent) << mantBits) + roundRight(fraction, 23 - mantBits);
-  return u16(sign | (rounded > maxFinite ? overflow : rounded));
+  const shift = 23 - mantBits;
+  const parity = (magnitude >> shift) & 1;
+  const rebiasAndRound = u32(((1 << (shift - 1)) - 1) - ((127 - bias) << 23));
+  const normal = (magnitude + rebiasAndRound + parity) >> shift;
+  // One binary32 ulp at the grid bias equals one destination subnormal
+  // unit. The rounded sum's low bits count those units, including carry
+  // into the first normal code. Other lanes use the integer result above.
+  const grid = u32(151 - bias - mantBits) << 23;
+  const subnormal = reinterpret<u32>(reinterpret<f32>(magnitude) + reinterpret<f32>(grid)) - grid;
+  const rounded = select<u32>(subnormal, normal, magnitude < (u32(128 - bias) << 23));
+  return u16(select<u32>(nan, sign | min(rounded, overflow), magnitude > 0x7f800000));
 }
 
 @inline function encodeHalf(bits: u32): u16 {

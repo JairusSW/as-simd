@@ -719,6 +719,47 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: FP6 encoding schedules' -- 
 ' sh "$root"
 ```
 
+#### SIMD-free FP4, FP6, and FP8 rounding
+
+The encoder computes normal rounding in integer registers and
+subnormal rounding with an independent binary32 addition. The
+addend has a binary32 spacing equal to one unit of the target
+subnormal grid. The final selection preserves signed zero, overflow
+policy, and the format's NaN code. Normal rounding rebiases the
+exponent in the same addition that applies the rounding constant.
+
+At 1 MiB on M4 Max, these are FP32 input MiB/s against `569e3375`
+with Wasm SIMD disabled in both modules.
+
+| Format | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| FP4 E2M1 | 5,597 (2.92×) | 5,678 (2.33×) | 4,103 (2.03×) |
+| FP6 E2M3 | 5,244 (2.60×) | 5,488 (2.27×) | 3,952 (2.09×) |
+| FP6 E3M2 | 5,254 (2.94×) | 5,491 (2.94×) | 3,879 (2.40×) |
+| FP8 E4M3 | 5,260 (4.75×) | 5,498 (5.08×) | 4,078 (4.09×) |
+| FP8 E5M2 | 5,261 (2.38×) | 5,595 (2.88×) | 4,151 (2.66×) |
+
+Both input sizes repeat the same fixture. With 64 KiB inputs, E4M3
+gained 49–52%. The new loop removes input-dependent rounding
+branches at both sizes. At 64 KiB the standalone
+E2M3 case lost 2.4% on JavaScriptCore, and some MXFP4 and MXFP6
+cases lost up to 16%. The capture ran on AC power with background
+VM activity. [Samples, verified rates, and host snapshots](results/arm64-compact-swar-rounding.tar.gz).
+
+```sh
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+sh corpora/float-formats/build-convert.sh convert-compact-swar
+sh corpora/float-formats/build-mx-encode.sh compact-swar
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: SIMD-free compact rounding' -- sh -eu -c '
+  root=$1
+  for profile in convert-compact-swar mx-encode-compact-swar; do
+    sh corpora/float-formats/measure.sh "$root/wago-build/wago" "$profile"
+    node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+  done
+' sh "$root"
+```
+
 #### SIMD-free FP6 and FP8 lookup decoding
 
 FP6 and FP8 values fit in the upper half of an FP32 word. The

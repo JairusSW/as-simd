@@ -108,8 +108,9 @@ case "${2:-}" in
     case "$2" in fp4-pairs-auto|fp4-batch-auto) profile_engines=1 ;; esac
     export AS_SIMD_BUFFER_PHASE=0
     ;;
-  mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar|mx-encode-batch|mx-encode-reduce)
+  mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar|mx-encode-batch|mx-encode-reduce|mx-encode-compact-swar)
     fixture=${2%-*}
+    case "$2" in mx-encode-*-swar) fixture=mx-encode ;; esac
     suite="float-formats-$fixture"
     modules="$out/$2"
     results="$out/$2-results"
@@ -134,7 +135,7 @@ case "${2:-}" in
     candidate=packed
     input="$out/dot-input.bin"
     ;;
-  convert|convert-swar|convert-packed|convert-fp6*|lookup)
+  convert|convert-swar|convert-packed|convert-fp6*|convert-compact-swar|lookup)
     suite=float-formats-convert
     if [ "$2" = lookup ]; then
       suite=float-formats-lookup

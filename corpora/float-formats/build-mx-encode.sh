@@ -11,6 +11,11 @@ case "${1:-}" in
     base=88a43839
     modes=$1
     ;;
+  compact-swar)
+    previous="$out/convert-compact-swar-previous"
+    base=569e3375
+    modes=$1
+    ;;
 esac
 mkdir -p "$previous/corpora/float-formats"
 git archive "$base" assembly/float | tar -xf - -C "$previous"
@@ -19,7 +24,7 @@ for mode in $modes; do
   dir="$out/mx-encode-$mode"
   mkdir -p "$dir"
   feature=--enable
-  if [ "$mode" = swar ]; then feature=--disable; fi
+  case "$mode" in *swar) feature=--disable ;; esac
   for profile in prior packed; do
     source=
     if [ "$profile" = prior ]; then source="$previous/"; fi
@@ -29,7 +34,7 @@ for mode in $modes; do
     esac
     node_modules/.bin/asc "${source}corpora/float-formats/bench-mx-encode.ts" --config none "$feature" simd -O3 \
       --exportRuntime "$@" -o "$dir/$profile.wasm"
-    if [ "$mode" = swar ]; then
+    if [ "$feature" = --disable ]; then
       wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
     fi
   done

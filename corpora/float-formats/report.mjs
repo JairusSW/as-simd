@@ -25,17 +25,17 @@ const fp4Dot = fp4PairInput || fp4Relaxed || ["fp4-dot", "fp4-dot-simd"].include
 const mxLookup = process.argv[4] === "mx-lookup";
 const dot = process.argv[4] === "dot" || process.argv[4] === "dot-swar" || dotLookup;
 const mxDecode = /^mx-decode-(?:simd|swar)$/.test(process.argv[4] ?? "");
-const mxEncode = /^mx-encode-(?:simd|swar|batch|reduce)$/.test(process.argv[4] ?? "");
+const mxEncode = /^mx-encode-(?:simd|(?:compact-)?swar|batch|reduce)$/.test(process.argv[4] ?? "");
 const mxCompare = mxDecode || mxEncode;
 const mx = process.argv[4] === "mx" || mxLookup || mxCompare;
 const lookup = process.argv[4] === "lookup";
-const convert = /^convert(?:-swar|-packed|-fp6(?:-words|-mul)?)?$/.test(process.argv[4] ?? "") || lookup;
+const convert = /^convert(?:-(?:compact-)?swar|-packed|-fp6(?:-words|-mul)?)?$/.test(process.argv[4] ?? "") || lookup;
 const fp16 = /^fp16(?:-encode(?:-branch)?)?-(?:simd|swar)$/.test(process.argv[4] ?? "");
 const fp16Encode = fp16 && process.argv[4].startsWith("fp16-encode");
 const packed = compactDots || fp4Dot || dot || convert || mxLookup || mxCompare || fp16 || fp8Convert;
 const phaseZero = signal || compactDots || fp4Dot || lookup || dotLookup || mxLookup || mxCompare || fp16 || fp8Convert;
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputFile = fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar|batch|reduce)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
+const inputFile = fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxEncode ? "mx-encode-input.bin" : mxDecode ? "mx-decode-input.bin" : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
 const stagedProfiles = ["floatStages2", "floatStages4", "floatStages8"];
 const comparisons = strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "staged4", "staged8"] : ["one", "two", "four"]).flatMap(schedule =>

@@ -30,6 +30,11 @@ case "${1:-}" in
     previous="$out/convert-fp6-previous"
     modes=$1
     ;;
+  convert-compact-swar)
+    base=569e3375
+    previous="$out/convert-compact-swar-previous"
+    modes=convert-compact-swar
+    ;;
 esac
 mkdir -p "$previous/corpora/float-formats"
 git archive "$base" assembly/float | tar -xf - -C "$previous"
@@ -37,7 +42,7 @@ cp corpora/float-formats/bench-convert.ts "$previous/corpora/float-formats/"
 for mode in $modes; do
   mkdir -p "$out/$mode"
   feature=--enable
-  if [ "$mode" = convert-swar ]; then feature=--disable; fi
+  case "$mode" in *-swar) feature=--disable ;; esac
   for profile in prior packed; do
     if [ "$profile" = prior ]; then source="$previous/"; else source=; fi
     set --
@@ -48,7 +53,7 @@ for mode in $modes; do
     node_modules/.bin/asc "${source}corpora/float-formats/bench-convert.ts" --config none "$feature" simd -O3 \
       --exportRuntime "$@" -o "$out/$mode/$profile.wasm" -t "$out/$mode/$profile.wat"
     case "$mode" in
-      convert-swar) wasm-tools validate --features all,-simd,-relaxed-simd "$out/$mode/$profile.wasm" ;;
+      *-swar) wasm-tools validate --features all,-simd,-relaxed-simd "$out/$mode/$profile.wasm" ;;
       convert-packed|convert-fp6*) wasm-tools validate --features all,-relaxed-simd "$out/$mode/$profile.wasm" ;;
     esac
   done
