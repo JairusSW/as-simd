@@ -56,6 +56,11 @@ A follow-up packed the strict key scanner's event checks on json-as main
 `4bbe5d86`. Across all 16 layouts, aggregate validation fell 19–22%
 across the three runtimes despite smaller Wasm. [Grouped key checks](../short-keys#grouping-strict-key-event-checks).
 
+A separate four-layout run compared native SIMD and GP schedules for
+UTF-16 string events. The GP tail helped GitHub Events validation on
+V8 and Wago. Poet validation regressed, so the schedules remain opt-in.
+[String-event comparisons](../string-events).
+
 ### Wago correctness follow-up
 
 Both failures reproduced in the baseline module built without as-simd.
