@@ -1279,6 +1279,22 @@ done
 Extract the archive and point the reporter at each extracted results
 directory to replay the measurements.
 
+#### Reusing the MX block scan during SIMD encoding
+
+The SIMD encoder holds the 32 input values in vectors while it selects
+the block scale. If any input is nonfinite, it writes the NaN scale
+and a zero payload. Otherwise, the selected scale bounds the scaled
+values, so all eight four-lane conversions can omit their NaN checks.
+The sequential path still classifies each scaled value because an
+overlapping output can modify an input after the scan.
+
+`sh corpora/float-formats/build-mx-encode.sh finite-simd` builds the
+five MX floating-point encoders from `97927fe0` and the current source.
+The paired Wasm modules are 21,054 and 19,374 bytes, with 40 fewer
+`i32x4.gt_u` instructions and 40 fewer `v128.bitselect` instructions
+across the five encoders. The MX oracle checks the optimized path in
+both scaling modes, including NaN and infinity in every lane.
+
 #### Packing sixteen codes per MX store group
 
 The MX encoder uses the same packing code as the standalone compact
