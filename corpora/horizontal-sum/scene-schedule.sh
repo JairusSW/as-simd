@@ -18,6 +18,10 @@ elif [ "${AS_SIMD_RASTER_AUTO_MIXED:-0}" = 1 ]; then
   suite=raster-auto-mixed
   root="build/$suite"
   profiles="plain auto hand gp-load auto-mixed"
+elif [ "${AS_SIMD_RASTER_AUTO_MIXED:-0}" = early ]; then
+  suite=raster-auto-early
+  root="build/$suite"
+  profiles="plain auto hand auto-mixed auto-early auto-early-single"
 fi
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export AS_SIMD_BUFFER_PHASE=0
@@ -28,12 +32,16 @@ case "$action" in
     mkdir -p "$root/$arch/v8" "$root/$arch/jsc" "$root/$arch/wago"
     for profile in $profiles; do
       hand=0 gp=0 skip=0 optimize=1 simd=--enable engines=v8
-      products=0 inline=0 mixed=0
+      products=0 inline=0 mixed=0 sum_unroll=1
       set --
       case "$profile" in
         hand) hand=1 ;;
         auto|swar|polyfill) engines="v8 jsc wago"; set -- --transform ./transform ;;
         auto-mixed) engines="v8 jsc wago"; mixed=1; set -- --transform ./transform ;;
+        auto-early|auto-early-single)
+          engines="v8 jsc wago"; mixed=early; set -- --transform ./transform
+          if [ "$profile" = auto-early-single ]; then sum_unroll=0; fi
+          ;;
         gp-extract) gp=1 ;;
         gp-load) gp=2 ;;
         sparse) skip=1 ;;
@@ -47,7 +55,7 @@ case "$action" in
       for engine in $engines; do
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
           AS_SIMD_WORD_BYTE_PRODUCTS=$products AS_SIMD_WORD_BYTE_PRODUCTS_INLINE=$inline \
-          AS_SIMD_MIXED_BYTE_SUM=$mixed \
+          AS_SIMD_MIXED_BYTE_SUM=$mixed AS_SIMD_SUM_UNROLL=$sum_unroll \
           node_modules/.bin/asc "$src" --config none "$simd" simd -O3 --exportRuntime "$@" \
           --use HAND="$hand" --use SCENE_GP_LIGHT="$gp" --use SCENE_SKIP_EQUAL="$skip" \
           -o "$root/$arch/$engine/$profile.wasm"
@@ -90,6 +98,7 @@ case "$action" in
                 gp-extract|gp-load|sparse) base=hand ;;
                 auto-mixed) base=auto ;;
                 auto-mixed-hand) base=hand; candidate=auto-mixed ;;
+                auto-early|auto-early-single) base=auto-mixed ;;
                 *) base=plain ;;
               esac
               if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi

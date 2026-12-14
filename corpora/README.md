@@ -1769,6 +1769,15 @@ still describes the same bytes. A preceding store or address overwrite
 invalidates that proof and leaves the sum in SIMD.
 [Offset, aliasing, and trap checks](horizontal-sum/mixed-byte-sum-check.mjs).
 
+Use `AS_SIMD_RASTER_AUTO_MIXED=early` and `root=build/raster-auto-early`
+to compare two more generated schedules. They accumulate the byte sum
+after the statement that first reads the vector, before the following
+error reduction. The second variant also disables horizontal sum loop
+unrolling. In the ARM64 JavaScriptCore Wasm listing, the early schedule
+places the GP loads before the SIMD dot products. The original automatic
+schedule places them after the dot products. Both schedules passed the
+map and dense oracles on V8, JavaScriptCore, and Wago.
+
 Run `npm run build:transform && sh corpora/horizontal-sum/build.sh` with the pinned json-as checkout. Under the host lock, run `sh corpora/horizontal-sum/map.sh build/corpora/horizontal-sum corpora/horizontal-sum/scene.mjs ../json-as/assembly/__benches__/payloads/canada.min.json hub`. For the nine individual programs use `sh corpora/horizontal-sum/measure.sh build/corpora/horizontal-sum corpora/applications/run.mjs ../json-as/assembly/__benches__/payloads/twitter.min.json hub schedule` and repeat with `lanes` in place of `schedule`.
 
 With a nonzero seed, the optimizer also recognizes a scalar accumulator at any position in a chain of lane additions. Grouped and left-associated source produced byte-identical optimized modules for both counters and signed PCM correlation. Relative to same-source plain SIMD, counters reached **6.15× on Ryzen/V8 and 5.82× on JavaScriptCore**. PCM correlation reached **5.04× and 4.25×**. Build with `sh corpora/horizontal-sum/association.sh` and use `association` as the mode in the measurement command above. [Source](horizontal-sum/association.ts), [V8 samples](results/hub-hsumassoc-node-assoc-plain-forward.jsonl), [JavaScriptCore samples](results/hub-hsumassoc-bun-assoc-plain-forward.jsonl).

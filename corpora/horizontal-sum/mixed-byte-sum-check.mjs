@@ -6,14 +6,14 @@ const out = "build/raster-mixed-auto/check";
 mkdirSync(out, { recursive: true });
 const modules = [];
 const kernels = ["readOnly", "writesMemory", "changesPointer"];
-for (const mode of ["0", "1"]) {
+for (const mode of ["0", "1", "early"]) {
   const wasm = out + "/" + mode + ".wasm";
   const wat = out + "/" + mode + ".wat";
   execFileSync("node_modules/.bin/asc", [
     "corpora/horizontal-sum/mixed-byte-sum-check.ts", "--config", "none", "--enable", "simd",
     "--runtime", "stub", "-O3", "--transform", "./transform", "-o", wasm, "-t", wat,
   ], { env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "jsc", AS_SIMD_MIXED_BYTE_SUM: mode } });
-  if (mode === "1") {
+  if (mode !== "0") {
     const listing = readFileSync(wat, "utf8");
     for (const name of kernels) {
       const start = listing.indexOf("/" + name + " (param");
@@ -48,7 +48,8 @@ for (const name of kernels) {
       }
       return { trapped, page: page.slice() };
     });
-    assert.deepEqual(result[0], result[1], name + " blocks=" + blocks);
+    for (const candidate of result.slice(1))
+      assert.deepEqual(candidate, result[0], name + " blocks=" + blocks);
   }
 }
 console.log("Mixed byte sums preserve saved vectors, aliasing, and writes before traps.");
