@@ -5,7 +5,7 @@ export { dotFP4, dotPacked, addF32, mulF32, dotF32, addF64, mulF64, dotF64, dotM
 export { convertFloat16ToFP8 } from "as-simd";
 export { convertFloat16BufferToFP8 } from "as-simd/assembly/float";
 export { decodeE8M0, mxBlockBytes, encodeMX, decodeMX } from "as-simd/assembly/float";
-export { encodeMXAdjusted } from "as-simd";
+export { decodeUE8M0, encodeMXAdjusted } from "as-simd";
 import { encodeFloat64, FloatFormat } from "as-simd";
 export { encodeFloat64 } from "as-simd/assembly/float";
 

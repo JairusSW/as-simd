@@ -151,7 +151,11 @@ for (const path of paths) {
       expected: expected.toString("base64"),
     });
   }
-  for (let code = 0; code < 256; ++code) assert.equal(api.decodeE8M0(code), scaleValue(code));
+  for (let code = 0; code < 256; ++code) {
+    const expected = scaleValue(code);
+    assert.equal(api.decodeUE8M0(code), expected);
+    assert.equal(api.decodeE8M0(code), expected);
+  }
 
   for (const [id, format] of formats.entries()) {
     const stride = 4 * format.width;
@@ -476,6 +480,24 @@ for (const path of paths) {
   checkDot(1, 0, 0, Infinity);
   raw.fill(0xaa, b, b + 16);
   checkDot(1, 0, 0, -Infinity);
+
+  // Code 254 is finite even when it shares a packed scale word with 255.
+  // Exercise every position in a four-block group and its scalar tail.
+  const leftGroup = [254, 0, 254, 0, 254];
+  const rightGroup = [0, 254, 0, 254, 0];
+  raw.fill(0x22, a, a + 16 * leftGroup.length);
+  raw.fill(0x22, b, b + 16 * rightGroup.length);
+  raw.set(leftGroup, aScales);
+  raw.set(rightGroup, bScales);
+  checkDot(leftGroup.length, 0, 0, 160, "with minimum and maximum finite scales");
+  for (const [ptr, group] of [[aScales, leftGroup], [bScales, rightGroup]]) {
+    for (const [block, code] of group.entries()) {
+      raw[ptr + block] = 255;
+      checkDot(group.length, 0, 0, NaN, `with a NaN scale in block ${block}`);
+      raw[ptr + block] = code;
+    }
+  }
+
   const endOfMemory = raw.byteLength;
   raw[aScales] = 255;
   raw[bScales] = 127;

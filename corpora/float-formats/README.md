@@ -80,6 +80,8 @@ npm run test:float
 ```
 
 The GitHub Actions test workflow runs the same conformance suite.
+The suite also builds the automatic ARM64 profiles for V8, JavaScriptCore,
+and Wago, including the grouped MXFP4 dot schedule selected for Wago.
 
 The oracle covers every 16-bit source encoding to both FP8 formats in
 both saturation modes. A separate bit-pattern fixture checks OFP8
@@ -149,6 +151,8 @@ including the sign of zero, and checks the NaN class for NaN results.
 The same Wago fixture checks all 25 ordered MX format pairs on multiple
 blocks, a NaN scale on either operand, cancellation across products
 outside FP32 range, and signed infinity when the final dot overflows.
+It checks a NaN scale in every slot of a four-block MXFP4 group and its
+tail, with minimum and maximum finite scales in neighboring slots.
 Fixed powers-of-two dot cases check the FP32 rounding after FP64 block
 accumulation for every pair. They include signed underflow to zero,
 two half-subnormals that sum to one subnormal, ties at the subnormal/normal
@@ -160,7 +164,8 @@ with finite scales, including infinity multiplied by zero.
 ```sh
 out=build/float-formats
 set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/transformed.wasm" \
-  "$out/transformed-simd.wasm" "$out/grouped.wasm"
+  "$out/transformed-simd.wasm" "$out/grouped.wasm" "$out/arm64-v8.wasm" \
+  "$out/arm64-jsc.wasm" "$out/arm64-wago.wasm" "$out/fp4-sign-fold.wasm"
 bun corpora/float-formats/check.mjs "$@"
 bun corpora/float-formats/check-mx.mjs "$@"
 AS_SIMD_FLOAT_VECTORS="$out/conversions.json" node corpora/float-formats/check.mjs "$out/scalar.wasm"
@@ -1030,8 +1035,9 @@ node corpora/float-formats/report.mjs build/float-formats/lookup-results arm64 l
 `encodeMX`, `decodeMX`, and `dotMX` handle the five floating-point
 MX formats. Each block has 32 elements in E2M1, E2M3, E3M2, E4M3FN,
 or E5M2. Use `mxBlockBytes(format)` bytes of packed elements and
-one UE8M0 scale byte per block in separate buffers. The scale decoder
-is exposed as `decodeE8M0`. `encodeMX` uses an exponent adjustment
+one UE8M0 scale byte per block in separate buffers. `decodeUE8M0`
+uses the MX 1.1 name, with `decodeE8M0` also available under the MX 1.0
+name. `encodeMX` uses an exponent adjustment
 of zero. OCP MX 1.1 §6.3 allows implementations to choose an optional
 exponent adjustment. `encodeMXAdjusted` doubles the scale when rounding
 the block maximum to the element precision would carry into the next
@@ -1056,11 +1062,11 @@ export function quantizedScore(
 }
 ```
 
-`decodeE8M0` returns the scale as FP32. Code 0 represents
+`decodeUE8M0` returns the scale as FP32. Code 0 represents
 2⁻¹²⁷, code 127 represents unity, and code 255 represents NaN.
 The quantizer chooses the power-of-two scale from the largest
 absolute finite value and the largest element exponent, clamps
-the scale to E8M0's range, then quantizes with ties-to-even rounding
+the scale to UE8M0's range, then quantizes with ties-to-even rounding
 and finite saturation. An all-zero block uses unity and preserves
 the zero signs. A block containing a non-finite input uses scale
 255 and zero element bytes. A decoded NaN-scale block yields 32

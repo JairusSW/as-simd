@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/float-formats
 mkdir -p "$out"
-for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped bf16-v8 bf16-jsc fp4-sign-fold; do (
+for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped arm64-v8 arm64-jsc arm64-wago fp4-sign-fold; do (
   simd=--disable
   set --
   case "$mode" in
@@ -13,19 +13,19 @@ for mode in scalar simd relaxed auto-dot transformed transformed-simd grouped bf
     auto-dot) simd=--enable; set -- --enable relaxed-simd --use AS_SIMD_FP4_RELAXED=2 --transform ./transform ;;
     transformed) set -- --transform ./transform ;;
     transformed-simd) simd=--enable; set -- --transform ./transform ;;
-    bf16-*) simd=--enable; export AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="${mode#bf16-}"; set -- --transform ./transform ;;
+    arm64-*) simd=--enable; export AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="${mode#arm64-}"; set -- --transform ./transform ;;
     fp4-sign-fold) export AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE=wago; set -- --transform ./transform ;;
   esac
   AS_SIMD_BYTE_DOT=1 node_modules/.bin/asc corpora/float-formats/index.ts --config none "$simd" simd -O3 --exportRuntime \
     "$@" -o "$out/$mode.wasm"
   case "$mode" in
     relaxed|auto-dot) wasm-tools validate "$out/$mode.wasm" ;;
-    simd|transformed-simd|grouped|bf16-*) wasm-tools validate --features all,-relaxed-simd "$out/$mode.wasm" ;;
+    simd|transformed-simd|grouped|arm64-*) wasm-tools validate --features all,-relaxed-simd "$out/$mode.wasm" ;;
     *) wasm-tools validate --features all,-simd,-relaxed-simd "$out/$mode.wasm" ;;
   esac
 ) done
 set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/relaxed.wasm" "$out/auto-dot.wasm" "$out/transformed.wasm" "$out/transformed-simd.wasm" "$out/grouped.wasm" \
-  "$out/bf16-v8.wasm" "$out/bf16-jsc.wasm" "$out/fp4-sign-fold.wasm"
+  "$out/arm64-v8.wasm" "$out/arm64-jsc.wasm" "$out/arm64-wago.wasm" "$out/fp4-sign-fold.wasm"
 node corpora/float-formats/check.mjs "$@"
 node corpora/float-formats/check-mx.mjs "$@"
 sh corpora/float-formats/build-strict-dot.sh

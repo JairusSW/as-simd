@@ -6,11 +6,14 @@ import { encodeFourFloats, storeCompactSixteen } from "./vector";
 const MX_ELEMENTS: usize = 32;
 const MX_NAN: u8 = 255;
 
-/** E8M0 biased powers of two, including the reserved NaN code. */
-@inline export function decodeE8M0(code: u8): f32 {
+/** Decode an OCP UE8M0 scale, including the reserved NaN code. */
+@inline export function decodeUE8M0(code: u8): f32 {
   if (code == MX_NAN) return reinterpret<f32>(0x7fc00000);
   return reinterpret<f32>(code == 0 ? 0x00400000 : u32(code) << 23);
 }
+
+/** Decode a scale using its original OCP MX 1.0 name. */
+export { decodeUE8M0 as decodeE8M0 };
 
 @inline function maxElementExponent(format: FloatFormat): i32 {
   switch (format) {
@@ -149,7 +152,7 @@ export function mxBlockBytes(format: FloatFormat): usize {
   encodeSixteen(dst + (stride >> 1), x4, x5, x6, x7, factor, format);
 }
 
-/** Quantize FP32 into 32-element MX blocks with separate E8M0 scale bytes. */
+/** Quantize FP32 into 32-element MX blocks with separate UE8M0 scale bytes. */
 @inline export function encodeMX(
   dst: usize, scales: usize, src: usize, blocks: usize, format: FloatFormat,
 ): void {
@@ -207,7 +210,7 @@ export function mxBlockBytes(format: FloatFormat): usize {
       store<u8>(scales + i, scale);
       // The block scale bounds finite scaled values below the next
       // compact binade. Disjoint spans keep later source values intact.
-      encodeScaledBlock(dst, src, format, decodeE8M0(u8(254 - scale)), finite);
+      encodeScaledBlock(dst, src, format, decodeUE8M0(u8(254 - scale)), finite);
     }
     src += 128;
     dst += stride;
@@ -232,11 +235,11 @@ export function decodeMX(
       for (let offset: usize = 0; offset < 128; offset += 4)
         store<u32>(dst + offset, 0x7fc00000);
     } else if (code != 127 && fused) {
-      decodeScaledMXBlock(dst, src, format, decodeE8M0(code));
+      decodeScaledMXBlock(dst, src, format, decodeUE8M0(code));
     } else {
       decodeFloats(dst, src, MX_ELEMENTS, format);
       if (code != 127) {
-        const scale = decodeE8M0(code);
+        const scale = decodeUE8M0(code);
         if (ASC_FEATURE_SIMD) {
           const factors = f32x4.splat(scale);
           for (let offset: usize = 0; offset < 128; offset += 16)
