@@ -137,7 +137,7 @@ func main() {
 	mapOutputs := stereoStores || rotatedFingerprint || threeInputs || floatFallback || len(os.Args) == 6 && (os.Args[5] == "map-outputs" || os.Args[5] == "map-outputs-preset" ||
 		os.Args[5] == "map-fingerprint" || os.Args[5] == "map-fingerprint-sources" ||
 		os.Args[5] == "map-fingerprint-pipeline" || os.Args[5] == "map-outputs-statistics" ||
-		os.Args[5] == "float-fingerprint" || os.Args[5] == "map-output-fingerprint")
+		os.Args[5] == "float-fingerprint" || strings.HasPrefix(os.Args[5], "map-output-fingerprint"))
 	mapDiamond := len(os.Args) == 6 && os.Args[5] == "map-outputs-diamond"
 	hashFallback := len(os.Args) == 6 && (os.Args[5] == "xxh-fallback" || os.Args[5] == "xxh-fallback-rotate")
 	hashStripes := hashFallback || len(os.Args) == 6 && (os.Args[5] == "xxh-stripe" || os.Args[5] == "xxh-pipeline" || os.Args[5] == "xxh-signal-tags")
@@ -175,6 +175,9 @@ func main() {
 			profiles = []string{"plain", "control", "ordered4", "ordered8", "ordered16"}
 		case "map-output-fingerprint":
 			profiles = []string{"plain", "hand", "control", "words1", "words2", "words4", "words8", "stagger4"}
+			kernels = []string{"mixOutputFingerprint", "lumaOutputFingerprint", "stereoOutputFingerprint"}
+		case "map-output-fingerprint-schedule":
+			profiles = []string{"plain", "hand", "words8", "index4", "index8", "flat4", "flat8", "pack4", "pack8", "indexpack8", "flatpack4", "flatpack8"}
 			kernels = []string{"mixOutputFingerprint", "lumaOutputFingerprint", "stereoOutputFingerprint"}
 		case "pixel-widen":
 			profiles = []string{"plain", "simd", "hand", "control", "auto"}

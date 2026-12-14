@@ -571,8 +571,9 @@ module orders.
 | Wago | Luma | 7,357 | 10,106 | 7,441 | 8,706 |
 | Wago | Stereo | 6,456 | 5,211 | 6,891 | 8,068 |
 
-V8 uses four-block groups. Wago and JavaScriptCore use eight, with a
-four-block group for JavaScriptCore's narrower stereo producer. The
+V8 uses four-block groups. JavaScriptCore uses eight, with a four-block
+group for its narrower stereo producer. The first Wago schedule used
+eight blocks with separate byte pointers and two GP fingerprint stores. The
 staggered experiment issued each block's fingerprint after the next
 block's SIMD store. It had mixed results, so the defaults group the
 SIMD outputs before the GP stores. TurboFan produced `sqadd` for the
@@ -583,7 +584,7 @@ The host was on AC power with background virtualization and indexing.
 [Samples and host snapshots](forward-fingerprint-arm64.tar.gz).
 
 The builds match independent integer and sample oracles. The
-shipping V8 and Wago modules match the measured profiles byte for
+original V8 and Wago modules matched the measured profiles byte for
 byte, and the JavaScriptCore function bodies match the corresponding
 four- or eight-block builds.
 
@@ -600,6 +601,37 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: output fingerprints' -- \
 Set `AS_SIMD_MAP_FORWARD_WORDS=0` to disable the GP forwarding schedule,
 select a width with `1`, `2`, `4`, or `8`, or use `stagger4` to
 reproduce the staggered ordering.
+
+#### Shared byte index and packed fingerprint stores
+
+The ARM64 Wago profile now advances one byte index for all four spans.
+Each pair of GP fingerprints becomes one 128-bit store. The data schedule
+still uses eight independent SIMD outputs followed by the GP computations.
+The unchanged bounds and overlap checks select the original loops for
+unsafe spans. The V8 and JavaScriptCore defaults retain their original store
+schedules after the alternate layouts generally reduced throughput.
+
+The Wago rates below are MiB/s per input at 1 MiB, using the geometric
+mean of forward and reverse median rates on M4 Max with background
+virtualization. At 64 KiB the new schedule gained 5.5–8.0% over the
+previous Wago schedule. The handwritten PCM and luma kernels still lead
+on Wago.
+
+| Output | Stock SIMD | Handwritten | Separate pointers and GP stores | Shared index and packed stores |
+| --- | ---: | ---: | ---: | ---: |
+| PCM | 7,624 | 10,486 | 8,791 | 9,467 |
+| Luma | 7,496 | 10,202 | 8,783 | 9,362 |
+| Stereo | 6,466 | 5,192 | 8,076 | 8,553 |
+
+[V8, JavaScriptCore, and Wago samples and host snapshots](forward-fingerprint-schedule-arm64.tar.gz).
+
+```sh
+export AS_SIMD_FORWARD_FINGERPRINT_SUITE=schedule
+sh corpora/map-fanout/forward-fingerprint.sh build arm64
+sh corpora/json-as/digit-runs/build-wago.sh build/forward-word-schedule/wago-runner
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: fingerprint store scheduling' -- \
+  sh corpora/map-fanout/forward-fingerprint.sh measure arm64 build/twitter.min.json
+```
 
 ### Packed integer output with a SIMD sibling
 
