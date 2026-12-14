@@ -10,6 +10,7 @@ modules=${AS_SIMD_BITWISE_MODULES:-build/$suite}
 case "$suite" in
   bitwise-groups) variants="plain hand mixed2 mixed4 mixed8 gp4 gp8";;
   native-bitwise) variants="plain hand loads2 loads4 loads4r loads8 loads8r";;
+  bitwise-end-tiles) variants="plain hand endtiles4 endtiles8";;
   bitwise-preset) variants="plain hand auto";;
   packed-nibble-lookup) variants="auto plain-auto hand-auto polyfill-auto";;
   native-nibble-lookup) variants="auto plain-auto hand-auto auto-arithmetic";;

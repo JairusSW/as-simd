@@ -92,7 +92,7 @@ func main() {
 	chachaSwizzle := len(os.Args) == 6 &&
 		(os.Args[5] == "arm64-chacha" || strings.HasPrefix(os.Args[5], "chacha-"))
 	bitwiseGroups := len(os.Args) == 6 &&
-		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" ||
+		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-end-tiles" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
 			os.Args[5] == "fixed-point-maps" || os.Args[5] == "stable-average" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
@@ -818,6 +818,9 @@ func main() {
 		case "native-bitwise":
 			profiles = []string{"plain", "hand", "control", "loads2", "loads4", "loads4r", "loads8", "loads8r"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
+		case "bitwise-end-tiles":
+			profiles = []string{"plain", "hand", "control", "endtiles4", "endtiles8"}
+			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
 		case "bitwise-preset":
 			profiles = []string{"plain", "hand", "control", "auto"}
 			kernels = []string{"bitmapDifference", "raidParity", "bitmapSelect"}
@@ -876,7 +879,7 @@ func main() {
 			}
 			kernels = []string{"bitmapDifference", "complexConjugate", "lumaBlend", "lumaBrightness", "pcmMagnitude",
 				"pcmMix", "pcmResidual", "thresholdImage", "vectorBias", "vectorGain"}
-		case "cohort", "current-cohort", "word-scratch-cohort", "word-unary-stream", "stream-sweep", "stream-pairs", "stream-outlined", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "byte-batches-compact", "byte-batches-cursor", "byte-batches-banks", "batch-single", "batch-single-refine":
+		case "cohort", "current-cohort", "end-tiles-cohort", "word-scratch-cohort", "word-unary-stream", "stream-sweep", "stream-pairs", "stream-outlined", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "byte-batches-compact", "byte-batches-cursor", "byte-batches-banks", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
 				optimized := "wago"
@@ -895,6 +898,9 @@ func main() {
 			}
 			if suite == "word-scratch-cohort" {
 				profiles = []string{"plain", "control", "local", "private", "default"}
+			}
+			if suite == "end-tiles-cohort" {
+				profiles = []string{"plain", "hand", "control", "endtiles4", "paired4", "auto"}
 			}
 			if suite == "word-unary-stream" {
 				profiles = []string{"plain", "hand", "control", "auto"}
@@ -968,7 +974,7 @@ func main() {
 			panic("unknown Wago corpus " + suite)
 		}
 		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
-			suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || strings.HasPrefix(suite, "pixel-widen") || suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "word-unary-stream" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
+			suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || strings.HasPrefix(suite, "pixel-widen") || suite == "current-cohort" || suite == "end-tiles-cohort" || suite == "word-scratch-cohort" || suite == "word-unary-stream" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
 			must(err)
@@ -1010,7 +1016,7 @@ func main() {
 		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-bf16-encode" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert" || os.Args[5] == "float-formats-prepared-compact" || strings.HasSuffix(os.Args[5], "strict-dot")) {
 		calls = 4194304 / length
 	}
-	if value := os.Getenv("AS_SIMD_COHORT_ROUND_BYTES"); value != "" && len(os.Args) == 6 && (os.Args[5] == "current-cohort" || os.Args[5] == "word-scratch-cohort" || os.Args[5] == "word-unary-stream") {
+	if value := os.Getenv("AS_SIMD_COHORT_ROUND_BYTES"); value != "" && len(os.Args) == 6 && (os.Args[5] == "current-cohort" || os.Args[5] == "end-tiles-cohort" || os.Args[5] == "word-scratch-cohort" || os.Args[5] == "word-unary-stream") {
 		roundBytes, err := strconv.Atoi(value)
 		must(err)
 		if roundBytes < length || roundBytes > 1073741824 {

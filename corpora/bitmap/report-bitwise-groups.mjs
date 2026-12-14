@@ -12,6 +12,7 @@ assert.ok([...engines].every(engine => ["v8", "jsc", "wago"].includes(engine)));
 const schedules = new Map([
   ["bitwise-groups", ["mixed2", "mixed4", "mixed8", "gp4", "gp8"]],
   ["native-bitwise", ["loads2", "loads4", "loads4r", "loads8", "loads8r"]],
+  ["bitwise-end-tiles", ["endtiles4", "endtiles8"]],
   ["bitwise-preset", ["auto"]],
   ["packed-nibble-lookup", ["polyfill", "auto"]],
   ["native-nibble-lookup", ["auto", "arithmetic"]],

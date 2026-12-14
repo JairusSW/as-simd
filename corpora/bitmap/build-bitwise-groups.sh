@@ -6,6 +6,7 @@ suite=${2:-bitwise-groups}
 case "$suite" in
   bitwise-groups) modes="mixed2 mixed4 mixed8 gp4 gp8";;
   native-bitwise) modes="loads2 loads4 loads4r loads8 loads8r";;
+  bitwise-end-tiles) modes="endtiles4 endtiles8";;
   bitwise-preset) modes="auto"; test "$arch" = x64;;
   arm64-bitselect) modes="auto"; test "$arch" = arm64;;
   *) exit 2;;
@@ -24,9 +25,11 @@ for engine in v8 jsc wago; do
   compile hand -o "$profile/hand.wasm"
   (
     export AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine"
-    unset AS_SIMD_GROUPED_STORES AS_SIMD_BITWISE_LOADS
+    unset AS_SIMD_GROUPED_STORES AS_SIMD_BITWISE_LOADS AS_SIMD_BITWISE_END_TILES
     if [ "$suite" = arm64-bitselect ]; then
       (AS_SIMD_GROUP_BITSELECT=0 compile index --transform ./transform -o "$profile/control.wasm")
+    elif [ "$suite" = bitwise-end-tiles ]; then
+      AS_SIMD_BITWISE_END_TILES=0 compile index --transform ./transform -o "$profile/control.wasm"
     else
       compile index --transform ./transform -o "$profile/control.wasm"
     fi
@@ -49,6 +52,10 @@ for engine in v8 jsc wago; do
         else
           test "$(rg -c 'loop \$[^ ]+-as-simd-grouped-bitwise-loads$' "$profile/auto.wat")" -eq 1
         fi
+      elif [ "$suite" = bitwise-end-tiles ]; then
+        AS_SIMD_BITWISE_END_TILES="${mode#endtiles}" compile index --transform ./transform \
+          -o "$profile/$mode.wasm" -t "$profile/$mode.wat"
+        test "$(rg -c 'loop \$[^ ]+-as-simd-bitwise-end-tiles$' "$profile/$mode.wat")" -eq 1
       else
         AS_SIMD_GROUPED_STORES="$mode" compile index --transform ./transform \
           -o "$profile/$mode.wasm" -t "$profile/$mode.wat"
@@ -58,7 +65,7 @@ for engine in v8 jsc wago; do
       fi
     done
     node corpora/check.mjs "$profile"/*.wasm
-    if [ "$suite" = bitwise-preset ] || [ "$suite" = arm64-bitselect ]; then
+    if [ "$suite" = bitwise-preset ] || [ "$suite" = arm64-bitselect ] || [ "$suite" = bitwise-end-tiles ]; then
       node corpora/stream-order/traps.mjs --large-groups "$profile"/*.wasm
     else
       node corpora/stream-order/traps.mjs "$profile"/*.wasm

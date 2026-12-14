@@ -698,6 +698,14 @@ export class VectorLoopUnroller {
                     fast, this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, false, align),
                 ]);
         }
+        const bitwiseTiles = process.env["AS_SIMD_BITWISE_END_TILES"];
+        if (this.speedBuild && header && grouped && endIndex && !tail && body.length && groupOption === undefined &&
+            (bitwiseTiles === "4" || bitwiseTiles === "8" || bitwiseTiles === "paired4")) {
+            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-bitwise-end-tiles", bitwiseTiles === "8" ? 8 : 4, "end-tiles-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), bitwiseTiles === "paired4" ? "paired-binary" : "bitwise-pair", undefined, 4096);
+            if (fast)
+                return this.module.block(null, [fast,
+                    this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align)]);
+        }
         if (header && grouped && endIndex && !tail && body.length && target === "arm64" && engine === "wago" &&
             groupOption === undefined && process.env["AS_SIMD_END_INDEX"] !== "0" &&
             process.env["AS_SIMD_STREAM_PRESET"] !== "0" &&
@@ -705,14 +713,16 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined &&
             process.env["AS_SIMD_GROUP_CURSOR"] !== "1") {
             const copyAt = (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store);
+            const tiled = this.speedBuild && bitwiseTiles === undefined && process.env["AS_SIMD_END_PAIRS"] !== "0"
+                ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-tiles", 4, "end-tiles-desc", copyAt, "paired-binary", 8192, 4096) : 0;
             const folded = process.env["AS_SIMD_FOLD_END_INDEX"] !== "0"
                 ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-fold-end-index", 4, "fold-end-index", copyAt, undefined, 4096) : 0;
             const paired = process.env["AS_SIMD_END_PAIRS"] !== "0"
                 ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-pairs", 4, "end-pairs", copyAt, "paired-binary", 16384, 4096) : 0;
             const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-end-index", 4, "end-index", copyAt, undefined, undefined, 4096);
-            if (folded || paired || fast)
+            if (tiled || folded || paired || fast)
                 return this.module.block(null, [
-                    ...[folded, paired, fast].filter(Boolean),
+                    ...[tiled, folded, paired, fast].filter(Boolean),
                     this.rewriteLoop(expr, func, tail, grouped, reuseWindows, false, sparse, align),
                 ]);
         }

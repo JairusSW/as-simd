@@ -227,13 +227,14 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     }
     const compactPipeline = kind === "pipeline-compact" || foldPipeline;
     const pipelined = kind === "pipeline" || kind === "pipeline-desc" || compactPipeline;
-    const tiled = kind === "tiles" || kind === "tiles-desc" || pipelined;
+    const endTiles = kind === "end-tiles-desc";
+    const tiled = kind === "tiles" || kind === "tiles-desc" || endTiles || pipelined;
     const endPairs = kind === "end-pairs" || kind === "end-pairs-desc";
     const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
     const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
-        kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
+        kind === "tiles-desc" || endTiles || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
     const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
-    const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
+    const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs || endTiles;
     const ordered = kind === "ordered";
     if (interleaveInput !== undefined)
         reads.set(interleaveInput, 0);
@@ -253,7 +254,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
-    const staticOffsets = ordered || foldTiled || (groupLoads || endIndexed) && !pipelined &&
+    const staticOffsets = ordered || foldTiled || endTiles || (groupLoads || endIndexed) && !pipelined &&
         process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
     if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - (width - 1) * 16))
         return 0;

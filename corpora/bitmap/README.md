@@ -119,6 +119,46 @@ enabled and disabled.
 [M4 native timings](../results/arm64-native-bitwise-wago-forward-1048576.jsonl),
 [M4 mixed timings](../results/arm64-bitwise-groups-wago-forward-1048576.jsonl).
 
+### End-relative SIMD tiles on ARM64 Wago
+
+The ARM64 Wago profile applies four-vector tiles from 64 to 128 KiB to
+contiguous two-input maps for AND-NOT, signed saturating 16-bit add,
+16-bit subtract, and unsigned rounded byte average. Each tile loads two
+pairs in descending order within each input, holds one pair while
+storing the previous pair, and uses one end-relative induction variable
+with fixed memory offsets. Full-span and overlap checks preserve ordered
+behavior on trapping or forward-overlapping inputs. The existing loop
+handles the tail and calls outside the size range.
+
+At 64 KiB on M4 Max, the full 24-program Wago run gave these rates in
+MiB/s of input. The control used the same build with the tile schedule
+disabled. Each rate combines nine-sample medians from both orders.
+
+| Kernel | Plain SIMD | Handwritten SIMD | Previous transform | Automatic tiles |
+| --- | ---: | ---: | ---: | ---: |
+| PCM mix | 19,545 | 23,389 | 30,804 | 32,213 |
+| PCM residual | 21,695 | 26,354 | 33,702 | 35,632 |
+| Luma blend | 21,679 | 26,358 | 34,161 | 35,974 |
+| Bitmap difference | 21,346 | 25,396 | 33,141 | 34,899 |
+
+The four kernels improved in both orders at 64 KiB. The 24-program
+geometric mean relative to the control was 1.007× at 64 KiB, 0.998× at
+128 KiB, and 0.999× at 1 MiB. The four functions above were the only
+changed Wasm function bodies. The bitmap-only runs showed losses for
+eight-vector tiles and for V8 at 64 KiB. JavaScriptCore's four-vector
+results stayed within 5% of its control.
+[Raw samples](results/arm64-end-tiles.tar.gz).
+
+```sh
+npm run build:transform
+out=build/bitwise-end-tiles/wago-build
+sh corpora/json-as/digit-runs/build-wago.sh "$out" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: end-relative tiles' -- \
+  sh corpora/bitmap/end-tiles-cohort.sh build/twitter.min.json "$out/wago"
+```
+
+Set `AS_SIMD_BITWISE_END_TILES=0` to use the control schedule.
+
 ### Sparse in-place updates
 
 The sparse schedules load and combine the update operands for four or
