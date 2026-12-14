@@ -132,3 +132,24 @@ for (let i = 0; i < 16000; i++) {
 console.log(
   "General add and uniform add/sub saturation matched every byte pair and 128,000 halfword pairs each.",
 );
+
+const pcmSource = "corpora/saturating-mix/packed/plain.ts";
+const pcmFlags = [pcmSource, "--config", "none", "-O3", "--exportRuntime"];
+const native = dir + "/plain.wasm";
+const streamed = dir + "/streamed.wasm";
+const wat = dir + "/streamed.wat";
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AS_SIMD_")));
+execFileSync("node_modules/.bin/asc", [...pcmFlags, "--enable", "simd", "-o", native], { env: cleanEnv });
+execFileSync("node_modules/.bin/asc",
+  [...pcmFlags, "--disable", "simd", "--transform", "./transform", "-o", streamed, "-t", wat], {
+    env: { ...cleanEnv, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "wago" },
+  });
+const assembly = readFileSync(wat, "utf8");
+assert.match(assembly, /__as_simd_wordsSatStream\d+/);
+assert.match(assembly, /i32.const 268435456/);
+execFileSync(process.execPath, ["corpora/saturating-mix/packed/check.mjs", dir, "--stream", "streamed"], {
+  stdio: "inherit",
+});
+execFileSync(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups", native, streamed], {
+  stdio: "inherit",
+});
