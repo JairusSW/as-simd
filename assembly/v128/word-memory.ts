@@ -439,13 +439,19 @@ export namespace FloatOps {
 @inline function absoluteDifferenceWord<T>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const different = a ^ b;
-  const difference = (a | top) - (b & ~top);
-  const wrapped = difference ^ (~different & top);
-  const less = ((different & (isSigned<T>() ? a : b)) | (~different & ~difference)) & top;
-  const increment = less >> (sizeof<T>() * 8 - 1);
-  // On a strictly smaller lane the wrapped difference is nonzero.
-  // Its complement plus one cannot carry into an adjacent lane.
-  return (wrapped ^ ((less << 1) - increment)) + increment;
+  const left = isSigned<T>() ? a ^ top : a;
+  const right = isSigned<T>() ? b ^ top : b;
+  const difference = left - right;
+  // Unlike a guarded subtract, this allows a borrow to enter each lane.
+  // The output borrow is set when the lane's true difference minus its
+  // incoming borrow is negative.
+  const borrow = ((different & right) | (~different & difference)) & top;
+  const incoming = borrow << 1;
+  const outgoing = borrow >> (sizeof<T>() * 8 - 1);
+  // Complement negative lanes. They need a final increment when there
+  // was no incoming borrow. Other lanes need it when there was one.
+  // The corrected magnitude fits in the lane, so this add cannot carry.
+  return (difference ^ (incoming - outgoing)) + (incoming ^ outgoing);
 }
 
 @inline export function absoluteDifference<T>(aLo: u64, aHi: u64, bLo: u64, bHi: u64): u64 {

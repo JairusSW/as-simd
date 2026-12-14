@@ -26,12 +26,19 @@ for (const mode of directory ? profiles : ["plain", "hand", "auto", "saturated"]
     const top = 2 ** bits - 1;
     const write = bits === 8 ? "setUint8" : "setUint16";
     const read = bits === 8 ? "getUint8" : "getUint16";
-    const cases = bits === 8 ? [0] : [0, 1, 32767, 32768, 65534, 65535, -1];
+    const cases = bits === 8 ? [0, "descending", "borrowThroughTies"] :
+      [0, 1, 32767, 32768, 65534, 65535, "descending", "borrowThroughTies"];
     for (const other of cases) {
       let data = new DataView(memory.buffer);
       for (let i = 0; i < 65536; i++) {
-        data[write](a + i * size, bits === 8 ? i >>> 8 : i, true);
-        data[write](b + i * size, bits === 8 ? i & 255 : other < 0 ? top - i : other, true);
+        const left = bits === 8 ? i >>> 8 : i;
+        let right = bits === 8 ? i & 255 : other;
+        if (other === "descending") right = top - (bits === 8 ? i & 255 : i);
+        // Differ only at the first lane of each word. A borrow then
+        // propagates through every equal lane until the word boundary.
+        if (other === "borrowThroughTies") right = i % (8 / size) === 0 ? left ^ top : left;
+        data[write](a + i * size, left, true);
+        data[write](b + i * size, right, true);
       }
       for (const sign of ["U", "I"]) {
         const sample = sign === "U" ? read : bits === 8 ? "getInt8" : "getInt16";

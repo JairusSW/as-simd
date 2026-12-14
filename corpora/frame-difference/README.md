@@ -7,11 +7,11 @@ takes the absolute value, and narrows back to the original lane width.
 Plain Wasm SIMD has byte and halfword min and max instructions. The
 native as-simd pass replaces the widening sequence with max minus
 min. The SIMD-free rule also recognizes that direct form over
-captured vector locals. It computes the wrapped difference and lane
-ordering together in two 64-bit words. Each lane's high bit stops
-borrows between lanes, and the ordering flags select the lanes that
-need negation. A strictly negative difference has a nonzero wrapped
-value, so the conditional increment cannot carry across a lane.
+captured vector locals. It subtracts each full 64-bit word and recovers
+the incoming and outgoing borrow of every lane. A magnitude needs a
+one-unit correction when those borrow bits differ. The
+corrected magnitude fits in the lane, so the final add cannot carry
+into a neighbor.
 
 The corpus checks all 65,536 byte pairs for each signedness and
 halfword pairs across the full input range against a scalar oracle.
@@ -77,11 +77,13 @@ each lane, so the transform computes one packed absolute difference.
 It also recognizes the shared sign-bit XOR that puts signed PCM inputs
 into unsigned order and handles it directly in the signed word helper.
 
-On ARM64 with the V8 profile, the new fusion cuts the 64-bit arithmetic
-and bitwise instructions in each loop from 62 to 34 for unsigned input
-and from 66 to 34 for signed input. The four optimized loops have no
-calls. The corpus checks the stock SIMD, unfused SWAR, handwritten SWAR,
-and automatic SWAR implementations against the same scalar oracle.
+On ARM64 with the V8 profile, fusion with guarded subtraction cut the
+64-bit arithmetic and bitwise instructions in each loop from 62 to 34
+for unsigned input and from 66 to 34 for signed input. With whole-word
+subtraction, those counts fall to 26 and 30 respectively. The four
+optimized loops have no calls. The corpus checks the stock SIMD, unfused
+SWAR, handwritten SWAR, and automatic SWAR implementations against
+the same scalar oracle.
 
 Use `AS_SIMD_RESIDUAL_SATURATED=1` with both the build and measurement
 commands above. This selects the saturated-difference source and
