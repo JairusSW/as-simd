@@ -174,6 +174,9 @@ func main() {
 		case "flac-pack-crc":
 			profiles = []string{"plain", "control", "auto", "hand", "words-control", "words"}
 			kernels = []string{"encodePackedFrame"}
+		case "flac-pack-crc-mixed":
+			profiles = []string{"control", "gp", "extract", "words"}
+			kernels = []string{"encodePackedFrame"}
 		case "flac-word-reduce":
 			profiles = []string{"simd", "control", "auto", "crc"}
 			kernels = []string{"encodePackedFrame"}

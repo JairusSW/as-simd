@@ -154,9 +154,11 @@ export function foldCrc16(m: b.Module, func: number, expr: number): number {
   const engine = process.env["AS_SIMD_ENGINE"];
   const tuned = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
   const lazy = (process.env["AS_SIMD_CRC_LAZY"] ?? (tuned ? "1" : "0")) === "1";
+  const schedule = process.env["AS_SIMD_CRC_MIXED"];
+  const mixed = simd && (schedule === "gp" || schedule === "extract") ? schedule : undefined;
   const fast =
     !simd || targetScheduleEnabled(setting, true)
-      ? stripedFold(m, slot, pointer, end, state, label, simd, lazy)
+      ? stripedFold(m, slot, pointer, end, state, label, simd, lazy, mixed)
       : wordFold(m, slot, pointer, end, state, label);
   // Two or more original tail iterations also restore the exact upper 16 bits
   // of an i32 accumulator that is observable after the loop.
@@ -274,92 +276,115 @@ function stripedFold(
   label: string,
   simd: boolean,
   lazy: boolean,
+  mixed: "gp" | "extract" | undefined,
 ): number {
   const { i32, v128, i32x4 } = m,
     c = i32.const;
-  const type = simd ? b.v128 : b.i64;
-  const logic = simd ? v128 : m.i64;
-  const g = (n: number) => m.local.get(n, b.i32),
-    vec = (n: number) => m.local.get(n, type);
+  const g = (n: number) => m.local.get(n, b.i32);
   const put = (n: number, x: number) => m.local.set(n, x);
-  const lanes = simd ? 4 : 2;
-  const residues = Array.from({ length: 8 / lanes }, () => slot(type));
-  const parity = slot(type),
-    word = slot(type),
-    tmp = slot(type),
-    hi = slot(type);
-  const scalar = slot(b.i32),
-    r = slot(b.i32);
   const zero = () => v128.const(Array(16).fill(0));
-  const splat = (value: number) =>
-    simd ? i32x4.splat(c(value)) : m.i64.const(BigInt(value) * 0x100000001n);
-  const left = (x: number, bits: number) =>
-    simd ? i32x4.shl(x, c(bits)) : m.i64.shl(x, m.i64.const(bits));
-  const upper = () =>
-    simd
-      ? i32x4.shr_u(vec(tmp), c(15))
-      : m.i64.and(m.i64.shr_u(vec(tmp), m.i64.const(15)), splat(0x1ffff));
-  const reduceLanes = (x: number) =>
-    logic.xor(
-      logic.and(m.local.tee(tmp, x, type), splat(0x7fff)),
-      logic.xor(m.local.tee(hi, upper(), type), left(vec(hi), 1)),
+  const vectorWords = (offset: number) =>
+    m.i8x16.shuffle(
+      v128.load(offset, 1, g(pointer)),
+      zero(),
+      [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12],
     );
-  function words(offset: number): number {
-    if (simd)
-      return m.i8x16.shuffle(
-        v128.load(offset, 1, g(pointer)),
-        zero(),
-        [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12],
+
+  function stripeBank(simd: boolean, offsets: number[], extract = false) {
+    const type = simd ? b.v128 : b.i64;
+    const logic = simd ? v128 : m.i64;
+    const vec = (n: number) => m.local.get(n, type);
+    const lanes = simd ? 4 : 2;
+    const residues = offsets.map(() => slot(type));
+    const parity = slot(type), word = slot(type), tmp = slot(type), hi = slot(type);
+    const block = extract ? slot(b.v128) : undefined;
+
+    const splat = (value: number) =>
+      simd ? i32x4.splat(c(value)) : m.i64.const(BigInt(value) * 0x100000001n);
+    const left = (x: number, bits: number) =>
+      simd ? i32x4.shl(x, c(bits)) : m.i64.shl(x, m.i64.const(bits));
+    const upper = () =>
+      simd
+        ? i32x4.shr_u(vec(tmp), c(15))
+        : m.i64.and(m.i64.shr_u(vec(tmp), m.i64.const(15)), splat(0x1ffff));
+    const reduceLanes = (x: number) =>
+      logic.xor(
+        logic.and(m.local.tee(tmp, x, type), splat(0x7fff)),
+        logic.xor(m.local.tee(hi, upper(), type), left(vec(hi), 1)),
       );
-    // Reverse the two 32-bit input words independently in a GP register.
-    const swap = (x: number, shift: number, mask: number) =>
-      m.i64.or(
-        m.i64.shl(
-          m.i64.and(m.local.tee(tmp, x, type), splat(mask)),
-          m.i64.const(shift),
-        ),
-        m.i64.and(m.i64.shr_u(vec(tmp), m.i64.const(shift)), splat(mask)),
-      );
-    return swap(
-      swap(m.i64.load(offset, 1, g(pointer)), 8, 0x00ff00ff),
-      16,
-      0xffff,
-    );
-  }
-  function group(first: boolean): number[] {
-    const statements: number[] = [];
-    for (const [index, acc] of residues.entries()) {
-      const offset = index * lanes * 4;
-      let next = words(offset);
-      // An initial CRC is equivalent to XORing its low 16 bits into the
-      // first two input bytes. This also accounts for the seed's parity.
-      if (first && !offset)
-        next = logic.xor(
-          next,
-          simd
-            ? i32x4.replace_lane(zero(), 0, i32.shl(g(state), c(16)))
-            : m.i64.extend_u(i32.shl(g(state), c(16))),
+    function words(offset: number, index: number): number {
+      if (simd) return vectorWords(offset);
+      if (block !== undefined) return m.i64x2.extract_lane(m.local.get(block, b.v128), index);
+      // Reverse the two 32-bit input words independently in a GP register.
+      const swap = (x: number, shift: number, mask: number) =>
+        m.i64.or(
+          m.i64.shl(
+            m.i64.and(m.local.tee(tmp, x, type), splat(mask)),
+            m.i64.const(shift),
+          ),
+          m.i64.and(m.i64.shr_u(vec(tmp), m.i64.const(shift)), splat(mask)),
         );
-      statements.push(
-        put(word, next),
-        put(
-          parity,
-          first && !offset ? vec(word) : logic.xor(vec(parity), vec(word)),
-        ),
+      return swap(
+        swap(m.i64.load(offset, 1, g(pointer)), 8, 0x00ff00ff),
+        16,
+        0xffff,
       );
-      // x^256 = x^4+x mod (x^15+x+1). The next word for each
-      // residue is 32 bytes farther along the original stream.
-      const input = first
-        ? vec(word)
-        : logic.xor(vec(word), logic.xor(left(vec(acc), 4), left(vec(acc), 1)));
-      // One reduction leaves at most 18 bits per lane. The next shift
-      // by four still fits in the same 32-bit lane, even in GP pairs.
-      const residue = reduceLanes(input);
-      statements.push(put(acc, lazy ? residue : reduceLanes(residue)));
     }
-    statements.push(put(pointer, i32.add(g(pointer), c(32))));
-    return statements;
+    function group(first: boolean): number[] {
+      const statements = block === undefined ? [] : [put(block, vectorWords(offsets[0]))];
+      for (const [index, acc] of residues.entries()) {
+        const offset = offsets[index];
+        let next = words(offset, index);
+        // An initial CRC is equivalent to XORing its low 16 bits into the
+        // first two input bytes. This also accounts for the seed's parity.
+        if (first && !offset)
+          next = logic.xor(
+            next,
+            simd
+              ? i32x4.replace_lane(zero(), 0, i32.shl(g(state), c(16)))
+              : m.i64.extend_u(i32.shl(g(state), c(16))),
+          );
+        statements.push(
+          put(word, next),
+          put(
+            parity,
+            first && index === 0 ? vec(word) : logic.xor(vec(parity), vec(word)),
+          ),
+        );
+        // x^256 = x^4+x mod (x^15+x+1). The next word for each
+        // residue is 32 bytes farther along the original stream.
+        const input = first
+          ? vec(word)
+          : logic.xor(vec(word), logic.xor(left(vec(acc), 4), left(vec(acc), 1)));
+        // One reduction leaves at most 18 bits per lane. The next shift
+        // by four still fits in the same 32-bit lane, even in GP pairs.
+        const residue = reduceLanes(input);
+        statements.push(put(acc, lazy ? residue : reduceLanes(residue)));
+      }
+      return statements;
+    }
+
+    const parityWord = () => simd
+      ? m.i64.xor(
+          m.i64x2.extract_lane(vec(parity), 0),
+          m.i64x2.extract_lane(vec(parity), 1),
+        )
+      : vec(parity);
+    const residueWords = () => residues.flatMap(acc => Array.from({ length: lanes }, (_, lane) =>
+      simd ? i32x4.extract_lane(vec(acc), lane) :
+        i32.wrap(lane ? m.i64.shr_u(vec(acc), m.i64.const(32)) : vec(acc))));
+    return { group, parityWord, residueWords };
   }
+
+  // Keep the parity and residue chains in each register class independent
+  // until the final stream-order merge.
+  const banks = mixed ? [stripeBank(true, [0]), stripeBank(false, [16, 24], mixed === "extract")] :
+    [stripeBank(simd, simd ? [0, 16] : [0, 8, 16, 24])];
+  const scalar = slot(b.i32), r = slot(b.i32);
+  const group = (first: boolean) => [
+    ...banks.flatMap(bank => bank.group(first)),
+    put(pointer, i32.add(g(pointer), c(32))),
+  ];
   const more = () => i32.ge_u(i32.sub(g(end), g(pointer)), c(34));
   const result = [
     ...group(true),
@@ -376,34 +401,16 @@ function stripedFold(
   // Concatenate the residues in word order using x^32 = x^4+x^2.
   // Each Horner step accepts an 18-bit input, and the final x^8 step
   // reduces the entire residue below bit 15 before recovering parity.
-  for (const acc of residues)
-    for (let lane = 0; lane < lanes; lane++) {
-      const word = simd
-        ? i32x4.extract_lane(vec(acc), lane)
-        : i32.wrap(lane ? m.i64.shr_u(vec(acc), m.i64.const(32)) : vec(acc));
-      result.push(
-        put(
-          r,
-          acc === residues[0] && lane === 0
-            ? word
-            : i32.xor(
-                word,
-                reduce(i32.xor(i32.shl(g(r), c(4)), i32.shl(g(r), c(2)))),
-              ),
-        ),
-      );
-    }
+  for (const [index, word] of banks.flatMap(bank => bank.residueWords()).entries()) {
+    result.push(put(r, index === 0 ? word :
+      i32.xor(word, reduce(i32.xor(i32.shl(g(r), c(4)), i32.shl(g(r), c(2)))))));
+  }
   result.push(
     put(r, reduce(i32.xor(i32.shl(g(r), c(2)), i32.shl(g(r), c(1))))),
   );
-  const p = simd
-    ? m.i64.xor(
-        m.i64x2.extract_lane(vec(parity), 0),
-        m.i64x2.extract_lane(vec(parity), 1),
-      )
-    : vec(parity);
+  const parity = banks.map(bank => bank.parityWord()).reduce((a, b) => m.i64.xor(a, b));
   const bit = i32.and(
-    i32.wrap(m.i64.popcnt(m.i64.xor(p, m.i64.extend_u(g(r))))),
+    i32.wrap(m.i64.popcnt(m.i64.xor(parity, m.i64.extend_u(g(r))))),
     c(1),
   );
   result.push(

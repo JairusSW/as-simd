@@ -2,14 +2,32 @@
 set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:-arm64}
-root=build/flac-pack-crc
+experiment=${AS_SIMD_FLAC_CRC_EXPERIMENT:-lazy}
+case "$experiment" in
+  lazy)
+    root=build/flac-pack-crc
+    profiles="plain control hand auto words-control words"
+    checked="auto hand words-control words"
+    baseline=plain
+    ;;
+  mixed)
+    root=build/flac-pack-crc-mixed
+    profiles="control gp extract words"
+    checked="gp extract words"
+    baseline=control
+    ;;
+  *) exit 2 ;;
+esac
 asc=node_modules/.bin/asc
-mkdir -p "$root/hand"
-cp corpora/flac/pack-frame.ts corpora/flac/crc-striped.ts "$root/hand/"
-{
-  echo 'import { stripedChecksum } from "./crc-striped";'
-  sed 's/bswap<u16>(frameChecksum(frame, end))/bswap<u16>(stripedChecksum(frame, end))/' corpora/flac/encode.ts
-} > "$root/hand/encode.ts"
+mkdir -p "$root"
+if [ "$experiment" = lazy ]; then
+  mkdir -p "$root/hand"
+  cp corpora/flac/pack-frame.ts corpora/flac/crc-striped.ts "$root/hand/"
+  {
+    echo 'import { stripedChecksum } from "./crc-striped";'
+    sed 's/bswap<u16>(frameChecksum(frame, end))/bswap<u16>(stripedChecksum(frame, end))/' corpora/flac/encode.ts
+  } > "$root/hand/encode.ts"
+fi
 node --input-type=module - "$root" <<'JS'
 import { readFileSync, writeFileSync } from "node:fs";
 import { samples } from "./corpora/flac/input.mjs";
@@ -19,16 +37,19 @@ JS
 for engine in v8 jsc wago; do
   out="$root/$arch/$engine"
   mkdir -p "$out"
-  for profile in plain control hand auto words-control words; do
+  for profile in $profiles; do
     source=corpora/flac
     feature=--enable
     lazy=0
     fold=1
+    mixed=0
+    if [ "$experiment" = mixed ]; then lazy=1; fi
     set -- --transform ./transform
     case "$profile" in
       plain) set -- ;;
       hand) source="$root/hand"; fold=0; set -- "$@" --use GP=0 ;;
       auto) lazy=1 ;;
+      gp|extract) mixed=$profile ;;
       words-control|words)
         feature=--disable
         if [ "$profile" = words ]; then lazy=1; fi
@@ -37,41 +58,51 @@ for engine in v8 jsc wago; do
     for entry in encode pack-frame; do
       prefix=
       if [ "$entry" = encode ]; then prefix=direct-; fi
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_FOLD="$fold" AS_SIMD_CRC_STRIPES=1 AS_SIMD_CRC_LAZY="$lazy" \
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_FOLD="$fold" AS_SIMD_CRC_STRIPES=1 \
+        AS_SIMD_CRC_LAZY="$lazy" AS_SIMD_CRC_MIXED="$mixed" \
         "$asc" "$source/$entry.ts" --config none "$feature" simd --exportRuntime --use HAND=0 -O3 \
         "$@" -o "$out/$prefix$profile.wasm"
     done
   done
-  for profile in auto hand words-control words; do
-    node corpora/flac/run.mjs "$out/direct-plain.wasm" "$out/direct-$profile.wasm" corpora/flac/tone.wav --ffmpeg
+  for profile in $checked; do
+    node corpora/flac/run.mjs "$out/direct-$baseline.wasm" "$out/direct-$profile.wasm" corpora/flac/tone.wav --ffmpeg
   done
-  for pair in control:auto words-control:words; do
+  pairs="control:auto words-control:words"
+  if [ "$experiment" = mixed ]; then pairs="control:gp control:extract gp:extract"; fi
+  for pair in $pairs; do
     before=${pair%:*}
     after=${pair#*:}
     if cmp -s "$out/$before.wasm" "$out/$after.wasm"; then echo "CRC schedule did not change $engine/$after" >&2; exit 1; fi
   done
   if [ "$arch" = arm64 ]; then
     (
-      unset AS_SIMD_CRC_FOLD AS_SIMD_CRC_STRIPES AS_SIMD_CRC_LAZY
+      unset AS_SIMD_CRC_FOLD AS_SIMD_CRC_STRIPES AS_SIMD_CRC_LAZY AS_SIMD_CRC_MIXED
       for profile in auto words; do
         feature=--enable
         if [ "$profile" = words ]; then feature=--disable; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
           "$asc" corpora/flac/pack-frame.ts --config none "$feature" simd --exportRuntime --use HAND=0 -O3 \
           --transform ./transform -o "$out/default-$profile.wasm"
-        cmp "$out/$profile.wasm" "$out/default-$profile.wasm"
+        reference=$profile
+        if [ "$experiment/$profile" = mixed/auto ]; then reference=control; fi
+        cmp "$out/$reference.wasm" "$out/default-$profile.wasm"
       done
     )
   fi
   wasm-tools validate --features all,-simd,-relaxed-simd "$out/words.wasm"
 done
-for feature in simd words; do
+recurrences="simd words"
+if [ "$experiment" = mixed ]; then recurrences="gp extract"; fi
+for feature in $recurrences; do
   flag=--enable
   if [ "$feature" = words ]; then flag=--disable; fi
+  mixed=0
+  case "$feature" in gp|extract) mixed=$feature ;; esac
   out="$root/recurrence-$feature"
   mkdir -p "$out"
   "$asc" corpora/flac/recurrence.ts --config none "$flag" simd -O3 -o "$out/recurrence-plain.wasm"
-  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_CRC_FOLD=1 AS_SIMD_CRC_STRIPES=1 AS_SIMD_CRC_LAZY=1 \
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE=v8 AS_SIMD_CRC_FOLD=1 AS_SIMD_CRC_STRIPES=1 \
+    AS_SIMD_CRC_LAZY=1 AS_SIMD_CRC_MIXED="$mixed" \
     "$asc" corpora/flac/recurrence.ts --config none "$flag" simd -O3 --transform ./transform \
     -o "$out/recurrence-auto.wasm" -t "$out/recurrence-auto.wat"
   node corpora/flac/check-rule.mjs auto "$out"
