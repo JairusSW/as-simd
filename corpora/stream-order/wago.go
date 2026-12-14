@@ -81,7 +81,7 @@ func main() {
 	chachaSwizzle := len(os.Args) == 6 &&
 		(os.Args[5] == "arm64-chacha" || os.Args[5] == "chacha-rounds" || os.Args[5] == "chacha-interleave")
 	bitwiseGroups := len(os.Args) == 6 &&
-		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" ||
+		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
 			os.Args[5] == "neutral-audio" || os.Args[5] == "neutral-bitmap" || os.Args[5] == "neutral-intersection" ||
 			os.Args[5] == "fixed-point-maps" || os.Args[5] == "stable-average" || os.Args[5] == "parity-update" || os.Args[5] == "parity-alias")
@@ -739,6 +739,9 @@ func main() {
 		case "packed-nibble-lookup":
 			profiles = []string{"plain", "hand", "polyfill", "control", "auto"}
 			kernels = []string{"hexDigits", "utf8Widths", "nibblePopcounts", "paletteIndices"}
+		case "native-nibble-lookup":
+			profiles = []string{"plain", "hand", "control", "auto", "arithmetic"}
+			kernels = []string{"hexDigits", "utf8Widths", "nibblePopcounts", "paletteIndices", "byteDistance"}
 		case "bitwise-sparse":
 			profiles = []string{"plain", "control", "sparse4", "sparse8"}
 			kernels = []string{"raidParity", "clearMask", "setMask"}
@@ -930,7 +933,7 @@ func main() {
 	if hashFallback || horizontalExtrema {
 		calls = 4194304 / length
 	}
-	if len(os.Args) == 6 && (os.Args[5] == "packed-saturation-stream" || os.Args[5] == "packed-nibble-lookup") {
+	if len(os.Args) == 6 && (os.Args[5] == "packed-saturation-stream" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup") {
 		calls = 4194304 / length
 	}
 	if channelShuffles || nativeMagnitude || rotatedFingerprint {

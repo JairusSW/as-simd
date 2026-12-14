@@ -68,7 +68,7 @@ function sameThreshold(a, c) {
         Array.isArray(right) &&
         left.every((v, i) => v === right[i]));
 }
-function preserves(expr, read) {
+export function preserves(expr, read) {
     const node = b.getExpressionInfo(expr);
     const saved = b.getExpressionInfo(read);
     if (saved.id === b.ConstId)

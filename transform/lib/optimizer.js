@@ -25,7 +25,7 @@ import { shuffleByteSwap } from "./byte-swap.js";
 import { narrowChannelShuffle, narrowQuadChannel } from "./channel-narrow.js";
 import { widenChannelShuffle } from "./channel-interleave.js";
 import { nibbleTableBlock, nibbleTableStore } from "./nibble-tables.js";
-import { boundedSwizzle, composeSwizzles } from "./bounded-swizzle.js";
+import { boundedSwizzle, composeSwizzles, foldNibblePopcount, lowerNibbleLookup } from "./bounded-swizzle.js";
 import { ByteSetRewriter } from "./byte-set.js";
 import { firstLaneSentinel, packedLaneSentinel, shareBranchMask, shareComputedMask, } from "./shared-mask.js";
 import { narrowByteShift } from "./byte-shift.js";
@@ -173,6 +173,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     selectedMasks = process.env["AS_SIMD_SELECT_LANE_MASKS"] === "1";
     alternatingRounds = process.env["AS_SIMD_ALTERNATING_ROUNDS"] === "1";
     tables = process.env["AS_SIMD_BYTE_SET"] !== "0";
+    nativeNibbleLookup = process.env["AS_SIMD_NATIVE_NIBBLE_LOOKUP"];
     scalar = simdTarget() === "x64" ||
         process.env["AS_SIMD_GP_REDUCTIONS"] === "1";
     relaxSwizzles = !!(this.module.getFeatures() & b.Features.RelaxedSIMD) &&
@@ -225,6 +226,13 @@ export class VectorOptimizer extends ExpressionRewriter {
         return this.boundedDotLocals.has(index);
     };
     visit(expr) {
+        if (this.speedBuild && this.nativeNibbleLookup !== "0" && expr && b.getExpressionId(expr) === b.BinaryId) {
+            const folded = foldNibblePopcount(this.module, expr);
+            if (folded !== expr) {
+                this.rewrites++;
+                return super.visit(folded);
+            }
+        }
         if (this.wordSignLoops && expr && b.getExpressionId(expr) === b.LoopId && !this.wordSignFallbacks.has(expr)) {
             const fused = foldWordSignLoop(this.module, this.currentFunction, expr, this.wordSignLoops);
             if (fused) {
@@ -379,6 +387,11 @@ export class VectorOptimizer extends ExpressionRewriter {
                     rewritten = signThreshold(this.module, expr);
                 break;
             case b.BinaryId:
+                if (this.nativeNibbleLookup === "1" || this.nativeNibbleLookup === "all") {
+                    rewritten = lowerNibbleLookup(this.module, this.currentFunction, expr, this.nativeNibbleLookup === "all");
+                    if (rewritten !== expr)
+                        break;
+                }
                 if (this.selectedMasks)
                     rewritten = fuseSelectedMasks(this.module, expr);
                 if (rewritten !== expr)

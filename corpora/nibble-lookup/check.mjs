@@ -43,5 +43,20 @@ for (const path of paths) {
     assert.throws(() => api[name](short, src, 0, 1), WebAssembly.RuntimeError);
     assert.deepEqual(heap.slice(short), new Uint8Array(8).fill(0x37), `${path}: ${name}, store trap leaves memory intact`);
   }
+  if (api.byteDistance) {
+    const other = start + 701;
+    for (let rotation = 0; rotation < 16; ++rotation) {
+      for (let i = 0; i < 256; ++i) {
+        heap[src + i] = (i + rotation) & 255;
+        heap[other + i] = (i * 37 + rotation * 13) & 255;
+      }
+      const expected = Uint8Array.from(heap.subarray(src, src + 256), (byte, i) =>
+        (byte ^ heap[other + i]).toString(2).replaceAll("0", "").length);
+      api.byteDistance(dst, src, other, 16);
+      assert.deepEqual(heap.slice(dst, dst + 256), expected, `${path}: distance, rotation ${rotation}`);
+      api.byteDistance(other, src, other, 16);
+      assert.deepEqual(heap.slice(other, other + 256), expected, `${path}: distance, in place`);
+    }
+  }
   console.log(`${path} matched every byte in every lane, in-place writes, and the exact trap prefix`);
 }

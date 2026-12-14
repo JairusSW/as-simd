@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { boundedSwizzle } from "../lib/bounded-swizzle.js";
+import { boundedSwizzle, foldNibblePopcount, lowerNibbleLookup } from "../lib/bounded-swizzle.js";
 
 const m = new b.Module();
 const x = m.local.get(0, b.v128);
@@ -32,6 +32,34 @@ verify(m.v128.and(x, m.v128.const([16, ...Array(15).fill(143)])), false);
 verify(m.i16x8.shr_u(x, m.i32.const(4)), false);
 verify(m.i8x16.shr_u(x, m.local.get(1, b.i32)), false);
 verify(x, false);
+
+const counts = m.v128.const([0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4]);
+const clamp = value => m.v128.and(value, m.i8x16.splat(m.i32.const(15)));
+const low = value => m.i8x16.swizzle(counts, clamp(value));
+const high = value => m.i8x16.swizzle(counts, clamp(m.i16x8.shr_s(value, m.i32.const(4))));
+const first = m.local.tee(0, m.v128.load(0, 1, m.i32.const(0)), b.v128);
+for (const sum of [m.i8x16.add(low(x), high(x)), m.i8x16.add(high(first), low(x))]) {
+  assert.equal(b.getExpressionInfo(foldNibblePopcount(m, sum)).op, b.PopcntVecI8x16);
+}
+const saved = m.local.tee(1, counts, b.v128);
+const savedGet = m.local.get(1, b.v128);
+const highIndex = m.i8x16.shr_u(x, m.i32.const(4));
+const withTable = m.i8x16.add(m.i8x16.swizzle(saved, clamp(first)), m.i8x16.swizzle(savedGet, highIndex));
+const foldedTable = b.getExpressionInfo(foldNibblePopcount(m, withTable));
+assert.equal(foldedTable.id, b.BlockId);
+assert.equal(b.getExpressionInfo(foldedTable.children[0]).value, saved);
+assert.equal(b.getExpressionInfo(foldedTable.children[1]).op, b.PopcntVecI8x16);
+const overwrite = m.local.tee(0, m.local.tee(1, m.v128.const(Array(16).fill(0)), b.v128), b.v128);
+for (const sum of [
+  m.i8x16.add(low(x), high(m.local.get(1, b.v128))),
+  m.i8x16.add(low(x), low(x)),
+  m.i8x16.add(low(x), high(first)),
+  m.i8x16.add(low(x), m.i8x16.swizzle(counts, m.i16x8.shr_u(x, m.i32.const(4)))),
+  m.i8x16.add(m.i8x16.swizzle(saved, clamp(overwrite)), m.i8x16.swizzle(savedGet, highIndex)),
+]) assert.equal(foldNibblePopcount(m, sum), sum);
+const unknown = m.i8x16.swizzle(counts, x);
+assert.equal(lowerNibbleLookup(m, 0, unknown, true), unknown);
+assert.equal(b.getExpressionInfo(lowerNibbleLookup(m, 0, low(x), true)).op, b.PopcntVecI8x16);
 
 m.setFeatures(b.Features.SIMD128 | b.Features.RelaxedSIMD);
 m.setMemory(1, 1, "memory");

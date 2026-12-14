@@ -1,12 +1,6 @@
 import { Expression } from "assemblyscript/dist/assemblyscript.js";
-type Lookup = {
-    kind: "popcount";
-} | {
-    kind: "ordinal";
-    bias: number;
-    threshold: number;
-    bump: number;
-} | {
+import { type SimpleNibbleLookup } from "./nibble-lookup-pattern.js";
+type Lookup = SimpleNibbleLookup | {
     kind: "polynomial";
     coefficients: number[];
     additive: boolean;

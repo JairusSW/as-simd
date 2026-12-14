@@ -1,8 +1,8 @@
 import { CallExpression, Expression, IdentifierExpression } from "assemblyscript/dist/assemblyscript.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
+import { simpleNibbleLookup, type SimpleNibbleLookup } from "./nibble-lookup-pattern.js";
 
-type Lookup = { kind: "popcount" } | { kind: "ordinal"; bias: number; threshold: number; bump: number } |
-  { kind: "polynomial"; coefficients: number[]; additive: boolean };
+type Lookup = SimpleNibbleLookup | { kind: "polynomial"; coefficients: number[]; additive: boolean };
 
 function coefficientsFor(bytes: readonly number[], additive: boolean): number[] {
   const coefficients = [...bytes];
@@ -30,16 +30,8 @@ export function planNibbleLookup(table: Expression): Lookup | undefined {
     if (byte === undefined || byte < -128 || byte > 255) return;
     bytes.push(byte & 255);
   }
-  if (bytes.every((byte, i) => byte === (i & 1) + ((i >> 1) & 1) + ((i >> 2) & 1) + (i >> 3)))
-    return { kind: "popcount" };
-  // A ramp with one upward jump can add a byte bias and a comparison mask.
-  // The proven output range keeps both additions independent in every byte.
-  const bias = bytes[0];
-  const threshold = bytes.findIndex((byte, i) => byte !== bias + i);
-  if (threshold < 0) return { kind: "ordinal", bias, threshold: 0, bump: 0 };
-  const bump = bytes[threshold] - bias - threshold;
-  if (bump > 0 && bytes.slice(threshold).every((byte, i) => byte === bias + threshold + i + bump))
-    return { kind: "ordinal", bias, threshold, bump };
+  const simple = simpleNibbleLookup(bytes);
+  if (simple) return simple;
   const xor = coefficientsFor(bytes, false);
   const sum = coefficientsFor(bytes, true);
   // Replace each negative term with a positive term on the complementary

@@ -80,7 +80,7 @@ function sameThreshold(a: number, c: number): boolean {
 
 // Check whether evaluating the second arm can change the first arm's
 // saved value before the comparison reads it again.
-function preserves(expr: number, read: number): boolean {
+export function preserves(expr: number, read: number): boolean {
   const node = b.getExpressionInfo(expr);
   const saved = b.getExpressionInfo(read);
   if (saved.id === b.ConstId) return true;

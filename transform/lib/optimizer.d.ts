@@ -57,6 +57,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly selectedMasks;
     private readonly alternatingRounds;
     private readonly tables;
+    private readonly nativeNibbleLookup;
     private readonly scalar;
     private readonly relaxSwizzles;
     private readonly countMasks;

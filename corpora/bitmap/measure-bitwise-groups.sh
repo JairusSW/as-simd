@@ -12,6 +12,7 @@ case "$suite" in
   native-bitwise) variants="plain hand loads2 loads4 loads4r loads8 loads8r";;
   bitwise-preset) variants="plain hand auto";;
   packed-nibble-lookup) variants="auto plain-auto hand-auto polyfill-auto";;
+  native-nibble-lookup) variants="auto plain-auto hand-auto auto-arithmetic";;
   bitwise-sparse) variants="plain sparse4 sparse8";;
   bitwise-adaptive) variants="plain adaptive";;
   bitwise-resume) variants="plain adaptive resume";;
@@ -39,6 +40,7 @@ for order in forward reverse; do
       for variant in $variants; do
         case "$variant" in
           plain-auto|hand-auto|polyfill-auto) base=${variant%-*}; candidate=auto ;;
+          auto-arithmetic) base=auto; candidate=arithmetic ;;
           *) base=control; candidate=$variant ;;
         esac
         first="$dir/$base.wasm"
@@ -49,7 +51,7 @@ for order in forward reverse; do
           second=$swap
         fi
         round_bytes=16777216
-        if [ "$suite" = packed-nibble-lookup ]; then round_bytes=4194304; fi
+        if [ "$suite" = packed-nibble-lookup ] || [ "$suite" = native-nibble-lookup ]; then round_bytes=4194304; fi
         if [ "$suite" = fixed-point-maps ] && [ "${AS_SIMD_FIXED_POINT_SINGLE_PASS:-0}" = 1 ]; then round_bytes=$length; fi
         if [ "$suite" = stable-average ] && [ "${AS_SIMD_STABLE_AVERAGE_SINGLE_PASS:-0}" = 1 ]; then round_bytes=$length; fi
         "$runtime" corpora/applications/run.mjs "$first" "$second" "$input" "$length" "$round_bytes" \

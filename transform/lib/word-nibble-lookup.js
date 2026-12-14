@@ -1,5 +1,6 @@
 import { CallExpression, IdentifierExpression } from "assemblyscript/dist/assemblyscript.js";
 import { signedDotLiteral } from "./word-halfword-dot.js";
+import { simpleNibbleLookup } from "./nibble-lookup-pattern.js";
 function coefficientsFor(bytes, additive) {
     const coefficients = [...bytes];
     for (const bit of [1, 2, 4, 8])
@@ -28,15 +29,9 @@ export function planNibbleLookup(table) {
             return;
         bytes.push(byte & 255);
     }
-    if (bytes.every((byte, i) => byte === (i & 1) + ((i >> 1) & 1) + ((i >> 2) & 1) + (i >> 3)))
-        return { kind: "popcount" };
-    const bias = bytes[0];
-    const threshold = bytes.findIndex((byte, i) => byte !== bias + i);
-    if (threshold < 0)
-        return { kind: "ordinal", bias, threshold: 0, bump: 0 };
-    const bump = bytes[threshold] - bias - threshold;
-    if (bump > 0 && bytes.slice(threshold).every((byte, i) => byte === bias + threshold + i + bump))
-        return { kind: "ordinal", bias, threshold, bump };
+    const simple = simpleNibbleLookup(bytes);
+    if (simple)
+        return simple;
     const xor = coefficientsFor(bytes, false);
     const sum = coefficientsFor(bytes, true);
     sum[0] += sum.slice(1).reduce((bias, coefficient) => bias + Math.min(0, coefficient), 0);

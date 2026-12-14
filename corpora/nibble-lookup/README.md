@@ -60,3 +60,29 @@ node corpora/bitmap/report-bitwise-groups.mjs arm64 "$root/input.bin" "$root/res
 pass. `polyfill.wasm` uses `AS_SIMD_OPTIMIZE=0` for the direct polyfill.
 `hand.wasm` uses explicitly packed GP code. `plain.wasm` uses native SIMD
 without the transform. Pass `x64` to the build script for the AMD64 profile.
+
+## Native SIMD Hamming distance
+
+The native corpus also computes per-byte Hamming distance between two
+buffers. The source counts low and high nibbles using two `i8x16.swizzle`
+operations and adds the results. The optimizer recognizes when both
+nibbles come from one captured vector and emits `i8x16.popcnt`. The build
+checks the emitted opcodes, every input byte, overlap, and trap behavior.
+The handwritten version starts with `i8x16.popcnt` directly.
+
+`AS_SIMD_NATIVE_NIBBLE_LOOKUP=0` disables the rewrite. The experimental
+`all` mode also tries standalone nibble lookups as population counts and
+arithmetic ramps, where it can prove all indices are in range.
+
+```sh
+npm run build:transform
+root=build/native-nibble-lookup
+sh corpora/nibble-lookup/build-native.sh arm64
+node corpora/nibble-lookup/input.mjs "$root/input.bin"
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner" corpora/stream-order/wago.go
+export AS_SIMD_BITWISE_SUITE=native-nibble-lookup AS_SIMD_BITWISE_MODULES="$root"
+python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: ARM64 native nibble lookup' -- \
+  sh corpora/bitmap/measure-bitwise-groups.sh arm64 "$root/input.bin" "$root/results" \
+    "$root/wago-runner/wago" 65536 1048576
+node corpora/bitmap/report-bitwise-groups.mjs arm64 "$root/input.bin" "$root/results" 65536 1048576
+```
