@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { mixedLaneStore } from "../lib/mixed-lanes.js";
+import { VectorLoopUnroller } from "../lib/unroll.js";
 import "./map-lane-shifts.test.mjs";
 
 process.env.AS_SIMD_TARGET = "x64";
@@ -279,3 +280,56 @@ for (const name of ["valid", "trapping", "crossLane", "wrapping"]) {
   }
 }
 console.log("Byte rotates preserve independent lane distances, live locals, overlap and traps.");
+
+const pipelineWat = `(module (memory (export "memory") 1)
+  (func $kernel (export "kernel") (param $dst i32) (param $src i32) (param $count i32) (result i64)
+    (local $old i32) (local $word v128)
+    (loop $blocks
+      (local.set $count (i32.sub (local.tee $old (local.get $count)) (i32.const 1)))
+      (if (local.get $old) (then
+        (v128.store (local.get $dst) ${expression})
+        (local.set $dst (i32.add (local.get $dst) (i32.const 16)))
+        (local.set $src (i32.add (local.get $src) (i32.const 16)))
+        (br $blocks))))
+    (i64x2.extract_lane 1 (local.get $word))))`;
+
+async function pipelineModule(width, order = "") {
+  const m = b.parseText(pipelineWat);
+  m.setFeatures(b.Features.SIMD128);
+  if (width) {
+    process.env.AS_SIMD_MIXED_PIPELINE = String(width);
+    process.env.AS_SIMD_MIXED_PIPELINE_ORDER = order;
+    const func = m.getFunction("kernel");
+    const { body: outer } = b.getFunctionInfo(func);
+    const loop = b.getExpressionInfo(outer).children[0];
+    b._BinaryenBlockSetChildAt(outer, 0, new VectorLoopUnroller(m, true).rewrite(loop, func));
+    assert.match(m.emitText(), /loop \$blocks-as-simd-mixed-pipeline/);
+  }
+  assert.ok(m.validate());
+  const { instance } = await WebAssembly.instantiate(m.emitBinary());
+  m.dispose();
+  return instance.exports;
+}
+
+process.env.AS_SIMD_MIXED_ROTATES = "mixed";
+const pipelineVariants = [await pipelineModule(0), await pipelineModule(4),
+  await pipelineModule(8), await pipelineModule(4, "serial")];
+for (const count of [0, 255, 256, 257, 264, 265]) {
+  const almostFits = 65536 - 16 * count + 1;
+  for (const [dst, src] of [[1, 10001], [10001, 1], [1, 9], [9, 1], [9, 9],
+    [almostFits, 1], [1, almostFits]]) {
+    const results = pipelineVariants.map(api => {
+      const memory = new Uint8Array(api.memory.buffer);
+      for (let i = 0; i < memory.length; ++i) memory[i] = (i ^ (i >> 7)) * 29;
+      let liveWord;
+      try {
+        liveWord = api.kernel(dst, src, count);
+      } catch (error) {
+        assert.ok(error instanceof WebAssembly.RuntimeError);
+      }
+      return [liveWord, memory.slice()];
+    });
+    for (const result of results.slice(1)) assert.deepEqual(result, results[0], `${dst}, ${src}, ${count}`);
+  }
+}
+console.log("Guarded GP and SIMD pipelines preserve live-out lanes, overlap and trap prefixes.");
