@@ -1233,6 +1233,32 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$receipts"
 Use `node corpora/alu-mix/native-instructions.mjs` with the four V8
 modules to regenerate the instruction counts.
 
+#### M4 scheduling model
+
+The LLVM 22.1.8 Apple M4 model ran 100 iterations of each captured
+TurboFan hot loop with disjoint loads and stores. Each backedge covers
+64 input bytes. The last column counts cycles in the first four
+modeled iterations in which a GP multiply and a NEON multiply or
+multiply-accumulate both issue.
+
+| Schedule | Simulated cycles per 64 B | Resource throughput estimate, cycles per 64 B | Shared multiply issue cycles |
+| --- | ---: | ---: | ---: |
+| Plain SIMD source | 42.58 | 30.67 | 0 |
+| Handwritten mix | 35.90 | 25.50 | 3 |
+| Automatic GP memory | 26.35 | 25.50 | 8 |
+| Automatic vector memory | 31.35 | 23.50 | 9 |
+
+The GP-memory schedule leads in total simulated cycles. The
+vector-memory schedule has the better resource-only throughput
+estimate. Hardware timing is still needed to choose a default.
+[Captured loops, Wasm hashes, and modeled results](alu-mix/two-source-arm64-model.json).
+[LLVM model assumptions](https://llvm.org/docs/CommandGuide/llvm-mca.html).
+
+```sh
+LLVM_MCA=/opt/homebrew/opt/llvm/bin/llvm-mca \
+  node corpora/alu-mix/model-two-source.mjs build/alu-mix/two-source/arm64/v8
+```
+
 ### Batch hash finalization on JavaScriptCore
 
 For single-input loops with two 64-bit lane multiplications, the x64 JavaScriptCore profile now uses GP words throughout the unrolled loop. The ordinary SIMD sources apply the avalanche step from MurmurHash3 or XXH64 to independent 64-bit inputs. The handwritten version unrolls four blocks and computes both 64-bit words per block. [SIMD source](alu-mix/finalizers.ts), [handwritten GP](alu-mix/hand-finalizers.ts).
