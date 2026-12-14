@@ -21,6 +21,64 @@ function withBound(m: b.Module, value: b.BinaryInfo, valid: (bits: number) => bo
   return left !== undefined && valid(left) ? { input: value.right, bound: value.left } : undefined;
 }
 
+function removeBound(m: b.Module, expr: number, op: number, bits: number): number | undefined {
+  const node = b.getExpressionInfo(expr) as b.BinaryInfo;
+  return node.id === b.BinaryId && node.op === op
+    ? withBound(m, node, value => value === bits)?.input : undefined;
+}
+
+const rounding = new Map([
+  [b.NearestVecF32x4, "nearest"], [b.FloorVecF32x4, "floor"],
+  [b.CeilVecF32x4, "ceil"], [b.TruncVecF32x4, "trunc"],
+] as const);
+
+function clampedConversion(m: b.Module, expr: number, upperBits: number): number {
+  const conversion = b.getExpressionInfo(expr) as b.UnaryInfo;
+  if (conversion.id !== b.UnaryId ||
+      conversion.op !== b.TruncSatSVecF32x4ToVecI32x4 && conversion.op !== b.TruncSatUVecF32x4ToVecI32x4) return expr;
+  const round = b.getExpressionInfo(conversion.value) as b.UnaryInfo;
+  const op = round.id === b.UnaryId ? rounding.get(round.op) : undefined;
+  const input = op === undefined ? conversion.value : round.value;
+  const belowMax = removeBound(m, input, b.MaxVecF32x4, 0) ?? input;
+  const upper = removeBound(m, belowMax, b.MinVecF32x4, upperBits);
+  if (upper === undefined) return expr;
+  const value = removeBound(m, upper, b.MaxVecF32x4, 0) ?? upper;
+  const rounded = op === undefined || op === "trunc" ? value : m.f32x4[op](value);
+  // Unsigned integer narrow takes signed inputs. Signed conversion keeps
+  // large positive floats positive all the way into the final saturation.
+  return m.i32x4.trunc_sat_f32x4_s(rounded);
+}
+
+function packByteHalf(m: b.Module, expr: number): number {
+  const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (narrow.id !== b.BinaryId ||
+      narrow.op !== b.NarrowSVecI32x4ToVecI16x8 && narrow.op !== b.NarrowUVecI32x4ToVecI16x8) return expr;
+  const left = clampedConversion(m, narrow.left, 0x437f0000); // 255
+  const right = clampedConversion(m, narrow.right, 0x437f0000);
+  // The byte narrow interprets 16-bit inputs as signed. Keep the signed
+  // intermediate when removing the float ceiling. For an originally
+  // unsigned intermediate, both inputs must be proven to fit.
+  if (narrow.op === b.NarrowUVecI32x4ToVecI16x8 && (left === narrow.left || right === narrow.right) ||
+      left === narrow.left && right === narrow.right) return expr;
+  return m.i16x8.narrow_i32x4_s(left, right);
+}
+
+/** Let integer narrowing clamp float-to-pixel conversions at their final width. */
+export function fuseFloatNarrow(m: b.Module, expr: number): number {
+  const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
+  if (narrow.op === b.NarrowUVecI16x8ToVecI8x16) {
+    const left = packByteHalf(m, narrow.left);
+    const right = packByteHalf(m, narrow.right);
+    return left === narrow.left && right === narrow.right ? expr : m.i8x16.narrow_i16x8_u(left, right);
+  }
+  if (narrow.op === b.NarrowUVecI32x4ToVecI16x8) {
+    const left = clampedConversion(m, narrow.left, 0x477fff00); // 65535
+    const right = clampedConversion(m, narrow.right, 0x477fff00);
+    return left === narrow.left && right === narrow.right ? expr : m.i16x8.narrow_i32x4_u(left, right);
+  }
+  return expr;
+}
+
 /** Select cheaper min/max instructions for a constant clamp to a nonnegative range. */
 export function lowerFloatClamp(m: b.Module, expr: number): number {
   const min = b.getExpressionInfo(expr) as b.BinaryInfo;

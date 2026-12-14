@@ -1,0 +1,59 @@
+# Native SIMD float-to-pixel quantization
+
+The optimizer removes FP32 clamps to the exact unsigned pixel range when
+the final integer narrow already saturates to that range. It preserves
+explicit nearest-even, floor, or ceiling rounding before conversion.
+For byte output it uses signed conversion and a signed intermediate
+16-bit pack so that large positive values stay positive until the final
+unsigned narrow. Saturating conversion still maps NaNs to zero. The
+proof applies to strict min and max and leaves unproven unsigned
+intermediates in place. [WebAssembly numerical semantics](https://webassembly.github.io/spec/core/exec/numerics.html#op-trunc-sat-s)
+
+## Apple M4 Max
+
+Numbers are input MiB/s for 1 MiB. The byte kernels use the normalized
+fixture and the 16-bit kernel uses the depth fixture. Both are seeded
+FP32 inputs with in-range and clipped samples. The stock and automatic
+columns come from the same forward and reverse comparisons. The
+handwritten comparison pairs automatic code against source that already
+uses signed conversion and saturating packing.
+
+| Kernel | Engine | Stock SIMD | Automatic | Speedup | Automatic / handwritten |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Image bytes | V8 | 37,253 | 68,052 | 1.83× | 1.00× |
+| Image bytes | JavaScriptCore | 43,099 | 67,463 | 1.57× | 0.97× |
+| Image bytes | Wago | 35,576 | 41,503 | 1.17× | 1.00× |
+| Normalized image bytes | V8 | 23,090 | 43,880 | 1.90× | 1.36× |
+| Normalized image bytes | JavaScriptCore | 31,920 | 43,677 | 1.37× | 1.00× |
+| Normalized image bytes | Wago | 27,567 | 41,158 | 1.49× | 1.15× |
+| 16-bit depth | V8 | 43,956 | 74,163 | 1.69× | 1.01× |
+| 16-bit depth | JavaScriptCore | 60,099 | 74,393 | 1.24× | 1.00× |
+| 16-bit depth | Wago | 34,289 | 36,247 | 1.06× | 1.00× |
+
+Compared with as-simd with only this rewrite disabled, these cases
+improved by 1.36–1.69× on V8, 1.29–1.56× on JavaScriptCore, and
+1.03–1.27× on Wago. The transformed affine loop also reuses its gain
+and bias constants across iterations. These are shared-host samples on
+AC power. The JavaScript receipts record indexing and virtualization
+activity during the batch.
+
+## Reproduce
+
+```sh
+sh corpora/pixels/quantize.sh build
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: native pixel quantization' -- sh corpora/pixels/quantize.sh measure
+node corpora/pixels/quantize-report.mjs
+```
+
+The build checks bit-exact results over 4,096 raw binary32 patterns and
+compares overlap and writes before traps. The Wago runner checks the
+same special-value payload against stock SIMD. The byte paths consume
+whole groups of four vectors, and the depth path consumes whole
+groups of two. The [raw ARM64 capture](quantize-arm64.tar.gz) includes
+the Wasm modules and paired results at 64 KiB and 1 MiB. The report
+verifies module and fixture hashes, alignment, sample counts, and the
+Wago revision.
+
+The existing 24-program application cohort rebuilt byte for byte with
+the rewrite enabled and disabled for each ARM64 and x64 engine profile.
+The x64-profile pixel Wasm also passed the bit oracle on the ARM64 host.

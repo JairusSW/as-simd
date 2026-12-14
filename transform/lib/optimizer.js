@@ -12,7 +12,7 @@ import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
-import { lowerFloatClamp } from "./float-clamp.js";
+import { fuseFloatNarrow, lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
@@ -127,6 +127,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
     floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
     floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
+    floatNarrow = process.env["AS_SIMD_FLOAT_NARROW"] !== "0";
     popcountInputs = new Map();
     lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
         (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
@@ -281,6 +282,13 @@ export class VectorOptimizer extends ExpressionRewriter {
             if (replacement) {
                 this.rewrites++;
                 return super.visit(replacement);
+            }
+        }
+        if (this.floatNarrow && expr && b.getExpressionId(expr) === b.BinaryId && b.getExpressionType(expr) === b.v128) {
+            const narrowed = fuseFloatNarrow(this.module, expr);
+            if (narrowed !== expr) {
+                this.rewrites++;
+                return super.visit(narrowed);
             }
         }
         if (this.rotateChains && expr && b.getExpressionId(expr) === b.BinaryId) {

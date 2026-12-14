@@ -725,6 +725,9 @@ func main() {
 		case "float-formats-sign":
 			profiles = []string{"simd", "control", "fused"}
 			kernels = []string{"audioEnvelope", "negativeMagnitude64", "rectifiedGain", "invertAndAttenuate"}
+		case "float-formats-quantize":
+			profiles = []string{"plain", "control", "hand", "auto"}
+			kernels = []string{"imageBytes", "normalizedBytes", "depthU16"}
 		case "float-formats-bf16-encode":
 			profiles = []string{"scalar", "swar", "carry", "simd", "mixed", "shuffle"}
 			kernels = []string{"bf16Encode"}
@@ -1039,7 +1042,7 @@ func main() {
 	if hashFallback || horizontalExtrema || fullEquality || deltaCount {
 		calls = 4194304 / length
 	}
-	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign") {
+	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline" || os.Args[5] == "float-formats-native-fp32-scale" || os.Args[5] == "float-formats-sign" || os.Args[5] == "float-formats-quantize") {
 		calls = 4194304 / length
 	}
 	if channelShuffles || nativeMagnitude || rotatedFingerprint {

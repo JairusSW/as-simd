@@ -165,3 +165,6 @@ three input cursors with different offsets and a shared signed/unsigned read.
 The default modules matched their measured profiles byte for byte. The
 24-program application cohort also rebuilt byte for byte with the new
 schedule enabled or disabled on all three ARM64 profiles.
+
+The float-to-pixel corpus exercises native SIMD quantization to
+unsigned bytes and 16-bit depth. [Clamp fusion results and reproduction](quantize.md).

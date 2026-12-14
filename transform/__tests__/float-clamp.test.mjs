@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
-import { lowerFloatClamp } from "../lib/float-clamp.js";
+import { fuseFloatNarrow, lowerFloatClamp } from "../lib/float-clamp.js";
 import { eliminateFloatRounding } from "../lib/float-rounding.js";
 
 const m = new b.Module();
@@ -112,3 +112,33 @@ for (const width of [32, 64]) {
   assert.equal(calls, 1);
 }
 console.log("Removing rounding after integral arithmetic preserves signed zeros, NaNs, and operand evaluation.");
+
+const pack = new b.Module();
+pack.setFeatures(b.Features.SIMD128);
+const vector = () => pack.local.get(0, b.v128);
+const zero = () => pack.f32x4.splat(pack.f32.const(0));
+const clamp = bound => pack.f32x4.max(zero(), pack.f32x4.min(pack.f32x4.splat(pack.f32.const(bound)), vector()));
+const convert = value => pack.i32x4.trunc_sat_f32x4_u(value);
+const half = (a, c) => pack.i16x8.narrow_i32x4_u(a, c);
+const bytes = (a, c) => pack.i8x16.narrow_i16x8_u(a, c);
+const upper = () => convert(pack.f32x4.ceil(clamp(255)));
+const packed = bytes(half(upper(), upper()), half(upper(), upper()));
+const fused = fuseFloatNarrow(pack, packed);
+assert.notEqual(fused, packed);
+const inner = b.getExpressionInfo(b.getExpressionInfo(fused).left);
+assert.equal(inner.op, b.NarrowSVecI32x4ToVecI16x8);
+const roundedCode = b.getExpressionInfo(inner.left);
+assert.equal(roundedCode.op, b.TruncSatSVecF32x4ToVecI32x4);
+assert.equal(b.getExpressionInfo(roundedCode.value).op, b.CeilVecF32x4);
+const unchecked = () => convert(vector());
+const mixed = bytes(half(upper(), unchecked()), half(unchecked(), unchecked()));
+assert.equal(fuseFloatNarrow(pack, mixed), mixed, "unclamped unsigned intermediate can set the i16 sign bit");
+for (const invalidUpper of [254, 254.5, 4096]) {
+  const bound = () => convert(clamp(invalidUpper));
+  const original = bytes(half(bound(), bound()), half(bound(), bound()));
+  assert.equal(fuseFloatNarrow(pack, original), original);
+}
+pack.addFunction("pixel", b.v128, b.v128, [], fused);
+assert.ok(pack.validate());
+pack.dispose();
+console.log("Float packing absorbs equivalent clamps and retains unproven unsigned narrowing.");
