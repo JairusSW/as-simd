@@ -416,7 +416,7 @@ export default class AsSimdTransform extends Transform {
             (options.globalAliases ??= new Map()).set("AS_SIMD_FP4_BATCH", "1");
         }
         const mxFP4Scale = process.env["AS_SIMD_MX_FP4_SCALE"] ??
-            (speedProfile && canSpecialize && arm64 && (armJs || armWago) ? "1" : undefined);
+            (speedProfile && canSpecialize && (armJs || armWago) ? (engine === "jsc" ? "3" : "1") : undefined);
         if ((mxFP4Scale === "1" || mxFP4Scale === "2" || mxFP4Scale === "3") &&
             !options.globalAliases?.has("AS_SIMD_MX_FP4_SCALE") && fp4Source(parser)) {
             (options.globalAliases ??= new Map()).set("AS_SIMD_MX_FP4_SCALE", mxFP4Scale);

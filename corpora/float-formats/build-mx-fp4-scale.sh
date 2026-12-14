@@ -4,6 +4,29 @@ cd "$(dirname "$0")/../.."
 out=build/float-formats
 arch=${AS_SIMD_TARGET:-$(node -p 'process.arch')}
 asc=node_modules/.bin/asc
+verify_default() {
+  backend=$1
+  feature=$2
+  runtime=$3
+  root="$out/fp4-pairs-mx-scale-$backend"
+  expected="$root-1/$runtime/prior.wasm"
+  if [ "$backend" = simd ]; then
+    mode=1
+    if [ "$runtime" = jsc ]; then mode=3; fi
+    expected="$root-$mode/$runtime/packed.wasm"
+  fi
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$runtime" env -u AS_SIMD_MX_FP4_SCALE \
+    "$asc" corpora/float-formats/bench-fp4-dot.ts --config none "$feature" simd \
+    --transform ./transform --exportRuntime -O3 -o "$root-1/$runtime/default.wasm"
+  cmp "$expected" "$root-1/$runtime/default.wasm"
+}
+if [ "${1:-}" = verify-default ]; then
+  for runtime in v8 jsc wago; do
+    verify_default simd --enable "$runtime"
+    verify_default swar --disable "$runtime"
+  done
+  exit
+fi
 build() {
   mode=$1
   feature=$2
@@ -42,11 +65,7 @@ for backend in simd swar; do
       fi
     done
     if [ "$arch" = arm64 ]; then
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$runtime" env -u AS_SIMD_MX_FP4_SCALE \
-        "$asc" corpora/float-formats/bench-fp4-dot.ts --config none "$feature" simd \
-        --transform ./transform --exportRuntime -O3 -o "$control/$runtime/default.wasm"
-      if [ "$backend" = simd ]; then default=packed; else default=prior; fi
-      cmp "$control/$runtime/$default.wasm" "$control/$runtime/default.wasm"
+      verify_default "$backend" "$feature" "$runtime"
     fi
     if [ "$backend" = simd ]; then
       plain="$out/fp4-pairs-mx-scale-plain/$runtime"
