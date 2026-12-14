@@ -70,14 +70,47 @@ export function countTagged(a: usize, blocks: u32): u32 {
   }
   return count;
 }
+
+@inline function equalRecords(a: v128, b: v128, kind: i32): bool {
+  if (kind == 1) return i16x8.bitmask(i16x8.eq(b, a)) == 255;
+  return !v128.any_true(v128.xor(a, b));
+}
+
+@inline function partialRecords(a: v128, b: v128, kind: i32): bool {
+  if (kind == 1) return i16x8.bitmask(i8x16.eq(a, b)) == 255;
+  return i16x8.bitmask(i16x8.eq(a, b)) == 255;
+}
+
+export function boxed(a: usize, b: usize, kind: i32): bool {
+  const first = v128.load(a);
+  return equalRecords(first, v128.load(b), kind);
+}
+
+export function boxedTags(a: usize): bool {
+  const tags = v128.and(v128.load(a), i16x8.splat(-1024));
+  return equalRecords(tags, i32x4.splat(0xdc00d800), 1);
+}
+
+export function partial(a: usize, b: usize, kind: i32): bool {
+  return partialRecords(v128.load(a), v128.load(b), kind);
+}
+
+@inline function writeSelector(dst: usize): i32 { store<i32>(dst, 1); return 1; }
+export function effectful(a: usize, b: usize, dst: usize): bool {
+  return equalRecords(v128.load(a), v128.load(b), writeSelector(dst));
+}
 `);
 
 async function build(profile, engine = "v8", simd = true) {
   const file = `${dir}/${profile}-${engine}-${simd ? "native" : "scalar"}`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_GROUP_SCANS: "0" };
   if (!simd) env.AS_SIMD_WORD_IMMEDIATE_OFFSETS = "1";
-  if (profile === "full") env.AS_SIMD_FULL_MASKS = "1";
+  if (profile === "full" || profile === "helpers") env.AS_SIMD_FULL_MASKS = "1";
+  else if (profile === "0") env.AS_SIMD_FULL_MASKS = "0";
   else delete env.AS_SIMD_FULL_MASKS;
+  if (profile === "helpers") env.AS_SIMD_WORD_EQUALITY_HELPERS = "1";
+  else if (profile === "full") env.AS_SIMD_WORD_EQUALITY_HELPERS = "0";
+  else delete env.AS_SIMD_WORD_EQUALITY_HELPERS;
   if (profile === "default") delete env.AS_SIMD_FAST_SIGN_TESTS;
   else env.AS_SIMD_FAST_SIGN_TESTS = profile;
   execFileSync("node_modules/.bin/asc", [input, "--config", "none", simd ? "--enable" : "--disable", "simd", "-O3", "--transform", "./transform",
@@ -89,9 +122,9 @@ async function build(profile, engine = "v8", simd = true) {
   return { api, base, wat: readFileSync(`${file}.wat`, "utf8") };
 }
 
-const [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalarFull] = await Promise.all([
+const [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalarFull, scalarHelpers, scalarDefault] = await Promise.all([
   build("0"), build("lazy-if"), build("default"), build("default", "jsc"), build("default", "wago"), build("full"),
-  build("0", "v8", false), build("full", "v8", false),
+  build("0", "v8", false), build("full", "v8", false), build("helpers", "v8", false), build("default", "v8", false),
 ]);
 const body = ({ wat }, name) => new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 assert.doesNotMatch(body(control, "conditional"), /v128\.any_true/);
@@ -115,8 +148,14 @@ assert.doesNotMatch(body(scalarFull, "allEqual"), /global\.set|i64\.mul/);
 assert.match(body(scalarFull, "anyDifferent"), /i64\.load offset=1[\s\S]*i64\.load offset=9/);
 assert.equal(body(scalarFull, "mixedWidths"), body(scalar, "mixedWidths"));
 assert.equal(body(scalarFull, "floatsEqual"), body(scalar, "floatsEqual"));
+assert.match(body(scalarHelpers, "boxed"), /i64\.xor[\s\S]*i64\.xor[\s\S]*i64\.or[\s\S]*i64\.eqz/);
+assert.doesNotMatch(body(scalarHelpers, "boxed"), /call.*__new/);
+assert.match(body(scalarHelpers, "boxedTags"), /i64\.and[\s\S]*i64\.xor[\s\S]*i64\.eqz/);
+assert.doesNotMatch(body(scalarHelpers, "boxedTags"), /call.*__new/);
+assert.match(body(scalarHelpers, "partial"), /call.*__new/);
+assert.equal(body(scalarDefault, "boxed"), body(scalarHelpers, "boxed"));
 
-for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalarFull]) {
+for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago, full, scalar, scalarFull, scalarHelpers, scalarDefault]) {
   const bytes = new Uint8Array(api.memory.buffer);
   const data = new DataView(bytes.buffer);
   const src = base + 1, dst = base + 81;
@@ -137,7 +176,11 @@ for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago
   assert.throws(() => api.allEqual(src, bytes.length - 15), WebAssembly.RuntimeError);
   assert.throws(() => api.anyDifferent(src, bytes.length - 16), WebAssembly.RuntimeError);
   assert.throws(() => api.anyDifferent(src, -1), WebAssembly.RuntimeError);
+  assert.throws(() => api.effectful(src, bytes.length - 15, dst), WebAssembly.RuntimeError);
+  assert.equal(data.getInt32(dst, true), 0x12345678);
   bytes.fill(128, src, src + 32);
+  assert.equal(api.effectful(src, src + 16, dst), 1);
+  assert.equal(data.getInt32(dst, true), 1);
   assert.equal(api.allEqual(src, src + 16), 1);
   assert.equal(api.anyDifferent(src, src + 15), 0);
   assert.equal(api.anyBelow(src, src + 16), 0);
@@ -145,6 +188,8 @@ for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago
   for (let i = 0; i < 16; i++) {
     bytes[src + i] = 127;
     assert.equal(api.allEqual(src, src + 16), 0);
+    assert.equal(api.boxed(src, src + 16, i % 2), 0);
+    assert.equal(api.partial(src, src + 16, 1), i % 2 ? 0 : 1);
     assert.equal(api.anyDifferent(src, src + 15), 1);
     assert.equal(api.anyBelow(src, src + 16), 1);
     assert.equal(api.mixedWidths(src, src + 16), i % 2 ? 0 : 1);
@@ -159,5 +204,10 @@ for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago
   assert.equal(api.floatsEqual(src, src + 16), 0);
   for (let i = 0; i < 24; i++) data.setUint16(src + 2 * i, i === 7 ? 0 : 42, true);
   assert.equal(api.countTagged(src, 3), 2);
+  for (let i = 0; i < 16; i += 4) data.setUint32(src + i, 0xdfffd800, true);
+  assert.equal(api.boxedTags(src), 1);
+  data.setUint16(src + 14, 0xdbff, true);
+  assert.equal(api.boxedTags(src), 0);
+  assert.throws(() => api.boxedTags(bytes.length - 15), WebAssembly.RuntimeError);
 }
 console.log("SIMD mask reductions preserve hit and miss values, lane widths, and trapping loads.");

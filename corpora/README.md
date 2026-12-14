@@ -1550,6 +1550,42 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: full re
 node corpora/vector-equality/report-full.mjs arm64 "$root/full-input.bin" "$root/full-results"
 ```
 
+The optimizer now carries packed words through boolean helpers when every
+return path compares the same two complete vectors. It removes selector
+branches only when their conditions and arguments are free of side effects.
+For the record corpus, this removes both fallback allocations inside the
+loop. The surrogate-tag loop also keeps its masked vector in word locals.
+
+At 64 KiB, the record rates are geometric means across the four lane-width
+exports. Both process orders were measured on M4 Max on AC power with an
+active background VM. The columns against previous SWAR and handwritten
+GP use their own paired runs.
+
+| Runtime | Stock SIMD MiB/s | Automatic SWAR MiB/s | vs. stock | vs. previous SWAR | vs. handwritten GP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 24,570 | 26,541 | 1.08× | 92.21× | 0.81× |
+| JavaScriptCore | 24,276 | 27,514 | 1.13× | 79.89× | 0.76× |
+| Wago | 14,741 | 17,854 | 1.21× | 77.01× | 0.80× |
+
+On surrogate tags, automatic SWAR reached 16,702 MiB/s on V8,
+30,170 on JavaScriptCore, and 12,285 on Wago. That was 0.69×, 1.33×,
+and 0.79× stock SIMD, respectively. The ARM64 `-O3` SIMD-free profiles
+select the helper rewrite by default and rebuild the measured module
+byte-for-byte. Use `AS_SIMD_WORD_EQUALITY_HELPERS=0` to turn it off.
+[Raw samples and per-kernel comparisons](vector-equality/helper-record-arm64.tar.gz).
+
+```sh
+for engine in v8 jsc wago; do
+  sh corpora/vector-equality/build.sh --swar-helpers arm64 "$engine"
+done
+python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: allocation-free record comparisons' -- \
+  sh corpora/vector-equality/measure-full.sh arm64 "$root/full-input.bin" "$root/helpers-results" 65536 helpers
+node corpora/vector-equality/report-full.mjs arm64 "$root/full-input.bin" "$root/helpers-results" helpers
+```
+
+Use the same fixture and Wago runner as above. To replay the archived
+results, extract the samples into `"$root/helpers-results"` and run the reporter.
+
 ### Horizontal integer sums and grayscale image comparison
 
 Scalar extraction of every lane moves data out of SIMD registers inside the loop. For an integer sum, each vector lane can accumulate across iterations and the loop can sum the lanes once on exit. The transform widens signed and unsigned byte and halfword inputs before adding. It retains 32- or 64-bit wraparound at the original scalar width, preserves observable scratch values, and checks that other operations and the loop guard are independent of each delayed sum. It can defer multiple independent sums in the same loop. [Optimizer](../transform/src/horizontal-sum.ts), [AssemblyScript kernels](horizontal-sum/index.ts), [narrow and 64-bit inputs](horizontal-sum/lanes.ts).

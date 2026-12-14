@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [target, fixture, directory] = process.argv.slice(2);
+const [target, fixture, directory, profileSet = "full"] = process.argv.slice(2);
 const input = readFileSync(fixture);
 const size = (input.length - 16) / 2;
 const calls = Math.floor(4194304 / size);
@@ -26,7 +26,7 @@ const provenance = (engine, row, arch, length, count) => {
   assert.equal(count, calls);
 };
 for (const engine of ["v8", "jsc", "wago"]) {
-  const modules = join("build/corpora/vector-equality", `full-${target}-${engine}`);
+  const modules = join("build/corpora/vector-equality", `${profileSet}-${target}-${engine}`);
   const hashes = Object.fromEntries(profiles.map(profile => [profile, hash(readFileSync(join(modules, profile + ".wasm")))]));
   const wago = engine === "wago" ? orders.map(order => {
     const rows = read(`wago-${order}`);
