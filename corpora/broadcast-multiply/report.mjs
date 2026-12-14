@@ -16,9 +16,21 @@ const load = (file) =>
   readFileSync(join(receipts, file), "utf8").trim().split("\n").map(JSON.parse);
 const median = (xs) => [...xs].sort((a, b) => a - b)[4];
 const stem = (shifts ? "broadcast-shift-" : "broadcast-multiply-") + arch + "-";
-for (const file of readdirSync(receipts).filter(
+const files = readdirSync(receipts).filter(
   (f) => f.startsWith(stem) && /-forward(?:-\d+)?\.jsonl$/.test(f),
-)) {
+);
+assert.ok(files.length, `no benchmark receipts found for ${stem}`);
+if (shifts) {
+  const comparisons = ["native", "polyfill", "unfused"].flatMap(profile =>
+    ["node", "bun"].map(engine => `${profile}-${engine}`));
+  comparisons.push("fused-wago");
+  const sizes = new Set(files.map(file => /-(\d+)\.jsonl$/.exec(file)?.[1]));
+  for (const size of sizes) {
+    for (const key of comparisons)
+      assert.ok(files.includes(`${stem}${key}-forward-${size}.jsonl`), `missing ${key} receipt for ${size} bytes`);
+  }
+}
+for (const file of files) {
   const forward = load(file);
   const reverse = load(file.replace("-forward", "-reverse"));
   assert.equal(forward.length, reverse.length);

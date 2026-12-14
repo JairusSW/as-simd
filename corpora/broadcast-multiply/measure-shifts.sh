@@ -19,6 +19,11 @@ for order in forward reverse; do
         > "$out/broadcast-shift-$arch-$against-$runtime-$order-$length.jsonl"
     done
   done
+  node --input-type=module -e '
+    import { hostSnapshot } from "./corpora/host-snapshot.mjs";
+    const { engine, node, v8, runtimeFlags, ...host } = hostSnapshot();
+    console.log(JSON.stringify(host));
+  ' > "$out/broadcast-shift-$arch-fused-wago-$order-$length-host.json"
   AS_SIMD_STREAM_SWEEP_BYTES="$length" "$wago" "$root/wago" "$payload" "$order" "$revision" broadcast-multiply-shifts \
     > "$out/broadcast-shift-$arch-fused-wago-$order-$length.jsonl"
 done
