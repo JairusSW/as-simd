@@ -86,6 +86,49 @@ Set `AS_SIMD_WORD_UNSIGNED_GENERICS=0` to compare with the previous
 optimizer's lowering. Both SIMD-free profiles include the unsigned
 absolute-value correctness fix.
 
+### Generic unsigned comparisons and extrema
+
+Generic integer min/max and ordered comparisons can keep mutable vector
+locals in two packed words. The SIMD-free object allocations disappear
+from the [pixel gate, depth limit, and record range kernels](generic-ordered.ts).
+At 1 MiB, these three loops ran 51–90× faster than the previous SIMD-free
+transform. Their optimized SWAR rates ranged from 5,169 to 10,081 MiB/s.
+Plain SIMD still led these SWAR paths on every engine.
+
+Both backends also remove a constant min/max bound before an ordered
+comparison when clipping cannot change which side of the threshold a
+lane occupies. Signed and unsigned 8-, 16-, and 32-bit lanes use the same
+rule. The rewrite retains the input and its evaluation order. The sensor
+alarm loses both clamp instructions. Matrix checks cover strict and
+inclusive predicates, either operand order, and bounds next to the
+threshold. Buffer checks compare tails, aliases, and trap prefixes.
+
+Sensor alarm rates are input MiB/s on M4 Max. The as-simd column uses
+the SIMD-enabled default, including its loop optimizations.
+
+| Engine | 64 KiB plain SIMD | 64 KiB as-simd | 1 MiB plain SIMD | 1 MiB as-simd |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 35,033 | 71,259 (2.03×) | 35,144 | 56,690 (1.61×) |
+| JavaScriptCore | 51,837 | 101,860 (1.96×) | 53,549 | 64,828 (1.21×) |
+| Wago | 23,795 | 46,120 (1.94×) | 26,956 | 56,637 (2.10×) |
+
+The SIMD-free control disables ordered generic local splitting and
+threshold folding. Use `AS_SIMD_WORD_ORDERED_GENERICS=0` or
+`AS_SIMD_EXTREMA_THRESHOLD=0` to isolate either rewrite. The capture
+records background desktop and VM activity on AC power.
+[Raw samples, module hashes, and replay summaries](results/arm64-generic-ordered.tar.gz).
+
+```sh
+npm run build:transform
+export AS_SIMD_GENERIC_SUITE=generic-ordered
+sh corpora/word-lane-algebra/generic-unsigned.sh build
+sh corpora/json-as/digit-runs/build-wago.sh build/generic-ordered/wago-build corpora/stream-order/wago.go
+sh corpora/word-lane-algebra/generic-unsigned.sh check
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: ordered SIMD lane lowering' -- \
+  sh corpora/word-lane-algebra/generic-unsigned.sh measure
+sh corpora/word-lane-algebra/generic-unsigned.sh report
+```
+
 ### Accumulating packed predicates
 
 The ARM64 speed profiles for V8, JavaScriptCore, and Wago fuse wrapping
