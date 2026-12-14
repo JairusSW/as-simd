@@ -64,6 +64,12 @@ check(base, 0xffffffff, 1000, random());
 check(base, memory.length - 4096, memory.length, random());
 check(base, memory.length - 1, memory.length + 600, random());
 check(0xfffffffa, 10, 700, random());
+// Dense lane inputs keep the high terms live through successive stripes.
+for (const api of variants) new Uint8Array(api.memory.buffer).fill(255, 4096, 12288);
+for (const start of [4096, 4097, 4111])
+  for (const length of [512, 513, 543, 544, 8192 - (start - 4096)])
+    for (const state of [0, 0xffff, 0x8000, 0xfedcba98])
+      check(base, start, start + length, state);
 // Only entry zero is accessible. The original loop can still finish.
 for (const api of variants) new Uint8Array(api.memory.buffer).fill(0);
 check(memory.length - 2, 0, 1000, 0);

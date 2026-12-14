@@ -151,9 +151,12 @@ export function foldCrc16(m: b.Module, func: number, expr: number): number {
   }
   const label = loop.name + ".as-simd-crc16";
   const setting = process.env["AS_SIMD_CRC_STRIPES"];
+  const engine = process.env["AS_SIMD_ENGINE"];
+  const tuned = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+  const lazy = (process.env["AS_SIMD_CRC_LAZY"] ?? (tuned ? "1" : "0")) === "1";
   const fast =
     !simd || targetScheduleEnabled(setting, true)
-      ? stripedFold(m, slot, pointer, end, state, label, simd, process.env["AS_SIMD_CRC_LAZY"] === "1")
+      ? stripedFold(m, slot, pointer, end, state, label, simd, lazy)
       : wordFold(m, slot, pointer, end, state, label);
   // Two or more original tail iterations also restore the exact upper 16 bits
   // of an i32 accumulator that is observable after the loop.

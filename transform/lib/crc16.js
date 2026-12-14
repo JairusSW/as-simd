@@ -119,8 +119,11 @@ export function foldCrc16(m, func, expr) {
     }
     const label = loop.name + ".as-simd-crc16";
     const setting = process.env["AS_SIMD_CRC_STRIPES"];
+    const engine = process.env["AS_SIMD_ENGINE"];
+    const tuned = simdTarget() === "arm64" && (engine === "v8" || engine === "jsc" || engine === "wago");
+    const lazy = (process.env["AS_SIMD_CRC_LAZY"] ?? (tuned ? "1" : "0")) === "1";
     const fast = !simd || targetScheduleEnabled(setting, true)
-        ? stripedFold(m, slot, pointer, end, state, label, simd, process.env["AS_SIMD_CRC_LAZY"] === "1")
+        ? stripedFold(m, slot, pointer, end, state, label, simd, lazy)
         : wordFold(m, slot, pointer, end, state, label);
     return m.block(null, [m.if(i32.and(range, safe), m.if(matches, fast)), expr]);
 }

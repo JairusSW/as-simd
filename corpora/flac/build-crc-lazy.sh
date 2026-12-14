@@ -50,6 +50,19 @@ for engine in v8 jsc wago; do
     after=${pair#*:}
     if cmp -s "$out/$before.wasm" "$out/$after.wasm"; then echo "CRC schedule did not change $engine/$after" >&2; exit 1; fi
   done
+  if [ "$arch" = arm64 ]; then
+    (
+      unset AS_SIMD_CRC_FOLD AS_SIMD_CRC_STRIPES AS_SIMD_CRC_LAZY
+      for profile in auto words; do
+        feature=--enable
+        if [ "$profile" = words ]; then feature=--disable; fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          "$asc" corpora/flac/pack-frame.ts --config none "$feature" simd --exportRuntime --use HAND=0 -O3 \
+          --transform ./transform -o "$out/default-$profile.wasm"
+        cmp "$out/$profile.wasm" "$out/default-$profile.wasm"
+      done
+    )
+  fi
   wasm-tools validate --features all,-simd,-relaxed-simd "$out/words.wasm"
 done
 for feature in simd words; do
