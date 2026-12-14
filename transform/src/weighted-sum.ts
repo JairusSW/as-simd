@@ -64,21 +64,33 @@ export function foldWeightedBytes(
   const { pointer, end, loop, sum, total } = parsed;
   const raw = b as unknown as {
     _BinaryenFunctionAddVar(f: number, t: number): number;
+    _BinaryenBlockInsertChildAt(block: number, at: number, value: number): void;
     _BinaryenExpressionGetSideEffects(expr: number, module: number): number;
     SideEffects: { WritesMemory: number };
   };
   const slot = (t: number) => raw._BinaryenFunctionAddVar(func, t);
+  if (copyDelta !== undefined) {
+    // The caller proved the complete copy disjoint and in bounds.
+    const guard = b.getExpressionInfo(loop.body) as b.IfInfo;
+    const ptr = () => m.local.get(pointer, b.i32);
+    raw._BinaryenBlockInsertChildAt(guard.ifTrue, 0, m.i32.store8(
+      0, 1, m.i32.add(ptr(), m.local.get(copyDelta, b.i32)), m.i32.load8_u(0, 1, ptr()),
+    ));
+  }
   if (!(m.getFeatures() & b.Features.SIMD128)) {
-    const tail = packedWeighted(m, slot, loop.name, expr, pointer, end, sum, total);
+    const copyWord = copyDelta === undefined ? undefined : (offset: number, input: number) =>
+      m.i64.store(offset, 1, m.i32.add(m.local.get(pointer, b.i32), m.local.get(copyDelta, b.i32)),
+        m.local.get(input, b.i64));
+    const tail = packedWeighted(m, slot, loop.name, expr, pointer, end, sum, total, copyWord);
     const engine = process.env["AS_SIMD_ENGINE"];
     const preset = simdTarget() === "arm64" &&
       (engine === "v8" || engine === "jsc" || engine === "wago") ? "defer64" : undefined;
     const schedule = process.env["AS_SIMD_ADLER_WORD_GROUP"] ?? preset;
     const wider = schedule === "16" || schedule === "defer16" || schedule === "defer64"
-      ? packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule !== "16")
+      ? packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule !== "16", copyWord)
       : tail;
     return schedule === "defer64"
-      ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total)
+      ? packedWeighted64(m, slot, loop.name, wider, pointer, end, sum, total, copyWord)
       : wider;
   }
   const scanGroups = process.env["AS_SIMD_ADLER_SCAN_GROUPS"];
@@ -147,24 +159,14 @@ export function foldWeightedBytes(
       : hsum(weights)))),
     set(sum, i.add(g(sum), hsum(sums))),
   ]);
-  if (copyDelta !== undefined) {
-    // The caller proved the entire input and output disjoint and in bounds.
-    const guard = b.getExpressionInfo(loop.body) as b.IfInfo;
-    const raw = b as unknown as {
-      _BinaryenBlockInsertChildAt(block: number, at: number, value: number): void;
-    };
-    raw._BinaryenBlockInsertChildAt(
-      guard.ifTrue,
-      0,
-      i.store8(0, 1, i.add(g(pointer), g(copyDelta)), i.load8_u(0, 1, g(pointer))),
-    );
-  }
   return m.block(null, [
     ...(grouped ? [grouped] : []),
     m.if(i.and(i.lt_u(g(pointer), g(end)), i.ge_u(remain(), c(16))), fast),
     expr,
   ]);
 }
+
+type CopyWord = (offset: number, input: number) => number;
 
 // Each adjacent pair fits in 9 bits. The largest weighted product sum
 // within a 16-bit field is 9,180, so low fields never carry into the result.
@@ -177,6 +179,7 @@ function packedWeighted(
   end: number,
   sum: number,
   total: number,
+  copyWord?: CopyWord,
 ): number {
   const i = m.i32,
     l = m.i64,
@@ -197,6 +200,7 @@ function packedWeighted(
     label,
     m.block(null, [
       set(input, l.load(0, 1, g(pointer))),
+      ...(copyWord ? [copyWord(0, input)] : []),
       set(even, l.and(w(input), mask())),
       set(pairs, l.add(w(even), l.and(l.shr_u(w(input), k(8)), mask()))),
       set(
@@ -230,6 +234,7 @@ function packedWeighted16(
   sum: number,
   total: number,
   defer: boolean,
+  copyWord?: CopyWord,
 ): number {
   const i = m.i32, l = m.i64, c = i.const, k = l.const, set = m.local.set;
   const get = (index: number) => m.local.get(index, b.i32);
@@ -242,6 +247,7 @@ function packedWeighted16(
     const input = slot(b.i64), even = slot(b.i64), pairs = slot(b.i64);
     steps.push(
       set(input, l.load(offset, 1, get(pointer))),
+      ...(copyWord ? [copyWord(offset, input)] : []),
       set(even, l.and(word(input), mask())),
       set(pairs, l.add(word(even), l.and(l.shr_u(word(input), k(8)), mask()))),
     );
@@ -274,7 +280,7 @@ function packedWeighted16(
 
 function packedWeighted64(
   m: b.Module, slot: (type: number) => number, name: string, tail: number,
-  pointer: number, end: number, sum: number, total: number,
+  pointer: number, end: number, sum: number, total: number, copyWord?: CopyWord,
 ): number {
   const { i32: i, i64: l, local: { set } } = m;
   const c = i.const, k = l.const;
@@ -287,16 +293,28 @@ function packedWeighted64(
   const pairs = slot(b.i64), firstPairs = slot(b.i64), even = slot(b.i64), earlier = slot(b.i64);
   const reduced = slot(b.i32);
   const input = slot(b.i64), inputEven = slot(b.i64);
+  const paired = copyWord && process.env["AS_SIMD_BULK_COPY_CHECKSUM"] === "paired" ? copyWord : undefined;
+  const secondWord = paired ? slot(b.i64) : 0;
   const steps = [set(pairs, k(0)), set(firstPairs, k(0)), set(even, k(0)), set(earlier, k(0))];
   for (let offset = 0; offset < 64; offset += 8) {
     // At each 16-byte boundary, save the running packed sums for the
     // cross-block part. No packed halfword exceeds 6,120 in this accumulator.
-    if (offset && offset % 16 === 0) steps.push(set(earlier, l.add(word(earlier), word(pairs))));
-    steps.push(set(input, l.load(offset, 1, get(pointer))),
-      set(inputEven, l.and(word(input), k(0x00ff00ff00ff00ffn))),
+    const first = offset % 16 === 0;
+    const loaded = paired && !first ? secondWord : input;
+    if (offset && first) steps.push(set(earlier, l.add(word(earlier), word(pairs))));
+    if (paired) {
+      // Disjoint spans let both loads run before the two adjacent stores.
+      if (first) steps.push(set(input, l.load(offset, 1, get(pointer))),
+        set(secondWord, l.load(offset + 8, 1, get(pointer))),
+        paired(offset, input), paired(offset + 8, secondWord));
+    } else {
+      steps.push(set(input, l.load(offset, 1, get(pointer))));
+      if (copyWord) steps.push(copyWord(offset, input));
+    }
+    steps.push(set(inputEven, l.and(word(loaded), k(0x00ff00ff00ff00ffn))),
       set(even, l.add(word(even), word(inputEven))));
-    const pairSum = l.add(word(inputEven), l.and(l.shr_u(word(input), k(8)), k(0x00ff00ff00ff00ffn)));
-    if (offset % 16 === 0) {
+    const pairSum = l.add(word(inputEven), l.and(l.shr_u(word(loaded), k(8)), k(0x00ff00ff00ff00ffn)));
+    if (first) {
       const pair = slot(b.i64);
       steps.push(set(pair, pairSum), set(firstPairs, l.add(word(firstPairs), word(pair))),
         set(pairs, l.add(word(pairs), word(pair))));

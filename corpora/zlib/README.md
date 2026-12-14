@@ -282,3 +282,57 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/result
 
 To replay the capture, extract the archive into `"$out"` after
 building the modules and run the reporter on the extracted results.
+
+## Fusing a bulk copy with the packed checksum
+
+The SIMD-free ARM64 V8 and JavaScriptCore speed profiles recognize an
+ordinary `memory.copy` followed by a chunked weighted-byte checksum
+over the same source. The packed Adler loop uses each loaded word for
+both the destination store and the two checksum sums. It retains
+`memory.copy` and the separate scan for overlapping ranges and possible
+traps. The encoder fixture selects the bulk-copy version with
+`--use AS_SIMD_ADLER_BULK_COPY=1`.
+
+Complete stored-block encoder throughput at 1 MiB on M4 Max, in MiB/s.
+The previous SWAR profile uses the original vector source with SIMD
+disabled and its guarded bulk-copy lowering. The separate and fused
+columns come from the directly paired comparison. The JavaScript SIMD
+and previous SWAR rates come from separate pairs.
+
+| Runtime | Plain SIMD | Tuned SIMD | Previous SWAR | Separate bulk copy and SWAR checksum | Fused SWAR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 14,538 | 22,391 | 12,009 | 14,168 | 17,090 |
+| JavaScriptCore | 13,700 | 29,933 | 11,498 | 15,201 | 17,766 |
+| Wago | 10,469 | 12,884 | 8,531 | 10,208 | 9,740 |
+
+The fused schedule improved V8 by 9–21% and JavaScriptCore by 10–17%
+across the three sizes, with gains in both orders at each size.
+Loading and storing two words together before computing their sums
+reached 10,452 MiB/s on Wago at 1 MiB, but fell 5% below separate passes
+at 64 KiB. Wago retains separate passes by default. Set
+`AS_SIMD_BULK_COPY_CHECKSUM=0` to disable fusion, `1` to try fusion on
+another profile, or `paired` to try adjacent loads and stores.
+
+The December 13, 2026 capture used AssemblyScript 0.28.20, Node 26.4.0,
+Bun 1.4.0, and Wago `227dfd64ddb3760ae8547eb69a27da38c6cd8676`.
+The host reported AC power with background VM and indexing activity.
+Independent inflation checked complete streams. The differential
+checks also cover wrapping checksum states, overlapping copies,
+and preceding writes on traps.
+[Raw samples and host snapshots](bulk-copy-results/arm64.tar.gz),
+[all rates and sizes](bulk-copy-results/arm64-summary.jsonl).
+
+Use the [pinned input fixture](../README.md#build-the-24-standalone-programs)
+to reproduce the archived rates.
+
+```sh
+npm run build:transform
+root=build/adler-bulk-copy
+sh corpora/zlib/build-word-groups.sh arm64 adler-bulk-copy
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner"
+export AS_SIMD_HALFWORD_SUITE=adler-bulk-copy
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: zlib bulk copy and checksum' -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$root/results" "$root/runner/wago" \
+  1024 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
+```

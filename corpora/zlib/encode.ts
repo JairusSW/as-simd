@@ -73,12 +73,16 @@ export function encode(dst: usize, input: usize, n: u32): u32 {
     store<u16>(dst, u16(size), 1);
     store<u16>(dst, u16(~size), 3);
     dst += 5;
-    let i: u32 = 0;
-    while (size - i >= 16) {
-      v128.store(dst+i, v128.load(input+i));
-      i += 16;
+    if (isDefined(AS_SIMD_ADLER_BULK_COPY)) {
+      memory.copy(dst, input, size);
+    } else {
+      let i: u32 = 0;
+      while (size - i >= 16) {
+        v128.store(dst+i, v128.load(input+i));
+        i += 16;
+      }
+      for (; i < size; ++i) store<u8>(dst+i, load<u8>(input+i));
     }
-    for (; i < size; ++i) store<u8>(dst+i, load<u8>(input+i));
     let consumed: u32 = 0;
     while (consumed < size) {
       const len = min<u32>(size-consumed, 5552);

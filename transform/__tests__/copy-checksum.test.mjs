@@ -15,16 +15,17 @@ const mutations = [
   ["trapping modular reduction", "u32(pair) % 65521", "u32(pair) % load<u32>(input)"],
   ["nonconstant chunk bound", "size-consumed, 5552", "size-consumed, load<u32>(input)"],
 ];
-function compile(entry, mode, extra = [], engine) {
-  const out = dir + "/" + entry + "-" + mode + (engine ? "-" + engine : "");
+function compile(entry, mode, extra = [], engine, bulk = false) {
+  const out = dir + "/" + entry + "-" + mode + (engine ? "-" + engine : "") + (bulk ? "-bulk" : "");
   execFileSync(
     "node_modules/.bin/asc",
     [
       dir + "/" + entry + ".ts",
       "--config",
       "none",
-      "--enable",
+      bulk ? "--disable" : "--enable",
       "simd",
+      ...(bulk ? ["--use", "AS_SIMD_ADLER_BULK_COPY=1"] : []),
       "-O3",
       "--use",
       "HAND=0",
@@ -37,7 +38,9 @@ function compile(entry, mode, extra = [], engine) {
       out + ".wat",
     ],
     {
-      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: mode, AS_SIMD_WEIGHTED_BYTES: "1", AS_SIMD_ADLER_SCHEDULE: "0",
+      env: { ...process.env, AS_SIMD_COPY_CHECKSUM: bulk ? "1" : mode,
+        AS_SIMD_BULK_COPY_CHECKSUM: bulk ? mode : "0", AS_SIMD_WEIGHTED_BYTES: "1", AS_SIMD_ADLER_SCHEDULE: "0",
+        ...(bulk ? { AS_SIMD_TARGET: "arm64" } : {}),
         ...(engine ? { AS_SIMD_ENGINE: engine } : {}) },
     },
   );
@@ -59,6 +62,20 @@ for (const entry of ["encode", "app"]) {
   assert.match(readFileSync(dir + "/" + entry + "-1.wat", "utf8"), /v128\.store align=1/);
 }
 execFileSync(process.execPath, ["corpora/zlib/check-fused.mjs", "1", "0", dir], { stdio: "inherit" });
+for (const replacement of ["memory.copy(dst, input + 1, size)", "memory.copy(dst, input, size - 1)"]) {
+  assert.ok(source.includes("memory.copy(dst, input, size)"));
+  writeFileSync(dir + "/encode.ts", source.replace("memory.copy(dst, input, size)", replacement));
+  assert.deepEqual(compile("app", "1", [], "v8", true), compile("app", "0", [], "v8", true));
+}
+writeFileSync(dir + "/encode.ts", source);
+for (const entry of ["encode", "app"]) {
+  const control = compile(entry, "0", [], "v8", true);
+  const fused = compile(entry, "1", [], "v8", true);
+  assert.notDeepEqual(fused, control);
+  assert.notDeepEqual(compile(entry, "paired", [], "v8", true), fused);
+}
+for (const mode of ["1", "paired"])
+  execFileSync(process.execPath, ["corpora/zlib/check-fused.mjs", mode + "-v8-bulk", "0-v8-bulk", dir], { stdio: "inherit" });
 console.log(
   "Copy/checksum fusion preserved separate loops for alias-sensitive, effectful and incomplete scans.",
 );

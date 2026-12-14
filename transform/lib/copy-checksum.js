@@ -109,6 +109,16 @@ function nontrappingReturn(expr) {
     }
     return false;
 }
+function bulkCopy(expr) {
+    if (b.getExpressionId(expr) !== b.MemoryCopyId)
+        return;
+    const { dest, source, size } = b.getExpressionInfo(expr);
+    const captured = assignment(dest, true);
+    const dst = captured?.index ?? local(dest), src = local(source), count = local(size);
+    if (dst !== undefined && src !== undefined && count !== undefined)
+        return { size: count, src, dst, length: 1, destination: captured ? dest : undefined };
+    return undefined;
+}
 function copySpan(children, i) {
     const init = assignment(children[i]);
     if (!init || !constant(init.value, 0))
@@ -134,11 +144,11 @@ function copySpan(children, i) {
     const v = copyBases(vector.items[0], 16, idx), t = copyBases(tail.items[0], 1, idx);
     if (!v || !t || v.src !== t.src || v.dst !== t.dst)
         return;
-    return { index: idx, size, src: v.src, dst: v.dst };
+    return { index: idx, size, src: v.src, dst: v.dst, length: 3 };
 }
 function chunkedReader(children, i, copy) {
-    const { index: idx, size, src, dst } = copy;
-    const next = assignment(children[i + 3]), chunks = loopBody(children[i + 4], 4);
+    const { index: idx, size, src, dst, length } = copy;
+    const next = assignment(children[i + length]), chunks = loopBody(children[i + length + 1], 4);
     if (!next || !constant(next.value, 0) || !chunks)
         return;
     const bounds = binary(chunks.condition, b.LtUInt32), pos = next.index;
@@ -186,7 +196,9 @@ function chunkedReader(children, i, copy) {
     const advance = assignment(chunks.items[2]);
     if (!chunk || advance?.index !== pos || !sumOf(advance.value, pos, chunk.len))
         return;
-    const slots = [idx, size, src, dst, pos, a.index, c.index, pair.index, chunk.len, ...chunk.temps];
+    const slots = [size, src, dst, pos, a.index, c.index, pair.index, chunk.len, ...chunk.temps];
+    if (idx !== undefined)
+        slots.push(idx);
     if (args)
         slots.push(...args.map((arg) => arg.index));
     if (new Set(slots).size !== slots.length)
@@ -194,14 +206,20 @@ function chunkedReader(children, i, copy) {
     return { low: low, pair, call, inlined, args, operands };
 }
 export class CopyChecksums extends ExpressionRewriter {
+    allowBulk;
     rewrites = 0;
     copies = new Map();
+    constructor(module, allowBulk = false) {
+        super(module);
+        this.allowBulk = allowBulk;
+    }
     rewrite(expr) {
         const children = block(expr);
-        if (!children || children.length < 5)
+        if (!children || children.length < 3)
             return expr;
-        for (let i = 0; i + 4 < children.length; i++) {
-            const copy = copySpan(children, i);
+        for (let i = 0; i + 2 < children.length; i++) {
+            const copy = (this.allowBulk ? bulkCopy(children[i]) : undefined) ??
+                (i + 4 < children.length ? copySpan(children, i) : undefined);
             if (!copy)
                 continue;
             const read = chunkedReader(children, i, copy);
@@ -254,17 +272,24 @@ export class CopyChecksums extends ExpressionRewriter {
             const limit = () => m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16));
             const safe = m.i32.and(m.i64.le_u(last(copy.src), limit()), m.i32.and(m.i64.lt_u(last(copy.src), m.i64.const(0x100000000n)), m.i64.le_u(last(copy.dst), limit())));
             const disjoint = m.i32.or(m.i64.le_u(last(copy.src), m.i64.extend_u(g(copy.dst))), m.i64.le_u(last(copy.dst), m.i64.extend_u(g(copy.src))));
-            raw._BinaryenBlockSetChildAt(expr, i, m.block(null, [
-                children[i],
-                ...(setDelta ? [setDelta] : []),
-                m.local.set(enabled, m.i32.and(safe, disjoint)),
-            ]));
-            raw._BinaryenBlockSetChildAt(expr, i + 1, m.if(g(enabled), m.local.set(idx, g(size)), m.block(null, [children[i + 1], children[i + 2]])));
-            raw._BinaryenBlockSetChildAt(expr, i + 2, m.block(null, []));
+            const setup = [...(setDelta ? [setDelta] : []), m.local.set(enabled, m.i32.and(safe, disjoint))];
+            if (idx === undefined) {
+                const original = copy.destination === undefined ? children[i] : m.memory.copy(g(copy.dst), g(copy.src), g(size));
+                raw._BinaryenBlockSetChildAt(expr, i, m.block(null, [
+                    ...(copy.destination === undefined ? [] : [m.drop(copy.destination)]),
+                    ...setup,
+                    m.if(m.i32.eqz(g(enabled)), original),
+                ]));
+            }
+            else {
+                raw._BinaryenBlockSetChildAt(expr, i, m.block(null, [children[i], ...setup]));
+                raw._BinaryenBlockSetChildAt(expr, i + 1, m.if(g(enabled), m.local.set(idx, g(size)), m.block(null, [children[i + 1], children[i + 2]])));
+                raw._BinaryenBlockSetChildAt(expr, i + 2, m.block(null, []));
+            }
             if (call)
                 raw._BinaryenLocalSetSetValue(low, m.if(g(enabled), fused, pair.value));
             this.rewrites++;
-            i += 4;
+            i += copy.length + 1;
         }
         return expr;
     }

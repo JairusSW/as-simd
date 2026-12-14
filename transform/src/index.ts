@@ -456,12 +456,18 @@ export default class AsSimdTransform extends Transform {
       samplesPacked = packing.rewrites;
       if (debug && samplesPacked) console.error(`[as-simd] packed ${samplesPacked} sample bit writers`);
     }
+    const copySchedule = process.env["AS_SIMD_BULK_COPY_CHECKSUM"];
+    const tunedBulkCopy = speedBuild && !sampleSIMD && simdTarget() === "arm64" &&
+      (roundEngine === "v8" || roundEngine === "jsc");
+    const bulkChecksum = copySchedule === "1" || copySchedule === "paired" ||
+      (copySchedule === undefined && tunedBulkCopy);
     if (weightedBytesEnabled() && targetScheduleEnabled(process.env["AS_SIMD_COPY_CHECKSUM"], true) && module.hasMemory() &&
-        !module.getMemoryInfo().shared && (module.getFeatures() & binaryen.Features.SIMD128) &&
+        !module.getMemoryInfo().shared && (sampleSIMD || bulkChecksum) &&
         !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory))) {
-      const copies = new CopyChecksums(module);
+      const copies = new CopyChecksums(module, bulkChecksum);
       copies.run();
       copiesFused = copies.rewrites;
+      if (debug && copiesFused) console.error(`[as-simd] fused ${copiesFused} copies with checksums`);
     }
     const vectors = new VectorOptimizer(module, speedBuild, popcountLoads, interleaved);
     let mapsFused = 0;
