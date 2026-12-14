@@ -178,7 +178,7 @@ import { FloatFormat } from "./formats";
 }
 
 @inline function encodeMiniFloats(
-  values: v128, exponentBits: i32, fractionBits: i32, bias: i32, specials: i32, saturate: bool,
+  values: v128, exponentBits: i32, fractionBits: i32, bias: i32, specials: i32, saturate: bool, finite: bool,
 ): v128 {
   const shift = 23 - fractionBits;
   const signPosition = exponentBits + fractionBits;
@@ -203,9 +203,10 @@ import { FloatFormat } from "./formats";
   const nanCode = specials == 2 ? infinity | (1 << (fractionBits - 1)) : specials == 1 ? lastCode : 0;
   const overflow = saturate || specials == 0 ? maxFinite : specials == 2 ? infinity : nanCode;
   // Every overflow code is either the maximum finite value or its successor.
-  const clamped = i32x4.min_u(result, i32x4.splat(overflow));
+  const code = v128.or(i32x4.min_u(result, i32x4.splat(overflow)), signs);
+  if (finite) return code;
   const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));
-  return v128.bitselect(i32x4.splat(nanCode), v128.or(clamped, signs), nan);
+  return v128.bitselect(i32x4.splat(nanCode), code, nan);
 }
 
 @inline function encodeHalfVector(values: v128): v128 {
@@ -224,14 +225,14 @@ import { FloatFormat } from "./formats";
   return v128.bitselect(i32x4.splat(0x7e00), code, nan);
 }
 
-/** Encode four FP32 lanes as right-aligned compact codes. */
-@inline export function encodeFourFloats(values: v128, format: FloatFormat, saturate: bool): v128 {
+/** Encode four FP32 lanes as right-aligned compact codes. Set finite only for proven finite lanes. */
+@inline export function encodeFourFloats(values: v128, format: FloatFormat, saturate: bool, finite: bool = false): v128 {
   switch (format) {
-    case FloatFormat.E2M1: return encodeMiniFloats(values, 2, 1, 1, 0, true);
-    case FloatFormat.E2M3: return encodeMiniFloats(values, 2, 3, 1, 0, true);
-    case FloatFormat.E3M2: return encodeMiniFloats(values, 3, 2, 3, 0, true);
-    case FloatFormat.E4M3FN: return encodeMiniFloats(values, 4, 3, 7, 1, saturate);
-    case FloatFormat.E5M2: return encodeMiniFloats(values, 5, 2, 15, 2, saturate);
+    case FloatFormat.E2M1: return encodeMiniFloats(values, 2, 1, 1, 0, true, finite);
+    case FloatFormat.E2M3: return encodeMiniFloats(values, 2, 3, 1, 0, true, finite);
+    case FloatFormat.E3M2: return encodeMiniFloats(values, 3, 2, 3, 0, true, finite);
+    case FloatFormat.E4M3FN: return encodeMiniFloats(values, 4, 3, 7, 1, saturate, finite);
+    case FloatFormat.E5M2: return encodeMiniFloats(values, 5, 2, 15, 2, saturate, finite);
     default: return encodeHalfVector(values);
   }
 }

@@ -106,10 +106,12 @@ export function mxBlockBytes(format: FloatFormat): usize {
 
 @inline function encodeSixteen(dst: usize, a: v128, b: v128, c: v128, d: v128, factor: v128,
   format: FloatFormat): void {
-  storeCompactSixteen(dst, encodeFourFloats(f32x4.mul(a, factor), format, true),
-    encodeFourFloats(f32x4.mul(b, factor), format, true),
-    encodeFourFloats(f32x4.mul(c, factor), format, true),
-    encodeFourFloats(f32x4.mul(d, factor), format, true), floatBits(format));
+  // The caller has checked every source lane and chosen a scale that bounds
+  // the scaled magnitudes below the next compact binade.
+  storeCompactSixteen(dst, encodeFourFloats(f32x4.mul(a, factor), format, true, true),
+    encodeFourFloats(f32x4.mul(b, factor), format, true, true),
+    encodeFourFloats(f32x4.mul(c, factor), format, true, true),
+    encodeFourFloats(f32x4.mul(d, factor), format, true, true), floatBits(format));
 }
 
 @inline function encodeVectorBlock(dst: usize, scales: usize, src: usize, format: FloatFormat,
