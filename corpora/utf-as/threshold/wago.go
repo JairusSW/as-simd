@@ -164,7 +164,7 @@ func main() {
 		if !encodeOnly {
 			measure(out, variants, in.name, decode, order, revision)
 		}
-		if batch == "1" || encodeOnly {
+		if batch == "1" || encodeOnly || swarBMP {
 			encode := conversion{littleEndian, in.input, len(units), len(in.input), "encodeBatch", "UTF-16 to UTF-8"}
 			measure(out, variants, in.name, encode, order, revision)
 		}

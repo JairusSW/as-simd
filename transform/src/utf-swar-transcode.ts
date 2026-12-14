@@ -159,7 +159,9 @@ function decodeDispatch(): void {
 }
 
 function encodeDispatch(): void {
-  if ((w0 & 0xf800) != 0 && len <= 0x3fffffff) {
+  const firstClass = <u32>w0 & 0xf800;
+  if (firstClass != 0 && firstClass != 0xd800 && len <= 0x3fffffff &&
+      !__asSimdUtfEmptyHalfword(w0 & 0xf800f800f800f800)) {
     const units = __asSimdUtfEncodeTriplets(base, len - i, out, w0, w1);
     if (units != 0) {
       i += units;
