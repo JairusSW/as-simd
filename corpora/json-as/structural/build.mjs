@@ -8,8 +8,10 @@ import { jsonStructuralWordHelpers } from "../../../transform/lib/json-structura
 
 const [arch, stage] = process.argv.slice(2);
 const childStage = stage === "prefix" || stage === "prefix-select";
+const wagoWords = stage === "words-wago";
 assert.ok(["arm64", "x64"].includes(arch));
 const out = resolve("build/json-structural");
+const modules = out + (childStage ? "/prefix/" : wagoWords ? "/wago-qualified/" : "/") + arch;
 const root = resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const upstream = out + "/upstream";
 const revision = "05a114f0f7223ee59513ea6c56a856933496fa58";
@@ -60,6 +62,7 @@ execFileSync(resolve("node_modules/.bin/asc"), [
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "words-packed", "default-words"] :
   stage === "words-packed" ? ["plain", "words", "words-packed", "default-words"] :
+  wagoWords ? ["plain", "words", "words-packed"] :
   stage === "depth" ? ["plain", "auto-bits", "auto-depth"] :
   stage === "half" ? ["plain", "shipping", "auto-half"] :
   stage === "half-tail" ? ["plain", "shipping", "auto-half-tail", "default"] :
@@ -92,9 +95,9 @@ try {
     writeFileSync(path, handMode ?
       original.slice(0, begin) + body + original.slice(end) + "\n" + hand + (oneSubtract ? "\n" + subtract : "") :
       original);
-    const common = mode === "plain" || noSimd && !wordDefault;
-    for (const engine of common ? ["v8"] : ["v8", "jsc", "wago"]) {
-      const dir = out + (childStage ? "/prefix/" : "/") + arch + "/" + engine;
+    const common = !wagoWords && (mode === "plain" || noSimd && !wordDefault);
+    for (const engine of wagoWords ? ["wago"] : common ? ["v8"] : ["v8", "jsc", "wago"]) {
+      const dir = modules + "/" + engine;
       const previous = arch === "arm64" ? engine === "wago" ? "sparse" : "bits" : "0";
       const wideDefault = arch === "arm64" ? engine === "wago" ? "sparse" : "late" : "0";
       const maskSchedule = stage === "late-events" && mode === "default" ? previous :
@@ -117,7 +120,6 @@ try {
     }
     if (common) {
       for (const engine of ["jsc", "wago"]) {
-        const modules = out + (childStage ? "/prefix/" : "/") + arch;
         mkdirSync(modules + "/" + engine, { recursive: true });
         copyFileSync(modules + "/v8/" + mode + ".wasm", modules + "/" + engine + "/" + mode + ".wasm");
       }
@@ -133,8 +135,8 @@ if (stage === "words" || stage === "words-packed") {
   assert.deepEqual(readFileSync(`${dir}/default-words.wasm`), readFileSync(`${dir}/${expected}.wasm`),
     `${arch}/v8 must select ${expected} by default when SIMD is unavailable`);
 }
-if (stage === "words-packed") {
-  const dir = out + "/" + arch + "/v8";
+if (stage === "words-packed" || wagoWords) {
+  const dir = modules + (wagoWords ? "/wago" : "/v8");
   const multiplies = ["words", "words-packed"].map(profile => {
     const path = dir + "/" + profile + ".wasm";
     execFileSync("wasm-tools", ["validate", "--features", "all,-simd,-relaxed-simd", path]);

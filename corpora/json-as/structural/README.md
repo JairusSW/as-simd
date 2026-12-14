@@ -264,6 +264,10 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON class packing' -- \
 node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/packed-word-rates"
 ```
 
+Use the `words-wago` sweep to compile both scalar profiles with the
+Wago hint. It writes the modules under `wago-qualified/$arch/wago`
+and measures only Wago. Use a separate results directory for this sweep.
+
 ## Sparse bracket windows
 
 The `empty` experiment computes the final quote parity with one word

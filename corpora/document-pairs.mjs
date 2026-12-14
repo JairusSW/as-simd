@@ -6,6 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 export function reportDocumentPairs({
   arch, inputDir, results, modes, baselineProfile, kernel, modulePath, jsName,
+  jsEngines = ["v8", "jsc"],
   fixture = name => ({ file: name + ".utf16le", kernel, work: bytes => bytes.length }),
 }) {
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -58,7 +59,7 @@ export function reportDocumentPairs({
       return [profile, rate(1e9, ...samples)];
     }));
     for (const [profile, value] of Object.entries(wago)) emit("wago", profile, wago[baselineProfile], value);
-    for (const engine of ["v8", "jsc"]) {
+    for (const engine of jsEngines) {
       for (const profile of modes.filter(mode => mode !== baselineProfile)) {
         const names = [moduleHash(baselineProfile, engine), moduleHash(profile, engine)];
         const pair = ["forward", "reverse"].map((order, i) => {

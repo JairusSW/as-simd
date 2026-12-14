@@ -73,6 +73,11 @@ case "${JSON_STRUCTURAL_SWEEP:-default}" in
     trials="plain words-packed"
     suite=json-structural-words-packed
     ;;
+  words-wago)
+    root="build/json-structural/wago-qualified/$arch"
+    trials=""
+    suite=json-structural-words-packed
+    ;;
   *) exit 2 ;;
 esac
 input_file() {
@@ -82,21 +87,23 @@ input_file() {
   esac
 }
 mkdir -p "$out"
-for order in forward reverse; do
-  for fixture in $fixtures; do
-    input=$(input_file "$fixture")
-    for runtime in node bun; do
-      case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
-      for mode in $trials; do
-        control="$root/$engine/$control_mode.wasm"
-        trial="$root/$engine/$mode.wasm"
-        if [ "$order" = forward ]; then set -- "$control" "$trial"
-        else set -- "$trial" "$control"; fi
-        "$runtime" corpora/json-as/structural/run.mjs "$input" "$@" > "$out/$engine-$fixture-$mode-$order.jsonl"
+if [ -n "$trials" ]; then
+  for order in forward reverse; do
+    for fixture in $fixtures; do
+      input=$(input_file "$fixture")
+      for runtime in node bun; do
+        case "$runtime" in node) engine=v8;; bun) engine=jsc;; esac
+        for mode in $trials; do
+          control="$root/$engine/$control_mode.wasm"
+          trial="$root/$engine/$mode.wasm"
+          if [ "$order" = forward ]; then set -- "$control" "$trial"
+          else set -- "$trial" "$control"; fi
+          "$runtime" corpora/json-as/structural/run.mjs "$input" "$@" > "$out/$engine-$fixture-$mode-$order.jsonl"
+        done
       done
     done
   done
-done
+fi
 for order in forward reverse; do
   case "$suite" in
     json-structural-late-events|json-structural-half|json-structural-half-tail|json-structural-prefix*)
