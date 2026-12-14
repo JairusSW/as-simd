@@ -1,0 +1,15 @@
+{"arch":"arm64","input":"brackets","size":260458,"engine":"wago","profile":"words","baseline":1914.7869810079287,"rate":1914.7869810079287}
+{"arch":"arm64","input":"brackets","size":260458,"engine":"wago","profile":"plain","baseline":1914.7869810079287,"rate":5211.544162665984}
+{"arch":"arm64","input":"brackets","size":260458,"engine":"wago","profile":"words-packed","baseline":1914.7869810079287,"rate":2057.290625977517}
+{"arch":"arm64","input":"canada","size":4180468,"engine":"wago","profile":"words","baseline":2381.9732919639173,"rate":2381.9732919639173}
+{"arch":"arm64","input":"canada","size":4180468,"engine":"wago","profile":"plain","baseline":2381.9732919639173,"rate":10946.125763296934}
+{"arch":"arm64","input":"canada","size":4180468,"engine":"wago","profile":"words-packed","baseline":2381.9732919639173,"rate":2547.056588952365}
+{"arch":"arm64","input":"citm_catalog","size":1000250,"engine":"wago","profile":"words","baseline":2239.6586074972097,"rate":2239.6586074972097}
+{"arch":"arm64","input":"citm_catalog","size":1000250,"engine":"wago","profile":"plain","baseline":2239.6586074972097,"rate":7931.67227676511}
+{"arch":"arm64","input":"citm_catalog","size":1000250,"engine":"wago","profile":"words-packed","baseline":2239.6586074972097,"rate":2349.4808984180736}
+{"arch":"arm64","input":"escapes","size":196882,"engine":"wago","profile":"words","baseline":2071.1089629317826,"rate":2071.1089629317826}
+{"arch":"arm64","input":"escapes","size":196882,"engine":"wago","profile":"plain","baseline":2071.1089629317826,"rate":5068.527438101732}
+{"arch":"arm64","input":"escapes","size":196882,"engine":"wago","profile":"words-packed","baseline":2071.1089629317826,"rate":2130.113778178119}
+{"arch":"arm64","input":"twitter","size":806636,"engine":"wago","profile":"words","baseline":2262.614763156102,"rate":2262.614763156102}
+{"arch":"arm64","input":"twitter","size":806636,"engine":"wago","profile":"plain","baseline":2262.614763156102,"rate":12458.63337718053}
+{"arch":"arm64","input":"twitter","size":806636,"engine":"wago","profile":"words-packed","baseline":2262.614763156102,"rate":2383.4261006505562}

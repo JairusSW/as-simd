@@ -266,7 +266,15 @@ node corpora/json-as/structural/report.mjs "$arch" "$out/input" "$out/packed-wor
 
 Use the `words-wago` sweep to compile both scalar profiles with the
 Wago hint. It writes the modules under `wago-qualified/$arch/wago`
-and measures only Wago. Use a separate results directory for this sweep.
+and measures only Wago. With Wago-specific code generation, packed
+gathering improved all five fixtures in both execution orders. Combined
+gains were 2.8–7.4%. Twitter reached 2,383 MiB/s, up from 2,263 MiB/s.
+ARM64 Wago now selects packed gathering in optimized SIMD-free builds.
+The rebuilt default matched the timed module byte for byte, and replay
+verified all 15 throughput rows. The host was on AC with background
+virtualization and Docker activity.
+[Wago rates](results/arm64-packed-words-wago.jsonl),
+[raw samples, transform revision, and host snapshots](results/arm64-packed-words-wago.tar.gz).
 
 ## Sparse bracket windows
 

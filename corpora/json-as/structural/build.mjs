@@ -62,7 +62,7 @@ execFileSync(resolve("node_modules/.bin/asc"), [
 ], { stdio: "inherit", env });
 const profiles = stage === "words" ? ["words", "words-packed", "default-words"] :
   stage === "words-packed" ? ["plain", "words", "words-packed", "default-words"] :
-  wagoWords ? ["plain", "words", "words-packed"] :
+  wagoWords ? ["plain", "words", "words-packed", "default-words"] :
   stage === "depth" ? ["plain", "auto-bits", "auto-depth"] :
   stage === "half" ? ["plain", "shipping", "auto-half"] :
   stage === "half-tail" ? ["plain", "shipping", "auto-half-tail", "default"] :
@@ -129,11 +129,12 @@ try {
   writeFileSync(dispatcherPath, originalDispatcher);
   writeFileSync(path, original);
 }
-if (stage === "words" || stage === "words-packed") {
-  const dir = `${out}/${arch}/v8`;
+if (stage === "words" || stage === "words-packed" || wagoWords) {
+  const engine = wagoWords ? "wago" : "v8";
+  const dir = `${modules}/${engine}`;
   const expected = arch === "arm64" ? "words-packed" : "words";
   assert.deepEqual(readFileSync(`${dir}/default-words.wasm`), readFileSync(`${dir}/${expected}.wasm`),
-    `${arch}/v8 must select ${expected} by default when SIMD is unavailable`);
+    `${arch}/${engine} must select ${expected} by default when SIMD is unavailable`);
 }
 if (stage === "words-packed" || wagoWords) {
   const dir = modules + (wagoWords ? "/wago" : "/v8");
