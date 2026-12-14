@@ -320,10 +320,10 @@ a VM active. [Raw samples and host snapshot](word-group-results/arm64-batch.tar.
 The build checks every byte position across two 64-byte groups,
 the maximum byte value at every tail position, wrapping seeded
 states, independent inflation, and overlap and trap behavior.
-The ARM64 V8, JavaScriptCore, and Wago defaults select the
-64-byte arithmetic. Set `AS_SIMD_ADLER_WORD_GROUP=defer16`
-to select the prior V8 and Wago arithmetic, or `16` for the prior
-JavaScriptCore schedule.
+The ARM64 V8 and JavaScriptCore defaults select the 64-byte arithmetic.
+Set `AS_SIMD_ADLER_WORD_GROUP=defer64` to reproduce it on Wago,
+`defer16` to select the earlier V8 and Wago arithmetic, or `16` for
+the earlier JavaScriptCore schedule.
 
 ```sh
 npm run build:transform
@@ -339,6 +339,53 @@ node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/result
 
 To replay the capture, extract the archive into `"$out"` after
 building the modules and run the reporter on the extracted results.
+
+## Packed reductions for 128 bytes
+
+`AS_SIMD_ADLER_WORD_GROUP=defer128` keeps two independent 64-byte
+banks during the load and copy phase. The packed prior sums account
+for the higher weights of earlier bytes. Their maximum combined
+column is 61,200, so the compiler widens after merging the banks and
+before scaling the correction. The byte sum and the local weighted
+sum share two 64-bit multiplies. The loop retains 64-, 16-, and
+eight-byte paths and the ordinary byte tail for shorter spans.
+
+The tests compare complete streams with Node zlib, including all-255
+input, wrapping seeds, chunk boundaries, overlaps, and writes before
+traps. The Wago runner compares the full encoder output and the
+read-only checksum. Every SIMD-free build passes validation with SIMD
+disabled.
+
+The ARM64 Wago profile now selects this schedule automatically in
+SIMD-free builds. The V8 and JavaScriptCore defaults keep the 64-byte
+schedule. The table gives 1 MiB rates in MiB/s on M4 Max. Ratios use
+paired sample medians against the 64-byte SIMD-free control.
+
+| Runtime | 128-byte zlib encoder | vs. 64-byte | 128-byte Adler scan | vs. 64-byte |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 17,342 | 1.01× | 20,125 | 1.06× |
+| JavaScriptCore | 12,459 | 0.70× | 16,493 | 0.84× |
+| Wago | 11,810 | 1.14× | 14,843 | 1.17× |
+
+Wago gained about 3% on both workloads at 1 KiB and 15–16% at
+64 KiB. Its tuned native SIMD modules reached 17,313 MiB/s for the
+encoder and 19,935 MiB/s for the scan at 1 MiB. V8's 1 KiB encoder
+reached 0.96× the 64-byte control. JavaScriptCore's 128-byte profile
+slowed down at every size. The host ran on AC power with background VM
+and desktop activity. The default builds reproduced the selected
+measured modules byte for byte.
+[Raw samples and module hashes](wide-word-results/arm64.tar.gz).
+
+```sh
+npm run build:transform
+out=build/adler-word-wide
+sh corpora/zlib/build-word-groups.sh arm64 adler-word-wide
+sh corpora/json-as/digit-runs/build-wago.sh "$out/runner" corpora/stream-order/wago.go
+export AS_SIMD_HALFWORD_SUITE=adler-word-wide
+python3 ~/benchmark-lock.py --wait --planned-minutes 5 --owner 'as-simd: 128-byte SIMD-free Adler schedules' -- \
+  sh corpora/dot/measure-halfword.sh arm64 build/twitter.min.json "$out/results" "$out/runner/wago" 1024 65536 1048576
+node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out/results"
+```
 
 ## Fusing a bulk copy with the packed checksum
 
@@ -420,7 +467,7 @@ JavaScriptCore. Wago measured the complete profile set in both orders.
 
 Wago issues two adjacent loads and stores before their packed
 arithmetic. V8 and JavaScriptCore copy each word as it is loaded.
-Default builds reproduce the selected benchmark modules byte for byte.
+The defaults at the measured revision reproduce its modules byte for byte.
 The capture includes 1 KiB, 64 KiB, and 1 MiB. Each selected variant
 improved in both orders at all three sizes. At 64 KiB, JavaScriptCore's
 previous path varied across the pairs. Its direct comparison with the
