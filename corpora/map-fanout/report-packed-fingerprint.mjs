@@ -5,12 +5,14 @@ import { readFileSync } from "node:fs";
 const meter = process.argv.includes("--meter");
 const monitor = process.argv.includes("--monitor");
 const words = process.argv.includes("--quantize-words");
+const wordMeter = process.argv.includes("--word-meter");
 const root = process.argv.slice(2).find(arg => !arg.startsWith("--")) ??
-  (words ? "build/quantize-words" : monitor ? "build/packed-monitor" : meter ? "build/packed-meter" : "build/packed-fingerprint");
-const alternatives = words ? ["native", "polyfill"] : monitor ? ["vectors", "staged", "words2"]
+  (wordMeter ? "build/quantize-word-meter" : words ? "build/quantize-words" : monitor ? "build/packed-monitor"
+    : meter ? "build/packed-meter" : "build/packed-fingerprint");
+const alternatives = wordMeter ? ["native", "popcnt", "pair"] : words ? ["native", "polyfill"] : monitor ? ["vectors", "staged", "words2"]
   : meter ? ["direct", "pack", "split"] : ["vectors", "words2", "words4"];
 const profiles = ["plain", "control", "hand", ...alternatives];
-const kernels = words ? ["audioPCM16", "lumaBytes", "depthU16"] : monitor ? ["pcmMonitor", "lumaMonitor"]
+const kernels = wordMeter ? ["pcmWordMeter", "lumaWordMeter"] : words ? ["audioPCM16", "lumaBytes", "depthU16"] : monitor ? ["pcmMonitor", "lumaMonitor"]
   : meter ? ["pcmMeter", "lumaMeter"] : ["pcmFingerprint", "pixelFingerprint"];
 const orders = ["forward", "reverse"];
 const read = path => readFileSync(`${root}/${path}`);
@@ -22,7 +24,7 @@ const median = samples => {
   assert.ok(samples.every(n => Number.isFinite(n) && n > 0));
   return samples.toSorted((a, b) => a - b)[4];
 };
-for (const size of words ? [65536, 1048576] : [1024, 65536, 1048576]) {
+for (const size of words || wordMeter ? [65536, 1048576] : [1024, 65536, 1048576]) {
   for (const [runtime, dir, engine] of [["node", "v8", "V8"], ["bun", "jsc", "JavaScriptCore"], ["wago", "wago", "Wago"]]) {
     const hashes = Object.fromEntries([...profiles, "auto"].map(name => [name, digest(`${dir}/${name}.wasm`)]));
     for (const profile of profiles) {

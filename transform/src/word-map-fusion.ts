@@ -11,6 +11,7 @@ import { wordLaneRead } from "./word-scalar-reads.js";
 import type { WordHelper } from "./word-helpers.js";
 
 export type WordMapLoad = { argument: number; step: number; word: string };
+export type PackedMapLoad = { argument: number; offset: number };
 export type WordMapStore = {
   types: string[];
   steps: string[];
@@ -18,6 +19,7 @@ export type WordMapStore = {
   store: string;
   result: string;
   signedSaturation: boolean;
+  packedLoads?: PackedMapLoad[];
 };
 
 function name(expr: Expression | null): string | undefined {
@@ -37,14 +39,26 @@ function scalarLiteral(expr: Expression): boolean {
   return expr instanceof IntegerLiteralExpression || expr instanceof FloatLiteralExpression;
 }
 
-export function wordMapOffset(expr: Expression | null | undefined, index?: string): boolean {
-  if (!(expr instanceof BinaryExpression) || expr.operator !== Token.LessThan_LessThan || !literal(expr.right, 4))
+export function wordMapOffset(expr: Expression | null | undefined, index?: string, shift = 4): boolean {
+  if (!(expr instanceof BinaryExpression) || expr.operator !== Token.LessThan_LessThan || !literal(expr.right, shift))
     return false;
   const cast = expr.left;
   if (!(cast instanceof CallExpression) || name(cast.expression) !== "usize" ||
       cast.typeArguments?.length || cast.args.length !== 1) return false;
   const cursor = name(cast.args[0]);
   return cursor !== undefined && (index === undefined || cursor === index);
+}
+
+function shiftedPointer(expr: Expression, index: string, shift: number, pointers: ReadonlySet<string>, offset?: string) {
+  if (!(expr instanceof BinaryExpression) || expr.operator !== Token.Plus) return;
+  for (const [base, part] of [[expr.left, expr.right], [expr.right, expr.left]]) {
+    let delta = part;
+    while (delta instanceof ParenthesizedExpression) delta = delta.expression;
+    const p = name(base);
+    if (p && pointers.has(p) && (wordMapOffset(delta, index, shift) || offset !== undefined && name(delta) === offset))
+      return p;
+  }
+  return undefined;
 }
 
 export function wordFor(loop: Statement) {
@@ -63,10 +77,12 @@ export function wordFor(loop: Statement) {
 }
 
 function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: ReadonlySet<string>,
-  stores: ReadonlyMap<CallExpression, WordMapStore>) {
+  stores: ReadonlyMap<CallExpression, WordMapStore>, packedBounds = bounds) {
   const form = wordFor(loop);
-  if (!form || !bounds.has(form.blocks) || form.blocks === form.i || form.statements.length !== 2) return;
-  const { i, blocks, statements: [offset, statement] } = form;
+  if (!form || form.blocks === form.i || form.statements.length < 2 ||
+      form.statements.length > 3) return;
+  const { i, blocks, statements } = form;
+  const offset = statements[0], statement = statements[statements.length - 1];
   const declaration = oneDeclaration(offset);
   if (!declaration || !(declaration.flags & CommonFlags.Const) || !wordMapOffset(declaration.initializer, i)) return;
   const pointer = (expr: Expression) => {
@@ -78,12 +94,27 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
   const call = statement instanceof ExpressionStatement ? statement.expression : undefined;
   if (!(call instanceof CallExpression)) return;
   const store = stores.get(call);
-  if (!store) return;
+  if (!store || !(store.packedLoads ? packedBounds : bounds).has(form.blocks)) return;
   const dst = pointer(call.args[0]);
   if (!dst) return;
   const scalars: Expression[] = [];
   const sources = new Map<number, string>();
   const loadArguments = new Set(store.loads.map(load => load.argument));
+  const packed = store.packedLoads;
+  let inputShift = 4;
+  let inputOffset: string | undefined;
+  if (packed) {
+    inputShift = packed.length === 2 ? 5 : packed.length === 4 ? 6 : 0;
+    if (!inputShift || packed.some((load, i) => load.offset !== i * 16)) return;
+    for (const load of packed) loadArguments.add(load.argument);
+  }
+  if (statements.length === 3) {
+    const source = oneDeclaration(statements[1]);
+    if (!packed || !source || !(source.flags & CommonFlags.Const) ||
+        !wordMapOffset(source.initializer, i, inputShift) || source.name.text === declaration.name.text ||
+        pointers.has(source.name.text)) return;
+    inputOffset = source.name.text;
+  }
   for (let arg = 1; arg < call.args.length; arg++) {
     const expr = call.args[arg];
     if (!loadArguments.has(arg)) {
@@ -91,14 +122,16 @@ function mapLoop(loop: Statement, pointers: ReadonlySet<string>, bounds: Readonl
       scalars.push(expr);
       continue;
     }
-    const src = pointer(expr);
+    const src = packed ? shiftedPointer(expr, i, inputShift, pointers, inputOffset) : pointer(expr);
     if (!src) return;
     sources.set(arg, src);
   }
-  return { blocks, dst, store, sources, scalars };
+  if (packed && new Set(sources.values()).size !== 1) return;
+  return { blocks, dst, store, sources, scalars, inputShift };
 }
 
-type MapCount = { blocks: string; pointer: string; total: string; mask?: string };
+type LaneCount = { width: 8 | 16; equal: boolean; absolute: boolean; bound: string };
+type MapCount = { blocks: string; pointer: string; total: string; mask?: string; lanes?: LaneCount };
 
 function wordCall(expr: Expression | null, ns: string, method: string, args: number): CallExpression | undefined {
   if (expr instanceof CallExpression && !expr.typeArguments?.length && expr.args.length === args &&
@@ -126,9 +159,38 @@ function wordPopulation(expr: Expression, parameter: string, injected: readonly 
   return lanes === 3;
 }
 
+function laneCount(expr: Expression, injected: readonly string[]) {
+  if (!(expr instanceof CallExpression) || name(expr.expression) !== "popcnt" || expr.args.length !== 1 ||
+      expr.typeArguments?.length) return;
+  for (const width of [8, 16] as const) {
+    const ns = width === 8 ? "i8x16" : "i16x8";
+    if (!injected.includes(ns)) continue;
+    const mask = wordCall(expr.args[0], ns, "bitmask", 1);
+    if (!mask) continue;
+    const eq = wordCall(mask.args[0], ns, "eq", 2);
+    const predicate = eq ?? wordCall(mask.args[0], ns, "gt_u", 2);
+    if (!predicate) continue;
+    const left = eq && wordCall(predicate.args[0], ns, "splat", 1);
+    const splat = left || wordCall(predicate.args[1], ns, "splat", 1);
+    let bound = splat?.args[0];
+    const negative = bound instanceof UnaryPrefixExpression && bound.operator === Token.Minus;
+    if (negative && bound instanceof UnaryPrefixExpression) bound = bound.operand;
+    if (!(bound instanceof IntegerLiteralExpression)) continue;
+    const value = i64_to_f64(bound.value) * (negative ? -1 : 1);
+    if (!Number.isSafeInteger(value) || Math.abs(value) > 65535) continue;
+    const bits = BigInt(width);
+    const broadcast = BigInt.asUintN(width, BigInt(value)) * (0xffffffffffffffffn / ((1n << bits) - 1n));
+    const operand = predicate.args[left ? 1 : 0];
+    const absolute = wordCall(operand, ns, "abs", 1);
+    return { input: absolute?.args[0] ?? operand,
+      lanes: { width, equal: !!eq, absolute: !!absolute, bound: `0x${broadcast.toString(16)}` } };
+  }
+  return undefined;
+}
+
 /** Capture the original count loop before portable vector lowering changes its calls. */
 export function wordMapCounts(fn: FunctionDeclaration, injected: readonly string[],
-  helpers: ReadonlyMap<string, WordHelper>, bindings: ReadonlySet<string>): Map<Statement, MapCount> {
+  helpers: ReadonlyMap<string, WordHelper>, bindings: ReadonlySet<string>, packedCounts: boolean): Map<Statement, MapCount> {
   const counts = new Map<Statement, MapCount>();
   if (!(fn.body instanceof BlockStatement) || !injected.includes("v128")) return counts;
   for (const loop of fn.body.statements) {
@@ -148,20 +210,30 @@ export function wordMapCounts(fn: FunctionDeclaration, injected: readonly string
     const total = name(update.left);
     if (!total || total === form.i || total === offset || total === value?.name.text) continue;
     let input: Expression | null;
+    let lanes: LaneCount | undefined;
     if (value) {
-      if (!(value.flags & CommonFlags.Const) || !wordPopulation(update.right, value.name.text, injected)) continue;
+      if (!(value.flags & CommonFlags.Const)) continue;
+      const predicate = packedCounts && !bindings.has("popcnt") ? laneCount(update.right, injected) : undefined;
+      if (predicate && name(predicate.input) === value.name.text) lanes = predicate.lanes;
+      else if (!wordPopulation(update.right, value.name.text, injected)) continue;
       input = value.initializer;
     } else {
       const call = update.right;
       if (!(call instanceof CallExpression) || call.args.length !== 1 || call.typeArguments?.length) continue;
       const target = name(call.expression);
       const helper = target && !bindings.has(target) ? helpers.get(target) : undefined;
-      if (!helper || helper.params.length !== 1 || helper.writes.length ||
-          !wordPopulation(helper.result, helper.params[0], injected)) continue;
-      input = call.args[0];
+      const predicate = packedCounts && !bindings.has("popcnt") ? laneCount(call, injected) : undefined;
+      if (predicate) {
+        input = predicate.input;
+        lanes = predicate.lanes;
+      } else {
+        if (!helper || helper.params.length !== 1 || helper.writes.length ||
+            !wordPopulation(helper.result, helper.params[0], injected)) continue;
+        input = call.args[0];
+      }
     }
     let mask: string | undefined;
-    const and = injected.includes("i8x16") && wordCall(input, "v128", "and", 2);
+    const and = !lanes && injected.includes("i8x16") && wordCall(input, "v128", "and", 2);
     if (and) {
       const left = wordCall(and.args[0], "i8x16", "splat", 1);
       const splat = left ?? wordCall(and.args[1], "i8x16", "splat", 1);
@@ -183,7 +255,7 @@ export function wordMapCounts(fn: FunctionDeclaration, injected: readonly string
     const pointer = isOffset(address.right) ? name(address.left) :
       isOffset(address.left) ? name(address.right) : undefined;
     if (pointer && pointer !== form.i && pointer !== offset && pointer !== value?.name.text)
-      counts.set(loop, { blocks: form.blocks, pointer, total, mask });
+      counts.set(loop, { blocks: form.blocks, pointer, total, mask, lanes });
   }
   return counts;
 }
@@ -199,24 +271,34 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
   const avoidLongSaturation = process.env["AS_SIMD_WORD_MAP_FUSION"] === undefined && simdTarget() === "arm64" &&
     (engine === "v8" || engine === "jsc");
   // Pointer and count parameters must resolve to the original definitions.
+  const localDefinitions = new Map<string, number>();
   walk(fn.body, node => {
     if (node instanceof VariableDeclaration) {
       pointers.delete(node.name.text);
       bounds.delete(node.name.text);
+      localDefinitions.set(node.name.text, (localDefinitions.get(node.name.text) ?? 0) + 1);
     }
   });
+  const packedBounds = new Set(bounds);
   const body = fn.body.statements;
   let fusedCount = false;
   for (let index = 0; index + 1 < body.length; index++) {
-    const first = mapLoop(body[index], pointers, bounds, stores);
+    const local = oneDeclaration(body[index]);
+    const init = local?.initializer;
+    if (local && init instanceof BinaryExpression && local.flags & CommonFlags.Const &&
+        (!local.type || simpleType(local.type, "u32")) && localDefinitions.get(local.name.text) === 1 &&
+        init.operator === Token.GreaterThan_GreaterThan && bounds.has(name(init.left) ?? "") &&
+        (literal(init.right, 1) || literal(init.right, 2))) packedBounds.add(local.name.text);
+    const first = mapLoop(body[index], pointers, bounds, stores, packedBounds);
     if (!first) continue;
+    const packed = first.store.packedLoads;
     const inputs = new Set(first.sources.values());
     const stages = [first];
     const outputs = new Set([first.dst]);
     const forwarded = new Set<string>();
-    for (let i = index + 1; joinMaps && i < body.length && stages.length < 4; i++) {
+    for (let i = index + 1; !packed && joinMaps && i < body.length && stages.length < 4; i++) {
       const next = mapLoop(body[i], pointers, bounds, stores);
-      if (!next || next.blocks !== first.blocks || (inputs.has(next.dst) && !outputs.has(next.dst))) break;
+      if (!next || next.store.packedLoads || next.blocks !== first.blocks || (inputs.has(next.dst) && !outputs.has(next.dst))) break;
       const sources = [...next.sources.values()];
       if (!sources.some(src => inputs.has(src) || outputs.has(src))) break;
       for (const src of sources) {
@@ -229,7 +311,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     const following = index + stages.length;
     const candidate = counts?.get(body[following + 1]);
     const seed = candidate && oneDeclaration(body[following]);
-    const count = candidate && seed?.name.text === candidate.total &&
+    const count = candidate && (!candidate.lanes || packed) && seed?.name.text === candidate.total &&
       seed.flags & CommonFlags.Let && simpleType(seed.type ?? undefined, "u32") &&
       seed.initializer instanceof IntegerLiteralExpression && candidate.blocks === first.blocks &&
       outputs.has(candidate.pointer) ? candidate : undefined;
@@ -243,7 +325,8 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     }
     const tag = `${prefix}Map${definitions.length}`;
     const span = `${tag}Span`, limit = `${tag}Limit`, offset = `${tag}Offset`, i = `${tag}Index`;
-    const end = (pointer: string) => `u64(${pointer}) + ${span}`;
+    const end = (pointer: string) =>
+      `u64(${pointer}) + ${packed && inputs.has(pointer) ? `(${span} << ${first.inputShift - 4})` : span}`;
     const disjoint = (a: string, d: string) => `((${end(a)}) <= u64(${d}) || (${end(d)}) <= u64(${a}))`;
     const destinations = [...outputs];
     const checks = [...new Set([...inputs, ...destinations])].map(pointer => `(${end(pointer)}) <= ${limit}`);
@@ -253,7 +336,7 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
     });
     const cached = new Map([...inputs].map((src, n) => [src, `${tag}Input${n}`]));
     if (count) forwarded.add(count.pointer);
-    const externalLoads = new Map([...cached].map(([src, loc]) => [src,
+    const externalLoads = new Map((packed ? [] : [...cached]).map(([src, loc]) => [src,
       `const ${loc}Lo = ${prefix}.low(${src} + ${offset});\nconst ${loc}Hi = ${prefix}.high(${src} + ${offset});`]));
     const deferLoads = stages.length > 2 || forwarded.size > 0;
     const loads = deferLoads ? [] : [...externalLoads.values()];
@@ -299,6 +382,9 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
         if (src === undefined) {
           params.push(`${p}: ${map.store.types[arg]}`);
           args.push(scalar);
+        } else if (packed) {
+          params.push(`${p}: usize`);
+          args.push(`${src} + (${offset} << ${first.inputShift - 4})`);
         } else {
           const write = firstWrite.get(src);
           const loc = write !== undefined && write < stage ? produced.get(src)! : cached.get(src)!;
@@ -328,28 +414,61 @@ export function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallEx
       }
     }
     let countScratch = "", publish = "";
+    let meterBatch = false;
+    let clearBatch = "", flushBatch = "";
     if (count) {
       const output = produced.get(count.pointer)!;
       const masked = (word: string) => count.mask ? `${word} & u64(${count.mask})` : word;
       const last = `${tag}CountHi`, lo = `${tag}PopcountLo`, hi = `${tag}PopcountHi`;
-      countScratch = `let ${last}: u64 = 0; let ${lo}: u32 = 0; let ${hi}: u32 = 0;`;
-      calls.push(`${lo} += u32(popcnt<u64>(${masked(`${output}Lo`)}));
-        ${hi} += u32(popcnt<u64>(${masked(`${output}Hi`)}));
-        ${last} = ${masked(`${output}Hi`)};`);
-      publish = `${count.total} += ${lo} + ${hi};
-        ${prefix}.remember(${last});`;
+      const lanes = count.lanes;
+      const meter = process.env["AS_SIMD_WORD_PACKED_METER"];
+      countScratch = `let ${lo}: u32 = 0; let ${hi}: u32 = 0;`;
+      const popcount = (word: string) => lanes
+        ? `${prefix}.countUniformWord<u${lanes.width}, ${lanes.equal ? "bool" : "i32"}, ${lanes.absolute ? "bool" : "i32"}>(${word}, u64(${lanes.bound}))`
+        : `u32(popcnt<u64>(${masked(word)}))`;
+      if (lanes && meter !== "popcnt") {
+        meterBatch = meter !== "pair";
+        const type = "u" + lanes.width;
+        const pair = `${prefix}.meterPair<${type}, ${lanes.equal ? "bool" : "i32"}, ${lanes.absolute ? "bool" : "i32"}>(${output}Lo, ${output}Hi, u64(${lanes.bound}))`;
+        countScratch = `let ${lo}: u32 = 0;`;
+        if (meterBatch) {
+          const bins = `${tag}Bins`;
+          clearBatch = `let ${bins}: u64 = 0;`;
+          calls.push(`${bins} += ${pair};`);
+          flushBatch = `${lo} += ${prefix}.sumMeter<${type}, bool>(${bins});`;
+        } else calls.push(`${lo} += ${prefix}.sumMeter<${type}, i32>(${pair});`);
+        publish = `${count.total} += ${lo};`;
+      } else {
+        calls.push(`${lo} += ${popcount(`${output}Lo`)}; ${hi} += ${popcount(`${output}Hi`)};`);
+        publish = `${count.total} += ${lo} + ${hi};`;
+      }
+      if (!lanes) {
+        countScratch += ` let ${last}: u64 = 0;`;
+        calls.push(`${last} = ${masked(`${output}Hi`)};`);
+        publish += `${prefix}.remember(${last});`;
+      }
     }
+    const iteration = `
+      const ${offset} = usize(${i}) << 4;
+      ${loads.join("\n")}
+      ${results.join("\n")}
+      ${calls.join("\n")}
+    `;
+    const loop = meterBatch ? `
+      let ${i}: u32 = 0;
+      while (${i} < ${first.blocks}) {
+        const ${tag}Stop = ${first.blocks} - ${i} < 64 ? ${first.blocks} : ${i} + 64;
+        ${clearBatch}
+        for (; ${i} < ${tag}Stop; ${i}++) { ${iteration} }
+        ${flushBatch}
+      }
+    ` : `for (let ${i}: u32 = 0; ${i} < ${first.blocks}; ${i}++) { ${iteration} }`;
     const wrapper = parse(`{
       const ${span} = u64(${first.blocks}) << 4;
       const ${limit} = u64(memory.size()) << 16;
       if (${checks.join(" && ")}) {
         ${countScratch}
-        for (let ${i}: u32 = 0; ${i} < ${first.blocks}; ${i}++) {
-          const ${offset} = usize(${i}) << 4;
-          ${loads.join("\n")}
-          ${results.join("\n")}
-          ${calls.join("\n")}
-        }
+        ${loop}
         ${publish}
       }
     }`) as BlockStatement;

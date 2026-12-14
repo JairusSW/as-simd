@@ -514,6 +514,41 @@ export namespace FloatOps {
   return unsignedGreaterFlags(x, bound, top);
 }
 
+@inline function meterFlags<T, Equal, Absolute>(word: u64, bound: u64): u64 {
+  if (sizeof<T>() == 2 && isBoolean<Absolute>() && !isBoolean<Equal>() && bound == 0x7ffe7ffe7ffe7ffe) {
+    // Positive full-scale samples have all low bits set. Negative
+    // full-scale samples have only the sign and optional low bit set.
+    const top: u64 = 0x8000800080008000;
+    const negative = ~((word & 0x7ffe7ffe7ffe7ffe) + ~top);
+    const positive = ~((~word & ~top) + ~top);
+    return ((negative & word) | (positive & ~word)) & top;
+  }
+  const value = isBoolean<Absolute>()
+    ? sizeof<T>() == 1 ? absoluteWord<i8>(word) : absoluteWord<i16>(word)
+    : word;
+  return isBoolean<Equal>() ? equalLaneFlags<T, i32>(value, bound) : uniformGreaterFlags<T, i32>(value, bound);
+}
+
+@inline export function countUniformWord<T, Equal, Absolute>(word: u64, bound: u64): u32 {
+  return u32(popcnt<u64>(meterFlags<T, Equal, Absolute>(word, bound)));
+}
+
+@inline export function meterPair<T, Equal, Absolute>(lo: u64, hi: u64, bound: u64): u64 {
+  const shift = sizeof<T>() == 1 ? 7 : 15;
+  return (meterFlags<T, Equal, Absolute>(lo, bound) >> shift) +
+    (meterFlags<T, Equal, Absolute>(hi, bound) >> shift);
+}
+
+@inline export function sumMeter<T, Batch>(counts: u64): u32 {
+  if (sizeof<T>() == 1) {
+    if (!isBoolean<Batch>()) return u32((counts * 0x0101010101010101) >> 56);
+    // A batch can have more than 255 hits. Widen the bytes before summing.
+    const lowBytes: u64 = 0x00ff00ff00ff00ff;
+    counts = (counts & lowBytes) + ((counts >> 8) & lowBytes);
+  }
+  return u32((counts * 0x0001000100010001) >> 48);
+}
+
 @inline export function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
   const result = expandLaneFlags<T>(uniformGreaterFlags<T, Reverse>(x, bound));
   return isBoolean<Invert>() ? ~result : result;

@@ -743,6 +743,9 @@ func main() {
 		case "float-formats-quantize-words":
 			profiles = []string{"plain", "native", "polyfill", "control", "hand", "auto"}
 			kernels = []string{"audioPCM16", "lumaBytes", "depthU16"}
+		case "float-formats-quantize-word-meter":
+			profiles = []string{"plain", "native", "control", "hand", "popcnt", "pair", "auto"}
+			kernels = []string{"pcmWordMeter", "lumaWordMeter"}
 		case "float-formats-bf16-encode":
 			profiles = []string{"scalar", "swar", "carry", "simd", "mixed", "shuffle"}
 			kernels = []string{"bf16Encode"}

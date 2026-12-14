@@ -5,6 +5,10 @@ export type WordMapLoad = {
     step: number;
     word: string;
 };
+export type PackedMapLoad = {
+    argument: number;
+    offset: number;
+};
 export type WordMapStore = {
     types: string[];
     steps: string[];
@@ -12,19 +16,27 @@ export type WordMapStore = {
     store: string;
     result: string;
     signedSaturation: boolean;
+    packedLoads?: PackedMapLoad[];
 };
-export declare function wordMapOffset(expr: Expression | null | undefined, index?: string): boolean;
+export declare function wordMapOffset(expr: Expression | null | undefined, index?: string, shift?: number): boolean;
 export declare function wordFor(loop: Statement): {
     i: string;
     blocks: string;
     statements: Statement[];
 } | undefined;
+type LaneCount = {
+    width: 8 | 16;
+    equal: boolean;
+    absolute: boolean;
+    bound: string;
+};
 type MapCount = {
     blocks: string;
     pointer: string;
     total: string;
     mask?: string;
+    lanes?: LaneCount;
 };
-export declare function wordMapCounts(fn: FunctionDeclaration, injected: readonly string[], helpers: ReadonlyMap<string, WordHelper>, bindings: ReadonlySet<string>): Map<Statement, MapCount>;
+export declare function wordMapCounts(fn: FunctionDeclaration, injected: readonly string[], helpers: ReadonlyMap<string, WordHelper>, bindings: ReadonlySet<string>, packedCounts: boolean): Map<Statement, MapCount>;
 export declare function fuseWordMaps(fn: FunctionDeclaration, stores: ReadonlyMap<CallExpression, WordMapStore>, prefix: string, definitions: string[], parse: (text: string) => Statement, counts?: ReadonlyMap<Statement, MapCount>, joinMaps?: boolean): boolean;
 export {};

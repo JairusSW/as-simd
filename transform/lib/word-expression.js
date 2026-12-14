@@ -626,6 +626,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
     const floatNarrow = allowStream && (process.env["AS_SIMD_WORD_FLOAT_NARROW"] ??
         (streamArm ? "1" : "0")) === "1";
+    const packedMeter = floatNarrow && countWordMaps === "private" && process.env["AS_SIMD_WORD_PACKED_METER"] !== "0";
     const extremaMode = process.env["AS_SIMD_WORD_HORIZONTAL_EXTREMA"] ?? (streamArm ? "direct32" : undefined);
     const floatDotOption = process.env["AS_SIMD_WORD_FLOAT_DOT"];
     const floatDotWidth = Number(floatDotOption);
@@ -752,6 +753,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const offset = i64_to_f64(expr.value);
         return offset >= 0 && offset <= 0xfffffff7 ? offset : undefined;
     };
+    const floatingArithmetic = hasFloatArithmetic(source.text);
+    const packedMeters = packedMeter && countWordMaps && floatingArithmetic
+        ? new Map(functions.map(fn => [fn, wordMapCounts(fn, injected, new Map(), new Set(), true)])) : undefined;
     const definitions = ["1", "direct", "pack", "factored", "factored-xor", "factored-wrap"].includes(byteCounts)
         ? lowerWordByteCounts(source, prefix, injected, byteCounts)
         : [];
@@ -764,7 +768,6 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const helperMode = process.env["AS_SIMD_WORD_HELPERS"];
     const floatMode = process.env["AS_SIMD_WORD_FLOAT_LANES"];
     const maxFloatOffset = 0xffffffff - 12;
-    const floatingArithmetic = hasFloatArithmetic(source.text);
     fuseStores &&= speedBuild;
     const populationHelpers = countWordMaps && speedBuild ? wordHelpers(source, ["u32"]) : undefined;
     const floatStreamHelpers = streamFloatBinary ? wordHelpers(source, ["v128"]) : undefined;
@@ -1105,7 +1108,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (scope && indexed && addressType(n.type ?? undefined))
                     pointers.set(name, [scope]);
                 if (scope && indexed && !n.type && (n.flags & 8) &&
-                    ((vectorHelpers && pointerInitializer(n.initializer)) || (inferMapOffsets && wordMapOffset(n.initializer)))) {
+                    ((vectorHelpers && pointerInitializer(n.initializer)) || (inferMapOffsets &&
+                        (wordMapOffset(n.initializer) || packedMeter &&
+                            (wordMapOffset(n.initializer, undefined, 5) || wordMapOffset(n.initializer, undefined, 6)))))) {
                     const bindings = inferredPointers.get(name);
                     if (bindings)
                         bindings.push(scope);
@@ -1253,7 +1258,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
         if ((streamUnary || streamFloatUnary || streamFloatBinary) && statement)
             streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0, pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, operation, call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement));
-        const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
+        const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
+        if (mapCounts)
+            for (const [loop, count] of packedMeters?.get(fn) ?? []) {
+                if (count.lanes && !seen.has("popcnt"))
+                    mapCounts.set(loop, count);
+            }
         const mapStores = fuseStores || mapCounts?.size ? new Map() : undefined;
         const useSlot = (local, call) => Node.createBinaryExpression(101, Node.createIdentifierExpression(slots.get(local), call.range), call, call.range);
         const rewrite = (node, previous, reuse, packed, pairInput, scalarFloats = tuneFloat || floatMode === "1", memoryMode = directFloatMemory) => {
@@ -1350,6 +1360,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const argTypes = store ? ["usize"] : [];
             const steps = [];
             let mapLoads = mapStores && store && !offsetStore && !wide ? [] : undefined;
+            const packedLoads = packedMeter && mapLoads && memoryMode === "direct" ? [] : undefined;
             let mapSignedSaturation = false;
             const directFloatStore = store && floatMemoryAllowed &&
                 (!offsetStore || storeOffset !== undefined && storeOffset <= maxFloatOffset);
@@ -1604,6 +1615,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         immediate !== undefined && immediate <= maxFloatOffset) {
                         floats.publish();
                         mapLoads = undefined;
+                        packedLoads?.push({ argument: args.length - 1, offset: immediate });
                         return floats.load(base, immediate, low, high);
                     }
                 }
@@ -2435,6 +2447,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if (mapLoads?.length && !window && result)
                 mapStores?.set(node, { types: argTypes, steps, loads: mapLoads, store: storeInstruction,
                     result, signedSaturation: mapSignedSaturation });
+            else if (packedLoads?.length && usedFloatNarrow && !window && result)
+                mapStores?.set(node, { types: argTypes, steps, loads: [], packedLoads, store: storeInstruction,
+                    result, signedSaturation: false });
             if (store && automaticHelpers && expandedVectorHelper)
                 automaticWordStores = true;
             if (tunePackedStores && store && vectorOps)

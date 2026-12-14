@@ -173,3 +173,6 @@ The same transform handles signed image bytes and PCM8 and PCM16 audio.
 The same source patterns can pack quantized values directly into
 integer words on SIMD-free runtimes.
 [SIMD-free quantization results and reproduction](quantize-words.md).
+The transform can also count PCM rails and white pixels from those
+packed outputs without rereading them.
+[SIMD-free metering results and reproduction](quantize-word-meter.md).
