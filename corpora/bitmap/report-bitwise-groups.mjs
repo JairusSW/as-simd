@@ -13,6 +13,7 @@ const schedules = new Map([
   ["bitwise-groups", ["mixed2", "mixed4", "mixed8", "gp4", "gp8"]],
   ["native-bitwise", ["loads2", "loads4", "loads4r", "loads8", "loads8r"]],
   ["bitwise-preset", ["auto"]],
+  ["packed-nibble-lookup", ["polyfill", "auto"]],
   ["bitwise-sparse", ["sparse4", "sparse8"]],
   ["bitwise-adaptive", ["adaptive"]],
   ["bitwise-resume", ["adaptive", "resume"]],
@@ -30,6 +31,7 @@ const moduleHash = (engine, variant) => hash(`${modules}/${arch}/${engine}/${var
 const inputHash = hash(input);
 const audio = suite === "neutral-audio";
 const parity = suite === "parity-update";
+const lookup = suite === "packed-nibble-lookup";
 const parityAlias = suite === "parity-alias";
 const bitmap = suite === "neutral-bitmap";
 const intersection = suite === "neutral-intersection";
@@ -40,7 +42,8 @@ const singlePass = fixedPoint && process.env.AS_SIMD_FIXED_POINT_SINGLE_PASS ===
 const sparse = audio || suite === "bitwise-sparse" || suite === "bitwise-adaptive" || suite === "bitwise-resume";
 const variants = parityAlias || bitmap || intersection || fixedPoint || stableAverage ? schedules.get(suite) :
   sparse ? ["plain", ...schedules.get(suite)] : ["plain", "hand", ...schedules.get(suite)];
-const kernels = fixedPoint ? ["pcmMagnitude", "lumaBrightness", "thresholdImage"] :
+const kernels = lookup ? ["hexDigits", "utf8Widths", "nibblePopcounts", "paletteIndices"] :
+  fixedPoint ? ["pcmMagnitude", "lumaBrightness", "thresholdImage"] :
   stableAverage ? ["lumaBlend", "blendStable16"] :
   intersection ? ["intersectBitmap"] :
   bitmap ? ["bitmapDifference", "setBitmapBits", "toggleBitmapBits"] :
@@ -61,9 +64,10 @@ for (const size of sizes.map(Number)) {
   };
   for (const [engine, runtime, name] of [["v8", "node", "V8"], ["jsc", "bun", "JavaScriptCore"]]) {
     if (!engines.has(engine)) continue;
-    const calls = singlePass ? 1 : 16777216 / size;
-    const comparisons = variants.map(variant => [variant, "control", variant]);
-    if (parity) comparisons.push(["plain-auto", "plain", "auto"], ["hand-auto", "hand", "auto"]);
+    const calls = singlePass ? 1 : (lookup ? 4194304 : 16777216) / size;
+    const comparisons = (lookup ? ["auto"] : variants).map(variant => [variant, "control", variant]);
+    if (parity || lookup) comparisons.push(["plain-auto", "plain", "auto"], ["hand-auto", "hand", "auto"]);
+    if (lookup) comparisons.push(["polyfill-auto", "polyfill", "auto"]);
     for (const [label, base, variant] of comparisons) {
       const digests = [base, variant].map(value => moduleHash(engine, value));
       const data = orders.map(order => rows(`${runtime}-${label}`, order));
@@ -91,7 +95,7 @@ for (const size of sizes.map(Number)) {
   }
   if (!engines.has("wago")) continue;
   const profiles = [...variants, "control"];
-  const calls = singlePass ? 1 : 33554432 / size;
+  const calls = singlePass ? 1 : (lookup ? 4194304 : 33554432) / size;
   const data = orders.map(order => rows("wago", order));
   for (const kernel of kernels) {
     const rates = profiles.map(variant => {

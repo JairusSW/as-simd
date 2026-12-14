@@ -22,6 +22,7 @@ import { wordStreamName } from "./word-stream-loop.js";
 import { streamWordExtrema, wordExtremaHelpers } from "./word-horizontal-extrema.js";
 import { lowerWordFloatDot } from "./word-float-dot.js";
 import { streamBinaryMorphology } from "./word-binary-morphology.js";
+import { packedNibbleLookup, planNibbleLookup } from "./word-nibble-lookup.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
 const floatDotNames = new Set(["f32", "f64", "ASC_FEATURE_THREADS"]);
@@ -1416,6 +1417,43 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    if (method === "swizzle" && !bindings && injected.includes("i8x16") && !seen.has("i8x16") &&
+                        process.env["AS_SIMD_WORD_NIBBLE_LOOKUP"] !== "0") {
+                        const [table, indices] = expr.args;
+                        const plan = planNibbleLookup(table);
+                        if (plan) {
+                            if (observableScratch && !match(table))
+                                return;
+                            let bounded = false;
+                            let shift = 0;
+                            let source = indices;
+                            if (indices instanceof CallExpression && indices.args.length === 2 && !seen.has("v128")) {
+                                if (injected.includes("v128") && operation(indices) === "and") {
+                                    bounded = indices.args.some(arg => {
+                                        const mask = signedSplatValue(arg, "8");
+                                        return mask !== undefined && mask >= 0 && mask <= 15;
+                                    });
+                                }
+                                else if (wordShift(indices, injected) === "shr<u8>") {
+                                    const amount = signedDotLiteral(indices.args[1]);
+                                    if (amount !== undefined && (amount & 7) >= 4) {
+                                        bounded = true;
+                                        shift = amount & 7;
+                                        source = indices.args[0];
+                                    }
+                                }
+                            }
+                            const input = match(source);
+                            if (!input)
+                                return;
+                            floats?.publish();
+                            const name = "w" + steps.length;
+                            steps.push(`${packedNibbleLookup(plan, input + "lo", name + "lo", bounded, shift)} ` +
+                                `${packedNibbleLookup(plan, input + "hi", name + "hi", bounded, shift)} ` +
+                                `${prefix}.publishLanePair<i8>(${name}lo, ${name}hi);`);
+                            return name;
+                        }
+                    }
                     if (wordQuarter && injected.includes("v128") && (method === "avgr<u8>" || method === "avgr<u16>")) {
                         const invert = (input) => input instanceof CallExpression && operation(input) === "not" && input.args.length === 1
                             ? input.args[0] : undefined;
