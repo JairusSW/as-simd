@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-root=build/compare-scan
+root=${AS_SIMD_COMPARE_DIR:-build/compare-scan}
 input=${1:?payload file}
 results=${2:?receipt directory}
 wago_runner=${3:?Wago runner}

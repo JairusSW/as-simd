@@ -20,8 +20,13 @@
 export function commonPrefix(_: usize, a: usize, b: usize, bytes: usize): usize {
   let offset: usize = isDefined(COMPARE_HAND) ? skipEqualGroups(a, b, bytes) : 0;
   while (offset < bytes) {
-    const different = i8x16.bitmask(i8x16.ne(v128.load(a + offset), v128.load(b + offset)));
-    if (different) return offset + ctz(different);
+    if (isDefined(COMPARE_ALL_TRUE)) {
+      const left = v128.load(a + offset), right = v128.load(b + offset);
+      if (!i8x16.all_true(i8x16.eq(left, right))) return offset + ctz(i8x16.bitmask(i8x16.ne(left, right)));
+    } else {
+      const different = i8x16.bitmask(i8x16.ne(v128.load(a + offset), v128.load(b + offset)));
+      if (different) return offset + ctz(different);
+    }
     offset += 16;
   }
   return bytes;
@@ -37,8 +42,13 @@ export function commonUtf16(_: usize, a: usize, b: usize, bytes: usize): usize {
     b += prefix;
   }
   while (a < end) {
-    const different = i16x8.bitmask(i16x8.ne(v128.load(a), v128.load(b)));
-    if (different) return a - start + (ctz(different) << 1);
+    if (isDefined(COMPARE_ALL_TRUE)) {
+      const left = v128.load(a), right = v128.load(b);
+      if (!i16x8.all_true(i16x8.eq(left, right))) return a - start + (ctz(i16x8.bitmask(i16x8.ne(left, right))) << 1);
+    } else {
+      const different = i16x8.bitmask(i16x8.ne(v128.load(a), v128.load(b)));
+      if (different) return a - start + (ctz(different) << 1);
+    }
     a += 16;
     b += 16;
   }
@@ -56,7 +66,9 @@ export function unchangedRecords(_: usize, a: usize, b: usize, bytes: usize): us
     b += prefix;
   }
   while (a < end) {
-    if (v128.any_true(v128.xor(v128.load(a), v128.load(b)))) return a - start;
+    if (isDefined(COMPARE_ALL_TRUE)) {
+      if (!i32x4.all_true(i32x4.eq(v128.load(a), v128.load(b)))) return a - start;
+    } else if (v128.any_true(v128.xor(v128.load(a), v128.load(b)))) return a - start;
     a += 16;
     b += 16;
   }
