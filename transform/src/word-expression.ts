@@ -788,6 +788,9 @@ export function lowerWordExpressions(
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
   const unaryWidth = Number(process.env["AS_SIMD_WORD_UNARY_STREAM"] ?? (streamArm ? "4" : "0"));
   let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
+  const indexedOption = process.env["AS_SIMD_WORD_INDEXED_STREAMS"];
+  const indexedStreams = indexedOption === "1" ? "all" :
+    indexedOption === undefined && streamArm ? engine === "v8" ? "v8" : "arm64" : false;
   const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
   const floatScale = process.env["AS_SIMD_WORD_FLOAT_SCALE"] ?? (streamArm ? "sample" : undefined);
   const scaleSchedule = floatScale === "bucket" || floatScale === "probe" || floatScale === "sample" ? floatScale : undefined;
@@ -1488,7 +1491,8 @@ export function lowerWordExpressions(
       streamLoops.push(...streamBinaryMorphology(fn, prefix, binaryWindow, definitions, statement));
     if ((streamUnary || streamFloatUnary || streamFloatBinary) && statement)
       streamLoops.push(...streamWordUnary(fn, prefix, streamUnary ? unaryWidth : 0, streamFloatUnary ? floatUnaryWidth : 0,
-        pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule, operation,
+        pairFloatMemory, streamFloatBinary ? floatBinaryWidth : 0, pairFloatBinaryMemory, floatBinaryPreset, scaleSchedule,
+        !globalAliases?.has("usize") && indexedStreams, operation,
         call => laneOperation(call, injected)?.[0], call => findHelper(call, floatStreamHelpers), definitions, statement));
     const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen, false);
     if (mapCounts) for (const [loop, count] of packedMeters?.get(fn) ?? []) {
@@ -2814,7 +2818,8 @@ export function lowerWordExpressions(
       for (const slot of slots.values()) fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
     for (const { loop, setup, parent, replace } of streamLoops) {
       const statements = (parent ?? fn.body as BlockStatement).statements;
-      statements.splice(statements.indexOf(loop), replace ? 1 : 0, setup);
+      const index = statements.indexOf(loop);
+      if (index >= 0) statements.splice(index, replace ? 1 : 0, setup);
     }
   }
   const privatePopcountScratch = defaultPairwisePopcount && pairwisePopcount &&

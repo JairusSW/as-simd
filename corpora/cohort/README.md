@@ -187,6 +187,9 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitte
 Set `AS_SIMD_WORD_UNARY_STREAM=0` to compile without the rule or
 use `2`, `4`, or `8` to select an explicit group width.
 
+The same stream helpers handle indexed `for` loops in the ARM64
+SIMD-free profiles. [Indexed sources, tests, and rates](../word-indexed).
+
 ### Floating-point maps with guarded scalar memory
 
 The SIMD-free ARM64 profiles also lower FP32 and FP64 maps that use

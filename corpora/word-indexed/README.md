@@ -1,0 +1,60 @@
+# Indexed AssemblyScript SIMD maps
+
+The five programs in [index.ts](index.ts) use ordinary AssemblyScript SIMD
+builtins and a `for` loop over vector indices. They cover PCM magnitude,
+unsigned saturating brightness, image thresholding, FP32 gain, and FP32 bias.
+The transform recognizes 16-byte strides expressed by a shift or multiply,
+including an immutable offset local. The SIMD-free path runs the existing
+ARM64 packed or scalar-lane stream helper and resumes the original loop at
+the first unprocessed vector. It leaves the original order in place for
+unsafe overlap, spans that could trap, and shared memory.
+
+## M4 Max results
+
+These are input MiB/s for the automatic SIMD-free build at 1 MiB, with
+speedup against the previous SIMD-free build in parentheses. Each V8 and
+JavaScriptCore comparison ran as a direct pair in both process orders. Wago
+rotated all four profiles. The host ran on AC power with active virtualization
+and desktop processes. Three control kernels allocated vector intermediates
+inside the loop, accounting for the largest ratios.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| PCM magnitude | 24,679 (1.25×) | 26,076 (1.27×) | 13,814 (1.00×) |
+| Luma brightness | 20,963 (110.40×) | 22,394 (96.45×) | 11,283 (71.0×) |
+| Image threshold | 25,598 (132.87×) | 26,870 (116.32×) | 15,508 (95.1×) |
+| FP32 gain | 23,341 (1.40×) | 23,736 (1.46×) | 14,002 (1.22×) |
+| FP32 bias | 23,091 (121.95×) | 23,316 (100.42×) | 12,002 (76.0×) |
+
+The four maps other than magnitude improved at 64 KiB on all three
+runtimes. The ARM64 profiles now select those operation families by
+default in SIMD-free builds. V8 also selects signed 16-bit magnitude,
+which gained 1.40× at 64 KiB. At that size magnitude reached 0.98× on
+JavaScriptCore and 0.99× on Wago, so those profiles keep their prior
+lowering. Set `AS_SIMD_WORD_INDEXED_STREAMS=0` for the control or `1`
+to try all supported indexed stream expressions. The automatic SIMD-free
+build measured 0.41–0.53× the same source with native SIMD at 1 MiB.
+[Raw samples and verified summary](results/arm64.tar.gz).
+
+## Reproduction
+
+Use the repository's `build/twitter.min.json` fixture, or copy
+`assembly/__benches__/payloads/twitter.min.json` from the json-as checkout.
+The archived input SHA-256 is
+`584c28f40d3e00dd6aed43b80cec9f8df9e5c2c9967320f9c41c881fd02c4392`.
+The corpus build validates the SIMD-free modules with SIMD disabled and
+compares output bytes and traps against the native SIMD build. The Wago
+runner independently checks output before it records timing samples.
+
+```sh
+npm run build:transform
+sh corpora/word-indexed/build.sh arm64
+root=build/word-indexed-stream
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 indexed SWAR maps' -- \
+  sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$root/runner/wago"
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+```
+
+Extract the archived `results/arm64` directory and pass it to the reporter
+to verify the capture against the rebuilt modules.

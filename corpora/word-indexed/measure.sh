@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+arch=$1
+input=$2
+wago=$3
+root=build/word-indexed-stream
+out="$root/results/$arch"
+suite=word-indexed-stream
+mkdir -p "$out"
+export AS_SIMD_COHORT_ROUND_BYTES=4194304 AS_SIMD_BUFFER_PHASE=0
+for size in 65536 1048576; do
+  for order in forward reverse; do
+    for runtime in node bun; do
+      engine=v8
+      if [ "$runtime" = bun ]; then engine=jsc; fi
+      dir="$root/$arch/$engine"
+      for base in control plain hand; do
+        profile=auto
+        if [ "$base" != control ]; then profile="auto-$base"; fi
+        if [ "$order" = forward ]; then set -- "$base" auto; else set -- auto "$base"; fi
+        "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" \
+          "$AS_SIMD_COHORT_ROUND_BYTES" > "$out/$arch-$suite-$profile-$runtime-$order-$size.jsonl"
+      done
+    done
+    AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/$arch/wago" "$input" "$order" \
+      227dfd64ddb3760ae8547eb69a27da38c6cd8676 "$suite" > "$out/$arch-$suite-wago-$order-$size.jsonl"
+  done
+done

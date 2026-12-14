@@ -1,14 +1,19 @@
 import {
-  BinaryExpression, BlockStatement, CallExpression, Expression, ExpressionStatement, ForStatement, FunctionDeclaration,
-  IdentifierExpression, IntegerLiteralExpression, Statement, Token, UnaryPostfixExpression, WhileStatement,
+  BinaryExpression, BlockStatement, CallExpression, CommonFlags, Expression, ExpressionStatement, ForStatement, FunctionDeclaration,
+  IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, Statement, Token, UnaryPostfixExpression,
+  VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { simpleType } from "./source-tree.js";
+import { wordFor } from "./word-map-fusion.js";
 
 export function wordStreamName(expr: Expression): string | undefined {
   return expr instanceof IdentifierExpression ? expr.text : undefined;
 }
 
 type WordStream = { loop: WhileStatement; call: CallExpression; dst: string; cursors: string[]; blocks: string };
+type IndexedWordStream = Omit<WordStream, "loop" | "cursors"> & {
+  loop: ForStatement; index: string; pointer: (expr: Expression) => string | undefined;
+};
 export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
 
 export function wordStreamLoops(fn: FunctionDeclaration, count: number): WordStream[] {
@@ -51,4 +56,70 @@ export function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: read
     ${advances.join("\n")}
     ${blocks} -= ${done};
   }`) };
+}
+
+export function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[] {
+  if (!(fn.body instanceof BlockStatement)) return [];
+  const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
+  const result: IndexedWordStream[] = [];
+  const unwrap = (expr: Expression): Expression => {
+    while (expr instanceof ParenthesizedExpression) expr = expr.expression;
+    return expr;
+  };
+  for (const loop of fn.body.statements) {
+    if (!(loop instanceof ForStatement)) continue;
+    const form = wordFor(loop, true);
+    if (!form || !simpleType(params.get(form.blocks), "u32") || params.has(form.i) ||
+        form.statements.length < 1 || form.statements.length > 2) continue;
+    const index = (expr: Expression) => {
+      const value = unwrap(expr);
+      if (wordStreamName(value) === form.i) return true;
+      return value instanceof CallExpression && wordStreamName(value.expression) === "usize" &&
+        !value.typeArguments?.length && value.args.length === 1 && wordStreamName(unwrap(value.args[0])) === form.i;
+    };
+    const offset = (expr: Expression) => {
+      const value = unwrap(expr);
+      if (!(value instanceof BinaryExpression)) return false;
+      const literal = (expr: Expression, n: number) => {
+        const value = unwrap(expr);
+        return value instanceof IntegerLiteralExpression && i64_to_f64(value.value) === n;
+      };
+      return value.operator === Token.LessThan_LessThan && index(value.left) && literal(value.right, 4) ||
+        value.operator === Token.Asterisk && (index(value.left) && literal(value.right, 16) ||
+          index(value.right) && literal(value.left, 16));
+    };
+    const store = form.statements[form.statements.length - 1];
+    const call = store instanceof ExpressionStatement ? store.expression : undefined;
+    if (!(call instanceof CallExpression) || call.args.length !== 2) continue;
+    let offsetName: string | undefined;
+    if (form.statements.length === 2) {
+      const init = form.statements[0];
+      const decl = init instanceof VariableStatement && init.declarations.length === 1 && init.declarations[0];
+      if (!decl || !(decl.flags & CommonFlags.Const) || !decl.initializer || !offset(decl.initializer) ||
+          (decl.type && !simpleType(decl.type, "usize") && !simpleType(decl.type, "u32")) ||
+          params.has(decl.name.text) || decl.name.text === form.i) continue;
+      offsetName = decl.name.text;
+    }
+    const pointer = (expr: Expression): string | undefined => {
+      const value = unwrap(expr);
+      if (!(value instanceof BinaryExpression) || value.operator !== Token.Plus) return;
+      for (const [base, delta] of [[value.left, value.right], [value.right, value.left]]) {
+        const name = wordStreamName(unwrap(base));
+        if (name && simpleType(params.get(name), "usize") &&
+            (offset(delta) || offsetName !== undefined && wordStreamName(unwrap(delta)) === offsetName)) return name;
+      }
+      return undefined;
+    };
+    const dst = pointer(call.args[0]);
+    if (dst) result.push({ loop, index: form.i, call, dst, blocks: form.blocks, pointer });
+  }
+  return result;
+}
+
+export function wordIndexedSetup({ loop, index, dst, blocks }: IndexedWordStream, sources: readonly string[],
+  helper: string, statement: (text: string) => Statement): WordStreamSetup {
+  const setup = statement(`for (let ${index}: u32 = ${helper}(${[dst, ...sources, blocks].join(", ")});
+    ${index} < ${blocks}; ++${index}) {}`) as ForStatement;
+  setup.body = loop.body;
+  return { loop, setup, replace: true };
 }
