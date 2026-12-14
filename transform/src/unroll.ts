@@ -15,7 +15,7 @@ import { groupVectorStores } from "./grouped-stores.js";
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
-import { batchDeltaCount } from "./delta-count.js";
+import { batchDeltaCount, type DeltaCountSchedule } from "./delta-count.js";
 import { batchNativeRecordCount, type RecordCountSchedule } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 
@@ -506,15 +506,17 @@ export class VectorLoopUnroller {
   private readonly equalInputs: boolean;
   private readonly outlineTail: boolean;
   private readonly recordCount?: RecordCountSchedule;
-  private readonly deltaCount?: "ordered" | "staged";
+  private readonly deltaCount?: DeltaCountSchedule;
 
   constructor(private readonly module: b.Module, private readonly speedBuild = false) {
     const engine = process.env["AS_SIMD_ENGINE"];
     const arm64 = simdTarget() === "arm64";
     const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
     if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4") this.recordCount = recordCount;
-    const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? "staged" : "");
-    if (deltaCount === "ordered" || deltaCount === "staged") this.deltaCount = deltaCount;
+    const armDeltaCount = engine === "v8" ? "extract" : "staged";
+    const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? armDeltaCount : "");
+    if (deltaCount === "ordered" || deltaCount === "staged" || deltaCount === "staged8" ||
+        deltaCount === "mixed" || deltaCount === "mixed8" || deltaCount === "extract") this.deltaCount = deltaCount;
     this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
       !!(module.getFeatures() & b.Features.SIMD128);
     const tunedReverse = speedBuild && arm64 &&
@@ -644,7 +646,7 @@ export class VectorLoopUnroller {
     const target = simdTarget();
     if (this.speedBuild && header && grouped && !tail && this.deltaCount) {
       const fast = batchDeltaCount(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-delta-count", this.deltaCount === "staged");
+        loop.name + "-as-simd-delta-count", this.deltaCount);
       if (fast) return this.module.block(null, [fast, expr]);
     }
     if (this.speedBuild && header && grouped && !tail && this.recordCount) {

@@ -39,9 +39,37 @@ in both directions, and partial writes when a later read or store
 traps. A separate fixture checks live cursors, the post-decremented
 counter, and the last stored delta. The Wago runner independently
 checks both result counts and the complete output buffer.
-The ARM64 defaults match the measured staged binaries byte for byte.
 The previous read-only record count binaries and all nine builds of
 the existing 24-program cohort remained byte-identical.
+
+## Split counting on V8
+
+The V8 ARM64 speed profile keeps all four XORs and stores in SIMD.
+It counts two records via packed SIMD comparisons and extracts the
+remaining two records' halves for integer OR and zero tests. Each
+counter is reduced at the end of the grouped loop. The comparison
+below uses the four-record all-SIMD schedule as its baseline.
+
+| Input | Changed-record count | Speedup | Matching-record count | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 64 KiB | 41,980 MiB/s | 1.44× | 44,588 MiB/s | 1.50× |
+| 1 MiB | 36,885 MiB/s | 1.05× | 37,343 MiB/s | 1.05× |
+
+JavaScriptCore keeps the all-SIMD schedule. Its results were close
+at 64 KiB and the split lost 1–6% at 1 MiB. Wago also keeps all SIMD.
+On Wago the split reached 78–80% of the all-SIMD baseline across the
+two sizes and both kernels.
+
+The `mixed` and `mixed8` experiments move complete records' loads,
+XORs, stores, and counts to integer registers. Both lost to all SIMD
+at matched group widths. For instance, at 1 MiB the eight-record
+mixed loop reached 91–92% of the eight-record all-SIMD schedule on
+V8, 94–95% on JavaScriptCore, and 78–79% on Wago.
+[Raw paired samples for the split, mixed, and wider schedules](arm64-mixed-samples.tar.gz).
+
+The measured split module is byte-identical to the V8 default and the
+measured four-record all-SIMD modules are byte-identical to the
+JavaScriptCore and Wago defaults.
 
 ## Reproduction
 
@@ -64,4 +92,7 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused delta counts' -- sh -
 ```
 
 Set `AS_SIMD_DELTA_COUNT=0` to disable the pass, or `ordered` to use
-the load-then-store order for each record.
+the load-then-store order for each record. Set it to `staged` to
+force the four-record all-SIMD schedule. To reproduce the mixed
+comparison, export `AS_SIMD_DELTA_MIXED=1` before building, testing,
+and measuring, and use separate receipt directories.

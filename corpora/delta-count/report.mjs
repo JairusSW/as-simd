@@ -15,7 +15,12 @@ const median = samples => {
   return samples.toSorted((a, b) => a - b)[4];
 };
 const gmean = pair => Math.sqrt(pair[0] * pair[1]);
-const profiles = ["plain", "control", "hand", "ordered", "staged"];
+const mixed = process.env.AS_SIMD_DELTA_MIXED === "1";
+const profiles = mixed ? ["staged", "staged8", "mixed", "mixed8", "extract"] :
+  ["plain", "control", "hand", "ordered", "staged"];
+const pairs = mixed ? [
+  ["staged", "staged8"], ["staged", "mixed"], ["staged", "mixed8"], ["staged8", "mixed8"], ["staged", "extract"],
+] : ["ordered", "staged"].flatMap(variant => ["plain", "control", "hand"].map(base => [base, variant]));
 const kernels = ["deltaChanged", "deltaMatched"];
 for (const engine of ["v8", "jsc", "wago"]) {
   const hashes = Object.fromEntries(profiles.map(name => [name, digest("build/delta-count/" + engine + "/" + name + ".wasm")]));
@@ -34,37 +39,35 @@ for (const engine of ["v8", "jsc", "wago"]) {
     }
     return records;
   });
-  for (const variant of ["ordered", "staged"]) {
-    for (const base of ["plain", "control", "hand"]) {
-      const js = !wago && ["forward", "reverse"].map((order, i) => {
-        const records = read([engine, base, variant, order].join("-"));
-        assert.deepEqual(records.map(row => row.name), kernels);
-        for (const row of records) {
-          assert.equal(row.arch, "arm64");
-          assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
-          assert.equal(row.length, size);
-          assert.equal(row.callsPerRound, calls);
-          assert.equal(row.inputSha256, inputSha256);
-          assert.deepEqual(row.moduleSha256, i ? [hashes[variant], hashes[base]] : [hashes[base], hashes[variant]]);
-        }
-        return records;
-      });
-      for (const kernel of kernels) {
-        let paired;
-        if (wago) {
-          paired = wago.map(rows => [base, variant].map(profile => {
-            const found = rows.filter(row => row.name === profile && row.kernel === kernel);
-            assert.equal(found.length, 1);
-            return found[0].samplesNS;
-          }));
-        } else {
-          paired = js.map((rows, i) => [0, 1].map(j =>
-            rows.find(row => row.name === kernel).samples.map(pair => pair[i ^ j] * 1000000)));
-        }
-        const rate = index => size * calls * 1e9 / (1048576 * gmean(paired.map(pair => median(pair[index]))));
-        const speedup = gmean(paired.map(([before, after]) => median(before.map((sample, i) => sample / after[i]))));
-        console.log(JSON.stringify({ engine, kernel, size, base, variant, baseMiBps: rate(0), candidateMiBps: rate(1), speedup }));
+  for (const [base, variant] of pairs) {
+    const js = !wago && ["forward", "reverse"].map((order, i) => {
+      const records = read([engine, base, variant, order].join("-"));
+      assert.deepEqual(records.map(row => row.name), kernels);
+      for (const row of records) {
+        assert.equal(row.arch, "arm64");
+        assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
+        assert.equal(row.length, size);
+        assert.equal(row.callsPerRound, calls);
+        assert.equal(row.inputSha256, inputSha256);
+        assert.deepEqual(row.moduleSha256, i ? [hashes[variant], hashes[base]] : [hashes[base], hashes[variant]]);
       }
+      return records;
+    });
+    for (const kernel of kernels) {
+      let paired;
+      if (wago) {
+        paired = wago.map(rows => [base, variant].map(profile => {
+          const found = rows.filter(row => row.name === profile && row.kernel === kernel);
+          assert.equal(found.length, 1);
+          return found[0].samplesNS;
+        }));
+      } else {
+        paired = js.map((rows, i) => [0, 1].map(j =>
+          rows.find(row => row.name === kernel).samples.map(pair => pair[i ^ j] * 1000000)));
+      }
+      const rate = index => size * calls * 1e9 / (1048576 * gmean(paired.map(pair => median(pair[index]))));
+      const speedup = gmean(paired.map(([before, after]) => median(before.map((sample, i) => sample / after[i]))));
+      console.log(JSON.stringify({ engine, kernel, size, base, variant, baseMiBps: rate(0), candidateMiBps: rate(1), speedup }));
     }
   }
 }

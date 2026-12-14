@@ -454,8 +454,10 @@ export class VectorLoopUnroller {
         const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
         if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4")
             this.recordCount = recordCount;
-        const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? "staged" : "");
-        if (deltaCount === "ordered" || deltaCount === "staged")
+        const armDeltaCount = engine === "v8" ? "extract" : "staged";
+        const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? armDeltaCount : "");
+        if (deltaCount === "ordered" || deltaCount === "staged" || deltaCount === "staged8" ||
+            deltaCount === "mixed" || deltaCount === "mixed8" || deltaCount === "extract")
             this.deltaCount = deltaCount;
         this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
             !!(module.getFeatures() & b.Features.SIMD128);
@@ -580,7 +582,7 @@ export class VectorLoopUnroller {
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         if (this.speedBuild && header && grouped && !tail && this.deltaCount) {
-            const fast = batchDeltaCount(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-delta-count", this.deltaCount === "staged");
+            const fast = batchDeltaCount(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-delta-count", this.deltaCount);
             if (fast)
                 return this.module.block(null, [fast, expr]);
         }

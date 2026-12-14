@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 const directory = process.argv[2] ?? "build/delta-count/v8";
 const variants = [];
-for (const name of ["plain", "control", "hand", "ordered", "staged"]) {
+const profiles = ["plain", "control", "hand", "ordered", "staged"];
+if (process.env.AS_SIMD_DELTA_MIXED === "1") profiles.push("staged8", "mixed", "mixed8", "extract");
+for (const name of profiles) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(
     readFileSync(join(directory, name + ".wasm")), { env: { abort() { throw Error("AssemblyScript abort"); } } });
   const base = api.memory.grow(1) * 65536;

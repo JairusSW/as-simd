@@ -104,7 +104,7 @@ func main() {
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
 	fullEquality := len(os.Args) == 6 && os.Args[5] == "full-equality"
-	deltaCount := len(os.Args) == 6 && os.Args[5] == "delta-count"
+	deltaCount := len(os.Args) == 6 && (os.Args[5] == "delta-count" || os.Args[5] == "delta-count-mixed")
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
@@ -201,8 +201,11 @@ func main() {
 		case "sign-scan":
 			profiles = []string{"scan-control-wago", "scan-lazy-wago", "scan-default-wago"}
 			kernels = []string{"firstStringEvent"}
-		case "delta-count":
+		case "delta-count", "delta-count-mixed":
 			profiles = []string{"plain", "control", "hand", "ordered", "staged"}
+			if suite == "delta-count-mixed" {
+				profiles = []string{"staged", "staged8", "mixed", "mixed8", "extract"}
+			}
 			kernels = []string{"deltaChanged", "deltaMatched"}
 		case "full-equality":
 			profiles = []string{"plain", "direct", "control", "auto", "hand"}

@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-for (const mode of ["ordered", "staged"]) {
+const profiles = ["ordered", "staged"];
+if (process.env.AS_SIMD_DELTA_MIXED === "1") profiles.push("staged8", "mixed", "mixed8", "extract");
+for (const mode of profiles) {
   const wasm = "build/delta-count/live-" + mode + ".wasm";
   execFileSync("node_modules/.bin/asc", ["corpora/delta-count/live.ts", "--config", "none", "-O3", "--enable", "simd",
     "--transform", "./transform", "-o", wasm, "-t", wasm + ".wat"], {
@@ -13,7 +15,7 @@ for (const mode of ["ordered", "staged"]) {
   const base = api.memory.grow(1) * 65536;
   const bytes = new Uint8Array(api.memory.buffer, base, 65536);
   const input = Uint8Array.from({ length: bytes.length }, (_, i) => (i ^ (i >>> 3)) * 101);
-  const cases = [[1511, 1, 745], [1, 1, 745], [745, 1, 745], [8, 1, 745]];
+  const cases = [[1511, 1, 745], [1, 1, 745], [745, 1, 745], [8, 1, 745], [0, 2, 745], [1, 745, 2]];
   for (const [dst, a, b] of cases) {
     for (const n of [0, 1, 4, 5, 8, 9, 33]) {
       bytes.set(input);

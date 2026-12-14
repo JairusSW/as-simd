@@ -5,14 +5,20 @@ root=build/delta-count
 for engine in ${AS_SIMD_DELTA_ENGINES:-v8 jsc wago}; do
   out="$root/$engine"
   mkdir -p "$out"
-  for profile in plain control hand ordered staged shared; do
+  profiles="plain control hand ordered staged shared"
+  if [ "${AS_SIMD_DELTA_MIXED:-0}" = 1 ]; then
+    profiles="$profiles staged8 mixed mixed8 extract"
+  elif [ "${AS_SIMD_DELTA_VERIFY_DEFAULT:-0}" = 1 ] && [ "$engine" = v8 ]; then
+    profiles="$profiles extract"
+  fi
+  for profile in $profiles; do
     source=corpora/delta-count/index.ts
     schedule=0
     set --
     case "$profile" in
       control) set -- --transform ./transform ;;
       hand) source=corpora/delta-count/hand.ts ;;
-      ordered|staged) schedule=$profile; set -- --transform ./transform ;;
+      ordered|staged|staged8|mixed|mixed8|extract) schedule=$profile; set -- --transform ./transform ;;
       shared) schedule=ordered; set -- --transform ./transform --enable threads --sharedMemory --maximumMemory 128 ;;
     esac
     AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_DELTA_COUNT=$schedule \
@@ -20,7 +26,8 @@ for engine in ${AS_SIMD_DELTA_ENGINES:-v8 jsc wago}; do
       -o "$out/$profile.wasm" -t "$out/$profile.wat"
     wasm-tools validate "$out/$profile.wasm"
     case "$profile" in
-      ordered|staged) test "$(rg -c 'loop .*as-simd-delta-count' "$out/$profile.wat")" = 2 ;;
+      ordered|staged|staged8|mixed|mixed8|extract)
+        test "$(rg -c 'loop .*as-simd-delta-count' "$out/$profile.wat")" = 2 ;;
       *) if rg -q 'loop .*as-simd-delta-count' "$out/$profile.wat"; then exit 1; fi ;;
     esac
   done
@@ -28,7 +35,9 @@ for engine in ${AS_SIMD_DELTA_ENGINES:-v8 jsc wago}; do
     env -u AS_SIMD_DELTA_COUNT AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
       node_modules/.bin/asc corpora/delta-count/index.ts --config none -O3 --enable simd --exportRuntime \
       --transform ./transform -o "$out/default.wasm"
-    cmp "$out/staged.wasm" "$out/default.wasm"
+    expected=staged
+    if [ "$engine" = v8 ]; then expected=extract; fi
+    cmp "$out/$expected.wasm" "$out/default.wasm"
   fi
   node corpora/check.mjs "$out/plain.wasm" "$out/control.wasm" "$out/hand.wasm" "$out/ordered.wasm" "$out/staged.wasm"
 done
