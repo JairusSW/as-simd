@@ -9,6 +9,7 @@ import { scheduleJsonStructural } from "./json-structural.js";
 import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { scheduleJsonSpaceExit } from "./json-space-exit.js";
+import { scheduleJsonStringEvents } from "./json-string-events.js";
 import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
 import { preserveFunctions } from "./no-inline.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
@@ -154,6 +155,10 @@ export default class AsSimdTransform extends Transform {
         if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
             scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] located JSON indentation ends from existing loads");
+        const jsonStringEvents = process.env["AS_SIMD_JSON_STRING_EVENTS"];
+        if (canSpecialize && (jsonStringEvents === "pair" || jsonStringEvents === "tail" || jsonStringEvents === "both") &&
+            scheduleJsonStringEvents(parser, jsonStringEvents) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] scheduled exact JSON cursor string events");
         const utfWords = process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] ?? (arm64 && engine === "wago" ? "bmp-entry" : undefined);
         if (privateMemory && !canSpecialize && speedProfile &&
             (utfWords === "1" || utfWords === "bmp" || utfWords === "bmp-entry" || utfWords === "bmp-heading") &&

@@ -8,27 +8,64 @@ out="$root/first-lane"
 mkdir -p "$out"
 workloads="citm_catalog github_events poet twitter"
 layouts="citm_catalog.min github_events.min poet.min twitter.min twitter.pretty"
+setting=AS_SIMD_FIRST_LANE_WORDS
+profiles="branch packed"
+rebuild_native=0
+if [ "${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}" = 1 ]; then
+  out="$root/string-events"
+  mkdir -p "$out"
+  setting=AS_SIMD_JSON_STRING_EVENTS
+  profiles="pair tail both"
+  workloads="github_events poet twitter"
+  layouts="github_events.min poet.min twitter.min twitter.pretty"
+  rebuild_native=1
+fi
+build() {
+  model=$1
+  variant=$2
+  mode=$3
+  engine=$4
+  path="$out/$model-$variant.wasm"
+  set -- --transform "$upstream/transform"
+  if [ "$variant" != native ]; then set -- "$@" --transform ./transform; fi
+  if ! env "$setting=$mode" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+    AS_SIMD_OPTIMIZE_DEBUG="$([ "$rebuild_native" = 1 ] && printf 1 || printf '%s' "${AS_SIMD_OPTIMIZE_DEBUG:-0}")" \
+    JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 \
+    node_modules/.bin/asc "$models/$model.ts" --config none --enable simd --exportRuntime \
+      -O3 --enable bulk-memory --noAssert --uncheckedBehavior always "$@" -o "$path.tmp" \
+      2> "$out/$model-$variant.build.log"; then
+    cat "$out/$model-$variant.build.log" >&2
+    return 1
+  fi
+  if [ "$rebuild_native" = 1 ] && [ "$mode" != control ]; then
+    rg -q "scheduled exact JSON cursor string events" "$out/$model-$variant.build.log"
+  fi
+  wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
+    --enable-bulk-memory --enable-nontrapping-float-to-int --enable-tail-call \
+    --enable-sign-ext --enable-mutable-globals
+  rm "$path.tmp"
+}
 case "${1:-}" in
+  compile)
+    build "$2" "$3" "$4" "$5"
+    ;;
   build)
     shift
     if [ "$#" = 0 ]; then set -- $workloads; fi
-    for model do
-      cp "$models/$model-native.wasm" "$out/$model-native.wasm"
-      for engine in v8 jsc wago; do
-        for mode in ${AS_SIMD_FIRST_LANE_BUILD_MODES:-control branch packed}; do
-          path="$out/$model-$engine-$mode.wasm"
-          AS_SIMD_FIRST_LANE_WORDS="$mode" AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
-            JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 \
-            node_modules/.bin/asc "$models/$model.ts" --config none --enable simd --exportRuntime \
-              -O3 --enable bulk-memory --noAssert --uncheckedBehavior always \
-              --transform "$upstream/transform" --transform ./transform -o "$path.tmp"
-          wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
-            --enable-bulk-memory --enable-nontrapping-float-to-int --enable-tail-call \
-            --enable-sign-ext --enable-mutable-globals
-          rm "$path.tmp"
+    {
+      for model do
+        if [ "$rebuild_native" = 1 ]; then
+          printf '%s native control none\n' "$model"
+        else
+          cp "$models/$model-native.wasm" "$out/$model-native.wasm"
+        fi
+        for engine in v8 jsc wago; do
+          for mode in ${AS_SIMD_FIRST_LANE_BUILD_MODES:-control $profiles}; do
+            printf '%s %s %s %s\n' "$model" "$engine-$mode" "$mode" "$engine"
+          done
         done
       done
-    done
+    } | xargs -n 4 -P "${AS_SIMD_FIRST_LANE_JOBS:-1}" sh "$0" compile
     ;;
   measure)
     results=${2:?results directory}
@@ -39,6 +76,12 @@ case "${1:-}" in
       node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))'
     }
     snapshot > "$results/host-start.json"
+    pairs="native:control"
+    wago_profiles="native wago-control"
+    for mode in $profiles; do
+      pairs="$pairs control:$mode"
+      wago_profiles="$wago_profiles wago-$mode"
+    done
     for fixture in $layouts; do
       model=${fixture%.*}
       layout=${fixture##*.}
@@ -46,7 +89,7 @@ case "${1:-}" in
       for order in forward reverse; do
         for engine in v8 jsc; do
           case "$engine" in v8) runtime=node ;; jsc) runtime=bun ;; esac
-          for pair in native:control control:branch control:packed; do
+          for pair in $pairs; do
             before=${pair%:*}
             after=${pair#*:}
             left="$out/$model-$engine-$before.wasm"
@@ -61,7 +104,7 @@ case "${1:-}" in
         file="$results/$fixture-wago-$order"
         if AS_SIMD_JSON_LAYOUT="$layout" AS_SIMD_JSON_PHASE=all \
           "$wago" "$out" "$inputs" "$order" "$revision" "$model" \
-            native wago-control wago-branch wago-packed > "$file.jsonl" 2> "$file.error"; then
+            $wago_profiles > "$file.jsonl" 2> "$file.error"; then
           rm "$file.error"
         else
           rm "$file.jsonl"

@@ -8,6 +8,10 @@ assert.ok(receipts && revision);
 const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const orders = ["forward", "reverse"];
+const stringEvents = process.env.AS_SIMD_JSON_STRING_EVENTS_CORPUS === "1";
+const profiles = stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+const fixtures = stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
+  ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
 const phases = ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(values) {
@@ -18,14 +22,14 @@ function median(values) {
 function rate(a, b) {
   return Math.sqrt(a * b);
 }
-for (const fixture of ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"]) {
+for (const fixture of fixtures) {
   const model = fixture.split(".")[0];
   const payload = join(root, "upstream/assembly/__benches__/payloads", fixture + ".json");
   const inputSha256 = digest(payload);
   const size = readFileSync(payload).length;
-  const wasm = name => digest(join(root, "first-lane", `${model}-${name}.wasm`));
+  const wasm = name => digest(join(root, stringEvents ? "string-events" : "first-lane", `${model}-${name}.wasm`));
   for (const engine of ["v8", "jsc"]) {
-    for (const [before, after] of [["native", "control"], ["control", "branch"], ["control", "packed"]]) {
+    for (const [before, after] of [["native", "control"], ...profiles.map(profile => ["control", profile])]) {
       const names = [before === "native" ? before : `${engine}-${before}`, `${engine}-${after}`];
       const hashes = names.map(wasm);
       const runs = orders.map(order => records(`${fixture}-${engine}-${before}-${after}-${order}`));
@@ -54,8 +58,8 @@ for (const fixture of ["citm_catalog.min", "github_events.min", "poet.min", "twi
     continue;
   }
   const runs = files.map(records);
-  assert.ok(runs.every(rows => rows.length === 4 * phases.length));
-  for (const profile of ["native", "wago-control", "wago-branch", "wago-packed"]) {
+  assert.ok(runs.every(rows => rows.length === (2 + profiles.length) * phases.length));
+  for (const profile of ["native", "wago-control", ...profiles.map(profile => `wago-${profile}`)]) {
     for (const phase of phases) {
       const speeds = runs.map((rows, i) => {
         const row = rows.find(item => item.profile === profile && item.phase === phase);
@@ -64,6 +68,9 @@ for (const fixture of ["citm_catalog.min", "github_events.min", "poet.min", "twi
         assert.equal(row.engine, "Wago");
         assert.equal(row.arch, "arm64");
         assert.equal(row.revision, revision);
+        if (stringEvents) assert.deepEqual(row.codegen, {
+          railIRDisabled: true, arm64X8PinDisabled: true,
+        });
         assert.equal(row.inputSha256, inputSha256);
         assert.equal(row.moduleSha256, wasm(profile));
         assert.equal(row.medianNS, median(row.samplesNS));

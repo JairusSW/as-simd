@@ -3,7 +3,7 @@ set -eu
 root=${1:?runner build directory}
 driver=${2:-corpora/stream-order/wago.go}
 checkout=${WAGO_DIR:-../../Wago/wago}
-revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+revision=${3:-227dfd64ddb3760ae8547eb69a27da38c6cd8676}
 mkdir -p "$root/runner" "$root/wago-source"
 git -C "$checkout" archive "$revision" | tar -xf - -C "$root/wago-source"
 cp "$driver" "$root/runner/main.go"

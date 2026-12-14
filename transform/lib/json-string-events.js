@@ -1,0 +1,77 @@
+import { createHash } from "node:crypto";
+import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Source, Tokenizer, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
+const signature = "dbe911719b2d98c5d203a37f3fe1b86975f6d3bc49de194bae2c875c91882d1e";
+const flagName = "__asSimdStringEventFlags";
+export function scheduleJsonStringEvents(parser, mode) {
+    for (const owner of parser.sources) {
+        if (!owner.normalizedPath.endsWith("/assembly/deserialize/cursor.ts"))
+            continue;
+        const scan = owner.statements.find(stmt => stmt instanceof FunctionDeclaration && stmt.name.text === "plainStringEnd");
+        if (!(scan instanceof FunctionDeclaration) || !(scan.body instanceof BlockStatement) ||
+            createHash("sha256").update(ASTBuilder.build(scan)).digest("hex") !== signature)
+            continue;
+        if (owner.text.includes(flagName))
+            return false;
+        const vector = scan.body.statements[1];
+        if (!(vector instanceof IfStatement) || !(vector.ifTrue instanceof BlockStatement))
+            return false;
+        const [entry, , tail] = vector.ifTrue.statements;
+        if (!(entry instanceof IfStatement) || !(tail instanceof WhileStatement))
+            return false;
+        const source = new Source(0, owner.normalizedPath, `
+@inline function ${flagName}(word: u64): u64 {
+  const top: u64 = 0x8000800080008000;
+  const ones: u64 = 0x0001000100010001;
+  const quote = word ^ 0x0022002200220022;
+  const slash = word ^ 0x005c005c005c005c;
+  const controls = ~(((word | top) - 0x0020002000200020) | word);
+  return (((quote - ones) & ~quote) | ((slash - ones) & ~slash) | controls) & top;
+}
+function __asSimdJsonEventScan(): void {
+  if (!isBoolean<ExactLong>() && ptr + 32 <= end) {
+    // Signed narrowing preserves ASCII and maps every other code unit
+    // outside the byte event set, including negative signed halfwords.
+    const bytes = i8x16.narrow_i16x8_s(v128.load(ptr), v128.load(ptr + 16));
+    const special = v128.or(
+      v128.or(i8x16.eq(bytes, i8x16.splat(34)), i8x16.eq(bytes, i8x16.splat(92))),
+      i8x16.lt_u(bytes, i8x16.splat(32)),
+    );
+    if (v128.any_true(special)) return ptr + usize(ctz(i8x16.bitmask(special)) << 1);
+    ptr += 32;
+  }
+  while (ptr + 16 <= end) {
+    // Read both halves before inspecting either. The original v128 load
+    // must trap when its upper half is inaccessible, even on a low match.
+    const left = load<u64>(ptr);
+    const right = load<u64>(ptr, 8);
+    const lo = ${flagName}(left);
+    if (lo) return ptr + usize((ctz(lo) >> 4) << 1);
+    const hi = ${flagName}(right);
+    if (hi) return ptr + 8 + usize((ctz(hi) >> 4) << 1);
+    ptr += 16;
+  }
+}
+`);
+        const previous = parser.currentSource;
+        parser.currentSource = owner;
+        try {
+            const tokenizer = new Tokenizer(source);
+            const flags = parser.parseTopLevelStatement(tokenizer);
+            const fragment = parser.parseTopLevelStatement(tokenizer);
+            if (!(flags instanceof FunctionDeclaration) || !(fragment instanceof FunctionDeclaration) ||
+                !(fragment.body instanceof BlockStatement))
+                return false;
+            if (mode !== "tail")
+                vector.ifTrue.statements[0] = fragment.body.statements[0];
+            if (mode !== "pair") {
+                vector.ifTrue.statements[2] = fragment.body.statements[1];
+                owner.statements.push(flags);
+            }
+            return true;
+        }
+        finally {
+            parser.currentSource = previous;
+        }
+    }
+    return false;
+}
