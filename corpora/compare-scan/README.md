@@ -245,6 +245,76 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped ASCII and flag scan
   sh corpora/compare-scan/measure.sh "$AS_SIMD_COMPARE_DIR/ascii.bin" "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
 ```
 
+## Compound JSON string events on ARM64
+
+Set `AS_SIMD_ARM_EVENT_SCANS=1` to group the quote, backslash, and
+control predicates in a bounded string scan. The two-vector UTF-16 loop
+checks 64 bytes per iteration. A boolean SIMD reduction handles clean
+groups and leaves the exact lane mask to the original loop on a hit.
+The Wago schedule uses an end-relative cursor. Both `ptr + n <= end`
+and `end - ptr >= n` bounds are accepted. The build checks partial
+vectors, signed narrowing, and traps when a later vector in the same
+iteration falls outside memory.
+
+Rates are MiB/s of input for matching spans on M4 Max, with ratios
+against stock SIMD in parentheses.
+
+| Runtime | Span | Byte quotes and escapes | UTF-16 string events | Record events |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 55,406 (2.64×) | 56,060 (1.87×) | 37,844 (1.57×) |
+| JavaScriptCore | 64 KiB | 54,441 (2.52×) | 54,682 (1.74×) | 37,788 (1.13×) |
+| Wago | 64 KiB | 43,264 (2.42×) | 42,525 (1.80×) | 31,235 (1.74×) |
+| V8 | 1 MiB | 53,376 (2.51×) | 54,723 (1.84×) | 36,959 (1.58×) |
+| JavaScriptCore | 1 MiB | 55,594 (2.58×) | 56,658 (1.77×) | 39,045 (1.13×) |
+| Wago | 1 MiB | 53,915 (2.85×) | 54,940 (1.76×) | 37,584 (1.90×) |
+
+The 1 MiB UTF-16 scan reached 1.38× the handwritten rate on V8,
+1.00× on JavaScriptCore, and 1.02× on Wago. The host ran on AC power
+with background desktop and VM activity.
+
+Six loops changed in the public json-as validator at
+`4bbe5d86a339419289c652954e5c192b98e537f6`. The build agreed with
+`JSON.parse` on 288 valid and malformed documents. Against the previous
+transform, validation of a generated document with long ASCII strings
+reached 1.02× on V8 and 1.23× on JavaScriptCore by paired medians. The
+JavaScriptCore samples changed levels during the run. Validation of the
+minified Twitter document reached 0.96× and 0.98× respectively, so the
+schedule stays opt-in. The five default modules for the 24-program
+cohort rebuilt byte for byte and passed their output checks.
+[Raw samples and hashes](arm64-events-samples.tar.gz).
+
+```sh
+npm run build:transform
+sh corpora/compare-scan/build.sh events
+export AS_SIMD_COMPARE_DIR=build/compare-scan-events
+node corpora/compare-scan/check-events.mjs
+export AS_SIMD_COMPARE_PROFILES='plain control hand auto auto-wago'
+bun corpora/compare-scan/check-events.mjs
+node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.alloc(65536, Buffer.from([35, 0])))' "$AS_SIMD_COMPARE_DIR/clean.utf16le"
+rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+runner="$AS_SIMD_COMPARE_DIR/wago-build"
+sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: compound event scans' -- \
+  sh corpora/compare-scan/measure.sh "$AS_SIMD_COMPARE_DIR/clean.utf16le" "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
+```
+
+For the whole-document check, follow the preceding json-as build
+commands at the same upstream revision. Replace the variant loop with
+the following, then use the same two-module timing command with
+`long.json` or `build/twitter.min.json` as the input.
+
+```sh
+out="$AS_SIMD_COMPARE_DIR/json"
+mkdir -p "$out"
+engine=v8
+for mode in 0 1; do
+  JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" AS_SIMD_ARM_EVENT_SCANS="$mode" \
+    node_modules/.bin/asc corpora/json-as/index.ts --config none --enable simd \
+    --transform ../json-as/transform --transform ./transform --exportRuntime -O3 -o "$out/$engine-$mode.wasm"
+done
+node corpora/compare-scan/check-json-events.mjs "$out/$engine-0.wasm" "$out/$engine-1.wasm" "$out/long.json"
+```
+
 ## Reproduction
 
 ```sh
