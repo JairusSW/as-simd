@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+target=${1:?payload file}
+out=${2:?results directory}
+size=${3:?input length}
+wago=${4:?Wago runner}
+rev=${5:?Wago revision}
+root=build/delta-count
+mkdir -p "$out"
+for order in forward reverse; do
+  for engine in v8 jsc; do
+    runtime=node
+    if [ "$engine" = jsc ]; then runtime=bun; fi
+    for profile in ordered staged; do
+      for base in plain control hand; do
+        set -- "$root/$engine/$base.wasm" "$root/$engine/$profile.wasm"
+        if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
+        "$runtime" corpora/applications/run.mjs "$@" "$target" "$size" 4194304 > "$out/$engine-$base-$profile-$order.jsonl"
+      done
+    done
+  done
+  node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' > "$out/wago-$order-host.json"
+  AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago" "$target" "$order" "$rev" delta-count > "$out/wago-$order.jsonl"
+done
+node corpora/delta-count/report.mjs "$target" "$out" "$size" "$rev" > "$out/summary.jsonl"

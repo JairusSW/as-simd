@@ -15,6 +15,7 @@ import { groupVectorStores } from "./grouped-stores.js";
 import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
+import { batchDeltaCount } from "./delta-count.js";
 import { batchNativeRecordCount } from "./native-record-count.js";
 import { scheduleWideningStream } from "./widen-stream.js";
 function canCopy(expr, count, saved, budget) {
@@ -444,6 +445,7 @@ export class VectorLoopUnroller {
     equalInputs;
     outlineTail;
     recordCount;
+    deltaCount;
     constructor(module, speedBuild = false) {
         this.module = module;
         this.speedBuild = speedBuild;
@@ -452,6 +454,9 @@ export class VectorLoopUnroller {
         const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
         if (recordCount === "pairs4" || recordCount === "pairs8" || recordCount === "narrow4")
             this.recordCount = recordCount;
+        const deltaCount = process.env["AS_SIMD_DELTA_COUNT"] ?? (speedBuild && arm64 ? "staged" : "");
+        if (deltaCount === "ordered" || deltaCount === "staged")
+            this.deltaCount = deltaCount;
         this.outlineTail = process.env["AS_SIMD_OUTLINE_STREAM_TAIL"] === "1" &&
             !!(module.getFeatures() & b.Features.SIMD128);
         const tunedReverse = speedBuild && arm64 &&
@@ -574,6 +579,11 @@ export class VectorLoopUnroller {
             return expr;
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
+        if (this.speedBuild && header && grouped && !tail && this.deltaCount) {
+            const fast = batchDeltaCount(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-delta-count", this.deltaCount === "staged");
+            if (fast)
+                return this.module.block(null, [fast, expr]);
+        }
         if (this.speedBuild && header && grouped && !tail && this.recordCount) {
             const fast = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-native-record-count", this.recordCount);
             if (fast)

@@ -104,6 +104,7 @@ func main() {
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
 	fullEquality := len(os.Args) == 6 && os.Args[5] == "full-equality"
+	deltaCount := len(os.Args) == 6 && os.Args[5] == "delta-count"
 	adlerGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "adler-groups" || os.Args[5] == "adler-byte-dots" || os.Args[5] == "adler-pairwise" ||
 			os.Args[5] == "adler-word-locals" || os.Args[5] == "adler-bounded-dot" || os.Args[5] == "adler-pair-weights" ||
@@ -200,6 +201,9 @@ func main() {
 		case "sign-scan":
 			profiles = []string{"scan-control-wago", "scan-lazy-wago", "scan-default-wago"}
 			kernels = []string{"firstStringEvent"}
+		case "delta-count":
+			profiles = []string{"plain", "control", "hand", "ordered", "staged"}
+			kernels = []string{"deltaChanged", "deltaMatched"}
 		case "full-equality":
 			profiles = []string{"plain", "direct", "control", "auto", "hand"}
 			kernels = []string{"bytes", "words", "pixels", "ids", "surrogateGroups"}
@@ -957,7 +961,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (signScan || fullEquality || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (signScan || fullEquality || deltaCount || horizontalExtrema || boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || strings.HasPrefix(suite, "packed-saturation-") || suite == "word-midpoints" || suite == "word-predicate-counters" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "stream-ternary-tile" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "rotate-pipeline" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" || suite == "native-shifted-narrow" ||
 			suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || strings.HasPrefix(suite, "pixel-widen") || suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "word-unary-stream" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -1008,7 +1012,7 @@ func main() {
 		}
 		calls = roundBytes / length
 	}
-	if hashFallback || horizontalExtrema || fullEquality {
+	if hashFallback || horizontalExtrema || fullEquality || deltaCount {
 		calls = 4194304 / length
 	}
 	if len(os.Args) == 6 && (strings.HasPrefix(os.Args[5], "packed-saturation-") || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" || os.Args[5] == "rotate-pipeline") {
@@ -1055,17 +1059,24 @@ func main() {
 		input[i] = payload[i%len(payload)]
 	}
 	var matchingRecords, surrogateRecords uint64
-	if fullEquality {
+	var difference []byte
+	if fullEquality || deltaCount {
 		if len(payload) != len(input) {
-			panic("full-equality fixture must contain two complete input spans separated by 16 bytes")
+			panic("record fixture must contain two complete input spans separated by 16 bytes")
 		}
 		second := input[length+16:]
+		if deltaCount {
+			difference = make([]byte, length)
+			for i := range difference {
+				difference[i] = input[i] ^ second[i]
+			}
+		}
 		for offset := 0; offset < length; offset += 16 {
 			record := input[offset : offset+16]
 			if bytes.Equal(record, second[offset:offset+16]) {
 				matchingRecords++
 			}
-			if validSurrogateRecord(record) {
+			if fullEquality && validSurrogateRecord(record) {
 				surrogateRecords++
 			}
 		}
@@ -1195,8 +1206,11 @@ func main() {
 		expectedResult, err := native.instance.Invoke(kernel, arguments(native)...)
 		must(err)
 		expectedResult = slices.Clone(expectedResult)
-		if fullEquality {
+		if fullEquality || deltaCount {
 			count := matchingRecords
+			if kernel == "deltaChanged" {
+				count = uint64(length/16) - count
+			}
 			if kernel == "surrogateGroups" {
 				count = surrogateRecords
 			}
@@ -1210,6 +1224,9 @@ func main() {
 		output, ok := native.instance.Read(uint32(native.args[0]), uint32(outSize))
 		if !ok {
 			panic("cannot read plain SIMD output")
+		}
+		if deltaCount && !bytes.Equal(output, difference) {
+			panic(kernel + ": incorrect delta bytes")
 		}
 		expected := slices.Clone(output)
 		var expectedInput []byte

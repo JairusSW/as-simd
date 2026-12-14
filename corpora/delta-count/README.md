@@ -1,0 +1,67 @@
+# Difference output with whole-record counts
+
+Delta encoders and tile comparisons can write an XOR difference
+and count unchanged or changed 16-byte records in the same pass.
+The ARM64 speed profile recognizes loops that count the stored XOR
+or compare the captured inputs with a full integer mask. It uses the
+difference for both purposes, packs four record predicates into SIMD
+lanes, and reduces the counters once before the original tail.
+
+The staged schedule loads and computes four differences before storing
+them. It proves both input spans and the output span fit in memory.
+The output must be disjoint from each input or exactly coincide with
+that input. Partial overlaps and unchecked spans keep their original
+ordered loop and trap behavior. The ordered experiment retains load
+and store order inside each group and also accepts partial overlap.
+
+## Apple M4 Max
+
+Rates count bytes from one input. The fixture contains two spans
+derived from the same payload with some records changed. Both timings
+are for the staged schedule at 1 MiB.
+
+| Runtime | Changed-record count | vs. plain SIMD | Matching-record count | vs. plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 36,017 MiB/s | 1.09× | 35,523 MiB/s | 1.37× |
+| JavaScriptCore | 38,100 MiB/s | 1.30× | 41,432 MiB/s | 2.20× |
+| Wago | 26,813 MiB/s | 1.47× | 27,246 MiB/s | 2.01× |
+
+On those runs the matching-record count improved 1.41×, 1.61×, and
+1.28× over the previous as-simd profile. Both Wago cases beat the
+handwritten four-record loop by about 13%. V8 and JavaScriptCore
+matched it at 1 MiB. At 64 KiB the staged matching-record count ran
+at 1.19×, 2.78×, and 1.88× stock SIMD, respectively. The V8
+matching-record case at that size trailed the handwritten loop by 6%.
+[Raw paired samples, rates, and host snapshots](arm64-samples.tar.gz).
+
+The byte oracle checks unaligned inputs, exact and partial overlaps
+in both directions, and partial writes when a later read or store
+traps. A separate fixture checks live cursors, the post-decremented
+counter, and the last stored delta. The Wago runner independently
+checks both result counts and the complete output buffer.
+The ARM64 defaults match the measured staged binaries byte for byte.
+The previous read-only record count binaries and all nine builds of
+the existing 24-program cohort remained byte-identical.
+
+## Reproduction
+
+```sh
+npm run build:transform
+AS_SIMD_DELTA_VERIFY_DEFAULT=1 sh corpora/delta-count/build.sh
+for engine in v8 jsc wago; do node corpora/delta-count/check.mjs "build/delta-count/$engine"; done
+bun corpora/delta-count/check.mjs build/delta-count/jsc
+node corpora/delta-count/check-live.mjs
+root=build/delta-count
+rev=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__benches__/payloads/twitter.min.json > "$root/twitter.min.json"
+node corpora/vector-equality/full-input.mjs "$root/twitter.min.json" "$root/input-64k.bin" 65536
+node corpora/vector-equality/full-input.mjs "$root/twitter.min.json" "$root/input-1m.bin" 1048576
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go "$rev"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: fused delta counts' -- sh -ec '
+  sh corpora/delta-count/measure.sh "$1/input-64k.bin" "$1/results/65536" 65536 "$1/wago-build/wago" "$2"
+  sh corpora/delta-count/measure.sh "$1/input-1m.bin" "$1/results/1048576" 1048576 "$1/wago-build/wago" "$2"
+' sh "$root" "$rev"
+```
+
+Set `AS_SIMD_DELTA_COUNT=0` to disable the pass, or `ordered` to use
+the load-then-store order for each record.

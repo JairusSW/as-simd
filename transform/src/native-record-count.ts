@@ -9,17 +9,12 @@ function as<T extends b.ExpressionInfo>(expr: number, id: number): T | undefined
 
 const local = (expr: number) => as<b.LocalGetInfo>(expr, b.LocalGetId)?.index;
 
-/** Accumulate whole-record equality in SIMD lanes and reduce after the bulk loop. */
-export function batchNativeRecordCount(
-  m: b.Module, func: number, body: readonly number[], counter: number, saved: number, label: string,
-  schedule: RecordCountSchedule,
-): number {
-  if (body.length < 2 || body.length > 3) return 0;
-  const update = as<b.LocalSetInfo>(body[0], b.LocalSetId);
+export function recordCountUpdate(m: b.Module, expr: number) {
+  const update = as<b.LocalSetInfo>(expr, b.LocalSetId);
   const sum = update && as<b.BinaryInfo>(update.value, b.BinaryId);
-  if (!update || update.isTee || sum?.op !== b.AddInt32) return 0;
+  if (!update || update.isTee || sum?.op !== b.AddInt32) return;
   const term = local(sum.left) === update.index ? sum.right : local(sum.right) === update.index ? sum.left : 0;
-  if (!term) return 0;
+  if (!term) return;
   const scalar = b.getExpressionId(term) === b.BinaryId ? wholeVectorEquality(m, term) : term;
   const invert = as<b.UnaryInfo>(scalar, b.UnaryId);
   const compareZero = as<b.BinaryInfo>(scalar, b.BinaryId);
@@ -31,7 +26,18 @@ export function batchNativeRecordCount(
     invert?.op === b.EqZInt32 ? invert.value : scalar;
   const pred = as<b.UnaryInfo>(test, b.UnaryId);
   const pair = pred && as<b.BinaryInfo>(pred.value, b.BinaryId);
-  if (pred?.op !== b.AnyTrueVec128 || pair?.op !== b.XorVec128) return 0;
+  return pred?.op === b.AnyTrueVec128 ? { update, equal, value: pred.value, pair } : undefined;
+}
+
+/** Accumulate whole-record equality in SIMD lanes and reduce after the bulk loop. */
+export function batchNativeRecordCount(
+  m: b.Module, func: number, body: readonly number[], counter: number, saved: number, label: string,
+  schedule: RecordCountSchedule,
+): number {
+  if (body.length < 2 || body.length > 3) return 0;
+  const count = recordCountUpdate(m, body[0]);
+  if (!count || count.pair?.op !== b.XorVec128) return 0;
+  const { update, equal, pair } = count;
 
   const cursors: number[] = [];
   for (const expr of body.slice(1)) {
@@ -81,25 +87,7 @@ export function batchNativeRecordCount(
     masks.push(narrow ? m.i32x4.eq(a, c) : m.i64x2.eq(a, c));
   }
   if (!maxOffsets.size) return 0;
-  const tests: number[] = [];
-  if (narrow) {
-    // Four packed byte masks in each i32 lane describe one record.
-    const low = m.i16x8.narrow_i32x4_s(masks[0], masks[1]);
-    const high = m.i16x8.narrow_i32x4_s(masks[2], masks[3]);
-    const packed = m.i8x16.narrow_i16x8_s(low, high);
-    const full = m.i32x4.splat(m.i32.const(-1));
-    tests.push(equal ? m.i32x4.eq(packed, full) : m.i32x4.ne(packed, full));
-  } else {
-    for (let i = 0; i < width; i += 2) {
-      // Keep one 32-bit word from each all-ones comparison lane. The
-      // resulting i64 lanes each hold the two halves of one record.
-      const packed = m.i8x16.shuffle(masks[i], masks[i + 1],
-        [0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]);
-      const full = m.i64x2.splat(m.i64.const(-1));
-      tests.push(equal ? m.i64x2.eq(packed, full) : m.i64x2.ne(packed, full));
-    }
-  }
-
+  const tests = packRecordMasks(m, masks, narrow, equal);
   const total = (b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number })
     ._BinaryenFunctionAddVar(func, b.v128);
   const vec = () => m.local.get(total, b.v128);
@@ -125,4 +113,29 @@ export function batchNativeRecordCount(
     ])),
     m.local.set(update.index, m.i32.add(get(update.index), extract)),
   ]));
+}
+
+
+/** Pack equality masks so each lane describes one complete record. */
+export function packRecordMasks(m: b.Module, masks: number[], narrow: boolean, equal: boolean): number[] {
+  const tests: number[] = [];
+  if (narrow) {
+    // Four packed byte masks in each i32 lane describe one record.
+    const low = m.i16x8.narrow_i32x4_s(masks[0], masks[1]);
+    const high = m.i16x8.narrow_i32x4_s(masks[2], masks[3]);
+    const packed = m.i8x16.narrow_i16x8_s(low, high);
+    const full = m.i32x4.splat(m.i32.const(-1));
+    tests.push(equal ? m.i32x4.eq(packed, full) : m.i32x4.ne(packed, full));
+  } else {
+    for (let i = 0; i < masks.length; i += 2) {
+      // Keep one 32-bit word from each all-ones comparison lane. The
+      // resulting i64 lanes each hold the two halves of one record.
+      const packed = m.i8x16.shuffle(masks[i], masks[i + 1],
+        [0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]);
+      const full = m.i64x2.splat(m.i64.const(-1));
+      tests.push(equal ? m.i64x2.eq(packed, full) : m.i64x2.ne(packed, full));
+    }
+  }
+
+  return tests;
 }

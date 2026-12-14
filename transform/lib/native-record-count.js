@@ -4,16 +4,14 @@ function as(expr, id) {
     return expr && b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
 }
 const local = (expr) => as(expr, b.LocalGetId)?.index;
-export function batchNativeRecordCount(m, func, body, counter, saved, label, schedule) {
-    if (body.length < 2 || body.length > 3)
-        return 0;
-    const update = as(body[0], b.LocalSetId);
+export function recordCountUpdate(m, expr) {
+    const update = as(expr, b.LocalSetId);
     const sum = update && as(update.value, b.BinaryId);
     if (!update || update.isTee || sum?.op !== b.AddInt32)
-        return 0;
+        return;
     const term = local(sum.left) === update.index ? sum.right : local(sum.right) === update.index ? sum.left : 0;
     if (!term)
-        return 0;
+        return;
     const scalar = b.getExpressionId(term) === b.BinaryId ? wholeVectorEquality(m, term) : term;
     const invert = as(scalar, b.UnaryId);
     const compareZero = as(scalar, b.BinaryId);
@@ -25,8 +23,15 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
         invert?.op === b.EqZInt32 ? invert.value : scalar;
     const pred = as(test, b.UnaryId);
     const pair = pred && as(pred.value, b.BinaryId);
-    if (pred?.op !== b.AnyTrueVec128 || pair?.op !== b.XorVec128)
+    return pred?.op === b.AnyTrueVec128 ? { update, equal, value: pred.value, pair } : undefined;
+}
+export function batchNativeRecordCount(m, func, body, counter, saved, label, schedule) {
+    if (body.length < 2 || body.length > 3)
         return 0;
+    const count = recordCountUpdate(m, body[0]);
+    if (!count || count.pair?.op !== b.XorVec128)
+        return 0;
+    const { update, equal, pair } = count;
     const cursors = [];
     for (const expr of body.slice(1)) {
         const advance = as(expr, b.LocalSetId);
@@ -82,21 +87,7 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
     }
     if (!maxOffsets.size)
         return 0;
-    const tests = [];
-    if (narrow) {
-        const low = m.i16x8.narrow_i32x4_s(masks[0], masks[1]);
-        const high = m.i16x8.narrow_i32x4_s(masks[2], masks[3]);
-        const packed = m.i8x16.narrow_i16x8_s(low, high);
-        const full = m.i32x4.splat(m.i32.const(-1));
-        tests.push(equal ? m.i32x4.eq(packed, full) : m.i32x4.ne(packed, full));
-    }
-    else {
-        for (let i = 0; i < width; i += 2) {
-            const packed = m.i8x16.shuffle(masks[i], masks[i + 1], [0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]);
-            const full = m.i64x2.splat(m.i64.const(-1));
-            tests.push(equal ? m.i64x2.eq(packed, full) : m.i64x2.ne(packed, full));
-        }
-    }
+    const tests = packRecordMasks(m, masks, narrow, equal);
     const total = b
         ._BinaryenFunctionAddVar(func, b.v128);
     const vec = () => m.local.get(total, b.v128);
@@ -118,4 +109,22 @@ export function batchNativeRecordCount(m, func, body, counter, saved, label, sch
         ])),
         m.local.set(update.index, m.i32.add(get(update.index), extract)),
     ]));
+}
+export function packRecordMasks(m, masks, narrow, equal) {
+    const tests = [];
+    if (narrow) {
+        const low = m.i16x8.narrow_i32x4_s(masks[0], masks[1]);
+        const high = m.i16x8.narrow_i32x4_s(masks[2], masks[3]);
+        const packed = m.i8x16.narrow_i16x8_s(low, high);
+        const full = m.i32x4.splat(m.i32.const(-1));
+        tests.push(equal ? m.i32x4.eq(packed, full) : m.i32x4.ne(packed, full));
+    }
+    else {
+        for (let i = 0; i < masks.length; i += 2) {
+            const packed = m.i8x16.shuffle(masks[i], masks[i + 1], [0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]);
+            const full = m.i64x2.splat(m.i64.const(-1));
+            tests.push(equal ? m.i64x2.eq(packed, full) : m.i64x2.ne(packed, full));
+        }
+    }
+    return tests;
 }

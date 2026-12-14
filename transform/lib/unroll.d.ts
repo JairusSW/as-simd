@@ -17,6 +17,7 @@ export declare class VectorLoopUnroller {
     private readonly equalInputs;
     private readonly outlineTail;
     private readonly recordCount?;
+    private readonly deltaCount?;
     constructor(module: b.Module, speedBuild?: boolean);
     rewrite(expr: number, func: number): number;
     private singleLoopBody;
