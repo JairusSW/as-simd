@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { integerSplat } from "./integer-splat.js";
 import { simdTarget } from "./target.js";
 function as(expr, id) {
     return b.getExpressionId(expr) === id ? b.getExpressionInfo(expr) : undefined;
@@ -14,6 +15,57 @@ const gradientOps = new Map([
     [b.SubVecI16x8, [[b.MaxUVecI16x8, b.MinUVecI16x8], [b.MaxSVecI16x8, b.MinSVecI16x8]]],
     [b.SubVecI32x4, [[b.MaxUVecI32x4, b.MinUVecI32x4], [b.MaxSVecI32x4, b.MinSVecI32x4]]],
 ]);
+const byteMaskComparisons = new Map([
+    [b.GtUVecI8x16, b.LtUVecI8x16], [b.GeUVecI8x16, b.LeUVecI8x16],
+    [b.LtUVecI8x16, b.GtUVecI8x16], [b.LeUVecI8x16, b.GeUVecI8x16],
+]);
+function maskComparison(m, expr) {
+    const op = as(expr, b.BinaryId);
+    if (!op || !byteMaskComparisons.has(op.op))
+        return;
+    const right = integerSplat(m, op.right, 8);
+    if (right !== undefined)
+        return { op: op.op, bound: right, input: op.left };
+    const left = integerSplat(m, op.left, 8);
+    return left === undefined ? undefined : { op: byteMaskComparisons.get(op.op), bound: left, input: op.right };
+}
+function binaryWindow(m, expr, outer) {
+    if (outer.op === b.OrVec128 || outer.op === b.AndVec128) {
+        let predicate;
+        const leaves = [];
+        function visit(x, depth) {
+            if (depth > 2)
+                return false;
+            const pair = as(x, b.BinaryId);
+            if (pair?.op === outer.op)
+                return visit(pair.left, depth + 1) && visit(pair.right, depth + 1);
+            const comparison = maskComparison(m, x);
+            if (!comparison || (predicate && (comparison.op !== predicate.op || comparison.bound !== predicate.bound)))
+                return false;
+            predicate = comparison;
+            leaves.push(comparison.input);
+            return true;
+        }
+        if (visit(expr, 0) && leaves.length === 3 && predicate)
+            return { ...predicate, combine: outer.op, leaves };
+        return;
+    }
+    const predicate = maskComparison(m, expr);
+    if (!predicate)
+        return;
+    const extrema = as(predicate.input, b.BinaryId);
+    if (!extrema || (extrema.op !== b.MaxUVecI8x16 && extrema.op !== b.MinUVecI8x16))
+        return;
+    const increasing = predicate.op === b.GtUVecI8x16 || predicate.op === b.GeUVecI8x16;
+    return { ...predicate, combine: increasing === (extrema.op === b.MaxUVecI8x16) ? b.OrVec128 : b.AndVec128 };
+}
+export function nativeBinaryWindowSchedule(speedBuild) {
+    const setting = process.env["AS_SIMD_NATIVE_BINARY_MORPHOLOGY"] ?? "";
+    if (!speedBuild || !/^(?:roll|stream|mask)(?:2|4|8)$/.test(setting))
+        return;
+    const layout = setting.startsWith("stream") ? "roll-" + setting : setting;
+    return { layout: "binary-" + layout, minimum: 8, adaptive: false, wide: undefined, rowLayouts: [], rowMinimum: 8 };
+}
 function windowReader(rows, shared, reserved) {
     const rowAliases = new Map();
     const usedSources = new Set();
@@ -145,12 +197,15 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             return fast;
     }
     const rows = schedule.layout.startsWith("rows-");
+    const binary = schedule.layout.startsWith("binary-");
     const rectangular = schedule.layout.startsWith("rows-tree");
     const horizontalGradient = schedule.layout.startsWith("horizontal-gradient");
     const gradient = horizontalGradient || schedule.layout.startsWith("rows-gradient");
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory) ||
         body.length < 2 || body.length > (rectangular ? 7 : rows ? 6 : 4))
+        return 0;
+    if (binary && m.getFeatures() & b.Features.CustomPageSizes)
         return 0;
     const store = as(body[0], b.StoreId);
     if (!store || store.bytes !== 16 || store.offset || store.isAtomic)
@@ -159,16 +214,21 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const outer = as(store.value, b.BinaryId);
     if (dst === undefined || !outer)
         return 0;
+    const mask = binary ? binaryWindow(m, store.value, outer) : undefined;
+    if (binary && !mask)
+        return 0;
     const extrema = gradient ? gradientOps.get(outer.op)?.find(([maximum, minimum]) => as(outer.left, b.BinaryId)?.op === maximum &&
         as(outer.right, b.BinaryId)?.op === minimum) : undefined;
     if (gradient && !extrema)
         return 0;
-    const operation = extrema?.[0] ?? outer.op;
+    const operation = extrema?.[0] ?? mask?.combine ?? outer.op;
     if (rows && !extremaWidth.has(operation))
         return 0;
     let { layout, minimum } = schedule;
     if (rows)
         layout = layout.slice("rows-".length);
+    if (binary)
+        layout = layout.slice("binary-".length);
     const maxTaps = rectangular ? 45 : rows ? 12 : layout.startsWith("tree") || schedule.wide ? 9 : 3;
     const { readLoad, rowAliases } = windowReader(rows, gradient, new Set([dst, count, saved]));
     function read(expr, kind, depth, inputs) {
@@ -184,7 +244,23 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             read(op.left, kind, depth + 1, inputs) && read(op.right, kind, depth + 1, inputs);
     }
     const inputs = [];
-    if (!read(gradient ? outer.left : store.value, operation, 0, inputs) || inputs.length < 3)
+    if (mask) {
+        if (mask.leaves) {
+            for (const leaf of mask.leaves) {
+                const load = readLoad(leaf);
+                if (!load)
+                    return 0;
+                inputs.push(load);
+            }
+        }
+        else {
+            if (!read(mask.input, b.getExpressionInfo(mask.input).op, 0, inputs))
+                return 0;
+        }
+        if (inputs.length !== 3)
+            return 0;
+    }
+    else if (!read(gradient ? outer.left : store.value, operation, 0, inputs) || inputs.length < 3)
         return 0;
     if (extrema) {
         const lower = [];
@@ -209,7 +285,7 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const tree = layout.startsWith("tree");
     const laneBytes = paired || tree || rows || horizontalGradient ? extremaWidth.get(operation) : 1;
     if (!laneBytes || (!rows && !tree && inputs.length !== 3) ||
-        (!rows && !paired && !tree && !horizontalGradient &&
+        (!rows && !paired && !tree && !horizontalGradient && !binary &&
             ![b.MaxUVecI8x16, b.MinUVecI8x16, b.XorVec128].includes(outer.op)))
         return 0;
     const offsets = new Map();
@@ -266,7 +342,10 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
     const safe = sources.slice(1).reduce((guard, source) => m.i32.and(guard, m.i32.and(fits(source, tapBytes), nonInterfering(source))), m.i32.and(m.i32.and(fits(src, tapBytes), fits(dst, 0)), nonInterfering(src)));
     const combine = (a, d) => raw._BinaryenBinary(m.ptr, operation, a, d);
     const column = (offset) => {
-        let vectors = sources.map(source => m.v128.load(offset, 1, address(source)));
+        let vectors = sources.map(source => {
+            const load = m.v128.load(offset, 1, address(source));
+            return mask ? raw._BinaryenBinary(m.ptr, mask.op, load, m.v128.const(Array(16).fill(mask.bound))) : load;
+        });
         if (!rectangular || layout.includes("-chain"))
             return vectors.reduce(combine);
         while (vectors.length > 1) {
@@ -306,6 +385,24 @@ export function reuseNativeWindows(m, func, body, count, saved, loopName, schedu
             m.if(safe, seed.length ? m.block(null, [...seed, loop, ...after]) : loop),
         ]));
     };
+    if (binary && layout.startsWith("mask")) {
+        const flags = Array.from({ length: width + 1 }, () => slot(b.i32));
+        const packed = slot(b.i32);
+        const load = (i) => m.local.set(flags[i], m.i8x16.bitmask(column(i * 16)));
+        const join = operation === b.OrVec128 ? m.i32.or : m.i32.and;
+        const steps = [];
+        for (let i = 0; i < width; i++) {
+            steps.push(load(i + 1));
+            steps.push(m.local.set(packed, m.i32.or(at(flags[i]), m.i32.shl(at(flags[i + 1]), c(16)))));
+            const merged = join(join(at(packed), m.i32.shr_u(at(packed), c(1))), m.i32.shr_u(at(packed), c(2)));
+            const bytes = m.i16x8.splat(merged);
+            const spread = m.i8x16.shuffle(bytes, m.v128.const(Array(16).fill(0)), Array.from({ length: 16 }, (_, j) => j >> 3));
+            const bits = m.v128.const(Array.from({ length: 16 }, (_, j) => 1 << (j & 7)));
+            steps.push(m.v128.store(i * 16, 1, address(dst), m.i8x16.eq(m.v128.and(spread, bits), m.copyExpression(bits))));
+        }
+        steps.push(m.local.set(flags[0], at(flags[width])));
+        return finish(steps, [load(0)], width + 1);
+    }
     if (horizontalGradient && extrema) {
         const reduce = (kind, a, x, y) => raw._BinaryenBinary(m.ptr, kind, raw._BinaryenBinary(m.ptr, kind, m.local.get(a, b.v128), m.local.get(x, b.v128)), m.local.get(y, b.v128));
         const output = (i, [a, x, y]) => m.v128.store(i * 16, 1, address(dst), raw._BinaryenBinary(m.ptr, outer.op, reduce(extrema[0], a, x, y), reduce(extrema[1], a, x, y)));

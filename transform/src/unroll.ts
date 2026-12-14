@@ -12,7 +12,7 @@ import { bulkEqualInputLoop, bulkRemainingBytes, bulkVectorMemory } from "./bulk
 import { bulkReverseVectorMemory } from "./reverse-bulk.js";
 import { ExpressionRewriter } from "./visitor.js";
 import { groupVectorStores } from "./grouped-stores.js";
-import { nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
+import { nativeBinaryWindowSchedule, nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
 import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 
@@ -551,6 +551,11 @@ export class VectorLoopUnroller {
       const fast = alignLaneMap(this.module, func, body, counterIndex, savedIndex, loop.name, options,
         () => this.rewriteLoop(expr, func, tail, grouped, reuseWindows, endIndex, sparse, false));
       if (fast) return fast;
+    }
+    const binaryWindows = header && reuseWindows && !tail && nativeBinaryWindowSchedule(this.speedBuild);
+    if (binaryWindows) {
+      const fast = reuseNativeWindows(this.module, func, body, counterIndex, savedIndex, loop.name, binaryWindows);
+      if (fast) return this.module.block(null, [fast, expr]);
     }
     const windows = header && reuseWindows && !tail && nativeWindowSchedule(this.speedBuild);
     if (windows) {

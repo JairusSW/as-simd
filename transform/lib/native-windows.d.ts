@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+export declare function nativeBinaryWindowSchedule(speedBuild: boolean): ReturnType<typeof nativeWindowSchedule>;
 export declare function nativeWindowSchedule(speedBuild: boolean): {
     layout: string;
     minimum: number;

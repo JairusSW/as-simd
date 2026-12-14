@@ -14,6 +14,20 @@ execFileSync("node_modules/.bin/asc", [binarySource, "--config", "none", "--disa
 { env: { ...process.env, AS_SIMD_WORD_BINARY_MORPHOLOGY: "2" } });
 assert.equal(new Set(readFileSync(packedBinaryWat, "utf8").match(/BinaryMorphology\d+/g)).size, 2);
 execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", nativeBinary, packedBinary], { stdio: "inherit" });
+for (const [input, mode] of [
+  [binarySource, "mask4"],
+  ["corpora/byte-windows/binary-morphology-hand.ts", "stream4"],
+]) {
+  const wasm = dir + "/binary-" + mode + ".wasm";
+  const wat = dir + "/binary-" + mode + ".wat";
+  execFileSync("node_modules/.bin/asc", [input, "--config", "none", "--enable", "simd", "-O3",
+    "--transform", "./transform", "-o", wasm, "-t", wat],
+  { env: { ...process.env, AS_SIMD_NATIVE_BINARY_MORPHOLOGY: mode } });
+  const lowered = readFileSync(wat, "utf8");
+  assert.equal(lowered.match(/loop .*as-simd-native-windows/g)?.length, 2);
+  if (mode === "mask4") assert.match(lowered, /i8x16\.bitmask/);
+  execFileSync(process.execPath, ["corpora/byte-windows/check-native.mjs", nativeBinary, wasm], { stdio: "inherit" });
+}
 
 const source = dir + "/input.ts";
 writeFileSync(
