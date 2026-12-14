@@ -36,9 +36,10 @@ if (includeSwar) profiles.push("polyfill", swar);
 const extra = process.env.AS_SIMD_COHORT_ALTERNATIVES;
 const alternatives = extra === undefined || extra === "" ? [] : extra.split(",");
 if (alternatives.length) {
-  assert.ok(engine === "wago" && !swarOnly);
+  assert.ok(!swarOnly);
   for (const profile of alternatives) {
-    assert.ok(/^[a-z0-9-]+$/.test(profile) && !profiles.includes(profile), profile);
+    assert.ok(/^[a-z0-9-]+$/.test(profile) && !profile.startsWith("swar-") &&
+      !["polyfill", "swar", ...profiles].includes(profile), profile);
     profiles.push(profile);
   }
 }
@@ -116,13 +117,16 @@ for (const sizeText of stocks) {
   } else {
     const pairs = swarOnly ? ["swar"] : includeSwar ? ["plain", "hand", "polyfill", "swar"] : ["plain", "hand"];
     if (directSwar) pairs.push("swar-plain", "swar-hand");
+    pairs.push(...alternatives);
     const swarPair = profile => profile === "swar" || profile.startsWith("swar-");
     const comparisons = Object.fromEntries(pairs.map(profile => [
       profile, orders.map((order, i) => {
         const rows = read([engine, profile, order, size].join("-"));
         assert.deepEqual(rows.map(row => row.name).sort(), names.toSorted());
-        const baseline = profile === "swar" ? "polyfill" : swarPair(profile) ? profile.slice(5) : profile;
-        const hashes = [manifest.sha256[baseline], manifest.sha256[swarPair(profile) ? swar : optimized]];
+        const alternative = alternatives.includes(profile);
+        const baseline = alternative ? optimized : profile === "swar" ? "polyfill" : swarPair(profile) ? profile.slice(5) : profile;
+        const candidate = alternative ? profile : swarPair(profile) ? swar : optimized;
+        const hashes = [manifest.sha256[baseline], manifest.sha256[candidate]];
         return new Map(rows.map(row => {
           assert.equal(row.arch, arch);
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
@@ -148,7 +152,11 @@ for (const sizeText of stocks) {
       }
       const [plain, automatic] = pair("plain", name);
       const [hand, handControl] = pair("hand", name);
-      const fields = { name, plain, hand, automatic, vsPlain: automatic / plain, vsHand: handControl / hand };
+      const fields = { name, plain, hand, automatic, vsPlain: automatic / plain, vsHand: handControl / hand,
+        ...(alternatives.length ? { alternatives: Object.fromEntries(alternatives.map(profile => {
+          const [control, rate] = pair(profile, name);
+          return [profile, { rate, vsAutomatic: rate / control }];
+        })) } : {}) };
       if (!includeSwar) return fields;
       const [polyfill, simdControl] = pair("polyfill", name);
       const [swarControl, tunedSwar] = pair("swar", name);

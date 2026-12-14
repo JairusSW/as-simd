@@ -36,6 +36,11 @@ for size in $sizes; do
     if [ "${AS_SIMD_COHORT_SWAR:-0}" = 1 ]; then profiles="$profiles polyfill swar"; fi
     if [ "$direct_swar" = 1 ]; then profiles="$profiles swar-plain swar-hand"; fi
     if [ "${AS_SIMD_COHORT_SWAR_ONLY:-0}" = 1 ]; then profiles=swar; fi
+    alternatives=${AS_SIMD_COHORT_ALTERNATIVES:-}
+    if [ -n "$alternatives" ]; then
+      test "${AS_SIMD_COHORT_SWAR_ONLY:-0}" = 0
+      profiles="$profiles $(printf '%s' "$alternatives" | tr , ' ')"
+    fi
     for profile in $profiles; do
       work=$round_bytes
       case "$profile" in
@@ -44,7 +49,8 @@ for size in $sizes; do
           set -- "$root/${profile#swar-}.wasm" "$root/swar-$optimized.wasm"
           work=$swar_round_bytes
           ;;
-        *) set -- "$root/$profile.wasm" "$root/$optimized.wasm";;
+        plain|hand|polyfill) set -- "$root/$profile.wasm" "$root/$optimized.wasm";;
+        *) set -- "$root/$optimized.wasm" "$root/$profile.wasm";;
       esac
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       receipt="$out/$engine-$profile-$order-$size.jsonl"

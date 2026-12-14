@@ -40,6 +40,8 @@ function isEdgeRounding(op: number): boolean {
   return op === b.CeilVecF32x4 || op === b.FloorVecF32x4 || op === b.CeilVecF64x2 || op === b.FloorVecF64x2;
 }
 
+const integerSplats = new Set([b.SplatVecI8x16, b.SplatVecI16x8, b.SplatVecI32x4, b.SplatVecI64x2]);
+
 class EndIndexedAddresses extends ExpressionRewriter {
   constructor(
     module: b.Module,
@@ -104,7 +106,7 @@ export function groupVectorStores(
     offsets: Map<number, number>,
     index: number,
   ) => number,
-  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "f32-root" | "f64-edges" | "rotate-mixer",
+  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "single-input" | "f32-root" | "f64-edges" | "rotate-mixer",
   maxBlocks?: number,
   minBlocksOverride?: number,
 ): number {
@@ -196,6 +198,7 @@ export function groupVectorStores(
   const allOnes = fixed?.test === "saturated" || (update !== undefined && value.op === b.AndVec128);
 
   const reads = new Map<number, number>();
+  const singleInput = selection === "single-input";
   let loadCount = 0;
   let operations = 0;
   let roots = 0;
@@ -234,8 +237,8 @@ export function groupVectorStores(
           edgeInputs++;
           if (unary.op === b.CeilVecF64x2 || unary.op === b.FloorVecF64x2) f64Edges++;
         }
-        if ((stage || kind === "loads") &&
-            (unary.op === b.SplatVecF32x4 || unary.op === b.SplatVecF64x2) &&
+        const floatSplat = unary.op === b.SplatVecF32x4 || unary.op === b.SplatVecF64x2;
+        if (((stage || kind === "loads" || singleInput) && floatSplat || singleInput && integerSplats.has(unary.op)) &&
             b.getExpressionId(unary.value) === b.ConstId) return true;
         operations++;
         return independent(unary.value);
@@ -271,14 +274,14 @@ export function groupVectorStores(
   const ordered = kind === "ordered";
   if (interleaveInput !== undefined) reads.set(interleaveInput, 0);
   else if (!independent(fixed?.input ?? store.value)) return 0;
-  if (!reads.size ||
-      ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
+  if (singleInput ? loadCount !== 1 || operations !== 1 :
+      !reads.size || ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
   if (kind === "float-stages" && (roots !== 1 || loadCount !== 2)) return 0;
   if (kind === "float-edges" && (edgeInputs !== 2 || loadCount !== 2)) return 0;
   if (selection === "f32-root" && (!f32Root || operations < 4)) return 0;
   if (selection === "f64-edges" && (f64Edges !== 2 || operations > 6)) return 0;
   // Larger expression trees need their intermediate vector registers.
-  if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount) return 0;
+  if (!singleInput && (factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
   const staticOffsets = ordered || foldTiled || endTiles || endPipeline || (groupLoads || endIndexed) && !pipelined &&
     process.env["AS_SIMD_GROUP_MEMARGS"] === "1";

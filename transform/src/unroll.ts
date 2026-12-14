@@ -655,6 +655,16 @@ export class VectorLoopUnroller {
       if (fast) return this.module.block(null, [fast, expr]);
     }
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
+    const unarySchedule = /^(end|pipe)(4|8)$/.exec(process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] ?? "");
+    if (this.speedBuild && header && grouped && !tail && body.length && groupOption === undefined && unarySchedule) {
+      const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
+        loop.name + "-as-simd-unary-stream", Number(unarySchedule[2]),
+        unarySchedule[1] === "pipe" ? "end-pipeline" : "end-pairs-desc",
+        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store),
+        "single-input", undefined, 4096);
+      if (fast) return this.module.block(null, [fast,
+        this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
+    }
     const widenPreset = target === "arm64" && groupOption === undefined &&
       process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
       process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined
