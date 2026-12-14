@@ -6,7 +6,9 @@ const [dir, ...requested] = process.argv.slice(2);
 const choices = requested.length ? requested : ["v8", "wago", "jsc"];
 for (const engine of choices) {
   const profiles = requested.length ? ["control", engine] : [engine + "-control", engine + "-auto"];
-  const pair = profiles.map(profile => new WebAssembly.Module(readFileSync(join(dir, "guards-" + profile + ".wasm"))));
+  const binaries = profiles.map(profile => readFileSync(join(dir, "guards-" + profile + ".wasm")));
+  assert.ok(!binaries[0].equals(binaries[1]), engine + " compressor control and candidate must differ");
+  const pair = binaries.map(bytes => new WebAssembly.Module(bytes));
   const bytes = Uint8Array.from({ length: 8192 }, (_, i) => (i * 17 + (i >> 7)) % 251);
   for (const chunks of [2, 4, 5]) {
     for (const counter of [0n, 0xffffffffn, 0xffffffffffffffffn]) {

@@ -12,6 +12,12 @@ PROFILES = ("plain-simd", "upstream-swar", "packed-control", "scalar-calls", "sc
             "control-wago", "control-jsc", "auto-v8", "auto-wago", "auto-jsc")
 PERMUTE = (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
 BATCHES = (2, 4, 5)
+# The full hasher imports the scalar backend. An isolated compressor export
+# needs to put it in the parser's source graph explicitly.
+GUARD_EXPORTS = (
+    'export { compress2Chunks, compress4Chunks, compress5Chunks } from "./upstream/compress_simd";\n'
+    'export { compressCV } from "./upstream/compress";\n'
+)
 
 
 def steps(lane, quarter, diagonal, x, y):
@@ -101,6 +107,16 @@ function compressGp1(src: usize, key: usize, counter: u64, mode: u32, dst: usize
     return source + "\n" + helpers + "\n"
 
 
+def guard_source(target, archive):
+    upstream = target / "upstream"
+    if not (upstream / "compress_simd.ts").is_file():
+        upstream.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "-xf", "-", "-C", upstream, "--strip-components", "2"], input=archive, check=True)
+    test = target / "guards.ts"
+    test.write_text(GUARD_EXPORTS)
+    return test
+
+
 def main():
     os.chdir(ROOT)
     checkout = sys.argv[1] if len(sys.argv) > 1 else "../blake-as"
@@ -153,26 +169,26 @@ def main():
                         "--disable" if use_scalar else "--enable", "simd", "-O3", *flags,
                         "-o", out / (profile + ".wasm")], check=True, env=settings)
     if portable:
-        assert (out / "portable-default.wasm").read_bytes() == (out / "portable-calls.wasm").read_bytes()
-        assert (out / "portable-default.wasm").read_bytes() != (out / "packed-control.wasm").read_bytes()
-        test = out / "packed-control/guards.ts"
-        test.write_text('export { compress2Chunks, compress4Chunks, compress5Chunks } from "./upstream/compress_simd";\n')
+        if not guards_only:
+            assert (out / "portable-default.wasm").read_bytes() == (out / "portable-calls.wasm").read_bytes()
+            assert (out / "portable-default.wasm").read_bytes() != (out / "packed-control.wasm").read_bytes()
+        test = guard_source(out / "packed-control", archive)
         for label in ("control", "portable-default", "portable-local"):
             settings = dict(env)
             if label != "portable-default":
                 settings["AS_SIMD_BLAKE_SCALAR_BATCH"] = "0" if label == "control" else "local"
-            subprocess.run(["node_modules/.bin/asc", test, "--config", "none",
+            subprocess.run(["node_modules/.bin/asc", test, "--config", "none", "--enable", "bulk-memory",
                             "--disable", "simd", "-O3", "--exportRuntime", "--transform", "./transform",
                             "-o", out / f"guards-{label}.wasm"], check=True, env=settings)
         subprocess.run(["node", "corpora/blake3/scalar-batches/check-guards.mjs",
                         out, "portable-default", "portable-local"], check=True)
         subprocess.run(["node", "corpora/blake3/scalar-batches/check.mjs",
-                        out / "plain-simd/upstream"], check=True)
-        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "scalar-portable"], check=True)
+                        test.parent / "upstream"], check=True)
+        if not guards_only:
+            subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "scalar-portable"], check=True)
         return
     if arm:
-        test = out / "packed-control/guards.ts"
-        test.write_text('export { compress2Chunks, compress4Chunks, compress5Chunks } from "./upstream/compress_simd";\n')
+        test = guard_source(out / "packed-control", archive)
         guards = {"control": "0", "arm-calls": "calls", "arm-local": "local"}
         for label, mode in guards.items():
             settings = dict(env, AS_SIMD_TARGET=arch, AS_SIMD_ENGINE="v8", AS_SIMD_BLAKE_SCALAR_BATCH=mode)
@@ -180,12 +196,11 @@ def main():
                             "--disable", "simd", "-O3", "--exportRuntime", "--transform", "./transform",
                             "-o", out / f"guards-{label}.wasm"], check=True, env=settings)
         subprocess.run(["node", "corpora/blake3/scalar-batches/check-guards.mjs", out, "arm-calls", "arm-local"], check=True)
-        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "scalar-arm64"], check=True)
+        if not guards_only:
+            subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "scalar-arm64"], check=True)
         return
     for engine in ("v8", "wago", "jsc"):
-        target = OUT / f"auto-{engine}"
-        test = target / "guards.ts"
-        test.write_text('export { compress2Chunks, compress4Chunks, compress5Chunks } from "./upstream/compress_simd";\n')
+        test = guard_source(OUT / f"auto-{engine}", archive)
         for profile in ("control", "auto"):
             settings = dict(env, AS_SIMD_TARGET="x64", AS_SIMD_ENGINE=engine, AS_SIMD_WORD_ARITHMETIC="1")
             if profile == "control":
@@ -194,6 +209,8 @@ def main():
                             "--disable", "simd", "-O3", "--transform", "./transform",
                             "-o", OUT / f"guards-{engine}-{profile}.wasm"], check=True, env=settings)
     subprocess.run(["node", "corpora/blake3/scalar-batches/check-guards.mjs", OUT], check=True)
+    if guards_only:
+        return
     for engine, baseline in (("v8", "packed-control"), ("wago", "control-wago"), ("jsc", "control-jsc")):
         assert (OUT / f"auto-{engine}.wasm").read_bytes() != (OUT / f"{baseline}.wasm").read_bytes()
     subprocess.run(["node", "corpora/blake3/run.mjs", OUT, "check", "scalar-batches"], check=True)
