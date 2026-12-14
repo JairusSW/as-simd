@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const out = "build/word-predicate-counters-test";
 mkdirSync(out, { recursive: true });
 
-async function build(profile) {
+async function build(profile, source = "corpora/word-lane-algebra/counters.ts", bounds = "1") {
   const native = profile === "native";
-  const path = `${out}/${profile}`;
-  execFileSync("node_modules/.bin/asc", ["corpora/word-lane-algebra/counters.ts", "--config", "none", "-O3",
+  const path = `${out}/${source.split("/").at(-1)}-${profile}-${bounds}`;
+  execFileSync("node_modules/.bin/asc", [source, "--config", "none", "-O3",
     native ? "--enable" : "--disable", "simd", ...(native ? [] : ["--transform", "./transform"]),
     "-o", `${path}.wasm`, "-t", `${path}.wat`], {
-    env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_WORD_PREDICATE_COUNTERS: profile },
+    env: { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8", AS_SIMD_WORD_PREDICATE_COUNTERS: profile,
+      AS_SIMD_WORD_COUNTER_BOUNDS: bounds },
   });
   const { instance } = await WebAssembly.instantiate(readFileSync(`${path}.wasm`), {
     env: { abort() { throw Error("abort"); } },
@@ -21,9 +22,11 @@ async function build(profile) {
   return { exports, ptr, data: new Uint8Array(exports.memory.buffer), wat: readFileSync(`${path}.wat`, "utf8") };
 }
 
-const [native, previous, candidate] = await Promise.all(["native", "0", "1"].map(build));
+const [native, previous, candidate, guarded] = await Promise.all([
+  build("native"), build("0"), build("1"), build("1", undefined, "0"),
+]);
 function body(wat, name) {
-  return wat.split(/^ \(func /m).find(section => section.startsWith(`$corpora/word-lane-algebra/counters/${name} `));
+  return new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 }
 function logicCount(wat, name) {
   return body(wat, name).match(/\bi64\.(?:add|sub|mul|and|or|xor|shl|shr_u)\b/g)?.length ?? 0;
@@ -32,6 +35,7 @@ assert.ok(logicCount(candidate.wat, "countLineBreaks") < logicCount(previous.wat
 assert.ok(logicCount(candidate.wat, "decrementClippedSamples") < logicCount(previous.wat, "decrementClippedSamples"));
 assert.match(body(previous.wat, "countUtf8LeadingBytes"), /\bcall \$.*__new\b/);
 assert.doesNotMatch(body(candidate.wat, "countUtf8LeadingBytes"), /\b(?:call|global\.(?:get|set))\b/);
+assert.ok(logicCount(candidate.wat, "countUtf8LeadingBytes") < logicCount(guarded.wat, "countUtf8LeadingBytes"));
 
 const blocks = 16;
 const span = blocks * 16;
@@ -131,4 +135,55 @@ for (const { exports, data } of [native, previous, candidate]) {
   assert.equal(exports.countUtf8LeadingBytes(data.length, 0), 0);
   assert.throws(() => exports.countUtf8LeadingBytes(data.length - 16 * 128, 129), WebAssembly.RuntimeError);
 }
-console.log("Packed predicate counters matched SIMD and the scalar oracle for wraparound, overlap, and traps.");
+
+const tripCounts = [
+  { name: "maxFit", limit: 255, initial: 0, step: "", trips: 255 },
+  { name: "cannotFit", limit: 256, initial: 0, step: "", trips: 256 },
+  { name: "nonzeroStart", limit: 255, initial: 1, step: "", trips: 255 },
+  { name: "rewoundIndex", limit: 255, initial: 0, step: "if (!rewound && i == 254) { i = 0; rewound = true; }", trips: 509 },
+];
+const proofFixture = `${out}/bounds.ts`;
+writeFileSync(proofFixture, tripCounts.map(({ name, limit, initial, step }) => `
+export function ${name}(dst: usize, src: usize): void {
+  let rewound = false;
+  let counter = i8x16.splat(${initial});
+  for (let i: u32 = 0; i < ${limit}; i++) {
+    counter = i8x16.sub(counter, i8x16.eq(v128.load(src), i8x16.splat(23)));
+    src += 16;
+    ${step}
+  }
+  v128.store(dst, counter);
+}
+`).join("\n"));
+const [unbounded, optimized] = await Promise.all([build("1", proofFixture, "0"), build("1", proofFixture)]);
+assert.ok(logicCount(optimized.wat, "maxFit") < logicCount(unbounded.wat, "maxFit"));
+for (const { name, initial, trips } of tripCounts) {
+  if (name !== "maxFit") assert.equal(body(optimized.wat, name), body(unbounded.wat, name), name);
+  for (const { exports, ptr, data } of [unbounded, optimized]) {
+    data.fill(23, ptr, ptr + trips * 16);
+    for (let i = 0; i < trips; i++) data[ptr + i * 16 + 1] = 0;
+    exports[name](ptr + trips * 16, ptr);
+    const expected = new Uint8Array(16).fill((initial + trips) & 255);
+    expected[1] = initial;
+    assert.deepEqual(data.slice(ptr + trips * 16, ptr + (trips + 1) * 16), expected, name);
+  }
+}
+writeFileSync(`${out}/oversize.ts`, "export function cap<T>(a: T, b: T): T { return <T>256; }");
+const shadowFixture = `${out}/shadow.ts`;
+writeFileSync(shadowFixture, `
+import { cap as min } from "./oversize";
+export function shadowedBound(dst: usize, src: usize, blocks: u32): void {
+  const bound = min<u32>(blocks, 128);
+  let counter = i8x16.splat(0);
+  for (let i: u32 = 0; i < bound; i++) {
+    counter = i8x16.sub(counter, i8x16.eq(v128.load(src), i8x16.splat(23)));
+    src += 16;
+  }
+  v128.store(dst, counter);
+}
+`);
+const shadow = await build("1", shadowFixture);
+shadow.data.fill(23, shadow.ptr, shadow.ptr + 256 * 16);
+shadow.exports.shadowedBound(shadow.ptr + 256 * 16, shadow.ptr, 300);
+assert.deepEqual(shadow.data.slice(shadow.ptr + 256 * 16, shadow.ptr + 257 * 16), new Uint8Array(16));
+console.log("Packed predicate counters matched SIMD and the scalar oracle for bounded ranges, wraparound, overlap, and traps.");

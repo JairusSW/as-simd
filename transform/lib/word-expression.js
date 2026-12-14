@@ -2,6 +2,7 @@ import { BinaryExpression, BlockStatement, ForStatement, CallExpression, Declara
 import { packedArithmeticSchedule, simdTarget, targetScheduleEnabled, wordProfileEnabled } from "./target.js";
 import { wordReduction } from "./word-reduction.js";
 import { lowerWordByteCounts } from "./word-byte-count.js";
+import { boundedPredicateCounters } from "./word-counter-bound.js";
 import { wordLanes } from "./word-lanes.js";
 import { foldWordNarrowing } from "./word-narrow.js";
 import { packedAdd32 } from "./packed-add.js";
@@ -585,6 +586,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let windows = windowMode === "1" || windowMode === "direct" ||
         windowMode === "wide-tree" || windowMode === "wide-load";
     const predicateCounters = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_PREDICATE_COUNTERS"] === "1";
+    let counterMin = predicateCounters;
     const scalarDefault = packedStateDefaults || predicateCounters ? "1" :
         speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
     let scalarReads = (process.env["AS_SIMD_WORD_SCALAR_READS"] ?? scalarDefault) === "1";
@@ -603,6 +605,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 (node instanceof ImportStatement && (scalarReadBuiltins.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => scalarReadBuiltins.has(decl.name.text))))))
                 scalarReads = false;
+            if (counterMin && (((node instanceof DeclarationStatement || node instanceof ParameterNode) && node.name.text === "min") ||
+                (node instanceof ImportStatement && (node.namespaceName?.text === "min" ||
+                    node.declarations?.some(decl => decl.name.text === "min")))))
+                counterMin = false;
             if ((node instanceof DeclarationStatement ||
                 node instanceof ParameterNode) &&
                 reserved.has(node.name.text))
@@ -924,6 +930,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (input instanceof IdentifierExpression && input.text === left.text)
                     counterLocals.add(left.text);
             });
+        const boundedCounters = counterLocals.size && fn.body instanceof BlockStatement &&
+            process.env["AS_SIMD_WORD_COUNTER_BOUNDS"] !== "0"
+            ? boundedPredicateCounters(fn.body, counterMin, (expr, width) => expr instanceof CallExpression &&
+                (laneMethod(expr) === `splat<i${width}>` || laneMethod(expr) === `splat<u${width}>`) && expr.args.length === 1 &&
+                expr.args[0] instanceof IntegerLiteralExpression && i64_to_f64(expr.args[0].value) === 0, call => counterUpdate(call, laneCall)) : undefined;
         if (splitPopcountLocals && localsMode === undefined)
             walk(fn.body, node => {
                 if (!(node instanceof CallExpression))
@@ -1543,8 +1554,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                         if (!flags)
                             return;
                         const name = "w" + steps.length;
+                        const bounded = !!packed && counter.value instanceof IdentifierExpression &&
+                            packed.has(counter.value.text) && boundedCounters?.has(expr);
                         floats?.publish();
-                        steps.push(`const ${name}lo = ${prefix}.accumulateLaneFlags<u${width}, ${increment ? "bool" : "i32"}>` +
+                        steps.push(`const ${name}lo = ${prefix}.accumulateLaneFlags<u${width}, ${increment ? "bool" : "i32"}${bounded ? ", bool" : ""}>` +
                             `(${value}lo, ${value}hi, ${flags}lo, ${flags}hi); const ${name}hi = ${prefix}.lane.take_hi();`);
                         return name;
                     }

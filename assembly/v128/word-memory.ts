@@ -553,17 +553,18 @@ export namespace FloatOps {
   return isBoolean<Invert>() ? flags ^ laneTop<T>() : flags;
 }
 
-@inline function applyLaneFlags<T, Increment>(value: u64, flags: u64): u64 {
+@inline function applyLaneFlags<T, Increment, Bounded>(value: u64, flags: u64): u64 {
   const top = laneTop<T>();
   const ones = flags >> (sizeof<T>() * 8 - 1);
+  if (isBoolean<Bounded>() && isBoolean<Increment>()) return value + ones;
   // Adding to a cleared top bit or subtracting from a set one keeps
   // each carry or borrow within its lane. Restore the original top bit.
   return isBoolean<Increment>() ? ((value & ~top) + ones) ^ (value & top)
     : ((value | top) - ones) ^ (~value & top);
 }
 
-@inline export function accumulateLaneFlags<T, Increment>(lo: u64, hi: u64, flagsLo: u64, flagsHi: u64): u64 {
-  return publishLanePair<T>(applyLaneFlags<T, Increment>(lo, flagsLo), applyLaneFlags<T, Increment>(hi, flagsHi));
+@inline export function accumulateLaneFlags<T, Increment, Bounded = i32>(lo: u64, hi: u64, flagsLo: u64, flagsHi: u64): u64 {
+  return publishLanePair<T>(applyLaneFlags<T, Increment, Bounded>(lo, flagsLo), applyLaneFlags<T, Increment, Bounded>(hi, flagsHi));
 }
 
 @inline function q15Word(input: u64, gain: i32): u64 {
