@@ -25,6 +25,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   flac-pack-crc-mixed) suite=flac-pack-crc-mixed ;;
   flac-pack-crc-copy) suite=flac-pack-crc-copy ;;
   flac-pack-crc-copy-schedule) suite=flac-pack-crc-copy-schedule ;;
+  flac-pack-crc-copy-split) suite=flac-pack-crc-copy-split ;;
   flac-word-reduce) suite=flac-word-reduce ;;
   widened-words) suite=widened-words ;;
   signed-uniform-saturation) suite=signed-uniform-saturation ;;
@@ -58,6 +59,7 @@ case "$suite" in
   flac-pack-crc-mixed) profiles="gp extract words"; spans=2 ;;
   flac-pack-crc-copy) profiles=hand; spans=2 ;;
   flac-pack-crc-copy-schedule) profiles="simd words late"; spans=2 ;;
+  flac-pack-crc-copy-split) profiles="words split"; spans=2 ;;
   flac-word-reduce) profiles="simd auto crc"; spans=2 ;;
   signed-uniform-saturation|uniform-clamp-levels) profiles="plain auto" ;;
   adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;

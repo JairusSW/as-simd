@@ -11,10 +11,13 @@ const cases = [
   [513, "wasted"], [513, "late-odd"], [513, "mutable-table"],
   [513, "overlap-forward"], [513, "overlap-backward"],
   [256, "source-table"], [256, "destination-table"],
+  [513, "normal-cold"], [256, "source-table-cold"], [256, "destination-table-cold"],
   [513, "short-output"], [513, "short-input"],
 ];
 
-for (const [count, shape] of cases) {
+for (const [count, test] of cases) {
+  const cold = test.endsWith("-cold");
+  const shape = cold ? test.slice(0, -"-cold".length) : test;
   const observations = await Promise.all(modules.map(async module => {
     const { exports: api } = await WebAssembly.instantiate(module, {
       env: { abort() { throw Error("AssemblyScript abort"); } },
@@ -26,8 +29,10 @@ for (const [count, shape] of cases) {
     const pcm = samples(wav, count, shape === "wasted" ? 4 : 0);
     if (shape === "late-odd") for (let i = 0; i < 8; i += 2) pcm[i] &= 254;
     // Initialize the table before mutating or using it as an input span.
-    memory.set(samples(wav, 16, 0), start + 1);
-    api.encode(start + 1, 16, start + 512);
+    if (!cold) {
+      memory.set(samples(wav, 16, 0), start + 1);
+      api.encode(start + 1, 16, start + 512);
+    }
     let input = start + 1, output = start + 132000;
     if (shape === "mutable-table") {
       for (let i = 0; i < 512; i++) memory[table + i] ^= i & 255;
@@ -49,6 +54,6 @@ for (const [count, shape] of cases) {
     }
     return { result, output: memory.slice(output, output + (typeof result === "number" ? result : 64 + 2 * count)) };
   }));
-  assert.deepEqual(observations[1], observations[0], `${shape}, ${count} samples`);
+  assert.deepEqual(observations[1], observations[0], `${test}, ${count} samples`);
 }
 console.log("Fused CRC preserves complete FLAC frames, overlap, mutable tables, and output before traps.");

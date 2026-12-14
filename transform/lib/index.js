@@ -10,6 +10,7 @@ import { scheduleJsonDigitRuns } from "./json-digit-runs.js";
 import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { scheduleJsonSpaceExit } from "./json-space-exit.js";
 import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
+import { preserveFunctions } from "./no-inline.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
 import { fp4Source, specializeFp4PairTable } from "./fp4.js";
 import { packPoly1305Words } from "./poly1305-words.js";
@@ -80,10 +81,12 @@ function indexedCopySchedule(speedBuild) {
 export default class AsSimdTransform extends Transform {
     fieldAccessors = new FieldAccessors();
     fallbackSources = 0;
+    flacCopyHelpers = [];
     wordScratchPreset;
     afterParse(parser) {
         this.fieldAccessors = new FieldAccessors();
         this.fallbackSources = 0;
+        this.flacCopyHelpers = [];
         this.wordScratchPreset = undefined;
         if (process.env["AS_SIMD_AUTO_INJECT"] === "0")
             return;
@@ -102,8 +105,8 @@ export default class AsSimdTransform extends Transform {
             (options.globalAliases.size === 1 && options.globalAliases.get("HAND") === "0");
         const flacCopy = process.env["AS_SIMD_FLAC_COPY_CRC"] ?? (armJs ? "1" : "0");
         if (serialMemory && options.hasFeature(16) && flacAliases && speedProfile &&
-            (flacCopy === "1" || flacCopy === "words" || flacCopy === "late"))
-            fuseFlacCopyCrc(parser, flacCopy);
+            (flacCopy === "1" || flacCopy === "words" || flacCopy === "late" || flacCopy === "split"))
+            this.flacCopyHelpers = fuseFlacCopyCrc(parser, flacCopy);
         if (privateMemory && speedProfile && process.env["AS_SIMD_XJB_DECIMAL_CARRY"] === "1" &&
             specializeXjbDecimalCarry(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] specialized the final xjb-as decimal digit");
@@ -387,6 +390,7 @@ export default class AsSimdTransform extends Transform {
         if (process.env["AS_SIMD_OPTIMIZE"] === "0")
             return;
         preserveUtfLeadingHelper(module);
+        preserveFunctions(module, this.flacCopyHelpers);
         if (this.fieldAccessors.reads.size && this.fieldAccessors.writes.size &&
             process.env["AS_SIMD_FIELD_COPIES"] !== "0" &&
             !(module.getFeatures() & (binaryen.Features.Memory64 | binaryen.Features.MultiMemory)) &&
@@ -401,6 +405,7 @@ export default class AsSimdTransform extends Transform {
             try {
                 probe.setFeatures(module.getFeatures());
                 preserveUtfLeadingHelper(probe);
+                preserveFunctions(probe, this.flacCopyHelpers);
                 if (!this.optimizeExpressions(probe, false, false))
                     return;
             }

@@ -1,6 +1,6 @@
 import { ASTBuilder, BlockStatement, FunctionDeclaration, IfStatement, Node, Source, Tokenizer, VariableStatement, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
-import b from "assemblyscript/binaryen";
 import { scheduleUtfTwoBytePack } from "./utf-two-byte-pack.js";
+import { preserveFunctions } from "./no-inline.js";
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
 const surrogateHelper = "__asSimdEncodeSurrogateBranch";
 const ordinaryEncoder = "__asSimdEncodeOrdinaryUtf16";
@@ -9,19 +9,8 @@ const prefixFallback = "__asSimdEncodeAfterTwoBytePrefix";
 const prefixRun = "__asSimdRunTwoBytePrefix";
 const encoderName = "utf16le_to_utf8";
 export function preserveUtfLeadingHelper(module) {
-    for (const suffix of [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun]) {
-        const name = "~lib/utf-as/assembly/utf/utf8/" + suffix;
-        if (!module.getFunction(name))
-            continue;
-        const previous = b.getPassArgument("no-inline");
-        b.setPassArgument("no-inline", name);
-        try {
-            module.runPasses(["no-inline"]);
-        }
-        finally {
-            b.setPassArgument("no-inline", previous);
-        }
-    }
+    preserveFunctions(module, [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun]
+        .map(name => "~lib/utf-as/assembly/utf/utf8/" + name));
 }
 const points = `
   const hi = v128.and(input, i32x4.splat(0x3ff));

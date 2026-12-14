@@ -4,6 +4,7 @@ import {
 } from "assemblyscript/dist/assemblyscript.js";
 import b from "assemblyscript/binaryen";
 import { scheduleUtfTwoBytePack } from "./utf-two-byte-pack.js";
+import { preserveFunctions } from "./no-inline.js";
 
 const leadingHelper = "__asSimdEncodeLeadingSurrogates";
 const surrogateHelper = "__asSimdEncodeSurrogateBranch";
@@ -15,17 +16,8 @@ const encoderName = "utf16le_to_utf8";
 
 /** Keep the cold loop out of the ordinary encoder, including during final emission. */
 export function preserveUtfLeadingHelper(module: b.Module): void {
-  for (const suffix of [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun]) {
-    const name = "~lib/utf-as/assembly/utf/utf8/" + suffix;
-    if (!module.getFunction(name)) continue;
-    const previous = b.getPassArgument("no-inline");
-    b.setPassArgument("no-inline", name);
-    try {
-      module.runPasses(["no-inline"]);
-    } finally {
-      b.setPassArgument("no-inline", previous);
-    }
-  }
+  preserveFunctions(module, [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder, prefixFallback, prefixRun]
+    .map(name => "~lib/utf-as/assembly/utf/utf8/" + name));
 }
 
 const points = `

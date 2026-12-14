@@ -22,25 +22,28 @@ ${checks.join("\n")}
   return !v128.any_true(mismatch);
 }
 `;
-export const flacCopyPrefix = `  if (n >= 256) {
-    const limit = u64(memory.size()) << 16;
+const spans = `    const limit = u64(memory.size()) << 16;
     const inputEnd = u64(p) + u64(n) * 2;
     const outputEnd = u64(dst) + 53 + u64(n) * 2;
     const tableEnd = u64(crcTable) + 512;
-    if (inputEnd <= limit && outputEnd <= limit && tableEnd <= limit &&
+`;
+const canCopy = `inputEnd <= limit && outputEnd <= limit && tableEnd <= limit &&
         (inputEnd <= dst || outputEnd <= p) &&
         (inputEnd <= crcTable || tableEnd <= p) &&
         (outputEnd <= crcTable || tableEnd <= dst) &&
-        (load<u64>(p) & 0x0001000100010001) != 0) {
-      if (!initialized) frameChecksum(frame, frame);
-      if (knownCrcTable()) {
-        store<u8>(frame + 8, 2);
+        (load<u64>(p) & 0x0001000100010001) != 0`;
+const writeFrame = `        store<u8>(frame + 8, 2);
         const start = frame + 9;
         const seed = frameChecksum(frame, start);
         const end = start + usize(n) * 2;
         store<u16>(end, bswap<u16>(copyCrc16(p, start, n, seed, crcTable)));
         return u32(end + 2 - dst);
-      }
+`;
+export const flacCopyPrefix = `  if (n >= 256) {
+${spans}    if (${canCopy}) {
+      if (!initialized) frameChecksum(frame, frame);
+      if (knownCrcTable()) {
+${writeFrame}      }
     }
   }
 `;
@@ -55,7 +58,8 @@ const encoders = new Set([
   "73e2d0ff7a4a274ee7252c01b9cc31f8a8fad146b4444ca6a26e57fe93ecb5c8",
 ]);
 
-export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late"): void {
+export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late" | "split"): string[] {
+  const outlined: string[] = [];
   for (const source of parser.sources) {
     if (!source.text.includes("frameChecksum") || !source.text.includes("wastedBits") ||
         !encoders.has(createHash("sha256").update(ASTBuilder.build(source)).digest("hex"))) continue;
@@ -65,11 +69,14 @@ export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late"
     if (!(encode instanceof FunctionDeclaration) || !(encode.body instanceof BlockStatement)) continue;
     const before = encode.body.statements.findIndex(stmt => ASTBuilder.build(stmt).includes("= subframe("));
     if (before < 0) continue;
-    const path = schedule === "words" ? "crc-copy-words.ts" : "crc-copy.ts";
+    const split = schedule === "split";
+    const path = split || schedule === "words" ? "crc-copy-words.ts" : "crc-copy.ts";
     const helper = readFileSync(new URL("../../assembly/v128/" + path, import.meta.url), "utf8")
       .replace("export function copyCrc16", "function copyCrc16");
     const dispatchText = schedule === "late" ? flacCopyPrefix.replace("copyCrc16(", "copyCrc16<bool>(") : flacCopyPrefix;
-    const text = helper + flacCrcTableCheck + "\nfunction dispatch(): void {\n" + dispatchText + "\n}";
+    const copiedEncoders = split ? splitEncoders(encode, encode.body.statements.slice(0, before).map(stmt => ASTBuilder.build(stmt))) : "";
+    const text = helper + flacCrcTableCheck + copiedEncoders +
+      (split ? splitDispatch : "\nfunction dispatch(): void {\n" + dispatchText + "\n}");
     const tokens = new Tokenizer(new Source(SourceKind.User, source.normalizedPath, text));
     const previous = parser.currentSource;
     parser.currentSource = source;
@@ -77,10 +84,13 @@ export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late"
       const helpers: FunctionDeclaration[] = [];
       for (;;) {
         const fn = parser.parseTopLevelStatement(tokens);
-        if (!(fn instanceof FunctionDeclaration)) return;
+        if (!(fn instanceof FunctionDeclaration)) return outlined;
         if (fn.name.text === "dispatch") {
-          if (!(fn.body instanceof BlockStatement)) return;
-          encode.body.statements.splice(before, 0, ...fn.body.statements);
+          if (!(fn.body instanceof BlockStatement)) return outlined;
+          if (split) {
+            encode.body = fn.body;
+            outlined.push(source.internalPath + "/ordinaryFlacEncode", source.internalPath + "/fusedFlacEncode");
+          } else encode.body.statements.splice(before, 0, ...fn.body.statements);
           source.statements.push(...helpers);
           break;
         }
@@ -90,4 +100,28 @@ export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late"
       parser.currentSource = previous;
     }
   }
+  return outlined;
 }
+
+function splitEncoders(encode: FunctionDeclaration, header: string[]): string {
+  // Keep the original encoder intact as a separate callee for the
+  // general case. The fast callee receives a fully qualified span.
+  const original = ASTBuilder.build(encode).replace("export function encode", "@noInline function ordinaryFlacEncode");
+  return "\n" + original + `
+@noInline function fusedFlacEncode(p: usize, n: u32, dst: usize): u32 {
+  ${header.join(";\n  ")};
+  if (!initialized) frameChecksum(frame, frame);
+${writeFrame}}
+`;
+}
+
+const splitDispatch = `
+function dispatch(p: usize, n: u32, dst: usize): u32 {
+  if (n >= 256 && n <= 65535) {
+${spans}    if (${canCopy} && (!initialized || knownCrcTable())) {
+      return fusedFlacEncode(p, n, dst);
+    }
+  }
+  return ordinaryFlacEncode(p, n, dst);
+}
+`;
