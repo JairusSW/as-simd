@@ -690,8 +690,8 @@ ordinary loop keeps the original two-byte write before a possible
 trap on the third byte. The conformance suite verifies that partial
 write, the complete packed bytes, and the zero-padded tails.
 
-The capture compares against `64227bfd` on an M4 Max on AC power
-with a background VM. Rates are FP32 input MiB/s at 1 MiB.
+The capture compares `88a43839` against `64227bfd` on an M4 Max on
+AC power with a background VM. Rates are FP32 input MiB/s at 1 MiB.
 
 | Encoding | V8 | JavaScriptCore | Wago |
 | --- | ---: | ---: | ---: |
@@ -1003,7 +1003,7 @@ the FP32 inputs are subnormal, as well as sign, saturation, and
 non-finite inputs.
 
 At 1 MiB on M4 Max, rates are FP32 input MiB/s. Multipliers compare
-with the same build mode at `64cea213`.
+`17a894ae` with the same build mode at `64cea213`.
 
 | Format and build | V8 | JavaScriptCore | Wago |
 | --- | ---: | ---: | ---: |
@@ -1036,6 +1036,51 @@ done
 
 Extract the archive and point the reporter at each extracted results
 directory to replay the measurements.
+
+#### Packing sixteen codes per MX store group
+
+The MX encoder uses the same packing code as the standalone compact
+converters. Rounding stays in SIMD, and MXFP6 transfers eight codes
+at a time to GP registers for bit packing. The encoder forms each
+block's reciprocal scale directly from its binary32 exponent bits. Full-span
+bounds and overlap checks preserve the original write order for calls
+that could trap. The reference checks both scaling policies, including
+blocks containing the largest finite binary32 value in each lane
+position of the horizontal reduction.
+
+At 1 MiB, these are FP32 input MiB/s on M4 Max against `88a43839`
+at the same SIMD setting.
+
+| Encoding | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| MXFP4 E2M1 | 6,765 (1.03×) | 8,472 (1.01×) | 6,365 (1.18×) |
+| MXFP6 E2M3 | 7,213 (1.20×) | 8,953 (1.15×) | 6,236 (1.24×) |
+| MXFP6 E3M2 | 7,286 (1.17×) | 9,099 (1.16×) | 6,226 (1.27×) |
+| MXFP8 E4M3 | 7,272 (1.09×) | 9,022 (1.03×) | 6,928 (1.21×) |
+| MXFP8 E5M2 | 7,155 (1.08×) | 9,037 (1.03×) | 6,682 (1.18×) |
+
+The MXFP6 gains held at 64 KiB. The alternative vector-only maximum
+reduction gave back part of the Wago gain, so the default reduces
+the four lane maxima in GP registers. The host ran on AC power with
+background VM activity. The report verifies both module orders and
+the input and module hashes.
+[Samples, rates, and host snapshots](results/arm64-mx-encode-batch.tar.gz).
+
+```sh
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+for mode in batch reduce; do
+  sh corpora/float-formats/build-mx-encode.sh "$mode"
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: MX packing and scale reduction' -- sh -eu -c '
+  root=$1
+  for mode in batch reduce; do
+    profile="mx-encode-$mode"
+    sh corpora/float-formats/measure.sh "$root/wago-build/wago" "$profile"
+    node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+  done
+' sh "$root"
+```
 
 ### Packed product lookup for SIMD-free FP4 dots
 

@@ -1,7 +1,7 @@
 import { decodeFloats, decodeScaledMXBlock } from "./buffers";
 import { dotFormats, dotFP4Block, dotTable } from "./dot";
 import { FloatFormat, encodeFloat, floatBits } from "./formats";
-import { encodeFourFloats, packSixBitPairs } from "./vector";
+import { encodeFourFloats, storeCompactSixteen } from "./vector";
 
 const MX_ELEMENTS: usize = 32;
 const MX_NAN: u8 = 255;
@@ -100,25 +100,12 @@ export function mxBlockBytes(format: FloatFormat): usize {
   return magnitude == 0 ? u8(127) : u8(exponent > 0 ? exponent : 0);
 }
 
-@inline function encodePair(dst: usize, x: v128, y: v128, factor: v128, format: FloatFormat): void {
-  const low = encodeFourFloats(f32x4.mul(x, factor), format, true);
-  const high = encodeFourFloats(f32x4.mul(y, factor), format, true);
-  const narrow = i16x8.narrow_i32x4_u(low, high);
-  const width = floatBits(format);
-  if (width == 8) {
-    const bytes = i8x16.shuffle(narrow, narrow, 0, 2, 4, 6, 8, 10, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0);
-    v128.store64_lane(dst, bytes, 0);
-  } else if (width == 4) {
-    // Each 32-bit lane contains two adjacent codes in little-endian order.
-    const pairs = i32x4.dot_i16x8_s(narrow, i32x4.splat(1 | (16 << 16)));
-    const bytes = i8x16.shuffle(pairs, pairs, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    v128.store32_lane(dst, bytes, 0);
-  } else {
-    const words = packSixBitPairs(narrow);
-    const bytes = i8x16.shuffle(words, words, 0, 1, 2, 8, 9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    v128.store32_lane(dst, bytes, 0);
-    v128.store16_lane(dst, bytes, 2, 4);
-  }
+@inline function encodeSixteen(dst: usize, a: v128, b: v128, c: v128, d: v128, factor: v128,
+  format: FloatFormat): void {
+  storeCompactSixteen(dst, encodeFourFloats(f32x4.mul(a, factor), format, true),
+    encodeFourFloats(f32x4.mul(b, factor), format, true),
+    encodeFourFloats(f32x4.mul(c, factor), format, true),
+    encodeFourFloats(f32x4.mul(d, factor), format, true), floatBits(format));
 }
 
 @inline function encodeVectorBlock(dst: usize, scales: usize, src: usize, format: FloatFormat,
@@ -133,8 +120,15 @@ export function mxBlockBytes(format: FloatFormat): usize {
   const m2 = i32x4.max_u(v128.and(x4, mask), v128.and(x5, mask));
   const m3 = i32x4.max_u(v128.and(x6, mask), v128.and(x7, mask));
   const max = i32x4.max_u(i32x4.max_u(m0, m1), i32x4.max_u(m2, m3));
-  const magnitude = maxU32(maxU32(i32x4.extract_lane(max, 0), i32x4.extract_lane(max, 1)),
-    maxU32(i32x4.extract_lane(max, 2), i32x4.extract_lane(max, 3)));
+  let magnitude: u32;
+  if (isDefined(AS_SIMD_MX_VECTOR_SCALE) && AS_SIMD_MX_VECTOR_SCALE != 0) {
+    const pairs = i32x4.max_u(max, i8x16.shuffle(max, max, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7));
+    const all = i32x4.max_u(pairs, i8x16.shuffle(pairs, pairs, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11));
+    magnitude = i32x4.extract_lane(all, 0);
+  } else {
+    magnitude = maxU32(maxU32(i32x4.extract_lane(max, 0), i32x4.extract_lane(max, 1)),
+      maxU32(i32x4.extract_lane(max, 2), i32x4.extract_lane(max, 3)));
+  }
   if (magnitude >= 0x7f800000) {
     store<u8>(scales, MX_NAN);
     memory.fill(dst, 0, stride);
@@ -142,12 +136,11 @@ export function mxBlockBytes(format: FloatFormat): usize {
   }
   const scale = finiteBlockScale(magnitude, maxExponent, adjustAt);
   store<u8>(scales, scale);
-  const factor = f32x4.splat(decodeE8M0(u8(254 - scale)));
-  const step = stride >> 2;
-  encodePair(dst, x0, x1, factor, format);
-  encodePair(dst + step, x2, x3, factor, format);
-  encodePair(dst + 2 * step, x4, x5, factor, format);
-  encodePair(dst + 3 * step, x6, x7, factor, format);
+  // Finite inputs give a scale code at most 253, including the optional
+  // adjustment. The reciprocal always has a normal binary32 encoding.
+  const factor = i32x4.splat((254 - i32(scale)) << 23);
+  encodeSixteen(dst, x0, x1, x2, x3, factor, format);
+  encodeSixteen(dst + (stride >> 1), x4, x5, x6, x7, factor, format);
 }
 
 /** Quantize FP32 into 32-element MX blocks with separate E8M0 scale bytes. */

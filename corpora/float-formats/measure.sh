@@ -108,7 +108,7 @@ case "${2:-}" in
     case "$2" in fp4-pairs-auto|fp4-batch-auto) profile_engines=1 ;; esac
     export AS_SIMD_BUFFER_PHASE=0
     ;;
-  mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar)
+  mx-decode-simd|mx-decode-swar|mx-encode-simd|mx-encode-swar|mx-encode-batch|mx-encode-reduce)
     fixture=${2%-*}
     suite="float-formats-$fixture"
     modules="$out/$2"

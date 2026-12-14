@@ -3,10 +3,19 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=build/float-formats
 previous="$out/mx-encode-previous"
+base=64cea213
+modes="simd swar"
+case "${1:-}" in
+  batch|reduce)
+    previous="$out/mx-encode-batch-previous"
+    base=88a43839
+    modes=$1
+    ;;
+esac
 mkdir -p "$previous/corpora/float-formats"
-git archive 64cea213 assembly/float | tar -xf - -C "$previous"
+git archive "$base" assembly/float | tar -xf - -C "$previous"
 cp corpora/float-formats/bench-mx-encode.ts "$previous/corpora/float-formats/"
-for mode in simd swar; do
+for mode in $modes; do
   dir="$out/mx-encode-$mode"
   mkdir -p "$dir"
   feature=--enable
@@ -14,8 +23,12 @@ for mode in simd swar; do
   for profile in prior packed; do
     source=
     if [ "$profile" = prior ]; then source="$previous/"; fi
+    set --
+    case "$mode:$profile" in
+      reduce:packed) set -- --use AS_SIMD_MX_VECTOR_SCALE=1 ;;
+    esac
     node_modules/.bin/asc "${source}corpora/float-formats/bench-mx-encode.ts" --config none "$feature" simd -O3 \
-      --exportRuntime -o "$dir/$profile.wasm"
+      --exportRuntime "$@" -o "$dir/$profile.wasm"
     if [ "$mode" = swar ]; then
       wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"
     fi

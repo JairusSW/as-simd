@@ -168,6 +168,8 @@ for (const path of paths) {
       Array.from({ length: 32 }, (_, i) => i === 4 ? -Infinity : i),
       Array.from({ length: 32 }, (_, i) => f((i - 16) * 2 ** -17)),
       Array.from({ length: 32 }, (_, i) => f(2 ** format.maxExp * (i - 15) / 16)),
+      ...[0, 9, 18, 31].map(lane =>
+        Array.from({ length: 32 }, (_, i) => i === lane ? -(2 - 2 ** -23) * 2 ** 127 : f((i - 16) * 2 ** 120))),
     ];
     cases.flat().forEach((value, i) => data.setFloat32(src + 4 * i, value, true));
     raw.fill(0x6d, a - 1, a + stride * cases.length + 1);

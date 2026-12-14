@@ -1,7 +1,7 @@
 import { FloatFormat, convertFloat16ToFP8, decodeFloat, encodeFloat, floatBits, fp4FloatBits, loadFourCodes } from "./formats";
 import { lookupFloatBits, smallFloatTable } from "./tables";
 import {
-  encodeFourFloats, loadEightCompactCodes, loadFourFloats, packSixBitPairs, prepareCompactCodes, quietNaNs,
+  encodeFourFloats, loadEightCompactCodes, loadFourFloats, prepareCompactCodes, quietNaNs, storeCompactSixteen,
   widenPreparedCompact,
 } from "./vector";
 
@@ -193,13 +193,6 @@ export function encodeFloats(
   }
 }
 
-/** Compact eight right-aligned six-bit codes held in separate bytes. */
-@inline function packEightFP6(codes: u64): u64 {
-  const pairs = (codes & 0x003f003f003f003f) | ((codes >> 2) & 0x0fc00fc00fc00fc0);
-  const quads = (pairs & 0x00000fff00000fff) | ((pairs >> 4) & 0x00fff00000fff000);
-  return (quads & 0xffffff) | ((quads & 0xffffffff00000000) >> 8);
-}
-
 @inline function encodeGroups(dst: usize, src: usize, count: usize, format: FloatFormat, saturate: bool): void {
   const width = floatBits(format);
   if (width == 16) {
@@ -232,31 +225,7 @@ export function encodeFloats(
         const b = encodeFourFloats(v128.load(src, 16), format, saturate);
         const c = encodeFourFloats(v128.load(src, 32), format, saturate);
         const d = encodeFourFloats(v128.load(src, 48), format, saturate);
-        if (width == 6 && (!isDefined(AS_SIMD_FP6_PACK_WORDS) || AS_SIMD_FP6_PACK_WORDS != 0)) {
-          const first = i8x16.shuffle(a, b, 0, 4, 8, 12, 16, 20, 24, 28, 0, 0, 0, 0, 0, 0, 0, 0);
-          const second = i8x16.shuffle(c, d, 0, 4, 8, 12, 16, 20, 24, 28, 0, 0, 0, 0, 0, 0, 0, 0);
-          const left = packEightFP6(u64(i64x2.extract_lane(first, 0)));
-          const right = packEightFP6(u64(i64x2.extract_lane(second, 0)));
-          store<u64>(dst, left | (right << 48));
-          store<u32>(dst, u32(right >> 16), 8);
-        } else if (width == 6) {
-          const left = packSixBitPairs(i16x8.narrow_i32x4_u(a, b));
-          const right = packSixBitPairs(i16x8.narrow_i32x4_u(c, d));
-          const packed = i8x16.shuffle(left, right, 0, 1, 2, 8, 9, 10, 16, 17, 18, 24, 25, 26, 0, 0, 0, 0);
-          v128.store64_lane(dst, packed, 0);
-          v128.store32_lane(dst, packed, 2, 8);
-        } else {
-          const codes = i8x16.narrow_i16x8_u(i16x8.narrow_i32x4_u(a, b), i16x8.narrow_i32x4_u(c, d));
-          if (width == 8) {
-            v128.store(dst, codes);
-          } else {
-            const even = v128.and(codes, i16x8.splat(0x000f));
-            const odd = v128.and(i16x8.shr_u(codes, 4), i16x8.splat(0x00f0));
-            const pairs = v128.or(even, odd);
-            const packed = i8x16.shuffle(pairs, pairs, 0, 2, 4, 6, 8, 10, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0);
-            v128.store64_lane(dst, packed, 0);
-          }
-        }
+        storeCompactSixteen(dst, a, b, c, d, width);
         src += 64;
         dst += bytes * 4;
         count -= 16;
