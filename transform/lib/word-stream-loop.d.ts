@@ -21,5 +21,5 @@ export type WordStreamSetup = {
 export declare function wordStreamLoops(fn: FunctionDeclaration, count: number): WordStream[];
 export declare function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement): WordStreamSetup;
 export declare function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[];
-export declare function wordIndexedSetup({ loop, index, dst, blocks }: IndexedWordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement): WordStreamSetup;
+export declare function wordIndexedSetup({ loop, index, dst, blocks }: IndexedWordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement, ordered?: string): WordStreamSetup;
 export {};

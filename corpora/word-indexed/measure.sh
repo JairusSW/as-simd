@@ -5,11 +5,16 @@ arch=$1
 input=$2
 wago=$3
 root=build/word-indexed-stream
+sizes='65536 1048576'
+if [ "${4:-0}" = 1 ]; then
+  root="$root/ordered"
+  sizes='128 1008 1048576'
+fi
 out="$root/results/$arch"
 suite=word-indexed-stream
 mkdir -p "$out"
 export AS_SIMD_COHORT_ROUND_BYTES=4194304 AS_SIMD_BUFFER_PHASE=0
-for size in 65536 1048576; do
+for size in $sizes; do
   for order in forward reverse; do
     for runtime in node bun; do
       engine=v8

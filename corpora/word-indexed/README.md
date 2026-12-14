@@ -5,9 +5,9 @@ builtins and a `for` loop over vector indices. They cover PCM magnitude,
 unsigned saturating brightness, image thresholding, FP32 gain, and FP32 bias.
 The transform recognizes 16-byte strides expressed by a shift or multiply,
 including an immutable offset local. The SIMD-free path runs the existing
-ARM64 packed or scalar-lane stream helper and resumes the original loop at
-the first unprocessed vector. It leaves the original order in place for
-unsafe overlap, spans that could trap, and shared memory.
+ARM64 packed or scalar-lane stream helper and resumes at the first
+unprocessed vector. It preserves vector order and trap behavior for unsafe
+overlap and incomplete spans. Shared-memory builds keep the original path.
 
 ## M4 Max results
 
@@ -58,3 +58,36 @@ AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitte
 
 Extract the archived `results/arm64` directory and pass it to the reporter
 to verify the capture against the rebuilt modules.
+
+## Short buffers and ordered tails
+
+The ordered path captures the entire input vector before publishing the
+output, checks the last destination lane first, and moves forward one
+vector at a time. It computes short buffers, remainders, and overlapping
+buffers without allocating vectors. The code-shape check detects any
+allocation that reappears in the three affected programs.
+
+At 128 bytes on M4 Max, the table gives input MiB/s and speedup over the
+previous indexed lowering. Both variants use the same grouped implementation
+for full tiles. Below 256 bytes the grouped path declines the span.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Luma brightness | 6,465 (34.97×) | 9,145 (41.06×) | 396 (3.87×) |
+| Image threshold | 6,671 (37.25×) | 9,798 (44.12×) | 403 (3.93×) |
+| FP32 bias | 6,640 (36.41×) | 2,301 (11.35×) | 394 (3.84×) |
+
+At 1,008 bytes these maps gained 4.96–6.04× on V8, 3.57–5.84× on
+JavaScriptCore, and 1.90–1.91× on Wago. At 1 MiB the range was
+0.96–0.99× on V8, 0.85–1.01× on JavaScriptCore, and 1.08–1.12× on
+Wago. JavaScriptCore's threshold retains the previous default because
+of its 1 MiB regression. The other listed profiles select the ordered
+path by default. `AS_SIMD_WORD_INDEXED_TAIL=0` restores the original
+tail and `=1` enables the ordered path for every matched indexed map.
+The host ran on AC power with background virtualization and desktop
+activity. [Raw samples and verified summary](results/arm64-ordered.tar.gz).
+
+To rebuild and verify the separate tail comparison, append `1` to the
+corpus build and measurement commands above. Its files use the `ordered`
+subdirectory. Set `AS_SIMD_UNARY_MODULES="$root/ordered"` when running the
+reporter, and give it `"$root/ordered/results/arm64"` as the results directory.

@@ -1,5 +1,5 @@
 import {
-  BinaryExpression, BlockStatement, CallExpression, CommonFlags, Expression, ExpressionStatement, ForStatement, FunctionDeclaration,
+  BinaryExpression, BlockStatement, CallExpression, CommonFlags, Expression, ExpressionStatement, ForStatement, FunctionDeclaration, IfStatement,
   IdentifierExpression, IntegerLiteralExpression, ParenthesizedExpression, Statement, Token, UnaryPostfixExpression,
   VariableStatement, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
@@ -117,8 +117,14 @@ export function wordIndexedStreams(fn: FunctionDeclaration): IndexedWordStream[]
 }
 
 export function wordIndexedSetup({ loop, index, dst, blocks }: IndexedWordStream, sources: readonly string[],
-  helper: string, statement: (text: string) => Statement): WordStreamSetup {
-  const setup = statement(`for (let ${index}: u32 = ${helper}(${[dst, ...sources, blocks].join(", ")});
+  helper: string, statement: (text: string) => Statement, ordered?: string): WordStreamSetup {
+  const args = [dst, ...sources, blocks].join(", ");
+  if (ordered) {
+    const setup = statement(`if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else ${ordered}(${args});`) as IfStatement;
+    setup.ifTrue = loop;
+    return { loop, setup, replace: true };
+  }
+  const setup = statement(`for (let ${index}: u32 = ${helper}(${args});
     ${index} < ${blocks}; ++${index}) {}`) as ForStatement;
   setup.body = loop.body;
   return { loop, setup, replace: true };

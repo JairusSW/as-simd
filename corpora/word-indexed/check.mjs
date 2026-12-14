@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [dir] = process.argv.slice(2);
+const [dir, engine, ordered] = process.argv.slice(2);
 const modules = ["plain", "control", "auto", "default"].map(profile => ({ profile,
   wasm: new WebAssembly.Module(readFileSync(`${dir}/${profile}.wasm`)) }));
 function instantiate({ wasm }) {
@@ -53,6 +53,19 @@ for (const name of names) {
       if (Number.isNaN(a)) assert.equal(view.getUint32(dst + 4 * i, true) & 0x7fc00000, 0x7fc00000);
       else assert.equal(result, Math.fround(name === "vectorGain" ? a * 0.75 : a + 1.25));
     }
+  }
+}
+if (engine) {
+  function allocates(profile, name) {
+    const text = readFileSync(`${dir}/${profile}.wat`, "utf8");
+    const body = text.split(/^ \(func /m).find(part => part.startsWith(`$corpora/word-indexed/index/${name} `));
+    assert.ok(body, `${profile}/${name} must have a compiled body`);
+    return /call \$[^\s]*\/__new\b/.test(body);
+  }
+  for (const name of ["lumaBrightness", "thresholdImage", "vectorBias"]) {
+    assert.ok(allocates("control", name), `control/${name} allocation`);
+    assert.equal(allocates("auto", name), ordered !== "1", `auto/${name} allocation`);
+    assert.equal(allocates("default", name), engine === "jsc" && name === "thresholdImage", `default/${name} allocation`);
   }
 }
 console.log("Indexed maps matched SIMD at unaligned spans, overlapping addresses, traps, and IEEE floating-point boundaries.");

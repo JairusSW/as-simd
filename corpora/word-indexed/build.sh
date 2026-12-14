@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:-arm64}
 root=build/word-indexed-stream
+ordered=${2:-0}
+if [ "$ordered" = 1 ]; then root="$root/ordered"; fi
 for engine in v8 jsc wago; do
   out="$root/$arch/$engine"
   mkdir -p "$out"
@@ -10,18 +12,25 @@ for engine in v8 jsc wago; do
     source=corpora/word-indexed/index.ts
     feature=--disable
     indexed=0
+    tail=0
     set -- --transform ./transform
     case "$profile" in
       plain) feature=--enable; set -- ;;
       hand) source=corpora/word-indexed/hand.ts; feature=--enable; set -- ;;
-      auto) indexed=1 ;;
-      default) indexed= ;;
+      control) indexed="$ordered" ;;
+      auto) indexed=1; tail="$ordered" ;;
+      default) indexed=; tail= ;;
     esac
     if [ -n "$indexed" ]; then
       set -- env AS_SIMD_WORD_INDEXED_STREAMS="$indexed" node_modules/.bin/asc "$@"
     else
       unset AS_SIMD_WORD_INDEXED_STREAMS
       set -- node_modules/.bin/asc "$@"
+    fi
+    if [ -n "$tail" ]; then
+      set -- env AS_SIMD_WORD_INDEXED_TAIL="$tail" "$@"
+    else
+      unset AS_SIMD_WORD_INDEXED_TAIL
     fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
       "$@" "$source" --config none "$feature" simd --exportRuntime -O3 \
@@ -34,5 +43,5 @@ for engine in v8 jsc wago; do
   if [ "$engine" = v8 ]; then magnitude=3; fi
   test "$(rg -c '^ *(block .*UnaryStream[0-9]+\||\(func .*UnaryStream[0-9]+ \(param)' "$out/default.wat")" = "$magnitude"
   test "$(rg -c '^ *(block .*FloatStream[0-9]+\||\(func .*FloatStream[0-9]+ \(param)' "$out/default.wat")" = 2
-  node corpora/word-indexed/check.mjs "$out"
+  node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered"
 done

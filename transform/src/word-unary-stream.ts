@@ -153,19 +153,20 @@ function emitScale(prefix: string, apply: (word: string) => string, { shift, sig
 /** Guard whole spans once, then run independent lanes with bounded unrolling. */
 export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWidth: number, floatWidth: number,
   pairFloatMemory: boolean, binaryWidth: number, pairBinaryMemory: boolean, binaryPreset: string | undefined,
-  scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "arm64",
+  scaleSchedule: string | undefined, indexed: false | "all" | "v8" | "jsc" | "wago",
   vector: (call: CallExpression) => string | undefined, lane: (call: CallExpression) => string | undefined,
   resolveHelper: (call: CallExpression) => WordHelper | undefined,
   definitions: string[], statement: (text: string) => Statement): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
+  const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
   const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
   if (binaryWidth) loops.push(...wordStreamLoops(fn, 3));
   for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn) : [])]) {
     const expr = stream.call.args[1];
     if (vector(stream.call) !== "store" || stream.call.typeArguments?.length || !(expr instanceof CallExpression)) continue;
     const forLoop = "pointer" in stream ? stream : undefined;
+    const method = forLoop ? lane(expr) : undefined;
     if (forLoop && indexed !== "all") {
-      const method = lane(expr);
       const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
       const magnitude = indexed === "v8" && method === "abs<i16>";
       const floatMap = (method === "add<f32>" || method === "mul<f32>") &&
@@ -192,6 +193,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
     const stride = type === "f32" ? 4 : 8;
     const name = `${prefix}${binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
     const params = binary ? ["src", "mix"] : ["src"];
+    const signature = `dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32`;
     const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
     const scale = float && scaleSchedule && float.packed?.shift
       ? emitScale(prefix, float.apply, float.packed, width) : undefined;
@@ -264,7 +266,7 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       }
     `;
     definitions.push(`
-      function ${name}(dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32): u32 {
+      function ${name}(${signature}): u32 {
         if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
         const span = u64(blocks) << 4, limit = u64(memory.size()) << 16;
         ${params.map(src => `const ${src}End = u64(${src}) + span;`).join("\n")}
@@ -277,7 +279,27 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       }
     `);
     if ("pointer" in stream) {
-      result.push(wordIndexedSetup(stream, sources, name, statement));
+      // The byte threshold lost throughput on large JavaScriptCore inputs.
+      const defaultTail = method === "add_sat<u8>" || method === "add<f32>" || method === "gt<u8>" && indexed !== "jsc";
+      const ordered = indexedTail === "1" || indexedTail === undefined && indexed !== "all" && defaultTail
+        ? `${name}Ordered` : undefined;
+      if (ordered) {
+        // Capture the whole source vector and check the last destination lane
+        // first, so a trapping vector store leaves all its bytes unchanged.
+        const cursors = ["dst", ...params];
+        definitions.push(`
+          function ${ordered}(${signature}): void {
+            let done = ${name}(${[...cursors, "blocks"].join(", ")});
+            const offset = usize(done) << 4;
+            ${cursors.map(cursor => `${cursor} += offset;`).join("\n")}
+            for (; done < blocks; ++done) {
+              ${emit(params, "dst", 16, true)}
+              ${cursors.map(cursor => `${cursor} += 16;`).join("\n")}
+            }
+          }
+        `);
+      }
+      result.push(wordIndexedSetup(stream, sources, name, statement, ordered));
       continue;
     }
     if (!float && !binary) {

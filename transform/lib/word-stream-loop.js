@@ -117,8 +117,14 @@ export function wordIndexedStreams(fn) {
     }
     return result;
 }
-export function wordIndexedSetup({ loop, index, dst, blocks }, sources, helper, statement) {
-    const setup = statement(`for (let ${index}: u32 = ${helper}(${[dst, ...sources, blocks].join(", ")});
+export function wordIndexedSetup({ loop, index, dst, blocks }, sources, helper, statement, ordered) {
+    const args = [dst, ...sources, blocks].join(", ");
+    if (ordered) {
+        const setup = statement(`if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else ${ordered}(${args});`);
+        setup.ifTrue = loop;
+        return { loop, setup, replace: true };
+    }
+    const setup = statement(`for (let ${index}: u32 = ${helper}(${args});
     ${index} < ${blocks}; ++${index}) {}`);
     setup.body = loop.body;
     return { loop, setup, replace: true };

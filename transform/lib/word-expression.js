@@ -668,8 +668,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         : offsetSetting === "1";
     let directFloatMemory = floatMemory;
     const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
-    const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
-        (engine === "v8" || engine === "jsc" || engine === "wago");
+    const streamEngine = engine === "v8" || engine === "jsc" || engine === "wago" ? engine : undefined;
+    const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" && streamEngine !== undefined;
     const largePairs = (windowMode === undefined || windowMode === "large-pairs") && streamArm &&
         (engine === "v8" || engine === "jsc") ? engine : undefined;
     const streamDefault = (windowMode === undefined || windowMode === "large-pairs" || windowMode === "previous") && streamArm;
@@ -701,7 +701,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let streamUnary = allowStream && [2, 4, 8].includes(unaryWidth);
     const indexedOption = process.env["AS_SIMD_WORD_INDEXED_STREAMS"];
     const indexedStreams = indexedOption === "1" ? "all" :
-        indexedOption === undefined && streamArm ? engine === "v8" ? "v8" : "arm64" : false;
+        indexedOption === undefined && streamArm ? streamEngine : false;
     const floatUnaryWidth = Number(process.env["AS_SIMD_WORD_FLOAT_STREAM"] ?? (streamArm ? "4" : "0"));
     const floatScale = process.env["AS_SIMD_WORD_FLOAT_SCALE"] ?? (streamArm ? "sample" : undefined);
     const scaleSchedule = floatScale === "bucket" || floatScale === "probe" || floatScale === "sample" ? floatScale : undefined;
