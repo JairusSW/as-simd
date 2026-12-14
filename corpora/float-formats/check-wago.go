@@ -135,13 +135,17 @@ func checkIEEE(instance *wago.Instance, path string, a, b, dst uint64) {
 		writeBits := binary.LittleEndian.PutUint64
 		readBits := binary.LittleEndian.Uint64
 		epsilon, least := 0x1p-52, math.SmallestNonzeroFloat64
+		minNormal, topBinade := 0x1p-1022, 0x1p1023
 		if width == 32 {
 			toBits = func(v float64) uint64 { return uint64(math.Float32bits(float32(v))) }
 			fromBits = func(v uint64) float64 { return float64(math.Float32frombits(uint32(v))) }
 			writeBits = func(dst []byte, bits uint64) { binary.LittleEndian.PutUint32(dst, uint32(bits)) }
 			readBits = func(src []byte) uint64 { return uint64(binary.LittleEndian.Uint32(src)) }
 			epsilon, least = 0x1p-23, math.SmallestNonzeroFloat32
+			minNormal, topBinade = 0x1p-126, 0x1p127
 		}
+		maxFinite := topBinade * (2 - epsilon)
+		overflowHalfGap := topBinade * (epsilon / 2)
 		put := func(addr uint64, values []float64) {
 			input := make([]byte, bytes*len(values))
 			for i, value := range values {
@@ -158,10 +162,16 @@ func checkIEEE(instance *wago.Instance, path string, a, b, dst uint64) {
 			{"add", least, least, 2 * least},
 			{"add", math.Copysign(0, -1), math.Copysign(0, -1), math.Copysign(0, -1)},
 			{"add", math.Inf(1), math.Inf(-1), math.NaN()},
+			{"add", maxFinite, overflowHalfGap / 2, maxFinite},
+			{"add", maxFinite, overflowHalfGap, math.Inf(1)},
+			{"add", -maxFinite, -overflowHalfGap, math.Inf(-1)},
 			{"mul", least, 0.5, 0},
 			{"mul", -least, 0.5, math.Copysign(0, -1)},
 			{"mul", least * 3, 0.5, least * 2},
 			{"mul", 0, math.Inf(1), math.NaN()},
+			{"mul", minNormal, 1 - epsilon, minNormal - least},
+			{"mul", minNormal, 1 - epsilon/2, minNormal},
+			{"mul", -minNormal, 1 - epsilon/2, -minNormal},
 		} {
 			left, right := make([]float64, lanes+1), make([]float64, lanes+1)
 			for i := range left {

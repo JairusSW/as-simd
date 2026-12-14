@@ -89,7 +89,8 @@ binary16 widening and narrowing against ECMAScript's binary16 conversions.
 Mixed-lane conversion blocks cover every binary32 exponent with
 both signs and eight significands per sign, including raw signaling NaNs.
 Both saturation settings use independent expected bytes for the scalar
-and SIMD paths. FP32 and FP64 cases cover adjacent ties, gradual underflow,
+and SIMD paths. FP32 and FP64 cases cover adjacent ties, rounding across
+the normal/subnormal boundary, overflow at the signed halfway point,
 signed zero, invalid operations, and dot products that would change with
 fused multiply-add or a reordered reduction. The build checks SIMD-free
 modules with SIMD features disabled in the validator and exercises the

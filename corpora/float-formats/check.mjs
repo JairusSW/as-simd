@@ -225,6 +225,10 @@ function checkFloatArithmetic(api, data, src, second, dst, precision) {
   const mantissa = precision === 32 ? 23 : 52;
   const epsilon = 2 ** -mantissa;
   const least = 2 ** (precision === 32 ? -149 : -1074);
+  const minNormal = least * 2 ** mantissa;
+  const topBinade = 2 ** (precision === 32 ? 127 : 1023);
+  const maxFinite = topBinade * (2 - epsilon);
+  const overflowHalfGap = topBinade * (epsilon / 2);
 
   // Two products land in the same accumulator. The second rounds to one
   // before addition. A fused multiply-add would retain the residual.
@@ -257,8 +261,14 @@ function checkFloatArithmetic(api, data, src, second, dst, precision) {
     }
   };
   check("add", [[1, epsilon / 2, 1], [1 + epsilon, epsilon / 2, 1 + 2 * epsilon],
-    [-0, -0, -0], [-0, 0, 0], [least, least, 2 * least], [Infinity, -Infinity, NaN]]);
-  check("mul", [[-least, 0.5, -0], [least, 1.5, 2 * least], [-0, -1, 0], [0, Infinity, NaN]]);
+    [-0, -0, -0], [-0, 0, 0], [least, least, 2 * least], [Infinity, -Infinity, NaN],
+    [maxFinite, overflowHalfGap / 2, maxFinite],
+    [maxFinite, overflowHalfGap, Infinity],
+    [-maxFinite, -overflowHalfGap, -Infinity]]);
+  check("mul", [[-least, 0.5, -0], [least, 1.5, 2 * least], [-0, -1, 0], [0, Infinity, NaN],
+    [minNormal, 1 - epsilon, minNormal - least],
+    [minNormal, 1 - epsilon / 2, minNormal],
+    [-minNormal, 1 - epsilon / 2, -minNormal]]);
 }
 
 const paths = process.argv.slice(2);
