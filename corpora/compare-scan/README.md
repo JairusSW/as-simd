@@ -1,4 +1,4 @@
-# Grouped two-input mismatch scans
+# Grouped SIMD mismatch scans
 
 The ARM64 speed profile recognizes SIMD loops that compare two streams
 and stop at the first differing block. It handles both a shared byte
@@ -126,6 +126,80 @@ runner="$AS_SIMD_COMPARE_DIR/wago-build"
 sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped full-lane equality scans' -- \
   sh corpora/compare-scan/measure.sh build/twitter.min.json "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
+```
+
+## Scans against invariant patterns
+
+The ARM64 backends also group one sequential stream compared against a
+constant SIMD vector or an invariant template. The transform recognizes
+the short-circuit full-vector guard used by the json-as indentation
+cursor. The first comparison runs before the bulk memory check. A
+differing group returns to the ordered loop to find the exact byte,
+UTF-16 unit, or record. Wago uses an end-relative cursor while V8 and
+JavaScriptCore advance the original pointer.
+
+The rates below count MiB/s from the scanned input on an M4 Max. Each
+number in parentheses is relative to plain SIMD on the same source.
+
+| Runtime | Matching span | Byte pattern | UTF-16 spaces | Fixed records |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 103,331 (3.92×) | 104,206 (2.16×) | 100,551 (2.14×) |
+| JavaScriptCore | 64 KiB | 98,714 (4.16×) | 99,164 (2.00×) | 99,271 (1.98×) |
+| Wago | 64 KiB | 64,788 (3.52×) | 63,902 (2.49×) | 64,690 (2.47×) |
+| V8 | 1 MiB | 91,062 (3.53×) | 94,910 (1.95×) | 96,900 (1.94×) |
+| JavaScriptCore | 1 MiB | 96,404 (4.02×) | 97,014 (1.89×) | 99,845 (1.87×) |
+| Wago | 1 MiB | 88,909 (4.39×) | 85,346 (2.94×) | 83,316 (2.93×) |
+
+At 1 MiB the three automatic scans reached 1.00–1.30× handwritten
+throughput on V8, 1.00–1.02× on JavaScriptCore, and 1.88–1.94× on
+Wago. Short spans and first-block mismatches reached 0.93–1.02× plain
+SIMD. The host was on AC power with background VM and desktop activity.
+The five modules for the unchanged 24-program corpus rebuilt byte for
+byte and passed their output checks.
+
+The pinned json-as cursor passed direct checks with grouping enabled
+and disabled, including long indentations, every UTF-16 value in each
+lane, clipped spans, and traps. The full minified Twitter JSON input
+matched the reference output. Validation and quoting were within 1% of
+the compare-scan-disabled control on V8 and JavaScriptCore. That input
+has no long indentations in its JSON structure.
+[Samples, input and module hashes, and host snapshots](arm64-constant-samples.tar.gz).
+
+```sh
+npm run build:transform
+sh corpora/compare-scan/build.sh constant
+export AS_SIMD_COMPARE_DIR=build/compare-scan-constant
+node corpora/compare-scan/check-constant.mjs
+export AS_SIMD_COMPARE_PROFILES='plain control hand auto auto-wago'
+bun corpora/compare-scan/check-constant.mjs
+AS_SIMD_JSON_SPACE_REVISION=4bbe5d86a339419289c652954e5c192b98e537f6 node corpora/json-as/space-exit/check.mjs
+node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.alloc(65536, Buffer.from([32, 0])))' "$AS_SIMD_COMPARE_DIR/spaces.utf16le"
+rev=40aa8e2f4d6be40040bc2dca142cf85482c389a0
+runner="$AS_SIMD_COMPARE_DIR/wago-build"
+sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/compare-scan/wago.go "$rev"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: invariant-pattern scans' -- \
+  sh corpora/compare-scan/measure.sh "$AS_SIMD_COMPARE_DIR/spaces.utf16le" "$AS_SIMD_COMPARE_DIR/results" "$runner/wago" "$rev"
+```
+
+For the whole-document comparison, use the json-as revision above in
+the adjacent `json-as` checkout. Set `engine` to `v8` with `runtime=node`
+or `jsc` with `runtime=bun` and run the same pair of builds.
+
+```sh
+engine=v8
+runtime=node
+git -C ../json-as show 05a114f0f7223ee59513ea6c56a856933496fa58:assembly/__benches__/payloads/twitter.min.json > build/twitter.min.json
+for variant in ungrouped grouped; do (
+  unset AS_SIMD_COMPARE_SCANS
+  if [ "$variant" = ungrouped ]; then export AS_SIMD_COMPARE_SCANS=0; fi
+  JSON_MODE=SIMD JSON_STRICT=true JSON_CACHE=0 AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" \
+    node_modules/.bin/asc corpora/json-as/index.ts --config none --enable simd \
+    --transform ../json-as/transform --transform ./transform --exportRuntime -O3 \
+    -o "$AS_SIMD_COMPARE_DIR/json-$engine-$variant.wasm"
+) done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: json-as whole-document check' -- \
+  "$runtime" corpora/json-as/run.mjs "$AS_SIMD_COMPARE_DIR/json-$engine-ungrouped.wasm" \
+  "$AS_SIMD_COMPARE_DIR/json-$engine-grouped.wasm" build/twitter.min.json
 ```
 
 ## Reproduction

@@ -24,13 +24,14 @@ const fixture = readFileSync(new URL("./entry.ts", import.meta.url), "utf8");
 writeFileSync(cursor, readFileSync(cursor, "utf8") + "\n" + fixture);
 writeFileSync(out + "/entry.ts", 'export { wide, afterNewline, residual, raw } from "./assembly/deserialize/cursor";\n');
 const variants = [];
-for (const mode of ["0", "mask", "word", "auto"]) {
+for (const mode of ["ungrouped", "0", "mask", "word", "auto"]) {
   const path = out + "/" + mode + ".wasm";
   execFileSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
     "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", path], {
     stdio: "inherit",
     env: { ...process.env, JSON_MODE: "SIMD", JSON_STRICT: "true", JSON_CACHE: "0",
-      AS_SIMD_JSON_SPACE_EXIT: mode === "auto" ? "mask" : mode,
+      AS_SIMD_JSON_SPACE_EXIT: mode === "auto" ? "mask" : mode === "ungrouped" ? "0" : mode,
+      AS_SIMD_COMPARE_SCANS: mode === "ungrouped" ? "0" : "simd",
       AS_SIMD_FIRST_LANE_WORDS: mode === "auto" ? "branch" : "0",
       AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" },
   });
@@ -50,9 +51,9 @@ const countMasks = bytes => {
     module.dispose();
   }
 };
-const masks = countMasks(variants[1].bytes);
+const masks = countMasks(variants[2].bytes);
 assert.ok(masks > 0);
-assert.equal(countMasks(variants[3].bytes), 0);
+assert.equal(countMasks(variants[4].bytes), 0);
 
 const methods = ["wide", "afterNewline", "residual", "raw"];
 function call(api, base, method, start, end) {
@@ -88,9 +89,23 @@ for (let lane = 0; lane < 8; ++lane) {
   for (const { view, base } of variants) view.setUint16(base + 1 + 2 * lane, 32, true);
 }
 
+// Reach complete four-vector groups and every position in their scalar tails.
+for (const length of [78, 80, 82, 142, 144, 146, 514]) {
+  const start = 3;
+  const end = start + length;
+  for (const { view, base } of variants)
+    for (let i = start; i < end; i += 2) view.setUint16(base + i, 32, true);
+  for (let i = start; i < end; i += 2) {
+    for (const { view, base } of variants) view.setUint16(base + i, 123, true);
+    for (const method of methods) check(method, start, end, i);
+    for (const { view, base } of variants) view.setUint16(base + i, 32, true);
+  }
+  for (const method of methods) check(method, start, end, end);
+}
+
 // Deliberately overstate the span at the end of memory. A failed
 // lookahead must trap in the same cases as the original cursor.
-for (let available = 0; available < 36; ++available) {
+for (const available of [...Array.from({ length: 36 }, (_, i) => i), 78, 79, 80, 81, 96, 144]) {
   const start = 65536 - available;
   for (let lane = 0; lane < 18; ++lane) {
     for (const { view, base } of variants) {
@@ -103,4 +118,4 @@ for (let available = 0; available < 36; ++available) {
     }
   }
 }
-console.log("JSON indentation exits matched every UTF-16 lane value, clipped spans, and traps.");
+console.log("JSON indentation exits matched every UTF-16 lane value, complete groups, clipped spans, and traps.");
