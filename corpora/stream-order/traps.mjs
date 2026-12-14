@@ -116,6 +116,8 @@ for (const name of Object.keys(variants[0]).filter(
         .map(offsets => [offsets, 4096]),
       ...[1, 2, 4, 8, 15].flatMap(phase => [[phase, phase, 140032 + phase],
         [phase, 70016 + phase, phase], [phase, phase, phase]].map(offsets => [offsets, 4097])),
+      ...[1, 2, 4, 8, 15].flatMap(phase => [4096, 4098, 4103, 4104].map(count =>
+        [[phase, 70016 + phase, 140032 + phase], count])),
       [[70017, 70001, 140001], 257],
       [[1, 70017, windowSize - 16 * 257 + 1], 257],
       ...[127, 128, 129, 1023, 1024, 1025, 2047, 2048, 2049, 4095, 4096, 4097].map(count => [[1, 70003, 140005], count]),

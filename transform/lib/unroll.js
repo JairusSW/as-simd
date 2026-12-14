@@ -652,10 +652,17 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_UNROLL_FACTOR"] === undefined && process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined;
         const unarySchedule = /^(end|pipe)(4|8)$/.exec(process.env["AS_SIMD_UNARY_STREAM_SCHEDULE"] ?? (unaryPreset ? "pipe4" : ""));
         if (this.speedBuild && header && grouped && !tail && body.length && groupOption === undefined && unarySchedule) {
-            const fast = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-unary-stream", Number(unarySchedule[2]), unarySchedule[1] === "pipe" ? "end-pipeline" : "end-pairs-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "single-input", undefined, 4096);
-            if (fast)
-                return this.module.block(null, [fast,
-                    this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align)]);
+            const schedule = (name, minimum) => groupVectorStores(this.module, func, body, counterIndex, savedIndex, name, Number(unarySchedule[2]), unarySchedule[1] === "pipe" ? "end-pipeline" : "end-pairs-desc", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "single-input", undefined, minimum);
+            const fast = schedule(loop.name + "-as-simd-unary-stream", 4096);
+            if (fast) {
+                const fallback = () => this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align);
+                const peeled = align && process.env["AS_SIMD_UNARY_STREAM_ALIGN"] === "1"
+                    ? alignLaneMap(this.module, func, body, counterIndex, savedIndex, loop.name + "-pipeline", {
+                        width: Number(unarySchedule[2]), minBlocks: 4096, maxSources: 1, wideLanes: true,
+                        unaryOps: false, side: "shared", aliasMode: "allow",
+                    }, fallback, () => schedule(loop.name + "-as-simd-unary-interior", Number(unarySchedule[2]))) : 0;
+                return this.module.block(null, [fast, peeled || fallback()]);
+            }
         }
         const laneAlignment = process.env["AS_SIMD_ALIGN_LANE_MAPS"];
         const alignment = laneAlignment ?? process.env["AS_SIMD_ALIGN_BYTE_MAPS"];

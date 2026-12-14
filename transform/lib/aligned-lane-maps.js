@@ -74,7 +74,7 @@ class ByteOffset extends ExpressionRewriter {
         return m.i32.add(expr, this.displacement ? m.i32.add(position, m.i32.const(this.displacement)) : position);
     }
 }
-export function alignLaneMap(m, func, body, count, saved, label, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode }, fallback) {
+export function alignLaneMap(m, func, body, count, saved, label, { width, minBlocks, maxSources, wideLanes, unaryOps, side, unarySide, aliasMode }, fallback, scheduleInterior) {
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory))
         return 0;
@@ -146,6 +146,9 @@ export function alignLaneMap(m, func, body, count, saved, label, { width, minBlo
     }
     const period = lanePeriod(store.value);
     if (!period || !sources.size || sources.size > (needsUnary ? 1 : maxSources))
+        return 0;
+    const scheduled = scheduleInterior?.();
+    if (scheduleInterior && !scheduled)
         return 0;
     const first = sources.values().next().value;
     const selected = period > 1 && sources.size === 1 && unarySide ? unarySide :
@@ -239,8 +242,23 @@ export function alignLaneMap(m, func, body, count, saved, label, { width, minBlo
         start.unshift(head);
         finish.push(tail);
     }
+    const interior = scheduled ? (() => {
+        const cleanup = entry + "-pipeline-tail";
+        const remaining = () => get(count);
+        const byteLength = () => m.i32.wrap(length());
+        return [
+            ...[...cursors].map(i => m.local.set(i, m.i32.add(get(i), get(position)))),
+            m.local.set(count, m.i32.sub(remaining(), c(1))),
+            scheduled,
+            m.if(remaining(), m.loop(cleanup, m.block(null, [
+                ...body.map(operation => m.copyExpression(operation)),
+                m.br(cleanup, m.local.tee(count, m.i32.sub(remaining(), c(1)), b.i32)),
+            ]))),
+            ...[...cursors].map(i => m.local.set(i, m.i32.sub(get(i), m.i32.add(m.i32.sub(byteLength(), c(16)), get(position))))),
+        ];
+    })() : [run(group, width), ...(width === 1 ? [] : [run(entry + "-tail", 1)])];
     const fast = m.block(null, [
-        ...start, run(group, width), ...(width === 1 ? [] : [run(entry + "-tail", 1)]), ...finish,
+        ...start, ...interior, ...finish,
         ...[...cursors].map(index => m.local.set(index, m.i32.add(get(index), m.i32.wrap(length())))),
         m.local.set(saved, c(0)), m.local.set(count, c(-1)),
     ]);

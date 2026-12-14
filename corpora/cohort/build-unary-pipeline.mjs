@@ -6,7 +6,7 @@ import b from "assemblyscript/binaryen";
 
 const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
-assert.ok(suite === "sweep" || suite === "selected");
+assert.ok(["sweep", "selected", "peeled"].includes(suite));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
@@ -32,11 +32,11 @@ function bodies(bytes) {
   }
 }
 
-function variant(engine, schedule, name = `${schedule}-${engine}`) {
+function variant(engine, schedule, name = `${schedule}-${engine}`, extra = {}) {
   const file = `${out}/${name}.wasm`;
   run("node_modules/.bin/asc", ["corpora/applications/index.ts", "--config", "none", "--enable", "simd",
     "-O3", "--exportRuntime", "--transform", "./transform", "-o", file], {
-    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule,
+    AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_UNARY_STREAM_SCHEDULE: schedule, ...extra,
   });
   manifest.sha256[name] = createHash("sha256").update(readFileSync(file)).digest("hex");
   return file;
@@ -55,7 +55,9 @@ function verify(control, candidates) {
 }
 
 const wagoControl = variant("wago", "0", "unary-control-wago");
-if (suite === "selected") {
+if (suite === "peeled") {
+  verify(`${out}/wago.wasm`, [variant("wago", "pipe4", "peel-wago", { AS_SIMD_UNARY_STREAM_ALIGN: "1" })]);
+} else if (suite === "selected") {
   variant("wago", "pipe4");
   assert.equal(manifest.sha256.wago, manifest.sha256["pipe4-wago"]);
   verify(wagoControl, [`${out}/wago.wasm`]);

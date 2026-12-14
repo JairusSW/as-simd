@@ -8,4 +8,4 @@ export declare function alignLaneMap(m: b.Module, func: number, body: readonly n
     side: "shared" | "load" | "store" | "either";
     unarySide?: "store" | "either";
     aliasMode: "disjoint" | "allow" | "require";
-}, fallback: () => number): number;
+}, fallback: () => number, scheduleInterior?: () => number): number;
