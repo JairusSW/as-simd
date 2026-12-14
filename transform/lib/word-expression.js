@@ -16,7 +16,7 @@ import { lowerWordLocals, separateShadowedVectors, } from "./word-locals.js";
 import { genericLaneType, simpleType, walk } from "./source-tree.js";
 import { wordEqualityHelpers, wordHelpers } from "./word-helpers.js";
 import { wordRange } from "./word-range.js";
-import { horizontalWordSum, scalarReadBuiltins, wordLaneInsert, wordLaneRead } from "./word-scalar-reads.js";
+import { horizontalWordSum, scalarReadBuiltins, widenedWordSumInput, wordLaneInsert, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { qualifiedPairedWindow, streamWordWindows } from "./word-window-stream.js";
@@ -706,7 +706,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const scalarDefault = packedStateDefaults ? "1" :
         speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
     const scalarSetting = process.env["AS_SIMD_WORD_SCALAR_READS"];
-    let scalarReadNames = (scalarSetting ?? (counterAllowed ? "1" : scalarDefault)) === "1";
+    const widenedSums = speedBuild && !observableScratch && scalarSetting !== "0" &&
+        process.env["AS_SIMD_WORD_REDUCTIONS"] !== "0" && source.text.includes("extadd_pairwise");
+    let scalarReadNames = widenedSums || (scalarSetting ?? (counterAllowed ? "1" : scalarDefault)) === "1";
     const counterLane = (call) => laneOperation(call, injected);
     for (const statement of source.statements)
         walk(statement, (node) => {
@@ -790,7 +792,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         return { helpers: [], automaticWordStores: false, fusedWordMaps: false,
             privateWordScratch: false, packedStoreScratch: false };
     const predicateCounters = counterAllowed && hasCounter;
-    const scalarReads = scalarReadNames && (scalarSetting ?? (predicateCounters ? "1" : scalarDefault)) === "1";
+    const profileScalarReads = scalarReadNames && (scalarSetting ?? (predicateCounters ? "1" : scalarDefault)) === "1";
     const wordOffset = (expr, forFloatMemory = false) => {
         if ((!immediateOffsets && !forFloatMemory) || !(expr instanceof IntegerLiteralExpression))
             return undefined;
@@ -855,10 +857,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const scalarHelpers = maskHelperMode === "1" || reduceLoads
         ? wordHelpers(source, ["i32", "u32", "bool"]) : undefined;
     const maskHelpers = maskHelperMode === "1" ? scalarHelpers : undefined;
+    const wideningHelpers = widenedSums && scalarReadNames && maskHelpers
+        ? vectorHelpers ?? wordHelpers(source, ["v128"]) : undefined;
     const wordRanges = (process.env["AS_SIMD_WORD_RANGES"] ?? (speedBuild ? "1" : "0")) === "1";
     const localsMode = process.env["AS_SIMD_WORD_LOCALS"];
     const splitLocals = statement && standaloneValues && wordStateProfile("AS_SIMD_WORD_LOCALS");
-    const insertLanes = splitLocals && scalarReads && process.env["AS_SIMD_WORD_LANE_INSERT"] !== "0";
+    const insertLanes = splitLocals && profileScalarReads && process.env["AS_SIMD_WORD_LANE_INSERT"] !== "0";
     const laneInsert = (call) => insertLanes ? wordLaneInsert(call, injected) : undefined;
     const splitCaptures = statement && (localsMode === "captures" || (localsMode === undefined && speedBuild));
     const unsignedRanges = (process.env["AS_SIMD_UNSIGNED_RANGES"] ??
@@ -984,21 +988,21 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const integerIndices = indexed && targetScheduleEnabled(setting, true);
     const addressType = (type) => simpleType(type, "usize") ||
         (integerIndices && (simpleType(type, "i32") || simpleType(type, "u32")));
-    const vectorInitializer = (initializer, equalityInput = false) => {
+    const vectorInitializer = (initializer, equalityInput = false, packedSum = false) => {
         const op = operation(initializer);
         const target = initializer.expression;
         if (equalityInput && op && operations.has(op))
             return true;
         if (reduceLoads && laneCall(initializer)?.[0].startsWith("splat<"))
             return true;
-        return op === "load" || loadConstructor(initializer) !== undefined || (standaloneValues && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
+        return op === "load" || loadConstructor(initializer) !== undefined || ((standaloneValues || packedSum) && Boolean(operations.has(op ?? "") || laneCall(initializer) ||
             laneInsert(initializer) ||
             wordShift(initializer, injected) || packedShuffle(initializer) ||
             (splitLocals && target instanceof IdentifierExpression && injected.includes(target.text) &&
                 /^i(?:8x16|16x8|32x4|64x2)$/.test(target.text))));
     };
-    const vectorDeclaration = ({ type, initializer }, equalityInput = false) => simpleType(type ?? undefined, "v128") ||
-        (!type && initializer instanceof CallExpression && vectorInitializer(initializer, equalityInput));
+    const vectorDeclaration = ({ type, initializer }, equalityInput = false, packedSum = false) => simpleType(type ?? undefined, "v128") ||
+        (!type && initializer instanceof CallExpression && vectorInitializer(initializer, equalityInput, packedSum));
     const unsignedHalfwordBound = (expr) => {
         if (!(expr instanceof CallExpression))
             return;
@@ -1055,6 +1059,22 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const splitConditionalLocals = !observableScratch && !!statement && speedBuild &&
         source.text.includes("?") && localsMode !== "0" && process.env["AS_SIMD_WORD_CONDITIONAL_LOCALS"] !== "0";
     for (const fn of functions) {
+        let packedSumLocals = false;
+        if (wideningHelpers && statement && localsMode === undefined && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
+            walk(fn.body, node => {
+                if (packedSumLocals || !(node instanceof CallExpression) || !(node.expression instanceof IdentifierExpression) ||
+                    node.args.length !== 1 || node.typeArguments?.length ||
+                    !horizontalWordSum(maskHelpers?.get(node.expression.text), injected))
+                    return;
+                const [arg] = node.args;
+                if (!(arg instanceof CallExpression))
+                    return;
+                const helper = arg.expression instanceof IdentifierExpression && !arg.typeArguments?.length && arg.args.length === 1
+                    ? wideningHelpers.get(arg.expression.text) : undefined;
+                packedSumLocals = widenedWordSumInput(arg, laneMethod, helper) !== undefined;
+            });
+        }
+        const scalarReads = profileScalarReads || packedSumLocals;
         if (splitConditionalStores)
             splitConditionalWordStores(fn, prefix, laneCall, vectorHelpers);
         if (foldSaturatedThreshold)
@@ -1119,7 +1139,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (input instanceof IdentifierExpression)
                     popcountLocals.add(input.text);
             });
-        const declarations = splitLocals || splitCaptures || splitConditionalLocals || popcountLocals.size || counterLocals.size
+        const declarations = splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || popcountLocals.size || counterLocals.size
             ? new Map() : undefined;
         const equalityCaptures = new Set();
         if (declarations && equalityHelpers?.size && localsMode !== "0")
@@ -1166,7 +1186,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 if (counterLocals.size && init instanceof CallExpression && laneMethod(init)?.startsWith("extadd_pairwise<") &&
                     init.args[0] instanceof IdentifierExpression && counterLocals.has(init.args[0].text))
                     counterLocals.add(name);
-                if (splitLocals || conditional || popcountLocals.has(name) || counterLocals.has(name) ||
+                if (splitLocals || packedSumLocals || conditional || popcountLocals.has(name) || counterLocals.has(name) ||
                     (n.flags & 8 && equalityCaptures.has(name)) ||
                     (n.flags & 8 && init instanceof CallExpression &&
                         (operation(init) === "load" || constructor)))
@@ -1194,7 +1214,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     vectorAliases.set(name, n.initializer);
                 if (scope)
                     vectorScopes.set(name, scope);
-                if (vectorDeclaration(n, equalityCaptures.has(name)) || (!n.type && counterLocals.has(name) && init instanceof CallExpression && laneMethod(init)))
+                if (vectorDeclaration(n, equalityCaptures.has(name), packedSumLocals) ||
+                    (!n.type && counterLocals.has(name) && init instanceof CallExpression && laneMethod(init)))
                     vectors.add(name);
                 if (shiftBroadcast && scope && n.flags & 8 && n.initializer instanceof CallExpression &&
                     laneCall(n.initializer)?.[0] === "splat<i16>")
@@ -1399,7 +1420,12 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 bitwiseHelper.params.length === 1 && !bitwiseHelper.writes.length &&
                 (operation(bitwiseArg) === "load" || (bitwiseArg instanceof IdentifierExpression && packed?.has(bitwiseArg.text)))
                 ? wordReduction(bitwiseHelper.result, injected, new Set(bitwiseHelper.params)) : undefined;
-            const sumHelper = scalarReads && packed && horizontalWordSum(maskHelper, injected) ? maskHelper : undefined;
+            const candidateSum = !pairInput && ((scalarReads && packed) || wideningHelpers) &&
+                horizontalWordSum(maskHelper, injected) ? maskHelper : undefined;
+            const sumArg = node.args[0];
+            const sumInput = candidateSum && wideningHelpers && sumArg instanceof CallExpression
+                ? widenedWordSumInput(sumArg, laneMethod, findHelper(sumArg, wideningHelpers)) : undefined;
+            const wordSum = sumInput || (scalarReads && packed) ? candidateSum : undefined;
             const laneRead = scalarReads && packed && !pairInput ? wordLaneRead(node, injected) : undefined;
             const maskResult = maskHelper?.result;
             const helperReduce = maskResult instanceof CallExpression ? reduction(maskResult, injected) : undefined;
@@ -1408,14 +1434,14 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 return;
             const bitwiseOnWords = reduceLoads && packed && operations.has(operation(node) ?? "") &&
                 node.args.some(arg => arg instanceof IdentifierExpression && packed.has(arg.text));
-            const value = !equality && !store && !reduce && !bitwise && (pairInput || bitwiseOnWords || standaloneValues &&
+            const value = !equality && !store && !reduce && !bitwise && (pairInput || bitwiseOnWords || (standaloneValues || packedSumLocals) &&
                 (operations.has(operation(node) ?? "") ||
                     laneCall(node) || laneInsert(node) || wordShift(node, injected) || unaryPermutation(node) ||
                     (packed && packedShuffle(node, vectors)) ||
                     (reuse !== undefined && standaloneShuffles && packedShuffle(node, vectors))));
             if (previous && !value)
                 return;
-            if (!equality && !store && !reduce && !value && !sumHelper && !laneRead && !bitwise) {
+            if (!equality && !store && !reduce && !value && !wordSum && !laneRead && !bitwise) {
                 if (packed)
                     return;
                 const shuffle = standaloneShuffles && packedShuffle(node);
@@ -1613,7 +1639,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     return;
                 const permutation = unaryPermutation(expr, bindings);
                 if (!permutation && (packed || store || reduce)) {
-                    const helper = findHelper(expr, vectorHelpers, bindings);
+                    const helper = findHelper(expr, vectorHelpers ?? (packedSumLocals ? wideningHelpers : undefined), bindings);
                     if (helper) {
                         const words = bindHelper(helper, expr, bindings);
                         expandedVectorHelper = true;
@@ -2425,8 +2451,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             else if (bitwise) {
                 result = match(bitwiseArg);
             }
-            else if (sumHelper || laneRead) {
-                result = match(sumHelper ? node.args[0] : laneRead.input);
+            else if (wordSum || laneRead) {
+                result = match(wordSum ? sumInput?.input ?? node.args[0] : laneRead.input);
             }
             else if (range) {
                 if (helperReduce && (maskHelper?.returnType === "bool") !== (reductionType === "bool"))
@@ -2499,9 +2525,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const window = !wide && windows && store && result && wordWindow(node.args[1], injected);
             const rangeCall = range &&
                 `${prefix}.${range.fn}<${range.types}${countType ? ", bool" : ""}>(${result}lo, ${result}hi, ${range.bias}, ${range.outside}, ${range.lastLimit})`;
-            const scalarType = bitwise ? bitwiseHelper?.returnType : sumHelper?.returnType ?? laneRead?.type;
-            let scalarResult = sumHelper
-                ? `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
+            const scalarType = bitwise ? bitwiseHelper?.returnType : wordSum?.returnType ?? laneRead?.type;
+            let scalarResult = wordSum
+                ? sumInput
+                    ? `${scalarType}(${prefix}.${sumInput.bytes ? "sumUnsignedBytes" : "sumUnsignedHalfwords"}(${result}lo, ${result}hi))`
+                    : `${scalarType}(u32(${result}lo) + u32(${result}lo >> 32) + u32(${result}hi) + u32(${result}hi >> 32))`
                 : undefined;
             if (secondWord) {
                 const test = `((${result}lo ^ ${secondWord}lo) | (${result}hi ^ ${secondWord}hi)) == 0`;

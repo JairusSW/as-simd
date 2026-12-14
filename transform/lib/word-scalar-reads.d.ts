@@ -14,3 +14,7 @@ export declare function wordLaneInsert(call: CallExpression, injected: readonly 
     value: Expression;
 } | undefined;
 export declare function horizontalWordSum(helper: WordHelper | undefined, injected: readonly string[]): boolean;
+export declare function widenedWordSumInput(arg: Expression, method: (call: CallExpression) => string | undefined, helper?: WordHelper): {
+    input: Expression;
+    bytes: boolean;
+} | undefined;

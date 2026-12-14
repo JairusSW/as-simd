@@ -80,3 +80,18 @@ export function horizontalWordSum(helper, injected) {
     }
     return visit(helper.result) && lanes === 15;
 }
+export function widenedWordSumInput(arg, method, helper) {
+    if (!(arg instanceof CallExpression))
+        return;
+    if (helper && (helper.params.length !== 1 || helper.writes.length))
+        return;
+    const wide = helper ? helper.result : arg;
+    if (!(wide instanceof CallExpression) || method(wide) !== "extadd_pairwise<u16>" || wide.args.length !== 1)
+        return;
+    const narrow = wide.args[0];
+    const bytes = narrow instanceof CallExpression && method(narrow) === "extadd_pairwise<u8>" && narrow.args.length === 1;
+    const input = bytes ? narrow.args[0] : narrow;
+    if (helper && (!(input instanceof IdentifierExpression) || input.text !== helper.params[0]))
+        return;
+    return { input: helper ? arg.args[0] : input, bytes };
+}
