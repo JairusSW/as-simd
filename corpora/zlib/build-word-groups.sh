@@ -95,6 +95,18 @@ for engine in v8 jsc wago; do
     node corpora/zlib/check.mjs "$out" $profiles
     node corpora/zlib/check-adler-scan.mjs "$out" $profiles
     node corpora/zlib/check-fused.mjs auto control "$out"
+    if [ "$arch" = arm64 ]; then (
+      unset AS_SIMD_ADLER_WORD_GROUP AS_SIMD_FORWARD_WORD_BULK AS_SIMD_BULK_COPY_CHECKSUM AS_SIMD_INDEXED_COPY_CHECKSUM
+      selected=control
+      if [ "$engine" = wago ]; then selected=auto; fi
+      for entry in word-group encode; do
+        file=$entry
+        if [ "$entry" = word-group ]; then file=app; fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/zlib/$entry.ts" \
+          --config none -O3 --use HAND=0 --exportRuntime --disable simd --transform ./transform -o "$out/$file-default.wasm"
+        cmp "$out/$file-default.wasm" "$out/$file-$selected.wasm"
+      done
+    ) fi
     continue
   fi
   if [ "$suite" = adler-indexed-copy ]; then
@@ -110,7 +122,7 @@ for engine in v8 jsc wago; do
       (
         unset AS_SIMD_ADLER_WORD_GROUP AS_SIMD_FORWARD_WORD_BULK AS_SIMD_BULK_COPY_CHECKSUM AS_SIMD_INDEXED_COPY_CHECKSUM
         selected=auto
-        if [ "$engine" = wago ]; then selected=paired; fi
+        if [ "$engine" = wago ]; then selected=paired; export AS_SIMD_ADLER_WORD_GROUP=defer64; fi
         for entry in word-group encode; do
           file=$entry
           if [ "$entry" = word-group ]; then file=app; fi
@@ -138,7 +150,7 @@ for engine in v8 jsc wago; do
       (
         unset AS_SIMD_ADLER_WORD_GROUP AS_SIMD_BULK_COPY_CHECKSUM
         selected=auto
-        if [ "$engine" = wago ]; then selected=control; fi
+        if [ "$engine" = wago ]; then selected=control; export AS_SIMD_ADLER_WORD_GROUP=defer64; fi
         for entry in word-group encode; do
           file=$entry
           if [ "$entry" = word-group ]; then file=app; fi
@@ -163,6 +175,7 @@ for engine in v8 jsc wago; do
     if [ "$arch" = arm64 ]; then
       (
         unset AS_SIMD_ADLER_WORD_GROUP AS_SIMD_ADLER_GP_PAIR_WEIGHTS AS_SIMD_ADLER_SCAN_GROUPS AS_SIMD_ADLER_SCHEDULE
+        if [ "$engine" = wago ]; then export AS_SIMD_ADLER_WORD_GROUP=defer64; fi
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FORWARD_WORD_BULK=1 \
           node_modules/.bin/asc corpora/zlib/word-group.ts --config none -O3 --use HAND=0 \
             --exportRuntime --disable simd --transform ./transform -o "$out/app-default.wasm"

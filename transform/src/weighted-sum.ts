@@ -84,8 +84,8 @@ export function foldWeightedBytes(
         m.local.get(input, b.i64));
     const tail = packedWeighted(m, slot, loop.name, expr, pointer, end, sum, total, copyWord);
     const engine = process.env["AS_SIMD_ENGINE"];
-    const preset = simdTarget() === "arm64" &&
-      (engine === "v8" || engine === "jsc" || engine === "wago") ? "defer64" : undefined;
+    const preset = simdTarget() === "arm64" ?
+      engine === "wago" ? "defer128" : engine === "v8" || engine === "jsc" ? "defer64" : undefined : undefined;
     const schedule = process.env["AS_SIMD_ADLER_WORD_GROUP"] ?? preset;
     const wider = schedule === "16" || schedule === "defer16" || schedule === "defer64" || schedule === "defer128"
       ? packedWeighted16(m, slot, loop.name, tail, pointer, end, sum, total, schedule !== "16", copyWord)
@@ -368,14 +368,14 @@ function packedWeighted128(
   const load = (index: number, offset: number) => set(index, l.load(offset, 1, get(pointer)));
   const mask = () => k(0x00ff00ff00ff00ffn);
   for (let offset = 0; offset < 64; offset += 16) {
-    for (const [state, start] of [[low, offset], [high, offset + 64]] as const) {
+    for (const [state, address] of [[low, offset], [high, offset + 64]] as const) {
       if (second !== input && copyWord) {
-        steps.push(load(input, start), load(second, start + 8), copyWord(start, input), copyWord(start + 8, second));
+        steps.push(load(input, address), load(second, address + 8), copyWord(address, input), copyWord(address + 8, second));
       }
-      for (const [index, address] of [[input, start], [second, start + 8]]) {
+      for (const [index, at] of [[input, address], [second, address + 8]]) {
         if (second === input) {
-          steps.push(load(index, address));
-          if (copyWord) steps.push(copyWord(address, index));
+          steps.push(load(index, at));
+          if (copyWord) steps.push(copyWord(at, index));
         }
         steps.push(set(even, l.and(word(index), mask())), addWord(state.even, word(even)),
           addWord(state.prior, word(state.pairs)),
