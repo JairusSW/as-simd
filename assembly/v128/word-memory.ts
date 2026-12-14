@@ -648,7 +648,7 @@ export namespace FloatOps {
   );
 }
 
-@inline function clampSignedWord(
+@inline export function clampSignedWord(
   wrapped: u64, sign: u64, overflow: u64, shift: i32,
 ): u64 {
   // Overflow always flips the wrapped sign. Only positive overflow fills

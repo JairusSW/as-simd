@@ -1,14 +1,4 @@
-import { BinaryExpression, BlockStatement, CallExpression, ExpressionStatement, IdentifierExpression, IntegerLiteralExpression, UnaryPostfixExpression, WhileStatement, } from "assemblyscript/dist/assemblyscript.js";
-import { simpleType } from "./source-tree.js";
-function name(expr) {
-    return expr instanceof IdentifierExpression ? expr.text : undefined;
-}
-function advance(statement) {
-    const expr = statement instanceof ExpressionStatement ? statement.expression : undefined;
-    return expr instanceof BinaryExpression && expr.operator === 102 &&
-        expr.right instanceof IntegerLiteralExpression && i64_to_f64(expr.right.value) === 16
-        ? name(expr.left) : undefined;
-}
+import { wordStreamLoops, wordStreamSetup } from "./word-stream-loop.js";
 function streamBody(window, helper, prefix, borrow) {
     const { lane, laneBytes, max, start, taps } = window;
     const ordering = max ? "bool" : "i32";
@@ -67,42 +57,15 @@ function streamBody(window, helper, prefix, borrow) {
   `;
 }
 export function streamWordWindows(fn, prefix, borrow, match, definitions, statement) {
-    if (!(fn.body instanceof BlockStatement))
-        return [];
-    const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
     const result = [];
-    for (const loop of fn.body.statements) {
-        if (!(loop instanceof WhileStatement) || !(loop.body instanceof BlockStatement) ||
-            loop.body.statements.length !== 3)
-            continue;
-        const { condition } = loop;
-        if (!(condition instanceof UnaryPostfixExpression) || condition.operator !== 88)
-            continue;
-        const blocks = name(condition.operand);
-        if (!blocks || !simpleType(params.get(blocks), "u32"))
-            continue;
-        const [store, first, second] = loop.body.statements;
-        if (!(store instanceof ExpressionStatement) || !(store.expression instanceof CallExpression) ||
-            store.expression.args.length !== 2)
-            continue;
-        const dst = name(store.expression.args[0]);
-        const window = match(store.expression);
-        if (!dst || !window || !simpleType(params.get(dst), "usize") ||
-            !simpleType(params.get(window.source), "usize") || window.source === dst ||
+    for (const stream of wordStreamLoops(fn, 2)) {
+        const window = match(stream.call);
+        if (!window || window.source === stream.dst || !stream.cursors.includes(window.source) ||
             Math.floor(window.taps / 2) * window.laneBytes > 8)
-            continue;
-        const src = window.source;
-        const a = advance(first), b = advance(second);
-        if (!((a === dst && b === src) || (a === src && b === dst)))
             continue;
         const helper = `${prefix}Window${definitions.length}`;
         definitions.push(streamBody(window, helper, prefix, borrow));
-        result.push({ loop, setup: statement(`{
-      const ${helper}Done = ${helper}(${dst}, ${src}, ${blocks});
-      ${dst} += usize(${helper}Done) << 4;
-      ${src} += usize(${helper}Done) << 4;
-      ${blocks} -= ${helper}Done;
-    }`) });
+        result.push(wordStreamSetup(stream, [window.source], helper, statement));
     }
     return result;
 }

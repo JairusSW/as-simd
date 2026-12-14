@@ -606,6 +606,9 @@ func main() {
 				profiles = append(profiles, "split", "store")
 			}
 			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
+		case "packed-saturation-stream":
+			profiles = []string{"plain", "control", "predicted", "pair", "quad", "carry", "always"}
+			kernels = []string{"mix16", "difference16", "mix8", "difference8"}
 		case "float-formats":
 			profiles = []string{"plain", "simd"}
 			kernels = []string{"fp4Dot", "fp4Decode", "bf16Decode", "bf16Encode", "fp32Dot", "fp64Dot"}
@@ -857,7 +860,7 @@ func main() {
 		default:
 			panic("unknown Wago corpus " + suite)
 		}
-		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || suite == "word-midpoints" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" ||
+		if value := os.Getenv("AS_SIMD_STREAM_SWEEP_BYTES"); value != "" && (boxAverage || quarterSwar || orderedStreams || widenedMix || strings.HasPrefix(suite, "float-formats") || suite == "packed-saturation-stream" || suite == "word-midpoints" || suite == "word-residuals" || suite == "word-gain" || suite == "word-widened-gain" || suite == "wrapping-shifts" || rangeShifts || suite == "word-shifts" || suite == "saturating-gain" || equalInputMaps || wideSignCounts || mapMasks || alignmentInPlace || alignmentSelected || alignmentWidth || suite == "byte-alignment" || suite == "lane-alignment" || suite == "alignment-anchor" || suite == "stream-ternary-pipeline" || suite == "buffer-addressing-pairs" || suite == "rotate-memory" || suite == "packed-lane-sentinel" || suite == "broadcast-multiply-shifts" ||
 			suite == "mixed-two-source" || suite == "mixed-two-source-inputs" || suite == "current-cohort" || suite == "word-scratch-cohort" || suite == "affine-counts" || suite == "affine-counts-preset" || suite == "buffer-addressing" || suite == "buffer-addressing-auto" || suite == "bitmap-schedule" || suite == "stream-sweep" || suite == "stream-pairs" || suite == "stream-ternary" || suite == "stream-ternary-preset" || suite == "stream-outlined" || suite == "stream-pipeline" || suite == "stream-pipeline-compact" || suite == "stream-tiles" || suite == "stream-tile-preset" || suite == "word-captures" || suite == "word-capture-stages" || suite == "word-lane-algebra" || suite == "native-windows" || hashStripes || suite == "signed-blend" || batchSingle || widthSweep || armStreams || mapFusion || mapChain || mapReduction || chachaSwizzle || bitwiseGroups || swarByteCounts || adlerGroups || byteDots || halfwordDots || flacPack || bulkMemory || bitmapCounts || channelShuffles || nativeMagnitude || textStatistics || mapOutputs || mapJoin || erasure) {
 			var err error
 			length, err = strconv.Atoi(value)
@@ -909,6 +912,9 @@ func main() {
 		calls = roundBytes / length
 	}
 	if hashFallback {
+		calls = 4194304 / length
+	}
+	if len(os.Args) == 6 && os.Args[5] == "packed-saturation-stream" {
 		calls = 4194304 / length
 	}
 	if channelShuffles || nativeMagnitude || rotatedFingerprint {

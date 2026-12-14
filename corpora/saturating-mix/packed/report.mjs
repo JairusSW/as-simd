@@ -4,11 +4,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [arch, input, results, prefix = "", runWago] = process.argv.slice(2);
-const modes = ["plain", "mask", "subtract", "predicted", "auto", "branch"];
+const [arch, input, results, prefix = "", runWago, streamSize] = process.argv.slice(2);
+const streaming = streamSize !== undefined;
+const size = streaming ? Number(streamSize) : 65536;
+const modes = streaming ? ["plain", "predicted", "pair", "quad", "carry", "always"] :
+  ["plain", "mask", "subtract", "predicted", "auto", "branch"];
+const moduleRoot = streaming ? "build/packed-saturation-stream" : "build/packed-saturation";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hashes = (engine, mode) =>
-  hash(readFileSync(join("build/packed-saturation", arch + "-" + engine, mode + ".wasm")));
+  hash(readFileSync(join(moduleRoot, arch + "-" + engine, mode + ".wasm")));
 const read = name => {
   const file = join(results, prefix + name + ".jsonl");
   const bytes = existsSync(file) ? readFileSync(file) : gunzipSync(readFileSync(file + ".gz"));
@@ -44,8 +48,8 @@ for (const stem of ["tone", "loud", "noise"]) {
           assert.equal(row.inputSha256, inputHash);
           assert.equal(row.arch, arch);
           assert.equal(row.engine, profile === "v8" ? "V8" : "JavaScriptCore");
-          assert.equal(row.length, 65536);
-          assert.equal(row.callsPerRound, 256);
+          assert.equal(row.length, size);
+          assert.equal(row.callsPerRound, streaming ? 4194304 / size : 256);
           const files = [hashes(profile, baseline), hashes(profile, candidate)];
           assert.deepEqual(row.moduleSha256, i ? files.reverse() : files);
           assert.equal(row.median, median(row.samples.map(([x, y]) => x / y)));
@@ -59,6 +63,11 @@ for (const stem of ["tone", "loud", "noise"]) {
   if (runWago !== "wago") continue;
   const [a, b] = orders.map(order => read(`wago-${stem}-${order}`));
   const keys = rows => new Set(rows.map(row => `${row.kernel}/${row.name}`));
+  if (streaming) {
+    const expected = new Set(["mix16", "difference16", "mix8", "difference8"]
+      .flatMap(kernel => [...modes, "control"].map(profile => `${kernel}/${profile}`)));
+    assert.deepEqual(keys(a), expected);
+  }
   assert.equal(keys(a).size, a.length);
   assert.equal(keys(b).size, b.length);
   assert.deepEqual(keys(a), keys(b));
@@ -68,8 +77,8 @@ for (const stem of ["tone", "loud", "noise"]) {
       assert.ok(row);
       assert.equal(row.order, orders[i]);
       assert.equal(row.arch, arch === "x64" ? "amd64" : arch);
-      assert.equal(row.size, 65536);
-      assert.equal(row.calls, 512);
+      assert.equal(row.size, size);
+      assert.equal(row.calls, streaming ? 4194304 / size : 512);
       assert.equal(row.inputSha256, inputHash);
       assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
       assert.equal(row.sha256, hashes("wago", row.name));

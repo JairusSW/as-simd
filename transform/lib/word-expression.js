@@ -17,6 +17,8 @@ import { horizontalWordSum, scalarReadBuiltins, wordLaneInsert, wordLaneRead } f
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
 import { streamWordWindows } from "./word-window-stream.js";
+import { saturationSchedules, streamWordSaturation } from "./word-saturation-stream.js";
+import { wordStreamName } from "./word-stream-loop.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
 const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
 const nontrappingMapLane = /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
@@ -520,8 +522,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
     const streamDefault = windowMode === undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
         (engine === "v8" || engine === "jsc" || engine === "wago");
+    const saturationSchedule = saturationSchedules.find(mode => mode === process.env["AS_SIMD_WORD_SAT_STREAM"]);
+    const allowStream = speedBuild && !observableScratch && injected.includes("v128");
+    let streamSaturation = saturationSchedule && allowStream ? saturationSchedule : undefined;
     let streamWindows = (windowMode === "stream" || streamDefault) &&
-        speedBuild && !observableScratch && injected.includes("v128");
+        allowStream;
     let windows = windowMode === "1" || windowMode === "direct" ||
         windowMode === "wide-tree" || windowMode === "wide-load";
     const scalarDefault = packedStateDefaults ? "1" :
@@ -555,11 +560,13 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 fuseStores = false;
                 countWordMaps = false;
             }
-            if (streamWindows && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
+            if ((streamWindows || streamSaturation) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 streamMemoryNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
-                    node.declarations?.some(decl => streamMemoryNames.has(decl.name.text))))))
+                    node.declarations?.some(decl => streamMemoryNames.has(decl.name.text)))))) {
                 streamWindows = false;
+                streamSaturation = undefined;
+            }
             if ((windows || immediateOffsets) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 memoryNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && node.namespaceName &&
@@ -986,13 +993,27 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 privateValues.delete(node.text);
             });
         const slots = new Map();
-        const windowLoops = streamWindows && statement
+        const streamLoops = streamWindows && statement
             ? streamWordWindows(fn, prefix, borrow, call => {
                 if (operation(call) !== "store" || call.typeArguments?.length || call.args.length !== 2)
                     return;
                 const window = widerWordWindow(call.args[1], injected, 3);
                 return window && (!streamDefault || selectedStreamWindow(window, engine)) ? window : undefined;
             }, definitions, statement) : [];
+        if (streamSaturation && statement)
+            streamLoops.push(...streamWordSaturation(fn, prefix, streamSaturation, call => {
+                if (operation(call) !== "store" || call.typeArguments?.length)
+                    return;
+                const value = call.args[1];
+                if (!(value instanceof CallExpression) || value.args.length !== 2)
+                    return;
+                const method = /^(add|sub)_sat<i(8|16)>$/.exec(laneOperation(value, injected)?.[0] ?? "");
+                if (!method)
+                    return;
+                const [a, b] = value.args.map(expr => expr instanceof CallExpression && operation(expr) === "load" &&
+                    !expr.typeArguments?.length && expr.args.length === 1 ? wordStreamName(expr.args[0]) : undefined);
+                return a && b ? { a, b, subtract: method[1] === "sub", bits: Number(method[2]) } : undefined;
+            }, definitions, statement));
         const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
         const mapStores = fuseStores || mapCounts?.size ? new Map() : undefined;
         const useSlot = (local, call) => Node.createBinaryExpression(101, Node.createIdentifierExpression(slots.get(local), call.range), call, call.range);
@@ -2045,7 +2066,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         if (statement && fn.body instanceof BlockStatement)
             for (const slot of slots.values())
                 fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
-        for (const { loop, setup } of windowLoops) {
+        for (const { loop, setup } of streamLoops) {
             const statements = fn.body.statements;
             statements.splice(statements.indexOf(loop), 0, setup);
         }

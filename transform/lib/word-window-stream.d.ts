@@ -1,4 +1,5 @@
-import { CallExpression, FunctionDeclaration, Statement, WhileStatement } from "assemblyscript/dist/assemblyscript.js";
+import type { CallExpression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
+import { type WordStreamSetup } from "./word-stream-loop.js";
 export type WordWindow = {
     source: string;
     lane: string;
@@ -7,7 +8,4 @@ export type WordWindow = {
     start: number;
     taps: number;
 };
-export declare function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement): {
-    loop: WhileStatement;
-    setup: Statement;
-}[];
+export declare function streamWordWindows(fn: FunctionDeclaration, prefix: string, borrow: string | undefined, match: (call: CallExpression) => WordWindow | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
