@@ -655,8 +655,8 @@ the original order. The conformance suite checks the stored prefix
 when a subsequent load traps, alongside the rounding and bit-packing
 oracles.
 
-The paired capture compares against `75df5b7d` at the same SIMD
-setting. At 1 MiB, rates are FP32 input MiB/s.
+The paired capture compares `8ffb2216` against `75df5b7d` at the same
+SIMD setting. At 1 MiB, rates are FP32 input MiB/s.
 
 | Conversion | V8 | JavaScriptCore | Wago |
 | --- | ---: | ---: | ---: |
@@ -677,6 +677,46 @@ sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/wago-build
 python3 ~/benchmark-lock.py --wait --owner 'as-simd: packed compact encoders' -- \
   sh corpora/float-formats/measure.sh build/float-formats/wago-build/wago convert-packed
 node corpora/float-formats/report.mjs build/float-formats/convert-packed-results arm64 convert-packed
+```
+
+#### FP6 SIMD rounding with GP packing
+
+The FP6 encoder rounds 16 inputs in SIMD and shuffles their compact
+codes into two 64-bit words. It packs adjacent 6-bit fields in GP
+registers and writes exactly 12 bytes. This replaces four vector-to-GP
+lane extracts per four codes with one extract per eight codes.
+The fast path checks bounds and disjointness before batching. The
+ordinary loop keeps the original two-byte write before a possible
+trap on the third byte. The conformance suite verifies that partial
+write, the complete packed bytes, and the zero-padded tails.
+
+The capture compares against `64227bfd` on an M4 Max on AC power
+with a background VM. Rates are FP32 input MiB/s at 1 MiB.
+
+| Encoding | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| E2M3 | 9,260 (1.12×) | 13,961 (1.18×) | 8,034 (1.09×) |
+| E3M2 | 9,235 (1.11×) | 13,600 (1.16×) | 8,036 (1.09×) |
+
+At 64 KiB the gains were 10% on V8, 17–20% on JavaScriptCore, and
+7–8% on Wago. The dot and multiply variants packed entirely in
+SIMD. They ranged from 0.84× to 1.02× the prior encoder across the
+three runtimes and two sizes. The SIMD and GP version is the default.
+[Samples, verified summaries, and host snapshots](results/arm64-convert-fp6.tar.gz).
+
+```sh
+root=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+for profile in convert-fp6 convert-fp6-mul convert-fp6-words; do
+  sh corpora/float-formats/build-convert.sh "$profile"
+done
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: FP6 encoding schedules' -- sh -eu -c '
+  root=$1
+  for profile in convert-fp6 convert-fp6-mul convert-fp6-words; do
+    sh corpora/float-formats/measure.sh "$root/wago-build/wago" "$profile"
+    node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+  done
+' sh "$root"
 ```
 
 #### SIMD-free FP6 and FP8 lookup decoding

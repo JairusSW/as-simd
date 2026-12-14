@@ -1,7 +1,7 @@
 import { decodeFloats, decodeScaledMXBlock } from "./buffers";
 import { dotFormats, dotFP4Block, dotTable } from "./dot";
 import { FloatFormat, encodeFloat, floatBits } from "./formats";
-import { encodeFourFloats } from "./vector";
+import { encodeFourFloats, packSixBitPairs } from "./vector";
 
 const MX_ELEMENTS: usize = 32;
 const MX_NAN: u8 = 255;
@@ -108,20 +108,16 @@ export function mxBlockBytes(format: FloatFormat): usize {
   if (width == 8) {
     const bytes = i8x16.shuffle(narrow, narrow, 0, 2, 4, 6, 8, 10, 12, 14, 0, 0, 0, 0, 0, 0, 0, 0);
     v128.store64_lane(dst, bytes, 0);
-  } else {
+  } else if (width == 4) {
     // Each 32-bit lane contains two adjacent codes in little-endian order.
-    const weights = i32x4.splat((1 << (16 + width)) | 1);
-    const pairs = i32x4.dot_i16x8_s(narrow, weights);
-    if (width == 4) {
-      const bytes = i8x16.shuffle(pairs, pairs, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-      v128.store32_lane(dst, bytes, 0);
-    } else {
-      // Each u64 initially holds a 12-bit pair at offsets 0 and 32.
-      const words = v128.or(pairs, i64x2.shr_u(pairs, 20));
-      const bytes = i8x16.shuffle(words, words, 0, 1, 2, 8, 9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-      v128.store32_lane(dst, bytes, 0);
-      v128.store16_lane(dst, bytes, 2, 4);
-    }
+    const pairs = i32x4.dot_i16x8_s(narrow, i32x4.splat(1 | (16 << 16)));
+    const bytes = i8x16.shuffle(pairs, pairs, 0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    v128.store32_lane(dst, bytes, 0);
+  } else {
+    const words = packSixBitPairs(narrow);
+    const bytes = i8x16.shuffle(words, words, 0, 1, 2, 8, 9, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    v128.store32_lane(dst, bytes, 0);
+    v128.store16_lane(dst, bytes, 2, 4);
   }
 }
 

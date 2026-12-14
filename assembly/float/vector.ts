@@ -1,5 +1,18 @@
 import { FloatFormat } from "./formats";
 
+/** Pack eight six-bit codes into the low 24 bits of each 64-bit lane. */
+@inline export function packSixBitPairs(codes: v128): v128 {
+  let pairs: v128;
+  if (isDefined(AS_SIMD_FP6_PACK_MULTIPLY) && AS_SIMD_FP6_PACK_MULTIPLY != 0) {
+    // A 32-bit lane holds x + (y << 16). Shift x by 20 and y by 26
+    // with one multiply, then keep the top 12 bits.
+    pairs = i32x4.shr_u(i32x4.mul(codes, i32x4.splat((1 << 20) | (1 << 10))), 20);
+  } else {
+    pairs = i32x4.dot_i16x8_s(codes, i32x4.splat(1 | (64 << 16)));
+  }
+  return v128.or(pairs, i64x2.shr_u(pairs, 20));
+}
+
 @inline export function quietNaNs(bits: v128): v128 {
   const magnitude = v128.and(bits, i32x4.splat(0x7fffffff));
   const nan = i32x4.gt_u(magnitude, i32x4.splat(0x7f800000));

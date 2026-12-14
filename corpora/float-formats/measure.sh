@@ -134,7 +134,7 @@ case "${2:-}" in
     candidate=packed
     input="$out/dot-input.bin"
     ;;
-  convert|convert-swar|convert-packed|lookup)
+  convert|convert-swar|convert-packed|convert-fp6*|lookup)
     suite=float-formats-convert
     if [ "$2" = lookup ]; then
       suite=float-formats-lookup
