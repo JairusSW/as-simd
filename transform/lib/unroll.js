@@ -436,10 +436,15 @@ export class VectorLoopUnroller {
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
-        const interleave = Number(process.env["AS_SIMD_MIXED_PIPELINE"]);
+        const pipeline = process.env["AS_SIMD_MIXED_PIPELINE"];
+        const tuneRotateMixer = pipeline === undefined && target === "arm64" && engine === "wago" &&
+            process.env["AS_SIMD_MIXED_ROTATES"] === undefined &&
+            process.env["AS_SIMD_MIXED_PIPELINE_ORDER"] === undefined &&
+            process.env["AS_SIMD_MIXED_WORD_MEMORY"] === undefined;
+        const interleave = tuneRotateMixer ? 4 : Number(pipeline);
         if (this.speedBuild && header && grouped && !tail && body.length && (interleave === 4 || interleave === 8) &&
             groupOption === undefined && process.env["AS_SIMD_MIXED_LANES"] !== "0") {
-            const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-mixed-pipeline", interleave, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store));
+            const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex, loop.name + "-as-simd-mixed-pipeline", interleave, "interleaved-words", (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), tuneRotateMixer ? "rotate-mixer" : undefined, undefined, tuneRotateMixer ? 4096 : undefined);
             if (staged)
                 return this.module.block(null, [
                     staged, this.rewriteLoop(expr, func, tail, false, reuseWindows, endIndex, sparse, align),

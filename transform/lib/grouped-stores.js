@@ -129,7 +129,8 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const dst = localIndex(store.ptr);
     if (dst === undefined || !strides.has(dst))
         return 0;
-    const interleave = kind === "interleaved-words" ? mixedLaneStore(m, func, body[0]) : undefined;
+    const interleave = kind === "interleaved-words"
+        ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer") : undefined;
     const interleaveInput = interleave?.interleaveInput;
     if (kind === "interleaved-words" && (!interleave || interleaveInput === undefined || !strides.has(interleaveInput) ||
         factor === "auto" || factor % interleave.period !== 0))

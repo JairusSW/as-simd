@@ -140,7 +140,7 @@ export class LocalReadCounts extends ExpressionRewriter {
         return expr;
     }
 }
-export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false) {
+export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTwoInputs = false, tuneRotateMixer = false) {
     const store = b.getExpressionInfo(expr);
     if (store.id !== b.StoreId ||
         store.bytes !== 16 ||
@@ -160,7 +160,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
     const armRotates = tunedRotates && target === "arm64";
     const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
     const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
-    const variableRotates = (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
+    const variableRotates = !tuneRotateMixer &&
+        (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
     const rotates = new Map();
     const byteRotateSetting = process.env["AS_SIMD_MIXED_BYTE_ROTATES"];
     const lowerByteRotates = lowerRotates && (byteRotateSetting ?? (armRotates ? "1" : "0")) === "1";
@@ -177,7 +178,7 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         }
         return reads.get(index) === 1;
     };
-    let shifts = 0, multiplies = 0, masks = 0, loads = 0;
+    let shifts = 0, rightShifts = 0, multiplies = 0, masks = 0, loads = 0;
     let inputXor = false;
     let directInput;
     const defined = new Set();
@@ -255,6 +256,8 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
             case b.SIMDShiftId: {
                 const v = n;
                 shifts++;
+                if (v.op === b.ShrUVecI64x2)
+                    rightShifts++;
                 return (i64LaneShiftOps.has(v.op) &&
                     b.getExpressionId(v.shift) === b.ConstId &&
                     supported(v.vec));
@@ -267,6 +270,9 @@ export function mixedLaneStore(m, func, expr, allowDefaultRotates = true, tuneTw
         return;
     const rotations = rotates.size + byteRotates.size;
     if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
+        return;
+    if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
+        byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2))
         return;
     if (multiplies < 2 && shifts < 8 && rotations < 2)
         return;

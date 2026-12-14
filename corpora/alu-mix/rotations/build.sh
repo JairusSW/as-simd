@@ -32,6 +32,10 @@ for mode in $modes; do
   unset AS_SIMD_MIXED_WORD_MEMORY AS_SIMD_MIXED_PIPELINE AS_SIMD_MIXED_PIPELINE_ORDER
   if [ "$mode" = auto ]; then
     unset AS_SIMD_MIXED_ROTATES
+    if [ "${AS_SIMD_ROTATE_PIPELINE_SWEEP:-0}" = 1 ]; then
+      # Keep the pre-interleaving default as the experiment's control.
+      export AS_SIMD_MIXED_PIPELINE=0
+    fi
   elif [ "${mode#pipeline}" != "$mode" ]; then
     export AS_SIMD_MIXED_ROTATES=mixed AS_SIMD_MIXED_PIPELINE="${mode#pipeline}"
     set -- "$@" -t "$out/$mode.wat"
@@ -58,6 +62,35 @@ node corpora/check.mjs "$@"
 if [ "${AS_SIMD_ROTATE_VARIABLE:-0}" = 1 ]; then set -- --rotate-distances "$@"; fi
 node corpora/alu-mix/check-stores.mjs "$@"
 if [ "${AS_SIMD_ROTATE_PIPELINE_SWEEP:-0}" = 1 ]; then
+  if [ "$arch:$engine" = arm64:wago ]; then
+    env -u AS_SIMD_MIXED_PIPELINE -u AS_SIMD_MIXED_PIPELINE_ORDER -u AS_SIMD_MIXED_ROTATES \
+      node_modules/.bin/asc "$src/index.ts" --config none --enable simd -O3 --exportRuntime \
+      --transform ./transform -o "$out/preset.wasm" -t "$out/preset.wat"
+    awk '/^ \(func / { mixer = /\/rotateMix \(param / }
+         /\(loop .*as-simd-mixed-pipeline/ { if (!mixer) exit 1; found = 1 }
+         END { if (!found) exit 1 }' "$out/preset.wat"
+    node --input-type=module - "$out/pipeline4.wat" "$out/preset.wat" <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+function hotLoop(file) {
+  const lines = readFileSync(file, "utf8").split("\n").map(line => line.trim());
+  const mixer = lines.findIndex(line => /^\(func .*\/rotateMix \(param /.test(line));
+  assert.ok(mixer >= 0, file);
+  const start = lines.findIndex((line, i) => i > mixer && /^loop .*as-simd-mixed-pipeline$/.test(line));
+  assert.ok(start > mixer, file);
+  const end = lines.findIndex((line, i) => i > start && /^br_if .*as-simd-mixed-pipeline$/.test(line));
+  assert.ok(end > start, file);
+  const locals = new Map();
+  return lines.slice(start, end + 1).map(line => line.replace(/(local\.(?:get|set|tee) )\$(\d+)/g, (_, op, index) => {
+    if (!locals.has(index)) locals.set(index, locals.size);
+    return op + locals.get(index);
+  }));
+}
+assert.deepEqual(hotLoop(process.argv[2]), hotLoop(process.argv[3]));
+JS
+    set -- "$@" "$out/preset.wasm"
+  fi
   node corpora/stream-order/traps.mjs --large-groups "$@"
   for mode in pipeline4 pipeline8; do
     rg -q 'loop \$[^ ]+-as-simd-mixed-pipeline' "$out/$mode.wat"

@@ -154,6 +154,7 @@ export function mixedLaneStore(
   expr: number,
   allowDefaultRotates = true,
   tuneTwoInputs = false,
+  tuneRotateMixer = false,
 ): { body: number; period: number; interleaveInput?: number } | undefined {
   const store = b.getExpressionInfo(expr) as b.StoreInfo;
   if (
@@ -176,7 +177,8 @@ export function mixedLaneStore(
   const armRotates = tunedRotates && target === "arm64";
   const rotateSchedule = requested ?? (defaultSchedule || armRotates ? (engine === "jsc" ? "gp" : "mixed") : "");
   const lowerRotates = rotateSchedule === "1" || rotateSchedule === "gp" || rotateSchedule === "mixed";
-  const variableRotates = (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
+  const variableRotates = !tuneRotateMixer &&
+    (process.env["AS_SIMD_MIXED_VARIABLE_ROTATES"] ?? (armRotates ? "1" : "0")) === "1";
   type Rotate = NonNullable<ReturnType<typeof matchI64LaneRotate>> | VariableRotate;
   const rotates = new Map<number, Rotate>();
   const byteRotateSetting = process.env["AS_SIMD_MIXED_BYTE_ROTATES"];
@@ -195,6 +197,7 @@ export function mixedLaneStore(
     return reads.get(index) === 1;
   };
   let shifts = 0,
+    rightShifts = 0,
     multiplies = 0,
     masks = 0,
     loads = 0;
@@ -275,6 +278,7 @@ export function mixedLaneStore(
       case b.SIMDShiftId: {
         const v = n as b.SIMDShiftInfo;
         shifts++;
+        if (v.op === b.ShrUVecI64x2) rightShifts++;
         return (
           i64LaneShiftOps.has(v.op) &&
           b.getExpressionId(v.shift) === b.ConstId &&
@@ -290,6 +294,8 @@ export function mixedLaneStore(
   const rotations = rotates.size + byteRotates.size;
   if (tuneTwoInputs && (!inputXor || loads !== 2 || masks || rotations || multiplies !== 2 || shifts !== 3))
     return;
+  if (tuneRotateMixer && (loads !== 1 || masks || multiplies !== 2 || rotates.size !== 2 ||
+      byteRotates.size || hasVariableRotate || shifts !== 6 || rightShifts !== 2)) return;
   if (multiplies < 2 && shifts < 8 && rotations < 2)
     return;
   // V8 and Wago both favored the previous schedule for shift-only streams.

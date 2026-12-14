@@ -100,7 +100,7 @@ export function groupVectorStores(
     offsets: Map<number, number>,
     index: number,
   ) => number,
-  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "f32-root",
+  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "f32-root" | "rotate-mixer",
   maxBlocks?: number,
   minBlocksOverride?: number,
 ): number {
@@ -164,7 +164,8 @@ export function groupVectorStores(
   }
   const dst = localIndex(store.ptr);
   if (dst === undefined || !strides.has(dst)) return 0;
-  const interleave = kind === "interleaved-words" ? mixedLaneStore(m, func, body[0]) : undefined;
+  const interleave = kind === "interleaved-words"
+    ? mixedLaneStore(m, func, body[0], true, false, selection === "rotate-mixer") : undefined;
   const interleaveInput = interleave?.interleaveInput;
   if (kind === "interleaved-words" && (!interleave || interleaveInput === undefined || !strides.has(interleaveInput) ||
       factor === "auto" || factor % interleave.period !== 0)) return 0;

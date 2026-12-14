@@ -42,11 +42,18 @@ gained 5.2% against its serial control at 1 MiB, while the existing
 default ran at 27,632 MiB/s against 20,702 for that interleaved schedule.
 The four-wide hash rounds reached 2.27× plain SIMD on V8, 1.52× on
 JavaScriptCore, and 1.98× on Wago at 1 MiB. All three existing defaults
-ran the hash rounds faster. The interleaving experiment stays opt-in.
+ran the hash rounds faster.
 The M4 Max was on AC power with an active background VM.
 [Verified rates](results/arm64-pipeline.txt),
 [samples and host snapshots](results/arm64-pipeline.tar.gz),
 [build and input hashes](results/arm64-pipeline-manifest.txt).
+
+The ARM64 Wago profile selects four-wide interleaving for single-input
+mixers with exactly two fixed bit rotations, two multiplies, and two
+logical right shifts. The grouped loop starts at 64 KiB. The mixer in
+the corpus emits the same hot-loop instructions as the measured build.
+Set `AS_SIMD_MIXED_PIPELINE=0` to select the previous profile. The
+pipeline sweep uses that setting for its `auto` control.
 
 To inspect the native instruction order without timing the code, set
 `dir="$AS_SIMD_ROTATE_ROOT/arm64-v8"` after building and run this for the
