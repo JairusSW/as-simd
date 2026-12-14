@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const root = process.argv[2] ?? "build/pixels/quantize";
+const signed = process.argv.includes("--signed");
+const root = process.argv.slice(2).find(arg => arg !== "--signed") ??
+  (signed ? "build/pixels/quantize-signed" : "build/pixels/quantize");
 const profiles = ["plain", "control", "hand", "auto"];
-const kernels = ["imageBytes", "normalizedBytes", "depthU16"];
+const kernels = signed ? ["signedImageBytes", "audioPCM8", "audioPCM16"] : ["imageBytes", "normalizedBytes", "depthU16"];
 const read = file => readFileSync(`${root}/${file}`);
 const sha = file => createHash("sha256").update(read(file)).digest("hex");
 const load = file => read(file + ".jsonl").toString().trim().split("\n").map(JSON.parse);
@@ -15,7 +17,7 @@ const median = samples => {
 };
 const mean = values => Math.exp(values.reduce((sum, value) => sum + Math.log(value), 0) / values.length);
 
-for (const fixture of ["normalized", "depth"]) for (const size of [65536, 1048576]) {
+for (const fixture of ["normalized", signed ? "audio" : "depth"]) for (const size of [65536, 1048576]) {
   const input = sha(fixture + ".bin");
   for (const [runtime, dir, engine] of [["node", "v8", "V8"], ["bun", "jsc", "JavaScriptCore"], ["wago", "wago", "Wago"]]) {
     const hashes = Object.fromEntries(profiles.map(profile => [profile, sha(`${dir}/${profile}.wasm`)]));

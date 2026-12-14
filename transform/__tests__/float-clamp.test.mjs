@@ -139,6 +139,24 @@ for (const invalidUpper of [254, 254.5, 4096]) {
   assert.equal(fuseFloatNarrow(pack, original), original);
 }
 pack.addFunction("pixel", b.v128, b.v128, [], fused);
+const lower16 = () => pack.f32x4.max(vector(), pack.f32x4.splat(pack.f32.const(-32768)));
+const upper16 = () => pack.f32x4.min(vector(), pack.f32x4.splat(pack.f32.const(32767)));
+const signedCodes = value => pack.i32x4.trunc_sat_f32x4_s(value);
+const signedPair = (a, c) => pack.i16x8.narrow_i32x4_s(a, c);
+const pcm = signedPair(signedCodes(lower16()), signedCodes(upper16()));
+const fusedPCM = fuseFloatNarrow(pack, pcm);
+assert.notEqual(pcm, fusedPCM, "remove either endpoint of a signed clamp");
+for (const side of ["left", "right"]) {
+  const code = b.getExpressionInfo(b.getExpressionInfo(fusedPCM)[side]);
+  assert.equal(b.getExpressionInfo(code.value).id, b.LocalGetId);
+}
+pack.addFunction("pcm", b.v128, b.v128, [], fusedPCM);
+const unsignedPCM = signedPair(convert(lower16()), convert(upper16()));
+assert.equal(fuseFloatNarrow(pack, unsignedPCM), unsignedPCM, "unsigned conversion already erased negative inputs");
+const signedByteCodes = () => signedCodes(pack.f32x4.min(vector(), pack.f32x4.splat(pack.f32.const(127))));
+const unsignedHalves = () => half(signedByteCodes(), signedByteCodes());
+const mixedBytePack = pack.i8x16.narrow_i16x8_s(unsignedHalves(), unsignedHalves());
+assert.equal(fuseFloatNarrow(pack, mixedBytePack), mixedBytePack, "unsigned intermediate already erased negative inputs");
 assert.ok(pack.validate());
 pack.dispose();
 console.log("Float packing absorbs equivalent clamps and retains unproven unsigned narrowing.");

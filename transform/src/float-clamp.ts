@@ -32,29 +32,39 @@ const rounding = new Map([
   [b.CeilVecF32x4, "ceil"], [b.TruncVecF32x4, "trunc"],
 ] as const);
 
-function clampedConversion(m: b.Module, expr: number, upperBits: number): number {
+type FloatNarrowRange = { upperBits: number; lowerBits: number };
+const unsigned8 = { upperBits: 0x437f0000, lowerBits: 0 }; // [0, 255]
+const unsigned16 = { upperBits: 0x477fff00, lowerBits: 0 }; // [0, 65535]
+const signed8 = { upperBits: 0x42fe0000, lowerBits: 0xc3000000 }; // [-128, 127]
+const signed16 = { upperBits: 0x46fffe00, lowerBits: 0xc7000000 }; // [-32768, 32767]
+
+function clampedConversion(m: b.Module, expr: number, { upperBits, lowerBits }: FloatNarrowRange): number {
   const conversion = b.getExpressionInfo(expr) as b.UnaryInfo;
-  if (conversion.id !== b.UnaryId ||
-      conversion.op !== b.TruncSatSVecF32x4ToVecI32x4 && conversion.op !== b.TruncSatUVecF32x4ToVecI32x4) return expr;
+  if (conversion.id !== b.UnaryId) return expr;
+  const signed = lowerBits !== 0;
+  if (conversion.op !== b.TruncSatSVecF32x4ToVecI32x4 &&
+      (signed || conversion.op !== b.TruncSatUVecF32x4ToVecI32x4)) return expr;
   const round = b.getExpressionInfo(conversion.value) as b.UnaryInfo;
   const op = round.id === b.UnaryId ? rounding.get(round.op) : undefined;
   const input = op === undefined ? conversion.value : round.value;
-  const belowMax = removeBound(m, input, b.MaxVecF32x4, 0) ?? input;
+  const belowMax = removeBound(m, input, b.MaxVecF32x4, lowerBits) ?? input;
   const upper = removeBound(m, belowMax, b.MinVecF32x4, upperBits);
-  if (upper === undefined) return expr;
-  const value = removeBound(m, upper, b.MaxVecF32x4, 0) ?? upper;
+  if (!signed && upper === undefined) return expr;
+  const value = upper === undefined ? belowMax : removeBound(m, upper, b.MaxVecF32x4, lowerBits) ?? upper;
+  if (value === input) return expr;
   const rounded = op === undefined || op === "trunc" ? value : m.f32x4[op](value);
   // Unsigned integer narrow takes signed inputs. Signed conversion keeps
   // large positive floats positive all the way into the final saturation.
   return m.i32x4.trunc_sat_f32x4_s(rounded);
 }
 
-function packByteHalf(m: b.Module, expr: number): number {
+function packByteHalf(m: b.Module, expr: number, signed: boolean): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
   if (narrow.id !== b.BinaryId ||
-      narrow.op !== b.NarrowSVecI32x4ToVecI16x8 && narrow.op !== b.NarrowUVecI32x4ToVecI16x8) return expr;
-  const left = clampedConversion(m, narrow.left, 0x437f0000); // 255
-  const right = clampedConversion(m, narrow.right, 0x437f0000);
+      narrow.op !== b.NarrowSVecI32x4ToVecI16x8 && (signed || narrow.op !== b.NarrowUVecI32x4ToVecI16x8)) return expr;
+  const range = signed ? signed8 : unsigned8;
+  const left = clampedConversion(m, narrow.left, range);
+  const right = clampedConversion(m, narrow.right, range);
   // The byte narrow interprets 16-bit inputs as signed. Keep the signed
   // intermediate when removing the float ceiling. For an originally
   // unsigned intermediate, both inputs must be proven to fit.
@@ -63,18 +73,23 @@ function packByteHalf(m: b.Module, expr: number): number {
   return m.i16x8.narrow_i32x4_s(left, right);
 }
 
-/** Let integer narrowing clamp float-to-pixel conversions at their final width. */
+/** Let integer narrowing clamp float conversions at their final width. */
 export function fuseFloatNarrow(m: b.Module, expr: number): number {
   const narrow = b.getExpressionInfo(expr) as b.BinaryInfo;
-  if (narrow.op === b.NarrowUVecI16x8ToVecI8x16) {
-    const left = packByteHalf(m, narrow.left);
-    const right = packByteHalf(m, narrow.right);
-    return left === narrow.left && right === narrow.right ? expr : m.i8x16.narrow_i16x8_u(left, right);
+  if (narrow.op === b.NarrowUVecI16x8ToVecI8x16 || narrow.op === b.NarrowSVecI16x8ToVecI8x16) {
+    const signed = narrow.op === b.NarrowSVecI16x8ToVecI8x16;
+    const left = packByteHalf(m, narrow.left, signed);
+    const right = packByteHalf(m, narrow.right, signed);
+    if (left === narrow.left && right === narrow.right) return expr;
+    return signed ? m.i8x16.narrow_i16x8_s(left, right) : m.i8x16.narrow_i16x8_u(left, right);
   }
-  if (narrow.op === b.NarrowUVecI32x4ToVecI16x8) {
-    const left = clampedConversion(m, narrow.left, 0x477fff00); // 65535
-    const right = clampedConversion(m, narrow.right, 0x477fff00);
-    return left === narrow.left && right === narrow.right ? expr : m.i16x8.narrow_i32x4_u(left, right);
+  if (narrow.op === b.NarrowUVecI32x4ToVecI16x8 || narrow.op === b.NarrowSVecI32x4ToVecI16x8) {
+    const signed = narrow.op === b.NarrowSVecI32x4ToVecI16x8;
+    const range = signed ? signed16 : unsigned16;
+    const left = clampedConversion(m, narrow.left, range);
+    const right = clampedConversion(m, narrow.right, range);
+    if (left === narrow.left && right === narrow.right) return expr;
+    return signed ? m.i16x8.narrow_i32x4_s(left, right) : m.i16x8.narrow_i32x4_u(left, right);
   }
   return expr;
 }

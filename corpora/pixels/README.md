@@ -168,3 +168,5 @@ schedule enabled or disabled on all three ARM64 profiles.
 
 The float-to-pixel corpus exercises native SIMD quantization to
 unsigned bytes and 16-bit depth. [Clamp fusion results and reproduction](quantize.md).
+The same transform handles signed image bytes and PCM8 and PCM16 audio.
+[Signed quantization results and reproduction](quantize-signed.md).
