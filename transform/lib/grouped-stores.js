@@ -220,7 +220,9 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
     const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
-    if (ordered && [...reads.values()].some(offset => offset > 0xffffffff - (width - 1) * 16))
+    const staticOffsets = ordered || (groupLoads || endIndexed) && !pipelined &&
+        process.env["AS_SIMD_GROUP_MEMARGS"] === "1";
+    if (staticOffsets && [...reads.values()].some(offset => offset > 0xffffffff - (width - 1) * 16))
         return 0;
     const exitSparse = label + "-dense";
     const denseStreak = resumableSparse ? raw._BinaryenFunctionAddVar(func, b.i32) : undefined;
@@ -290,7 +292,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             bodySchedule.push(new StreamOffsets(m, i * 16).copy(body[0]));
             continue;
         }
-        let operation = copyAt(body[0], strides, i);
+        let operation = staticOffsets ? new StreamOffsets(m, i * 16).copy(body[0]) : copyAt(body[0], strides, i);
         if (addresses)
             operation = addresses.rewriteStore(operation);
         const copy = b.getExpressionInfo(operation);
