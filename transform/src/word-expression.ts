@@ -2061,11 +2061,13 @@ export function lowerWordExpressions(
       }
       if ((!result && !saturatingStore) || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
           (previous && !usedPrior)) return;
-      if (floats?.hasValues && tuneFloat && !floats.reusedArithmetic) {
+      const floatStore = result && directFloatStore ? floats?.store(result, "p0", storeOffset ?? 0) : undefined;
+      // A typed store can save a trip through packed words even when there
+      // is no intermediate arithmetic result to reuse.
+      if (floats?.hasValues && tuneFloat && !floats.reusedArithmetic && !floatStore) {
         rewrite(node, previous, reuse, packed, pairInput, false);
         return;
       }
-      const floatStore = result && directFloatStore ? floats?.store(result, "p0", storeOffset ?? 0) : undefined;
       if (result && directFloatStore && !floatStore) floats?.pack(result);
       if (floatStore) mapLoads = undefined;
       floats?.publish();

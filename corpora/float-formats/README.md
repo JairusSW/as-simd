@@ -293,7 +293,9 @@ supports constant load offsets. Those offsets retain Wasm's non-wrapping
 effective address semantics.
 The original paths handle shared memory and explicit scratch readers.
 `AS_SIMD_WORD_FLOAT_MEMORY=store` uses the typed stores with the original
-packed loads. Both schedules are opt-in.
+packed loads. Both schedules are opt-in and cover single-operation maps,
+including the cohort's `vectorGain` and `vectorBias`, as well as longer
+arithmetic chains.
 [WebAssembly memory semantics](https://webassembly.github.io/spec/core/exec/instructions.html#memory-instructions).
 
 On M4 Max, V8 TurboFan emits 13 GP/FP register-transfer `fmov`

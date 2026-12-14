@@ -32,6 +32,14 @@ export function mixOffset(dst: usize, a: usize, b: usize): void {
   v128.store(dst, f32x4.add(f32x4.sqrt(v128.load(a, 3)), v128.load(b, 5)), 7);
 }
 
+export function gain32(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, f32x4.mul(v128.load(a), f32x4.splat(0.75)));
+}
+
+export function bias64(dst: usize, a: usize, b: usize): void {
+  v128.store(dst, v128.add<f64>(v128.load(a), v128.splat<f64>(1.25)));
+}
+
 export function pseudoExtrema(dst: usize, a: usize, b: usize): void {
   const x = v128.load(a), y = v128.load(b);
   v128.store(dst, f32x4.pmin(x, y));
@@ -62,13 +70,14 @@ async function build(mode) {
   const wasm = `${dir}/${mode}.wasm`, wat = `${dir}/${mode}.wat`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: "v8" };
   delete env.AS_SIMD_WORD_FLOAT_MEMORY;
-  if (mode === "default") delete env.AS_SIMD_WORD_FLOAT_LANES;
+  if (mode === "default" || mode === "direct-auto") delete env.AS_SIMD_WORD_FLOAT_LANES;
   else env.AS_SIMD_WORD_FLOAT_LANES = mode === "lanes" ? "1" : "0";
   if (["direct-store", "direct-memory", "observable"].includes(mode)) {
     env.AS_SIMD_WORD_FLOAT_LANES = "1";
     env.AS_SIMD_WORD_FLOAT_MEMORY = mode === "direct-store" ? "store" : "direct";
   }
-  const input = mode === "direct-store" || mode === "direct-memory" ? `${dir}/private.ts` : path;
+  if (mode === "direct-auto") env.AS_SIMD_WORD_FLOAT_MEMORY = "direct";
+  const input = mode.startsWith("direct-") ? `${dir}/private.ts` : path;
   execFileSync("node_modules/.bin/asc", [input, "--config", "none", "-O3", "-o", wasm, "-t", wat,
     ...(mode === "native" ? ["--enable", "simd"] : ["--disable", "simd", "--transform", "./transform"])], {
     env,
@@ -80,8 +89,8 @@ async function build(mode) {
 }
 
 writeFileSync(`${dir}/private.ts`, readFileSync(path, "utf8").replace(/^.*\btake_hi\(\).*\n/m, ""));
-const [native, packed, lanes, automatic, directStore, directMemory, observable] = await Promise.all(
-  ["native", "packed", "lanes", "default", "direct-store", "direct-memory", "observable"].map(build));
+const [native, packed, lanes, automatic, directStore, directMemory, directAuto, observable] = await Promise.all(
+  ["native", "packed", "lanes", "default", "direct-store", "direct-memory", "direct-auto", "observable"].map(build));
 const body = ({ wat }, name) => new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 const packCount = variant => (body(variant, "mix32").match(/i32\.reinterpret_f32/g) ?? []).length;
 assert.ok(packCount(packed) > packCount(lanes));
@@ -98,6 +107,12 @@ for (const [name, bits] of [["mix32", 32], ["mix64", 64]]) {
 assert.match(body(directMemory, "mixOffset"), /f32\.load offset=3/);
 assert.match(body(directMemory, "mixOffset"), /f32\.load offset=5/);
 assert.match(body(directMemory, "mixOffset"), /f32\.store offset=19[\s\S]*f32\.store offset=7/);
+for (const [name, bits] of [["gain32", 32], ["bias64", 64]]) {
+  const code = body(directAuto, name);
+  assert.match(code, new RegExp(`f${bits}\\.load`));
+  assert.match(code, new RegExp(`f${bits}\\.store`));
+  assert.doesNotMatch(code, /reinterpret|i64\.(?:load|store)/);
+}
 for (const [name, bits, ops] of [
   ["quantizeEnvelope32", 32, ["abs", "sqrt", "min", "max", "nearest"]],
   ["gridOverlap64", 64, ["ceil", "floor", "neg", "trunc", "max"]],
@@ -114,13 +129,13 @@ assert.equal(body(automatic, "pseudoClamp32"), body(packed, "pseudoClamp32"));
 const cases = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5,
   Number.MIN_VALUE, 2 ** -149, 2 ** -126, 2 ** 54, Infinity, -Infinity, NaN];
 for (const [name, bits, blocks] of [
-  ["mix32", 32], ["mix64", 64],
+  ["mix32", 32], ["mix64", 64], ["gain32", 32], ["bias64", 64],
   ["quantizeEnvelope32", 32, 1], ["gridOverlap64", 64, 1], ["pseudoClamp32", 32, 1],
 ]) {
   const width = bits / 8;
   for (let seed = 0; seed < cases.length ** 2; seed++) {
     for (const offset of [1, 17, 49]) {
-      const result = [native, packed, lanes, automatic, directStore, directMemory].map(({ api, base }) => {
+      const result = [native, packed, lanes, automatic, directStore, directMemory, directAuto].map(({ api, base }) => {
         const view = new DataView(api.memory.buffer, base);
         for (let i = 0; i < 32 / width; i++)
           view[`setFloat${bits}`](1 + i * width, cases[(seed * (i + 1) + (seed / cases.length | 0)) % cases.length], true);

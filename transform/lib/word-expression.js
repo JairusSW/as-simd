@@ -1991,11 +1991,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if ((!result && !saturatingStore) || (!packed && value && vectorOps < (reuse === undefined ? 2 : 1)) ||
                 (previous && !usedPrior))
                 return;
-            if (floats?.hasValues && tuneFloat && !floats.reusedArithmetic) {
+            const floatStore = result && directFloatStore ? floats?.store(result, "p0", storeOffset ?? 0) : undefined;
+            if (floats?.hasValues && tuneFloat && !floats.reusedArithmetic && !floatStore) {
                 rewrite(node, previous, reuse, packed, pairInput, false);
                 return;
             }
-            const floatStore = result && directFloatStore ? floats?.store(result, "p0", storeOffset ?? 0) : undefined;
             if (result && directFloatStore && !floatStore)
                 floats?.pack(result);
             if (floatStore)
