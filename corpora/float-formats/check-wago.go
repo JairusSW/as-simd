@@ -40,7 +40,7 @@ func main() {
 	defer rt.Close()
 	for _, path := range os.Args[2:] {
 		checkModule(rt, path, vectors)
-		fmt.Printf("%s matched %d conversion cases, 256 FP4 products, and strict IEEE/MX cases on Wago\n", path, len(vectors))
+		fmt.Printf("%s matched %d fixture cases, 256 FP4 products, and strict IEEE/MX cases on Wago\n", path, len(vectors))
 	}
 }
 
@@ -71,6 +71,15 @@ func checkModule(rt *wago.Runtime, path string, vectors []conversion) {
 	scales := dst + uint64(outputSize) + 1
 	for i, vector := range vectors {
 		writeMemory(instance, src, vector.Input)
+		if vector.Method == "dotMX" {
+			args := []uint64{src + vector.Args[0], src + vector.Args[1], src + vector.Args[2], src + vector.Args[3]}
+			result, err := instance.Invoke(vector.Method, append(args, vector.Args[4:]...)...)
+			must(err)
+			got := math.Float32frombits(uint32(result[0]))
+			want := math.Float32frombits(binary.LittleEndian.Uint32(vector.Expected))
+			checkFloat(path, fmt.Sprintf("dotMX %v case %d", vector.Args[4:], i), float64(got), float64(want))
+			continue
+		}
 		args := []uint64{dst, src}
 		if vector.Method == "decodeMX" {
 			writeMemory(instance, scales, vector.Scales)

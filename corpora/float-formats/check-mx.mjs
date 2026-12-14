@@ -127,6 +127,29 @@ for (const path of paths) {
       scales: Buffer.from(scales).toString("base64"),
     });
   }
+  function checkDot(blocks, leftFormat, rightFormat, want) {
+    assert.equal(api.dotMX(a, aScales, b, bScales, blocks, leftFormat, rightFormat), want);
+    if (!vectorPath) return;
+    const parts = [
+      raw.subarray(a, a + blocks * 4 * formats[leftFormat].width),
+      raw.subarray(aScales, aScales + blocks),
+      raw.subarray(b, b + blocks * 4 * formats[rightFormat].width),
+      raw.subarray(bScales, bScales + blocks),
+    ];
+    let offset = 0;
+    const pointers = parts.map(part => {
+      const start = offset;
+      offset += part.length;
+      return start;
+    });
+    const expected = Buffer.alloc(4);
+    expected.writeFloatLE(want);
+    vectors.push({
+      method: "dotMX", args: [...pointers, blocks, leftFormat, rightFormat],
+      input: Buffer.concat(parts).toString("base64"),
+      expected: expected.toString("base64"),
+    });
+  }
   for (let code = 0; code < 256; ++code) assert.equal(api.decodeE8M0(code), scaleValue(code));
 
   for (const [id, format] of formats.entries()) {
@@ -322,16 +345,22 @@ for (const path of paths) {
       raw.set(pack(bCodes, bFormat.width), b + 4 * bFormat.width * block);
       total += blockDot(aCodes, bCodes, aFormat, bFormat) * scaleValue(left) * scaleValue(rightScales[block]);
     }
-    assert.equal(api.dotMX(a, aScales, b, bScales, leftScales.length, i, j), f(total));
+    checkDot(leftScales.length, i, j, f(total));
     raw[aScales + 1] = 255;
-    assert.ok(Number.isNaN(api.dotMX(a, aScales, b, bScales, leftScales.length, i, j)));
+    checkDot(leftScales.length, i, j, NaN);
+    raw[aScales + 1] = leftScales[1];
+    raw[bScales + 2] = 255;
+    checkDot(leftScales.length, i, j, NaN);
   }
   raw.fill(0x22, a, a + 32);
   raw.fill(0x22, b, b + 16);
   raw.fill(0xaa, b + 16, b + 32);
   raw.fill(254, aScales, aScales + 2);
   raw.fill(254, bScales, bScales + 2);
-  assert.equal(api.dotMX(a, aScales, b, bScales, 2, 0, 0), 0);
+  checkDot(2, 0, 0, 0);
+  checkDot(1, 0, 0, Infinity);
+  raw.fill(0xaa, b, b + 16);
+  checkDot(1, 0, 0, -Infinity);
   assert.throws(() => api.mxBlockBytes(5), WebAssembly.RuntimeError);
   assert.throws(() => api.mxBlockBytes(6), WebAssembly.RuntimeError);
   console.log(path + " matched all UE8M0/element pairs, both MX scaling policies, and all 25 MX floating-point dot pairs.");

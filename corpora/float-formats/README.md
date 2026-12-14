@@ -114,6 +114,9 @@ It also crosses every UE8M0 scale code with every private element code
 across the five formats, for 167,936 distinct combinations.
 The oracle checks decoded FP32 bits for finite values and infinities,
 including the sign of zero, and checks the NaN class for NaN results.
+The same Wago fixture checks all 25 ordered MX format pairs on multiple
+blocks, a NaN scale on either operand, cancellation across products
+outside FP32 range, and signed infinity when the final dot overflows.
 
 ```sh
 out=build/float-formats
@@ -564,7 +567,7 @@ before the block sum. A NaN scale produces a quiet NaN result.
 The MX oracle checks all UE8M0 codes, every element encoding at every
 scale, signed-zero and non-finite quantization, adjustment ties and adjacent
 FP32 inputs at every normal exponent, cancellation at the largest scales,
-and all 25 format pairs.
+signed overflow, and all 25 format pairs.
 
 ```sh
 npm run test:float
