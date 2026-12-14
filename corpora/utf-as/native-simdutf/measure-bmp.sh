@@ -10,12 +10,16 @@ wasm=${UTF_WASM_DIR:-build/utf-as-v-simdutf}
 mkdir -p "$out"
 set -- stock bmp-control-wago bmp-hand bmp-auto-wago
 case "$mode" in
-  --swar-bmp|--swar-bmp-entry)
+  --swar-bmp|--swar-bmp-entry|--swar-bmp-heading)
     batch=scalar-bmp
     set -- stock scalar-control scalar-packed scalar-bmp
-    if [ "$mode" = --swar-bmp-entry ]; then
+    if [ "$mode" != --swar-bmp ]; then
       batch=scalar-bmp-entry
       set -- "$@" scalar-bmp-entry
+    fi
+    if [ "$mode" = --swar-bmp-heading ]; then
+      batch=scalar-bmp-heading
+      set -- "$@" scalar-bmp-heading
     fi
     export UTF_BENCH_LATE_RUNS=1
     ;;

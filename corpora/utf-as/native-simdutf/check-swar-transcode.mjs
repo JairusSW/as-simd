@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const root = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-const entry = process.argv.includes("--bmp-entry");
+const heading = process.argv.includes("--bmp-heading");
+const entry = heading || process.argv.includes("--bmp-entry");
 const bmp = entry || process.argv.includes("--bmp");
 const files = bmp ? ["scalar-control", "scalar-packed", "scalar-bmp"] : ["scalar-control-v8", "scalar-packed-v8"];
 if (entry) files.push("scalar-bmp-entry");
+if (heading) files.push("scalar-bmp-heading");
 const binaries = files.map(name => readFileSync(`${root}/${name}.wasm`));
 assert.equal(new Set(binaries.map(binary => binary.toString("base64"))).size, files.length);
 const engines = await Promise.all(binaries.map(async binary => {
@@ -94,6 +96,18 @@ for (const valid of bmp ? [text, "ࠀ世界字\ud7ff\ue000\uffff".repeat(8)] : [
     const units = decode ? good.length : good.length / 2;
     run(decode, good.subarray(0, 8), 65528, 1025, undefined, units + 32);
     run(decode, good, 65536 - good.length, 1025, undefined, units + 32);
+  }
+}
+
+if (heading) {
+  const runText = "ࠀ世界字\ud7ff\ue000\uffff".repeat(88);
+  for (const length of [4, 5, 7, 8, 9, 11, 15, 16, 31, 257]) {
+    const text = "h".repeat(length) + runText;
+    const input = Buffer.from(text, "utf16le");
+    run(false, input, 3, 4099, Buffer.from(text));
+    run(false, Buffer.from(text + "\ud800", "utf16le"), 3, 4099, undefined);
+    run(false, input, 19, 21);
+    run(false, input, 65536 - input.length, 4099, undefined, text.length + 16);
   }
 }
 

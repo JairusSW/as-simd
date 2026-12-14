@@ -145,7 +145,7 @@ export default class AsSimdTransform extends Transform {
             console.error("[as-simd] located JSON indentation ends from existing loads");
         const utfWords = process.env["AS_SIMD_UTF_SWAR_TRANSCODE"] ?? (arm64 && engine === "wago" ? "bmp-entry" : undefined);
         if (privateMemory && !canSpecialize && speedProfile &&
-            (utfWords === "1" || utfWords === "bmp" || utfWords === "bmp-entry") &&
+            (utfWords === "1" || utfWords === "bmp" || utfWords === "bmp-entry" || utfWords === "bmp-heading") &&
             scheduleUtfSwarTranscode(parser, utfWords === "1" ? "supplementary" : utfWords) &&
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] batched strict UTF transcoding into GP words");

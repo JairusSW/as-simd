@@ -174,7 +174,46 @@ function encodeDispatch(): void {
   }
 }
 `;
-const bmpEntry = `
+const asciiHeading = `
+function __asSimdUtfEncodeAsciiHeading(src: usize, len: i32, dst: usize): i32 {
+  const outsideAscii: u64 = 0xff80ff80ff80ff80;
+  let prefix = 0;
+  while (len - prefix >= 8) {
+    const current = src + (<usize>prefix << 1);
+    const first = load<u64>(current), second = load<u64>(current, 8);
+    const a = first & outsideAscii, b = second & outsideAscii;
+    if ((a | b) == 0) {
+      store<u64>(dst + <usize>prefix, <u64>packLo(first) | (<u64>packLo(second) << 32));
+      prefix += 8;
+      continue;
+    }
+    // Keep the ASCII units preceding a mixed word and resume at its first
+    // non-ASCII unit, even when the heading ends in the middle of a word.
+    if (a == 0) {
+      store<u32>(dst + <usize>prefix, packLo(first));
+      prefix += 4;
+    }
+    const lanes = a == 0 ? second : first;
+    const clean = <i32>(ctz(a == 0 ? b : a) >> 4);
+    for (let i = 0; i < clean; i++)
+      store<u8>(dst + <usize>(prefix + i), <u8>(lanes >> (i << 4)));
+    prefix += clean;
+    break;
+  }
+  const next = src + (<usize>prefix << 1);
+  let packed = 0;
+  if (len - prefix >= 8) {
+    const first = load<u64>(next);
+    const classes = first & 0xf800f800f800f800;
+    if (!__asSimdUtfEmptyHalfword(classes) && !__asSimdUtfEmptyHalfword(classes ^ 0xd800d800d800d800))
+      packed = __asSimdUtfEncodeTriplets(next, len - prefix, dst + <usize>prefix, first, load<u64>(next, 8));
+  }
+  const bytes = prefix + packed * 3;
+  const tail = __asSimdUtfOrdinaryEncode(next + (<usize>packed << 1), len - prefix - packed, dst + <usize>bytes);
+  return tail < 0 ? -1 : bytes + tail;
+}
+`;
+const bmpEntry = (heading) => `
 function __asSimdUtfOrdinaryDecode(src: usize, len: i32, dst: usize): i32 { return 0; }
 function __asSimdUtfOrdinaryEncode(src: usize, len: i32, dst: usize): i32 { return 0; }
 
@@ -208,9 +247,20 @@ function encodeEntry(src: usize, len: i32, dst: usize): i32 {
         return tail < 0 ? -1 : bytes + tail;
       }
     }
+    ${heading ? `
+    // A bounded sample pays for the extra loop only when the input
+    // starts with ASCII and its midpoint looks like a dense BMP run.
+    if (len >= 512 && (first & 0xff80ff80ff80ff80) == 0 &&
+        __asSimdUtfDisjoint(src, <u64>len * 2, dst, <u64>len * 3)) {
+      const sample = load<u64>(src + (<usize>(len >> 1) << 1)) & 0xf800f800f800f800;
+      if (!__asSimdUtfEmptyHalfword(sample) && !__asSimdUtfEmptyHalfword(sample ^ 0xd800d800d800d800))
+        return __asSimdUtfEncodeAsciiHeading(src, len, dst);
+    }
+    ` : ""}
   }
   return __asSimdUtfOrdinaryEncode(src, len, dst);
 }
+${heading ? asciiHeading : ""}
 `;
 function firstLoop(body) {
     const loop = body.statements.find(stmt => stmt instanceof WhileStatement);
@@ -230,13 +280,14 @@ export function scheduleUtfSwarTranscode(parser, mode) {
     if (!(decode?.body instanceof BlockStatement) || !(encode?.body instanceof BlockStatement))
         return false;
     const previous = parser.currentSource;
-    const entry = mode === "bmp-entry";
-    const helpers = mode === "supplementary" ? supplementary : bmp(entry) + (entry ? bmpEntry : "");
+    const heading = mode === "bmp-heading";
+    const entry = mode === "bmp-entry" || heading;
+    const helpers = mode === "supplementary" ? supplementary : bmp(entry) + (entry ? bmpEntry(heading) : "");
     const tokenizer = new Tokenizer(new Source(0, owner.normalizedPath, helpers));
     const declarations = [];
     parser.currentSource = owner;
     try {
-        for (let i = 0; i < (entry ? 12 : 8); i++) {
+        for (let i = 0; i < (heading ? 13 : entry ? 12 : 8); i++) {
             const declaration = parser.parseTopLevelStatement(tokenizer);
             if (!(declaration instanceof FunctionDeclaration))
                 return false;
@@ -255,6 +306,8 @@ export function scheduleUtfSwarTranscode(parser, mode) {
         decode.body = decodeEntry.body;
         encode.body = encodeEntry.body;
         owner.statements.push(...declarations.slice(0, 6), ordinaryDecode, ordinaryEncode);
+        if (heading)
+            owner.statements.push(declarations[12]);
         return true;
     }
     const decodeDispatch = declarations[6].body;

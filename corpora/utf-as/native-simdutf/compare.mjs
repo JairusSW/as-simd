@@ -25,7 +25,8 @@ const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.incl
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
-const swarBmpEntry = process.argv.includes("--swar-bmp-entry");
+const swarBmpHeading = process.argv.includes("--swar-bmp-heading");
+const swarBmpEntry = swarBmpHeading || process.argv.includes("--swar-bmp-entry");
 const swarBmp = swarBmpEntry || process.argv.includes("--swar-bmp");
 const scalar = swarBmp || process.argv.includes("--scalar-transcode");
 const split = process.argv.includes("--decoder-group-split");
@@ -55,6 +56,7 @@ const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimi
 if (scalar) files.push(["Packed SWAR", swarBmp ? "scalar-packed.wasm" : `scalar-packed-${engine}.wasm`]);
 if (swarBmp) files.push(["Packed BMP", "scalar-bmp.wasm"]);
 if (swarBmpEntry) files.push(["Packed BMP entry", "scalar-bmp-entry.wasm"]);
+if (swarBmpHeading) files.push(["Packed BMP heading", "scalar-bmp-heading.wasm"]);
 if (two) files.push(...two.modes.map(mode => [mode, `encode-two-${mode}-${engine}.wasm`]));
 else if (probes) files.push(["Lazy surrogate mask", `encode-probes-lazy-${engine}.wasm`],
   ["Reused ASCII mask", `encode-probes-reuse-${engine}.wasm`]);
@@ -110,6 +112,7 @@ const metadata = {
   packedSwarSha256: variants.get("Packed SWAR")?.sha256,
   packedBmpSha256: variants.get("Packed BMP")?.sha256,
   packedBmpEntrySha256: variants.get("Packed BMP entry")?.sha256,
+  packedBmpHeadingSha256: variants.get("Packed BMP heading")?.sha256,
   pointsSha256: variants.get("SIMD code points")?.sha256,
   directSha256: variants.get("SIMD direct")?.sha256,
   entrySha256: variants.get("GP probe + SIMD")?.sha256,
@@ -133,6 +136,8 @@ if (decodeOnly || scalar || hybrid || leading) for (const [name, text] of lateRu
 if (bmp || swarBmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
 if (swarBmpEntry) fixtures.set("Three-byte after ASCII",
   Buffer.from("English heading. ".repeat(256) + "世界漢字中文東京京都。".repeat(1024)));
+if (swarBmpHeading) fixtures.set("Three-byte after short ASCII",
+  Buffer.from("Heading: " + "世界漢字中文東京京都。".repeat(1024)));
 if (encodeMasks || fields || probes || two || swarBmp) fixtures.set("Mixed BMP widths", Buffer.from("a世Жéb界ø語".repeat(1024)));
 if (two) {
   const cyrillic = "ПриветмирЗдравствуй".repeat(1024);
