@@ -1011,19 +1011,12 @@ func main() {
 	}
 	var matchingRecords, surrogateRecords uint64
 	if fullEquality {
+		if len(payload) != len(input) {
+			panic("full-equality fixture must contain two complete input spans separated by 16 bytes")
+		}
 		second := input[length+16:]
 		for offset := 0; offset < length; offset += 16 {
 			record := input[offset : offset+16]
-			if offset%32 == 0 {
-				for lane := 0; lane < 16; lane += 4 {
-					word := binary.LittleEndian.Uint32(record[lane:])
-					binary.LittleEndian.PutUint32(record[lane:], (word&0x03ff03ff)|0xdc00d800)
-				}
-			}
-			copy(second[offset:], record)
-			if offset%32 != 0 {
-				second[offset+(offset/32)%16] ^= 1
-			}
 			if bytes.Equal(record, second[offset:offset+16]) {
 				matchingRecords++
 			}

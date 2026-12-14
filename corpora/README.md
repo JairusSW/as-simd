@@ -1521,6 +1521,20 @@ exports share one Wasm function. The pinned Wago runner independently
 counts identical records and valid surrogate groups and checks every profile
 against those counts.
 
+For the four record exports, throughput at 64 KiB was about 1.50–1.52×
+the direct polyfill and within 1.3% of the previous optimizer across the
+three engines. The reduction still receives two heap-allocated fallback
+vectors from the caller on each iteration, leaving a large gap to stock
+SIMD and handwritten GP code. The rates below are geometric means across
+the four exports measured in direct pairs. The host was on AC with an
+active background VM. [Raw samples and per-kernel rates](vector-equality/full-record-arm64.tar.gz).
+
+| Runtime | Stock SIMD MiB/s | Automatic SWAR MiB/s |
+| --- | ---: | ---: |
+| V8 | 24,111 | 281 |
+| JavaScriptCore | 24,150 | 342 |
+| Wago | 14,999 | 232 |
+
 ```sh
 npm run build:transform
 for engine in v8 jsc wago; do
@@ -1528,8 +1542,12 @@ for engine in v8 jsc wago; do
 done
 root=build/corpora/vector-equality
 sh corpora/json-as/digit-runs/build-wago.sh "$root/full-wago-runner"
-"$root/full-wago-runner/wago" "$root/full-arm64-wago" build/twitter.min.json \
+node corpora/vector-equality/full-input.mjs build/twitter.min.json "$root/full-input.bin"
+"$root/full-wago-runner/wago" "$root/full-arm64-wago" "$root/full-input.bin" \
   check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 full-equality
+python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: full record equality across SIMD and SWAR' -- \
+  sh corpora/vector-equality/measure-full.sh arm64 "$root/full-input.bin" "$root/full-results"
+node corpora/vector-equality/report-full.mjs arm64 "$root/full-input.bin" "$root/full-results"
 ```
 
 ### Horizontal integer sums and grayscale image comparison
