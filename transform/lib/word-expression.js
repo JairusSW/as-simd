@@ -156,6 +156,7 @@ function shuffleWords(expr, injected, vectors, reverse, routing) {
         return;
     const bytes = 16 / count;
     const groups = [new Map(), new Map()];
+    const rotateWords = process.env["AS_SIMD_WORD_SHUFFLE_ROTATES"] !== "0";
     const sources = [];
     for (let i = 0; i < count; i++) {
         const lane = expr.args[i + 2];
@@ -168,7 +169,7 @@ function shuffleWords(expr, injected, vectors, reverse, routing) {
             src %= count;
         for (let j = 0; j < bytes; j++) {
             const from = src * bytes + j, to = i * bytes + j;
-            if (reverse || routing)
+            if (reverse || routing || rotateWords)
                 sources.push(from);
             const key = (from >> 3) * 16 + (to % 8) - (from % 8) + 7;
             const half = groups[to >> 3];
@@ -217,15 +218,30 @@ function shuffleWords(expr, injected, vectors, reverse, routing) {
     }
     if (complex)
         return;
-    const result = words => groups.map((g) => Array.from(g, ([key, mask]) => {
-        const word = words[key >> 4], shift = ((key % 16) - 7) * 8;
-        const v = mask === 0xffffffffffffffffn
-            ? word
-            : "(" + word + " & 0x" + mask.toString(16) + ")";
-        return shift
-            ? "(" + v + (shift < 0 ? " >> " : " << ") + Math.abs(shift) + ")"
-            : v;
-    }).join(" | "));
+    const rotations = rotateWords ? [0, 8].map(at => {
+        const base = sources[at] & ~7;
+        const distance = sources[at] & 7;
+        if (distance === 0)
+            return undefined;
+        for (let byte = 1; byte < 8; byte++)
+            if (sources[at + byte] !== base + ((byte + distance) & 7))
+                return undefined;
+        return { word: base >> 3, bits: distance * 8 };
+    }) : [];
+    const result = words => groups.map((g, half) => {
+        const rotation = rotations[half];
+        if (rotation)
+            return `i64.rotr(${words[rotation.word]}, ${rotation.bits})`;
+        return Array.from(g, ([key, mask]) => {
+            const word = words[key >> 4], shift = ((key % 16) - 7) * 8;
+            const v = mask === 0xffffffffffffffffn
+                ? word
+                : "(" + word + " & 0x" + mask.toString(16) + ")";
+            return shift
+                ? "(" + v + (shift < 0 ? " >> " : " << ") + Math.abs(shift) + ")"
+                : v;
+        }).join(" | ");
+    });
     if (ns === "i16x8")
         result.laneScratch = 16;
     return result;

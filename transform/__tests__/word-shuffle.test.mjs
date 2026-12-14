@@ -22,6 +22,14 @@ for (const ns of ["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]) {
     }
   }
 }
+for (let low = 0; low < 8; low++) {
+  for (let high = 0; high < 8; high++) {
+    const lanes = Array.from({ length: 16 }, (_, i) => i < 8
+      ? 24 + ((i + low) & 7)
+      : (i + high) & 7);
+    cases.push({ op: "i8x16.shuffle", repeated: false, lanes, name: `rotate${low}_${high}` });
+  }
+}
 const source = cases
   .map(
     ({ op, name, repeated, lanes }) =>
@@ -52,8 +60,9 @@ const standalone = source.replace(/v128\.store\(dest, (.+)\);/g,
 writeFileSync(dir + "/standalone.ts",
   "const buffer = memory.data(96); export function space(): usize { return buffer; }\n" +
   "function identity(value: v128): v128 { return value; }\n" + standalone + constructors);
-for (const mode of ["scalar", "native", "standalone"]) {
+for (const mode of ["scalar", "masked", "native", "standalone"]) {
   const native = mode === "native";
+  const rotates = mode !== "masked";
   const flags = native
     ? ["--enable", "simd"]
     : ["--disable", "simd", "--transform", "./transform"];
@@ -70,7 +79,14 @@ for (const mode of ["scalar", "native", "standalone"]) {
     output + ".wasm",
     "-t",
     output + ".wat",
-  ], { env: { ...process.env, AS_SIMD_WORD_SHUFFLE_VALUES: mode === "standalone" ? "1" : "0" } });
+  ], { env: { ...process.env, AS_SIMD_WORD_SHUFFLE_VALUES: mode === "standalone" ? "1" : "0",
+    AS_SIMD_WORD_SHUFFLE_ROTATES: rotates ? "1" : "0" } });
+  if (!native) {
+    const wat = readFileSync(output + ".wat", "utf8");
+    const [, symbol] = wat.match(/\(export "rotate3_2" \(func (\S+?)\)\)/);
+    const body = wat.split(`\n (func ${symbol} (`)[1].split("\n (")[0];
+    assert.equal((body.match(/\bi64\.rotr\b/g) ?? []).length, rotates ? 2 : 0, mode);
+  }
   const {
     instance: { exports: api },
   } = await WebAssembly.instantiate(readFileSync(output + ".wasm"), {
@@ -81,7 +97,7 @@ for (const mode of ["scalar", "native", "standalone"]) {
     },
   });
   const offset = api.space();
-  const data = new Uint8Array(api.memory.buffer);
+  const data = () => new Uint8Array(api.memory.buffer);
   for (const width of [8, 16, 32, 64]) {
     const vals = [
       27n,
@@ -99,12 +115,12 @@ for (const mode of ["scalar", "native", "standalone"]) {
         ) ^
         (i * 7),
     );
-    data.set(
+    data().set(
       Array.from({ length: 16 }, (_, i) => i * 7),
       offset + 1,
     );
     api["construct" + width](offset + 1, offset + 3, width === 64 ? 27n : 27);
-    assert.deepEqual(data.slice(offset + 3, offset + 19), bytes);
+    assert.deepEqual(data().slice(offset + 3, offset + 19), bytes);
   }
   for (const { name, repeated, lanes } of cases) {
     for (const dst of [3, 41, 64]) {
@@ -112,7 +128,7 @@ for (const mode of ["scalar", "native", "standalone"]) {
         { length: 96 },
         (_, i) => (i * 151 + 19) & 255,
       );
-      data.set(pattern, offset);
+      data().set(pattern, offset);
       const width = 16 / lanes.length;
       const bytes = lanes.flatMap((lane) => {
         const p =
@@ -122,10 +138,10 @@ for (const mode of ["scalar", "native", "standalone"]) {
       });
       api[name](offset + 1, offset + 39, offset + dst);
       pattern.set(bytes, dst);
-      assert.deepEqual(data.slice(offset, offset + 96), pattern, name);
+      assert.deepEqual(data().slice(offset, offset + 96), pattern, name);
     }
   }
 }
 console.log(
-  "Verified packed byte shuffles across six lane types and overlapping destinations.",
+  "Verified packed byte shuffles across six lane types, independent word rotations, and overlapping destinations.",
 );
