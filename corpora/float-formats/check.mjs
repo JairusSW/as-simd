@@ -169,7 +169,7 @@ function checkFloat16Boundaries(call, data, memory, src, dst, record) {
   }
 }
 
-function checkBF16BufferRounding(call, data, memory, src, dst) {
+function checkBF16BufferRounding(call, data, memory, src, dst, record) {
   const count = 65536;
   const expected = new Uint8Array(2 * count);
   // Sweep every retained halfword, rotating lane positions across discarded
@@ -190,6 +190,7 @@ function checkBF16BufferRounding(call, data, memory, src, dst) {
     assert.deepEqual(memory.subarray(dst, dst + expected.length), expected, `BF16 low word ${low}`);
     exact(memory[dst - 1], 0xa5);
     exact(memory[dst + expected.length], 0xa5);
+    record?.("encodeFloats", [count, 6, 0], memory.subarray(src, src + 4 * count), expected);
   }
 
   // The first narrow store completes before the second scalar access traps.
@@ -500,7 +501,7 @@ for (const [index, path] of paths.entries()) {
   }
   checkFloat16Boundaries(call, data, memory, src, dst, record);
   checkFloat64Narrowing(call, memory, src, dst, record);
-  checkBF16BufferRounding(call, data, memory, src, dst);
+  checkBF16BufferRounding(call, data, memory, src, dst, record);
   checkOFP8Boundaries(call, data, memory, src, dst, record);
   checkFP8Conversions(call, data, memory, src, dst, record);
   for (const [id, spec] of formats.entries()) {

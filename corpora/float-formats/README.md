@@ -125,10 +125,12 @@ command sequence to compare Wago's packed conversions directly with
 the same independent reference bytes. This covers all 524,288 direct
 OFP8 conversion bytes per module, FP32 narrowing at every finite
 midpoint and its neighbors, and exact FP32 widening of every code,
-including signed zero and quieted NaN payloads. Wago also checks every
-pair of FP4 codes in a dot product, preserves a quarter through native
-accumulator flushes, replays the integer-oracle arithmetic fixtures, and covers FP32 and
-FP64 halfway rounding, gradual underflow, signed zero, invalid
+including signed zero and quieted NaN payloads. The BF16 buffer fixture
+replays 524,288 binary32 inputs on Wago, crossing every retained halfword
+with eight discarded halfwords around rounding boundaries and NaN cases.
+Wago also checks every pair of FP4 codes in a dot product and verifies that
+a quarter survives native accumulator flushes. Its arithmetic fixtures cover
+FP32 and FP64 halfway rounding, gradual underflow, signed zero, invalid
 operations, and separate multiply and add in vector bodies and
 scalar tails. The MXFP4 cases cover signed halfway rounding,
 subnormal output at the smallest UE8M0 scale, non-finite inputs,
