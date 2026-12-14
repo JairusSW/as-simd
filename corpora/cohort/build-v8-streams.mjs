@@ -4,12 +4,18 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 
-const [engine = "v8"] = process.argv.slice(2);
+const [engine = "v8", suite] = process.argv.slice(2);
 assert.ok(engine === "v8" || engine === "jsc");
-const out = `build/${engine}-streams`;
+assert.ok(suite === undefined || (engine === "v8" && suite === "binary-cursor"));
+const out = suite === "binary-cursor" ? "build/v8-streams-binary-cursor" : `build/${engine}-streams`;
 mkdirSync(out, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
-const profiles = engine === "jsc" ? {
+const profiles = suite === "binary-cursor" ? {
+  plain: {},
+  hand: {},
+  default: {},
+  cursor: { AS_SIMD_COMPACT_CURSOR: "large-binary" },
+} : engine === "jsc" ? {
   hand: {},
   default: {},
   compact: { AS_SIMD_STREAM_FACTOR: "1" },
@@ -46,7 +52,7 @@ for (const [profile, settings] of Object.entries(profiles)) {
 execFileSync(process.execPath, ["corpora/check.mjs", ...modules], { stdio: "inherit" });
 execFileSync(process.execPath, ["corpora/stream-order/traps.mjs", "--large-groups",
   ...modules.filter(file => !file.endsWith("/hand.wasm"))], { stdio: "inherit" });
-if (engine === "jsc") {
+if (suite === "binary-cursor" || engine === "jsc") {
   const digest = profile => createHash("sha256").update(readFileSync(`${out}/${profile}.wasm`)).digest("hex");
   const sha256 = Object.fromEntries(Object.keys(profiles).map(profile => [profile, digest(profile)]));
   assert.equal(new Set(Object.values(sha256)).size, Object.keys(profiles).length);
@@ -68,9 +74,15 @@ if (engine === "jsc") {
     "vectorBias", "complexConjugate", "packedByteSwap"];
   const baseline = bodies("default");
   assert.equal(baseline.size, 24);
-  for (const profile of ["compact", "pairs2", "groups8", "end-cursor"]) {
-    const changed = [...bodies(profile)].filter(([name, body]) => baseline.get(name) !== body).map(([name]) => name);
-    assert.deepEqual(new Set(changed), new Set(unary), profile);
+  const changed = profile =>
+    new Set([...bodies(profile)].filter(([name, body]) => baseline.get(name) !== body).map(([name]) => name));
+  if (suite === "binary-cursor") {
+    assert.deepEqual(changed("cursor"), new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]));
+    execFileSync(process.execPath, ["corpora/stream-order/traps.mjs", "--large-cursor",
+      ...modules.filter(file => !file.endsWith("/hand.wasm"))], { stdio: "inherit" });
+  } else {
+    for (const profile of ["compact", "pairs2", "groups8", "end-cursor"])
+      assert.deepEqual(changed(profile), new Set(unary), profile);
   }
   const manifest = {
     arch: "arm64",

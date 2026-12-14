@@ -223,7 +223,7 @@ class InductionOffsets extends ExpressionRewriter {
             : expr;
     }
 }
-function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterIndex, savedIndex, groupedCursor }) {
+function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterIndex, savedIndex, groupedCursor, minimumBlocks }) {
     const loop = b.getExpressionInfo(expr);
     const getCount = () => m.local.get(counterIndex, b.i32);
     const api = b;
@@ -251,9 +251,10 @@ function pointerTerminatedLoop(m, func, expr, store, strides, { dst, counterInde
     for (let i = 1; i < iterations; ++i)
         operations.push(new InductionOffsets(m, cursorStride, i).copy(template));
     const hasChunk = () => groupedCursor ? m.i32.ge_u(getCount(), m.i32.const(4)) : getCount();
+    const enter = minimumBlocks === undefined ? hasChunk() : m.i32.ge_u(getCount(), m.i32.const(minimumBlocks));
     const bounded = m.select(m.i32.lt_u(getCount(), max()), getCount(), max());
     return m.block(null, [
-        m.if(hasChunk(), m.block(null, [...init, m.loop(chunk, m.block(null, [
+        m.if(enter, m.block(null, [...init, m.loop(chunk, m.block(null, [
                 m.local.set(n, groupedCursor ? m.i32.and(bounded, m.i32.const(-4)) : bounded),
                 m.local.set(stop, m.i32.add(ptr(dst), m.i32.shl(ptr(n), m.i32.const(4)))),
                 m.loop(label, m.block(null, [
@@ -587,12 +588,14 @@ export class VectorLoopUnroller {
             process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1" && process.env["AS_SIMD_MIXED_LANES"] !== "0" &&
             process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
         const compact = simdTarget() !== "x64" &&
-            budget.stores &&
+            budget.stores > 0 &&
             budget.loads >= 2 &&
             !armMixedPair &&
             !(groupedStreams && multiStream);
+        const largeBinaryCursor = compact && multiStream && budget.loads === 2 && budget.vectorOps === 1 &&
+            target === "arm64" && engine === "v8" && cursorOption === "large-binary";
         const compactCursor = cursorOption === "1" || (cursorOption !== "0" &&
-            simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "jsc");
+            simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "jsc") || largeBinaryCursor;
         if (compact && !compactCursor) {
             if (header && process.env["AS_SIMD_COMPACT_BACKEDGE"] === "1") {
                 const m = this.module;
@@ -697,7 +700,8 @@ export class VectorLoopUnroller {
             if (header && dst !== undefined && strides.has(dst) && strides.size >= 2 &&
                 [...strides.values()].every(step => step === 16)) {
                 return pointerTerminatedLoop(m, func, expr, body[0], strides, {
-                    dst, counterIndex, savedIndex, groupedCursor,
+                    dst, counterIndex, savedIndex, groupedCursor: groupedCursor || largeBinaryCursor,
+                    minimumBlocks: largeBinaryCursor ? 16385 : undefined,
                 });
             }
             if (compact)

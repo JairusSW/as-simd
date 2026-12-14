@@ -6,6 +6,7 @@ suite=${3:-widths}
 runtime=node
 tiers="default turbofan"
 module_default=build/v8-streams
+if [ "$suite" = binary-cursor ]; then module_default=build/v8-streams-binary-cursor; fi
 if [ "$suite" = jsc ]; then
   runtime=bun
   tiers=default
@@ -15,12 +16,15 @@ modules=${4:-$module_default}
 mkdir -p "$out"
 case "$suite" in
   widths|hand|jsc) sizes="65536 1048576" ;;
+  binary-cursor) sizes="65536 262144 1048576" ;;
   adaptive) sizes="65536 131072 262144 524288 1048576" ;;
   *) exit 2 ;;
 esac
 for tier in $tiers; do
   if [ "$suite" = jsc ]; then
     comparisons="hand:default default:compact default:pairs2 default:groups8 default:inline-constants default:group-count default:end-cursor"
+  elif [ "$suite" = binary-cursor ]; then
+    comparisons="default:cursor plain:cursor hand:cursor"
   elif [ "$suite" = hand ]; then
     [ "$tier" = default ] || continue
     comparisons="hand:adaptive"

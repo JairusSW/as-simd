@@ -80,6 +80,11 @@ and Ryzen receipts against the current modules reproduced every
 per-program throughput and all twelve summaries, using the original
 timing samples.
 
+The same rebuild at `704594e6` reproduced all nine Wasm hashes for both
+targets. The native overlap and trap checks passed and all twelve
+summaries replayed from the saved samples. See the historical captures
+above for host conditions and runtime versions.
+
 To refresh just the changed profiles after rebuilding, initialize a
 results directory with the earlier V8 and JavaScriptCore `plain`,
 `hand`, and `polyfill` receipts. The hashes in those files must
@@ -710,3 +715,24 @@ and use a separate output directory. Pass `hand` to compare the selected
 schedule directly with handwritten SIMD at 64 KiB and 1 MiB. Compact loops
 still apply eligible bulk-memory rewrites. The optional fourth argument
 to both scripts selects a separate Wasm build directory.
+
+### Large two-input maps on ARM64 V8
+
+`AS_SIMD_COMPACT_CURSOR=large-binary` uses a destination end cursor for
+two-input vector loops with one arithmetic operation when the input
+spans more than 256 KiB. Four vectors share a backedge, and addresses
+come from the destination cursor and two fixed deltas. The original
+loop handles short buffers and the final partial group. The build
+verifies that the four changed programs are PCM mix and residual,
+luma blend, and bitmap difference. The tests cover the cutoff,
+partial groups, overlaps, and traps after earlier writes.
+The experiment remains opt-in pending throughput measurements.
+
+```sh
+npm run build:transform
+node corpora/cohort/build-v8-streams.mjs v8 binary-cursor
+out=build/v8-streams-binary-cursor/results
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 V8 large binary maps' -- \
+  sh corpora/cohort/measure-v8-streams.sh build/twitter.min.json "$out" binary-cursor
+node corpora/cohort/report-v8-streams.mjs build/twitter.min.json "$out" binary-cursor
+```
