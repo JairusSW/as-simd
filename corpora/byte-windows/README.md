@@ -808,8 +808,22 @@ pixel. Even output lanes use the current pair and odd output lanes use
 the next pair. The fast path carries a word and its pair extrema into
 the next iteration. It uses the existing full-span guard and ordered
 tail. The build checks unsigned byte filters, signed byte and halfword
-filters, and a shifted 32-bit minimum with live cursors. This schedule
-is opt-in pending a throughput comparison.
+filters, and a shifted 32-bit minimum with live cursors.
+
+At 1 MiB on M4 Max, rates are input MiB/s from each runtime's previous
+SIMD-free schedule to the paired loop. JavaScript rates use the matched
+comparison for that runtime. Wago rotated all profiles together.
+
+| Runtime | Three-tap maximum | Three-tap minimum |
+| --- | ---: | ---: |
+| V8 | 5,744 → 5,986 | 6,109 → 6,330 |
+| JavaScriptCore | 5,993 → 6,811 | 5,977 → 6,715 |
+| Wago | 5,379 → 5,540 | 5,669 → 5,539 |
+
+The schedule remains opt-in. The host ran on AC with background
+virtualization and desktop activity. [Verified rates](pairs-swar-results/arm64-summary.jsonl),
+[samples and host snapshots](pairs-swar-results/arm64.tar.gz),
+[build and input hashes](pairs-swar-results/manifest.txt).
 
 ```sh
 arch=arm64
