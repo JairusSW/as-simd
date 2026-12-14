@@ -143,12 +143,32 @@ function checkDiamond(name, bytes, dst, mid, lo, hi, a, b, count) {
   }
 }
 
+function checkRenderedWindow(name, data, dst, mid, a, b, count) {
+  const input = new DataView(seed.buffer);
+  const output = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const width = name === "lumaWindow" ? 1 : name === "pcmPeakWindow" ? 2 : 4;
+  const lane = (view, ptr) => width === 1 ? view.getUint8(ptr - base) :
+    width === 2 ? view.getInt16(ptr - base, true) : view.getInt32(ptr - base, true);
+  const render = i => {
+    if (i >= 16 * count) return lane(input, mid + i);
+    const x = lane(input, a + i), y = lane(input, b + i);
+    if (width === 1) return Math.min(255, 24 + ((x + y + 1) >> 1));
+    if (width === 2) return Math.max(-32768, Math.min(32767, x + y));
+    return Math.max(x, y);
+  };
+  for (let i = 0; i < 16 * count; i += width) {
+    assert.equal(lane(output, mid + i), render(i));
+    const window = [i, i + width, i + 2 * width].map(render);
+    assert.equal(lane(output, dst + i), width === 4 ? Math.min(...window) : Math.max(...window));
+  }
+}
+
 const kernels = ["exposureAndHighlights", "mixAndResidual", "gainAndConjugate", "liveThree",
   "previewFingerprint", "mixFingerprint", "signalFingerprint", "stereoLevelMix", "frameHighlightChanges",
   "stereoClippingBands", "frameExposureBand",
   "pcmMixStatistics", "lumaBlendStatistics", "forwardStatisticsLive", "forwardRawHalfwordCount",
   "threeChannelFingerprint", "mixedBitselect", "mixOutputFingerprint", "lumaOutputFingerprint",
-  "stereoOutputFingerprint"];
+  "stereoOutputFingerprint", "lumaWindow", "pcmPeakWindow", "depthWindow"];
 for (const name of kernels.filter(name => typeof plain.instance.exports[name] === "function")) {
   const a = base + 3;
   const b = base + 20007;
@@ -157,6 +177,14 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
   const c = base + 80023;
   const diamond = plain.instance.exports[name].length === 7;
   const threeInputs = name === "threeChannelFingerprint" || name === "mixedBitselect";
+  if (name.endsWith("Window")) {
+    for (const variant of modules) for (const count of [1, 2, 5, 65, 129]) {
+      const args = [left, right, a, b, count];
+      const [trap, bytes] = run(variant, name, args);
+      assert.ok(!trap);
+      checkRenderedWindow(name, bytes, ...args);
+    }
+  }
   if (name.endsWith("OutputFingerprint")) {
     for (const variant of modules) {
       const args = [left, right, a, b, 129];
@@ -194,6 +222,8 @@ for (const name of kernels.filter(name => typeof plain.instance.exports[name] ==
       [a + 1, right, a, b], [left, a - 1, a, b],
       [left, b + 1, a, b], [left, left, a, b], [left, left + 1, a, b],
       [left, last, a, b], [left, last + 1, a, b],
+      ...(name.endsWith("Window") ? [[left, last - 1, a, b], [left, last - 8, a, b],
+        [right + count * 16, right, a, b], [right - count * 16, right, a, b]] : []),
       [left, right, last, b], [left, right, last + 1, b],
       [left, right, a, last + 1], [last + 1, right, a, b],
       [left, right, 0xfffffff8, b],

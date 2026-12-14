@@ -633,6 +633,62 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: fingerprint store schedulin
   sh corpora/map-fanout/forward-fingerprint.sh measure arm64 build/twitter.min.json
 ```
 
+### Forwarding rendered rows into sliding windows
+
+[`forward-windows.ts`](forward-windows.ts) runs two ordinary AssemblyScript
+SIMD loops. The first publishes an adjusted luma row, a saturated PCM mix,
+or a depth row. The second applies a three-tap sliding window to that row.
+The fused loop keeps adjacent rendered vectors in registers and builds
+each shifted input with a constant shuffle. It still publishes the rendered
+buffer and reads the caller's right-hand padding for the final output
+vector. The original loops handle overlapping spans and preserve the
+writes that precede a trap at the end of memory.
+
+The sweep compares four register schedules and a version that reloads the
+intermediate buffer. The eight-vector register schedule reached
+1.68–1.78× plain SIMD on ARM64 Wago at 1 MiB. On V8 it reached 1.16–1.20×
+and on JavaScriptCore it reached 1.02–1.15×. The small group and reload
+schedules frequently lost throughput on the JavaScript engines.
+[Width sweep samples](forward-windows-arm64.tar.gz).
+
+The ARM64 engine presets select eight vectors from 4 KiB upward.
+The 4,080-byte tests stayed within 2% of the previous transform, while
+at 4,096 bytes the new schedule reached 1.46–1.89× stock SIMD on the
+JavaScript engines and 1.31–1.36× on Wago.
+
+These tuned rates are MiB/s per input at 1 MiB, in luma, PCM, and depth
+order. JavaScript rates against stock and handwritten SIMD come from
+separate paired processes. On Wago, the eight-vector loop with memory
+reloads reached 12,302, 12,167, and 12,020 MiB/s. Register forwarding
+was 43–53% faster than those variants.
+
+| Runtime | Stock SIMD | Automatic register forwarding | Speedup vs. stock | Automatic / handwritten, direct |
+| --- | --- | --- | --- | --- |
+| V8 | 20,079 / 19,710 / 20,087 | 23,530 / 23,429 / 23,449 | 1.17–1.19× | 1.00× |
+| JavaScriptCore | 21,208 / 21,060 / 21,800 | 23,934 / 23,674 / 23,903 | 1.10–1.13× | 1.00× |
+| Wago | 10,255 / 10,482 / 10,604 | 17,583 / 18,185 / 18,332 | 1.71–1.73× | 1.03× / 0.97× / 0.94× |
+
+Set `AS_SIMD_MAP_FORWARD_WINDOW=0` to compare the previous transform.
+The existing 24-program build was byte-identical with this pass on and
+off. [Tuned samples and host snapshots](forward-windows-tuned-arm64.tar.gz).
+
+```sh
+npm run build:transform
+suite=map-forward-windows-tuned
+sh corpora/map-fanout/build-windows.sh arm64 "$suite"
+root=build/$suite
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: forwarded windows' -- \
+  sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json \
+  "$root/results" "$root/wago-runner/wago" --"$suite" 4080 4096 65536 1048576
+AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results"
+```
+
+Use `map-forward-windows` and sizes `65536 1048576` for the width sweep. The build
+checks the source-byte oracle, both output buffers, aliases, and memory
+traps. It also checks that the tuned module matches the selected default
+byte for byte.
+
 ### Packed integer output with a SIMD sibling
 
 Two additional programs produce an image preview or PCM mix and a

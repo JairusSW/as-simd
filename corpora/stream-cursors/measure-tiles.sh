@@ -10,6 +10,7 @@ root=build/stream-tiles
 profiles="plain hand loads8r tiles4 tiles8 tiles8r"
 engines="node bun"
 runWago=true
+outputSpans=1
 if [ "${1:-}" = --chacha-rounds ]; then
   shift
   suite=chacha-rounds
@@ -30,6 +31,16 @@ elif [ "${1:-}" = --chacha-transpose ]; then
   suite=chacha-transpose
   root=build/chacha-transpose
   profiles="plain preferred preferred-hand"
+elif [ "${1:-}" = --map-forward-windows ] || [ "${1:-}" = --map-forward-windows-tuned ]; then
+  suite=${1#--}
+  shift
+  root="build/$suite"
+  profiles="hand register1 register2 register4 register8 memory4"
+  if [ "$suite" = map-forward-windows-tuned ]; then
+    profiles="hand8 memory8 selected selected-hand selected-control"
+  fi
+  outputSpans=2
+  export AS_SIMD_BUFFER_PHASE=0
 elif [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
@@ -184,19 +195,29 @@ for size in "$@"; do
             second=$dir/preferred.wasm
           fi
         fi
+        case "$suite" in
+          map-forward-windows*) first=$dir/plain.wasm ;;
+        esac
+        if [ "$suite" = map-forward-windows-tuned ]; then
+          case "$profile" in
+            selected-hand) first=$dir/hand8.wasm; second=$dir/selected.wasm ;;
+            selected-control) first=$dir/control.wasm; second=$dir/selected.wasm ;;
+          esac
+        fi
         if [ "$suite" = stream-pipeline-compact ]; then first=$dir/pipeline4.wasm; fi
         if [ "$order" = reverse ]; then
           tmp=$first
           first=$second
           second=$tmp
         fi
-        "$engine" corpora/applications/run.mjs "$first" "$second" "$input" "$size" 33554432 \
+        "$engine" corpora/applications/run.mjs "$first" "$second" "$input" "$size" 33554432 "$outputSpans" \
           > "$out/$arch-$suite-$profile-$engine-$order-$size.jsonl"
       done
     done
     if "$runWago"; then
       if [ "$suite" = stream-outlined ] || [ "$suite" = mixed-two-source ] || [ "$suite" = mixed-two-source-inputs ] ||
-          [ "$suite" = stream-ternary-tile ] || [ "$suite" = chacha-widths ] || [ "$suite" = chacha-transpose ]; then
+          [ "$suite" = stream-ternary-tile ] || [ "$suite" = chacha-widths ] || [ "$suite" = chacha-transpose ] ||
+          [ "$suite" = map-forward-windows ] || [ "$suite" = map-forward-windows-tuned ]; then
         node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$out/$arch-$suite-wago-$order-$size-host.json"
       fi

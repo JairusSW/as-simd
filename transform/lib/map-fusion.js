@@ -14,7 +14,7 @@ function mapShiftLocal(expr) {
     const complement = binary(expr, b.SubInt32);
     return complement && b.getExpressionId(complement.left) === b.ConstId ? local(complement.right) : local(expr);
 }
-function vectorInputs(value, closeTemporaries, runtimeInputs = process.env["AS_SIMD_MAP_RUNTIME_INPUTS"] === "1") {
+function vectorInputs(value, closeTemporaries, runtimeInputs = process.env["AS_SIMD_MAP_RUNTIME_INPUTS"] === "1", maxLoadOffset = 0) {
     const loads = [];
     const reads = new Set();
     const temporaries = new Set();
@@ -44,7 +44,8 @@ function vectorInputs(value, closeTemporaries, runtimeInputs = process.env["AS_S
             }
             case b.LoadId: {
                 const input = n;
-                if (loads.length >= 4 || input.isAtomic || input.bytes !== 16 || input.offset)
+                if (loads.length >= 4 || input.isAtomic || input.bytes !== 16 || input.offset < 0 ||
+                    input.offset > maxLoadOffset)
                     return false;
                 loads.push(input);
                 return true;
@@ -108,7 +109,7 @@ function mapAddress(ptr, index, sharedOffset) {
     }
     return undefined;
 }
-function mapLoop(init, expr, closeTemporaries, runtimeInputs) {
+function mapLoop(init, expr, closeTemporaries, runtimeInputs, maxLoadOffset = 0) {
     const loop = countedLoop(init, expr, true);
     if (!loop)
         return;
@@ -120,7 +121,7 @@ function mapLoop(init, expr, closeTemporaries, runtimeInputs) {
     if (!address)
         return;
     const { pointer: dst, offset } = address;
-    const inputs = vectorInputs(store.value, closeTemporaries, runtimeInputs);
+    const inputs = vectorInputs(store.value, closeTemporaries, runtimeInputs, maxLoadOffset);
     if (!inputs)
         return;
     const sources = [];
@@ -131,7 +132,7 @@ function mapLoop(init, expr, closeTemporaries, runtimeInputs) {
         sources.push(read.pointer);
     }
     const dstReads = sources.filter(src => src === dst).length;
-    return { ...loop, sources, dst, dstReads, offset, value: store.value,
+    return { ...loop, sources, dst, dstReads, offset, value: store.value, loads: inputs.loads,
         reads: inputs.reads, temporaries: inputs.temporaries, variableRotate: inputs.variableRotate };
 }
 function countDelta(value, accumulator) {
@@ -861,11 +862,18 @@ export class VectorMapFusion extends ExpressionRewriter {
     forwardWords;
     forwardWordLayout;
     tuneForwardWords;
+    forwardWindow;
     constructor(module, speedBuild = false) {
         super(module);
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const knownEngine = engine === "v8" || engine === "jsc" || engine === "wago";
+        const selectedWindow = target === "arm64" && knownEngine ? "register8-large" : "";
+        const window = /^(register|memory)([1248])(-large)?$/.exec(process.env["AS_SIMD_MAP_FORWARD_WINDOW"] ?? selectedWindow);
+        if (speedBuild && window) {
+            const width = Number(window[2]);
+            this.forwardWindow = { width, registers: window[1] === "register", minBlocks: window[3] ? 256 : width + 1 };
+        }
         const tunedBytePopulation = speedBuild && target === "arm64" && engine === "wago";
         this.bytePopulation = (process.env["AS_SIMD_MAP_BYTE_POPCOUNT"] ?? (tunedBytePopulation ? "1" : "0")) === "1";
         const tunedPopulation = speedBuild && (target === "arm64" || target === "x64") && knownEngine;
@@ -967,6 +975,17 @@ export class VectorMapFusion extends ExpressionRewriter {
         const close = automaticWords || (choice && wordOutputSchedules.has(choice)) ? this.closeTemporaries : undefined;
         for (let i = 0; i < children.length; ++i) {
             const first = mapLoop(children[i], children[i + 1], close);
+            if (this.forwardWindow && first && !first.temporaries.size && i + 3 < children.length) {
+                const next = mapLoop(children[i + 2], children[i + 3], undefined, false, 15);
+                if (next && first.dst !== next.dst && first.blocks === next.blocks &&
+                    next.sources.every(src => src === first.dst) && next.loads.some(load => load.offset) &&
+                    invariantBases([first, next])) {
+                    merged.push(this.fuseWindow(first, next, children.slice(i, i + 4), this.forwardWindow));
+                    this.rewrites++;
+                    i += 3;
+                    continue;
+                }
+            }
             const runtime = this.runtimeOutputEngine && i + 3 < children.length
                 ? this.runtimeOutputs(children, i, this.runtimeOutputEngine, first) : undefined;
             if (runtime) {
@@ -1071,6 +1090,73 @@ export class VectorMapFusion extends ExpressionRewriter {
             i = end - 1;
         }
         return merged.length === children.length ? expr : this.module.block(block.name, merged, block.type);
+    }
+    fuseWindow(first, next, original, { width, registers, minBlocks }) {
+        const m = this.module;
+        const api = b;
+        const slot = (type) => api._BinaryenFunctionAddVar(this.currentFunction, type);
+        const bases = [...new Set([...first.sources, first.dst, next.dst])];
+        const cursors = new Map(bases.map(base => [base, slot(b.i32)]));
+        const remaining = slot(b.i32);
+        const vectors = registers ? [slot(b.v128), slot(b.v128)] : [];
+        const span = slot(b.i64), limit = slot(b.i64);
+        const c = (n) => m.i32.const(n);
+        const get = (n) => m.local.get(n, b.i32);
+        const wide = (n) => m.i64.extend_u(get(n));
+        const addr = (n) => get(cursors.get(n));
+        const vec = (n) => m.local.get(n, b.v128);
+        const halo = Math.max(...next.loads.map(load => load.offset));
+        const end = (n, extra = 0) => {
+            const last = m.i64.add(wide(n), m.local.get(span, b.i64));
+            return extra ? m.i64.add(last, m.i64.const(extra)) : last;
+        };
+        const disjoint = (a, d, extra = 0) => m.i32.or(m.i64.le_u(end(a, extra), wide(d)), m.i64.le_u(end(d), wide(a)));
+        const checks = bases.map(base => m.i64.le_u(end(base, base === first.dst ? halo : 0), m.local.get(limit, b.i64)));
+        checks.push(disjoint(first.dst, next.dst, halo));
+        for (const src of new Set(first.sources)) {
+            if (src !== first.dst) {
+                checks.push(m.i32.or(m.i32.eq(get(first.dst), get(src)), disjoint(first.dst, src)));
+                checks.push(disjoint(src, next.dst));
+            }
+        }
+        const guard = m.if(m.i32.ge_u(get(first.blocks), c(minBlocks)), m.block(null, [
+            m.local.set(span, m.i64.shl(wide(first.blocks), m.i64.const(4))),
+            m.local.set(limit, m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16))),
+            checks.reduce((a, d) => m.i32.and(a, d)),
+        ], b.i32), c(0));
+        const substitute = new SubstituteLoad(m);
+        const produce = (offset, value) => {
+            const x = substitute.replace(first.value, first.sources.map(src => m.v128.load(offset, 1, addr(src))));
+            return m.v128.store(offset, 1, addr(first.dst), value === undefined ? x : m.local.tee(value, x, b.v128));
+        };
+        const loadWindow = (position) => next.loads.map(load => m.v128.load(position + load.offset, 1, addr(first.dst)));
+        const consume = (position, input) => m.v128.store(position, 1, addr(next.dst), substitute.replace(next.value, input));
+        const step = (i) => {
+            const offset = 16 * i;
+            const [current, lookahead] = i & 1 ? [vectors[1], vectors[0]] : vectors;
+            return [produce(offset + 16, lookahead), consume(offset, registers ? next.loads.map(load => load.offset ? m.i8x16.shuffle(vec(current), vec(lookahead), Array.from({ length: 16 }, (_, j) => j + load.offset)) : vec(current)) : loadWindow(offset))];
+        };
+        const run = (group) => {
+            const label = first.label + "-as-simd-forward-window-" + group;
+            return m.loop(label, m.if(m.i32.ge_u(get(remaining), c(group)), m.block(null, [
+                ...Array.from({ length: group }, (_, i) => step(i)).flat(),
+                ...(registers && group === 1 ? [m.local.set(vectors[0], vec(vectors[1]))] : []),
+                ...[...cursors.values()].map(cursor => m.local.set(cursor, m.i32.add(get(cursor), c(group * 16)))),
+                m.local.set(remaining, m.i32.sub(get(remaining), c(group))),
+                m.br(label),
+            ])));
+        };
+        const { indices, offsets } = loopLocals([first, next]);
+        return m.if(guard, m.block(null, [
+            ...[...cursors].map(([base, cursor]) => m.local.set(cursor, get(base))),
+            m.local.set(remaining, m.i32.sub(get(first.blocks), c(1))),
+            produce(0, vectors[0]),
+            ...(width > 1 ? [run(width)] : []),
+            run(1),
+            consume(0, loadWindow(0)),
+            ...[...indices].map(index => m.local.set(index, get(first.blocks))),
+            ...[...offsets].map(offset => m.local.set(offset, m.i32.shl(m.i32.sub(get(first.blocks), c(1)), c(4)))),
+        ]), m.block(null, original));
     }
     runtimeOutputs(children, start, engine, first = mapLoop(children[start], children[start + 1], undefined, true)) {
         if (!first || first.temporaries.size || sharedWordMap(first.value, true))

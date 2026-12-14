@@ -30,8 +30,10 @@ export declare class VectorMapFusion extends ExpressionRewriter {
     private readonly forwardWords;
     private readonly forwardWordLayout?;
     private readonly tuneForwardWords;
+    private readonly forwardWindow?;
     constructor(module: b.Module, speedBuild?: boolean);
     protected rewrite(expr: number, maximumJoin?: number): number;
+    private fuseWindow;
     private runtimeOutputs;
     private selectWordSchedule;
     private forwardedStatistics;
