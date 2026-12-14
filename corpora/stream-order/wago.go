@@ -180,6 +180,9 @@ func main() {
 		case "flac-pack-crc-copy":
 			profiles = []string{"control", "hand"}
 			kernels = []string{"encodePackedFrame"}
+		case "flac-pack-crc-copy-schedule":
+			profiles = []string{"control", "simd", "words", "late"}
+			kernels = []string{"encodePackedFrame"}
 		case "flac-word-reduce":
 			profiles = []string{"simd", "control", "auto", "crc"}
 			kernels = []string{"encodePackedFrame"}

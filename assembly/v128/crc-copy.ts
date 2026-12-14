@@ -7,12 +7,20 @@
   return reduce(v128.xor(word, v128.xor(i32x4.shl(state, 4), i32x4.shl(state, 1))));
 }
 
-@inline function copyWords(src: usize, dst: usize): v128 {
-  const raw = v128.load(src);
+@inline function storeSwapped(dst: usize, raw: v128): void {
   v128.store(dst, i8x16.shuffle(raw, raw, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14));
+}
+
+@inline function rotateSamples(raw: v128): v128 {
   // The CRC reads 32-bit words in big-endian order. Reversing the four
   // stored bytes locally just exchanges the two original samples.
   return i8x16.shuffle(raw, raw, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13);
+}
+
+@inline function copyWords(src: usize, dst: usize): v128 {
+  const raw = v128.load(src);
+  storeSwapped(dst, raw);
+  return rotateSamples(raw);
 }
 
 @inline function reduce15(x: u32): u32 {
@@ -26,7 +34,7 @@
 
 // The caller proves valid, disjoint spans, at least one full group,
 // and that the CRC table still uses polynomial 0x8005.
-export function copyCrc16(src: usize, dst: usize, count: u32, seed: u16, table: usize): u16 {
+export function copyCrc16<Late = i32>(src: usize, dst: usize, count: u32, seed: u16, table: usize): u16 {
   // Mix the initial CRC into the first two bytes of the first word.
   let a = v128.xor(copyWords(src, dst), i32x4.replace_lane(i32x4.splat(0), 0, u32(seed) << 16));
   let b = copyWords(src + 16, dst + 16);
@@ -37,10 +45,20 @@ export function copyCrc16(src: usize, dst: usize, count: u32, seed: u16, table: 
   dst += 32;
   count -= 16;
   while (count >= 16) {
-    const x = copyWords(src, dst), y = copyWords(src + 16, dst + 16);
-    parity = v128.xor(parity, v128.xor(x, y));
-    a = update(a, x);
-    b = update(b, y);
+    if (isBoolean<Late>()) {
+      const first = v128.load(src), second = v128.load(src, 16);
+      const x = rotateSamples(first), y = rotateSamples(second);
+      parity = v128.xor(parity, v128.xor(x, y));
+      a = update(a, x);
+      b = update(b, y);
+      storeSwapped(dst, first);
+      storeSwapped(dst + 16, second);
+    } else {
+      const x = copyWords(src, dst), y = copyWords(src + 16, dst + 16);
+      parity = v128.xor(parity, v128.xor(x, y));
+      a = update(a, x);
+      b = update(b, y);
+    }
     src += 32;
     dst += 32;
     count -= 16;

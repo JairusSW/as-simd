@@ -102,8 +102,8 @@ export default class AsSimdTransform extends Transform {
             (options.globalAliases.size === 1 && options.globalAliases.get("HAND") === "0");
         const flacCopy = process.env["AS_SIMD_FLAC_COPY_CRC"] ?? (armJs ? "1" : "0");
         if (serialMemory && options.hasFeature(16) && flacAliases && speedProfile &&
-            flacCopy === "1")
-            fuseFlacCopyCrc(parser);
+            (flacCopy === "1" || flacCopy === "words" || flacCopy === "late"))
+            fuseFlacCopyCrc(parser, flacCopy);
         if (privateMemory && speedProfile && process.env["AS_SIMD_XJB_DECIMAL_CARRY"] === "1" &&
             specializeXjbDecimalCarry(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] specialized the final xjb-as decimal digit");

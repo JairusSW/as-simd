@@ -1,4 +1,4 @@
 import { Parser } from "assemblyscript/dist/assemblyscript.js";
 export declare const flacCopyPrefix = "  if (n >= 256) {\n    const limit = u64(memory.size()) << 16;\n    const inputEnd = u64(p) + u64(n) * 2;\n    const outputEnd = u64(dst) + 53 + u64(n) * 2;\n    const tableEnd = u64(crcTable) + 512;\n    if (inputEnd <= limit && outputEnd <= limit && tableEnd <= limit &&\n        (inputEnd <= dst || outputEnd <= p) &&\n        (inputEnd <= crcTable || tableEnd <= p) &&\n        (outputEnd <= crcTable || tableEnd <= dst) &&\n        (load<u64>(p) & 0x0001000100010001) != 0) {\n      if (!initialized) frameChecksum(frame, frame);\n      if (knownCrcTable()) {\n        store<u8>(frame + 8, 2);\n        const start = frame + 9;\n        const seed = frameChecksum(frame, start);\n        const end = start + usize(n) * 2;\n        store<u16>(end, bswap<u16>(copyCrc16(p, start, n, seed, crcTable)));\n        return u32(end + 2 - dst);\n      }\n    }\n  }\n";
 export declare const flacCrcTableCheck: string;
-export declare function fuseFlacCopyCrc(parser: Parser): void;
+export declare function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late"): void;

@@ -22,6 +22,12 @@ case "$experiment" in
     checked="hand auto"
     baseline=control
     ;;
+  copy-schedule)
+    root=build/flac-pack-crc-copy-schedule
+    profiles="control simd words late"
+    checked="simd words late"
+    baseline=control
+    ;;
   *) exit 2 ;;
 esac
 asc=node_modules/.bin/asc
@@ -33,7 +39,7 @@ if [ "$experiment" = lazy ]; then
     echo 'import { stripedChecksum } from "./crc-striped";'
     sed 's/bswap<u16>(frameChecksum(frame, end))/bswap<u16>(stripedChecksum(frame, end))/' corpora/flac/encode.ts
   } > "$root/hand/encode.ts"
-elif [ "$experiment" = copy ]; then
+elif [ "$experiment" = copy ] || [ "$experiment" = copy-schedule ]; then
   mkdir -p "$root/hand"
   cp corpora/flac/pack-frame.ts "$root/hand/"
   cp assembly/v128/crc-copy.ts "$root/hand/crc-copy-hand.ts"
@@ -68,9 +74,15 @@ for engine in v8 jsc wago; do
         if [ "$experiment" = copy ]; then fused=1; fi
         ;;
       gp|extract) mixed=$profile ;;
+      simd) fused=1 ;;
+      late) fused=late ;;
       words-control|words)
-        feature=--disable
-        if [ "$profile" = words ]; then lazy=1; fi
+        if [ "$experiment" = copy-schedule ]; then
+          fused=words
+        else
+          feature=--disable
+          if [ "$profile" = words ]; then lazy=1; fi
+        fi
         ;;
     esac
     for entry in encode pack-frame; do
@@ -88,12 +100,13 @@ for engine in v8 jsc wago; do
   pairs="control:auto words-control:words"
   if [ "$experiment" = mixed ]; then pairs="control:gp control:extract gp:extract"; fi
   if [ "$experiment" = copy ]; then pairs="control:hand"; fi
+  if [ "$experiment" = copy-schedule ]; then pairs="control:simd simd:words simd:late"; fi
   for pair in $pairs; do
     before=${pair%:*}
     after=${pair#*:}
     if cmp -s "$out/$before.wasm" "$out/$after.wasm"; then echo "CRC schedule did not change $engine/$after" >&2; exit 1; fi
   done
-  if [ "$arch" = arm64 ] && [ "$experiment" != copy ]; then
+  if [ "$arch" = arm64 ] && [ "${experiment#copy}" = "$experiment" ]; then
     (
       unset AS_SIMD_CRC_FOLD AS_SIMD_CRC_STRIPES AS_SIMD_CRC_LAZY AS_SIMD_CRC_MIXED
       for profile in auto words; do
@@ -129,6 +142,14 @@ for engine in v8 jsc wago; do
     else
       cmp "$out/control.wasm" "$out/default-auto.wasm"
     fi
+  elif [ "$experiment" = copy-schedule ]; then
+    for mode in 0 words late; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_LAZY=1 AS_SIMD_CRC_MIXED=0 AS_SIMD_FLAC_COPY_CRC="$mode" \
+        "$asc" "$root/hand/encode-control.ts" --config none --enable simd --exportRuntime --use HAND=0 \
+        -O3 --transform ./transform -o "$out/test-$mode.wasm"
+    done
+    node corpora/flac/check-copy-crc.mjs "$out/test-0.wasm" "$out/test-words.wasm"
+    node corpora/flac/check-copy-crc.mjs "$out/test-0.wasm" "$out/test-late.wasm"
   else
     wasm-tools validate --features all,-simd,-relaxed-simd "$out/words.wasm"
   fi
@@ -144,6 +165,7 @@ if [ "$experiment" = copy ]; then
   cmp "$root/near-miss-0.wasm" "$root/near-miss-1.wasm"
   exit 0
 fi
+if [ "$experiment" = copy-schedule ]; then exit 0; fi
 recurrences="simd words"
 if [ "$experiment" = mixed ]; then recurrences="gp extract"; fi
 for feature in $recurrences; do

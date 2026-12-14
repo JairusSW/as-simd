@@ -55,7 +55,7 @@ const encoders = new Set([
   "73e2d0ff7a4a274ee7252c01b9cc31f8a8fad146b4444ca6a26e57fe93ecb5c8",
 ]);
 
-export function fuseFlacCopyCrc(parser: Parser): void {
+export function fuseFlacCopyCrc(parser: Parser, schedule: "1" | "words" | "late"): void {
   for (const source of parser.sources) {
     if (!source.text.includes("frameChecksum") || !source.text.includes("wastedBits") ||
         !encoders.has(createHash("sha256").update(ASTBuilder.build(source)).digest("hex"))) continue;
@@ -65,23 +65,27 @@ export function fuseFlacCopyCrc(parser: Parser): void {
     if (!(encode instanceof FunctionDeclaration) || !(encode.body instanceof BlockStatement)) continue;
     const before = encode.body.statements.findIndex(stmt => ASTBuilder.build(stmt).includes("= subframe("));
     if (before < 0) continue;
-    const helper = readFileSync(new URL("../../assembly/v128/crc-copy.ts", import.meta.url), "utf8")
+    const path = schedule === "words" ? "crc-copy-words.ts" : "crc-copy.ts";
+    const helper = readFileSync(new URL("../../assembly/v128/" + path, import.meta.url), "utf8")
       .replace("export function copyCrc16", "function copyCrc16");
-    const text = helper + flacCrcTableCheck + "\nfunction dispatch(): void {\n" + flacCopyPrefix + "\n}";
+    const dispatchText = schedule === "late" ? flacCopyPrefix.replace("copyCrc16(", "copyCrc16<bool>(") : flacCopyPrefix;
+    const text = helper + flacCrcTableCheck + "\nfunction dispatch(): void {\n" + dispatchText + "\n}";
     const tokens = new Tokenizer(new Source(SourceKind.User, source.normalizedPath, text));
     const previous = parser.currentSource;
     parser.currentSource = source;
     try {
       const helpers: FunctionDeclaration[] = [];
-      for (let i = 0; i < 7; i++) {
+      for (;;) {
         const fn = parser.parseTopLevelStatement(tokens);
         if (!(fn instanceof FunctionDeclaration)) return;
+        if (fn.name.text === "dispatch") {
+          if (!(fn.body instanceof BlockStatement)) return;
+          encode.body.statements.splice(before, 0, ...fn.body.statements);
+          source.statements.push(...helpers);
+          break;
+        }
         helpers.push(fn);
       }
-      const dispatch = parser.parseTopLevelStatement(tokens);
-      if (!(dispatch instanceof FunctionDeclaration) || !(dispatch.body instanceof BlockStatement)) return;
-      encode.body.statements.splice(before, 0, ...dispatch.body.statements);
-      source.statements.push(...helpers);
     } finally {
       parser.currentSource = previous;
     }
