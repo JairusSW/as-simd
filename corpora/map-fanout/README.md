@@ -1272,6 +1272,10 @@ Install `wasm-tools` to check the SIMD-free binary. Set `WAGO_STREAM_RUNNER`
 to the [pinned Wago stream runner](../stream-order/README.md#reproduce).
 The preview workload treats the deterministic input as packed readings.
 
+The packed-output corpus also covers FP32-to-PCM16 and FP32-to-byte
+quantization followed by a fingerprint of the narrowed values.
+[Packed fingerprint results and reproduction](packed-fingerprint.md).
+
 #### Packing the SIMD-free preview
 
 Named 64-bit constants can now feed splats in a portable helper. The
