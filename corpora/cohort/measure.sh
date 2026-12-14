@@ -18,6 +18,11 @@ mkdir -p "$out"
 sizes="$*"
 round_bytes=${AS_SIMD_COHORT_ROUND_BYTES:-33554432}
 swar_round_bytes=${AS_SIMD_COHORT_SWAR_ROUND_BYTES:-$round_bytes}
+direct_swar=${AS_SIMD_COHORT_DIRECT_SWAR:-0}
+if [ "$direct_swar" = 1 ]; then
+  test "${AS_SIMD_COHORT_SWAR:-0}" = 1
+  test "${AS_SIMD_COHORT_SWAR_ONLY:-0}" = 0
+fi
 optimized=$engine
 if [ "${AS_SIMD_COHORT_PORTABLE:-0}" = 1 ]; then optimized=portable; fi
 for size in $sizes; do
@@ -29,11 +34,16 @@ for size in $sizes; do
     fi
     profiles="plain hand"
     if [ "${AS_SIMD_COHORT_SWAR:-0}" = 1 ]; then profiles="$profiles polyfill swar"; fi
+    if [ "$direct_swar" = 1 ]; then profiles="$profiles swar-plain swar-hand"; fi
     if [ "${AS_SIMD_COHORT_SWAR_ONLY:-0}" = 1 ]; then profiles=swar; fi
     for profile in $profiles; do
       work=$round_bytes
       case "$profile" in
         swar) set -- "$root/polyfill.wasm" "$root/swar-$optimized.wasm"; work=$swar_round_bytes ;;
+        swar-plain|swar-hand)
+          set -- "$root/${profile#swar-}.wasm" "$root/swar-$optimized.wasm"
+          work=$swar_round_bytes
+          ;;
         *) set -- "$root/$profile.wasm" "$root/$optimized.wasm";;
       esac
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi

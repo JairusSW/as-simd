@@ -28,6 +28,8 @@ assert.ok(swarSetting === undefined || swarSetting === "0" || swarSetting === "1
   "AS_SIMD_COHORT_SWAR must be 0 or 1");
 const includeSwar = swarOnly ||
   (swarSetting === undefined ? manifest.sha256.polyfill !== undefined : swarSetting === "1");
+const directSwar = process.env.AS_SIMD_COHORT_DIRECT_SWAR === "1";
+assert.ok(!directSwar || includeSwar && !swarOnly, "direct SWAR comparisons require native and SIMD-free profiles");
 if (includeSwar) assert.ok(manifest.sha256.polyfill && manifest.sha256[swar],
   "rebuild with AS_SIMD_COHORT_SWAR=1 to verify the SIMD-free profiles");
 if (includeSwar) profiles.push("polyfill", swar);
@@ -95,22 +97,25 @@ for (const sizeText of stocks) {
       return { name, plain: rates.plain, hand: rates.hand, automatic: rates[optimized],
         vsPlain: rates[optimized] / rates.plain, vsHand: rates[optimized] / rates.hand,
         ...(includeSwar ? { polyfill: rates.polyfill, swar: rates[swar],
-          vsPolyfill: rates[optimized] / rates.polyfill, swarVsPolyfill: rates[swar] / rates.polyfill } : {}) };
+          vsPolyfill: rates[optimized] / rates.polyfill, swarVsPolyfill: rates[swar] / rates.polyfill } : {}),
+        ...(directSwar ? { swarVsPlain: rates[swar] / rates.plain, swarVsHand: rates[swar] / rates.hand } : {}) };
     });
   } else {
     const pairs = swarOnly ? ["swar"] : includeSwar ? ["plain", "hand", "polyfill", "swar"] : ["plain", "hand"];
+    if (directSwar) pairs.push("swar-plain", "swar-hand");
+    const swarPair = profile => profile === "swar" || profile.startsWith("swar-");
     const comparisons = Object.fromEntries(pairs.map(profile => [
       profile, orders.map((order, i) => {
         const rows = read([engine, profile, order, size].join("-"));
         assert.deepEqual(rows.map(row => row.name).sort(), names.toSorted());
-        const hashes = profile === "swar" ? [manifest.sha256.polyfill, manifest.sha256[swar]] :
-          [manifest.sha256[profile], manifest.sha256[optimized]];
+        const baseline = profile === "swar" ? "polyfill" : swarPair(profile) ? profile.slice(5) : profile;
+        const hashes = [manifest.sha256[baseline], manifest.sha256[swarPair(profile) ? swar : optimized]];
         return new Map(rows.map(row => {
           assert.equal(row.arch, arch);
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
           assert.equal(row.inputSha256, inputSha256);
           assert.equal(row.length, size);
-          assert.equal(row.callsPerRound, profile === "swar" ? swarCalls : calls);
+          assert.equal(row.callsPerRound, swarPair(profile) ? swarCalls : calls);
           assert.deepEqual(row.bufferPhases, phase === undefined ? undefined : [phase, phase]);
           assert.equal(row.outputPhases, undefined);
           assert.deepEqual(row.moduleSha256, i ? hashes.toReversed() : hashes);
@@ -121,7 +126,7 @@ for (const sizeText of stocks) {
     ]));
     const pair = (profile, name) => {
       const [a, b] = comparisons[profile].map(run => run.get(name));
-      return [0, 1].map(i => throughput(a[i], b[i], 1000, profile === "swar" ? swarCalls : calls));
+      return [0, 1].map(i => throughput(a[i], b[i], 1000, swarPair(profile) ? swarCalls : calls));
     };
     kernels = names.map(name => {
       if (swarOnly) {
@@ -134,17 +139,25 @@ for (const sizeText of stocks) {
       if (!includeSwar) return fields;
       const [polyfill, simdControl] = pair("polyfill", name);
       const [swarControl, tunedSwar] = pair("swar", name);
-      return { ...fields, polyfill, swar: tunedSwar, vsPolyfill: simdControl / polyfill, swarVsPolyfill: tunedSwar / swarControl };
+      const swarFields = { ...fields, polyfill, swar: tunedSwar, vsPolyfill: simdControl / polyfill,
+        swarVsPolyfill: tunedSwar / swarControl };
+      if (!directSwar) return swarFields;
+      const [swarPlainControl, swarPairedPlain] = pair("swar-plain", name);
+      const [swarHandControl, swarPairedHand] = pair("swar-hand", name);
+      return { ...swarFields, swarPairedPlain, swarPairedHand, swarVsPlain: swarPairedPlain / swarPlainControl,
+        swarVsHand: swarPairedHand / swarHandControl };
     });
   }
   const keys = swarOnly ? ["polyfill", "swar", "swarVsPolyfill"] : ["plain", "hand", "automatic", "vsPlain", "vsHand"];
   if (includeSwar && !swarOnly) keys.push("polyfill", "swar", "vsPolyfill", "swarVsPolyfill");
+  if (directSwar) keys.push("swarVsPlain", "swarVsHand");
   const summary = Object.fromEntries(keys
     .map(key => [key, geo(kernels.map(row => row[key]))]));
   console.log(JSON.stringify({
     arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase,
     deployment: portable ? "portable" : undefined,
     swarOnly: swarOnly || undefined,
+    directSwar: directSwar || undefined,
     roundBytes: process.env.AS_SIMD_COHORT_ROUND_BYTES === undefined ? undefined : roundBytes,
     swarRoundBytes: swarRoundText === undefined ? undefined : swarRoundBytes,
     summary: { ...summary,
@@ -152,7 +165,9 @@ for (const sizeText of stocks) {
         at130: kernels.filter(row => row.vsPlain >= 1.3).length,
         at150: kernels.filter(row => row.vsPlain >= 1.5).length,
         atHand: kernels.filter(row => row.vsHand >= 1).length,
-      } : {}) },
+      } : {}),
+      ...(directSwar ? { swarAt150: kernels.filter(row => row.swarVsPlain >= 1.5).length,
+        swarAtHand: kernels.filter(row => row.swarVsHand >= 1).length } : {}) },
     kernels,
   }));
 }
