@@ -95,6 +95,29 @@ function combine(op: string, values: string[]): string {
   }
 }
 
+type LanePredicate =
+  | { relation: string; type: string; operands: Expression[] }
+  | { operation: string; children: LanePredicate[] };
+
+function counterPredicate(
+  expr: Expression, width: string, lane: (call: CallExpression) => readonly [string, number, string?] | undefined,
+  depth = 3,
+): LanePredicate | undefined {
+  if (!(expr instanceof CallExpression)) return;
+  const compare = /^(eq|ne|lt|le|gt|ge)<([iu])(8|16|32)>$/.exec(lane(expr)?.[0] ?? "");
+  if (compare && compare[3] === width && expr.args.length === 2)
+    return { relation: compare[1], type: compare[2] + width, operands: expr.args };
+  const op = operation(expr);
+  if (!depth || !op || !["and", "or", "xor", "andnot", "not"].includes(op) || operations.get(op) !== expr.args.length) return;
+  const children: LanePredicate[] = [];
+  for (const arg of expr.args) {
+    const child = counterPredicate(arg, width, lane, depth - 1);
+    if (!child) return;
+    children.push(child);
+  }
+  return { operation: op, children };
+}
+
 function operation(expr: Expression): string | undefined {
   if (!(expr instanceof CallExpression) || expr.typeArguments?.length) return;
   const property = expr.expression;
@@ -806,6 +829,7 @@ export function lowerWordExpressions(
   const laneAlgebra = process.env["AS_SIMD_WORD_LANE_ALGEBRA"] ?? (speedBuild ? "1" : "0");
   const packedCore = laneAlgebra === "1" || laneAlgebra === "core";
   const packedComparisons = laneAlgebra === "1" || laneAlgebra === "compare";
+  const predicateCounters = speedBuild && !observableScratch && process.env["AS_SIMD_WORD_PREDICATE_COUNTERS"] === "1";
   const packedPairwiseSums = (process.env["AS_SIMD_WORD_PAIRWISE_SUMS"] ??
     (speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined)) === "1";
   const uniformExtrema = process.env["AS_SIMD_WORD_UNIFORM_EXTREMA"] === "1";
@@ -1319,6 +1343,41 @@ export function lowerWordExpressions(
         if (word && !keepFloat) floats?.pack(word);
         return word;
       };
+      const emitPredicate = (predicate: LanePredicate, width: string, bindings?: ReadonlyMap<string, string>): string | undefined => {
+        if (--helperBudget < 0) return;
+        let words: string[];
+        let render: (parts: string[]) => string;
+        if ("operation" in predicate) {
+          const children = predicate.children.map(child => emitPredicate(child, width, bindings));
+          if (children.some(child => child === undefined)) return;
+          words = children as string[];
+          const op = predicate.operation;
+          render = parts => op === "not" ? `${parts[0]} ^ ${packedLiteral(2 ** (Number(width) - 1), Number(width))}` : combine(op, parts);
+        } else {
+          const [a, b] = predicate.operands;
+          const first = match(a, bindings), second = first && match(b, bindings);
+          if (!first || !second) return;
+          const { relation, type } = predicate;
+          const swap = relation === "gt" || relation === "le";
+          const equal = relation === "eq" || relation === "ne";
+          const invert = relation === "ne" || relation === "le" || relation === "ge" ? "bool" : "i32";
+          const leftBound = !equal && literalSplat(a, width);
+          if (leftBound || !equal && literalSplat(b, width)) {
+            words = leftBound ? [second, first] : [first, second];
+            const reverse = leftBound === swap ? "bool" : "i32";
+            render = parts => `${prefix}.uniformPredicateFlags<${type}, ${reverse}, ${invert}>(${parts.join(", ")})`;
+          } else {
+            words = swap ? [second, first] : [first, second];
+            const method = equal ? "equalLaneFlags" : "lessLaneFlagsForCounter";
+            render = parts => `${prefix}.${method}<${type}, ${invert}>(${parts.join(", ")})`;
+          }
+        }
+        const name = "w" + steps.length;
+        const word = (half: string) => render(words.map(value => value + half));
+        steps.push(`const ${name}lo = ${word("lo")}; const ${name}hi = ${word("hi")};`);
+        vectorOps++;
+        return name;
+      };
       const emit = (expr: Expression, bindings?: ReadonlyMap<string, string>): string | undefined => {
         if ((bindings ? --helperBudget : --budget) < 0) return;
         if (bindings && expr instanceof IdentifierExpression) return bindings.get(expr.text);
@@ -1525,6 +1584,27 @@ export function lowerWordExpressions(
           if (!lane) return;
           const [method, arity, scalar] = lane;
           if (arity !== expr.args.length) return;
+          const counter = predicateCounters && /^(add|sub)<[iu](8|16|32)>$/.exec(method);
+          if (counter) {
+            const [left, right] = expr.args;
+            const width = counter[2];
+            const increment = counter[1] === "sub";
+            const rightPredicate = counterPredicate(right, width, laneCall);
+            const leftPredicate = !rightPredicate && !increment && counterPredicate(left, width, laneCall);
+            if (leftPredicate || rightPredicate) {
+              // The predicate's leaves and the counter still evaluate in source order.
+              const first = leftPredicate ? emitPredicate(leftPredicate, width, bindings) : match(left, bindings);
+              const second = first && (rightPredicate ? emitPredicate(rightPredicate, width, bindings) : match(right, bindings));
+              if (!first || !second) return;
+              const value = leftPredicate ? second : first;
+              const flags = leftPredicate ? first : second;
+              const name = "w" + steps.length;
+              floats?.publish();
+              steps.push(`const ${name}lo = ${prefix}.accumulateLaneFlags<u${width}, ${increment ? "bool" : "i32"}>` +
+                `(${value}lo, ${value}hi, ${flags}lo, ${flags}hi); const ${name}hi = ${prefix}.lane.take_hi();`);
+              return name;
+            }
+          }
           if (method === "swizzle" && !bindings && injected.includes("i8x16") && !seen.has("i8x16") &&
               process.env["AS_SIMD_WORD_NIBBLE_LOOKUP"] !== "0") {
             const [table, indices] = expr.args;

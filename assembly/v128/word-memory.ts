@@ -468,11 +468,15 @@ export namespace FloatOps {
   return (isBoolean<LowBound>() ? value | sum : value & sum) & top;
 }
 
-@inline function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
+@inline function uniformGreaterFlags<T, Reverse>(x: u64, bound: u64): u64 {
   const top = laneTop<T>();
   if (isSigned<T>()) { x ^= top; bound ^= top; }
   if (isBoolean<Reverse>()) { x = ~x; bound = ~bound; }
-  const result = expandLaneFlags<T>(unsignedGreaterFlags(x, bound, top));
+  return unsignedGreaterFlags(x, bound, top);
+}
+
+@inline function greaterThanUniformWord<T, Reverse, Invert>(x: u64, bound: u64): u64 {
+  const result = expandLaneFlags<T>(uniformGreaterFlags<T, Reverse>(x, bound));
   return isBoolean<Invert>() ? ~result : result;
 }
 
@@ -528,6 +532,38 @@ export namespace FloatOps {
 
 @inline function zeroLaneFlags(value: u64, top: u64): u64 {
   return ~(((value & ~top) + ~top) | value) & top;
+}
+
+@inline export function equalLaneFlags<T, Invert>(a: u64, b: u64): u64 {
+  const top = laneTop<T>();
+  const equal = zeroLaneFlags(a ^ b, top);
+  return isBoolean<Invert>() ? equal ^ top : equal;
+}
+
+@inline export function lessLaneFlagsForCounter<T, Invert>(a: u64, b: u64): u64 {
+  const top = laneTop<T>();
+  const different = a ^ b;
+  const difference = (a | top) - (b & ~top);
+  const less = ((different & (isSigned<T>() ? a : b)) | (~different & ~difference)) & top;
+  return isBoolean<Invert>() ? less ^ top : less;
+}
+
+@inline export function uniformPredicateFlags<T, Reverse, Invert>(x: u64, bound: u64): u64 {
+  const flags = uniformGreaterFlags<T, Reverse>(x, bound);
+  return isBoolean<Invert>() ? flags ^ laneTop<T>() : flags;
+}
+
+@inline function applyLaneFlags<T, Increment>(value: u64, flags: u64): u64 {
+  const top = laneTop<T>();
+  const ones = flags >> (sizeof<T>() * 8 - 1);
+  // Adding to a cleared top bit or subtracting from a set one keeps
+  // each carry or borrow within its lane. Restore the original top bit.
+  return isBoolean<Increment>() ? ((value & ~top) + ones) ^ (value & top)
+    : ((value | top) - ones) ^ (~value & top);
+}
+
+@inline export function accumulateLaneFlags<T, Increment>(lo: u64, hi: u64, flagsLo: u64, flagsHi: u64): u64 {
+  return publishLanePair<T>(applyLaneFlags<T, Increment>(lo, flagsLo), applyLaneFlags<T, Increment>(hi, flagsHi));
 }
 
 @inline function q15Word(input: u64, gain: i32): u64 {
