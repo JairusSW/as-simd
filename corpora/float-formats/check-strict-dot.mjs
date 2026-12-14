@@ -41,6 +41,24 @@ for (const file of process.argv.slice(2)) {
         }
       }
     }
+    const left = base + 1, right = base + 1027;
+    const output = base + 3009;
+    const delta = type === 32 ? 2 ** -13 : 2 ** -27;
+    const large = type === 32 ? 2 ** 24 : 2 ** 53;
+    for (const [x, y] of [
+      [[-1, 1 + delta, 0, 0], [1, 1 - delta, 1, 1]],
+      [[large, 1, -large, 0], [1, 1, 1, 1]],
+    ]) {
+      for (let block = 0; block < 4; ++block) {
+        for (let lane = 0; lane < lanes; ++lane) {
+          const offset = 16 * block + width * lane;
+          write(left + offset, lane === 0 ? x[block] : 0, true);
+          write(right + offset, lane === 0 ? y[block] : 0, true);
+        }
+      }
+      dot(output, left, right, 4);
+      assert.equal(read(output, true), 0, `${file}: f${type} must preserve separate rounding and addition order`);
+    }
     const dst = base + 3009, end = data.byteLength;
     for (const blocks of [1, 2, 3, 4, 5]) {
       for (const address of [end - blocks * 16 + 1, 0xfffffff8]) {
