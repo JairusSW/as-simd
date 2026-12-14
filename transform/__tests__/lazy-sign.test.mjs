@@ -37,11 +37,33 @@ export function stop(src: usize, blocks: u32, dst: usize): i32 {
   store<i32>(dst, mask);
   return mask;
 }
+
+export function allEqual(a: usize, b: usize): bool {
+  return i8x16.bitmask(i16x8.eq(v128.load(a), v128.load(b))) == 0xffff;
+}
+
+export function anyBelow(a: usize, b: usize): bool {
+  return 0xff != i16x8.bitmask(i16x8.ge_u(v128.load(a), v128.load(b)));
+}
+
+export function mixedWidths(a: usize, b: usize): bool {
+  return i16x8.bitmask(i8x16.eq(v128.load(a), v128.load(b))) == 255;
+}
+
+export function rawFull(a: usize): bool {
+  return i16x8.bitmask(v128.load(a)) == 255;
+}
+
+export function floatsEqual(a: usize, b: usize): bool {
+  return i32x4.bitmask(f32x4.eq(v128.load(a), v128.load(b))) == 15;
+}
 `);
 
 async function build(profile, engine = "v8") {
   const file = `${dir}/${profile}-${engine}`;
   const env = { ...process.env, AS_SIMD_TARGET: "arm64", AS_SIMD_ENGINE: engine, AS_SIMD_GROUP_SCANS: "0" };
+  if (profile === "full") env.AS_SIMD_FULL_MASKS = "1";
+  else delete env.AS_SIMD_FULL_MASKS;
   if (profile === "default") delete env.AS_SIMD_FAST_SIGN_TESTS;
   else env.AS_SIMD_FAST_SIGN_TESTS = profile;
   execFileSync("node_modules/.bin/asc", [input, "--config", "none", "--enable", "simd", "-O3", "--transform", "./transform",
@@ -53,8 +75,8 @@ async function build(profile, engine = "v8") {
   return { api, base, wat: readFileSync(`${file}.wat`, "utf8") };
 }
 
-const [control, lazyIf, defaultV8, defaultJsc, defaultWago] = await Promise.all([
-  build("0"), build("lazy-if"), build("default"), build("default", "jsc"), build("default", "wago"),
+const [control, lazyIf, defaultV8, defaultJsc, defaultWago, full] = await Promise.all([
+  build("0"), build("lazy-if"), build("default"), build("default", "jsc"), build("default", "wago"), build("full"),
 ]);
 const body = ({ wat }, name) => new RegExp(`^ \\(func \\$\\S*/${name} [^]*?\\n \\)`, "m").exec(wat)?.[0] ?? "";
 assert.doesNotMatch(body(control, "conditional"), /v128\.any_true/);
@@ -64,8 +86,13 @@ assert.match(body(defaultV8, "stop"), /v128\.any_true[\s\S]*i8x16\.bitmask/);
 assert.match(body(defaultJsc, "stop"), /v128\.any_true[\s\S]*i8x16\.bitmask/);
 assert.doesNotMatch(body(defaultWago, "stop"), /v128\.any_true/);
 assert.doesNotMatch(body(defaultV8, "conditional"), /v128\.any_true/);
+assert.match(body(full, "allEqual"), /v128\.xor[\s\S]*v128\.any_true/);
+assert.match(body(full, "anyBelow"), /i16x8\.all_true/);
+assert.equal(body(full, "mixedWidths"), body(control, "mixedWidths"));
+assert.equal(body(full, "rawFull"), body(control, "rawFull"));
+assert.match(body(full, "floatsEqual"), /f32x4\.eq[\s\S]*i32x4\.all_true/);
 
-for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago]) {
+for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago, full]) {
   const bytes = new Uint8Array(api.memory.buffer);
   const data = new DataView(bytes.buffer);
   const src = base + 1, dst = base + 81;
@@ -83,5 +110,24 @@ for (const { api, base } of [control, lazyIf, defaultV8, defaultJsc, defaultWago
   data.setInt32(dst, 0x12345678, true);
   assert.throws(() => api.conditional(dst, bytes.length - 15), WebAssembly.RuntimeError);
   assert.equal(data.getInt32(dst, true), 0x12345678);
+  assert.throws(() => api.allEqual(src, bytes.length - 15), WebAssembly.RuntimeError);
+  bytes.fill(128, src, src + 32);
+  assert.equal(api.allEqual(src, src + 16), 1);
+  assert.equal(api.anyBelow(src, src + 16), 0);
+  assert.equal(api.rawFull(src), 1);
+  for (let i = 0; i < 16; i++) {
+    bytes[src + i] = 127;
+    assert.equal(api.allEqual(src, src + 16), 0);
+    assert.equal(api.anyBelow(src, src + 16), 1);
+    assert.equal(api.mixedWidths(src, src + 16), i % 2 ? 0 : 1);
+    assert.equal(api.rawFull(src), i % 2 ? 0 : 1);
+    bytes[src + i] = 128;
+  }
+  bytes.fill(0, src, src + 32);
+  data.setFloat32(src + 4, -0, true);
+  assert.equal(api.floatsEqual(src, src + 16), 1);
+  data.setUint32(src + 8, 0x7fc00001, true);
+  data.setUint32(src + 24, 0x7fc00001, true);
+  assert.equal(api.floatsEqual(src, src + 16), 0);
 }
-console.log("Lazy SIMD masks preserve hit and miss values, raw sign lanes, and trapping loads.");
+console.log("SIMD mask reductions preserve hit and miss values, lane widths, and trapping loads.");

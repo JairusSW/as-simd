@@ -19,7 +19,8 @@ const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
 const two = twoByteProfiles(process.argv);
 const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
-const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
+const fullMasks = process.argv.includes("--full-masks");
+const encodeOnly = fullMasks || bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
 const swarBmpHeading = process.argv.includes("--swar-bmp-heading");
@@ -41,7 +42,8 @@ else if (fields) names.push("Handwritten fields", "Automatic fields");
 else if (bmp) names.push("Handwritten BMP", "Automatic BMP");
 if (encodeMasks) names.push("Handwritten mask", "Automatic mask", "Mask with BMP");
 if (bmpGroups) names.push("Previous default", "BMP pairs", "BMP quads");
-if (encodeOnly && !bmp && !leading) names.push("SIMD code points", "SIMD direct");
+if (fullMasks) names.push("Full mask reduction");
+if (encodeOnly && !bmp && !leading && !fullMasks) names.push("SIMD code points", "SIMD direct");
 if (sampled) names.push("Resumed entry", "Sampled entry");
 else if (coldResume) names.push("Resumed entry", "Outlined surrogate branch");
 else if (resumed) names.push("Wrapped entry", "Resumed entry");
@@ -68,6 +70,7 @@ function read(engine, order) {
   const rows = contents.toString().trim().split("\n").map(JSON.parse);
   assert.equal(rows.length, names.length * fixtures.length * directions.length);
   assert.ok(rows.every(row => row.order === order && ["arm64", "x64"].includes(row.arch ?? row.nativeBackend)));
+  if (fullMasks) assert.ok(rows.every(row => row.profile === "full-masks"));
   if (supplementary) assert.ok(rows.every(row => row.profile === "supplementary"));
   if (gates) assert.ok(rows.every(row => row.profile === "decoder-gates"));
   if (scalar) assert.ok(rows.every(row => row.profile === (swarBmp ? "swar-bmp" : "scalar-transcode") && /^[a-f0-9]{64}$/.test(row.packedSwarSha256)));
@@ -87,9 +90,10 @@ const median = values => {
 const fixturesByDirection = new Map();
 for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
   const data = orders.map(order => read(engine, order));
-  if (swarBmp || hybrid || two || probes || leading) {
+  if (fullMasks || swarBmp || hybrid || two || probes || leading) {
     const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-    const files = swarBmp ? { stockSha256: "stock", optimizedSha256: "scalar-control", packedSwarSha256: "scalar-packed",
+    const files = fullMasks ? { stockSha256: "full-mask-stock", optimizedSha256: `full-mask-0-${engine}`,
+      fullMaskSha256: `full-mask-1-${engine}` } : swarBmp ? { stockSha256: "stock", optimizedSha256: "scalar-control", packedSwarSha256: "scalar-packed",
       packedBmpSha256: "scalar-bmp", ...(swarBmpEntry && { packedBmpEntrySha256: "scalar-bmp-entry" }),
       ...(swarBmpHeading && { packedBmpHeadingSha256: "scalar-bmp-heading" }) } :
       leading ? { stockSha256: "stock", optimizedSha256: `leading-default-${engine}` } :
@@ -137,7 +141,7 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
         assert.equal(matching.length, 1);
         const [row] = matching;
         assert.equal(row.engine, runtime);
-        for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "pointsSha256", "directSha256", "entrySha256", "halfwordSha256",
+        for (const key of ["arch", "profile", "inputSha256", "stockSha256", "optimizedSha256", "fullMaskSha256", "pointsSha256", "directSha256", "entrySha256", "halfwordSha256",
           "groupSha256", "packedSwarSha256", "packedBmpSha256", "packedBmpEntrySha256", "packedBmpHeadingSha256", "hybridSha256", "hybridMultiplySha256", "nativeSha256", "nativeBackend", "bytes", "count"])
           assert.equal(row[key], reference[key]);
         assert.deepEqual(row.gateSha256, reference.gateSha256);

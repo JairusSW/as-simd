@@ -36,6 +36,22 @@ if [ "$mode" = native ]; then
 fi
 cd "$out"
 asc="$root/node_modules/.bin/asc"
+if [ "${AS_SIMD_UTF_NATIVE_CANDIDATES:-0}" = full-masks ]; then
+  cp "$root/corpora/utf-as/native-simdutf/full-mask-entry.ts" .
+  "$asc" full-mask-entry.ts --config none -O3 --enable simd --exportRuntime -o full-mask-stock.wasm
+  for engine in $engines; do
+    for mask in 0 1; do
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_FULL_MASKS="$mask" \
+        "$asc" full-mask-entry.ts --config none -O3 --enable simd --exportRuntime --transform as-simd \
+        -o "full-mask-$mask-$engine.wasm"
+    done
+    if cmp -s "full-mask-0-$engine.wasm" "full-mask-1-$engine.wasm"; then
+      echo "Expected full mask reduction to change the $target/$engine encoder" >&2
+      exit 1
+    fi
+  done
+  exit 0
+fi
 "$asc" batch.ts --config none -O3 --enable simd --exportRuntime -o stock.wasm
 for engine in $engines; do
   leading=""

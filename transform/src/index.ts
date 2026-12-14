@@ -43,7 +43,7 @@ import { localizeWordScratch, privatizeWordScratch } from "./word-scratch.js";
 import { lowerUtfValidatorWords, mergeUtfValidatorChunks, shareUtfValidatorNibbles, utfWordSchedule } from "./utf-validator.js";
 import { tunedAsciiRuns, tunedX64Validator } from "./ascii-runs.js";
 import { GuardedTransitions } from "./guarded-transitions.js";
-import { SignTests } from "./threshold-reduction.js";
+import { FullMaskTests, SignTests } from "./threshold-reduction.js";
 import { initializeVectorDefaults, injectPortableVectors } from "./v128.js";
 import {
   insertJSONEscapeCopyIntrinsic,
@@ -618,6 +618,11 @@ export default class AsSimdTransform extends Transform {
           for (const fn of textFunctions) signs.runFunction(fn);
           signRewrites += signs.rewrites;
         }
+      }
+      if (process.env["AS_SIMD_FULL_MASKS"] === "1") {
+        const masks = new FullMaskTests(module);
+        masks.run();
+        signRewrites += masks.rewrites;
       }
     }
     let constants = 0;

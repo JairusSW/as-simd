@@ -348,6 +348,38 @@ samples can be extracted in place of the timing step. Set
 `AS_SIMD_UTF_ENCODE_PROBES=0` to restore the earlier check, `lazy`
 to select the delayed mask, or `reuse` to try ASCII mask reuse.
 
+### Full masks in the public UTF-8 encoder
+
+The public `UTF8.encodeUnsafe` surrogate-pair loop compares each UTF-16
+lane with its expected surrogate class. It only uses the resulting mask to
+check whether every lane matched. `AS_SIMD_FULL_MASKS=1` replaces an integer
+equality mask followed by this full-mask check with a vector XOR and
+`v128.any_true`. Other proven predicate vectors use the corresponding
+lane `all_true` instruction. A byte predicate sampled only once per
+halfword does not satisfy the rewrite's width check.
+
+The corpus calls the public encoder directly and compares all output
+bytes with the same expected UTF-8 on all three engines. It builds stock
+utf-as, the current transform, and the transform with mask reduction from
+the same AssemblyScript source and compiler settings. The JavaScript check
+also covers every supplementary code point and BMP characters interrupting
+surrogate runs at each pair position in and around a full SIMD group.
+
+```sh
+npm run build:transform
+root=build/utf-as-v-simdutf
+AS_SIMD_UTF_NATIVE_CANDIDATES=full-masks sh corpora/utf-as/native-simdutf/build.sh
+AS_SIMD_UTF_NATIVE_CANDIDATES=full-masks sh corpora/utf-as/native-simdutf/build.sh --wago
+node corpora/utf-as/native-simdutf/compare.mjs check --full-masks
+bun corpora/utf-as/native-simdutf/compare.mjs check --full-masks
+sh corpora/json-as/digit-runs/build-wago.sh "$root/full-mask-wago" corpora/utf-as/threshold/wago.go
+out="$root/full-mask-results"
+python3 ~/benchmark-lock.py --wait --planned-minutes 2 --owner 'as-simd: public UTF-8 encoder mask reduction' -- \
+  sh corpora/utf-as/native-simdutf/measure-bmp.sh "$out" "$root/full-mask-wago/wago" --full-masks
+node corpora/utf-as/native-simdutf/report.mjs "$out" --full-masks
+node corpora/utf-as/native-simdutf/report-wago.mjs arm64 "$out" "$out" --full-masks
+```
+
 ### Continuation masks on mixed-width documents
 
 The opt-in adaptive mask collector increased V8's UTF-8 → UTF-16

@@ -7,6 +7,7 @@ import { twoByteProfiles } from "./two-byte-profiles.mjs";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
+const fullMasks = process.argv.includes("--full-masks");
 const swarBmpHeading = process.argv.includes("--swar-bmp-heading");
 const swarBmpEntry = swarBmpHeading || process.argv.includes("--swar-bmp-entry");
 const tunedBmpEntry = swarBmpEntry && process.argv.includes("--tuned-wago");
@@ -26,10 +27,11 @@ const two = twoByteProfiles(process.argv);
 const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
-assert.ok([gates, groups, scalar, bmp, hybrid, leading].filter(Boolean).length <= 1);
+assert.ok([fullMasks, gates, groups, scalar, bmp, hybrid, leading].filter(Boolean).length <= 1);
 assert.ok(arch === "arm64" || arch === "x64");
 const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-const profiles = groups ? ["stock", "group-single-wago", "group-pair-wago"] :
+const profiles = fullMasks ? ["full-mask-stock", "full-mask-0-wago", "full-mask-1-wago"] :
+  groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
   swarBmp ? ["stock", "scalar-control", "scalar-packed", "scalar-bmp"] :
   scalar ? ["stock", "scalar-control-wago", "scalar-packed-wago"] :
@@ -63,7 +65,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, swarBmpHeading ? 24 : swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : encodeMasks || fields || probes ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
+assert.equal(expected.size, fullMasks ? 5 : swarBmpHeading ? 24 : swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : encodeMasks || fields || probes ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
 
 const samples = new Map();
 for (const order of ["forward", "reverse"]) {

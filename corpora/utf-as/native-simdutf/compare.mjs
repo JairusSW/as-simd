@@ -21,7 +21,8 @@ const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
 const two = twoByteProfiles(process.argv);
 const bmp = two || probes || fields || encodeMasks || process.argv.includes("--encode-bmp");
-const encodeOnly = bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
+const fullMasks = process.argv.includes("--full-masks");
+const encodeOnly = fullMasks || bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const current = process.argv.includes("--current");
 const supplementary = process.argv.includes("--supplementary");
 const gates = process.argv.includes("--decoder-gates");
@@ -43,16 +44,18 @@ const native = require(addonPath);
 const engine = globalThis.Bun ? "jsc" : "v8";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const variants = new Map();
-const profile = split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
+const profile = fullMasks ? "full-masks" : split ? "decoder-group-split" : groups ? "decoder-groups" : gates ? "decoder-gates" :
   supplementary ? "supplementary" : swarBmp ? "swar-bmp" : scalar ? "scalar-transcode" :
   two ? two.name : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : bmp ? "encode-bmp" :
   sampled ? "encode-entry-sampled" : coldResume ? "encode-entry-resume-call" :
   resumed ? "encode-entry-resume" : wrapped ? "encode-entry-wrap" :
   leading ? "encode-entry-split" :
   hybrid ? "encode-hybrid" : current ? "default" : "optimized";
-const baseline = leading ? "leading-default" : groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
+const baseline = fullMasks ? "full-mask-0" : leading ? "leading-default" : groups ? "group-single" : supplementary || gates ? "default" : scalar ? "scalar-control" :
   two ? "encode-two-control" : probes ? "encode-probes-control" : fields ? "bmp-fields-control" : bmp ? "bmp-control" : hybrid ? "optimized" : profile;
-const files = [["stock utf-as", "stock.wasm"], [scalar ? "SWAR utf-as" : "optimized utf-as", swarBmp ? "scalar-control.wasm" : `${baseline}-${engine}.wasm`]];
+const files = [["stock utf-as", fullMasks ? "full-mask-stock.wasm" : "stock.wasm"],
+  [scalar ? "SWAR utf-as" : "optimized utf-as", swarBmp ? "scalar-control.wasm" : `${baseline}-${engine}.wasm`]];
+if (fullMasks) files.push(["Full mask reduction", `full-mask-1-${engine}.wasm`]);
 if (scalar) files.push(["Packed SWAR", swarBmp ? "scalar-packed.wasm" : `scalar-packed-${engine}.wasm`]);
 if (swarBmp) files.push(["Packed BMP", "scalar-bmp.wasm"]);
 if (swarBmpEntry) files.push(["Packed BMP entry", "scalar-bmp-entry.wasm"]);
@@ -66,7 +69,7 @@ if (encodeMasks) files.push(["Handwritten mask", "bmp-mask-hand.wasm"], ["Automa
   ["Mask with BMP", `bmp-mask-pack-${engine}.wasm`]);
 if (bmpGroups) files.push(["Previous default", `bmp-shipping-${engine}.wasm`],
   ["BMP pairs", `bmp-pair-${engine}.wasm`], ["BMP quads", `bmp-quad-${engine}.wasm`]);
-if (encodeOnly && !bmp && !leading)
+if (encodeOnly && !bmp && !leading && !fullMasks)
   files.push(["SIMD code points", `encode-1-${engine}.wasm`], ["SIMD direct", `encode-direct-${engine}.wasm`]);
 const leadingFiles = sampled ? [
   ["Resumed entry", `leading-entry-resume-${engine}.wasm`],
@@ -109,6 +112,7 @@ const metadata = {
   nativeSha256: hash(readFileSync(addonPath)),
   stockSha256: variants.get("stock utf-as").sha256,
   optimizedSha256: variants.get(scalar ? "SWAR utf-as" : "optimized utf-as").sha256,
+  fullMaskSha256: variants.get("Full mask reduction")?.sha256,
   packedSwarSha256: variants.get("Packed SWAR")?.sha256,
   packedBmpSha256: variants.get("Packed BMP")?.sha256,
   packedBmpEntrySha256: variants.get("Packed BMP entry")?.sha256,
@@ -132,6 +136,16 @@ const fixtures = new Map([
   ["Twitter JSON", readFileSync(join(json, "twitter.min.json"))],
   ["Chinese HTML", readFileSync(join(utf, "assembly/__benches__/fixtures/simdutf/chinese.html"))],
 ]);
+if (fullMasks && order === "check") {
+  const codePoints = [];
+  for (let base = 0x10000; base <= 0x10ffff; base += 2048) {
+    codePoints.push(String.fromCodePoint(...Array.from({ length: 2048 }, (_, lane) => base + lane)));
+  }
+  fixtures.set("Every supplementary code point", Buffer.from(codePoints.join("")));
+  for (let pairs = 1; pairs <= 8; pairs++) {
+    fixtures.set(`BMP after ${pairs} pairs`, Buffer.from("🎵".repeat(pairs) + "雪" + "🚀".repeat(16)));
+  }
+}
 if (decodeOnly || scalar || hybrid || leading) for (const [name, text] of lateRuns) fixtures.set(name, Buffer.from(text));
 if (bmp || swarBmp) fixtures.set("Three-byte BMP", Buffer.from("世界漢字中文東京京都。".repeat(1024)));
 if (swarBmpEntry) fixtures.set("Three-byte after ASCII",

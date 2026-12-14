@@ -1,4 +1,5 @@
 import b from "assemblyscript/binaryen";
+import { wholeVectorEquality } from "./vector-equality.js";
 import { ExpressionRewriter } from "./visitor.js";
 
 const raw = b as unknown as {
@@ -171,6 +172,38 @@ function signMask(expr: number) {
   const node = b.getExpressionInfo(expr) as b.UnaryInfo;
   const width = maskWidths.get(node.op);
   return width ? { node, width } : undefined;
+}
+
+/** Contract a full-lane mask comparison without gathering the sign bits. */
+export class FullMaskTests extends ExpressionRewriter {
+  rewrites = 0;
+
+  protected rewrite(expr: number): number {
+    const id = b.getExpressionId(expr);
+    if (id !== b.BinaryId) return expr;
+    const test = b.getExpressionInfo(expr) as b.BinaryInfo;
+    if (test.op !== b.EqInt32 && test.op !== b.NeInt32) return expr;
+    const m = this.module;
+    const equality = wholeVectorEquality(m, expr);
+    if (equality !== expr) {
+      this.rewrites++;
+      return equality;
+    }
+    const leftMask = signMask(test.left);
+    const mask = leftMask ?? signMask(test.right);
+    if (!mask) return expr;
+    const other = b.getExpressionInfo(leftMask ? test.right : test.left);
+    if (other.id !== b.ConstId || (other as b.ConstInfo).value !== (1 << (16 / mask.width)) - 1)
+      return expr;
+    const vector = mask.node.value;
+    if (predicateWidth(vector) < mask.width) return expr;
+
+    this.rewrites++;
+    const all = mask.width === 1 ? m.i8x16.all_true(vector) :
+      mask.width === 2 ? m.i16x8.all_true(vector) :
+      mask.width === 4 ? m.i32x4.all_true(vector) : m.i64x2.all_true(vector);
+    return test.op === b.EqInt32 ? all : m.i32.eqz(all);
+  }
 }
 
 /** Keep boolean tests in SIMD and optionally gather lane bits only on a hit. */
