@@ -16,6 +16,12 @@ case "$experiment" in
     checked="gp extract words"
     baseline=control
     ;;
+  copy)
+    root=build/flac-pack-crc-copy
+    profiles="control hand"
+    checked=hand
+    baseline=control
+    ;;
   *) exit 2 ;;
 esac
 asc=node_modules/.bin/asc
@@ -27,6 +33,10 @@ if [ "$experiment" = lazy ]; then
     echo 'import { stripedChecksum } from "./crc-striped";'
     sed 's/bswap<u16>(frameChecksum(frame, end))/bswap<u16>(stripedChecksum(frame, end))/' corpora/flac/encode.ts
   } > "$root/hand/encode.ts"
+elif [ "$experiment" = copy ]; then
+  mkdir -p "$root/hand"
+  cp corpora/flac/pack-frame.ts corpora/flac/crc-copy-hand.ts "$root/hand/"
+  node corpora/flac/prepare-copy-crc.mjs "$root/hand"
 fi
 node --input-type=module - "$root" <<'JS'
 import { readFileSync, writeFileSync } from "node:fs";
@@ -43,11 +53,14 @@ for engine in v8 jsc wago; do
     lazy=0
     fold=1
     mixed=0
-    if [ "$experiment" = mixed ]; then lazy=1; fi
+    if [ "$experiment" != lazy ]; then lazy=1; fi
     set -- --transform ./transform
     case "$profile" in
       plain) set -- ;;
-      hand) source="$root/hand"; fold=0; set -- "$@" --use GP=0 ;;
+      hand)
+        source="$root/hand"
+        if [ "$experiment" = lazy ]; then fold=0; set -- "$@" --use GP=0; fi
+        ;;
       auto) lazy=1 ;;
       gp|extract) mixed=$profile ;;
       words-control|words)
@@ -69,12 +82,13 @@ for engine in v8 jsc wago; do
   done
   pairs="control:auto words-control:words"
   if [ "$experiment" = mixed ]; then pairs="control:gp control:extract gp:extract"; fi
+  if [ "$experiment" = copy ]; then pairs="control:hand"; fi
   for pair in $pairs; do
     before=${pair%:*}
     after=${pair#*:}
     if cmp -s "$out/$before.wasm" "$out/$after.wasm"; then echo "CRC schedule did not change $engine/$after" >&2; exit 1; fi
   done
-  if [ "$arch" = arm64 ]; then
+  if [ "$arch" = arm64 ] && [ "$experiment" != copy ]; then
     (
       unset AS_SIMD_CRC_FOLD AS_SIMD_CRC_STRIPES AS_SIMD_CRC_LAZY AS_SIMD_CRC_MIXED
       for profile in auto words; do
@@ -89,8 +103,16 @@ for engine in v8 jsc wago; do
       done
     )
   fi
-  wasm-tools validate --features all,-simd,-relaxed-simd "$out/words.wasm"
+  if [ "$experiment" = copy ]; then
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_CRC_LAZY=1 AS_SIMD_CRC_MIXED=0 \
+      "$asc" "$root/hand/encode-control.ts" --config none --enable simd --exportRuntime --use HAND=0 \
+      -O3 --transform ./transform -o "$out/test-control.wasm"
+    node corpora/flac/check-copy-crc.mjs "$out/test-control.wasm" "$out/direct-hand.wasm"
+  else
+    wasm-tools validate --features all,-simd,-relaxed-simd "$out/words.wasm"
+  fi
 done
+if [ "$experiment" = copy ]; then exit 0; fi
 recurrences="simd words"
 if [ "$experiment" = mixed ]; then recurrences="gp extract"; fi
 for feature in $recurrences; do
