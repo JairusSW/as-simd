@@ -1681,6 +1681,56 @@ done
 For sample replay, extract `flac/crc-lazy-results/samples.tar.gz` and
 pass its `results-12` or `results-16` directory to the reporter.
 
+#### Mixed SIMD and GP CRC stripes
+
+Two experimental schedules divide each 32-byte CRC group evenly
+between one four-lane SIMD accumulator and two packed GP accumulator
+pairs. Each register class keeps its own parity. The `gp` schedule
+loads and byte-swaps the GP half in integer registers. The `extract`
+schedule shuffles that half in SIMD and extracts the two GP words
+before reducing them.
+
+Complete 16-bit FLAC encoder throughput in MiB/s at 32,768 samples.
+V8 and JavaScriptCore use paired comparisons against the all-SIMD
+schedule. Wago uses one rotating comparison for all four modules.
+
+| Runtime | Mixed GP loads | vs all SIMD | Mixed SIMD loads | vs all SIMD | All SWAR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V8 | 7,149 | 1.005× | 7,167 | 1.013× | 5,124 |
+| JavaScriptCore | 7,071 | 1.013× | 7,021 | 1.015× | 5,274 |
+| Wago | 5,140 | 1.013× | 4,387 | 0.865× | 3,293 |
+
+The GP-load variant approached the all-SIMD encoder at both frame
+sizes and sample widths. On Wago it reached 1.56× all SWAR at the
+larger 16-bit frame size. Moving the byte shuffle to SIMD and
+extracting the GP words cost 10–14% on Wago at that size across the
+two sample widths. Smaller differences on V8 and JavaScriptCore
+do not establish a throughput improvement. Both schedules remain
+opt-in. The host ran on AC with background VM and indexing activity.
+The all-SIMD and all-SWAR controls reproduced the shipped modules,
+and FFmpeg verified both mixed builds. [Raw samples and reports](flac/crc-mixed-results).
+
+```sh
+npm run build:transform
+root=build/flac-pack-crc-mixed
+export AS_SIMD_FLAC_CRC_EXPERIMENT=mixed AS_SIMD_HALFWORD_SUITE=flac-pack-crc-mixed
+sh corpora/flac/build-crc-lazy.sh arm64
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: mixed CRC stripes' -- sh -ec '
+  for bits in 12 16; do
+    sh corpora/dot/measure-halfword.sh arm64 "$1/pcm-$bits.bin" "$1/results-$bits" "$1/wago-runner/wago" 4000 65536
+  done
+' sh "$root"
+for bits in 12 16; do
+  node corpora/stream-cursors/report-tiles.mjs "$root/pcm-$bits.bin" "$root/results-$bits"
+done
+```
+
+To select a mixed schedule directly, use `AS_SIMD_CRC_MIXED=gp` or
+`AS_SIMD_CRC_MIXED=extract`. For replay, extract
+`flac/crc-mixed-results/samples.tar.gz` and pass the result directory
+for the corresponding sample width to the reporter.
+
 #### Packing 12-bit verbatim FLAC samples
 
 The ARM64 transform recognizes the scalar shift-and-store bit writer.
