@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/../../.."
 arch=$1
 engine=$2
+export AS_SIMD_WORD_SAT_STREAM=0
 out=build/packed-saturation/$arch-$engine
 mkdir -p "$out"
 for mode in plain boxed control mask subtract predicted auto branch split store; do

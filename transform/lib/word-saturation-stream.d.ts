@@ -8,5 +8,5 @@ export type Saturation = {
     subtract: boolean;
     bits: number;
 };
-export declare function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: Schedule, match: (store: CallExpression) => Saturation | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
+export declare function streamWordSaturation(fn: FunctionDeclaration, prefix: string, schedule: (sat: Saturation) => Schedule, match: (store: CallExpression) => Saturation | undefined, definitions: string[], statement: (text: string) => Statement): WordStreamSetup[];
 export {};

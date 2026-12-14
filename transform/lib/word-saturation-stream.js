@@ -28,7 +28,8 @@ function streamBody(saturation, helper, prefix, schedule) {
     }`;
     return `
     function ${helper}(dst: usize, src: usize, mix: usize, blocks: u32): u32 {
-      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16) return 0;
+      // A full 4 GiB span would wrap the exclusive cursor back to its start.
+      if (ASC_FEATURE_THREADS || sizeof<usize>() != 4 || blocks < 16 || blocks >= 0x10000000) return 0;
       const span = u64(blocks) << 4;
       const limit = u64(memory.size()) << 16;
       const dstEnd = u64(dst) + span, srcEnd = u64(src) + span, mixEnd = u64(mix) + span;
@@ -56,7 +57,7 @@ export function streamWordSaturation(fn, prefix, schedule, match, definitions, s
             !stream.cursors.includes(sat.a) || !stream.cursors.includes(sat.b))
             continue;
         const helper = `${prefix}SatStream${definitions.length}`;
-        definitions.push(streamBody(sat, helper, prefix, schedule));
+        definitions.push(streamBody(sat, helper, prefix, schedule(sat)));
         result.push(wordStreamSetup(stream, [sat.a, sat.b], helper, statement));
     }
     return result;

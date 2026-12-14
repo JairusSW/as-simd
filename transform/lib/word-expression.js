@@ -520,11 +520,15 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
         : offsetSetting === "1";
     const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
-    const streamDefault = windowMode === undefined && process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
+    const streamArm = process.env["AS_SIMD_WORD_ARITHMETIC"] !== "0" && target === "arm64" &&
         (engine === "v8" || engine === "jsc" || engine === "wago");
-    const saturationSchedule = saturationSchedules.find(mode => mode === process.env["AS_SIMD_WORD_SAT_STREAM"]);
+    const streamDefault = windowMode === undefined && streamArm;
+    const saturationMode = process.env["AS_SIMD_WORD_SAT_STREAM"];
+    const saturationSchedule = saturationSchedules.find(mode => mode === saturationMode);
+    const saturationDefault = saturationMode === undefined && streamArm &&
+        process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
-    let streamSaturation = saturationSchedule && allowStream ? saturationSchedule : undefined;
+    let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
     let streamWindows = (windowMode === "stream" || streamDefault) &&
         allowStream;
     let windows = windowMode === "1" || windowMode === "direct" ||
@@ -565,7 +569,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
                     node.declarations?.some(decl => streamMemoryNames.has(decl.name.text)))))) {
                 streamWindows = false;
-                streamSaturation = undefined;
+                streamSaturation = false;
             }
             if ((windows || immediateOffsets) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 memoryNames.has(node.name.text)) ||
@@ -1000,8 +1004,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const window = widerWordWindow(call.args[1], injected, 3);
                 return window && (!streamDefault || selectedStreamWindow(window, engine)) ? window : undefined;
             }, definitions, statement) : [];
+        const chooseSaturation = ({ bits, subtract }) => saturationSchedule ?? (bits === 8 || (engine === "wago" && subtract) ? "always" : "pair");
         if (streamSaturation && statement)
-            streamLoops.push(...streamWordSaturation(fn, prefix, streamSaturation, call => {
+            streamLoops.push(...streamWordSaturation(fn, prefix, chooseSaturation, call => {
                 if (operation(call) !== "store" || call.typeArguments?.length)
                     return;
                 const value = call.args[1];
