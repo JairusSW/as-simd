@@ -21,6 +21,7 @@ case "${AS_SIMD_HALFWORD_SUITE:-0}" in
   flac-pack-even) suite=flac-pack-even ;;
   flac-pack-all) suite=flac-pack-all ;;
   flac-pack-words) suite=flac-pack-words ;;
+  flac-pack-crc) suite=flac-pack-crc ;;
   flac-word-reduce) suite=flac-word-reduce ;;
   widened-words) suite=widened-words ;;
   signed-uniform-saturation) suite=signed-uniform-saturation ;;
@@ -50,6 +51,7 @@ case "$suite" in
   flac-pack-even) profiles="plain auto"; spans=2 ;;
   flac-pack-all) profiles="auto mixed words"; spans=2 ;;
   flac-pack-words) profiles="simd auto"; spans=2 ;;
+  flac-pack-crc) profiles="plain auto hand words"; spans=2 ;;
   flac-word-reduce) profiles="simd auto crc"; spans=2 ;;
   signed-uniform-saturation|uniform-clamp-levels) profiles="plain auto" ;;
   adler-pairwise|adler-pair-weights) profiles="plain auto"; prefix=app-; spans=2 ;;
@@ -66,8 +68,15 @@ for size do
       dir="$root/$engine"
       for profile in $profiles; do
         base=control
+        candidate=$profile
+        if [ "$suite" = flac-pack-crc ]; then
+          case "$profile" in
+            plain|hand) base=$profile; candidate=auto ;;
+            words) base=words-control ;;
+          esac
+        fi
         if [ "$suite/$profile" = adler-word-group/mixed ]; then base=mix-control; fi
-        set -- "$dir/$prefix$base.wasm" "$dir/$prefix$profile.wasm"
+        set -- "$dir/$prefix$base.wasm" "$dir/$prefix$candidate.wasm"
         if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
         "$runtime" corpora/applications/run.mjs "$@" "$input" "$size" 33554432 "$spans" \
           > "$out/$arch-$suite-$profile-$runtime-$order-$size.jsonl"

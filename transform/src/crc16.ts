@@ -153,7 +153,7 @@ export function foldCrc16(m: b.Module, func: number, expr: number): number {
   const setting = process.env["AS_SIMD_CRC_STRIPES"];
   const fast =
     !simd || targetScheduleEnabled(setting, true)
-      ? stripedFold(m, slot, pointer, end, state, label, simd)
+      ? stripedFold(m, slot, pointer, end, state, label, simd, process.env["AS_SIMD_CRC_LAZY"] === "1")
       : wordFold(m, slot, pointer, end, state, label);
   // Two or more original tail iterations also restore the exact upper 16 bits
   // of an i32 accumulator that is observable after the loop.
@@ -270,6 +270,7 @@ function stripedFold(
   state: number,
   label: string,
   simd: boolean,
+  lazy: boolean,
 ): number {
   const { i32, v128, i32x4 } = m,
     c = i32.const;
@@ -348,7 +349,10 @@ function stripedFold(
       const input = first
         ? vec(word)
         : logic.xor(vec(word), logic.xor(left(vec(acc), 4), left(vec(acc), 1)));
-      statements.push(put(acc, reduceLanes(reduceLanes(input))));
+      // One reduction leaves at most 18 bits per lane. The next shift
+      // by four still fits in the same 32-bit lane, even in GP pairs.
+      const residue = reduceLanes(input);
+      statements.push(put(acc, lazy ? residue : reduceLanes(residue)));
     }
     statements.push(put(pointer, i32.add(g(pointer), c(32))));
     return statements;
@@ -367,6 +371,8 @@ function stripedFold(
       ),
     );
   // Concatenate the residues in word order using x^32 = x^4+x^2.
+  // Each Horner step accepts an 18-bit input, and the final x^8 step
+  // reduces the entire residue below bit 15 before recovering parity.
   for (const acc of residues)
     for (let lane = 0; lane < lanes; lane++) {
       const word = simd

@@ -120,7 +120,7 @@ export function foldCrc16(m, func, expr) {
     const label = loop.name + ".as-simd-crc16";
     const setting = process.env["AS_SIMD_CRC_STRIPES"];
     const fast = !simd || targetScheduleEnabled(setting, true)
-        ? stripedFold(m, slot, pointer, end, state, label, simd)
+        ? stripedFold(m, slot, pointer, end, state, label, simd, process.env["AS_SIMD_CRC_LAZY"] === "1")
         : wordFold(m, slot, pointer, end, state, label);
     return m.block(null, [m.if(i32.and(range, safe), m.if(matches, fast)), expr]);
 }
@@ -154,7 +154,7 @@ function wordFold(m, slot, pointer, end, state, label) {
         put(state, i32.xor(g(residue), i32.and(i32.sub(c(0), bit), c(0x8003)))),
     ]);
 }
-function stripedFold(m, slot, pointer, end, state, label, simd) {
+function stripedFold(m, slot, pointer, end, state, label, simd, lazy) {
     const { i32, v128, i32x4 } = m, c = i32.const;
     const type = simd ? b.v128 : b.i64;
     const logic = simd ? v128 : m.i64;
@@ -190,7 +190,8 @@ function stripedFold(m, slot, pointer, end, state, label, simd) {
             const input = first
                 ? vec(word)
                 : logic.xor(vec(word), logic.xor(left(vec(acc), 4), left(vec(acc), 1)));
-            statements.push(put(acc, reduceLanes(reduceLanes(input))));
+            const residue = reduceLanes(input);
+            statements.push(put(acc, lazy ? residue : reduceLanes(residue)));
         }
         statements.push(put(pointer, i32.add(g(pointer), c(32))));
         return statements;

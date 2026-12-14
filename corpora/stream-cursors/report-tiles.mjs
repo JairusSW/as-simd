@@ -104,6 +104,7 @@ const suiteProfiles = {
   "widened-paired-products": ["plain", "control", "auto", "hand"],
   "flac-word-reduce": ["simd", "control", "auto", "crc"],
   "flac-pack-words": ["simd", "control", "auto"],
+  "flac-pack-crc": ["plain", "control", "auto", "hand", "words-control", "words"],
   "flac-pack-all": ["control", "auto", "mixed", "words"],
   "flac-pack-even": ["plain", "control", "auto"],
   "flac-pack12": ["plain", "control", "auto", "hand"],
@@ -155,7 +156,7 @@ const preparedComparisons = new Map([
 ]);
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch|bulk-copy|indexed-copy)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|equal-input-maps|word-scratch-cohort|word-midpoints|word-residuals|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch|bulk-copy|indexed-copy)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|wide-sign-counts|word-sign-loop|equal-input-maps|word-scratch-cohort|word-midpoints|word-residuals|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all|-crc)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -282,6 +283,8 @@ for (const file of readdirSync(receipts)) {
     if (mixed) assert.ok(mixedPair, profile);
     const comparison = mixedPair ?? (signHand ? ["hand", profile.slice(0, -"-hand".length)] :
       suite === "zlib-forward" ? [profile, "swar-auto"] :
+      suite === "flac-pack-crc" ? (profile === "words" ? ["words-control", "words"] :
+        profile === "auto" ? ["control", "auto"] : [profile, "auto"]) :
       profile === "private" && suite !== "word-scratch-cohort" ? ["auto", "private"] :
       suite === "affine-counts-preset" ? ["handwide", profile] :
       strictDots ? ["relaxed", profile] : compact ? ["pipeline4", profile] :
