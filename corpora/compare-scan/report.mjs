@@ -6,6 +6,7 @@ import { join } from "node:path";
 const [build, receipts, input, revision] = process.argv.slice(2);
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const names = process.env.AS_SIMD_COMPARE_PROFILES?.split(" ") ?? ["plain", "control", "hand", "simd", "mixed"];
+const hitMask = process.env.AS_SIMD_COMPARE_HIT === "high-bit" ? 128 : 1;
 assert.deepEqual(names.slice(0, 3), ["plain", "control", "hand"]);
 const hashes = names.map(name => digest(join(build, name + ".wasm")));
 const payloadHash = digest(input);
@@ -32,6 +33,7 @@ for (const [label, engine] of [["v8", "V8"], ["jsc", "JavaScriptCore"], ["wago",
     for (const [row, order] of [[a, "forward"], [b, "reverse"]]) {
       assert.equal(row.order, order);
       assert.equal(row.engine, engine);
+      assert.equal(row.hitMask ?? 1, hitMask);
       if (engine === "Wago") assert.equal(row.revision, revision);
       assert.equal(row.inputSha256, payloadHash);
       assert.deepEqual(row.profiles.map(profile => profile.name), names);

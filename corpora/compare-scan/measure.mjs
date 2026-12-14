@@ -12,6 +12,7 @@ const host = hostSnapshot();
 const input = Buffer.alloc(1048576);
 for (let i = 0; i < input.length; i += source.length) input.set(source.subarray(0, input.length - i), i);
 const profiles = process.env.AS_SIMD_COMPARE_PROFILES?.split(" ") ?? ["plain", "control", "hand", "simd", "mixed"];
+const hitMask = process.env.AS_SIMD_COMPARE_HIT === "high-bit" ? 128 : 1;
 const variants = [];
 for (const name of profiles) {
   const bytes = readFileSync(root + "/" + name + ".wasm");
@@ -28,7 +29,7 @@ for (const bytes of [64, 65536, 1048576]) {
     for (const { memory, a, b } of variants) {
       memory.set(input.subarray(0, bytes), a);
       memory.set(input.subarray(0, bytes), b);
-      if (hit >= 0) memory[b + hit] ^= 1;
+      if (hit >= 0) memory[b + hit] ^= hitMask;
     }
     const scanned = hit < 0 ? bytes : (hit & ~15) + 16;
     const calls = Math.min(32768, Math.ceil(8388608 / scanned));
@@ -50,7 +51,7 @@ for (const bytes of [64, 65536, 1048576]) {
           if (round >= 0) samples[i].push(ns);
         }
       }
-      console.log(JSON.stringify({ ...host, inputSha256: digest(source), order, kernel, bytes, hit, calls, scanned,
+      console.log(JSON.stringify({ ...host, inputSha256: digest(source), order, kernel, bytes, hit, hitMask, calls, scanned,
         profiles: variants.map(({ name, sha256 }, i) => ({ name, sha256, samplesNS: samples[i] })) }));
     }
   }

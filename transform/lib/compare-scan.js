@@ -52,6 +52,18 @@ function mismatchComparison(expr) {
     }
     return allEqualComparison(zeroOperand(expr));
 }
+function testedBits(expr) {
+    const test = as(expr, b.UnaryId);
+    const width = test && masks.get(test.op);
+    if (width === undefined || !test)
+        return;
+    const pred = as(test.value, b.BinaryId);
+    if (pred?.op === b.AndVec128)
+        return { left: pred.left, right: pred.right, maskWidth: width };
+    if (!pred)
+        return { left: test.value, maskWidth: width };
+    return;
+}
 export function groupCompareScan(m, func, expr, schedule) {
     const loop = as(expr, b.LoopId);
     if (!loop || loop.type !== b.none)
@@ -67,12 +79,18 @@ export function groupCompareScan(m, func, expr, schedule) {
     const condition = as(shortCircuit?.condition ?? guard.condition, b.BinaryId);
     if (!condition)
         return expr;
-    const reversed = condition.op === b.GeUInt32 || condition.op === b.GtUInt32;
+    const reversed = condition.op === b.GeUInt32 || condition.op === b.GtUInt32 ||
+        condition.op === b.GeSInt32 || condition.op === b.GtSInt32;
+    const strict = condition.op === b.LtUInt32 || condition.op === b.GtUInt32 ||
+        condition.op === b.LtSInt32 || condition.op === b.GtSInt32;
+    const signed = condition.op === b.LeSInt32 || condition.op === b.GeSInt32 ||
+        condition.op === b.LtSInt32 || condition.op === b.GtSInt32;
     const cursorOperand = reversed ? condition.right : condition.left;
     const next = as(cursorOperand, b.BinaryId);
-    const fullBlock = (condition.op === b.LeUInt32 || condition.op === b.GeUInt32) && next?.op === b.AddInt32 &&
+    const fullBlock = (condition.op === b.LeUInt32 || condition.op === b.GeUInt32 ||
+        condition.op === b.LeSInt32 || condition.op === b.GeSInt32) && next?.op === b.AddInt32 &&
         as(next.right, b.ConstId)?.value === 16;
-    if (!fullBlock && (shortCircuit || (condition.op !== b.LtUInt32 && condition.op !== b.GtUInt32)))
+    if (!fullBlock && (shortCircuit || !strict))
         return expr;
     const cursorIndex = local(fullBlock ? next.left : cursorOperand);
     const endIndex = local(reversed ? condition.left : condition.right);
@@ -107,7 +125,10 @@ export function groupCompareScan(m, func, expr, schedule) {
     const saved = as(mismatch, b.LocalSetId);
     if (saved && (!saved.isTee || advanced.has(saved.index) || saved.index === end))
         return expr;
-    const pred = mismatchComparison(saved?.value ?? mismatch) ?? (positiveGuard && allEqualComparison(positiveGuard.ifTrue));
+    const equality = mismatchComparison(saved?.value ?? mismatch) ??
+        (positiveGuard && allEqualComparison(positiveGuard.ifTrue));
+    const bits = !equality ? testedBits(saved?.value ?? mismatch) : undefined;
+    const pred = equality ?? bits;
     if (!pred)
         return expr;
     const get = (i) => m.local.get(i, b.i32);
@@ -156,14 +177,16 @@ export function groupCompareScan(m, func, expr, schedule) {
         const unary = as(expr, b.UnaryId);
         return !!unary && splats.has(unary.op) && invariant(unary.value);
     }
-    const left = address(pred.left), right = address(pred.right);
+    const left = address(pred.left), right = pred.right === undefined ? undefined : address(pred.right);
     if (!left && !right)
         return expr;
     const streams = [left, right].filter(stream => stream !== undefined);
+    if (bits && streams.length !== 1)
+        return expr;
     if (streams.length === 1) {
         const needle = left ? pred.right : pred.left;
-        if (advanced.size !== 1 || (streams[0].saved !== undefined && local(needle) === streams[0].saved) ||
-            !invariant(needle))
+        if (advanced.size !== 1 || (needle !== undefined &&
+            ((streams[0].saved !== undefined && local(needle) === streams[0].saved) || !invariant(needle))))
             return expr;
     }
     else if (advanced.size > 1 && left?.direct === right?.direct)
@@ -191,20 +214,39 @@ export function groupCompareScan(m, func, expr, schedule) {
         return offset === span - 16 && capture !== undefined ? m.local.tee(capture, load, b.v128) : load;
     };
     const word = (stream, offset) => m.i64.load(stream.at + offset, Math.min(stream.load.align, 8), pointer(stream));
-    const xorVector = (offset) => m.v128.xor(left ? vector(left, offset) : m.copyExpression(pred.left), right ? vector(right, offset) : m.copyExpression(pred.right));
-    const low = m.v128.or(xorVector(0), xorVector(16));
+    const block = (offset) => equality ?
+        m.v128.xor(left ? vector(left, offset) : m.copyExpression(equality.left), right ? vector(right, offset) : m.copyExpression(equality.right)) : vector(streams[0], offset);
+    const low = m.v128.or(block(0), block(16));
     let clean;
     if (schedule === "mixed" && left && right && !captures.size) {
         const xorWord = (offset) => m.i64.xor(word(left, offset), word(right, offset));
         clean = m.i32.eqz(m.i32.or(m.v128.any_true(low), m.i64.ne(m.i64.or(m.i64.or(xorWord(32), xorWord(40)), m.i64.or(xorWord(48), xorWord(56))), m.i64.const(0))));
     }
     else {
-        clean = m.i32.eqz(m.v128.any_true(m.v128.or(low, m.v128.or(xorVector(32), xorVector(48)))));
+        let combined = m.v128.or(low, m.v128.or(block(32), block(48)));
+        if (bits?.right !== undefined)
+            combined = m.v128.and(combined, m.copyExpression(left ? bits.right : bits.left));
+        switch (bits?.maskWidth) {
+            case 8:
+                combined = m.v128.and(combined, m.i8x16.splat(m.i32.const(-128)));
+                break;
+            case 16:
+                combined = m.v128.and(combined, m.i16x8.splat(m.i32.const(-32768)));
+                break;
+            case 32:
+                combined = m.v128.and(combined, m.i32x4.splat(m.i32.const(-2147483648)));
+                break;
+            case 64:
+                combined = m.v128.and(combined, m.i64x2.splat(m.i64.const(-9223372036854775808n)));
+                break;
+        }
+        clean = m.i32.eqz(m.v128.any_true(combined));
     }
     const fits = (stream) => m.i64.le_u(m.i64.add(stream.bound, m.i64.const(stream.at)), m.i64.shl(m.i64.extend_u(m.memory.size()), m.i64.const(16)));
     const enough = (size) => m.i32.le_u(get(cursor), m.i32.sub(get(end), m.i32.const(size)));
     const entrySize = span + 16;
-    const range = m.i32.and(m.i32.ge_u(get(end), m.i32.const(entrySize)), enough(entrySize));
+    const enoughForGroup = m.i32.and(m.i32.ge_u(get(end), m.i32.const(entrySize)), enough(entrySize));
+    const range = signed ? m.i32.and(m.i32.ge_s(m.i32.or(get(cursor), get(end)), m.i32.const(0)), enoughForGroup) : enoughForGroup;
     const first = tail.map(step => m.copyExpression(step));
     const label = loop.name + "-as-simd-compare";
     const maskUpdate = saved ? [m.local.set(saved.index, m.i32.const(0))] : [];

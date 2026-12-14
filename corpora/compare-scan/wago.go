@@ -49,6 +49,10 @@ func main() {
 	if profiles := os.Getenv("AS_SIMD_COMPARE_PROFILES"); profiles != "" {
 		names = strings.Fields(profiles)
 	}
+	hitMask := byte(1)
+	if os.Getenv("AS_SIMD_COMPARE_HIT") == "high-bit" {
+		hitMask = 128
+	}
 	rt := wago.NewRuntime()
 	defer rt.Close()
 	instances := make([]*wago.Instance, len(names))
@@ -85,7 +89,7 @@ func main() {
 				if !instance.Write(a, payload[:size]) || !instance.Write(b, payload[:size]) {
 					panic("cannot write operands")
 				}
-				if hit >= 0 && !instance.Write(b+uint32(hit), []byte{payload[hit] ^ 1}) {
+				if hit >= 0 && !instance.Write(b+uint32(hit), []byte{payload[hit] ^ hitMask}) {
 					panic("cannot write mismatch")
 				}
 			}
@@ -135,7 +139,7 @@ func main() {
 				}
 				must(encode.Encode(map[string]any{"engine": "Wago", "revision": revision,
 					"inputSha256": hash(source), "order": order, "kernel": kernel.name, "bytes": size,
-					"hit": hit, "calls": calls, "scanned": scanned, "profiles": results}))
+					"hit": hit, "hitMask": hitMask, "calls": calls, "scanned": scanned, "profiles": results}))
 			}
 		}
 	}

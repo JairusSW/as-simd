@@ -8,6 +8,7 @@ case "$suite" in
   default) ;;
   all-true) out=build/compare-scan-all-true ;;
   constant) out=build/compare-scan-constant; source=corpora/compare-scan/constant.ts ;;
+  bit-test) out=build/compare-scan-bit-test; source=corpora/compare-scan/bit-test.ts ;;
   *) exit 2 ;;
 esac
 mkdir -p "$out"

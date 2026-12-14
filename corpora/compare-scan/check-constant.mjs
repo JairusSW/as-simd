@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const dir = process.argv[2] ?? "build/compare-scan-constant";
+const bitTest = process.argv[3] === "bit-test";
 const profiles = process.env.AS_SIMD_COMPARE_PROFILES?.split(" ") ?? ["plain", "control", "hand", "auto", "auto-wago", "mixed", "shared"];
 const variants = [];
 for (const profile of profiles) {
@@ -10,24 +11,34 @@ for (const profile of profiles) {
   });
   const base = api.memory.grow(1) * 65536;
   variants.push({ profile, api, base, memory: new Uint8Array(api.memory.buffer) });
+  if (bitTest) {
+    assert.equal(api.commonPrefix(0, 0, base, -1), 0);
+    assert.equal(api.commonPrefix(0, 0, base, -2147483648), 0);
+  }
 }
 
 for (const [kernel, lane] of [["commonPrefix", 1], ["commonUtf16", 2], ["unchangedRecords", 16]]) {
-  function run(variant, bytes, hit = -1, available = 4096, alias = false) {
+  function run(variant, bytes, hit = -1, available = 4096, alias = false, mask = 128) {
     const { api, base, memory } = variant;
     const end = memory.length;
-    const pattern = kernel === "unchangedRecords" ? Array.from({ length: 16 }, (_, i) => i * 31 & 255) : [32, 0];
+    const pattern = kernel === "unchangedRecords" && !bitTest ?
+      Array.from({ length: 16 }, (_, i) => i * 31 & 255) : [32, 0];
     const b = available === 4096 ? base + 19 : end - available;
     const a = alias ? b : base + 8197;
     for (let i = 0; i < Math.min(available, 1024); ++i) memory[b + i] = pattern[i % pattern.length];
     if (!alias) for (let i = 0; i < 16; ++i) memory[a + i] = pattern[i % pattern.length];
-    if (hit >= 0) memory[b + hit] ^= 128;
+    if (hit >= 0) memory[b + hit] ^= mask;
     try {
       return api[kernel](0, a, b, bytes);
     } catch (error) {
       assert.ok(error instanceof WebAssembly.RuntimeError);
       return "trap";
     }
+  }
+  if (bitTest) for (let hit = 0; hit < 512; ++hit) {
+    const expected = kernel === "commonUtf16" && hit % 2 !== 0 ? hit - 1 : 512;
+    for (const variant of variants)
+      assert.equal(run(variant, 512, hit, 4096, false, 1), expected, `${variant.profile}/${kernel}/low-bit/${hit}`);
   }
   for (const bytes of [0, 1, 15, 16, 63, 64, 65, 79, 80, 81, 127, 128, 129, 256, 513]) {
     for (let hit = -1; hit < bytes; ++hit) {
@@ -48,4 +59,4 @@ for (const [kernel, lane] of [["commonPrefix", 1], ["commonUtf16", 2], ["unchang
     }
   }
 }
-console.log("Constant and invariant-template scans preserved byte and lane offsets, partial groups, aliasing, and traps.");
+console.log(`${bitTest ? "Bit-test" : "Invariant-pattern"} scans preserved byte and lane offsets, partial groups, aliasing, and traps.`);
