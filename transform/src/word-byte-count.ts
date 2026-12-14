@@ -295,7 +295,8 @@ function countBody(mask: Mask, mode: string): string | undefined {
   const invert = inverse.length < direct.length;
   const terms = invert ? inverse : direct;
   if (!terms.length || terms.length > 6) return;
-  const emit = (word: string) => mode === "factored" ? factoredWord(terms, word) :
+  const factored = mode === "factored" || mode === "factored-xor" || mode === "factored-wrap";
+  const emit = (word: string) => factored ? factoredWord(terms, word, mode) :
     terms.map(term => testWord(term, word)).join(" | ");
   const upper = mask.upper.toString(2).replace(/0/g, "").length;
   const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
@@ -311,7 +312,7 @@ function splat(byte: number): string {
   return "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);
 }
 
-function factoredWord(terms: readonly Bounds[], word: string): string {
+function factoredWord(terms: readonly Bounds[], word: string, mode: string): string {
   const signs = splat(128);
   const groups: string[][] = [[], [], []];
   for (const { lo, hi, care } of terms) {
@@ -325,6 +326,16 @@ function factoredWord(terms: readonly Bounds[], word: string): string {
       const rest = `((${word} & ${splat(fixed)}) ^ ${splat(lower & fixed)})`;
       // Each lane is at most 127, so adding 127 cannot carry out.
       test = fixed === 0 ? signs : `~(${rest} + ${splat(127)})`;
+    } else if (lower > 0 && upper < mask && mode === "factored-xor") {
+      // For both sums a byte is at most 254. Bit seven in the first
+      // sum means x >= lower, and in the second it means x > upper.
+      // The latter implies the former, so XOR selects the interval.
+      test = `((${low} + ${splat(128 - lower)}) ^ (${low} + ${splat(127 - upper)}))`;
+    } else if (lower > 0 && upper < mask && mode === "factored-wrap") {
+      // A seven-bit modular subtraction maps exactly this interval to
+      // zero through width - 1. The addition stays within each byte.
+      const normalized = `((${low} + ${splat(128 - lower)}) & ${splat(127)})`;
+      test = `(${splat(128 | (width - 1))} - ${normalized})`;
     } else {
       // All inputs to the subtractions are in [0, 127]. Adding the
       // high bit to each minuend prevents a borrow into the next lane.

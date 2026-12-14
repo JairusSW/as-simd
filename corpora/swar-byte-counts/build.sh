@@ -5,23 +5,32 @@ arch=$1
 mode=${2:-}
 case "$mode" in
   '') out="build/swar-byte-counts/$arch" ;;
-  packed|factored|factored-production) out="build/swar-byte-counts-$mode/$arch" ;;
+  packed|factored|factored-production|interval-xor|interval-wrap) out="build/swar-byte-counts-$mode/$arch" ;;
   *) exit 2 ;;
 esac
 asc=node_modules/.bin/asc
-if [ "$mode" = factored-production ]; then
+if [ "$mode" = factored-production ] || [ "${mode#interval-}" != "$mode" ]; then
   reference="build/swar-byte-counts-factored/$arch"
   if [ ! -f "$reference/prior.wasm" ]; then sh "$0" "$arch" factored; fi
   for engine in v8 jsc wago; do
     mkdir -p "$out/$engine"
     for variant in value auto; do
-      counts=direct
-      if [ "$variant" = auto ]; then counts=factored; fi
-      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_COUNTS="$counts" AS_SIMD_WORD_BYTE_REDUCTION=ordinary \
-        "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd \
-        --transform ./transform -o "$out/$engine/$variant.wasm" -t "$out/$engine/$variant.wat"
+      (
+        if [ "$mode" = factored-production ]; then
+          export AS_SIMD_WORD_BYTE_REDUCTION=ordinary
+          counts=direct
+          if [ "$variant" = auto ]; then counts=factored; fi
+        else
+          unset AS_SIMD_WORD_BYTE_REDUCTION
+          counts=factored
+          if [ "$variant" = auto ]; then counts="factored-${mode#interval-}"; fi
+        fi
+        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_COUNTS="$counts" \
+          "$asc" corpora/applications/index.ts --config none --exportRuntime -O3 --disable simd \
+          --transform ./transform -o "$out/$engine/$variant.wasm" -t "$out/$engine/$variant.wat"
+      )
     done
-    if [ "$arch" = arm64 ]; then
+    if [ "$arch" = arm64 ] && [ "$mode" = factored-production ]; then
       (
         unset AS_SIMD_WORD_BYTE_COUNTS
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_REDUCTION=ordinary \
@@ -31,9 +40,19 @@ if [ "$mode" = factored-production ]; then
       cmp "$out/$engine/auto.wasm" "$out/$engine/default.wasm"
     fi
     node corpora/check.mjs "$reference/plain.wasm" "$out/$engine/value.wasm" "$out/$engine/auto.wasm"
-    node corpora/swar-byte-counts/check.mjs "$out/$engine/value.wasm" "$out/$engine/auto.wasm"
+    set --
+    if [ "${mode#interval-}" != "$mode" ]; then set -- --batches; fi
+    node corpora/swar-byte-counts/check.mjs "$@" "$out/$engine/value.wasm" "$out/$engine/auto.wasm"
+    for variant in plain hand; do cp "$reference/$variant.wasm" "$out/$engine/$variant.wasm"; done
   done
-  for variant in plain hand control prior; do cp "$reference/$variant.wasm" "$out/wago/$variant.wasm"; done
+  for variant in control prior; do cp "$reference/$variant.wasm" "$out/wago/$variant.wasm"; done
+  if [ "${mode#interval-}" != "$mode" ]; then
+    for setting in factored "factored-${mode#interval-}"; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_WORD_BYTE_COUNTS="$setting" "$asc" corpora/swar-byte-counts/edges.ts \
+        --config none --exportRuntime -O3 --disable simd --transform ./transform -o "$out/edge-$setting.wasm"
+    done
+    node corpora/swar-byte-counts/check.mjs --edges "$out"/edge-*.wasm
+  fi
   exit 0
 fi
 export AS_SIMD_WORD_LANE_ALGEBRA=0

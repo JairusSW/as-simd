@@ -32,3 +32,12 @@ export function splitClasses(p: usize): u32 {
     i8x16.bitmask(i8x16.ge_u(value, i8x16.splat(-11))),
   );
 }
+
+export function maskedInterval(p: usize): u32 {
+  const value = v128.load(p);
+  const lower = i8x16.bitmask(i8x16.ge_u(value, i8x16.splat(2))) &
+    i8x16.bitmask(i8x16.le_u(value, i8x16.splat(6)));
+  const upper = i8x16.bitmask(i8x16.ge_u(value, i8x16.splat(18))) &
+    i8x16.bitmask(i8x16.le_u(value, i8x16.splat(22)));
+  return popcnt(lower | upper);
+}

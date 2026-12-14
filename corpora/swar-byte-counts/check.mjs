@@ -43,6 +43,9 @@ for (const file of files) {
         const expected = bytes.subarray(0, 16).filter(value =>
           value <= 10 || value === 39 || value === 167 || value >= 245).length;
         assert.equal(api.splitClasses(base), expected, `${file} split classes, byte ${byte}, lane ${lane}`);
+        const masked = bytes.subarray(0, 16).filter(value => (value >= 2 && value <= 6) ||
+          (value >= 18 && value <= 22)).length;
+        assert.equal(api.maskedInterval(base), masked, `${file} masked interval, byte ${byte}, lane ${lane}`);
       }
     }
     continue;

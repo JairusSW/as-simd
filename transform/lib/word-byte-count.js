@@ -324,7 +324,8 @@ function countBody(mask, mode) {
     const terms = invert ? inverse : direct;
     if (!terms.length || terms.length > 6)
         return;
-    const emit = (word) => mode === "factored" ? factoredWord(terms, word) :
+    const factored = mode === "factored" || mode === "factored-xor" || mode === "factored-wrap";
+    const emit = (word) => factored ? factoredWord(terms, word, mode) :
         terms.map(term => testWord(term, word)).join(" | ");
     const upper = mask.upper.toString(2).replace(/0/g, "").length;
     const signedCount = invert ? `${upper + 16} - counts` : `counts + ${upper}`;
@@ -336,7 +337,7 @@ function countBody(mask, mode) {
 function splat(byte) {
     return "0x" + (byte & 255).toString(16).padStart(2, "0").repeat(8);
 }
-function factoredWord(terms, word) {
+function factoredWord(terms, word, mode) {
     const signs = splat(128);
     const groups = [[], [], []];
     for (const { lo, hi, care } of terms) {
@@ -349,6 +350,13 @@ function factoredWord(terms, word) {
             const fixed = mask & ~(width - 1);
             const rest = `((${word} & ${splat(fixed)}) ^ ${splat(lower & fixed)})`;
             test = fixed === 0 ? signs : `~(${rest} + ${splat(127)})`;
+        }
+        else if (lower > 0 && upper < mask && mode === "factored-xor") {
+            test = `((${low} + ${splat(128 - lower)}) ^ (${low} + ${splat(127 - upper)}))`;
+        }
+        else if (lower > 0 && upper < mask && mode === "factored-wrap") {
+            const normalized = `((${low} + ${splat(128 - lower)}) & ${splat(127)})`;
+            test = `(${splat(128 | (width - 1))} - ${normalized})`;
         }
         else {
             const atLeast = `((${low} | ${signs}) - ${splat(lower)})`;
