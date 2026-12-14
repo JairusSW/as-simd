@@ -1,6 +1,6 @@
 import type { CallExpression, FunctionDeclaration, Statement } from "assemblyscript/dist/assemblyscript.js";
 import { type WordStreamSetup } from "./word-stream-loop.js";
-export declare const saturationSchedules: readonly ["pair", "quad", "carry", "always"];
+export declare const saturationSchedules: readonly ["pair", "quad", "carry", "always", "adaptive"];
 type Schedule = typeof saturationSchedules[number];
 export type Saturation = {
     a: string;

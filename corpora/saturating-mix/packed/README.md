@@ -171,3 +171,51 @@ done
 
 For archive replay, extract the samples and pass the extracted
 `results-<size>` directory to the reporter.
+
+## Sampling clipping before the packed PCM loop
+
+The adaptive 16-bit schedule checks four evenly spaced input vectors after
+validating the complete input and output spans. If at least three sampled
+vectors contain a clipping lane, the loop clamps each packed word directly.
+Otherwise it checks the combined overflow flags and skips clamping where
+possible. Both schedules preserve the exact signed-saturation result. The
+probe uses the same bounds and overlap checks as the earlier grouped loop.
+
+At 1 MiB on full-range noise, the following rates count input MiB/s. The
+host was on AC power with VM, indexing, and desktop activity during the
+capture. [Raw samples, host snapshots, and per-kernel MiB/s](stream-results/adaptive-arm64.tar.gz).
+
+| Runtime | PCM mix, previous → adaptive | PCM difference, previous → adaptive |
+| --- | ---: | ---: |
+| V8 | 9,698 → 10,796 | 9,816 → 10,913 |
+| JavaScriptCore | 9,604 → 11,017 | 9,975 → 11,115 |
+| Wago | 8,111 → 9,600 | 8,219 → 8,682 |
+
+Across the 64 KiB and 1 MiB runs, V8 and JavaScriptCore tone and loud
+mixing stayed within 1.1% of the previous schedule. Loud difference gained
+3.7–5.4%. ARM64 `-O3` now selects the measured schedule on both engines.
+Keeping both loops added 1,400 bytes to the V8 and JavaScriptCore test
+modules.
+Wago keeps the previous default after losing 6.3% on the 1 MiB loud mix.
+On full-range noise at 1 MiB, adaptive SWAR reached 30–39% of stock SIMD
+throughput for the 16-bit mix. Set `AS_SIMD_WORD_SAT_STREAM=adaptive` to
+test it explicitly, or `AS_SIMD_WORD_SAT_ADAPTIVE=0` to restore the prior
+ARM64 default.
+
+```sh
+npm run build:transform
+root=build/packed-saturation-stream-adaptive
+export AS_SIMD_SAT_EXPERIMENT=adaptive
+sh corpora/saturating-mix/packed/stream.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+sh corpora/saturating-mix/packed/stream.sh arm64 check "$root/wago-build/wago"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: adaptive PCM saturation' -- \
+  sh corpora/saturating-mix/packed/stream.sh arm64 measure "$root/wago-build/wago"
+for size in 65536 1048576; do
+  node corpora/saturating-mix/packed/report.mjs arm64 "$root/pcm" "$root/results-$size" '' wago "$size" adaptive
+done
+```
+
+Extract the archive into `"$root"` to replay the two reports. The build
+checks that V8 and JavaScriptCore's default modules match the measured
+adaptive modules byte-for-byte and that Wago's default matches its control.

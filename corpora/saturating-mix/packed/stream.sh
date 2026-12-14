@@ -6,13 +6,22 @@ action=$2
 root=build/packed-saturation-stream
 asc=node_modules/.bin/asc
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
+suite=packed-saturation-stream
+profiles="plain predicted control pair quad carry always"
+comparisons="plain predicted pair quad carry always"
+if [ "${AS_SIMD_SAT_EXPERIMENT:-}" = adaptive ]; then
+  root="$root-adaptive"
+  suite=packed-saturation-adaptive
+  profiles="plain control adaptive"
+  comparisons="plain adaptive plain-adaptive"
+fi
 
 case "$action" in
   build)
     for engine in v8 jsc wago; do
       out="$root/$arch-$engine"
       mkdir -p "$out"
-      for profile in plain predicted control pair quad carry always; do
+      for profile in $profiles; do
         set -- --disable simd --transform ./transform
         entry=plain
         packed=0
@@ -20,20 +29,41 @@ case "$action" in
         case "$profile" in
           plain) set -- --enable simd ;;
           predicted) set -- --disable simd; entry=index; packed=3 ;;
-          control) ;;
+          control) if [ "$suite" = packed-saturation-adaptive ]; then schedule=current; fi ;;
           *) schedule=$profile ;;
         esac
-        AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_SAT_STREAM="$schedule" \
-          "$asc" "corpora/saturating-mix/packed/$entry.ts" --config none "$@" -O3 --exportRuntime \
-            --use "PACKED_MODE=$packed" -o "$out/$profile.wasm" -t "$out/$profile.wat"
+        (
+          if [ "$schedule" = current ]; then
+            unset AS_SIMD_WORD_SAT_STREAM
+            export AS_SIMD_WORD_SAT_ADAPTIVE=0
+          else export AS_SIMD_WORD_SAT_STREAM="$schedule"; fi
+          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+            "$asc" "corpora/saturating-mix/packed/$entry.ts" --config none "$@" -O3 --exportRuntime \
+              --use "PACKED_MODE=$packed" -o "$out/$profile.wasm" -t "$out/$profile.wat"
+        )
         if [ "$profile" != plain ]; then
           wasm-tools validate --features all,-simd,-relaxed-simd "$out/$profile.wasm"
         fi
         if [ "$schedule" != 0 ]; then rg -q '__as_simd_wordsSatStream[0-9]+' "$out/$profile.wat"; fi
       done
-      node corpora/saturating-mix/packed/check.mjs "$out" --stream control predicted pair quad carry always
-      node corpora/stream-order/traps.mjs --large-groups "$out/plain.wasm" "$out/control.wasm" \
-        "$out/pair.wasm" "$out/quad.wasm" "$out/carry.wasm" "$out/always.wasm"
+      if [ "$suite" = packed-saturation-adaptive ] && [ "$arch" = arm64 ]; then
+        env -u AS_SIMD_WORD_SAT_STREAM -u AS_SIMD_WORD_SAT_ADAPTIVE AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          "$asc" corpora/saturating-mix/packed/plain.ts --config none --disable simd --transform ./transform -O3 \
+            --exportRuntime --use PACKED_MODE=0 -o "$out/default.wasm"
+        selected=adaptive
+        if [ "$engine" = wago ]; then selected=control; fi
+        cmp "$out/$selected.wasm" "$out/default.wasm"
+      fi
+      set --
+      for profile in $profiles; do
+        if [ "$profile" != plain ]; then set -- "$@" "$profile"; fi
+      done
+      node corpora/saturating-mix/packed/check.mjs "$out" --stream "$@"
+      set -- "$out/plain.wasm"
+      for profile in $profiles; do
+        if [ "$profile" != plain ] && [ "$profile" != predicted ]; then set -- "$@" "$out/$profile.wasm"; fi
+      done
+      node corpora/stream-order/traps.mjs --large-groups "$@"
     done
     node corpora/saturating-mix/packed/pcm.mjs "$root/pcm"
     ;;
@@ -45,7 +75,7 @@ case "$action" in
       for stem in tone loud noise; do
         input="$root/pcm/$stem.pcm"
         if [ "$action" = check ]; then
-          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch-wago" "$input" check "$revision" packed-saturation-stream
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch-wago" "$input" check "$revision" "$suite"
           continue
         fi
         for order in forward reverse; do
@@ -53,13 +83,21 @@ case "$action" in
             engine=v8
             if [ "$runtime" = bun ]; then engine=jsc; fi
             dir="$root/$arch-$engine"
-            for mode in plain predicted pair quad carry always; do
-              if [ "$order" = forward ]; then set -- control "$mode"; else set -- "$mode" control; fi
+            for mode in $comparisons; do
+              case "$mode" in
+                plain-adaptive) base=plain; candidate=adaptive ;;
+                *) base=control; candidate=$mode ;;
+              esac
+              if [ "$order" = forward ]; then set -- "$base" "$candidate"; else set -- "$candidate" "$base"; fi
               "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 \
                 > "$out/$runtime-$mode-$stem-$order.jsonl"
             done
           done
-          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch-wago" "$input" "$order" "$revision" packed-saturation-stream \
+          if [ "$suite" = packed-saturation-adaptive ]; then
+            node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
+              > "$out/wago-$stem-$order-host.json"
+          fi
+          AS_SIMD_STREAM_SWEEP_BYTES="$size" "$runner" "$root/$arch-wago" "$input" "$order" "$revision" "$suite" \
             > "$out/wago-$stem-$order.jsonl"
         done
       done

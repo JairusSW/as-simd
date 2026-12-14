@@ -4,12 +4,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
-const [arch, input, results, prefix = "", runWago, streamSize] = process.argv.slice(2);
+const [arch, input, results, prefix = "", runWago, streamSize, experiment] = process.argv.slice(2);
 const streaming = streamSize !== undefined;
+const adaptive = experiment === "adaptive";
 const size = streaming ? Number(streamSize) : 65536;
-const modes = streaming ? ["plain", "predicted", "pair", "quad", "carry", "always"] :
+const modes = adaptive ? ["plain", "adaptive", "plain-adaptive"] : streaming ? ["plain", "predicted", "pair", "quad", "carry", "always"] :
   ["plain", "mask", "subtract", "predicted", "auto", "branch"];
-const moduleRoot = streaming ? "build/packed-saturation-stream" : "build/packed-saturation";
+const moduleRoot = adaptive ? "build/packed-saturation-stream-adaptive" : streaming ? "build/packed-saturation-stream" : "build/packed-saturation";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hashes = (engine, mode) =>
   hash(readFileSync(join(moduleRoot, arch + "-" + engine, mode + ".wasm")));
@@ -37,8 +38,8 @@ for (const stem of ["tone", "loud", "noise"]) {
     if (existsSync(store) || existsSync(store + ".gz")) comparisons.push("store", "store-branch");
     for (const mode of comparisons) {
       const [a, b] = orders.map(order => read(`${engine}-${mode}-${stem}-${order}`));
-      const baseline = mode === "split" ? "auto" : mode === "store-branch" ? "branch" : "control";
-      const candidate = mode === "split-control" ? "split" : mode === "store-branch" ? "store" : mode;
+      const baseline = mode === "plain-adaptive" ? "plain" : mode === "split" ? "auto" : mode === "store-branch" ? "branch" : "control";
+      const candidate = mode === "plain-adaptive" ? "adaptive" : mode === "split-control" ? "split" : mode === "store-branch" ? "store" : mode;
       assert.equal(a.length, 4);
       assert.equal(b.length, 4);
       for (const forward of a) {
@@ -64,8 +65,9 @@ for (const stem of ["tone", "loud", "noise"]) {
   const [a, b] = orders.map(order => read(`wago-${stem}-${order}`));
   const keys = rows => new Set(rows.map(row => `${row.kernel}/${row.name}`));
   if (streaming) {
+    const profiles = adaptive ? ["plain", "control", "adaptive"] : [...modes, "control"];
     const expected = new Set(["mix16", "difference16", "mix8", "difference8"]
-      .flatMap(kernel => [...modes, "control"].map(profile => `${kernel}/${profile}`)));
+      .flatMap(kernel => profiles.map(profile => `${kernel}/${profile}`)));
     assert.deepEqual(keys(a), expected);
   }
   assert.equal(keys(a).size, a.length);

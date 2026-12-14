@@ -1241,8 +1241,10 @@ export function lowerWordExpressions(
         return window && (!streamDefault || selectedStreamWindow(window, engine) || largePairs && qualifiedPairedWindow(window))
           ? window : undefined;
       }, definitions, statement, pairedWindows) : [];
+    const adaptiveSaturation = streamArm && (engine === "v8" || engine === "jsc") &&
+      process.env["AS_SIMD_WORD_SAT_ADAPTIVE"] !== "0";
     const chooseSaturation = ({ bits, subtract }: { bits: number; subtract: boolean }) =>
-      saturationSchedule ?? (bits === 8 || (engine === "wago" && subtract) ? "always" : "pair");
+      saturationSchedule ?? (bits === 8 || (engine === "wago" && subtract) ? "always" : adaptiveSaturation ? "adaptive" : "pair");
     if (streamSaturation && statement) streamLoops.push(...streamWordSaturation(fn, prefix, chooseSaturation, call => {
       if (operation(call) !== "store" || call.typeArguments?.length) return;
       const value = call.args[1];
