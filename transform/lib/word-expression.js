@@ -16,7 +16,9 @@ import { wordRange } from "./word-range.js";
 import { horizontalWordSum, scalarReadBuiltins, wordLaneInsert, wordLaneRead } from "./word-scalar-reads.js";
 import { exposeWordPopcountChains, groupedWordPopcount } from "./word-popcount-chain.js";
 import { fuseStereoStores, packedByteRouting } from "./word-byte-routing.js";
+import { streamWordWindows } from "./word-window-stream.js";
 const memoryNames = new Set(["load", "store", "memory", "ASC_FEATURE_THREADS"]);
+const streamMemoryNames = new Set([...memoryNames, "sizeof", "bool", "usize", "u32", "u64"]);
 const nontrappingMapLane = /^(?:(?:splat|add|sub|add_sat|sub_sat|mul|avgr|abs|neg|min|max|eq|ne|lt|le|gt|ge|narrow|extend_low|extend_high)<|div<f(?:32|64)>)/;
 const operations = new Map([
     ["not", 1],
@@ -328,7 +330,7 @@ function windowOffsets(loads) {
         name = ptr.text;
         offsets.push(offset);
     }
-    return offsets;
+    return name === undefined ? undefined : { source: name, offsets };
 }
 function wordWindow(expr, injected) {
     if (!(expr instanceof CallExpression) || expr.args.length !== 2)
@@ -340,15 +342,15 @@ function wordWindow(expr, injected) {
     if (!(first instanceof CallExpression) || first.args.length !== 2 ||
         (laneOperation(first, injected)?.[0] ?? operation(first)) !== method)
         return;
-    const offsets = windowOffsets([...first.args, last]);
-    if (!offsets)
+    const window = windowOffsets([...first.args, last]);
+    if (!window)
         return;
-    const [start, middle, end] = offsets;
+    const [start, middle, end] = window.offsets;
     if (start >= middle || middle >= end || end - start >= 8)
         return;
     return { method, start, middle, end };
 }
-function widerWordWindow(expr, injected) {
+function widerWordWindow(expr, injected, minTaps = 5) {
     if (!(expr instanceof CallExpression))
         return;
     const method = laneOperation(expr, injected)?.[0];
@@ -367,16 +369,18 @@ function widerWordWindow(expr, injected) {
         return term.args.length === 2 && laneOperation(term, injected)?.[0] === method &&
             term.args.every(input => flatten(input, depth + 1));
     }
-    if (!flatten(expr, 0) || loads.length < 5)
+    if (!flatten(expr, 0) || loads.length < minTaps)
         return;
-    const offsets = windowOffsets(loads)?.sort((a, b) => a - b);
-    if (!offsets)
+    const window = windowOffsets(loads);
+    if (!window)
         return;
+    const { source, offsets } = window;
+    offsets.sort((a, b) => a - b);
     const laneBytes = Number(bits) / 8;
     const start = offsets[0];
     if (offsets.some((offset, i) => offset !== start + i * laneBytes))
         return;
-    return { lane, laneBytes, max: op === "max", start, taps: offsets.length };
+    return { source, lane, laneBytes, max: op === "max", start, taps: offsets.length };
 }
 function widerWindowStore(window, prefix, result, store, seeded, borrow) {
     const { lane, laneBytes, max, start, taps } = window;
@@ -506,6 +510,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             wordProfileEnabled("AS_SIMD_WORD_IMMEDIATE_OFFSETS"))
         : offsetSetting === "1";
     const windowMode = process.env["AS_SIMD_WORD_WINDOWS"];
+    let streamWindows = windowMode === "stream" && speedBuild && !observableScratch && injected.includes("v128");
     let windows = windowMode === "1" || windowMode === "direct" ||
         windowMode === "wide-tree" || windowMode === "wide-load";
     const scalarDefault = packedStateDefaults ? "1" :
@@ -539,6 +544,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 fuseStores = false;
                 countWordMaps = false;
             }
+            if (streamWindows && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
+                streamMemoryNames.has(node.name.text)) ||
+                (node instanceof ImportStatement && (streamMemoryNames.has(node.namespaceName?.text ?? "") ||
+                    node.declarations?.some(decl => streamMemoryNames.has(decl.name.text))))))
+                streamWindows = false;
             if ((windows || immediateOffsets) && (((node instanceof DeclarationStatement || node instanceof ParameterNode) &&
                 memoryNames.has(node.name.text)) ||
                 (node instanceof ImportStatement && node.namespaceName &&
@@ -965,6 +975,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 privateValues.delete(node.text);
             });
         const slots = new Map();
+        const windowLoops = streamWindows && statement
+            ? streamWordWindows(fn, prefix, borrow, call => operation(call) === "store" && !call.typeArguments?.length && call.args.length === 2
+                ? widerWordWindow(call.args[1], injected, 3) : undefined, definitions, statement) : [];
         const mapCounts = populationHelpers && wordMapCounts(fn, injected, populationHelpers, seen);
         const mapStores = fuseStores || mapCounts?.size ? new Map() : undefined;
         const useSlot = (local, call) => Node.createBinaryExpression(101, Node.createIdentifierExpression(slots.get(local), call.range), call, call.range);
@@ -2017,6 +2030,10 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         if (statement && fn.body instanceof BlockStatement)
             for (const slot of slots.values())
                 fn.body.statements.unshift(statement(`let ${slot}: v128 | null = null;`));
+        for (const { loop, setup } of windowLoops) {
+            const statements = fn.body.statements;
+            statements.splice(statements.indexOf(loop), 0, setup);
+        }
     }
     const privatePopcountScratch = defaultPairwisePopcount && pairwisePopcount &&
         process.env["AS_SIMD_WORD_SCRATCH"] === undefined &&

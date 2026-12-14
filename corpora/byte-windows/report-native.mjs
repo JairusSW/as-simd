@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 const [dir, input, receipts = "corpora/results", mode] = process.argv.slice(2);
 assert.ok(mode === undefined ||
-  ["wide", "wide-default", "wide-swar", "wide-swar-borrow", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
+  ["wide", "wide-default", "wide-swar", "wide-swar-borrow", "wide-swar-stream", "rows", "rows-default", "rows-wide", "rows-wide-default", "rows-wide-single", "rows-wide-loop",
     "rows-wide-index", "rows-gradient", "rows-gradient-default", "rows-gradient-stream", "rows-gradient-horizontal", "rows-gradient-horizontal-loads"].includes(mode));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const inputDigest = hash(input);
@@ -44,6 +44,7 @@ for (const file of readdirSync(receipts)) {
       "wide-default": ["plain", "hand", "current", "default", "portable"],
       "wide-swar": ["native", "fallback", "packed", "hand", "tree", "seeded"],
       "wide-swar-borrow": ["native", "fallback", "packed", "hand", "borrow", "shift"],
+      "wide-swar-stream": ["native", "control", "hand", "stream"],
       rows: ["plain", "hand", "current", "rows-roll2", "rows-roll4", "rows-roll8", "rows-pairs4"],
       "rows-default": ["plain", "hand", "current", "default"],
       "rows-wide": ["plain", "hand", "current", "rows-tree2", "rows-tree4", "rows-tree-load4"],
