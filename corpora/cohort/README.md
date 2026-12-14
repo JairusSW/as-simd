@@ -1,16 +1,102 @@
 # Current 24-program comparison
 
 This sweep builds the full 24-program application corpus from one revision
-of the transform. Each runtime uses its architecture and engine profile at
-`-O3`. The plain and handwritten SIMD builds use the same AssemblyScript
-version and optimization level. Each program has the same input span in all
-three profiles. The build compares exported results and output memory.
+of the transform, with both default and engine-tuned captures. All
+profiles use the same AssemblyScript version, `-O3`, and input spans.
+The build compares exported results and output memory.
 
 The sweep measures 64 KiB and 1 MiB buffers on V8, JavaScriptCore, and Wago.
 Each pair runs in both module orders. The report verifies the input bytes,
 module hashes, sample medians, and all 24 kernel names before calculating
 MiB/s, ratios, and counts meeting the 1.3× and 1.5× goals. JavaScript rates
 against plain SIMD and handwritten SIMD come from separate pairs.
+
+## Default transform on M4 Max
+
+`AS_SIMD_COHORT_PORTABLE=1` tests the default a consumer gets by adding
+`--transform ./transform` to an ordinary AssemblyScript build. The
+harness strips `AS_SIMD_TARGET`, `AS_SIMD_ENGINE`, and other optimizer
+environment overrides before invoking the compiler. All three runtimes
+use the same SIMD binary and the same optimized SIMD-free binary.
+The direct polyfill control compiles that same source with SIMD disabled
+and `AS_SIMD_OPTIMIZE=0`.
+
+All five builds agreed on the 24 programs with unaligned spans, tails,
+and overlaps. The default native and SIMD-free optimizers matched the
+native baseline on the span-boundary tests, including traps and preceding
+stores. The direct polyfill allocates temporary vector objects in some
+loops. Its measurements use allocated buffers, as they do for the other
+profiles. For example, `pcmMix` can update allocator metadata at the end
+of linear memory in the direct polyfill.
+
+The capture uses the [pinned Twitter fixture](../README.md#build-the-24-standalone-programs)
+with 64-byte-aligned buffers and both execution orders. V8 and
+JavaScriptCore use 8 MiB per round. Wago uses 4 MiB per round.
+The machine was on AC power with a VM and background indexing and media
+analysis. Small differences near parity can be sensitive to this load.
+
+Rates are geometric means across all 24 programs in MiB/s. Counts in the
+last two columns refer to the SIMD-enabled transform.
+
+| Runtime | Input | Plain SIMD | Handwritten SIMD | Default SIMD | Direct polyfill | Optimized SWAR | ≥1.5× plain | ≥ handwritten |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 19,874 | 27,765 | 33,527 | 110 | 11,246 | 11/24 | 22/24 |
+| V8 | 1 MiB | 19,121 | 25,356 | 28,833 | 113 | 11,185 | 11/24 | 21/24 |
+| JavaScriptCore | 64 KiB | 19,443 | 36,411 | 35,484 | 122 | 11,403 | 17/24 | 11/24 |
+| JavaScriptCore | 1 MiB | 18,660 | 27,667 | 28,708 | 137 | 11,554 | 10/24 | 5/24 |
+| Wago | 64 KiB | 12,620 | 24,492 | 25,816 | 93 | 8,548 | 11/24 | 10/24 |
+| Wago | 1 MiB | 13,283 | 26,486 | 28,397 | 94 | 8,915 | 11/24 | 14/24 |
+
+At 1 MiB, default SIMD reached 1.51× plain SIMD on V8, 1.54× on
+JavaScriptCore, and 2.14× on Wago. The corresponding paired ratios
+against handwritten SIMD were 1.15×, 1.03×, and 1.07×. On V8, seven
+single-input buffer operations averaged 0.89× plain SIMD across the
+two execution orders. The ARM64 V8 profile already uses an
+[adaptive loop width](#m4-max-v8-buffer-loops) for these operations.
+On JavaScriptCore and Wago, the largest shortfalls against hand at
+64 KiB occurred in PCM, byte maps, and horizontal morphology.
+
+The optimized SIMD-free hex counter reached 10,481 MiB/s on V8
+and 12,885 MiB/s on JavaScriptCore at 1 MiB. The plain SIMD rates
+were 4,743 and 4,295 MiB/s respectively. The JavaScript rates
+come from separate pairs. Wago's five profiles ran in the same
+rounds, and its optimized SWAR hex counter reached 1.39× plain SIMD.
+[Raw samples, manifests, host snapshots, and per-program rates](results/default/arm64).
+
+The archive records AssemblyScript 0.28.20 and source revision
+`6e6346b0`. Rebuilding with the `x64` cohort label and conflicting
+target, engine, and optimizer environment settings produced the exact
+same five modules. Those modules were checked on Apple Silicon. The
+timing results in this section are from the M4 Max.
+
+```sh
+export AS_SIMD_COHORT_PORTABLE=1 AS_SIMD_COHORT_SWAR=1 AS_SIMD_BUFFER_PHASE=0
+export AS_SIMD_COHORT_DIR=build/default-cohort/arm64
+out=build/default-cohort/results
+payload=build/twitter.min.json
+runner=build/default-cohort/wago/wago
+npm run build:transform
+node corpora/cohort/build.mjs arm64
+node corpora/stream-order/traps.mjs --large-groups \
+  "$AS_SIMD_COHORT_DIR/plain.wasm" "$AS_SIMD_COHORT_DIR/portable.wasm" \
+  "$AS_SIMD_COHORT_DIR/swar-portable.wasm"
+wasm-tools validate --features all,-simd,-relaxed-simd "$AS_SIMD_COHORT_DIR/swar-portable.wasm"
+sh corpora/json-as/digit-runs/build-wago.sh build/default-cohort/wago
+python3 ~/benchmark-lock.py --wait --planned-minutes 8 --owner 'as-simd: default cohort' -- sh -ec '
+  for engine in v8 jsc wago; do
+    bytes=8388608
+    if [ "$engine" = wago ]; then bytes=4194304; fi
+    AS_SIMD_COHORT_ROUND_BYTES=$bytes sh corpora/cohort/measure.sh arm64 "$1" "$2" "$engine" "$3"
+  done
+' sh "$payload" "$out" "$runner"
+for engine in v8 jsc wago; do
+  bytes=8388608
+  if [ "$engine" = wago ]; then bytes=4194304; fi
+  AS_SIMD_COHORT_ROUND_BYTES=$bytes node corpora/cohort/report.mjs arm64 "$payload" "$out" "$engine"
+done
+```
+
+## Engine and architecture profiles
 
 The 24 programs rebuilt at `3e4f1346` match every timed native module
 byte for byte, including plain and handwritten SIMD. The M4 capture

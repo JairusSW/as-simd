@@ -21,6 +21,10 @@ Each directory under `build/corpora/individual/` contains `native.wasm`, `hand.w
 
 Build the current 24-program cohort with `sh corpora/build.sh`. Compare `build/corpora/index-native.wasm` against `index-drop-in.wasm` (no target flag) or `index-folded-x64.wasm` (AMD64 deployment). `index-handwritten.wasm` is the independent handwritten baseline. The full rebuild preserves the earlier measurements by explicitly selecting their previous compiler settings. [Current results and independent program builds](#keeping-vector-constants-in-registers).
 
+The current M4 Max comparison includes plain SIMD, handwritten SIMD, the
+default SIMD transform, the direct polyfill, and optimized SWAR on V8,
+JavaScriptCore, and Wago. [Default transform results and reproduction](cohort/README.md#default-transform-on-m4-max).
+
 Run `sh corpora/build.sh` from a checkout with npm dependencies installed. The build produces plain SIMD, portable, ARM64, x64, and scalar fallback modules in `build/corpora/`. All SIMD configurations use the same compiler and optimization level.
 
 For the current scalar-only x64 cohort, run `sh corpora/applications/packed.sh build` after the main build. The current default is `build/corpora/cohort-packed-masks.wasm`. The script also builds each intermediate scalar profile for paired comparisons. [Scalar cohort measurements](#complete-lossless-audio-encoding).

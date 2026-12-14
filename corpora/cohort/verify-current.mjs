@@ -27,6 +27,9 @@ const cases = [
     arch: "arm64", phase: 0, engine, receipts: join(archive, "qualification", "c8e5f6a8", "arm64"),
   })),
   ...engines.map(engine => ({
+    arch: "arm64", phase: 0, engine, receipts: join(archive, "default", "arm64"),
+  })),
+  ...engines.map(engine => ({
     arch: "x64", engine,
     receipts: join(archive, "deployment", engine === "wago" ? "ryzen-wago-current" : "a4da7f94", "x64"),
   })),
@@ -41,7 +44,8 @@ const dependencies = resolve("node_modules");
 
 for (const { arch, phase, engine, receipts } of cases) {
   const saved = records(readFileSync(join(receipts, `${engine}-summary.jsonl`), "utf8"));
-  const { commit, roundBytes, swarRoundBytes } = saved[0];
+  const { commit, roundBytes, swarRoundBytes, deployment } = saved[0];
+  const portable = deployment === "portable";
   const swar = saved[0].summary.swar !== undefined;
   assert.match(commit, /^[0-9a-f]{40}$/);
   assert.equal(git("rev-parse", `${commit}^{commit}`), commit);
@@ -52,18 +56,20 @@ for (const { arch, phase, engine, receipts } of cases) {
     assert.equal(record.bufferPhase, phase);
     assert.equal(record.roundBytes, roundBytes);
     assert.equal(record.swarRoundBytes, swarRoundBytes);
+    assert.equal(record.deployment, deployment);
     assert.equal(record.summary.swar !== undefined, swar);
   }
   const key = join(commit, arch);
   if (!captures.has(key)) captures.set(key, []);
-  captures.get(key).push({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes });
+  captures.get(key).push({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes, portable });
 }
 
-function replay({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes }, modules) {
+function replay({ arch, commit, phase, engine, receipts, saved, swar, roundBytes, swarRoundBytes, portable }, modules) {
   const sizes = saved.map(record => String(record.size));
   const printed = execFileSync(process.execPath, ["corpora/cohort/report.mjs", arch, payload, receipts, engine, ...sizes], {
     env: {
       ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0",
+      ...(portable ? { AS_SIMD_COHORT_PORTABLE: "1" } : {}),
       ...(phase === undefined ? {} : { AS_SIMD_BUFFER_PHASE: String(phase) }),
       ...(roundBytes === undefined ? {} : { AS_SIMD_COHORT_ROUND_BYTES: String(roundBytes) }),
       ...(swarRoundBytes === undefined ? {} : { AS_SIMD_COHORT_SWAR_ROUND_BYTES: String(swarRoundBytes) }),
@@ -103,8 +109,13 @@ for (const [key, runs] of captures) {
     }
     symlinkSync("..", join(packages, "as-simd"));
     const swar = runs.some(run => run.swar);
+    const portable = runs[0].portable;
+    assert.ok(runs.every(run => run.portable === portable));
     execFileSync(process.execPath, ["corpora/cohort/build.mjs", arch], {
-      cwd: source, env: { ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0" },
+      cwd: source, env: {
+        ...env, AS_SIMD_COHORT_DIR: modules, AS_SIMD_COHORT_SWAR: swar ? "1" : "0",
+        ...(portable ? { AS_SIMD_COHORT_PORTABLE: "1" } : {}),
+      },
       stdio: ["ignore", "ignore", "inherit"],
     });
     for (const run of runs) replay(run, modules);
