@@ -532,8 +532,11 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
     const allowStream = speedBuild && !observableScratch && injected.includes("v128");
     const extremaMode = process.env["AS_SIMD_WORD_HORIZONTAL_EXTREMA"] ?? (streamArm ? "direct32" : undefined);
-    const floatDotWidth = Number(process.env["AS_SIMD_WORD_FLOAT_DOT"] ?? "0");
-    let floatDot = allowStream && [1, 2, 4].includes(floatDotWidth);
+    const floatDotOption = process.env["AS_SIMD_WORD_FLOAT_DOT"];
+    const floatDotWidth = Number(floatDotOption);
+    const floatDotWidths = floatDotOption !== undefined ? [floatDotWidth, floatDotWidth] :
+        engine === "wago" ? [4, 2] : [1, 4];
+    let floatDot = allowStream && (floatDotOption === undefined ? streamArm : [1, 2, 4].includes(floatDotWidth));
     let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
     let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
     let streamWindows = (windowMode === "stream" || streamDefault) &&
@@ -829,7 +832,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     let foldedWordAverages = false;
     for (const fn of functions) {
         if (floatDot && statement)
-            lowerWordFloatDot(fn, prefix, injected, floatDotWidth, statement);
+            lowerWordFloatDot(fn, prefix, injected, floatDotWidths, statement);
         if ((wordAverages || (wordDifferences && source.text.includes("narrow"))) &&
             foldWordNarrowing(fn, injected, operation, laneMethod, call => wordShift(call, injected), { averages: wordAverages, differences: wordDifferences }).average)
             foldedWordAverages = true;

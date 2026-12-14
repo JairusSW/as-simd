@@ -27,13 +27,14 @@ function binary(stmt: Statement | undefined, op: Token): BinaryExpression | unde
 
 /** Lower a loop-carried strict float vector to scalar FP lanes without repacking it each round. */
 export function lowerWordFloatDot(fn: FunctionDeclaration, prefix: string, injected: readonly string[],
-  group: number, parse: (text: string) => Statement,
+  widths: readonly [number, number], parse: (text: string) => Statement,
 ): void {
   const body = fn.body;
   if (!(body instanceof BlockStatement) || body.statements.length !== 3 || fn.typeParameters?.length) return;
   const type = simpleType(fn.signature.returnType, "f32") ? "f32" :
     simpleType(fn.signature.returnType, "f64") ? "f64" : undefined;
   if (!type) return;
+  const group = widths[type === "f32" ? 0 : 1];
   const ns = type === "f32" ? "f32x4" : "f64x2";
   const laneNamespace = injected.includes(ns) ? ns : "";
   const lanes = type === "f32" ? 4 : 2;

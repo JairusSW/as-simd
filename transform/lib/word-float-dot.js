@@ -18,7 +18,7 @@ function binary(stmt, op) {
     const expr = stmt instanceof ExpressionStatement ? stmt.expression : undefined;
     return expr instanceof BinaryExpression && expr.operator === op ? expr : undefined;
 }
-export function lowerWordFloatDot(fn, prefix, injected, group, parse) {
+export function lowerWordFloatDot(fn, prefix, injected, widths, parse) {
     const body = fn.body;
     if (!(body instanceof BlockStatement) || body.statements.length !== 3 || fn.typeParameters?.length)
         return;
@@ -26,6 +26,7 @@ export function lowerWordFloatDot(fn, prefix, injected, group, parse) {
         simpleType(fn.signature.returnType, "f64") ? "f64" : undefined;
     if (!type)
         return;
+    const group = widths[type === "f32" ? 0 : 1];
     const ns = type === "f32" ? "f32x4" : "f64x2";
     const laneNamespace = injected.includes(ns) ? ns : "";
     const lanes = type === "f32" ? 4 : 2;
