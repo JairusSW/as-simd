@@ -21,6 +21,33 @@ and its exact constants before changing any functions. The checks cover full
 BLAKE3 digests and chunk boundaries as well as raw compressor outputs, overlap,
 out-of-bounds spans, mode flags and counter wraparound.
 
+## Default SIMD-free build
+
+An ordinary `-O3 --disable simd --transform ./transform` build of the
+pinned SIMD compressor now selects the scalar-call schedule. This
+selection works without an architecture or engine hint. The specialized
+V8 and Wago profiles retain their existing choices. The default still
+requires the exact compressor, scalar compression routine, and
+constants, as well as unshared memory32 and disjoint, in-bounds output.
+The guard uses the existing packed fallback for other address ranges.
+
+Run the no-hint comparison using Node, Bun, and Wago:
+
+```sh
+npm run build:transform
+python3 corpora/blake3/scalar-batches/build.py ../blake-as --portable
+root=build/blake-scalar-portable
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/blake3/wago.go
+node corpora/blake3/scalar-batches/check-reference.mjs "$root" ../blake-as \
+  plain-simd upstream-swar packed-control portable-default portable-local
+"$root/runner/wago" "$root" check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 scalar-portable
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: portable scalar BLAKE3' -- \
+  sh corpora/blake3/columns/measure.sh "$root" "$root/results" arm64 "$root/runner/wago" scalar-portable
+for engine in node bun wago; do
+  node corpora/blake3/report.mjs "$root" "$root/results/arm64-blake-scalar-portable-$engine" scalar-portable
+done
+```
+
 ## Complete hash throughput
 
 These are 1 MiB input rates in MiB/s on the Ryzen 7 7800X3D. The table

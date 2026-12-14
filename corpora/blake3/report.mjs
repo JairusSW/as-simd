@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const [dir, stem, suite] = process.argv.slice(2);
-assert.ok(dir && stem && (suite === undefined || ["batch-tree", "batch-partial", "batch-partial-boundary", "batch-three", "batch-parents", "batch-pair", "batch-pair-tail"].includes(suite)),
-  "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER [batch-tree|batch-partial|batch-partial-boundary|batch-three|batch-parents|batch-pair|batch-pair-tail]");
+assert.ok(dir && stem && (suite === undefined || ["scalar-portable", "batch-tree", "batch-partial", "batch-partial-boundary", "batch-three", "batch-parents", "batch-pair", "batch-pair-tail"].includes(suite)),
+  "usage: report.mjs WASM_DIR RECEIPT_PATH_WITHOUT_ORDER [scalar-portable|batch-tree|batch-partial|batch-partial-boundary|batch-three|batch-parents|batch-pair|batch-pair-tail]");
 const sizes = suite === "batch-pair-tail" ? [1024, 1025, 1088, 1152, 1280, 1408, 1536, 1664, 1792, 1920, 1984, 2047,
   2048, 2049, 3072, 4096, 65536, 1048576] :
   suite === "batch-pair" ? [1024, 1536, 2047, 2048, 2049, 3072, 4096, 5120, 6144, 65536, 1048576] :
@@ -15,6 +15,7 @@ const sizes = suite === "batch-pair-tail" ? [1024, 1025, 1088, 1152, 1280, 1408,
   suite === "batch-partial-boundary" ? [64, 1024, 2047, 2048, 2049, 3071, 3072, 3073, 4095, 4096, 8191, 8192, 65536, 1048576] :
   suite === "batch-partial" ? [3073, 3584, 4095, 4096, 7679, 8191, 8192, 8193, 12287, 65535, 1048575] :
   suite === "batch-tree" ? [4096, 8191, 8192, 8193, 12288, 16384, 20480, 65536, 1048576] :
+  suite === "scalar-portable" ? [65536, 1048576] :
   [64, 1024, 2048, 4096, 65536, 1048576];
 function read(order) {
   const file = stem + "-" + order + ".jsonl";
@@ -25,7 +26,10 @@ function read(order) {
     const { name, size, calls, sha256, samplesNS, samples, median, medianNS } = row;
     assert.equal(row.order, order);
     assert.ok(sizes.includes(size));
-    if (suite === "batch-parents") {
+    if (suite === "scalar-portable") {
+      assert.ok(row.arch === "arm64" || row.arch === "amd64" || row.arch === "x64");
+      assert.equal(calls, 2097152 / size);
+    } else if (suite === "batch-parents") {
       const quota = (2 * 1024 * 1024) / size;
       assert.equal(calls, Math.min(8192, samplesNS ? Math.floor(quota) : Math.ceil(quota)));
     } else if (suite === "batch-tree" && !samplesNS) {
@@ -50,7 +54,10 @@ function read(order) {
 const forward = read("forward");
 const reverse = read("reverse");
 assert.deepEqual(new Set(forward.keys()), new Set(reverse.keys()));
-if (suite) {
+if (suite === "scalar-portable") {
+  const profiles = ["plain-simd", "upstream-swar", "packed-control", "portable-default", "portable-local"];
+  assert.deepEqual(new Set(forward.keys()), new Set(sizes.flatMap(size => profiles.map(profile => size + " " + profile))));
+} else if (suite) {
   const mode = suite === "batch-three" ? "three" : suite === "batch-tree" ? "tree" : "partial";
   const candidates = suite === "batch-parents" ? ["parent-pair", "parent-columns"] :
     suite === "batch-pair" ? ["hand-pair", "auto-pair", "pair-exact", "pair-packed"] :

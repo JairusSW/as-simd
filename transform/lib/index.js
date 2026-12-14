@@ -314,7 +314,8 @@ export default class AsSimdTransform extends Transform {
         const scalarBlakeProfile = scalarTarget === "x64" ||
             (scalarTarget === "arm64" && (engine === "v8" || engine === "wago"));
         const scalarBatch = process.env["AS_SIMD_BLAKE_SCALAR_BATCH"] ??
-            (scalarBlakeProfile ? (engine === "wago" ? "calls" : "local") : "0");
+            (scalarBlakeProfile ? (engine === "wago" ? "calls" : "local") :
+                speedProfile && (scalarTarget === undefined || scalarTarget === "arm64") ? "calls" : "0");
         if (injectV128 && privateMemory && (scalarBatch === "calls" || scalarBatch === "local")) {
             if (scheduleBlakeScalarBatches(parser, scalarBatch) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
                 console.error("[as-simd] scheduled scalar BLAKE3 chunk compression");

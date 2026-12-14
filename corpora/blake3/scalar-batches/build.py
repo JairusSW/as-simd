@@ -109,10 +109,14 @@ def main():
     env = {key: value for key, value in os.environ.items() if not key.startswith("AS_SIMD_")}
     guards_only = "--guards-only" in sys.argv[2:]
     arm = "--arm64" in sys.argv[2:]
+    portable = "--portable" in sys.argv[2:]
+    assert not (arm and portable)
     arch = "arm64" if arm else "x64"
-    out = Path("build/blake-scalar-arm64") if arm else OUT
+    out = Path("build/blake-scalar-portable") if portable else Path("build/blake-scalar-arm64") if arm else OUT
     arm_modes = {"arm-calls": "calls", "arm-local": "local", "arm-calls-wago": "calls", "arm-local-wago": "local"}
-    profiles = ("plain-simd", "upstream-swar", "packed-control", "control-wago", *arm_modes) if arm else PROFILES
+    portable_modes = {"packed-control": "0", "portable-default": None, "portable-calls": "calls", "portable-local": "local"}
+    profiles = (("plain-simd", "upstream-swar", *portable_modes) if portable else
+                ("plain-simd", "upstream-swar", "packed-control", "control-wago", *arm_modes) if arm else PROFILES)
     for profile in (() if guards_only else profiles):
         target = out / profile
         upstream = target / "upstream"
@@ -132,7 +136,7 @@ def main():
             flags += ["--use", "USE_SWAR=1"]
         engine = profile.split("-")[-1] if profile.startswith(("control-", "auto-")) or profile.endswith("-wago") else "v8"
         settings = dict(env, AS_SIMD_TARGET=arch, AS_SIMD_ENGINE=engine)
-        if not arm:
+        if not arm and not portable:
             settings["AS_SIMD_WORD_ARITHMETIC"] = "1"
         if profile in arm_modes:
             settings["AS_SIMD_BLAKE_SCALAR_BATCH"] = arm_modes[profile]
@@ -141,9 +145,31 @@ def main():
             settings["AS_SIMD_BLAKE_SCALAR_BATCH"] = "0"
         else:
             settings["AS_SIMD_OPTIMIZE_DEBUG"] = "1"
+        if portable:
+            settings = dict(env)
+            if packed and portable_modes[profile] is not None:
+                settings["AS_SIMD_BLAKE_SCALAR_BATCH"] = portable_modes[profile]
         subprocess.run(["node_modules/.bin/asc", target / "entry.ts", "--config", "none", "--enable", "bulk-memory",
                         "--disable" if use_scalar else "--enable", "simd", "-O3", *flags,
                         "-o", out / (profile + ".wasm")], check=True, env=settings)
+    if portable:
+        assert (out / "portable-default.wasm").read_bytes() == (out / "portable-calls.wasm").read_bytes()
+        assert (out / "portable-default.wasm").read_bytes() != (out / "packed-control.wasm").read_bytes()
+        test = out / "packed-control/guards.ts"
+        test.write_text('export { compress2Chunks, compress4Chunks, compress5Chunks } from "./upstream/compress_simd";\n')
+        for label in ("control", "portable-default", "portable-local"):
+            settings = dict(env)
+            if label != "portable-default":
+                settings["AS_SIMD_BLAKE_SCALAR_BATCH"] = "0" if label == "control" else "local"
+            subprocess.run(["node_modules/.bin/asc", test, "--config", "none",
+                            "--disable", "simd", "-O3", "--exportRuntime", "--transform", "./transform",
+                            "-o", out / f"guards-{label}.wasm"], check=True, env=settings)
+        subprocess.run(["node", "corpora/blake3/scalar-batches/check-guards.mjs",
+                        out, "portable-default", "portable-local"], check=True)
+        subprocess.run(["node", "corpora/blake3/scalar-batches/check.mjs",
+                        out / "plain-simd/upstream"], check=True)
+        subprocess.run(["node", "corpora/blake3/run.mjs", out, "check", "scalar-portable"], check=True)
+        return
     if arm:
         test = out / "packed-control/guards.ts"
         test.write_text('export { compress2Chunks, compress4Chunks, compress5Chunks } from "./upstream/compress_simd";\n')
