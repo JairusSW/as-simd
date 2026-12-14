@@ -211,7 +211,8 @@ function unsignedByteSource(input: number): number | undefined {
 
 /** Recover a live full-width load without crossing a store or address update. */
 function savedVectorLoad(body: number[], end: number, vector: number) {
-  let saved: { ptr: number; offset: number } | undefined;
+  let saved: { ptr: number; offset: number; at: number } | undefined;
+  let at = 0;
   function visit(expr: number): void {
     const node = b.getExpressionInfo(expr);
     switch (node.id) {
@@ -244,7 +245,7 @@ function savedVectorLoad(body: number[], end: number, vector: number) {
         const load = b.getExpressionInfo(set.value) as b.LoadInfo;
         const ptr = local(load.ptr), offset = load.offset >>> 0;
         if (ptr !== undefined && load.type === b.v128 && load.bytes === 16 && !load.isAtomic && offset <= 0xfffffff7)
-          saved = { ptr, offset };
+          saved = { ptr, offset, at };
         return;
       }
       default:
@@ -253,7 +254,7 @@ function savedVectorLoad(body: number[], end: number, vector: number) {
         saved = undefined;
     }
   }
-  for (let i = 0; i < end; ++i) visit(body[i]);
+  for (; at < end; ++at) visit(body[at]);
   return saved;
 }
 
@@ -283,7 +284,7 @@ export function deferHorizontalSum(
   body: number[],
   counter: number,
   saved: number,
-  mixedByteSum: boolean,
+  mixedByteSum: false | "late" | "early",
 ): number {
   if (body.length > 64) return 0;
   const updates = body.flatMap((expr, index) => {
@@ -310,6 +311,7 @@ export function deferHorizontalSum(
   const raw = b as unknown as {
     _BinaryenFunctionAddVar(f: number, t: number): number;
     _BinaryenBlockSetChildAt(block: number, index: number, value: number): void;
+    _BinaryenBlockInsertChildAt(block: number, index: number, value: number): void;
   };
   // Leave the other reductions in SIMD and move at most one direct byte
   // sum to GP registers. Do not duplicate loads from shared memory.
@@ -322,12 +324,22 @@ export function deferHorizontalSum(
     }) : [];
   const init: number[] = [],
     flush: number[] = [];
+  let early: { index: number; value: number } | undefined;
   for (const { index, sum, source, wide, reduction } of updates) {
     if (mixed.length === 1 && mixed[0].index === index) {
-      const { ptr, offset } = mixed[0];
+      const { ptr, offset, at } = mixed[0];
+      const total = packedLoadSum(m, func, ptr, offset);
+      if (mixedByteSum === "early" && at + 1 < index && b.getExpressionId(source.input) === b.LocalSetId) {
+        // The full-width load has already completed and no operation
+        // between it and the original sum changes the address or data.
+        early = { index: at + 1, value: m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), total)) };
+        const tee = b.getExpressionInfo(source.input) as b.LocalSetInfo;
+        raw._BinaryenBlockSetChildAt(work, index, m.local.set(tee.index, tee.value));
+        continue;
+      }
       // Keep the original tee for any users outside the reduction.
       const keep = m.i32.and(m.i32x4.extract_lane(source.input, 0), m.i32.const(0));
-      const increment = m.i32.add(keep, packedLoadSum(m, func, ptr, offset));
+      const increment = m.i32.add(keep, total);
       raw._BinaryenBlockSetChildAt(work, index, m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment)));
       continue;
     }
@@ -398,5 +410,6 @@ export function deferHorizontalSum(
       m.local.set(sum, combine(m.local.get(sum, wide ? b.i64 : b.i32), total)),
     );
   }
+  if (early) raw._BinaryenBlockInsertChildAt(work, early.index, early.value);
   return m.block(null, [...init, schedule(), ...flush]);
 }

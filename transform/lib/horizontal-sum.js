@@ -208,6 +208,7 @@ function unsignedByteSource(input) {
 }
 function savedVectorLoad(body, end, vector) {
     let saved;
+    let at = 0;
     function visit(expr) {
         const node = b.getExpressionInfo(expr);
         switch (node.id) {
@@ -243,15 +244,15 @@ function savedVectorLoad(body, end, vector) {
                 const load = b.getExpressionInfo(set.value);
                 const ptr = local(load.ptr), offset = load.offset >>> 0;
                 if (ptr !== undefined && load.type === b.v128 && load.bytes === 16 && !load.isAtomic && offset <= 0xfffffff7)
-                    saved = { ptr, offset };
+                    saved = { ptr, offset, at };
                 return;
             }
             default:
                 saved = undefined;
         }
     }
-    for (let i = 0; i < end; ++i)
-        visit(body[i]);
+    for (; at < end; ++at)
+        visit(body[at]);
     return saved;
 }
 function packedLoadSum(m, func, ptr, offset) {
@@ -298,11 +299,19 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
         return load ? [{ index: update.index, ...load }] : [];
     }) : [];
     const init = [], flush = [];
+    let early;
     for (const { index, sum, source, wide, reduction } of updates) {
         if (mixed.length === 1 && mixed[0].index === index) {
-            const { ptr, offset } = mixed[0];
+            const { ptr, offset, at } = mixed[0];
+            const total = packedLoadSum(m, func, ptr, offset);
+            if (mixedByteSum === "early" && at + 1 < index && b.getExpressionId(source.input) === b.LocalSetId) {
+                early = { index: at + 1, value: m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), total)) };
+                const tee = b.getExpressionInfo(source.input);
+                raw._BinaryenBlockSetChildAt(work, index, m.local.set(tee.index, tee.value));
+                continue;
+            }
             const keep = m.i32.and(m.i32x4.extract_lane(source.input, 0), m.i32.const(0));
-            const increment = m.i32.add(keep, packedLoadSum(m, func, ptr, offset));
+            const increment = m.i32.add(keep, total);
             raw._BinaryenBlockSetChildAt(work, index, m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment)));
             continue;
         }
@@ -356,5 +365,7 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
         init.push(m.local.set(acc, m.i32x4.splat(m.i32.const(reduction === "and" ? -1 : 0))));
         flush.push(m.local.set(sum, combine(m.local.get(sum, wide ? b.i64 : b.i32), total)));
     }
+    if (early)
+        raw._BinaryenBlockInsertChildAt(work, early.index, early.value);
     return m.block(null, [...init, schedule(), ...flush]);
 }

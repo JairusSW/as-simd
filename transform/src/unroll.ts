@@ -912,10 +912,11 @@ export class VectorLoopUnroller {
       if (extrema) return extrema;
     }
     if (process.env["AS_SIMD_HORIZONTAL_SUM"] !== "0") {
+      const mixedSum = process.env["AS_SIMD_MIXED_BYTE_SUM"];
       const reduced = deferHorizontalSum(this.module, func,
         () => process.env["AS_SIMD_SUM_UNROLL"] !== "0" ? this.rewriteLoop(expr, func, tail) : expr,
         guard.ifTrue, guard.condition, body, counterIndex, savedIndex,
-        this.speedBuild && process.env["AS_SIMD_MIXED_BYTE_SUM"] === "1");
+        this.speedBuild && (mixedSum === "early" ? "early" : mixedSum === "1" && "late"));
       if (reduced) return reduced;
     }
     if (header && process.env["AS_SIMD_WORD_PERMUTATIONS"] !== "0") {
