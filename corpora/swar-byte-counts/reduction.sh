@@ -31,6 +31,11 @@ case "$experiment" in
     suites=applications
     candidates="cursor4 cursor-compact4"
     ;;
+  banks)
+    root="build/byte-batches-banks/$arch"
+    suites=applications
+    candidates="banks2 banks4"
+    ;;
   *) exit 2 ;;
 esac
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -58,6 +63,10 @@ case "$action" in
           (
             export AS_SIMD_WORD_BYTE_REDUCTION="$setting"
             if [ "$experiment" = cursor ] && [ "$variant" = ordinary ]; then unset AS_SIMD_WORD_BYTE_REDUCTION; fi
+            if [ "$experiment" = banks ]; then
+              unset AS_SIMD_WORD_BYTE_REDUCTION AS_SIMD_WORD_BYTE_BANKS
+              if [ "$variant" != ordinary ]; then export AS_SIMD_WORD_BYTE_BANKS="${variant#banks}"; fi
+            fi
             AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE_DEBUG=1 \
               node_modules/.bin/asc "$src" --config none --exportRuntime -O3 --disable simd --transform ./transform \
                 -o "$dir/$variant.wasm" -t "$dir/$variant.wat"
@@ -72,6 +81,10 @@ case "$action" in
         else
           for variant in $candidates; do
             rg -Fq "batched $reductions packed byte count loops" "$dir/$variant.log"
+            if [ "$experiment" = banks ] && cmp -s "$dir/ordinary.wasm" "$dir/$variant.wasm"; then
+              echo "Expected a different accumulation schedule for $engine/$variant" >&2
+              exit 1
+            fi
           done
           if [ "$arch" = arm64 ] && { [ "$experiment" = batches ] || [ "$experiment" = compact-wago ]; }; then
             (
@@ -131,6 +144,7 @@ case "$action" in
           batches) runnerSuite=byte-batches ;;
           compact|compact-wago) runnerSuite=byte-batches-compact ;;
           cursor) runnerSuite=byte-batches-cursor ;;
+          banks) runnerSuite=byte-batches-banks ;;
         esac
         if [ "$action" = check-wago ]; then
           AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago/$suite" "$input" check "$revision" "$runnerSuite"

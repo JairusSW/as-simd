@@ -162,6 +162,7 @@ export function byteBatchSchedule(speedBuild) {
 export class BatchByteCounts extends ExpressionRewriter {
     schedule;
     rewrites = 0;
+    requestedBanks = Number(process.env["AS_SIMD_WORD_BYTE_BANKS"]);
     constructor(module, schedule) {
         super(module);
         this.schedule = schedule;
@@ -183,31 +184,39 @@ export class BatchByteCounts extends ExpressionRewriter {
         const raw = b;
         const slot = (type) => raw._BinaryenFunctionAddVar(this.currentFunction, type);
         const end = slot(b.i32);
-        const banks = [slot(b.i64), slot(b.i64)];
+        const interleave = width === 4 && (this.requestedBanks === 2 || this.requestedBanks === 4)
+            ? this.requestedBanks : 1;
+        const banks = Array.from({ length: interleave }, () => [slot(b.i64), slot(b.i64)]);
         const i = (value) => m.i32.const(value);
         const get = (index) => m.local.get(index, b.i32);
         const word = (index) => m.local.get(index, b.i64);
         const enough = () => m.i32.ge_u(get(loop.count), i(lanes));
         const label = loop.label + "-as-simd-byte-columns";
         const body = label + "-inner";
-        const step = () => [
-            ...(cursorBound ? [] : [m.copyExpression(loop.decrement)]),
-            ...loop.pair.map((value, index) => m.local.set(banks[index], m.i64.add(word(banks[index]), m.i64.shr_u(m.copyExpression(value), m.i64.const(7))))),
-            m.copyExpression(loop.next),
-        ];
-        const steps = Array.from({ length: width - 1 }, step).flat();
+        const step = (iteration) => {
+            const pair = banks[iteration % interleave];
+            return [
+                ...(cursorBound ? [] : [m.copyExpression(loop.decrement)]),
+                ...loop.pair.map((value, index) => m.local.set(pair[index], m.i64.add(word(pair[index]), m.i64.shr_u(m.copyExpression(value), m.i64.const(7))))),
+                m.copyExpression(loop.next),
+            ];
+        };
+        const steps = Array.from({ length: width - 1 }, (_, index) => step(index)).flat();
+        const lastStep = step(width - 1);
         const sum = slot(b.i64);
         const alternating = () => m.i64.const(0x00ff00ff00ff00ffn);
         const even = m.i64.and(word(sum), alternating());
         const odd = m.i64.and(m.i64.shr_u(word(sum), m.i64.const(8)), alternating());
         const hits = m.i32.wrap(m.i64.shr_u(m.i64.mul(m.i64.add(even, odd), m.i64.const(0x0001000100010001n)), m.i64.const(48)));
         this.rewrites++;
+        const columns = () => banks.map(([lo, hi]) => m.i64.add(word(lo), word(hi)))
+            .reduce((a, d) => m.i64.add(a, d));
         const fold = (length) => [
-            m.local.set(sum, m.i64.add(word(banks[0]), word(banks[1]))),
+            m.local.set(sum, columns()),
             m.local.set(loop.total, m.i32.add(get(loop.total), loop.bias === undefined ? hits : m.i32.sub(m.i32.mul(length, i(loop.bias)), hits))),
             ...(cursorBound ? [m.local.set(loop.count, m.i32.sub(get(loop.count), m.copyExpression(length)))] : []),
         ];
-        const clear = banks.map(bank => m.local.set(bank, m.i64.const(0)));
+        const clear = banks.flat().map(bank => m.local.set(bank, m.i64.const(0)));
         const limit = (length) => m.local.set(end, cursorBound
             ? m.i32.add(get(loop.cursor), m.i32.shl(length, i(4)))
             : m.i32.sub(get(loop.count), length));
@@ -228,7 +237,7 @@ export class BatchByteCounts extends ExpressionRewriter {
                     m.local.set(length, m.select(enough(), i(lanes), get(loop.count))),
                     limit(get(length)),
                     ...first, ...clear,
-                    m.loop(body, m.block(null, [...leading, ...step(), repeat])),
+                    m.loop(body, m.block(null, [...leading, ...lastStep, repeat])),
                     ...fold(get(length)),
                     m.br(label, get(loop.count)),
                 ]))),
@@ -239,7 +248,7 @@ export class BatchByteCounts extends ExpressionRewriter {
             m.if(enough(), m.loop(label, m.block(null, [
                 limit(i(lanes)),
                 ...clear,
-                m.loop(body, m.block(null, [...steps, ...step(), repeat])),
+                m.loop(body, m.block(null, [...steps, ...lastStep, repeat])),
                 ...fold(i(lanes)),
                 m.br(label, enough()),
             ]))),

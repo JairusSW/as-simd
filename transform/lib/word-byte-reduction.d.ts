@@ -11,6 +11,7 @@ export declare function byteBatchSchedule(speedBuild: boolean): ByteBatchSchedul
 export declare class BatchByteCounts extends ExpressionRewriter {
     private readonly schedule;
     rewrites: number;
+    private readonly requestedBanks;
     constructor(module: b.Module, schedule: ByteBatchSchedule);
     protected rewrite(expr: number): number;
     private layout;

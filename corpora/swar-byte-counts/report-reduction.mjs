@@ -5,10 +5,11 @@ import { join } from "node:path";
 
 const [arch, input, directory] = process.argv.slice(2);
 const experiment = process.env.AS_SIMD_BYTE_REDUCTION_EXPERIMENT ?? "multiply";
-assert.ok(["multiply", "batches", "compact", "compact-wago", "cursor"].includes(experiment));
+assert.ok(["multiply", "batches", "compact", "compact-wago", "cursor", "banks"].includes(experiment));
 const batches = experiment !== "multiply";
 const compact = experiment.startsWith("compact");
-const suiteRoot = compact || experiment === "cursor" ? "byte-batches-" + experiment : batches ? "byte-batches" : "byte-reduction";
+const suiteRoot = compact || experiment === "cursor" || experiment === "banks"
+  ? "byte-batches-" + experiment : batches ? "byte-batches" : "byte-reduction";
 const root = `build/${suiteRoot}/${arch}`;
 const results = directory ?? join(root, "results");
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -20,6 +21,7 @@ const median = samples => {
 const read = file => readFileSync(join(results, file), "utf8").trim().split("\n").map(JSON.parse);
 const cases = compact ? ["ordinary", "compact", "compact2", "compact4"] :
   experiment === "cursor" ? ["ordinary", "cursor4", "cursor-compact4"] :
+    experiment === "banks" ? ["ordinary", "banks2", "banks4"] :
     batches ? ["ordinary", "batch", "batch4"] : ["ordinary", "multiply"];
 const suites = batches ? ["applications"] : ["applications", "text-statistics"];
 

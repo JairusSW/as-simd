@@ -158,6 +158,7 @@ export function byteBatchSchedule(speedBuild: boolean): ByteBatchSchedule | unde
 /** Count in byte fields for 64 blocks, then sum those fields once. */
 export class BatchByteCounts extends ExpressionRewriter {
   rewrites = 0;
+  private readonly requestedBanks = Number(process.env["AS_SIMD_WORD_BYTE_BANKS"]);
 
   constructor(module: b.Module, private readonly schedule: ByteBatchSchedule) {
     super(module);
@@ -177,20 +178,28 @@ export class BatchByteCounts extends ExpressionRewriter {
     const raw = b as unknown as { _BinaryenFunctionAddVar(func: number, type: number): number };
     const slot = (type: number) => raw._BinaryenFunctionAddVar(this.currentFunction, type);
     const end = slot(b.i32);
-    const banks = [slot(b.i64), slot(b.i64)];
+    // Alternate whole pairs of counters so successive groups of loads
+    // can feed independent additions. Keep narrow loops on one pair.
+    const interleave = width === 4 && (this.requestedBanks === 2 || this.requestedBanks === 4)
+      ? this.requestedBanks : 1;
+    const banks = Array.from({ length: interleave }, () => [slot(b.i64), slot(b.i64)]);
     const i = (value: number) => m.i32.const(value);
     const get = (index: number) => m.local.get(index, b.i32);
     const word = (index: number) => m.local.get(index, b.i64);
     const enough = () => m.i32.ge_u(get(loop.count), i(lanes));
     const label = loop.label + "-as-simd-byte-columns";
     const body = label + "-inner";
-    const step = () => [
-      ...(cursorBound ? [] : [m.copyExpression(loop.decrement)]),
-      ...loop.pair.map((value, index) => m.local.set(banks[index], m.i64.add(word(banks[index]),
-        m.i64.shr_u(m.copyExpression(value), m.i64.const(7))))),
-      m.copyExpression(loop.next),
-    ];
-    const steps = Array.from({ length: width - 1 }, step).flat();
+    const step = (iteration: number) => {
+      const pair = banks[iteration % interleave];
+      return [
+        ...(cursorBound ? [] : [m.copyExpression(loop.decrement)]),
+        ...loop.pair.map((value, index) => m.local.set(pair[index], m.i64.add(word(pair[index]),
+          m.i64.shr_u(m.copyExpression(value), m.i64.const(7))))),
+        m.copyExpression(loop.next),
+      ];
+    };
+    const steps = Array.from({ length: width - 1 }, (_, index) => step(index)).flat();
+    const lastStep = step(width - 1);
     const sum = slot(b.i64);
     const alternating = () => m.i64.const(0x00ff00ff00ff00ffn);
     const even = m.i64.and(word(sum), alternating());
@@ -198,15 +207,18 @@ export class BatchByteCounts extends ExpressionRewriter {
     const hits = m.i32.wrap(m.i64.shr_u(m.i64.mul(m.i64.add(even, odd),
       m.i64.const(0x0001000100010001n)), m.i64.const(48)));
     this.rewrites++;
-    // Each bank accumulates at most 64 per byte. Adding the banks keeps
-    // every column at most 128, and the final halfword sum at most 1024.
+    // Each byte column has two hits per block at most, even when a
+    // short compact tail sends all its blocks to the last pair.
+    // No partial sum exceeds 128 per column or 1024 across the columns.
+    const columns = () => banks.map(([lo, hi]) => m.i64.add(word(lo), word(hi)))
+      .reduce((a, d) => m.i64.add(a, d));
     const fold = (length: number) => [
-      m.local.set(sum, m.i64.add(word(banks[0]), word(banks[1]))),
+      m.local.set(sum, columns()),
       m.local.set(loop.total, m.i32.add(get(loop.total),
         loop.bias === undefined ? hits : m.i32.sub(m.i32.mul(length, i(loop.bias)), hits))),
       ...(cursorBound ? [m.local.set(loop.count, m.i32.sub(get(loop.count), m.copyExpression(length)))] : []),
     ];
-    const clear = banks.map(bank => m.local.set(bank, m.i64.const(0)));
+    const clear = banks.flat().map(bank => m.local.set(bank, m.i64.const(0)));
     // Derive the backedge from the advancing address. Arithmetic stays in
     // i32 so crossing the end of a 4 GiB address space wraps like the source.
     const limit = (length: number) => m.local.set(end, cursorBound
@@ -231,7 +243,7 @@ export class BatchByteCounts extends ExpressionRewriter {
           m.local.set(length, m.select(enough(), i(lanes), get(loop.count))),
           limit(get(length)),
           ...first, ...clear,
-          m.loop(body, m.block(null, [...leading, ...step(), repeat])),
+          m.loop(body, m.block(null, [...leading, ...lastStep, repeat])),
           ...fold(get(length)),
           m.br(label, get(loop.count)),
         ]))),
@@ -243,7 +255,7 @@ export class BatchByteCounts extends ExpressionRewriter {
       m.if(enough(), m.loop(label, m.block(null, [
         limit(i(lanes)),
         ...clear,
-        m.loop(body, m.block(null, [...steps, ...step(), repeat])),
+        m.loop(body, m.block(null, [...steps, ...lastStep, repeat])),
         ...fold(i(lanes)),
         m.br(label, enough()),
       ]))),
