@@ -49,3 +49,9 @@ JavaScriptCore, use Bun and the `jsc` modules. To check Wago, use the
 [pinned Classic runner and code-generation settings](../classic#wago-correctness-follow-up).
 Pass the two profile names `space-0-wago` and `space-word-wago` after
 the model name. Use the shared host lock for timing.
+
+The ARM64 V8 builds validated and produced identical serialized
+models for both Twitter layouts. The full-module validator accepted
+all three binaries with relaxed SIMD disabled. After wasm-opt, the
+control was 679,115 bytes, the mask profile was 678,936 bytes, and
+the word profile was 678,997 bytes. Throughput is unmeasured.
