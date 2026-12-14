@@ -558,3 +558,29 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: ARM64 o
   sh corpora/stream-cursors/measure-tiles.sh arm64 build/twitter.min.json "$out" "$runner/wago" --outline
 node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$out"
 ```
+
+## Guarded memory offsets
+
+`AS_SIMD_GROUP_MEMARGS=1` moves the constant displacement of each vector
+into its Wasm load or store for eligible grouped loops. The existing
+complete-span guard proves the displacement cannot wrap the 32-bit address.
+The change shrank the Wago cohort module from 26,749 to 26,692 bytes.
+In RAID parity it moved seven additions into memory offsets.
+
+On M4 Max, the change stayed within 1% of the current transform by
+geometric mean across all 24 kernels, two input sizes, and three engines.
+At 1 MiB Wago's PCM mix reached 36,985 MiB/s (1.013× the current transform)
+and RAID parity reached 25,511 MiB/s (0.996×). The option is off by default.
+The cohort oracle and both overlap and trap suites passed. The host was on
+AC with background virtualization and desktop activity.
+[Raw samples and host state](memargs-results/arm64.tar.gz),
+[Wasm and input hashes](memargs-results/arm64.sha256),
+[Paired results](memargs-results/arm64.txt).
+
+```sh
+out=build/stream-memargs
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-runner" corpora/stream-order/wago.go
+sh corpora/stream-cursors/memargs.sh build
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: ARM64 grouped memory offsets' -- \
+  sh corpora/stream-cursors/memargs.sh measure build/twitter.min.json "$out/wago-runner/wago"
+```
