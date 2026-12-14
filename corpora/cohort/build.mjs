@@ -11,9 +11,10 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("AS_SIMD_") && key !== "WAGO_PLUGINS"));
 const equalInputs = process.env.AS_SIMD_BULK_EQUAL_INPUTS;
 const extremaBorrow = process.env.AS_SIMD_WORD_EXTREMA_BORROW;
-const engines = ["v8", "jsc", "wago"];
-const profiles = ["plain", "hand", ...engines];
-if (process.env.AS_SIMD_COHORT_SWAR === "1") profiles.push("polyfill", ...engines.map(engine => "swar-" + engine));
+const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
+const optimized = portable ? ["portable"] : ["v8", "jsc", "wago"];
+const profiles = ["plain", "hand", ...optimized];
+if (process.env.AS_SIMD_COHORT_SWAR === "1") profiles.push("polyfill", ...optimized.map(profile => "swar-" + profile));
 const paths = Object.fromEntries(profiles.map(profile => [profile, out + "/" + profile + ".wasm"]));
 mkdirSync(out, { recursive: true });
 for (const profile of profiles) {
@@ -21,7 +22,7 @@ for (const profile of profiles) {
   const automatic = profile !== "plain" && profile !== "hand";
   const polyfill = profile === "polyfill";
   const scalar = polyfill || profile.startsWith("swar-");
-  const profileEnv = polyfill ? { ...env, AS_SIMD_OPTIMIZE: "0" } : automatic ? {
+  const profileEnv = polyfill ? { ...env, AS_SIMD_OPTIMIZE: "0" } : automatic && !portable ? {
     ...env, AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: profile.replace(/^swar-/, ""),
     ...(equalInputs === undefined ? {} : { AS_SIMD_BULK_EQUAL_INPUTS: equalInputs }),
     ...(extremaBorrow === undefined ? {} : { AS_SIMD_WORD_EXTREMA_BORROW: extremaBorrow }),

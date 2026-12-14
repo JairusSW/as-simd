@@ -18,6 +18,8 @@ mkdir -p "$out"
 sizes="$*"
 round_bytes=${AS_SIMD_COHORT_ROUND_BYTES:-33554432}
 swar_round_bytes=${AS_SIMD_COHORT_SWAR_ROUND_BYTES:-$round_bytes}
+optimized=$engine
+if [ "${AS_SIMD_COHORT_PORTABLE:-0}" = 1 ]; then optimized=portable; fi
 for size in $sizes; do
   for order in forward reverse; do
     if [ "$engine" = wago ]; then
@@ -31,8 +33,8 @@ for size in $sizes; do
     for profile in $profiles; do
       work=$round_bytes
       case "$profile" in
-        swar) set -- "$root/polyfill.wasm" "$root/swar-$engine.wasm"; work=$swar_round_bytes ;;
-        *) set -- "$root/$profile.wasm" "$root/$engine.wasm";;
+        swar) set -- "$root/polyfill.wasm" "$root/swar-$optimized.wasm"; work=$swar_round_bytes ;;
+        *) set -- "$root/$profile.wasm" "$root/$optimized.wasm";;
       esac
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       receipt="$out/$engine-$profile-$order-$size.jsonl"

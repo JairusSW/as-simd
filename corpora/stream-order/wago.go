@@ -754,9 +754,13 @@ func main() {
 		case "cohort", "current-cohort", "word-scratch-cohort", "stream-sweep", "stream-pairs", "stream-outlined", "stream-pipeline", "stream-pipeline-compact", "stream-tiles", "stream-tile-preset", "word-captures", "word-capture-stages", "word-lane-algebra", "wago-width", "wago-width-gated", "native-windows", "arm64-streams", "arm64-unary", "arm64-swizzle", "arm64-memory", "swar-byte-counts", "byte-reduction", "byte-batches", "byte-batches-compact", "batch-single", "batch-single-refine":
 			profiles = []string{"plain", "hand", "portable", "x64", "wago"}
 			if suite == "current-cohort" {
-				profiles = []string{"plain", "hand", "wago"}
+				optimized := "wago"
+				if os.Getenv("AS_SIMD_COHORT_PORTABLE") == "1" {
+					optimized = "portable"
+				}
+				profiles = []string{"plain", "hand", optimized}
 				if os.Getenv("AS_SIMD_COHORT_SWAR") == "1" {
-					profiles = append(profiles, "polyfill", "swar-wago")
+					profiles = append(profiles, "polyfill", "swar-"+optimized)
 				}
 			}
 			if suite == "word-scratch-cohort" {

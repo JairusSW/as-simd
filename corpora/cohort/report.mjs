@@ -18,8 +18,10 @@ assert.ok(phase === undefined || (Number.isInteger(phase) && phase >= 0 && phase
 const root = process.env.AS_SIMD_COHORT_DIR ?? "build/current-cohort/" + arch;
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 assert.equal(manifest.arch, arch);
-const profiles = ["plain", "hand", engine];
-const swar = "swar-" + engine;
+const portable = process.env.AS_SIMD_COHORT_PORTABLE === "1";
+const optimized = portable ? "portable" : engine;
+const profiles = ["plain", "hand", optimized];
+const swar = "swar-" + optimized;
 const swarSetting = process.env.AS_SIMD_COHORT_SWAR;
 assert.ok(swarSetting === undefined || swarSetting === "0" || swarSetting === "1",
   "AS_SIMD_COHORT_SWAR must be 0 or 1");
@@ -87,10 +89,10 @@ for (const sizeText of stocks) {
         const key = name + "/" + profile;
         return [profile, throughput(runs[0].get(key), runs[1].get(key), 1e9)];
       }));
-      return { name, plain: rates.plain, hand: rates.hand, automatic: rates.wago,
-        vsPlain: rates.wago / rates.plain, vsHand: rates.wago / rates.hand,
+      return { name, plain: rates.plain, hand: rates.hand, automatic: rates[optimized],
+        vsPlain: rates[optimized] / rates.plain, vsHand: rates[optimized] / rates.hand,
         ...(includeSwar ? { polyfill: rates.polyfill, swar: rates[swar],
-          vsPolyfill: rates.wago / rates.polyfill, swarVsPolyfill: rates[swar] / rates.polyfill } : {}) };
+          vsPolyfill: rates[optimized] / rates.polyfill, swarVsPolyfill: rates[swar] / rates.polyfill } : {}) };
     });
   } else {
     const comparisons = Object.fromEntries((includeSwar ? ["plain", "hand", "polyfill", "swar"] : ["plain", "hand"]).map(profile => [
@@ -98,7 +100,7 @@ for (const sizeText of stocks) {
         const rows = read([engine, profile, order, size].join("-"));
         assert.deepEqual(rows.map(row => row.name).sort(), names.toSorted());
         const hashes = profile === "swar" ? [manifest.sha256.polyfill, manifest.sha256[swar]] :
-          [manifest.sha256[profile], manifest.sha256[engine]];
+          [manifest.sha256[profile], manifest.sha256[optimized]];
         return new Map(rows.map(row => {
           assert.equal(row.arch, arch);
           assert.equal(row.engine, engine === "v8" ? "V8" : "JavaScriptCore");
@@ -133,6 +135,7 @@ for (const sizeText of stocks) {
     .map(key => [key, geo(kernels.map(row => row[key]))]));
   console.log(JSON.stringify({
     arch, engine, size, commit: manifest.commit, inputSha256, bufferPhase: phase,
+    deployment: portable ? "portable" : undefined,
     roundBytes: process.env.AS_SIMD_COHORT_ROUND_BYTES === undefined ? undefined : roundBytes,
     swarRoundBytes: swarRoundText === undefined ? undefined : swarRoundBytes,
     summary: { ...summary,
