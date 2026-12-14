@@ -17,6 +17,7 @@ signal=0
 signal_native=0
 signal_memory=0
 signal_stream=0
+signal_rounding=0
 if [ "${2:-}" = swar ]; then
   suite=float-formats-swar
   modules="$out/decode"
@@ -60,6 +61,15 @@ case "${2:-}" in
     input="$modules/v8/input.bin"
     profile_engines=1
     signal_stream=1
+    export AS_SIMD_BUFFER_PHASE=0
+    ;;
+  signal-rounding)
+    suite=float-formats-signal-rounding
+    modules="$out/signal-rounding/$(node -p 'process.arch')"
+    results="$out/signal-rounding-results"
+    input="$modules/v8/input.bin"
+    profile_engines=1
+    signal_rounding=1
     export AS_SIMD_BUFFER_PHASE=0
     ;;
   fp8-convert|fp8-convert-simd|fp8-convert-swar)
@@ -175,6 +185,9 @@ for size in 65536 1048576; do
     if [ "$signal_stream" = 1 ]; then
       comparisons="plain:auto auto:direct2 auto:direct4 auto:direct8 auto:words4 auto:default plain:default"
     fi
+    if [ "$signal_rounding" = 1 ]; then
+      comparisons="plain:default prior:default default:edges2 default:edges4 default:edges8 plain:edges4 hand:edges4"
+    fi
     for runtime in $runtimes; do
       runtime_modules="$modules"
       if [ "$profile_engines" = 1 ]; then
@@ -186,7 +199,7 @@ for size in 65536 1048576; do
         if [ "$order" = forward ]; then set -- "$control" "$compare"; else set -- "$compare" "$control"; fi
         prefix=""
         if [ "$signal" = 1 ]; then prefix="$control-"; fi
-        if [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ] || [ "$signal_stream" = 1 ]; then
+        if [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ] || [ "$signal_stream" = 1 ] || [ "$signal_rounding" = 1 ]; then
           prefix="$control-$compare-"
         fi
         "$runtime" corpora/applications/run.mjs "$runtime_modules/$1.wasm" "$runtime_modules/$2.wasm" "$input" "$size" "$round_bytes" \
@@ -195,7 +208,7 @@ for size in 65536 1048576; do
     done
     runtime_modules="$modules"
     if [ "$profile_engines" = 1 ]; then runtime_modules="$modules/wago"; fi
-    if [ "$signal" = 1 ] || [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ] || [ "$signal_stream" = 1 ]; then
+    if [ "$signal" = 1 ] || [ "$signal_native" = 1 ] || [ "$signal_memory" = 1 ] || [ "$signal_stream" = 1 ] || [ "$signal_rounding" = 1 ]; then
       node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
         > "$results/wago-$order-$size-host.json"
     fi

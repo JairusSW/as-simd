@@ -24,6 +24,7 @@ export declare class VectorOptimizer extends ExpressionRewriter {
     private readonly extractMasks;
     private readonly packedTags;
     private readonly floatClamps;
+    private readonly floatRounding;
     private readonly popcountInputs;
     private readonly lanePopcounts;
     private readonly gpPacking;

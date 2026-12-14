@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { lowerFloatClamp } from "../lib/float-clamp.js";
+import { eliminateFloatRounding } from "../lib/float-rounding.js";
 
 const m = new b.Module();
 m.setFeatures(b.Features.SIMD128);
@@ -56,3 +57,58 @@ for (let i = 0; i < 16384; i++) {
   }
 }
 console.log("Float clamps preserved rounded lane values, signed zero, and NaN semantics.");
+
+const wasm = new b.Module();
+wasm.setFeatures(b.Features.SIMD128);
+wasm.setMemory(1, 1, "memory");
+for (const width of [32, 64]) {
+  const type = width === 32 ? b.f32 : b.f64;
+  const scalar = width === 32 ? wasm.f32 : wasm.f64;
+  const vector = width === 32 ? wasm.f32x4 : wasm.f64x2;
+  const load = offset => wasm.v128.load(offset, 1, wasm.i32.const(0));
+  const vectorDiff = () => vector.neg(vector.sub(vector.ceil(load(0)), vector.floor(load(16))));
+  const redundant = vector.trunc(vectorDiff());
+  assert.notEqual(eliminateFloatRounding(wasm, redundant), redundant);
+  const fractional = vector.trunc(vector.div(vector.floor(load(0)), vector.ceil(load(16))));
+  assert.equal(eliminateFloatRounding(wasm, fractional), fractional);
+  wasm.addFunction(`vector${width}`, b.none, b.none, [], wasm.block(null, [
+    wasm.v128.store(32, 1, wasm.i32.const(0), vector.trunc(vectorDiff())),
+    wasm.v128.store(48, 1, wasm.i32.const(0), eliminateFloatRounding(wasm, vector.trunc(vectorDiff()))),
+  ]));
+  wasm.addFunctionExport(`vector${width}`, `vector${width}`);
+  wasm.addFunctionImport(`input${width}`, "env", "input", b.none, type);
+  const call = wasm.call(`input${width}`, [], type);
+  const rounded = scalar.ceil(scalar.trunc(call));
+  const reduced = eliminateFloatRounding(wasm, rounded);
+  assert.notEqual(reduced, rounded);
+  wasm.addFunction(`scalar${width}`, b.none, type, [], reduced);
+  wasm.addFunctionExport(`scalar${width}`, `scalar${width}`);
+}
+assert.ok(wasm.validate());
+let calls = 0;
+const { instance: { exports: rounded } } = await WebAssembly.instantiate(wasm.emitBinary(), {
+  env: { input() { ++calls; return -0.5; } },
+});
+wasm.dispose();
+const grid = new DataView(rounded.memory.buffer);
+for (const width of [32, 64]) {
+  const values = [0, -0, 0.5, -0.5, 1, -1, 2 ** (width === 32 ? -149 : -1074),
+    2 ** (width === 32 ? 24 : 53), 2 ** (width === 32 ? 127 : 1023), Infinity, -Infinity, NaN];
+  const bytes = width / 8;
+  const lanes = 16 / bytes;
+  for (const a of values) for (const d of values) {
+    for (let i = 0; i < lanes; ++i) {
+      grid[`setFloat${width}`](i * bytes, i & 1 ? d : a, true);
+      grid[`setFloat${width}`](16 + i * bytes, i & 1 ? a : d, true);
+    }
+    rounded[`vector${width}`]();
+    for (let i = 0; i < lanes; ++i) {
+      const get = offset => grid[`getFloat${width}`](offset + i * bytes, true);
+      assert.equal(get(48), get(32), `FP${width} ${a} ${d} lane ${i}`);
+    }
+  }
+  calls = 0;
+  assert.equal(rounded[`scalar${width}`](), -0);
+  assert.equal(calls, 1);
+}
+console.log("Removing rounding after integral arithmetic preserves signed zeros, NaNs, and operand evaluation.");

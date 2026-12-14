@@ -9,7 +9,8 @@ const arch = process.argv[3] ?? process.arch;
 const signalNative = process.argv[4] === "signal-native";
 const signalMemory = process.argv[4] === "signal-memory";
 const signalStream = process.argv[4] === "signal-stream";
-const signalComparison = signalNative || signalMemory || signalStream;
+const signalRounding = process.argv[4] === "signal-rounding";
+const signalComparison = signalNative || signalMemory || signalStream || signalRounding;
 const signal = process.argv[4] === "signal" || signalComparison;
 const nativeStrictDot = process.argv[4] === "native-strict-dot";
 const strictDot = process.argv[4] === "strict-dot" || nativeStrictDot;
@@ -45,7 +46,8 @@ const comparisons = strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "stag
   ...["hand", "default", "loads4", ...stagedProfiles].map(candidate => ["plain", candidate]),
   ...stagedProfiles.map(candidate => ["hand", candidate]),
 ] : signalStream ? [["plain", "auto"], ...["direct2", "direct4", "direct8", "words4", "default"].map(mode => ["auto", mode]),
-  ["plain", "default"]] :
+  ["plain", "default"]] : signalRounding ? [["plain", "default"], ["prior", "default"],
+  ...["edges2", "edges4", "edges8"].map(mode => ["default", mode]), ["plain", "edges4"], ["hand", "edges4"]] :
   signalMemory ? [["plain", "direct-memory"], ["auto", "direct-store"], ["auto", "direct-memory"],
   ["direct-store", "direct-memory"]] : signal ? ["plain", "direct", "packed"].map(control => [control, "auto"]) : [profiles];
 const moduleRoot = signal ? join(out, process.argv[4], arch) :

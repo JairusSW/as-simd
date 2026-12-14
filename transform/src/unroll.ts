@@ -626,12 +626,17 @@ export class VectorLoopUnroller {
     }
     if (this.speedBuild && header && grouped && !tail && body.length &&
         target === "arm64" && (engine === "jsc" || engine === "wago") &&
-        groupOption === undefined && process.env["AS_SIMD_FLOAT_STAGES"] !== "0" &&
+        groupOption === undefined &&
         process.env["AS_SIMD_UNROLL_FACTOR"] === undefined &&
         process.env["AS_SIMD_MULTI_STREAM_FACTOR"] === undefined) {
-      const staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex,
-        loop.name + "-as-simd-grouped-stores", engine === "wago" ? 2 : 4, "float-stages",
-        (store, offsets, index) => new InductionOffsets(this.module, offsets, index).copy(store), "f32-root");
+      const label = loop.name + "-as-simd-grouped-stores";
+      const copy = (store: number, offsets: Map<number, number>, index: number) =>
+        new InductionOffsets(this.module, offsets, index).copy(store);
+      let staged = engine === "wago" && process.env["AS_SIMD_FLOAT_EDGE_STAGES"] !== "0"
+        ? groupVectorStores(this.module, func, body, counterIndex, savedIndex, label, 2, "float-edges", copy, "f64-edges") : 0;
+      if (!staged && process.env["AS_SIMD_FLOAT_STAGES"] !== "0")
+        staged = groupVectorStores(this.module, func, body, counterIndex, savedIndex, label,
+          engine === "wago" ? 2 : 4, "float-stages", copy, "f32-root");
       if (staged) return this.module.block(null, [
         staged, this.rewriteLoop(expr, func, tail, false, reuseWindows, true, true, align),
       ]);
@@ -764,6 +769,7 @@ export class VectorLoopUnroller {
         target === "x64" && (engine === "v8" || engine === "jsc") ? "bitwise" : undefined);
     const loadGroup = /^loads([248])(r?)$/.exec(group ?? "");
     const floatGroup = /^floatStages([248])$/.exec(group ?? "");
+    const edgeGroup = /^floatEdges([248])$/.exec(group ?? "");
     const tileGroup = /^tiles([48])(r?)$/.exec(group ?? "");
     const pipelineGroup = /^pipeline([48])([rc]?)$/.exec(group ?? "");
     const pairGroup = /^pairs([48])(r|m)?$/.exec(group ?? "");
@@ -777,6 +783,7 @@ export class VectorLoopUnroller {
       wordGroup ? wordGroup[1] === "mixed" ? "mixed" : "gp" :
       sparseGroup ? "sparse-update" :
       floatGroup ? "float-stages" :
+      edgeGroup ? "float-edges" :
       orderedGroup ? "ordered" :
       endGroup ? (endGroup[2] === "pr" ? "end-pairs-desc" : endGroup[2] === "p" ? "end-pairs" : "end-index") :
       pairGroup ? pairGroup[2] === "m" ? "pairs-mixed" : pairGroup[2] === "r" ? "pairs-desc" : "pairs" :
@@ -786,7 +793,7 @@ export class VectorLoopUnroller {
       loadGroup ? "loads" : group === "i16-pair" || group === "bitwise" ? group : "all";
     if (header && grouped && !tail && body.length && (kind !== "all" || group === "4" || group === "8")) {
       const width = group === "loadsAuto" ? "auto" : wordGroup ? Number(wordGroup[2]) :
-        Number((foldGroup ?? tileGroup ?? loadGroup ?? floatGroup ?? pairGroup ?? pipelineGroup ?? endGroup ??
+        Number((foldGroup ?? tileGroup ?? loadGroup ?? floatGroup ?? edgeGroup ?? pairGroup ?? pipelineGroup ?? endGroup ??
           orderedGroup ?? sparseGroup)?.[1] ?? (group === "8" ? 8 : 4));
       // Eight pending two-word results can exhaust Wago's ARM64 GP registers.
       const scheduleWidth = kind === "gp" && width === 8 && target === "arm64" && engine === "wago" ? 4 : width;

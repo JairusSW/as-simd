@@ -33,7 +33,7 @@ for profile in $profiles; do
     words4) export AS_SIMD_WORD_FLOAT_BINARY_STREAM=4 AS_SIMD_WORD_FLOAT_BINARY_MEMORY=words ;;
     default) if [ "$mode" = stream ]; then unset AS_SIMD_WORD_FLOAT_BINARY_STREAM; fi ;;
   esac
-  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" AS_SIMD_FLOAT_ROUNDING=0 \
     node_modules/.bin/asc corpora/float-formats/signal.ts \
       --config none "$simd" simd -O3 --exportRuntime "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
   if [ "$profile" != plain ]; then

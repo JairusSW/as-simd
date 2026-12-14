@@ -17,7 +17,7 @@ for profile in plain hand default selected loads4 floatStages2 floatStages4 floa
     selected) ;;
     *) export AS_SIMD_GROUPED_STORES="$profile" ;;
   esac
-  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+  AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_FLOAT_ROUNDING=0 AS_SIMD_FLOAT_EDGE_STAGES=0 \
     node_modules/.bin/asc "$source" --config none --enable simd -O3 --exportRuntime \
     "$@" -o "$out/$profile.wasm" -t "$out/$profile.wat"
   wasm-tools validate --features all,-relaxed-simd "$out/$profile.wasm"

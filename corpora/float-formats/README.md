@@ -418,6 +418,58 @@ done
 node corpora/alu-mix/native-instructions.mjs --register-transfers "$out/baseline.wasm" "$out/direct.wasm"
 ```
 
+### Removing redundant floating-point rounding
+
+The transform proves when scalar or SIMD lanes are already integral.
+It tracks rounding operations, integral constants, and arithmetic that
+keeps those values integral at the original precision. A later `ceil`,
+`floor`, `trunc`, or `nearest` can then reuse the preceding result.
+For grid overlap this removes `trunc` after subtracting two rounded
+edges. The subtraction, negation, and clamp retain their order. Tests
+cross signed zeros, infinities, subnormals, and NaNs, and verify that
+rounding removal preserves the evaluation of an imported operand.
+[WebAssembly floating-point operations](https://webassembly.github.io/spec/core/exec/numerics.html#floating-point-operations).
+
+`AS_SIMD_FLOAT_ROUNDING=0` restores the previous expression pass.
+`AS_SIMD_GROUPED_STORES=floatEdges2`, `floatEdges4`, or `floatEdges8`
+stages two independent streams of `ceil` and `floor` operations before
+the subtraction and stores. The shared loop machinery checks spans
+and forward aliasing before staging. The original ordering handles
+the tail and unsafe spans. ARM64 Wago selects two-vector staging for
+short FP64 expression chains with two independently rounded loads.
+`AS_SIMD_FLOAT_EDGE_STAGES=0` disables that automatic selection.
+
+At 1 MiB per input on M4 Max, the grid kernel reached the following rates
+in MiB/s per input. JavaScriptCore and V8 use rounding elimination alone.
+Wago's selected loop matched the measured two-vector schedule.
+
+| Runtime | Plain SIMD | Selected as-simd | vs. plain SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 36,538 | 38,078 | 1.03× |
+| JavaScriptCore | 29,329 | 35,318 | 1.21× |
+| Wago | 19,360 | 26,736 | 1.38× |
+
+At 64 KiB, JavaScriptCore reached 1.54× plain SIMD. Two-vector staging
+added 2.5% at 64 KiB and 5.5% at 1 MiB on Wago. The staged four-vector
+comparison was near parity with handwritten code on JavaScriptCore,
+6.6% ahead on Wago, and 9.2% behind on V8 at 1 MiB. The host used AC
+power with background virtualization and indexing activity.
+[Verified rates](results/arm64-signal-rounding.jsonl),
+[raw samples and host snapshots](results/arm64-signal-rounding.tar.gz).
+
+```sh
+npm run build:transform
+arch=$(node -p process.arch)
+for engine in v8 jsc wago; do
+  sh corpora/float-formats/build-signal-rounding.sh "$arch" "$engine"
+done
+out=build/float-formats
+sh corpora/json-as/digit-runs/build-wago.sh "$out/signal-rounding-wago"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: native floating-point rounding' -- \
+  sh corpora/float-formats/measure.sh "$out/signal-rounding-wago/wago" signal-rounding
+node corpora/float-formats/report.mjs "$out/signal-rounding-results" "$arch" signal-rounding
+```
+
 ### Staged native SIMD square roots
 
 The ARM64 speed profiles stage independent square roots in FP32

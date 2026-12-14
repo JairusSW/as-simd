@@ -13,6 +13,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { scalarizeSignTest } from "./scalar-reduction.js";
 import { fusePackedArithmetic, fusePackedTags } from "./packed-arithmetic.js";
 import { lowerFloatClamp } from "./float-clamp.js";
+import { eliminateFloatRounding } from "./float-rounding.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
@@ -114,6 +115,7 @@ export class VectorOptimizer extends ExpressionRewriter {
   private readonly extractMasks = process.env["AS_SIMD_EXTRACT_MASK"] === "1";
   private readonly packedTags = process.env["AS_SIMD_PACKED_TAGS"] === "1";
   private readonly floatClamps = (process.env["AS_SIMD_FLOAT_CLAMP"] ?? (simdTarget() === "x64" ? "1" : "0")) === "1";
+  private readonly floatRounding = process.env["AS_SIMD_FLOAT_ROUNDING"] !== "0";
   private readonly popcountInputs: Parameters<typeof lanePopcount>[3] = new Map();
   private readonly lanePopcounts = process.env["AS_SIMD_LANE_POPCOUNT"] === "1" ||
     (simdTarget() === "x64" && process.env["AS_SIMD_LANE_POPCOUNT"] !== "0");
@@ -399,6 +401,7 @@ export class VectorOptimizer extends ExpressionRewriter {
         break;
       case b.UnaryId:
         rewritten = this.reduction.rewrite(expr);
+        if (this.floatRounding && rewritten === expr) rewritten = eliminateFloatRounding(this.module, expr);
         if (this.byteDots && rewritten === expr)
           rewritten = widenRelaxedByteDots(this.module, expr, this.boundedDotLocal, this.lookupByteDots);
         if (this.thresholds && rewritten === expr)

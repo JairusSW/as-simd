@@ -13,7 +13,7 @@ class HoistVectorLoads extends ExpressionRewriter {
   readonly loads: number[] = [];
   readonly roots: number[] = [];
 
-  constructor(module: b.Module, private readonly func: number, private readonly stageRoots = false) {
+  constructor(module: b.Module, private readonly func: number, private readonly stage?: (op: number) => boolean) {
     super(module);
   }
 
@@ -24,7 +24,7 @@ class HoistVectorLoads extends ExpressionRewriter {
   protected rewrite(expr: number): number {
     const node = b.getExpressionInfo(expr);
     const schedule = node.id === b.LoadId ? this.loads :
-      this.stageRoots && node.id === b.UnaryId && isSquareRoot((node as b.UnaryInfo).op) ? this.roots : undefined;
+      node.id === b.UnaryId && this.stage?.((node as b.UnaryInfo).op) ? this.roots : undefined;
     if (!schedule) return expr;
     const local = raw._BinaryenFunctionAddVar(this.func, b.v128);
     schedule.push(this.module.local.set(local, expr));
@@ -34,6 +34,10 @@ class HoistVectorLoads extends ExpressionRewriter {
 
 function isSquareRoot(op: number): boolean {
   return op === b.SqrtVecF32x4 || op === b.SqrtVecF64x2;
+}
+
+function isEdgeRounding(op: number): boolean {
+  return op === b.CeilVecF32x4 || op === b.FloorVecF32x4 || op === b.CeilVecF64x2 || op === b.FloorVecF64x2;
 }
 
 class EndIndexedAddresses extends ExpressionRewriter {
@@ -90,7 +94,7 @@ export function groupVectorStores(
   label: string,
   factor: number | "auto",
   kind: "all" | "ordered" | "i16-pair" | "bitwise" | "loads" | "loads-desc" | "bitwise-loads-desc" |
-    "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" |
+    "tiles" | "tiles-desc" | "pipeline" | "pipeline-desc" | "pipeline-compact" | "float-stages" | "float-edges" |
     "pairs" | "pairs-desc" | "pairs-mixed" | "mixed" | "gp" | "interleaved-words" |
     "end-index" | "end-pairs" | "end-pairs-desc" |
     "fold-bitwise" | "fold-end-index" | "fold-pipeline" |
@@ -100,7 +104,7 @@ export function groupVectorStores(
     offsets: Map<number, number>,
     index: number,
   ) => number,
-  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "f32-root" | "rotate-mixer",
+  selection?: "i16-pair" | "bitwise-pair" | "paired-binary" | "f32-root" | "f64-edges" | "rotate-mixer",
   maxBlocks?: number,
   minBlocksOverride?: number,
 ): number {
@@ -194,7 +198,10 @@ export function groupVectorStores(
   let loadCount = 0;
   let operations = 0;
   let roots = 0;
+  let edgeInputs = 0;
+  let f64Edges = 0;
   let f32Root = false;
+  const stage = kind === "float-stages" ? isSquareRoot : kind === "float-edges" ? isEdgeRounding : undefined;
   function independent(expr: number): boolean {
     const n = b.getExpressionInfo(expr);
     if (n.type !== b.v128) return false;
@@ -222,7 +229,11 @@ export function groupVectorStores(
           roots++;
           f32Root ||= unary.op === b.SqrtVecF32x4;
         }
-        if ((kind === "float-stages" || kind === "loads") &&
+        if (kind === "float-edges" && isEdgeRounding(unary.op) && b.getExpressionId(unary.value) === b.LoadId) {
+          edgeInputs++;
+          if (unary.op === b.CeilVecF64x2 || unary.op === b.FloorVecF64x2) f64Edges++;
+        }
+        if ((stage || kind === "loads") &&
             (unary.op === b.SplatVecF32x4 || unary.op === b.SplatVecF64x2) &&
             b.getExpressionId(unary.value) === b.ConstId) return true;
         operations++;
@@ -251,16 +262,17 @@ export function groupVectorStores(
   const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
   const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
     kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
-  const floatStages = kind === "float-stages";
-  const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || floatStages;
+  const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
   const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
   const ordered = kind === "ordered";
   if (interleaveInput !== undefined) reads.set(interleaveInput, 0);
   else if (!independent(fixed?.input ?? store.value)) return 0;
   if (!reads.size ||
       ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount))) return 0;
-  if (floatStages && (roots !== 1 || loadCount !== 2)) return 0;
+  if (kind === "float-stages" && (roots !== 1 || loadCount !== 2)) return 0;
+  if (kind === "float-edges" && (edgeInputs !== 2 || loadCount !== 2)) return 0;
   if (selection === "f32-root" && (!f32Root || operations < 4)) return 0;
+  if (selection === "f64-edges" && (f64Edges !== 2 || operations > 6)) return 0;
   // Larger expression trees need their intermediate vector registers.
   if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount) return 0;
   const width = factor === "auto" ? (loadCount === 3 ? 4 : 8) : factor;
@@ -440,7 +452,7 @@ export function groupVectorStores(
     }
     const value = copy.value;
     if (groupLoads) {
-      const schedule = new HoistVectorLoads(m, func, floatStages);
+      const schedule = new HoistVectorLoads(m, func, stage);
       const expression = schedule.schedule(value);
       if (foldBitwise) {
         const { op, left, right } = b.getExpressionInfo(expression) as b.BinaryInfo;
@@ -451,7 +463,7 @@ export function groupVectorStores(
           nestedLeft ? partial : left, nestedLeft ? right : partial));
       } else raw._BinaryenStoreSetValue(operation, expression);
       iterationLoads.push(schedule.loads);
-      if (floatStages) partials.push(...schedule.roots);
+      if (stage) partials.push(...schedule.roots);
     } else {
       const slot = raw._BinaryenFunctionAddVar(func, b.v128);
       compute.push(m.local.set(slot, value));
@@ -522,7 +534,7 @@ export function groupVectorStores(
       for (let input = 0; input < loadCount; ++input)
         for (const iteration of iterationLoads) compute.push(iteration[input]);
     }
-    if (floatStages) compute.push(...partials);
+    if (stage) compute.push(...partials);
     bodySchedule.push(...compute, ...stores);
   }
   const canGroup = () => m.i32.ge_u(getCount(), m.i32.const(width));

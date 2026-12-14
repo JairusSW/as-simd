@@ -5,13 +5,13 @@ import { ExpressionRewriter } from "./visitor.js";
 const raw = b;
 class HoistVectorLoads extends ExpressionRewriter {
     func;
-    stageRoots;
+    stage;
     loads = [];
     roots = [];
-    constructor(module, func, stageRoots = false) {
+    constructor(module, func, stage) {
         super(module);
         this.func = func;
-        this.stageRoots = stageRoots;
+        this.stage = stage;
     }
     schedule(expr) {
         return this.visit(expr);
@@ -19,7 +19,7 @@ class HoistVectorLoads extends ExpressionRewriter {
     rewrite(expr) {
         const node = b.getExpressionInfo(expr);
         const schedule = node.id === b.LoadId ? this.loads :
-            this.stageRoots && node.id === b.UnaryId && isSquareRoot(node.op) ? this.roots : undefined;
+            node.id === b.UnaryId && this.stage?.(node.op) ? this.roots : undefined;
         if (!schedule)
             return expr;
         const local = raw._BinaryenFunctionAddVar(this.func, b.v128);
@@ -29,6 +29,9 @@ class HoistVectorLoads extends ExpressionRewriter {
 }
 function isSquareRoot(op) {
     return op === b.SqrtVecF32x4 || op === b.SqrtVecF64x2;
+}
+function isEdgeRounding(op) {
+    return op === b.CeilVecF32x4 || op === b.FloorVecF32x4 || op === b.CeilVecF64x2 || op === b.FloorVecF64x2;
 }
 class EndIndexedAddresses extends ExpressionRewriter {
     cursors;
@@ -162,7 +165,10 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     let loadCount = 0;
     let operations = 0;
     let roots = 0;
+    let edgeInputs = 0;
+    let f64Edges = 0;
     let f32Root = false;
+    const stage = kind === "float-stages" ? isSquareRoot : kind === "float-edges" ? isEdgeRounding : undefined;
     function independent(expr) {
         const n = b.getExpressionInfo(expr);
         if (n.type !== b.v128)
@@ -189,7 +195,12 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                     roots++;
                     f32Root ||= unary.op === b.SqrtVecF32x4;
                 }
-                if ((kind === "float-stages" || kind === "loads") &&
+                if (kind === "float-edges" && isEdgeRounding(unary.op) && b.getExpressionId(unary.value) === b.LoadId) {
+                    edgeInputs++;
+                    if (unary.op === b.CeilVecF64x2 || unary.op === b.FloorVecF64x2)
+                        f64Edges++;
+                }
+                if ((stage || kind === "loads") &&
                     (unary.op === b.SplatVecF32x4 || unary.op === b.SplatVecF64x2) &&
                     b.getExpressionId(unary.value) === b.ConstId)
                     return true;
@@ -220,8 +231,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     const paired = kind === "pairs" || kind === "pairs-desc" || endPairs;
     const descending = kind === "loads-desc" || kind === "bitwise-loads-desc" ||
         kind === "tiles-desc" || kind === "pipeline-desc" || kind === "pairs-desc" || kind === "end-pairs-desc";
-    const floatStages = kind === "float-stages";
-    const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || floatStages;
+    const groupLoads = kind === "loads" || descending || tiled || paired || foldBitwise || stage !== undefined;
     const endIndexed = kind === "end-index" || kind === "fold-end-index" || endPairs;
     const ordered = kind === "ordered";
     if (interleaveInput !== undefined)
@@ -231,9 +241,13 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
     if (!reads.size ||
         ((groupLoads || endIndexed) && (loadCount < 2 || loadCount > 3 || reads.size !== loadCount)))
         return 0;
-    if (floatStages && (roots !== 1 || loadCount !== 2))
+    if (kind === "float-stages" && (roots !== 1 || loadCount !== 2))
+        return 0;
+    if (kind === "float-edges" && (edgeInputs !== 2 || loadCount !== 2))
         return 0;
     if (selection === "f32-root" && (!f32Root || operations < 4))
+        return 0;
+    if (selection === "f64-edges" && (f64Edges !== 2 || operations > 6))
         return 0;
     if ((factor === "auto" || tiled || paired || endIndexed) && operations >= loadCount)
         return 0;
@@ -395,7 +409,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
         }
         const value = copy.value;
         if (groupLoads) {
-            const schedule = new HoistVectorLoads(m, func, floatStages);
+            const schedule = new HoistVectorLoads(m, func, stage);
             const expression = schedule.schedule(value);
             if (foldBitwise) {
                 const { op, left, right } = b.getExpressionInfo(expression);
@@ -407,7 +421,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
             else
                 raw._BinaryenStoreSetValue(operation, expression);
             iterationLoads.push(schedule.loads);
-            if (floatStages)
+            if (stage)
                 partials.push(...schedule.roots);
         }
         else {
@@ -479,7 +493,7 @@ export function groupVectorStores(m, func, body, count, savedCount, label, facto
                 for (const iteration of iterationLoads)
                     compute.push(iteration[input]);
         }
-        if (floatStages)
+        if (stage)
             compute.push(...partials);
         bodySchedule.push(...compute, ...stores);
     }
