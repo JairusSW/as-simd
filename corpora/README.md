@@ -1779,6 +1779,42 @@ Use `AS_SIMD_FLAC_COPY_CRC=0` to retain separate passes in an ARM64
 JavaScript build. For replay, extract `flac/crc-copy-results/samples.tar.gz`
 and pass its `results-12` or `results-16` directory to the reporter.
 
+#### GP words and deferred stores for the one-pass encoder
+
+The `AS_SIMD_FLAC_COPY_CRC=words` schedule loads four GP words per
+group, reuses them for endian conversion and the CRC, and retains
+two residues per word. The `late` schedule keeps the SIMD CRC and
+issues the stores after updating both vector residues. The same
+guards and CRC table validation apply to both schedules.
+
+Complete 16-bit encoding at 32,768 samples, in MiB/s. The V8 and
+JavaScriptCore candidates were paired independently with the
+two-pass control. Wago ran all four builds in one rotation.
+
+| Runtime | Fused SIMD | Fused GP words | Fused SIMD, deferred stores |
+| --- | ---: | ---: | ---: |
+| V8 | 11,535 | 9,718 | 11,576 |
+| JavaScriptCore | 11,668 | 9,924 | 11,526 |
+| Wago | 3,255 | 5,918 | 3,194 |
+
+On Wago, GP words gained 8.9% over the 5,436 MiB/s two-pass
+control at the larger 16-bit size and 0.9% at 2,000 samples.
+The same module lost about 10% on the 12-bit frame at both sizes,
+even though the packed frame used the fallback. Wago retains its
+two-pass default. The deferred-store schedule improved neither
+JavaScript runtime consistently, so each keeps the original SIMD
+schedule. The control binaries reproduced the earlier capture
+byte for byte. FFmpeg and the overlap, table-mutation and trap
+checks passed for both candidates. The machine was on AC with
+background indexing and VM activity.
+[Raw samples and module hashes](flac/crc-copy-schedule-results).
+
+Repeat the one-pass comparison above with
+`AS_SIMD_FLAC_CRC_EXPERIMENT=copy-schedule`,
+`AS_SIMD_HALFWORD_SUITE=flac-pack-crc-copy-schedule`, and
+`root=build/flac-pack-crc-copy-schedule`. The report can replay the
+archive by passing the extracted result directory for each sample width.
+
 #### Packing 12-bit verbatim FLAC samples
 
 The ARM64 transform recognizes the scalar shift-and-store bit writer.
