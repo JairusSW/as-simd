@@ -36,6 +36,18 @@ if [ "$action" = build ]; then
   exit
 fi
 
+if [ "$action" = verify-default ]; then
+  test "$arch" = arm64
+  for engine in v8 jsc wago; do
+    out="$root/$arch/$engine"
+    env -u AS_SIMD_WORD_HORIZONTAL_EXTREMA AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+      node_modules/.bin/asc corpora/horizontal-extrema/index.ts --config none --disable simd -O3 --exportRuntime \
+        --use HAND=0 --transform ./transform -o "$out/default.wasm"
+    cmp "$out/direct32.wasm" "$out/default.wasm"
+  done
+  exit
+fi
+
 input=${3:?payload}
 runner=${4:?Wago runner}
 out="$root/results"

@@ -619,7 +619,7 @@ export function lowerWordExpressions(
   const saturationDefault = saturationMode === undefined && streamArm &&
     process.env["AS_SIMD_WORD_SIGNED_SATURATION"] === undefined;
   const allowStream = speedBuild && !observableScratch && injected.includes("v128");
-  const extremaMode = process.env["AS_SIMD_WORD_HORIZONTAL_EXTREMA"];
+  const extremaMode = process.env["AS_SIMD_WORD_HORIZONTAL_EXTREMA"] ?? (streamArm ? "direct32" : undefined);
   let streamExtrema = allowStream && ["packed", "banks", "scalar32", "direct", "direct32"].includes(extremaMode ?? "");
   let streamSaturation = (saturationSchedule !== undefined || saturationDefault) && allowStream;
   let streamWindows = (windowMode === "stream" || streamDefault) &&
