@@ -1,10 +1,19 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-out=build/packed-fingerprint
-profiles="plain control hand vectors words2 words4 auto"
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
-suite=map-output-fingerprint-packed
+case "${2:-fingerprint}" in
+  fingerprint)
+    source=packed-fingerprint; profiles="plain control hand vectors words2 words4 auto"
+    suite=map-output-fingerprint-packed; spans=2; loop='loop .*as-simd-outputs-group'
+    ;;
+  meter)
+    source=packed-meter; profiles="plain control hand direct pack split auto"
+    suite=float-formats-packed-meter; spans=1; loop='loop .*as-simd-fused-reduction-group4'
+    ;;
+  *) exit 2 ;;
+esac
+out="build/$source"
 action=${1:-build}
 case "$action" in
   build)
@@ -15,12 +24,12 @@ case "$action" in
       dir="$out/$engine"
       mkdir -p "$dir"
       for profile in $profiles; do (
-        unset AS_SIMD_MAP_FORWARD_WORDS AS_SIMD_MAP_PACKED_FORWARD
+        unset AS_SIMD_MAP_FORWARD_WORDS AS_SIMD_MAP_PACKED_FORWARD AS_SIMD_MAP_PACKED_REDUCTION
         hand=0
         set -- --transform ./transform
         case "$profile" in
           plain) set -- ;;
-          control) export AS_SIMD_MAP_PACKED_FORWARD=0 ;;
+          control) export AS_SIMD_MAP_PACKED_FORWARD=0 AS_SIMD_MAP_PACKED_REDUCTION=0 ;;
           hand) hand=1; set -- ;;
           vectors) export AS_SIMD_MAP_PACKED_FORWARD=simd ;;
           words*)
@@ -28,18 +37,20 @@ case "$action" in
             if [ "$engine" = wago ]; then width="indexpack$width"; fi
             export AS_SIMD_MAP_FORWARD_WORDS="$width"
             ;;
+          direct) export AS_SIMD_MAP_REDUCTION=1 ;;
+          pack) export AS_SIMD_MAP_EXTRA_REDUCTIONS=pack ;;
+          split) export AS_SIMD_MAP_SPLIT_EXTREMA=2 ;;
         esac
-        AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/map-fanout/packed-fingerprint.ts \
+        AS_SIMD_TARGET=arm64 AS_SIMD_ENGINE="$engine" node_modules/.bin/asc "corpora/map-fanout/$source.ts" \
           --config none --enable simd --exportRuntime -O3 --use HAND="$hand" "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
         wasm-tools validate --features all,-relaxed-simd "$dir/$profile.wasm"
       ) done
-      for profile in vectors words2 words4 auto; do
-        test "$(rg -c 'loop .*as-simd-outputs-group' "$dir/$profile.wat")" -eq 2
-      done
+      test "$(rg -c "$loop" "$dir/auto.wat")" -eq 2
       set --
       for profile in $profiles; do set -- "$@" "$dir/$profile.wasm"; done
-      node corpora/map-fanout/check-packed-fingerprint.mjs "$@"
-      if [ "$engine" = jsc ]; then bun corpora/map-fanout/check-packed-fingerprint.mjs "$@"; fi
+      if [ "$source" = packed-meter ]; then set -- "$out/special.bin" "$@"; fi
+      node "corpora/map-fanout/check-$source.mjs" "$@"
+      if [ "$engine" = jsc ]; then bun "corpora/map-fanout/check-$source.mjs" "$@"; fi
     done
     sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/stream-order/wago.go "$revision"
     AS_SIMD_STREAM_SWEEP_BYTES=16384 "$out/wago-build/wago" "$out/wago" "$out/special.bin" check "$revision" "$suite"
@@ -54,9 +65,10 @@ case "$action" in
       for order in forward reverse; do
         for runtime in $runtimes; do
           if [ "$runtime" = node ]; then dir="$out/v8"; else dir="$out/jsc"; fi
-          for profile in plain control hand vectors words2 words4; do
+          for profile in $profiles; do
+            if [ "$profile" = auto ]; then continue; fi
             if [ "$order" = forward ]; then set -- "$profile" auto; else set -- auto "$profile"; fi
-            "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 2 \
+            "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 4194304 "$spans" \
               > "$out/results/$runtime-$size-$profile-$order.jsonl"
           done
         done

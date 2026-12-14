@@ -1275,6 +1275,8 @@ The preview workload treats the deterministic input as packed readings.
 The packed-output corpus also covers FP32-to-PCM16 and FP32-to-byte
 quantization followed by a fingerprint of the narrowed values.
 [Packed fingerprint results and reproduction](packed-fingerprint.md).
+The same input-stride analysis also forwards packed output into PCM
+and luma meters. [Metering results and reproduction](packed-meter.md).
 
 #### Packing the SIMD-free preview
 

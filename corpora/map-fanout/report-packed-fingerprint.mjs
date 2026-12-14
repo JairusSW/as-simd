@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const root = process.argv[2] ?? "build/packed-fingerprint";
-const profiles = ["plain", "control", "hand", "vectors", "words2", "words4"];
-const kernels = ["pcmFingerprint", "pixelFingerprint"];
+const meter = process.argv.includes("--meter");
+const root = process.argv.slice(2).find(arg => arg !== "--meter") ?? (meter ? "build/packed-meter" : "build/packed-fingerprint");
+const profiles = meter ? ["plain", "control", "hand", "direct", "pack", "split"]
+  : ["plain", "control", "hand", "vectors", "words2", "words4"];
+const kernels = meter ? ["pcmMeter", "lumaMeter"] : ["pcmFingerprint", "pixelFingerprint"];
 const orders = ["forward", "reverse"];
 const read = path => readFileSync(`${root}/${path}`);
 const digest = path => createHash("sha256").update(read(path)).digest("hex");
