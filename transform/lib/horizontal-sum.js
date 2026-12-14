@@ -1,4 +1,5 @@
 import { simdTarget } from "./target.js";
+import { local } from "./byte-loop.js";
 import b from "assemblyscript/binaryen";
 function independent(expr, sum) {
     const info = () => b.getExpressionInfo(expr);
@@ -181,7 +182,91 @@ function widenedByteArithmetic(input) {
     }
     return b.getExpressionId(input) === b.BinaryId;
 }
-export function deferHorizontalSum(m, func, schedule, work, guard, body, counter, saved) {
+function unsignedByteSource(input) {
+    const readThroughTees = (expr) => {
+        while (b.getExpressionId(expr) === b.LocalSetId) {
+            const saved = b.getExpressionInfo(expr);
+            if (!saved.isTee || saved.type !== b.v128)
+                break;
+            expr = saved.value;
+        }
+        return expr;
+    };
+    for (const op of [b.ExtAddPairwiseUVecI16x8ToI32x4, b.ExtAddPairwiseUVecI8x16ToI16x8]) {
+        input = readThroughTees(input);
+        if (b.getExpressionId(input) !== b.UnaryId)
+            return;
+        const widen = b.getExpressionInfo(input);
+        if (widen.op !== op)
+            return;
+        input = widen.value;
+    }
+    input = readThroughTees(input);
+    if (b.getExpressionId(input) === b.LocalGetId && b.getExpressionType(input) === b.v128)
+        return b.getExpressionInfo(input).index;
+    return undefined;
+}
+function savedVectorLoad(body, end, vector) {
+    let saved;
+    function visit(expr) {
+        const node = b.getExpressionInfo(expr);
+        switch (node.id) {
+            case b.ConstId:
+            case b.LocalGetId:
+            case b.GlobalGetId:
+                return;
+            case b.UnaryId:
+                visit(node.value);
+                return;
+            case b.BinaryId: {
+                const pair = node;
+                visit(pair.left);
+                visit(pair.right);
+                return;
+            }
+            case b.SIMDExtractId:
+                visit(node.vec);
+                return;
+            case b.LoadId:
+                visit(node.ptr);
+                return;
+            case b.LocalSetId: {
+                const set = node;
+                visit(set.value);
+                if (set.index === saved?.ptr)
+                    saved = undefined;
+                if (set.index !== vector)
+                    return;
+                saved = undefined;
+                if (b.getExpressionId(set.value) !== b.LoadId)
+                    return;
+                const load = b.getExpressionInfo(set.value);
+                const ptr = local(load.ptr), offset = load.offset >>> 0;
+                if (ptr !== undefined && load.type === b.v128 && load.bytes === 16 && !load.isAtomic && offset <= 0xfffffff7)
+                    saved = { ptr, offset };
+                return;
+            }
+            default:
+                saved = undefined;
+        }
+    }
+    for (let i = 0; i < end; ++i)
+        visit(body[i]);
+    return saved;
+}
+function packedLoadSum(m, func, ptr, offset) {
+    const raw = b;
+    const l = m.i64;
+    const word = (displacement) => {
+        const slot = raw._BinaryenFunctionAddVar(func, b.i64);
+        const load = l.load(offset + displacement, 1, m.local.get(ptr, b.i32));
+        const mask = () => l.const(0x00ff00ff00ff00ffn);
+        return l.add(l.and(m.local.tee(slot, load, b.i64), mask()), l.and(l.shr_u(m.local.get(slot, b.i64), l.const(8)), mask()));
+    };
+    const partial = l.add(word(0), word(8));
+    return m.i32.wrap(l.shr_u(l.mul(partial, l.const(0x0001000100010001n)), l.const(48)));
+}
+export function deferHorizontalSum(m, func, schedule, work, guard, body, counter, saved, mixedByteSum) {
     if (body.length > 64)
         return 0;
     const updates = body.flatMap((expr, index) => {
@@ -204,8 +289,23 @@ export function deferHorizontalSum(m, func, schedule, work, guard, body, counter
             return 0;
     }
     const raw = b;
+    const mixed = mixedByteSum && updates.length > 1 && m.hasMemory() && !m.getMemoryInfo().shared &&
+        !(m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)) ? updates.flatMap(update => {
+        if (update.reduction !== "add" || update.source.op !== b.ExtractLaneVecI32x4)
+            return [];
+        const vector = unsignedByteSource(update.source.input);
+        const load = vector === undefined ? undefined : savedVectorLoad(body, update.index, vector);
+        return load ? [{ index: update.index, ...load }] : [];
+    }) : [];
     const init = [], flush = [];
     for (const { index, sum, source, wide, reduction } of updates) {
+        if (mixed.length === 1 && mixed[0].index === index) {
+            const { ptr, offset } = mixed[0];
+            const keep = m.i32.and(m.i32x4.extract_lane(source.input, 0), m.i32.const(0));
+            const increment = m.i32.add(keep, packedLoadSum(m, func, ptr, offset));
+            raw._BinaryenBlockSetChildAt(work, index, m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment)));
+            continue;
+        }
         const acc = raw._BinaryenFunctionAddVar(func, b.v128);
         const read = () => m.local.get(acc, b.v128);
         let input = source.input;

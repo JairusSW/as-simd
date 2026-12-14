@@ -1,4 +1,5 @@
 import { simdTarget } from "./target.js";
+import { local } from "./byte-loop.js";
 import b from "assemblyscript/binaryen";
 
 // The scalar sum is committed on loop exit. Reject inputs or other statements
@@ -186,6 +187,90 @@ function widenedByteArithmetic(input: number): boolean {
   return b.getExpressionId(input) === b.BinaryId;
 }
 
+function unsignedByteSource(input: number): number | undefined {
+  const readThroughTees = (expr: number): number => {
+    while (b.getExpressionId(expr) === b.LocalSetId) {
+      const saved = b.getExpressionInfo(expr) as b.LocalSetInfo;
+      if (!saved.isTee || saved.type !== b.v128) break;
+      expr = saved.value;
+    }
+    return expr;
+  };
+  for (const op of [b.ExtAddPairwiseUVecI16x8ToI32x4, b.ExtAddPairwiseUVecI8x16ToI16x8]) {
+    input = readThroughTees(input);
+    if (b.getExpressionId(input) !== b.UnaryId) return;
+    const widen = b.getExpressionInfo(input) as b.UnaryInfo;
+    if (widen.op !== op) return;
+    input = widen.value;
+  }
+  input = readThroughTees(input);
+  if (b.getExpressionId(input) === b.LocalGetId && b.getExpressionType(input) === b.v128)
+    return (b.getExpressionInfo(input) as b.LocalGetInfo).index;
+  return undefined;
+}
+
+/** Recover a live full-width load without crossing a store or address update. */
+function savedVectorLoad(body: number[], end: number, vector: number) {
+  let saved: { ptr: number; offset: number } | undefined;
+  function visit(expr: number): void {
+    const node = b.getExpressionInfo(expr);
+    switch (node.id) {
+      case b.ConstId:
+      case b.LocalGetId:
+      case b.GlobalGetId:
+        return;
+      case b.UnaryId:
+        visit((node as b.UnaryInfo).value);
+        return;
+      case b.BinaryId: {
+        const pair = node as b.BinaryInfo;
+        visit(pair.left);
+        visit(pair.right);
+        return;
+      }
+      case b.SIMDExtractId:
+        visit((node as b.SIMDExtractInfo).vec);
+        return;
+      case b.LoadId:
+        visit((node as b.LoadInfo).ptr);
+        return;
+      case b.LocalSetId: {
+        const set = node as b.LocalSetInfo;
+        visit(set.value);
+        if (set.index === saved?.ptr) saved = undefined;
+        if (set.index !== vector) return;
+        saved = undefined;
+        if (b.getExpressionId(set.value) !== b.LoadId) return;
+        const load = b.getExpressionInfo(set.value) as b.LoadInfo;
+        const ptr = local(load.ptr), offset = load.offset >>> 0;
+        if (ptr !== undefined && load.type === b.v128 && load.bytes === 16 && !load.isAtomic && offset <= 0xfffffff7)
+          saved = { ptr, offset };
+        return;
+      }
+      default:
+        // A store may change the captured bytes. Calls and unmodelled
+        // expressions may change memory or overwrite either local.
+        saved = undefined;
+    }
+  }
+  for (let i = 0; i < end; ++i) visit(body[i]);
+  return saved;
+}
+
+function packedLoadSum(m: b.Module, func: number, ptr: number, offset: number): number {
+  const raw = b as unknown as { _BinaryenFunctionAddVar(f: number, t: number): number };
+  const l = m.i64;
+  const word = (displacement: number) => {
+    const slot = raw._BinaryenFunctionAddVar(func, b.i64);
+    const load = l.load(offset + displacement, 1, m.local.get(ptr, b.i32));
+    const mask = () => l.const(0x00ff00ff00ff00ffn);
+    return l.add(l.and(m.local.tee(slot, load, b.i64), mask()),
+      l.and(l.shr_u(m.local.get(slot, b.i64), l.const(8)), mask()));
+  };
+  const partial = l.add(word(0), word(8));
+  return m.i32.wrap(l.shr_u(l.mul(partial, l.const(0x0001000100010001n)), l.const(48)));
+}
+
 // Modular addition and bitwise AND, OR and XOR can be regrouped across records.
 // Keep each vector expression at its original position so subsequent loads,
 // stores and live vector assignments see precisely the same inputs.
@@ -198,6 +283,7 @@ export function deferHorizontalSum(
   body: number[],
   counter: number,
   saved: number,
+  mixedByteSum: boolean,
 ): number {
   if (body.length > 64) return 0;
   const updates = body.flatMap((expr, index) => {
@@ -225,9 +311,26 @@ export function deferHorizontalSum(
     _BinaryenFunctionAddVar(f: number, t: number): number;
     _BinaryenBlockSetChildAt(block: number, index: number, value: number): void;
   };
+  // Leave the other reductions in SIMD and move at most one direct byte
+  // sum to GP registers. Do not duplicate loads from shared memory.
+  const mixed = mixedByteSum && updates.length > 1 && m.hasMemory() && !m.getMemoryInfo().shared &&
+    !(m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory)) ? updates.flatMap(update => {
+      if (update.reduction !== "add" || update.source.op !== b.ExtractLaneVecI32x4) return [];
+      const vector = unsignedByteSource(update.source.input);
+      const load = vector === undefined ? undefined : savedVectorLoad(body, update.index, vector);
+      return load ? [{ index: update.index, ...load }] : [];
+    }) : [];
   const init: number[] = [],
     flush: number[] = [];
   for (const { index, sum, source, wide, reduction } of updates) {
+    if (mixed.length === 1 && mixed[0].index === index) {
+      const { ptr, offset } = mixed[0];
+      // Keep the original tee for any users outside the reduction.
+      const keep = m.i32.and(m.i32x4.extract_lane(source.input, 0), m.i32.const(0));
+      const increment = m.i32.add(keep, packedLoadSum(m, func, ptr, offset));
+      raw._BinaryenBlockSetChildAt(work, index, m.local.set(sum, m.i32.add(m.local.get(sum, b.i32), increment)));
+      continue;
+    }
     const acc = raw._BinaryenFunctionAddVar(func, b.v128);
     const read = () => m.local.get(acc, b.v128);
     let input = source.input;
