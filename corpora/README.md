@@ -1174,6 +1174,55 @@ The ARM64 profile keeps the mixed schedule for one finalizer and for the shift c
 
 After generating `modules.jsonl` as above, run `node corpora/alu-mix/build-arm.mjs`. It checks module identity across targets and compares memory writes and traps. Under the host lock, run `node corpora/alu-mix/run-attribution.mjs forward PATH_TO_TWITTER_JSON gp` to compare all-GP against mixed. Omit `gp` for mixed against vector-only. Repeat with reversed arguments and with Bun. The verifier checks every receipt against the rebuilt modules.
 
+### Mixing two input streams
+
+The salted finalizer combines two input vectors and runs the 64-bit
+SplitMix avalanche independently on both lanes. The handwritten loop
+alternates GP and SIMD arithmetic across four vectors. The source for
+the automatic build uses ordinary SIMD throughout.
+
+`AS_SIMD_MIXED_TWO_LOADS=1` lets ARM64's unroller consider mixed
+scheduling for two-source word chains with enough arithmetic. The
+`gp-loads` profile loads the two words separately. With
+`AS_SIMD_MIXED_WORD_MEMORY=both`, the `vector-loads` profile loads each
+input vector once, extracts its two GP words, and packs the results
+for a vector store. Both profiles retain the original ordered tail.
+The build verifies both kinds of arithmetic in the mixed functions
+and compares overlap, unaligned input, traps, and partial writes.
+Throughput for these schedules is unmeasured.
+
+On M4 Max, TurboFan emitted both GP multiplication and NEON
+multiply-accumulate instructions. These are static instruction sites
+across the exported function and its tails. The vector-memory
+schedule emitted four fewer `ldr` sites and two fewer `str` sites
+than the GP-memory schedule.
+[Native instruction counts and Wasm hashes](alu-mix/two-source-arm64-codegen.json).
+
+| Schedule | `mul` | `umlal` | `ldr` | `str` |
+| --- | ---: | ---: | ---: | ---: |
+| Plain SIMD source | 8 | 8 | 14 | 10 |
+| Handwritten mix | 20 | 12 | 27 | 19 |
+| Automatic GP memory | 20 | 12 | 35 | 25 |
+| Automatic vector memory | 20 | 12 | 31 | 23 |
+
+```sh
+npm run build:transform
+sh corpora/alu-mix/build-two-source.sh arm64 v8
+sh corpora/alu-mix/build-two-source.sh arm64 jsc
+sh corpora/alu-mix/build-two-source.sh arm64 wago
+runner=build/alu-mix/two-source-wago
+sh corpora/json-as/digit-runs/build-wago.sh "$runner" corpora/stream-order/wago.go
+AS_SIMD_STREAM_SWEEP_BYTES=65536 "$runner/wago" build/alu-mix/two-source/arm64/wago \
+  build/twitter.min.json check 227dfd64ddb3760ae8547eb69a27da38c6cd8676 mixed-two-source
+```
+
+Use `x64` for AMD64. For timed pairs, use the applications runner with
+each engine's module directory and both module orders under the host
+lock. The Wago runner accepts `forward` and `reverse` in place of
+`check` to capture the four profiles in the same process.
+Use `node corpora/alu-mix/native-instructions.mjs` with the four V8
+modules to regenerate the instruction counts.
+
 ### Batch hash finalization on JavaScriptCore
 
 For single-input loops with two 64-bit lane multiplications, the x64 JavaScriptCore profile now uses GP words throughout the unrolled loop. The ordinary SIMD sources apply the avalanche step from MurmurHash3 or XXH64 to independent 64-bit inputs. The handwritten version unrolls four blocks and computes both 64-bit words per block. [SIMD source](alu-mix/finalizers.ts), [handwritten GP](alu-mix/hand-finalizers.ts).

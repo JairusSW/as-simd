@@ -684,10 +684,14 @@ export class VectorLoopUnroller {
     const groupedStreams = streamOption === "1" ||
       (streamOption !== "0" && process.env["AS_SIMD_ENGINE"] === "jsc" &&
         cursorOption !== "1") || wagoArm64Streams;
+    const armMixedPair = target === "arm64" && multiStream && budget.loads === 2 && budget.vectorOps >= 8 &&
+      process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1" && process.env["AS_SIMD_MIXED_LANES"] !== "0" &&
+      process.env["AS_SIMD_PORTABLE_MIXED"] !== "0";
     const compact =
       simdTarget() !== "x64" &&
       budget.stores &&
       budget.loads >= 2 &&
+      !armMixedPair &&
       !(groupedStreams && multiStream);
     const compactCursor = cursorOption === "1" || (cursorOption !== "0" &&
       simdTarget() === "arm64" && process.env["AS_SIMD_ENGINE"] === "jsc");

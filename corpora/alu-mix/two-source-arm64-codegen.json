@@ -1,0 +1,178 @@
+{
+  "cpu": "Apple M4 Max",
+  "arch": "arm64",
+  "node": "v26.4.0",
+  "v8": "14.6.202.34-node.21",
+  "flags": [
+    "--no-liftoff",
+    "--no-wasm-lazy-compilation",
+    "--print-wasm-code"
+  ],
+  "modules": [
+    {
+      "path": "build/alu-mix/two-source/arm64/v8/plain.wasm",
+      "sha256": "62de5d9edb38ccb65f073a8410fc835a0782e5138ed5d16c405c765c32dd81ba",
+      "functions": [
+        {
+          "name": "saltedFinalize",
+          "index": 17,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 9,
+            "stp": 2,
+            "add": 13,
+            "sub": 5,
+            "ldur": 1,
+            "b": 2,
+            "ldr": 14,
+            "eor": 16,
+            "ushr": 12,
+            "movk": 24,
+            "dup": 8,
+            "rev64": 8,
+            "mul": 8,
+            "xtn": 16,
+            "addp": 8,
+            "shll": 8,
+            "umlal": 8,
+            "str": 10,
+            "cbz": 3,
+            "mov": 4,
+            "ldurb": 1,
+            "cbnz": 2,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 1,
+            "nop": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/alu-mix/two-source/arm64/v8/hand.wasm",
+      "sha256": "1ad8ced0bc4dcf1068029723638bcba7d0f7934c072636645b704e1a38a00d1a",
+      "functions": [
+        {
+          "name": "saltedFinalize",
+          "index": 17,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 15,
+            "stp": 2,
+            "add": 19,
+            "sub": 6,
+            "ldur": 1,
+            "b": 5,
+            "mov": 19,
+            "ldr": 27,
+            "eor": 40,
+            "movk": 42,
+            "mul": 20,
+            "dup": 14,
+            "str": 19,
+            "ushr": 18,
+            "rev64": 12,
+            "xtn": 24,
+            "addp": 12,
+            "shll": 12,
+            "umlal": 12,
+            "ldurb": 2,
+            "cbnz": 3,
+            "cmp": 1,
+            "cbz": 3,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 2,
+            "nop": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/alu-mix/two-source/arm64/v8/gp-loads.wasm",
+      "sha256": "44fb901c239a65deda58c59bb032d2091929446bd5bcd0bf2f92783c3dc74f08",
+      "functions": [
+        {
+          "name": "saltedFinalize",
+          "index": 17,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 5,
+            "stp": 2,
+            "add": 23,
+            "sub": 6,
+            "ldur": 2,
+            "asr": 1,
+            "and": 1,
+            "dup": 3,
+            "movk": 12,
+            "orr": 2,
+            "cmp": 2,
+            "b": 5,
+            "ldurb": 2,
+            "cbnz": 3,
+            "mov": 8,
+            "ldr": 35,
+            "eor": 40,
+            "mul": 20,
+            "str": 25,
+            "ushr": 18,
+            "rev64": 12,
+            "xtn": 24,
+            "addp": 12,
+            "shll": 12,
+            "umlal": 12,
+            "cbz": 3,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 2,
+            "nop": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "build/alu-mix/two-source/arm64/v8/vector-loads.wasm",
+      "sha256": "44555fcc6e9769c951c6ef9e52537c27b735ccf11802536e68e97ca57ad9477a",
+      "functions": [
+        {
+          "name": "saltedFinalize",
+          "index": 17,
+          "compiler": "TurboFan",
+          "counts": {
+            "movz": 5,
+            "stp": 2,
+            "add": 19,
+            "sub": 6,
+            "ldur": 2,
+            "asr": 1,
+            "and": 1,
+            "dup": 5,
+            "movk": 12,
+            "orr": 2,
+            "cmp": 2,
+            "b": 5,
+            "ldurb": 2,
+            "cbnz": 3,
+            "mov": 20,
+            "ldr": 31,
+            "eor": 40,
+            "mul": 20,
+            "str": 23,
+            "ushr": 18,
+            "rev64": 12,
+            "xtn": 24,
+            "addp": 12,
+            "shll": 12,
+            "umlal": 12,
+            "cbz": 3,
+            "ldp": 1,
+            "ret": 1,
+            "bl": 2,
+            "nop": 1
+          }
+        }
+      ]
+    }
+  ]
+}

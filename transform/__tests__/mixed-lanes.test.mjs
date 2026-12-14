@@ -169,7 +169,7 @@ for (const first of [-2147483648, -129, -65, -64, -1, ...Array.from({ length: 65
 console.log("Variable rotates preserved wrapped distances, overlap and memory traps.");
 
 process.env.AS_SIMD_MIXED_TWO_LOADS = "1";
-async function rotateWithCountWrite(active) {
+async function rotateWithCountWrite(active, memorySchedule = "") {
   const m = b.parseText(`(module (memory (export "memory") 1)
     (func $kernel (export "kernel") (param $dst i32) (param $count i32) (param $scratch i32)
       (result i32) (local $word v128)
@@ -190,16 +190,20 @@ async function rotateWithCountWrite(active) {
   if (active) {
     const func = m.getFunction("kernel");
     const { body } = b.getFunctionInfo(func);
+    process.env.AS_SIMD_MIXED_WORD_MEMORY = memorySchedule;
     const plan = mixedLaneStore(m, func, b.getExpressionInfo(body).children[0]);
+    delete process.env.AS_SIMD_MIXED_WORD_MEMORY;
     assert.equal(plan?.period, 1);
     b._BinaryenBlockSetChildAt(body, 0, plan.body);
+    const wat = m.emitText();
+    assert.equal((wat.match(/\(v128\.load/g) ?? []).length, memorySchedule === "both" ? 2 : 0);
   }
   assert.ok(m.validate());
   const { instance } = await WebAssembly.instantiate(m.emitBinary());
   m.dispose();
   return instance.exports;
 }
-const countWrites = await Promise.all([rotateWithCountWrite(false), rotateWithCountWrite(true)]);
+const countWrites = await Promise.all([rotateWithCountWrite(false), rotateWithCountWrite(true), rotateWithCountWrite(true, "both")]);
 for (const [dst, count, scratch] of [[33, 1, 7], [2, 7, 1], [15, 0, 0], [4, 64, 7],
   [3, 65526, 3], [65511, 7, 12], [33, -1, 15]]) {
   const snapshots = countWrites.map(api => {
@@ -213,6 +217,6 @@ for (const [dst, count, scratch] of [[33, 1, 7], [2, 7, 1], [15, 0, 0], [4, 64, 
     }
     return [result, bytes.slice(0, 128), bytes.slice(-128)];
   });
-  assert.deepEqual(...snapshots);
+  for (const snapshot of snapshots.slice(1)) assert.deepEqual(snapshot, snapshots[0]);
 }
 console.log("Scalar count assignments preserve the old destination, source loads and live-out locals.");

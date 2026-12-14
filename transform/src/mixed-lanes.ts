@@ -276,11 +276,12 @@ export function mixedLaneStore(
     return mixedLaneStore(m, func, expr, false);
   if (armRotates && rotates.size && (rotates.size < 2 || (multiplies < 2 && engine !== "v8")))
     return mixedLaneStore(m, func, expr, false);
+  const twoLoads = process.env["AS_SIMD_MIXED_TWO_LOADS"] === "1";
   // Only single-stream, unmasked word chains qualified on both architectures.
-  if (target !== "x64" && (loads !== 1 || masks !== 0)) return;
+  if (target !== "x64" && (masks !== 0 || (loads !== 1 && !(target === "arm64" && twoLoads)))) return;
   const jsc = target === "x64" && engine === "jsc";
   // The extra source stream reversed the JSC gain in parity recovery.
-  if (loads === 2 && jsc && process.env["AS_SIMD_MIXED_TWO_LOADS"] !== "1")
+  if (loads === 2 && jsc && !twoLoads)
     return;
   let period = 2;
   if (!multiplies && (jsc ? masks > 0 : masks === 0)) period = 4;
@@ -298,9 +299,10 @@ export function mixedLaneStore(
   if (armVectorStore) period = 1;
   // Compare using the vector memory path around independent GP arithmetic.
   const memorySchedule = process.env["AS_SIMD_MIXED_WORD_MEMORY"] ?? (armVectorStore ? "store" : undefined);
-  const vectorLoad = loads === 1 && (memorySchedule === "load" || memorySchedule === "both");
+  const vectorLoad = memorySchedule === "load" || memorySchedule === "both";
   const vectorStore = memorySchedule === "store" || memorySchedule === "both";
-  let sourceVector: number | undefined;
+  const sourceVectors: number[] = [];
+  let nextHighSource = 0;
   const newLocal = () => raw._BinaryenFunctionAddVar(func, b.i64);
   const binary = (op: number, a: number, c: number) =>
     raw._BinaryenBinary(m.ptr, op, a, c);
@@ -337,10 +339,13 @@ export function mixedLaneStore(
       case b.LoadId: {
         const v = n as b.LoadInfo;
         if (vectorLoad) {
-          sourceVector ??= raw._BinaryenFunctionAddVar(func, b.v128);
-          const vector = high ? m.local.get(sourceVector, b.v128) :
-            m.local.tee(sourceVector, m.v128.load(v.offset, v.align, scalar(v.ptr, high)), b.v128);
-          return m.i64x2.extract_lane(vector, high ? 1 : 0);
+          // Both halves traverse the same expression in evaluation order.
+          // Record each load occurrence, including repeated addresses.
+          if (high) return m.i64x2.extract_lane(m.local.get(sourceVectors[nextHighSource++], b.v128), 1);
+          const slot = raw._BinaryenFunctionAddVar(func, b.v128);
+          sourceVectors.push(slot);
+          const vector = m.v128.load(v.offset, v.align, scalar(v.ptr, false));
+          return m.i64x2.extract_lane(m.local.tee(slot, vector, b.v128), 0);
         }
         return m.i64.load(
           v.offset + (high ? 8 : 0),
