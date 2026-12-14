@@ -918,6 +918,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         (tunedWordNarrowing ? "1" : "0")) === "1" && source.text.includes("narrow");
     const wordDifferences = (process.env["AS_SIMD_WORD_ABS_DIFF"] ??
         (tunedWordNarrowing ? "1" : "0")) === "1";
+    const pairedSquares = speedBuild && !observableScratch && source.text.includes("dot") &&
+        process.env["AS_SIMD_WORD_BYTE_SQUARES"] !== "0";
     const quarterOption = process.env["AS_SIMD_WORD_WEIGHTED_AVERAGE"] ??
         (tunedWordNarrowing ? "1" : undefined);
     const wordQuarter = !observableScratch && (quarterOption === "1" || quarterOption === "multiply");
@@ -1141,6 +1143,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             });
         const declarations = splitLocals || packedSumLocals || splitCaptures || splitConditionalLocals || popcountLocals.size || counterLocals.size
             ? new Map() : undefined;
+        const squareCaptures = pairedSquares ? new Map() : undefined;
         const equalityCaptures = new Set();
         if (declarations && equalityHelpers?.size && localsMode !== "0")
             walk(fn.body, node => {
@@ -1177,6 +1180,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             if (n instanceof VariableDeclaration) {
                 const name = n.name.text;
                 const init = n.initializer;
+                if (squareCaptures && n.flags & 8 && init)
+                    squareCaptures.set(name, n);
                 const conditional = splitConditionalLocals && init instanceof TernaryExpression;
                 if (conditional)
                     conditionalLocals.push(n);
@@ -1292,6 +1297,51 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         for (const declaration of conditionalLocals) {
             if (!declaration.type && !ambiguous.has(declaration.name.text) && conditionalVector(declaration.initializer))
                 vectors.add(declaration.name.text);
+        }
+        const byteSquares = new Map();
+        if (squareCaptures) {
+            const saved = (ref) => {
+                const decl = squareCaptures.get(ref.text), scope = vectorScopes.get(ref.text);
+                return decl && scope && !ambiguous.has(ref.text) &&
+                    decl.range.end <= ref.range.start && ref.range.end <= scope.range.end ? decl.initializer : undefined;
+            };
+            const extendedByteInput = (arg, part) => {
+                const extend = arg instanceof IdentifierExpression ? saved(arg) : arg;
+                if (!(extend instanceof CallExpression) || laneMethod(extend) !== `extend_${part}<u8>` || extend.args.length !== 1)
+                    return;
+                const input = extend.args[0];
+                return input instanceof IdentifierExpression && saved(input) && vectors.has(input.text) ? input : undefined;
+            };
+            const squareInput = (expr, part) => {
+                if (!(expr instanceof CallExpression) || laneMethod(expr) !== "dot<i16>" || expr.args.length !== 2)
+                    return;
+                const a = extendedByteInput(expr.args[0], part), b = extendedByteInput(expr.args[1], part);
+                return a && b && a.text === b.text ? a : undefined;
+            };
+            walk(fn.body, node => {
+                if (!(node instanceof CallExpression) || laneMethod(node) !== "add<i32>" || node.args.length !== 2)
+                    return;
+                const low = squareInput(node.args[0], "low");
+                const first = low ?? squareInput(node.args[0], "high");
+                const second = first && squareInput(node.args[1], low ? "high" : "low");
+                if (first && second && first.text === second.text)
+                    byteSquares.set(node, first);
+            });
+            if (byteSquares.size && declarations && localsMode === undefined && process.env["AS_SIMD_WORD_VALUES"] !== "0") {
+                const inputs = new Set([...byteSquares.values()].map(input => input.text));
+                for (const [name, decl] of squareCaptures) {
+                    const init = decl.initializer;
+                    if (!(init instanceof CallExpression) || ambiguous.has(name))
+                        continue;
+                    const [input] = init.args;
+                    const extend = laneMethod(init);
+                    if ((extend === "extend_low<u8>" || extend === "extend_high<u8>") &&
+                        input instanceof IdentifierExpression && inputs.has(input.text)) {
+                        declarations.set(name, decl);
+                        vectors.add(name);
+                    }
+                }
+            }
         }
         const unshadowed = (target, bindings) => !(bindings ? bindings.has(target.text) : seen.has(target.text));
         const unaryPermutation = (call, bindings) => call.expression instanceof IdentifierExpression &&
@@ -1870,6 +1920,17 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     const [method, arity, scalar] = lane;
                     if (arity !== expr.args.length)
                         return;
+                    const squared = !bindings && byteSquares.get(expr);
+                    if (squared) {
+                        const word = match(squared);
+                        if (!word)
+                            return;
+                        floats?.publish();
+                        const name = "w" + steps.length;
+                        steps.push(`const ${name}lo = ${prefix}.pairedByteSquares(${word}lo, ${word}hi); ` +
+                            `const ${name}hi = ${prefix}.lane.take_hi();`);
+                        return name;
+                    }
                     if (floatNarrow && floats && method.startsWith("narrow<")) {
                         const plan = floatNarrowPack(expr, laneMethod, call => findHelper(call, vectorHelpers, bindings));
                         if (plan) {

@@ -303,6 +303,26 @@ export namespace FloatOps {
   return u32((pairs * 0x0000000100000001) >> 32);
 }
 
+@inline function spreadBytePair(word: u64): u64 {
+  return (word & 255) | ((word << 10) & 0x03fc0000);
+}
+
+@inline function squareBytePairs(a: u64, b: u64): u64 {
+  const left = spreadBytePair(a), right = spreadBytePair(b);
+  const squares = left * left + right * right;
+  // Each product places its two squares 36 bits apart. With two
+  // products, the middle term is at most 4 * 255^2, below 2^18.
+  return (squares & 0x1ffff) + (squares >> 36);
+}
+
+/** Sum the unsigned byte squares in corresponding pairs of both halves. */
+@inline export function pairedByteSquares(lo: u64, hi: u64): u64 {
+  return publishLanePair<u32>(
+    squareBytePairs(lo, hi) | (squareBytePairs(lo >> 16, hi >> 16) << 32),
+    squareBytePairs(lo >> 32, hi >> 32) | (squareBytePairs(lo >> 48, hi >> 48) << 32),
+  );
+}
+
 @inline function popcountWords(value: u64): u64 {
   return u64(popcnt(u32(value))) | (u64(popcnt(u32(value >> 32))) << 32);
 }

@@ -1681,6 +1681,15 @@ counter dropped from 57,347 to zero per 64 KiB image compared with
 the three scene statistics and a separate halfword total on V8,
 JavaScriptCore, and Wago. [AssemblyScript check](horizontal-sum/scene-swar-check.ts).
 
+For squared error, the SIMD-free optimizer combines the two widened byte
+square-and-sum operations. Each 64-bit multiplication squares two byte
+values placed 18 bits apart. The cross terms stay between the square
+fields, even when all four bytes are 255. In the ARM64 V8 raster loop,
+this replaces sixteen 32-bit multiplies with eight 64-bit multiplies for
+the squared-error term. The separate lane oracle checks all byte pairs
+and the maximum four-byte total. Set `AS_SIMD_WORD_BYTE_SQUARES=0` for the
+previous sequence when comparing the code generated from the same source.
+
 The raster schedule comparison pairs the original source and handwritten
 SIMD accumulators with native as-simd, the direct SIMD-free polyfill, and
 optimized SWAR. The two mixed schedules leave residual and squared error

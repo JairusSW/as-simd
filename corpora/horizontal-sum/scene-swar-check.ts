@@ -9,6 +9,15 @@ import { compare } from "./scene";
   return i32x4.extadd_pairwise_i16x8_u(value);
 }
 
+export function storeByteSquares(dst: usize, src: usize): void {
+  const samples = v128.load(src);
+  const low = i16x8.extend_low_i8x16_u(samples);
+  v128.store(dst, i32x4.add(
+    i32x4.dot_i16x8_s(i16x8.extend_high_i8x16_u(samples), i16x8.extend_high_i8x16_u(samples)),
+    i32x4.dot_i16x8_s(low, low),
+  ));
+}
+
 export function verify(): void {
   const base = usize(memory.grow(3)) << 16;
   const size: usize = 65536;
@@ -33,4 +42,22 @@ export function verify(): void {
   for (let i: usize = 0; i < 16; i += 2) expected += load<u16>(right + i);
   const samples = v128.load(right);
   if (total(halfwords(samples)) != expected) unreachable();
+
+  for (let pair: u32 = 0; pair < 65536; ++pair) {
+    for (let lane: usize = 0; lane < 8; ++lane) {
+      store<u8>(base + 2 * lane, u8(pair + 61 * u32(lane)));
+      store<u8>(base + 2 * lane + 1, u8((pair >> 8) + 23 * u32(lane)));
+    }
+    storeByteSquares(output, base);
+    for (let lane: usize = 0; lane < 4; ++lane) {
+      const x = u32(load<u8>(base + 2 * lane)), y = u32(load<u8>(base + 2 * lane + 1));
+      const z = u32(load<u8>(base + 8 + 2 * lane)), w = u32(load<u8>(base + 9 + 2 * lane));
+      if (load<u32>(output + 4 * lane) != x * x + y * y + z * z + w * w) unreachable();
+    }
+  }
+  memory.fill(base, 255, 16);
+  storeByteSquares(output, base);
+  for (let lane: usize = 0; lane < 4; ++lane) {
+    if (load<u32>(output + 4 * lane) != 4 * 255 * 255) unreachable();
+  }
 }
