@@ -37,3 +37,32 @@ node corpora/broadcast-multiply/report.mjs x64 build/twitter.min.json build/broa
 ```
 
 Append `'native residual' 1048576` to the measure command for the 1 MiB sweep. For Wago, build the [stream benchmark runner](../stream-order#reproduce) and add `broadcast-multiply` as its final argument. Save the two outputs as `broadcast-multiply-x64-residual-wago-forward.jsonl` and `broadcast-multiply-x64-residual-wago-reverse.jsonl`. Use `broadcast-multiply-before-residual` to reproduce the four-profile capture.
+
+## Fused constant shifts
+
+`AS_SIMD_WORD_BROADCAST_SHIFT=1` folds an immediate halfword shift into
+the mask that selects the valid portions of each product. It handles
+plain multiplications, affine gains, and vector residuals with left,
+logical right, and arithmetic right shifts. The matcher also recognizes
+a coefficient splatted into an unshadowed `const` before the loop. It
+retains the narrowing at 16 bits and preserves the final scratch values.
+
+In ARM64-target Wasm, the wrapping gain and quantization loop drops
+from nine `i64.mul` and 27 `i64.and` instructions to five and nine.
+The checker covers every 16-bit coefficient, all 16 masked shift
+distances, and the stores and scratch values visible after a trap.
+Hardware throughput for the fused shifts is still pending.
+
+```sh
+npm run build:transform
+node corpora/broadcast-multiply/check-shifts.mjs
+for engine in v8 jsc wago; do
+  sh corpora/broadcast-multiply/build-shifts.sh arm64 "$engine"
+done
+root=build/corpora/broadcast-shift
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build" corpora/stream-order/wago.go
+out="$root/results"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: packed gain and shift fusion' -- \
+  sh corpora/broadcast-multiply/measure-shifts.sh arm64 build/twitter.min.json "$out" "$root/wago-build/wago"
+node corpora/broadcast-multiply/report.mjs arm64 build/twitter.min.json "$out" shifts
+```

@@ -123,6 +123,31 @@ export { v128_swar as lane } from "./fallback";
   return v128_swar(broadcastProduct(lo, factor, biasLo), high);
 }
 
+@inline function shiftedBroadcastProduct<T, TLeft>(word: u64, factor: u64, bias: u64, shift: i32): u64 {
+  const even: u64 = 0x0000ffff0000ffff;
+  // Select only the product bits that survive both truncation and shifting.
+  const kept = isBoolean<TLeft>() ? even & (even >> shift) : even & (even << shift);
+  const shiftedEven = (((word & even) * factor) + (bias & even)) & kept;
+  const shiftedOdd = (((word & ~even) * factor) + (bias & ~even)) & (kept << 16);
+  const lanes = shiftedEven | shiftedOdd;
+  if (isBoolean<TLeft>()) return lanes << shift;
+  const result = lanes >> shift;
+  if (!isSigned<T>()) return result;
+  const sign = result & (0x8000800080008000 >> shift);
+  // Each sign bit stays in its own lane while filling the vacant high bits.
+  return result | (((sign << shift) - sign) << 1);
+}
+
+@inline export function affineBroadcastShift<T, TLeft>(
+  lo: u64, hi: u64, coefficient: u64, biasLo: u64, biasHi: u64, negate: bool, amount: i32,
+): u64 {
+  const factor = u64(u16(negate ? 0 - coefficient : coefficient));
+  const shift = amount & 15;
+  const high = shiftedBroadcastProduct<T, TLeft>(hi, factor, biasHi, shift);
+  remember_i16x8_high(high);
+  return v128_swar(shiftedBroadcastProduct<T, TLeft>(lo, factor, biasLo, shift), high);
+}
+
 
 @inline export function low(ptr: usize): u64 {
   return load<u64>(ptr);

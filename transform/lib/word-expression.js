@@ -657,6 +657,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
     const residualFusion = broadcastMode === "residual";
     const affineFusion = residualFusion || broadcastMode === "affine";
     const broadcastMultiply = affineFusion || broadcastMode === "1";
+    const shiftBroadcast = broadcastMultiply && process.env["AS_SIMD_WORD_BROADCAST_SHIFT"] === "1";
     const byteDots = wordProfileEnabled("AS_SIMD_WORD_BYTE_DOT");
     const halfwordDotDefault = speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
     const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ?? halfwordDotDefault) === "1";
@@ -785,6 +786,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
         const vectorScopes = new Map();
         const boundedLocals = new Map();
         const byteDotLocals = new Map();
+        const halfwordSplats = new Map();
         const popcountLocals = new Set();
         if (splitPopcountLocals && localsMode === undefined)
             walk(fn.body, node => {
@@ -846,6 +848,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     vectorScopes.set(name, scope);
                 if (vectorDeclaration(n))
                     vectors.add(name);
+                if (shiftBroadcast && scope && n.flags & 8 && n.initializer instanceof CallExpression &&
+                    laneCall(n.initializer)?.[0] === "splat<i16>")
+                    halfwordSplats.set(name, { declaration: n, scope });
                 if (boundedDots && n.flags & 8) {
                     const bound = unsignedHalfwordBound(n.initializer ?? undefined);
                     if (bound !== undefined)
@@ -877,6 +882,7 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             halfwords.delete(name);
             boundedLocals.delete(name);
             byteDotLocals.delete(name);
+            halfwordSplats.delete(name);
         }
         if (byteDotLocals.size)
             walk(fn.body, (node, parent) => {
@@ -1032,9 +1038,17 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
             const floats = store && scalarFloats ? new FloatWords(steps, prefix) : undefined;
             const products = affineFusion
                 ? new Map() : undefined;
+            const shiftedProducts = shiftBroadcast
+                ? new Map() : undefined;
             const clampSteps = uniformClamp ? new Map() : undefined;
-            const halfwordSplat = (term) => term instanceof CallExpression && term.args.length === 1 &&
-                laneCall(term)?.[0] === "splat<i16>";
+            const halfwordSplat = (term, bindings) => {
+                if (term instanceof CallExpression)
+                    return term.args.length === 1 && laneCall(term)?.[0] === "splat<i16>";
+                if (bindings || !(term instanceof IdentifierExpression))
+                    return false;
+                const local = halfwordSplats.get(term.text);
+                return !!local && term.range.start >= local.declaration.range.end && term.range.end <= local.scope.range.end;
+            };
             const literalSplat = (term, width) => {
                 if (!(term instanceof CallExpression) || term.args.length !== 1)
                     return false;
@@ -1170,7 +1184,8 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 const insert = !bindings && packed ? laneInsert(expr) : undefined;
                 const shuffle = process.env["AS_SIMD_WORD_SHUFFLES"] !== "0" &&
                     packedShuffle(expr, bindings ? undefined : vectors);
-                const shift = (standaloneValues || foldedWrapping || (automaticHelpers && bindings)) && wordShift(expr, injected);
+                const lowerShift = standaloneValues || foldedWrapping || (automaticHelpers && bindings);
+                const shift = (lowerShift || shiftBroadcast) && wordShift(expr, injected);
                 if (!op && !lane && !insert && !shuffle && !shift && !permutation)
                     return;
                 if (mapLoads && (shuffle || permutation || lane && !nontrappingMapLane.test(lane[0])))
@@ -1259,13 +1274,26 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                 else if (shift) {
                     const word = match(expr.args[0], bindings);
                     const amount = expr.args[1];
-                    if (!word || !(amount instanceof IntegerLiteralExpression ||
-                        (!bindings && amount instanceof IdentifierExpression && scalars.get(amount.text) === "i32")))
+                    if (!word)
                         return;
-                    low = `${prefix}.lane.${shift}(${word}lo, ${word}hi, p${args.length})`;
+                    const product = /^(?:shl|shr)<[iu]16>$/.test(shift) ? shiftedProducts?.get(expr.args[0]) : undefined;
+                    const distance = product && signedDotLiteral(amount);
+                    if (product && distance !== undefined) {
+                        steps[product.index] = "";
+                        const type = shift.slice(4, -1);
+                        const direction = shift.startsWith("shl") ? "bool" : "i32";
+                        low = `${prefix}.affineBroadcastShift<${type}, ${direction}>(` +
+                            `${product.operands.join(", ")}, ${distance & 15})`;
+                    }
+                    else {
+                        if (!lowerShift || !(amount instanceof IntegerLiteralExpression ||
+                            (!bindings && amount instanceof IdentifierExpression && scalars.get(amount.text) === "i32")))
+                            return;
+                        low = `${prefix}.lane.${shift}(${word}lo, ${word}hi, p${args.length})`;
+                        args.push(amount);
+                        argTypes.push("i32");
+                    }
                     high = prefix + ".lane.take_hi()";
-                    args.push(amount);
-                    argTypes.push("i32");
                 }
                 else if (lane || widePopcounts?.has(expr)) {
                     const wideCount = widePopcounts?.get(expr);
@@ -1607,9 +1635,9 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                     else {
                         mapSignedSaturation ||= !!mapLoads && /^(?:add|sub)_sat<i(?:8|16)>$/.test(method);
                         const broadcast = broadcastMultiply && method === "mul<i16>"
-                            ? terms.findIndex(halfwordSplat) : -1;
+                            ? terms.findIndex(term => halfwordSplat(term, bindings)) : -1;
                         const bias = affineFusion && method === "add<i16>"
-                            ? terms.findIndex(halfwordSplat) : -1;
+                            ? terms.findIndex(term => halfwordSplat(term, bindings)) : -1;
                         const product = bias >= 0 && products?.get(terms[1 - bias]);
                         const residual = residualFusion && (method === "add<i16>" || method === "sub<i16>") &&
                             products?.get(terms[1]);
@@ -1674,15 +1702,20 @@ export function lowerWordExpressions(source, prefix, injected, inlineHelpers, by
                             const value = 2 - broadcast * 2;
                             const inputs = [operands[value], operands[value + 1], operands[broadcast * 2]];
                             products?.set(expr, { index: steps.length, operands: inputs });
+                            shiftedProducts?.set(expr, { index: steps.length, operands: [...inputs, "0", "0", "false"] });
                             low = multiply(inputs);
                         }
                         else if (product) {
                             steps[product.index] = "";
+                            shiftedProducts?.set(expr, { index: steps.length,
+                                operands: [...product.operands, operands[bias * 2], operands[bias * 2], "false"] });
                             low = multiply([...product.operands, operands[bias * 2]]);
                         }
                         else if (residual) {
                             steps[residual.index] = "";
-                            low = `${prefix}.affineBroadcast(${[...residual.operands, ...operands.slice(0, 2), String(method === "sub<i16>")].join(", ")})`;
+                            const affine = [...residual.operands, ...operands.slice(0, 2), String(method === "sub<i16>")];
+                            shiftedProducts?.set(expr, { index: steps.length, operands: affine });
+                            low = `${prefix}.affineBroadcast(${affine.join(", ")})`;
                         }
                         else if (satBound >= 0) {
                             const value = satBound === 0 ? 2 : 0;
