@@ -1,0 +1,62 @@
+# Grouped MXFP4 scale loads
+
+The optimizer can load the UE8M0 scale bytes for two or four MXFP4
+blocks at once. A packed zero-byte test on the complemented scale
+codes checks both words for the NaN code, 255. The group then computes
+each block with the existing SIMD or SIMD-free FP4 dot. FP64 additions
+still execute in block order and the complete dot rounds to FP32.
+[OCP MX 1.1, §§5.4.1 and 6.1](https://www.opencompute.org/documents/ocp-microxcaling-mx-specification-v1-1-0/).
+
+The transform enables this path in private Wasm32 memory. Both scale
+spans must fit before the grouped loop can read ahead. A NaN in either
+word lets the original loop handle the group from its first block.
+This preserves an element trap in an earlier block and the early
+return when a NaN precedes an inaccessible element or scale.
+
+## Apple M4 Max results
+
+Each arrow is a separately paired comparison with the previous tuned
+profile at 1 MiB per operand. Rates are input MiB/s for one operand.
+The host was on AC with background compilation and virtualization.
+
+| Runtime | SIMD, four-block | SIMD-free, four-block |
+| --- | ---: | ---: |
+| V8 | 6,764 → 7,301 (1.079×) | 3,338 → 3,506 (1.050×) |
+| JavaScriptCore | 12,582 → 12,495 (0.993×) | 3,451 → 3,002 (0.870×) |
+| Wago | 7,200 → 7,868 (1.093×) | 2,794 → 2,495 (0.893×) |
+
+At 64 KiB, four-block grouping gained 7.8% on native V8, 3.8% on
+native Wago, and 6.5% on SIMD-free V8. Native Wago with two-block
+grouping fell to 0.668× at 1 MiB. The ARM64 speed profiles automatically
+choose the four-block loop on V8 and on Wago with SIMD enabled. All
+six default binaries match the corresponding benchmark modules.
+`AS_SIMD_MX_FP4_GROUP=0` selects the previous schedule. Use `2` or `4`
+to compare both group widths.
+
+V8 passed the MX oracle on the two- and four-block SIMD and SIMD-free
+schedules. Wago replayed 12,532 fixture cases for each schedule.
+Checks cover ordered cancellation, NaN in a later group member,
+exact-fit scale spans, and element traps before NaNs.
+[Raw samples, rates, build hashes, and host snapshots](results/arm64-mx-fp4-groups.tar.gz).
+
+## Reproduce
+
+```sh
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: build grouped MXFP4 comparisons' -- sh -eu -c '
+npm run build:transform
+sh corpora/float-formats/build-mx-fp4-groups.sh
+sh corpora/float-formats/build-mx-fp4-groups.sh verify-default
+sh corpora/json-as/digit-runs/build-wago.sh build/float-formats/fp4-dot-wago
+'
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: grouped MXFP4 comparisons' -- sh -eu -c '
+root=build/float-formats
+for variant in simd-2 simd-4 swar-2 swar-4; do
+  profile=fp4-pairs-mx-scale-group-$variant
+  sh corpora/float-formats/measure.sh "$root/fp4-dot-wago/wago" "$profile"
+done'
+root=build/float-formats
+for variant in simd-2 simd-4 swar-2 swar-4; do
+  profile=fp4-pairs-mx-scale-group-$variant
+  node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
+done
+```

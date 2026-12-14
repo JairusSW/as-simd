@@ -75,3 +75,6 @@ for variant in simd-1 simd-2 simd-3 swar-1 swar-2 swar-3 plain; do
   node corpora/float-formats/report.mjs "$root/$profile-results" arm64 "$profile"
 done
 ```
+
+The [grouped-scale comparison](mx-fp4-groups.md) measures the current
+V8 and Wago profiles against these single-block schedules.
