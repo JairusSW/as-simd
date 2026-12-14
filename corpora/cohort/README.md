@@ -77,6 +77,15 @@ With prebuilt modules, pass their parent as the final argument. The
 verifier looks for `<root>/<full-revision>/arm64/portable` and
 `<root>/<full-revision>/arm64/tuned`.
 
+The application corpus rebuilt at `937d3c1b` with the same Wasm hashes
+as the archived `cd5c773b` comparison. This includes ARM64 portable and
+engine-tuned native and SIMD-free builds, AMD64 engine-tuned modules,
+and the plain SIMD, handwritten, and direct polyfill controls. The new
+builds passed the output oracle on V8 and JavaScriptCore. Wago checked
+both ARM64 profiles at 64 KiB and 1 MiB, and the rebuilt ARM64 modules
+replayed all 12 archived timing summaries exactly. The AMD64 timings
+still come from the original Ryzen capture.
+
 ```sh
 npm run build:transform
 out=build/cohort-qual-cd5c773b
