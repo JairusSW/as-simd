@@ -458,6 +458,61 @@ narrowing. Reuse the halfword build and measure commands above
 with `AS_SIMD_HALFWORD_SUITE=narrow-shifts` or `narrow` and a
 separate results directory.
 
+### Native shifted packing and signed stereo means
+
+For shifts at least as wide as the destination lane, the native transform
+can select the high bytes of each input with one shuffle. Any residual
+shift runs once at the smaller width. The rewrite retains signed or
+unsigned saturation when the source and destination ranges require it.
+ARM64 V8 and JavaScriptCore select this pack. Wago keeps its previous
+packing sequence.
+
+The same transform recognizes a signed halfword pair sum scaled by a
+power of two, optionally rounded, and shifted back to a signed halfword.
+It proves that the two products and rounding bias fit in 32 bits before
+replacing the computation. V8 and JavaScriptCore use two deinterleaves
+and a signed mean built from the unsigned rounded average. Wago uses
+signed pairwise sums and a shift. The rule can also use a literal
+coefficient assigned once in the function prologue.
+
+At 1 MiB on M4 Max, rates are MiB/s per input for rounded stereo mixing.
+The JavaScript comparisons come from separate pairs. Wago combines
+per-process median rates from opposite profile orders.
+
+| Runtime | Stock SIMD | Handwritten SIMD | as-simd | vs stock |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 15,151 | 26,989 | 34,798 | 2.30× |
+| JavaScriptCore | 20,397 | 29,886 | 36,436 | 1.79× |
+| Wago | 14,502 | 7,012 | 20,833 | 1.44× |
+
+Wago's handwritten column uses the same packed-average source as the
+other runtimes. The Wago pairwise schedule also improves on the previous
+as-simd rate of 17,500 MiB/s. At 64 KiB, the shifted pack ran 6–16% faster
+than the prior transform on V8 and 21–26% faster on JavaScriptCore. The
+1 MiB shifted-pack differences were small. The floor-mean code passed
+the scalar oracle with a local coefficient. The archived floor timings
+precede the local-coefficient matcher.
+
+All measured builds matched a scalar oracle, including signed extrema,
+mixed signedness, and exact rounding. The tests also check overlapping
+spans and preserve the original trap behavior. The shipping rounded-mean
+function bodies match the measured Wasm. The full 24-program application
+modules rebuilt byte-for-byte with the rules enabled and disabled.
+The host ran on AC power with background virtualization and indexing.
+[Raw samples, module hashes, and host snapshots](narrow-native-arm64.tar.gz).
+
+```sh
+npm run build:transform
+sh corpora/dot/narrow-native.sh build arm64
+sh corpora/json-as/digit-runs/build-wago.sh build/shifted-narrow-native/wago-runner
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: native narrowing' -- \
+  sh corpora/dot/narrow-native.sh measure arm64
+```
+
+Set `AS_SIMD_SHIFTED_NARROW=0` or `AS_SIMD_STEREO_AVERAGE=0` to isolate
+the respective rules. The measurement script builds explicit schedules
+with local-coefficient matching disabled to reproduce the archive.
+
 ### Scratch proof across no-op instructions
 
 The packed byte-dot module includes an empty fallback function after

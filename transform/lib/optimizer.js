@@ -16,6 +16,7 @@ import { lowerFloatClamp } from "./float-clamp.js";
 import { eliminateFloatRounding } from "./float-rounding.js";
 import { accumulateRelaxedByteDots, boundedByteLocals, byteDotsEnabled, fuseByteDifferences, fuseConstantBytePairs, fuseHalfwordFields, fuseNarrowByteDots, splitByteDotLoop, widenRelaxedByteDots } from "./dot-product.js";
 import { fuseWrappingNarrow, packBoundedNarrow } from "./wrapping-narrow.js";
+import { fuseSignedPairAverage, packShiftedNarrow } from "./shifted-narrow.js";
 import { fuseSaturatingGain } from "./saturating-gain.js";
 import { fuseWidenedArithmetic } from "./widened-arithmetic.js";
 import { shareByteThreshold } from "./threshold-reduction.js";
@@ -61,6 +62,8 @@ export class VectorOptimizer extends ExpressionRewriter {
     readOnlyAdlerGroups;
     horizontalLanePopcounts;
     packedSentinel;
+    shiftedNarrow;
+    stereoAverage;
     packedSentinelClz;
     constructor(module, speedBuild = false, popcountLoads, interleaved) {
         super(module);
@@ -95,6 +98,10 @@ export class VectorOptimizer extends ExpressionRewriter {
             (process.env["AS_SIMD_MAGNITUDE_CLEANUP"] ?? (tunedMagnitude ? "1" : "0")) === "1";
         const tunedArmArithmetic = speedBuild && target === "arm64" &&
             (engine === "v8" || engine === "jsc" || engine === "wago");
+        const armJavaScript = tunedArmArithmetic && (engine === "v8" || engine === "jsc");
+        this.shiftedNarrow = (process.env["AS_SIMD_SHIFTED_NARROW"] ?? (armJavaScript ? "1" : "0")) === "1";
+        this.stereoAverage = process.env["AS_SIMD_STEREO_AVERAGE"] ??
+            (armJavaScript ? "packed" : tunedArmArithmetic ? "pairwise" : "");
         this.wordSignLoops = signLoopSchedule(tunedArmArithmetic);
         this.packedSentinel = (process.env["AS_SIMD_PACKED_LANE_SENTINEL"] ?? (tunedArmArithmetic ? "1" : "0")) === "1";
         this.packedSentinelClz = (process.env["AS_SIMD_PACKED_LANE_COUNT"] ??
@@ -201,6 +208,7 @@ export class VectorOptimizer extends ExpressionRewriter {
     saturatingGain = process.env["AS_SIMD_SATURATING_GAIN"] !== "0";
     wrappingNarrow = process.env["AS_SIMD_WRAPPING_NARROW"] !== "0";
     narrowPack = process.env["AS_SIMD_NARROW_PACK"];
+    stereoLocalCoefficients = process.env["AS_SIMD_STEREO_LOCAL_COEFFICIENTS"] !== "0";
     sharedByteThreshold = process.env["AS_SIMD_SHARE_BYTE_THRESHOLD"] === "1";
     narrowShifts = (process.env["AS_SIMD_BYTE_LANE_SHIFTS"] ?? (simdTarget() === "arm64" ? "1" : "0")) === "1";
     thresholds = simdTarget() === "x64" &&
@@ -489,6 +497,14 @@ export class VectorOptimizer extends ExpressionRewriter {
                     break;
                 if (this.wrappingNarrow)
                     rewritten = fuseWrappingNarrow(this.module, expr, this.currentFunction);
+                if (rewritten !== expr)
+                    break;
+                if (this.speedBuild && (this.stereoAverage === "pairwise" || this.stereoAverage === "packed"))
+                    rewritten = fuseSignedPairAverage(this.module, this.currentFunction, expr, this.stereoAverage === "packed", this.stereoLocalCoefficients);
+                if (rewritten !== expr)
+                    break;
+                if (this.speedBuild && this.shiftedNarrow)
+                    rewritten = packShiftedNarrow(this.module, expr);
                 if (rewritten !== expr)
                     break;
                 if (this.narrowPack === "shuffle" || this.narrowPack === "swizzle")

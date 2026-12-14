@@ -1,6 +1,71 @@
 import assert from "node:assert/strict";
 import b from "assemblyscript/binaryen";
 import { fuseWrappingNarrow, packBoundedNarrow } from "../lib/wrapping-narrow.js";
+import { fuseSignedPairAverage, packShiftedNarrow } from "../lib/shifted-narrow.js";
+
+// Exercise both narrowing widths, both shift kinds, and both saturation modes.
+const shifted = new b.Module();
+shifted.setFeatures(b.Features.SIMD128);
+shifted.setMemory(1, 1, "memory");
+const laneCases = [
+  [8, shifted.i16x8, shifted.i8x16.narrow_i16x8_s, shifted.i8x16.narrow_i16x8_u],
+  [16, shifted.i32x4, shifted.i16x8.narrow_i32x4_s, shifted.i16x8.narrow_i32x4_u],
+];
+for (const [width, wide, signedNarrow, unsignedNarrow] of laneCases) {
+  const read = i => shifted.v128.load(i * 16, 1, shifted.i32.const(0));
+  for (const [signed, narrow] of [[true, signedNarrow], [false, unsignedNarrow]]) {
+    for (const [arithmetic, shift] of [[true, wide.shr_s], [false, wide.shr_u]]) {
+      for (const distance of [width - 1, width, width + 1, 2 * width - 1, 3 * width, -1]) {
+        const original = narrow(shift(read(0), shifted.i32.const(distance)), shift(read(1), shifted.i32.const(distance)));
+        const reduced = packShiftedNarrow(shifted, original);
+        const name = [width, signed, arithmetic, distance].join("/");
+        assert.equal(reduced !== original, (distance & (2 * width - 1)) >= width, name);
+        shifted.addFunction(name, b.none, b.none, [], shifted.block(null, [
+          shifted.v128.store(32, 1, shifted.i32.const(0), original),
+          shifted.v128.store(48, 1, shifted.i32.const(0), shifted.copyExpression(reduced)),
+        ]));
+        shifted.addFunctionExport(name, name);
+      }
+    }
+  }
+}
+const saturatingDot = shifted.i16x8.narrow_i32x4_s(...[0, 16].map(offset => shifted.i32x4.shr_s(
+  shifted.i32x4.dot_i16x8_s(shifted.v128.load(offset, 1, shifted.i32.const(0)), shifted.i16x8.splat(shifted.i32.const(-32768))),
+  shifted.i32.const(15),
+)));
+assert.equal(fuseSignedPairAverage(shifted, 0, saturatingDot, false), saturatingDot);
+for (const overwritten of [false, true]) {
+  const local = () => shifted.local.get(0, b.v128);
+  const scale = value => shifted.local.set(0, shifted.i16x8.splat(shifted.i32.const(value)));
+  const factor = shifted.local.set(0, shifted.v128.const(Array.from({ length: 16 }, (_, i) => i & 1 ? 4 : 0)));
+  const half = ptr => shifted.i32x4.shr_s(
+    shifted.i32x4.dot_i16x8_s(shifted.v128.load(ptr, 1, shifted.i32.const(0)), local()),
+    shifted.i32.const(11),
+  );
+  const mean = shifted.i16x8.narrow_i32x4_s(half(0), half(16));
+  const func = shifted.addFunction("entry-" + overwritten, b.none, b.v128, [b.v128], shifted.block(null, [
+    factor,
+    ...(overwritten ? [scale(512)] : []),
+    mean,
+  ], b.v128));
+  assert.equal(fuseSignedPairAverage(shifted, func, mean, false) === mean, overwritten);
+}
+assert.ok(shifted.validate());
+const narrowApi = (await WebAssembly.instantiate(shifted.emitBinary())).instance.exports;
+const narrowBytes = new Uint8Array(narrowApi.memory.buffer);
+const narrowValues = new DataView(narrowApi.memory.buffer);
+for (let i = 0; i < 258; ++i) {
+  for (let j = 0; j < 8; ++j) {
+    const value = i < 2 ? (i ? 0x80008000 : 0x7fff7fff) : Math.imul(i + j, 0x83bcbd97);
+    narrowValues.setInt32(j * 4, value, true);
+  }
+  for (const [name, apply] of Object.entries(narrowApi)) {
+    if (name === "memory") continue;
+    apply();
+    assert.deepEqual(narrowBytes.slice(32, 48), narrowBytes.slice(48, 64), name);
+  }
+}
+shifted.dispose();
 
 function build(optimize) {
   const m = new b.Module();
