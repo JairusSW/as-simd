@@ -129,6 +129,72 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: ordered SIMD lane lowering'
 sh corpora/word-lane-algebra/generic-unsigned.sh report
 ```
 
+### Combining selected lane masks
+
+An integer OR, XOR, or AND of selected SIMD lane masks can extract its
+result after the SIMD combination. Complementary selections use a
+vector select. Matching selections and intersecting AND masks use the
+corresponding vector Boolean operation. The rewrite keeps both operands
+in their original evaluation order. Checks cover noncanonical input
+bits, every lane width, and traps after an earlier memory write.
+
+The [four kernels](generic-bitmasks.ts) reproduce the width mask from
+UTF-16 encoding, the escape mask from JSON string scanning, and two
+flag filters. Every transformed kernel goes from two lane-mask
+extractions per input block to one. The tested program bodies use the
+ordinary AssemblyScript `bitmask` intrinsics and integer operators.
+
+Rates are input MiB/s at 1 MiB on M4 Max. Parentheses give the speedup
+over plain SIMD from the direct comparison.
+
+| Kernel | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| UTF width fields | 25,316 (1.76×) | 21,230 (1.62×) | 19,257 (1.67×) |
+| JSON escape candidates | 17,962 (1.71×) | 15,904 (1.46×) | 17,513 (1.66×) |
+| Changed flags | 30,431 (1.85×) | 26,581 (1.77×) | 16,636 (1.57×) |
+| Shared flags | 34,122 (1.83×) | 25,811 (1.93×) | 16,206 (1.64×) |
+
+The rewrite itself improved the four kernels 1.36–1.72× against the
+same transform with the mask pass disabled. In direct handwritten
+comparisons at 1 MiB, the optimized loops reached 1.01–1.39× the
+handwritten implementations. Both module orders showed gains over the
+transform control. The capture records background desktop and VM activity
+on AC power. [Raw timings, hashes, and replay summaries](results/arm64-generic-bitmasks.tar.gz).
+
+The ARM64 `-O3` profiles select the rewrite for V8, JavaScriptCore, and
+Wago. The default builds of these four kernels match the timed candidate
+byte for byte. The original 24-program cohort and the pinned full utf-as
+transcoder also rebuilt byte for byte with the rule enabled and disabled.
+Use `AS_SIMD_BITMASK_ALGEBRA=0` to compare against the previous transform.
+
+Complete json-as quoting of the three minified documents matched the
+reference outputs. The table gives MiB/s of UTF-8 input with the rule
+enabled. Ratios compare the same transform with the rule disabled.
+
+| Document | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Canada | 19,150 (0.99×) | 18,957 (0.99×) | 4,764 (1.06×) |
+| CITM Catalog | 2,233 (1.08×) | 1,935 (1.10×) | 1,282 (1.03×) |
+| Twitter | 3,137 (1.05×) | 2,787 (1.10×) | 1,907 (1.06×) |
+
+The quoting check uses [the json-as driver](../json-as/run.mjs) with
+the same compiler and upstream revision in both profiles. The archive
+pins json-as and the input hashes, includes the Wago wrapper for the
+shared [serialization runner](../json-as/window-scan/wago.go), and keeps
+both module orders and the host snapshots.
+[Full-document receipts](results/arm64-json-quote-bitmasks.tar.gz).
+
+```sh
+npm run build:transform
+export AS_SIMD_GENERIC_SUITE=generic-bitmasks
+sh corpora/word-lane-algebra/generic-unsigned.sh build
+sh corpora/json-as/digit-runs/build-wago.sh build/generic-bitmasks/wago-build corpora/stream-order/wago.go
+sh corpora/word-lane-algebra/generic-unsigned.sh check
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: selected lane masks' -- \
+  sh corpora/word-lane-algebra/generic-unsigned.sh measure
+sh corpora/word-lane-algebra/generic-unsigned.sh report
+```
+
 ### Accumulating packed predicates
 
 The ARM64 speed profiles for V8, JavaScriptCore, and Wago fuse wrapping
