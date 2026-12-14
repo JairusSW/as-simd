@@ -355,4 +355,22 @@ func checkFP4(instance *wago.Instance, path string, a, b uint64) {
 			}
 		}
 	}
+	// Each run covers a full SIMD accumulator flush. Replacing the first
+	// +36 product by +0.25 and the first -36 product by zero leaves +0.25.
+	const run = 262144 * 32
+	const packedBytes = run / 2
+	large, err := instance.Invoke("__new", 4*packedBytes, 1)
+	must(err)
+	base := large[0]
+	lhsRun := bytes.Repeat([]byte{0x77}, packedBytes)
+	lhsRun[0] = 0x71
+	writeMemory(instance, base, lhsRun)
+	writeMemory(instance, base+packedBytes, lhsRun)
+	writeMemory(instance, base+2*packedBytes, lhsRun)
+	rhsRun := bytes.Repeat([]byte{0xff}, packedBytes)
+	rhsRun[0] = 0xf0
+	writeMemory(instance, base+3*packedBytes, rhsRun)
+	result, err := instance.Invoke("dotFP4", base, base+2*packedBytes, 2*run)
+	must(err)
+	checkFloat(path, "FP4 cancellation across accumulator flushes", float64(math.Float32frombits(uint32(result[0]))), 0.25)
 }

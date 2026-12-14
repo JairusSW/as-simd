@@ -639,6 +639,19 @@ for (const [index, path] of paths.entries()) {
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(longCount * 36));
   longInput.fill(0xff, bytes);
   exact(api.dotFP4(a, a + bytes, longCount), Math.fround(-longCount * 36));
+  // Cancel two sums with magnitudes above the FP32 exact-integer range.
+  // Include a quarter in one of the full chunks and a half in the tail.
+  // Rounding the chunk or intermediate total to FP32 would lose the quarter.
+  const chunkElements = (longCount - 31) / 2;
+  const midpoint = bytes + chunkElements / 2;
+  longInput.fill(0x77, bytes, midpoint);
+  longInput.fill(0x00, bytes + chunkElements);
+  longInput[0] = longInput[chunkElements / 2] = 0x71;
+  longInput[bytes] = 0x71;
+  longInput[midpoint] = 0xf0;
+  longInput[chunkElements] = 0x12;
+  longInput[bytes + chunkElements] = 0x01;
+  exact(api.dotFP4(a, a + bytes, longCount), 0.75);
   console.log(path + " matched all encodings, FP32 rounding boundaries and mixed lanes, all 16-bit inputs to FP8, bit-packed tails, and ordered FP32/FP64 arithmetic.");
 }
 if (vectorsPath && paths.length) writeFileSync(vectorsPath, JSON.stringify(vectorsToWrite));

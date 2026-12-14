@@ -88,8 +88,9 @@ settings of the shared conversion API's `saturate` argument. Binary16 and
 bfloat16 round overflow to signed infinity in both settings.
 The oracle also covers every encoded bit pattern, every
 finite rounding midpoint and its adjacent FP32 values, overflow boundaries, packing
-tails, unaligned spans, and FP4 accumulation across a SIMD accumulator
-flush. Fixed ONNX payloads check the FP4 and both FP6 byte layouts
+tails, and unaligned spans. The exact FP4 dot tests cross SIMD accumulator
+flushes and preserve a quarter through cancellation of partial sums outside
+the FP32 exact-integer range. Fixed ONNX payloads check the FP4 and both FP6 byte layouts
 independently of the packing oracle, including signed zero and final-byte
 padding. Runtimes with `DataView.getFloat16` and `setFloat16` cross-check
 binary16 widening and narrowing against ECMAScript's binary16 conversions.
@@ -111,7 +112,8 @@ the same independent reference bytes. This covers all 524,288 direct
 OFP8 conversion bytes per module, FP32 narrowing at every finite
 midpoint and its neighbors, and exact FP32 widening of every code,
 including signed zero and quieted NaN payloads. Wago also checks every
-pair of FP4 codes in a dot product and covers FP32 and
+pair of FP4 codes in a dot product, preserves a quarter through native
+accumulator flushes, and covers FP32 and
 FP64 halfway rounding, gradual underflow, signed zero, invalid
 operations, and separate multiply and add in vector bodies and
 scalar tails. The MXFP4 cases cover signed halfway rounding,
