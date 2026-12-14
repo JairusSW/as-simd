@@ -1697,6 +1697,19 @@ correlation. The standalone correlation path in the fixture uses eight
 dot helpers. The corpus checks independent input planes, swapped dot
 operands, and the maximum result on V8, JavaScriptCore, and Wago.
 
+[The image-moments workload](horizontal-sum/image-moments.ts) computes
+the two brightness totals, two squared totals, and cross-product total
+needed for normalized correlation. Each output record covers at most
+65,536 pixels so its integer totals fit in 32 bits. This compares
+the default SWAR lowering with packed cross-products, with and without
+forced inlining. The forced-inline ARM64 V8 build is 5,158 bytes versus
+5,223 with outlined square helpers and removes two loop-body calls.
+
+Set `AS_SIMD_IMAGE_MOMENTS=1` for the build, check, and measurement
+commands below and use `root=build/image-moments` to select this workload.
+The oracle includes dense and map inputs, all-255 inputs, empty input,
+and a partial final tile.
+
 The raster schedule comparison pairs the original source and handwritten
 SIMD accumulators with native as-simd, the direct SIMD-free polyfill, and
 optimized SWAR. The two mixed schedules leave residual and squared error
@@ -1711,6 +1724,25 @@ All eight schedules passed on V8, JavaScriptCore, and Wago canary
 `40aa8e2f4`. The older Wago pin `227dfd64` hit an ARM64 register-allocation
 error compiling the optimized SWAR loop. The comparison uses the same
 canary revision for every Wago profile.
+
+At 1 MiB on M4 Max, rates are MiB/s of one input plane.
+
+| Input | Engine | Stock SIMD | Direct polyfill | Optimized SWAR | Native as-simd | Handwritten SIMD | Mixed GP loads | Sparse SIMD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Map | V8 | 8,734 | 36 | 2,145 | 19,390 | 19,570 | 18,221 | 19,134 |
+| Map | JavaScriptCore | 8,017 | 42 | 2,269 | 12,503 | 12,425 | 14,764 | 16,504 |
+| Map | Wago | 6,531 | 33 | 1,916 | 10,630 | 10,279 | 10,880 | 10,200 |
+| Dense | V8 | 8,975 | 36 | 2,218 | 20,329 | 19,349 | 17,962 | 15,804 |
+| Dense | JavaScriptCore | 8,125 | 45 | 2,296 | 12,662 | 12,621 | 14,899 | 10,830 |
+| Dense | Wago | 6,346 | 32 | 1,834 | 10,402 | 10,008 | 10,550 | 8,591 |
+
+The direct GP loads gained 18–19% over handwritten SIMD in the paired
+JavaScriptCore runs and 5–6% in Wago's rotating runs. V8 lost 9% on both
+inputs. The sparse schedule gained 31% on the map and lost 14% on dense
+input in JavaScriptCore. The capture used commit `f4b25d03` on AC power
+with an active background VM. The stock SIMD column uses the baseline
+from the native as-simd pair on the JavaScript engines.
+[Raw samples, module hashes, and replay summaries](horizontal-sum/raster-schedules-arm64.tar.gz).
 
 ~~~sh
 npm run build:transform

@@ -26,6 +26,11 @@ const orders = ["forward", "reverse"];
 const sha = file => createHash("sha256").update(readFileSync(`${root}/${file}`)).digest("hex");
 const input = sha("input.bin");
 const load = file => readFileSync(`${root}/results/${file}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
+const roundBytes = 8 * 1024 * 1024;
+// The first difference-gate runner used Wago's 32 MiB default. Verify
+// the same round size for every Wago record before replaying that capture.
+const wagoRoundBytes = gates ? load("wago-forward-65536")[0].calls * 65536 : roundBytes;
+assert.ok(wagoRoundBytes === roundBytes || (gates && wagoRoundBytes === 32 * 1024 * 1024));
 const median = values => {
   assert.equal(values.length, 9);
   assert.ok(values.every(value => Number.isFinite(value) && value > 0));
@@ -56,10 +61,10 @@ for (const size of [65536, 1048576]) {
         assert.equal(rows.length, kernels.length * profiles.length);
         for (const row of rows) {
           assert.deepEqual([row.arch, row.inputSha256, row.size, row.calls, row.bufferPhase, row.order, row.sha256],
-            ["arm64", input, size, 8388608 / size, 0, order, hashes[row.name]]);
+            ["arm64", input, size, wagoRoundBytes / size, 0, order, hashes[row.name]]);
           assert.equal(row.wagoRevision, "227dfd64ddb3760ae8547eb69a27da38c6cd8676");
           assert.equal(row.medianNS, median(row.samplesNS));
-          save(row.kernel, "all", row.name, 8e9 / row.medianNS);
+          save(row.kernel, "all", row.name, (wagoRoundBytes / (1024 * 1024)) * 1e9 / row.medianNS);
         }
       } else for (const [id, left, right] of pairs) {
         const rows = load(`${engine}-${id}-${order}-${size}`);

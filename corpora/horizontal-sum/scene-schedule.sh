@@ -7,6 +7,14 @@ suite=raster-comparison
 root="build/$suite"
 src=corpora/horizontal-sum/scene-schedule.ts
 profiles="plain hand auto polyfill swar gp-extract gp-load sparse"
+check=check
+if [ "${AS_SIMD_IMAGE_MOMENTS:-0}" = 1 ]; then
+  suite=image-moments
+  root="build/$suite"
+  src=corpora/horizontal-sum/image-moments.ts
+  profiles="plain auto polyfill swar packed inline"
+  check=check-moments
+fi
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 export AS_SIMD_BUFFER_PHASE=0
 
@@ -16,6 +24,7 @@ case "$action" in
     mkdir -p "$root/$arch/v8" "$root/$arch/jsc" "$root/$arch/wago"
     for profile in $profiles; do
       hand=0 gp=0 skip=0 optimize=1 simd=--enable engines=v8
+      products=0 inline=0
       set --
       case "$profile" in
         hand) hand=1 ;;
@@ -23,11 +32,16 @@ case "$action" in
         gp-extract) gp=1 ;;
         gp-load) gp=2 ;;
         sparse) skip=1 ;;
+        packed|inline)
+          engines="v8 jsc wago"; simd=--disable; products=1; set -- --transform ./transform
+          if [ "$profile" = inline ]; then inline=1; fi
+          ;;
       esac
       case "$profile" in swar|polyfill) simd=--disable ;; esac
       if [ "$profile" = polyfill ]; then optimize=0; fi
       for engine in $engines; do
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE="$optimize" \
+          AS_SIMD_WORD_BYTE_PRODUCTS=$products AS_SIMD_WORD_BYTE_PRODUCTS_INLINE=$inline \
           node_modules/.bin/asc "$src" --config none "$simd" simd -O3 --exportRuntime "$@" \
           --use HAND="$hand" --use SCENE_GP_LIGHT="$gp" --use SCENE_SKIP_EQUAL="$skip" \
           -o "$root/$arch/$engine/$profile.wasm"
@@ -46,8 +60,8 @@ case "$action" in
   check|measure)
     runner=$3
     if [ "$action" = check ]; then
-      node corpora/horizontal-sum/scene-schedule-input.mjs check "$root" "$root/$arch/v8/"*.wasm
-      bun corpora/horizontal-sum/scene-schedule-input.mjs check "$root" "$root/$arch/jsc/"*.wasm
+      node corpora/horizontal-sum/scene-schedule-input.mjs "$check" "$root" "$root/$arch/v8/"*.wasm
+      bun corpora/horizontal-sum/scene-schedule-input.mjs "$check" "$root" "$root/$arch/jsc/"*.wasm
     fi
     for kind in map dense; do
       for size in 65536 1048576; do
