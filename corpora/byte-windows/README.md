@@ -699,6 +699,51 @@ python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: binary 
 node corpora/byte-windows/report-native.mjs "$out" "$out/input.bin" "$out/results" binary-morphology
 ```
 
+#### Reusing thresholded native vectors
+
+With Wasm SIMD enabled, the transform thresholds each input vector once
+and reuses its mask in the neighboring windows. The rule recognizes both
+thresholds followed by mask dilation or erosion and unsigned grayscale
+extrema followed by a threshold. It checks the complete spans and
+leaves the final vector and destructive overlap to the original loop.
+
+The ARM64 V8 and JavaScriptCore speed profiles load one vector ahead
+around each output store. Wago loads a four-vector group before storing
+its outputs. At 1 MiB on M4 Max, the selected builds reached these rates
+in MiB/s of input. Parentheses compare with the plain SIMD build.
+
+| Filter | V8 | JavaScriptCore | Wago |
+| --- | ---: | ---: | ---: |
+| Binary dilation | 48,534 (1.62×) | 48,000 (1.56×) | 32,333 (2.46×) |
+| Binary erosion | 48,411 (1.61×) | 48,048 (1.57×) | 32,807 (2.47×) |
+
+At 1 MiB these schedules also reached 1.15–1.16× handwritten SIMD on
+V8, 1.12–1.13× on JavaScriptCore, and 2.52–2.53× on Wago. At 512
+bytes the plain SIMD speedups were 1.21–1.25×, 1.38–1.40×, and
+1.05–1.07× respectively. A mixed schedule that shifts packed masks in
+GP registers and then expands them back into SIMD byte lanes reached
+0.61–1.05× plain SIMD at 1 MiB. The capture ran on AC power with
+background virtualization and indexing.
+[Raw samples, module hashes, and rates](binary-morphology-results/native-arm64).
+
+Set `AS_SIMD_NATIVE_BINARY_MORPHOLOGY=0` to disable this schedule.
+The experiment supports `roll4`, `stream4`, `stream8`, and `mask4`
+for reproducing the four measured schedules.
+
+```sh
+npm run build:transform
+export AS_SIMD_BINARY_MORPHOLOGY_NATIVE=1 AS_SIMD_BINARY_MORPHOLOGY_SIZES="512 65536 1048576"
+out=build/native-binary-morphology
+runner="$out/wago-build/wago"
+sh corpora/byte-windows/binary-morphology.sh arm64 build
+sh corpora/byte-windows/binary-morphology.sh arm64 verify-default
+sh corpora/json-as/digit-runs/build-wago.sh "$out/wago-build" corpora/byte-windows/wago.go
+sh corpora/byte-windows/binary-morphology.sh arm64 check "$runner"
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: native binary morphology' -- \
+  sh corpora/byte-windows/binary-morphology.sh arm64 measure "$runner"
+node corpora/byte-windows/report-native.mjs "$out" "$out/input.bin" "$out/results" native-binary-morphology
+```
+
 ### Streaming packed extrema without Wasm SIMD
 
 The transform recognizes consecutive min or max windows in counted loops

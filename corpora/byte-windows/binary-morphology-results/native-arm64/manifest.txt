@@ -1,0 +1,39 @@
+Measured as-simd 2432daf81017f013ecf131004a5955c60fcd8aa4
+Selected as-simd 16cff3339de10416825e5bf1221b030b4b632f1c
+Wago 227dfd64ddb3760ae8547eb69a27da38c6cd8676
+Version 0.28.20
+v26.4.0
+1.4.0
+Apple M4 Max, AC power, powermode 2, 2026-12-14 06:47:20 to 06:47:33 UTC.
+Virtualization used 146.8% CPU before capture and 39.7% at the end. Spotlight indexing was active.
+5b22b03a00e05f2cd377424e9b836ca722daaa24351b8775aca18dd80905c4f4  build/native-binary-morphology/input.bin
+fe1f9297e59eb7d91a9a5938b027616bdc30a17edef79fa645ab8f08e2626af4  build/native-binary-morphology/arm64-jsc/control.wasm
+f9b620da607b9fa29acae4fd53731d70f8f59678538600698956ff749b3c9e67  build/native-binary-morphology/arm64-jsc/default.wasm
+89300c4f122faa74f9625710b583457812f09ae066ae08fceab425c69583a6de  build/native-binary-morphology/arm64-jsc/hand.wasm
+c39227a502746d61febb25c0eab5544f5b6f7704035b0ff44b8867b29b433529  build/native-binary-morphology/arm64-jsc/mask4.wasm
+c7cff28a66b70b7665ed694bb3554c804691ea23d96f4a3c409b93231f6ab647  build/native-binary-morphology/arm64-jsc/native.wasm
+6c0e9d40c068105a0bbb3a9fa59ff45b9ac931beb7e03befcb8d50b8e06ba28f  build/native-binary-morphology/arm64-jsc/roll4.wasm
+a19131486c60f436d02b0ed5a1cffd00a73bc922eeef4f96ba11962db5be7aa9  build/native-binary-morphology/arm64-jsc/shared-control.wasm
+a19131486c60f436d02b0ed5a1cffd00a73bc922eeef4f96ba11962db5be7aa9  build/native-binary-morphology/arm64-jsc/shared-stream4.wasm
+f9b620da607b9fa29acae4fd53731d70f8f59678538600698956ff749b3c9e67  build/native-binary-morphology/arm64-jsc/stream4.wasm
+725768f7cec1c2ead1eab08ffeb4bb5701b5b71d22c49e93579833dd4d508835  build/native-binary-morphology/arm64-jsc/stream8.wasm
+9647c300abacf66fd4ac681d206b2dabceb5cdc63c98c78e0b012ec2f89a78e2  build/native-binary-morphology/arm64-v8/control.wasm
+f9b620da607b9fa29acae4fd53731d70f8f59678538600698956ff749b3c9e67  build/native-binary-morphology/arm64-v8/default.wasm
+89300c4f122faa74f9625710b583457812f09ae066ae08fceab425c69583a6de  build/native-binary-morphology/arm64-v8/hand.wasm
+c39227a502746d61febb25c0eab5544f5b6f7704035b0ff44b8867b29b433529  build/native-binary-morphology/arm64-v8/mask4.wasm
+c7cff28a66b70b7665ed694bb3554c804691ea23d96f4a3c409b93231f6ab647  build/native-binary-morphology/arm64-v8/native.wasm
+6c0e9d40c068105a0bbb3a9fa59ff45b9ac931beb7e03befcb8d50b8e06ba28f  build/native-binary-morphology/arm64-v8/roll4.wasm
+4869e82f6738b2726f7b4a149304343274be84bcc95c59dfd865d5e53b4b37dd  build/native-binary-morphology/arm64-v8/shared-control.wasm
+4869e82f6738b2726f7b4a149304343274be84bcc95c59dfd865d5e53b4b37dd  build/native-binary-morphology/arm64-v8/shared-stream4.wasm
+f9b620da607b9fa29acae4fd53731d70f8f59678538600698956ff749b3c9e67  build/native-binary-morphology/arm64-v8/stream4.wasm
+725768f7cec1c2ead1eab08ffeb4bb5701b5b71d22c49e93579833dd4d508835  build/native-binary-morphology/arm64-v8/stream8.wasm
+3fb0b9080139e08dd5caa99c14a4450d3fa136a1d047d4a842d32eccdedb5af3  build/native-binary-morphology/arm64-wago/control.wasm
+6c0e9d40c068105a0bbb3a9fa59ff45b9ac931beb7e03befcb8d50b8e06ba28f  build/native-binary-morphology/arm64-wago/default.wasm
+89300c4f122faa74f9625710b583457812f09ae066ae08fceab425c69583a6de  build/native-binary-morphology/arm64-wago/hand.wasm
+c39227a502746d61febb25c0eab5544f5b6f7704035b0ff44b8867b29b433529  build/native-binary-morphology/arm64-wago/mask4.wasm
+c7cff28a66b70b7665ed694bb3554c804691ea23d96f4a3c409b93231f6ab647  build/native-binary-morphology/arm64-wago/native.wasm
+6c0e9d40c068105a0bbb3a9fa59ff45b9ac931beb7e03befcb8d50b8e06ba28f  build/native-binary-morphology/arm64-wago/roll4.wasm
+9ebd18e8beec8d830765a735a8077f962aa2bbd64c6dae4fd8e5fa5c5346820f  build/native-binary-morphology/arm64-wago/shared-control.wasm
+9ebd18e8beec8d830765a735a8077f962aa2bbd64c6dae4fd8e5fa5c5346820f  build/native-binary-morphology/arm64-wago/shared-stream4.wasm
+f9b620da607b9fa29acae4fd53731d70f8f59678538600698956ff749b3c9e67  build/native-binary-morphology/arm64-wago/stream4.wasm
+725768f7cec1c2ead1eab08ffeb4bb5701b5b71d22c49e93579833dd4d508835  build/native-binary-morphology/arm64-wago/stream8.wasm
