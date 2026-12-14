@@ -26,6 +26,7 @@ set -- "$out/scalar.wasm" "$out/simd.wasm" "$out/relaxed.wasm" "$out/auto-dot.wa
 node corpora/float-formats/check.mjs "$@"
 node corpora/float-formats/check-mx.mjs "$@"
 sh corpora/float-formats/build-strict-dot.sh
+sh corpora/float-formats/build-native-strict-dot.sh
 
 for mode in plain simd; do
   simd=--disable

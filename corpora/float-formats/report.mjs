@@ -8,7 +8,8 @@ const results = process.argv[2] ?? join(out, "results");
 const arch = process.argv[3] ?? process.arch;
 const signalNative = process.argv[4] === "signal-native";
 const signal = process.argv[4] === "signal" || signalNative;
-const strictDot = process.argv[4] === "strict-dot";
+const nativeStrictDot = process.argv[4] === "native-strict-dot";
+const strictDot = process.argv[4] === "strict-dot" || nativeStrictDot;
 const swar = process.argv[4] === "swar";
 const dotLookup = process.argv[4] === "dot-lookup";
 const prepared = ["prepared-compact", "prepared-grouped"].includes(process.argv[4]);
@@ -36,7 +37,7 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 const inputFile = fp8Convert ? "fp8-convert-input.bin" : compactDots ? "compact-dots-input.bin" : fp4Dot ? "fp4-dot-input.bin" : fp16Encode ? "fp16-encode-input.bin" : fp16 ? "fp16-input.bin" : mxCompare ? process.argv[4].replace(/-(?:simd|swar)$/, "-input.bin") : mx ? "mx-input.bin" : convert ? "convert-input.bin" : dot ? "dot-input.bin" : "input.bin";
 const profiles = packed ? ["prior", "packed"] : swar ? ["prior", "swar"] : ["plain", "simd"];
 const stagedProfiles = ["floatStages2", "floatStages4", "floatStages8"];
-const comparisons = strictDot ? ["one", "two", "four"].flatMap(schedule =>
+const comparisons = strictDot ? (nativeStrictDot ? ["ordered4", "staged2", "staged4", "staged8"] : ["one", "two", "four"]).flatMap(schedule =>
   ["control", "plain", "hand"].map(control => [control, schedule])) : signalNative ? [
   ...["hand", "default", "loads4", ...stagedProfiles].map(candidate => ["plain", candidate]),
   ...stagedProfiles.map(candidate => ["hand", candidate]),

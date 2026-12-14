@@ -59,6 +59,12 @@ for (const file of process.argv.slice(2)) {
       dot(output, left, right, 4);
       assert.equal(read(output, true), 0, `${file}: f${type} must preserve separate rounding and addition order`);
     }
+    for (let i = 0; i < 4 * lanes; ++i) {
+      write(left + i * width, 0.5, true);
+      write(right + i * width, 1, true);
+    }
+    dot(left + width, left, right, 4);
+    assert.equal(read(left + width, true), 2 * lanes, `${file}: destination aliases live input`);
     const dst = base + 3009, end = data.byteLength;
     for (const blocks of [1, 2, 3, 4, 5]) {
       for (const address of [end - blocks * 16 + 1, 0xfffffff8]) {

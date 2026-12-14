@@ -14,6 +14,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { groupVectorStores } from "./grouped-stores.js";
 import { nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
+import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 function canCopy(expr, count, saved, budget) {
     if (--budget.nodes < 0)
         return false;
@@ -397,6 +398,8 @@ export class VectorLoopUnroller {
         const guard = node(header?.children[1] || loop.body, b.IfId);
         if (!guard || guard.ifFalse)
             return expr;
+        const strictDot = this.speedBuild && !tail
+            ? /^(ordered|staged)(2|4|8)$/.exec(process.env["AS_SIMD_NATIVE_STRICT_DOT"] ?? "") : null;
         let counterIndex = -1, savedIndex = -1;
         let range;
         if (header) {
@@ -412,7 +415,8 @@ export class VectorLoopUnroller {
                 process.env["AS_SIMD_BULK_MEMORY"] !== "0")
                 return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range, patternFunc) ?? expr;
             if (!range ||
-                ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op))
+                ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op) &&
+                    !(strictDot && range.op === b.GeUInt32))
                 return expr;
         }
         const work = node(guard.ifTrue, b.BlockId);
@@ -422,6 +426,13 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
+        if (strictDot) {
+            const dot = scheduleStrictFloatDot(this.module, func, body, loop.name + "-as-simd-strict-dot", guard.condition, counterIndex, savedIndex, Number(strictDot[2]), strictDot[1] === "staged");
+            if (dot)
+                return this.module.block(null, [dot, expr]);
+        }
+        if (range?.op === b.GeUInt32)
+            return expr;
         const engine = process.env["AS_SIMD_ENGINE"];
         const target = simdTarget();
         const groupOption = process.env["AS_SIMD_GROUPED_STORES"];

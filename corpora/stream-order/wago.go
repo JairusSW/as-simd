@@ -619,8 +619,11 @@ func main() {
 		case "float-formats":
 			profiles = []string{"plain", "simd"}
 			kernels = []string{"fp4Dot", "fp4Decode", "bf16Decode", "bf16Encode", "fp32Dot", "fp64Dot"}
-		case "float-formats-strict-dot":
+		case "float-formats-strict-dot", "float-formats-native-strict-dot":
 			profiles = []string{"plain", "control", "hand", "one", "two", "four"}
+			if suite == "float-formats-native-strict-dot" {
+				profiles = []string{"plain", "control", "hand", "ordered4", "staged2", "staged4", "staged8"}
+			}
 			kernels = []string{"fp32Dot", "fp64Dot"}
 		case "float-formats-swar":
 			profiles = []string{"prior", "swar"}
@@ -910,7 +913,7 @@ func main() {
 	}
 	if len(os.Args) == 6 && (quarterSwar || orderedStreams || widenedMix || os.Args[5] == "word-midpoints" || os.Args[5] == "word-residuals" || os.Args[5] == "word-gain" || os.Args[5] == "word-widened-gain" || os.Args[5] == "word-shifts" || rangeShifts || os.Args[5] == "float-formats-convert" ||
 		os.Args[5] == "float-formats-lookup" || os.Args[5] == "float-formats-mx" || os.Args[5] == "float-formats-mx-decode" || os.Args[5] == "float-formats-mx-encode" || os.Args[5] == "float-formats-fp4-dot" || os.Args[5] == "float-formats-compact-dots" ||
-		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert" || os.Args[5] == "float-formats-prepared-compact" || os.Args[5] == "float-formats-strict-dot") {
+		os.Args[5] == "float-formats-fp16" || os.Args[5] == "float-formats-fp16-encode" || os.Args[5] == "float-formats-dot-lookup" || os.Args[5] == "float-formats-mx-lookup" || os.Args[5] == "float-formats-fp8-convert" || os.Args[5] == "float-formats-prepared-compact" || strings.HasSuffix(os.Args[5], "strict-dot")) {
 		calls = 4194304 / length
 	}
 	if value := os.Getenv("AS_SIMD_COHORT_ROUND_BYTES"); value != "" && len(os.Args) == 6 && (os.Args[5] == "current-cohort" || os.Args[5] == "word-scratch-cohort") {

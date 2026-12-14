@@ -14,6 +14,7 @@ import { ExpressionRewriter } from "./visitor.js";
 import { groupVectorStores } from "./grouped-stores.js";
 import { nativeWindowSchedule, reuseNativeWindows } from "./native-windows.js";
 import { alignLaneMap } from "./aligned-lane-maps.js";
+import { scheduleStrictFloatDot } from "./strict-float-dot.js";
 
 // Copy only bounded, straight-line vector bodies. In particular neither loop
 // control local may be observable inside the body.
@@ -462,6 +463,8 @@ export class VectorLoopUnroller {
     const header = node<b.BlockInfo>(loop.body, b.BlockId);
     const guard = node<b.IfInfo>(header?.children[1] || loop.body, b.IfId);
     if (!guard || guard.ifFalse) return expr;
+    const strictDot = this.speedBuild && !tail
+      ? /^(ordered|staged)(2|4|8)$/.exec(process.env["AS_SIMD_NATIVE_STRICT_DOT"] ?? "") : null;
     let counterIndex = -1,
       savedIndex = -1;
     let range: b.BinaryInfo | undefined;
@@ -477,7 +480,8 @@ export class VectorLoopUnroller {
         return bulkRemainingBytes(this.module, expr, loop.name, guard.ifTrue, range, patternFunc) ?? expr;
       if (
         !range ||
-        ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op)
+        ![b.LtSInt32, b.LtUInt32, b.LeSInt32, b.LeUInt32].includes(range.op) &&
+          !(strictDot && range.op === b.GeUInt32)
       )
         return expr;
     }
@@ -490,6 +494,12 @@ export class VectorLoopUnroller {
     if (!jump || jump.name !== loop.name || jump.condition || jump.value)
       return expr;
     const body = work.children.slice(0, -1);
+    if (strictDot) {
+      const dot = scheduleStrictFloatDot(this.module, func, body, loop.name + "-as-simd-strict-dot",
+        guard.condition, counterIndex, savedIndex, Number(strictDot[2]), strictDot[1] === "staged");
+      if (dot) return this.module.block(null, [dot, expr]);
+    }
+    if (range?.op === b.GeUInt32) return expr;
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
     const groupOption = process.env["AS_SIMD_GROUPED_STORES"];
