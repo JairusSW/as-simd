@@ -762,7 +762,8 @@ export function lowerWordExpressions(
   const residualFusion = broadcastMode === "residual";
   const affineFusion = residualFusion || broadcastMode === "affine";
   const broadcastMultiply = affineFusion || broadcastMode === "1";
-  const shiftBroadcast = broadcastMultiply && process.env["AS_SIMD_WORD_BROADCAST_SHIFT"] === "1";
+  const shiftBroadcast = broadcastMultiply &&
+    (process.env["AS_SIMD_WORD_BROADCAST_SHIFT"] ?? (tunedWordNarrowing ? "1" : "0")) === "1";
   const byteDots = wordProfileEnabled("AS_SIMD_WORD_BYTE_DOT");
   const halfwordDotDefault = speedBuild && target === "arm64" ? process.env["AS_SIMD_WORD_ARITHMETIC"] : undefined;
   const halfwordDots = (process.env["AS_SIMD_WORD_HALFWORD_DOT"] ?? halfwordDotDefault) === "1";

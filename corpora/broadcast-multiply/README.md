@@ -40,8 +40,11 @@ Append `'native residual' 1048576` to the measure command for the 1 MiB sweep. F
 
 ## Fused constant shifts
 
-`AS_SIMD_WORD_BROADCAST_SHIFT=1` folds an immediate halfword shift into
-the mask that selects the valid portions of each product. It handles
+The ARM64 SWAR speed profiles for V8, JavaScriptCore, and Wago fold
+an immediate halfword shift into the mask that selects the valid
+portions of each product when broadcast multiplication is enabled.
+Set `AS_SIMD_WORD_BROADCAST_SHIFT=0` to disable the fusion, or set it to
+`1` to test the same rewrite on other targets. It handles
 plain multiplications, affine gains, and vector residuals with left,
 logical right, and arithmetic right shifts. The matcher also recognizes
 a coefficient splatted into an unshadowed `const` before the loop. It
@@ -51,6 +54,8 @@ In ARM64-target Wasm, the wrapping gain and quantization loop drops
 from nine `i64.mul` and 27 `i64.and` instructions to five and nine.
 The checker covers every 16-bit coefficient, all 16 masked shift
 distances, and the stores and scratch values visible after a trap.
+The build compares the automatic profile byte for byte with the
+explicitly selected profile.
 
 ### ARM64 shift throughput
 
