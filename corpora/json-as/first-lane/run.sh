@@ -35,10 +35,17 @@ if [ "$events" = escape-owned ]; then
   control=1
   profiles="owned"
 fi
-if [ "$events" = long ]; then
-  out="$root/string-events-long"
+if [ "$events" = long ] || [ "$events" = closes ]; then
+  if [ "$events" = closes ]; then
+    out="$root/close-runs"
+    profiles="run word"
+    setting=AS_SIMD_JSON_CLOSE_RUNS
+    rebuild_native=1
+  else
+    out="$root/string-events-long"
+    profiles="long long-gp"
+  fi
   mkdir -p "$out"
-  profiles="long long-gp"
   workloads=$(node -e 'for (const {name} of require(process.argv[1]).corpora) console.log(name)' \
     "$upstream/bench/simdjson/workloads.json")
   layouts=$(node -e 'for (const {name, layouts} of require(process.argv[1]).corpora)
@@ -64,7 +71,7 @@ build() {
     return 1
   fi
   if [ "$rebuild_native" = 1 ] && [ "$mode" != control ]; then
-    rg -q "scheduled exact JSON cursor string events|(packed|batched owned) JSON cursor escape decoding" "$out/$model-$variant.build.log"
+    rg -q "scheduled exact JSON cursor string events|grouped consecutive JSON closing tokens|(packed|batched owned) JSON cursor escape decoding" "$out/$model-$variant.build.log"
   fi
   wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
     --enable-bulk-memory --enable-nontrapping-float-to-int --enable-tail-call \

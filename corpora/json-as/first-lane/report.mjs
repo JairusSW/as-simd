@@ -11,17 +11,20 @@ const orders = ["forward", "reverse"];
 const eventMode = process.env.AS_SIMD_JSON_STRING_EVENTS_CORPUS;
 const ownedMode = eventMode === "escape-owned";
 const escapeMode = eventMode === "escape" || ownedMode;
-const stringEvents = eventMode === "1" || eventMode === "long" || escapeMode;
+const closes = eventMode === "closes";
+const stringEvents = eventMode === "1" || eventMode === "long" || closes || escapeMode;
 const control = ownedMode ? "1" : "control";
-const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] :
+  closes ? ["run", "word"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
 const pairs = ownedMode ? [[control, "owned"], ["native", "owned"]] : [["native", control], ...profiles.flatMap(profile =>
   eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
-const fixtures = eventMode === "long" ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
+const fixtures = eventMode === "long" || closes ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
   escapeMode ? ["github_events.min", "gsoc-2018.min", "poet.min", "twitter.min"] :
   stringEvents ? ["github_events.min", "poet.min", "twitter.min", "twitter.pretty"] :
   ["citm_catalog.min", "github_events.min", "poet.min", "twitter.min", "twitter.pretty"];
-const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" : stringEvents ? "string-events" : "first-lane";
+const modules = escapeMode ? "string-escapes" : eventMode === "long" ? "string-events-long" :
+  closes ? "close-runs" : stringEvents ? "string-events" : "first-lane";
 const phases = ["parse", "serialize", "validate"];
 const records = name => readFileSync(join(receipts, name + ".jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 function median(values) {

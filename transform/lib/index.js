@@ -11,6 +11,7 @@ import { scheduleJsonShortKeys } from "./json-short-keys.js";
 import { scheduleJsonSpaceExit } from "./json-space-exit.js";
 import { scheduleJsonEscapes } from "./json-escapes.js";
 import { scheduleJsonStringEvents } from "./json-string-events.js";
+import { scheduleJsonCloseRuns } from "./json-close-runs.js";
 import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
 import { preserveFunctions } from "./no-inline.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
@@ -160,6 +161,10 @@ export default class AsSimdTransform extends Transform {
         if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
             scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] located JSON indentation ends from existing loads");
+        const jsonCloseRuns = process.env["AS_SIMD_JSON_CLOSE_RUNS"];
+        if (canSpecialize && (jsonCloseRuns === "run" || jsonCloseRuns === "word") &&
+            scheduleJsonCloseRuns(parser, jsonCloseRuns === "word") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error("[as-simd] grouped consecutive JSON closing tokens");
         const jsonEscapes = process.env["AS_SIMD_JSON_ESCAPES"];
         if (canSpecialize && (jsonEscapes === "1" || jsonEscapes === "owned") &&
             scheduleJsonEscapes(parser, jsonEscapes === "owned") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
