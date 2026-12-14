@@ -75,6 +75,27 @@ fixture from 5,248 to 6,187 MiB/s and reduced Canada throughput from 33,376
 to 31,084 MiB/s. The tuning batches used 16 MiB of input per round.
 [Schedule sweep](tuning-results), [adaptive comparison](adaptive-results).
 
+## Reusing packed UTF-8 byte classes
+
+`AS_SIMD_UTF8_SWAR_VALIDATION=classify` classifies each packed word once.
+The high bits of that word's flag value identify required continuations
+within the word. Three low bits record the continuation lanes at the
+start of the next word. The dirty path consumes the flags two words at a
+time. An ASCII block checks any pending continuation directly. The
+restricted lead pairs and the original validator tail use their usual
+checks. The schedule remains opt-in pending throughput results.
+
+After the build in the next section, run the matched comparison under the
+host lock. It includes plain SIMD, the adaptive packed schedule, and the
+three ARM64 deployment schedules.
+
+```sh
+sh corpora/utf-as/packed-words/tune.sh "$arch" lookback-build "$payloads"
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: UTF-8 packed classification' -- \
+  sh corpora/utf-as/packed-words/tune.sh "$arch" classify "$payloads" "${UTF_WAGO_RUNNER:-}"
+node corpora/utf-as/packed-words/report.mjs build/utf-word-tuning "$payloads" build/utf-word-tuning/classify classify
+```
+
 ## Reproduce
 
 Use AssemblyScript 0.28.20, the [pinned validator sources](../validator), and

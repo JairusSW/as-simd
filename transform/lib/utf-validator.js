@@ -19,7 +19,7 @@ function asciiPrefix() {
   }
 `;
 }
-export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair"];
+export const utfWordSchedules = ["grouped", "sparse", "wide", "edge", "short", "resume", "carry", "pairs", "adaptive", "adaptive-short", "lookback2", "lookback3", "upper-pair", "classify"];
 export function utfWordSchedule(requested, arch, engine, tuneDirty) {
     const mode = requested;
     if (utfWordSchedules.includes(mode))
@@ -83,13 +83,32 @@ function shortScan(mode) {
 `;
 }
 const pairChecks = (mode) => mode === "pairs" || mode === "adaptive" || mode === "adaptive-short" ||
-    mode === "lookback2" || mode === "lookback3" || mode === "upper-pair";
+    mode === "lookback2" || mode === "lookback3" || mode === "upper-pair" || mode === "classify";
 function words(mode, foldPrefixPair) {
     const lookback = mode === "lookback2" || mode === "lookback3";
     const combineUpper = mode === "upper-pair";
-    const adaptive = mode === "adaptive" || combineUpper || lookback;
-    const error = (word, preceding, offset) => `__asSimdUtfWordError(${word}, ${preceding}${lookback && offset !== undefined ? `, ptr + ${offset}, true` : ""})`;
+    const classify = mode === "classify";
+    const adaptive = mode === "adaptive" || combineUpper || lookback || classify;
+    const letters = "abcdefgh";
+    const error = (word, preceding, offset) => `__asSimdUtfWordError(${word}, ${preceding}${classify ? `, ${word}Flags, ${preceding}Flags` :
+        lookback && offset !== undefined ? `, ptr + ${offset}, true` : ""})`;
+    const classifiedPairs = classify ? Array.from({ length: letters.length / 2 }, (_, i) => {
+        const a = letters[2 * i];
+        const b = letters[2 * i + 1];
+        return `const ${a}Flags = __asSimdUtfWordFlags(${a});
+      const ${b}Flags = __asSimdUtfWordFlags(${b});
+      bad |= ${error(a, letters[2 * i - 1] ?? "previous")} | ${error(b, a)};`;
+    }).join("\n      ") : "";
     return `
+${classify ? `@inline function __asSimdUtfWordFlags(word: u64): u64 {
+  const lead = word & (word << 1);
+  const lead3 = lead & (word << 2);
+  const lead4 = lead3 & (word << 3);
+  // High bits mark required continuations in this word. Low bits of
+  // lanes 0–2 carry the obligations that belong to the following word.
+  return (((lead << 8) | (lead3 << 16) | (lead4 << 24)) & 0x8080808080808080) |
+    (((lead >> 63) | (lead3 >> 55) | (lead4 >> 47)) & 0x010101);
+}` : ""}
 @inline function __asSimdUtfWordEq(a: u64, b: u64): u64 {
   ${pairChecks(mode) ? `const delta = a ^ b;
   // A borrow can mark the following lane as well. This result is consumed
@@ -101,12 +120,13 @@ function words(mode, foldPrefixPair) {
 }
 
 @inline function __asSimdUtfWordError(current: u64, preceding: u64${mode === "carry" ? ", state: u64" :
-        lookback ? ", ptr: usize = 0, fromMemory: bool = false" : ""}): u64 {
+        classify ? ", flags: u64, precedingFlags: u64" : lookback ? ", ptr: usize = 0, fromMemory: bool = false" : ""}): u64 {
   const top: u64 = 0x8080808080808080;
   ${mode === "carry" ? "if ((current & top) == 0) return (state & 0x0101010101010101) | <u64>((state & 0x808080) != 0);" :
-        mode === "edge" || mode === "short" || mode === "resume" || pairChecks(mode)
-            ? "if (((current & top) | (preceding & 0x8080800000000000)) == 0) return 0;"
-            : mode !== "grouped" ? "if (((current | preceding) & top) == 0) return 0;" : ""}
+        classify ? "if (((current & top) | (precedingFlags & 0x010101)) == 0) return 0;" :
+            mode === "edge" || mode === "short" || mode === "resume" || pairChecks(mode)
+                ? "if (((current & top) | (preceding & 0x8080800000000000)) == 0) return 0;"
+                : mode !== "grouped" ? "if (((current | preceding) & top) == 0) return 0;" : ""}
   // The previous word provides the lead for the first lane.
   const p1 = ${mode === "lookback3" ? "fromMemory ? load<u64>(ptr - 1) : " : ""}((preceding >> 56) | (current << 8));
   ${mode === "carry" ? `const lead = current & (current << 1) & top;
@@ -116,7 +136,9 @@ function words(mode, foldPrefixPair) {
   const required = (state & 0x808080) | (lead << 8) | (lead3 << 16) | (lead4 << 24);
   const continuation = current & ~(current << 1);
   const misplaced = (continuation ^ required) & top;` :
-        `const p2 = ${lookback ? "fromMemory ? load<u64>(ptr - 2) : " : ""}((preceding >> 48) | (current << 16));
+        classify ? `const continuation = current & ~(current << 1);
+  const misplaced = (continuation ^ (flags | (precedingFlags << 7))) & top;` :
+            `const p2 = ${lookback ? "fromMemory ? load<u64>(ptr - 2) : " : ""}((preceding >> 48) | (current << 16));
   const p3 = ${lookback ? "fromMemory ? load<u64>(ptr - 3) : " : ""}((preceding >> 40) | (current << 24));
   const lead = p1 & (p1 << 1);
   const lead3 = p2 & (p2 << 1) & (p2 << 2);
@@ -161,6 +183,7 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
   const top: u64 = 0x8080808080808080;
   let pos = 0;
   let previous: u64 = 0;
+  ${classify ? "let previousFlags: u64 = 0;" : ""}
   ${mode === "short" || mode === "resume" || mode === "carry" || mode === "adaptive-short" ? shortScan(mode) : `let bad: u64 = 0;
   ${mode === "wide" || mode === "edge" || pairChecks(mode) ? asciiPrefix() : ""}
   ${adaptive ? "let lastProbe = pos;" : ""}
@@ -175,15 +198,17 @@ function __asSimdUtfWords(buf: usize, len: i32): bool {
     const g = load<u64>(ptr, 48);
     const h = load<u64>(ptr, 56);
     if (((a | b | c | d | e | f | g | h) & top) == 0) {
-      if (previous & 0x8080800000000000) bad |= __asSimdUtfWordError(0, previous);
+      ${classify ? "bad |= previousFlags & 0x010101;\n      previousFlags = 0;" :
+        "if (previous & 0x8080800000000000) bad |= __asSimdUtfWordError(0, previous);"}
       ${adaptive ? `previous = 0;
       pos += 64;
       ${resumeAscii()}
       continue;` : ""}
     } else {
-      const first = (${error("a", "previous")} | ${error("b", "a", 8)}) | (${error("c", "b", 16)} | ${error("d", "c", 24)});
+      ${classify ? `${classifiedPairs}
+      previousFlags = hFlags;` : `const first = (${error("a", "previous")} | ${error("b", "a", 8)}) | (${error("c", "b", 16)} | ${error("d", "c", 24)});
       const second = (${error("e", "d", 32)} | ${error("f", "e", 40)}) | (${error("g", "f", 48)} | ${error("h", "g", 56)});
-      bad |= first | second;
+      bad |= first | second;`}
     }
     previous = h;
     pos += 64;
@@ -306,11 +331,12 @@ export function lowerUtfValidatorWords(parser, mode, foldPrefixPair) {
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement) ||
             !(fn.body.statements[4] instanceof WhileStatement))
             continue;
-        const declarations = parseValidatorFunctions(parser, owner, words(mode, foldPrefixPair), 4);
-        const entry = declarations[3]?.body;
+        const helpers = mode === "classify" ? 4 : 3;
+        const declarations = parseValidatorFunctions(parser, owner, words(mode, foldPrefixPair), helpers + 1);
+        const entry = declarations[helpers]?.body;
         if (!(entry instanceof BlockStatement))
             continue;
-        owner.statements.push(...declarations.slice(0, 3));
+        owner.statements.push(...declarations.slice(0, helpers));
         fn.body.statements.splice(4, 0, ...entry.statements);
         rewrites++;
     }

@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../../.."
 arch=${1:?pass arm64 or x64}
-action=${2:?pass build, measure, adaptive, prefix-build, prefix, lookback-build or lookback}
+action=${2:?pass build, measure, adaptive, prefix-build, prefix, lookback-build, lookback or classify}
 payloads=${3:-../json-as/assembly/__benches__/payloads}
 runner=${4:-}
 out=build/utf-word-tuning
@@ -86,7 +86,7 @@ elif [ "$action" = lookback-build ]; then
     cp "$base/$arch-$profile.wasm" "$out/$arch-$profile.wasm"
   done
   set -- "$base/$arch-direct-check.wasm"
-  for mode in adaptive lookback2 lookback3 upper-pair; do
+  for mode in adaptive lookback2 lookback3 upper-pair classify; do
     profile=$mode
     if [ "$mode" = adaptive ]; then profile=lookback-control; fi
     for entry in direct scratch; do
@@ -99,7 +99,7 @@ elif [ "$action" = lookback-build ]; then
       if [ "$entry" = scratch ]; then set -- "$@" "$artifact"; fi
     done
   done
-  for profile in lookback2 lookback3 upper-pair; do
+  for profile in lookback2 lookback3 upper-pair classify; do
     if cmp -s "$out/$arch-lookback-control.wasm" "$out/$arch-$profile.wasm"; then
       echo "Unchanged UTF-8 validator for $profile." >&2
       exit 1
@@ -123,12 +123,13 @@ elif [ "$action" = lookback-build ]; then
   node corpora/utf-as/packed-words/check.mjs "$@"
   AS_SIMD_UTF8_MANAGED_INPUT=1 node corpora/utf-as/validator/run.mjs "$out" "$payloads" check \
     "$arch-plain" "$arch-lookback-control" "$arch-lookback2" \
-    "$arch-lookback3" "$arch-upper-pair"
-elif [ "$action" = measure ] || [ "$action" = adaptive ] || [ "$action" = prefix ] || [ "$action" = lookback ]; then
+    "$arch-lookback3" "$arch-upper-pair" "$arch-classify"
+elif [ "$action" = measure ] || [ "$action" = adaptive ] || [ "$action" = prefix ] || [ "$action" = lookback ] || [ "$action" = classify ]; then
   receipts="$out/results"
   if [ "$action" = adaptive ]; then receipts="$out/adaptive"; fi
   if [ "$action" = prefix ]; then receipts="$out/prefix"; fi
   if [ "$action" = lookback ]; then receipts="$out/lookback"; fi
+  if [ "$action" = classify ]; then receipts="$out/classify"; fi
   mkdir -p "$receipts"
   export AS_SIMD_UTF8_ROUND_BYTES=16777216 AS_SIMD_UTF8_MANAGED_INPUT=1
   for order in forward reverse; do
@@ -144,6 +145,10 @@ elif [ "$action" = measure ] || [ "$action" = adaptive ] || [ "$action" = prefix
     if [ "$action" = lookback ]; then
       set -- "$arch-plain" "$arch-library" "$arch-lookback-control" "$arch-lookback2" \
         "$arch-lookback3" "$arch-upper-pair"
+    fi
+    if [ "$action" = classify ]; then
+      set -- "$arch-plain" "$arch-lookback-control" "$arch-lookback2" \
+        "$arch-lookback3" "$arch-upper-pair" "$arch-classify"
     fi
     for engine in node bun; do
       "$engine" corpora/utf-as/validator/run.mjs "$out" "$payloads" "$order" "$@" \
