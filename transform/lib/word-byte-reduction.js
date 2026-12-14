@@ -72,7 +72,7 @@ function predicateCost(pair, cursor, total) {
         const info = b.getExpressionInfo(expr);
         switch (info.id) {
             case b.ConstId: return true;
-            case b.LocalGetId: return info.index !== total;
+            case b.LocalGetId: return info.type === b.i64 && info.index !== total;
             case b.LocalSetId: {
                 const tee = info;
                 return tee.isTee && tee.type === b.i64 && pure(tee.value);
@@ -135,7 +135,7 @@ function byteCounterLoop(expr) {
     const operations = pair && predicateCost(pair, cursor.index, total.index);
     if (!pair || operations === undefined)
         return;
-    return { label: loop.name, count: count.index, total: total.index, decrement, next, pair,
+    return { label: loop.name, count: count.index, cursor: cursor.index, total: total.index, decrement, next, pair,
         operations, bias: bias ? Number(bias.value) : undefined };
 }
 export function byteBatchSchedule(speedBuild) {
@@ -147,6 +147,8 @@ export function byteBatchSchedule(speedBuild) {
     if (setting === "batch-wago")
         return "wago";
     if (setting === "compact" || setting === "compact2" || setting === "compact4")
+        return setting;
+    if (setting === "cursor4" || setting === "cursor-compact4")
         return setting;
     if (setting !== undefined || !speedBuild || simdTarget() !== "arm64")
         return undefined;
@@ -173,8 +175,9 @@ export class BatchByteCounts extends ExpressionRewriter {
         const layout = this.layout(loop.operations);
         if (layout === undefined)
             return expr;
-        const compact = typeof layout === "string";
-        const width = layout === "compact" ? 1 : layout === "compact2" ? 2 : layout === "compact4" ? 4 : layout;
+        const cursorBound = layout === "cursor4" || layout === "cursor-compact4";
+        const compact = typeof layout === "string" && layout !== "cursor4";
+        const width = layout === "compact" ? 1 : layout === "compact2" ? 2 : typeof layout === "string" ? 4 : layout;
         const m = this.module;
         const lanes = 64;
         const raw = b;
@@ -188,7 +191,7 @@ export class BatchByteCounts extends ExpressionRewriter {
         const label = loop.label + "-as-simd-byte-columns";
         const body = label + "-inner";
         const step = () => [
-            m.copyExpression(loop.decrement),
+            ...(cursorBound ? [] : [m.copyExpression(loop.decrement)]),
             ...loop.pair.map((value, index) => m.local.set(banks[index], m.i64.add(word(banks[index]), m.i64.shr_u(m.copyExpression(value), m.i64.const(7))))),
             m.copyExpression(loop.next),
         ];
@@ -202,22 +205,28 @@ export class BatchByteCounts extends ExpressionRewriter {
         const fold = (length) => [
             m.local.set(sum, m.i64.add(word(banks[0]), word(banks[1]))),
             m.local.set(loop.total, m.i32.add(get(loop.total), loop.bias === undefined ? hits : m.i32.sub(m.i32.mul(length, i(loop.bias)), hits))),
+            ...(cursorBound ? [m.local.set(loop.count, m.i32.sub(get(loop.count), m.copyExpression(length)))] : []),
         ];
         const clear = banks.map(bank => m.local.set(bank, m.i64.const(0)));
-        const repeat = m.br(body, m.i32.ne(get(loop.count), get(end)));
+        const limit = (length) => m.local.set(end, cursorBound
+            ? m.i32.add(get(loop.cursor), m.i32.shl(length, i(4)))
+            : m.i32.sub(get(loop.count), length));
+        const repeat = m.br(body, m.i32.ne(get(cursorBound ? loop.cursor : loop.count), get(end)));
         if (compact) {
             const length = slot(b.i32);
-            const groupEnd = width === 1 ? undefined : slot(b.i32);
+            const groupEnd = width === 1 || cursorBound ? undefined : slot(b.i32);
             const first = groupEnd === undefined ? [] : [
                 m.local.set(groupEnd, m.i32.add(get(end), i(width))),
             ];
-            const leading = groupEnd === undefined ? [] : [
-                m.if(m.i32.ge_u(get(loop.count), get(groupEnd)), m.block(null, steps)),
+            const leading = width === 1 ? [] : [
+                m.if(cursorBound
+                    ? m.i32.ge_u(m.i32.sub(get(end), get(loop.cursor)), i(width * 16))
+                    : m.i32.ge_u(get(loop.count), get(groupEnd)), m.block(null, steps)),
             ];
             return m.block(null, [
                 m.if(get(loop.count), m.loop(label, m.block(null, [
                     m.local.set(length, m.select(enough(), i(lanes), get(loop.count))),
-                    m.local.set(end, m.i32.sub(get(loop.count), get(length))),
+                    limit(get(length)),
                     ...first, ...clear,
                     m.loop(body, m.block(null, [...leading, ...step(), repeat])),
                     ...fold(get(length)),
@@ -228,7 +237,7 @@ export class BatchByteCounts extends ExpressionRewriter {
         }
         return m.block(null, [
             m.if(enough(), m.loop(label, m.block(null, [
-                m.local.set(end, m.i32.sub(get(loop.count), i(lanes))),
+                limit(i(lanes)),
                 ...clear,
                 m.loop(body, m.block(null, [...steps, ...step(), repeat])),
                 ...fold(i(lanes)),

@@ -5,7 +5,7 @@ export declare class WordByteReduction extends ExpressionRewriter {
     protected rewrite(expr: number): number;
     private fold;
 }
-type BatchLayout = 1 | 4 | "compact" | "compact2" | "compact4";
+type BatchLayout = 1 | 4 | "compact" | "compact2" | "compact4" | "cursor4" | "cursor-compact4";
 type ByteBatchSchedule = BatchLayout | "jsc" | "wago" | "wago-compact";
 export declare function byteBatchSchedule(speedBuild: boolean): ByteBatchSchedule | undefined;
 export declare class BatchByteCounts extends ExpressionRewriter {

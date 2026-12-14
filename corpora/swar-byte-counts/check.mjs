@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 const files = process.argv.slice(2);
 const edges = files[0] === "--edges";
 const batches = files[0] === "--batches";
-if (edges || batches) files.shift();
+const cursorState = files[0] === "--cursor-state";
+if (edges || batches || cursorState) files.shift();
 
 const letters = value => (value | 32) >= 97 && (value | 32) <= 122 && value < 128;
 const digit = value => value >= 48 && value <= 57;
@@ -26,9 +27,19 @@ for (const file of files) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const capacity = batches ? 16 * 257 : 512;
+  const capacity = batches || cursorState ? 16 * 257 : 512;
   const base = api.__pin(api.__new(capacity + 1, 1)) + 1;
   const bytes = new Uint8Array(api.memory.buffer, base, capacity);
+  if (cursorState) {
+    for (let index = 0; index < bytes.length; index++)
+      bytes[index] = (index * 71 + (index >>> 4)) & 255;
+    for (const count of [0, 1, 3, 4, 5, 60, 61, 62, 63, 64, 65, 67, 68, 127, 128, 129, 257]) {
+      const size = count * 16;
+      const hits = bytes.subarray(0, size).filter(digit).length;
+      assert.equal(api.cursorState(base, count), (BigInt(size) << 32n) | BigInt(hits + 1));
+    }
+    continue;
+  }
   if (edges) {
     for (let byte = 0; byte < 256; byte++) {
       bytes.fill(byte, 0, 16);
@@ -87,5 +98,6 @@ for (const file of files) {
     }
   }
 }
-console.log(edges ? "Upper mask bits, narrowed masks, generic lanes and original load order matched." :
+console.log(cursorState ? "Final scan pointer, count and postdecrement matched at partial and full batch boundaries." :
+  edges ? "Upper mask bits, narrowed masks, generic lanes and original load order matched." :
   "The scalar oracle matched every byte in every lane and short loads trapped.");

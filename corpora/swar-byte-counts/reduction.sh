@@ -26,6 +26,11 @@ case "$experiment" in
     candidates="compact compact2 compact4"
     engines=wago
     ;;
+  cursor)
+    root="build/byte-batches-cursor/$arch"
+    suites=applications
+    candidates="cursor4 cursor-compact4"
+    ;;
   *) exit 2 ;;
 esac
 revision=227dfd64ddb3760ae8547eb69a27da38c6cd8676
@@ -50,9 +55,13 @@ case "$action" in
           setting=$variant
           if [ "$experiment" = compact ] && [ "$variant" = ordinary ]; then setting=batch4; fi
           if [ "$experiment" = compact-wago ] && [ "$variant" = ordinary ]; then setting=batch-wago; fi
-          AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_REDUCTION="$setting" AS_SIMD_OPTIMIZE_DEBUG=1 \
-            node_modules/.bin/asc "$src" --config none --exportRuntime -O3 --disable simd --transform ./transform \
-              -o "$dir/$variant.wasm" -t "$dir/$variant.wat" 2> "$dir/$variant.log" || {
+          (
+            export AS_SIMD_WORD_BYTE_REDUCTION="$setting"
+            if [ "$experiment" = cursor ] && [ "$variant" = ordinary ]; then unset AS_SIMD_WORD_BYTE_REDUCTION; fi
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_OPTIMIZE_DEBUG=1 \
+              node_modules/.bin/asc "$src" --config none --exportRuntime -O3 --disable simd --transform ./transform \
+                -o "$dir/$variant.wasm" -t "$dir/$variant.wat"
+          ) 2> "$dir/$variant.log" || {
                 cat "$dir/$variant.log" >&2
                 exit 1
               }
@@ -90,6 +99,19 @@ case "$action" in
         fi
         if [ "$candidates" = multiply ]; then set --; fi
         "$checks" "$check" "$@" "$dir"/*.wasm
+        if [ "$experiment" = cursor ] && [ "$engine" = v8 ]; then
+          live="$root/live"
+          mkdir -p "$live"
+          set --
+          for variant in ordinary $candidates; do
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_BYTE_REDUCTION="$variant" AS_SIMD_OPTIMIZE_DEBUG=1 \
+              node_modules/.bin/asc corpora/swar-byte-counts/cursor-live.ts --config none --exportRuntime -O3 \
+                --disable simd --transform ./transform -o "$live/$variant.wasm" 2> "$live/$variant.log"
+            if [ "$variant" != ordinary ]; then rg -Fq 'batched 1 packed byte count loops' "$live/$variant.log"; fi
+            set -- "$@" "$live/$variant.wasm"
+          done
+          "$checks" "$check" --cursor-state "$@"
+        fi
       done
     done
     ;;
@@ -108,6 +130,7 @@ case "$action" in
         case "$experiment" in
           batches) runnerSuite=byte-batches ;;
           compact|compact-wago) runnerSuite=byte-batches-compact ;;
+          cursor) runnerSuite=byte-batches-cursor ;;
         esac
         if [ "$action" = check-wago ]; then
           AS_SIMD_STREAM_SWEEP_BYTES="$size" "$wago" "$root/wago/$suite" "$input" check "$revision" "$runnerSuite"
