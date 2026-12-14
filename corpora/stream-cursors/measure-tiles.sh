@@ -20,6 +20,16 @@ elif [ "${1:-}" = --chacha-interleave ]; then
   suite=chacha-interleave
   root=build/chacha-rounds
   profiles="plain interleave interleave-hand"
+elif [ "${1:-}" = --chacha-widths ]; then
+  shift
+  suite=chacha-widths
+  root=build/chacha-widths
+  profiles="plain blocks3 blocks4 blocks2x2 blocks4x2 transpose transpose2 blocks4-hand blocks4x2-hand"
+elif [ "${1:-}" = --chacha-transpose ]; then
+  shift
+  suite=chacha-transpose
+  root=build/chacha-transpose
+  profiles="plain preferred preferred-hand"
 elif [ "${1:-}" = --preset ]; then
   shift
   suite=stream-tile-preset
@@ -160,6 +170,20 @@ for size in "$@"; do
           first=$dir/two.wasm
           second=$dir/interleave.wasm
         fi
+        if [ "$suite" = chacha-widths ]; then
+          first=$dir/interleave.wasm
+          case "$profile" in
+            blocks4-hand) first=$dir/hand4.wasm; second=$dir/blocks4.wasm ;;
+            blocks4x2-hand) first=$dir/hand4x2.wasm; second=$dir/blocks4x2.wasm ;;
+          esac
+        fi
+        if [ "$suite" = chacha-transpose ]; then
+          first=$dir/interleave.wasm
+          if [ "$profile" = preferred-hand ]; then
+            first=$dir/hand.wasm
+            second=$dir/preferred.wasm
+          fi
+        fi
         if [ "$suite" = stream-pipeline-compact ]; then first=$dir/pipeline4.wasm; fi
         if [ "$order" = reverse ]; then
           tmp=$first
@@ -172,7 +196,7 @@ for size in "$@"; do
     done
     if "$runWago"; then
       if [ "$suite" = stream-outlined ] || [ "$suite" = mixed-two-source ] || [ "$suite" = mixed-two-source-inputs ] ||
-          [ "$suite" = stream-ternary-tile ]; then
+          [ "$suite" = stream-ternary-tile ] || [ "$suite" = chacha-widths ] || [ "$suite" = chacha-transpose ]; then
         node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
           > "$out/$arch-$suite-wago-$order-$size-host.json"
       fi

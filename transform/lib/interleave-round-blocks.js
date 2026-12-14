@@ -119,7 +119,51 @@ class RenameVectorReads extends ExpressionRewriter {
         return index === undefined ? expr : this.replace(index);
     }
 }
-function match(m, fn, allowOtherWidths) {
+const columns = [0, 1, 2, 3];
+const columnOps = new Set([b.AddVecI32x4, b.SubVecI32x4, b.MulVecI32x4,
+    b.AndVec128, b.OrVec128, b.XorVec128, b.AndNotVec128]);
+const columnShifts = new Set([b.ShlVecI32x4, b.ShrUVecI32x4, b.ShrSVecI32x4]);
+function columnLocal(expr) {
+    const id = b.getExpressionId(expr);
+    if (id === b.LocalGetId)
+        return true;
+    const op = info(expr, b.BinaryId);
+    if (op)
+        return columnOps.has(op.op) && columnLocal(op.left) && columnLocal(op.right);
+    const shift = info(expr, b.SIMDShiftId);
+    return !!shift && columnShifts.has(shift.op) && columnLocal(shift.vec);
+}
+function permutedColumns({ index, value }) {
+    const shuffle = info(value, b.SIMDShuffleId);
+    if (!shuffle || local(shuffle.left) !== index || local(shuffle.right) !== index)
+        return;
+    const order = columns.map(i => (shuffle.mask[4 * i] & 15) >> 2);
+    if (new Set(order).size === 4 &&
+        shuffle.mask.every((byte, i) => (byte & 15) === 4 * order[i >> 2] + (i & 3)))
+        return order;
+    return undefined;
+}
+function columnSchedule(stages, minimumPermutations) {
+    const layout = new Map();
+    const operations = [];
+    for (const stage of stages) {
+        const order = permutedColumns(stage);
+        if (order) {
+            const previous = layout.get(stage.index) ?? columns;
+            layout.set(stage.index, order.map(i => previous[i]));
+        }
+        else {
+            if (!columnLocal(stage.value))
+                return;
+            operations.push({ ...stage, layout: new Map(layout) });
+        }
+    }
+    if (stages.length - operations.length >= minimumPermutations &&
+        [...layout.values()].every(order => order.every((value, i) => value === i)))
+        return operations;
+    return undefined;
+}
+function match(m, fn, allowOtherWidths, blocks, roundPairs, transpose, keepTwoBlockTail = false) {
     const f = b.getFunctionInfo(fn);
     if (!f.body || f.results !== b.none)
         return false;
@@ -128,6 +172,9 @@ function match(m, fn, allowOtherWidths) {
         return false;
     const { work, index: count, bound: width } = outer;
     if (width !== 4 && !(allowOtherWidths && (width === 2 || width === 8)))
+        return false;
+    const group = width * blocks;
+    if (group > 24)
         return false;
     if (work.length !== width * 3 + 5)
         return false;
@@ -168,6 +215,12 @@ function match(m, fn, allowOtherWidths) {
     const second = roundStages(roundWork, rounds.index, 1, state, isVectorLocal);
     if (!first || !second || [...first, ...second].some(stage => original.has(stage.index)))
         return false;
+    const pairs = rounds.bound % (2 * roundPairs) === 0 ? roundPairs : 1;
+    const stages = [...first, ...second];
+    const colSchedule = transpose ?
+        columnSchedule(stages, Math.ceil(16 * state.size / (blocks * rounds.bound / 2))) : undefined;
+    if (transpose && !colSchedule)
+        return false;
     let dst;
     const stores = [];
     for (let i = 0; i < width; i++) {
@@ -184,6 +237,9 @@ function match(m, fn, allowOtherWidths) {
         !increment(work.at(-3), count, -width) || !increment(work.at(-2), src, bytes) ||
         !increment(work.at(-1), dst, bytes))
         return false;
+    const touched = new Set([...state, ...first.map(stage => stage.index), ...second.map(stage => stage.index)]);
+    if (blocks > 2 && touched.size * blocks > 24)
+        return false;
     const slot = (type) => raw._BinaryenFunctionAddVar(fn, type);
     const i32 = (value) => m.i32.const(value);
     const get = (index) => m.local.get(index, b.i32);
@@ -191,34 +247,55 @@ function match(m, fn, allowOtherWidths) {
     const span = slot(b.i64), limit = slot(b.i64), inputEnd = slot(b.i64), outputEnd = slot(b.i64);
     const round = slot(b.i32);
     const cursor = [src, dst];
-    const lanes = [new Map(), new Map()];
-    const touched = new Set([...state, ...first.map(stage => stage.index), ...second.map(stage => stage.index)]);
-    for (const lane of lanes)
-        for (const index of touched)
-            lane.set(index, slot(b.v128));
+    const lanes = Array.from({ length: blocks }, () => new Map([...touched].map(index => [index, slot(b.v128)])));
     const read = (index) => m.local.get(index, b.v128);
     const renames = lanes.map(lane => new RenameVectorReads(m, index => read(lane.get(index))));
-    const interleaved = [...first, ...second].flatMap(({ index, value }) => renames.map((rename, i) => m.local.set(lanes[i].get(index), rename.copy(value))));
+    const emit = () => colSchedule ? colSchedule.flatMap(({ index, value, layout }) => columns.map(column => {
+        const position = (index) => lanes[(layout.get(index) ?? columns)[column]].get(index);
+        const rename = new RenameVectorReads(m, index => read(position(index)));
+        return m.local.set(position(index), rename.copy(value));
+    })) : stages.flatMap(({ index, value }) => renames.map((rename, i) => m.local.set(lanes[i].get(index), rename.copy(value))));
+    const interleaved = Array.from({ length: pairs }, emit).flat();
+    function transposeStates() {
+        if (!colSchedule)
+            return [];
+        const scratch = columns.map(() => slot(b.v128));
+        const shuffle = (a, c, order) => m.i8x16.shuffle(read(a), read(c), order.flatMap(lane => columns.map(byte => 4 * lane + byte)));
+        return [...state].flatMap(index => {
+            const row = lanes.map(lane => lane.get(index));
+            return [
+                m.local.set(scratch[0], shuffle(row[0], row[1], [0, 4, 1, 5])),
+                m.local.set(scratch[1], shuffle(row[2], row[3], [0, 4, 1, 5])),
+                m.local.set(scratch[2], shuffle(row[0], row[1], [2, 6, 3, 7])),
+                m.local.set(scratch[3], shuffle(row[2], row[3], [2, 6, 3, 7])),
+                m.local.set(row[0], shuffle(scratch[0], scratch[1], [0, 1, 4, 5])),
+                m.local.set(row[1], shuffle(scratch[0], scratch[1], [2, 3, 6, 7])),
+                m.local.set(row[2], shuffle(scratch[2], scratch[3], [0, 1, 4, 5])),
+                m.local.set(row[3], shuffle(scratch[2], scratch[3], [2, 3, 6, 7])),
+            ];
+        });
+    }
     const load = (input, offset) => m.v128.load(input.offset + offset, input.align, get(src));
-    const inputs2 = lanes.flatMap((lane, i) => inputs.map(input => m.local.set(lane.get(input.index), load(input.load, i * bytes))));
-    const outputs2 = lanes.flatMap((lane, i) => stores.map(store => {
+    const groupInputs = lanes.flatMap((lane, i) => inputs.map(input => m.local.set(lane.get(input.index), load(input.load, i * bytes))));
+    const groupOutputs = lanes.flatMap((lane, i) => stores.map(store => {
         const remap = new RenameVectorReads(m, index => {
             const input = original.get(index);
             return input ? load(input, i * bytes) : read(lane.get(index));
         });
         return m.v128.store(store.offset + i * bytes, store.align, get(dst), remap.copy(store.value));
     }));
-    const body = outer.name + "-interleaved-blocks";
-    const inner = rounds.name + "-interleaved-rounds";
-    const pair = m.loop(inner, m.if(m.i32.lt_u(get(round), i32(rounds.bound / 2)), m.block(null, [
+    const suffix = keepTwoBlockTail ? "-wide" : "";
+    const body = outer.name + "-interleaved-blocks" + suffix;
+    const inner = rounds.name + "-interleaved-rounds" + suffix;
+    const pair = m.loop(inner, m.if(m.i32.lt_u(get(round), i32(rounds.bound / (2 * pairs))), m.block(null, [
         ...interleaved,
         m.local.set(round, m.i32.add(get(round), i32(1))),
         m.br(inner),
     ])));
-    const fast = m.loop(body, m.if(m.i32.ge_u(get(count), i32(2 * width)), m.block(null, [
-        ...inputs2, m.local.set(round, i32(0)), pair, ...outputs2,
-        m.local.set(count, m.i32.sub(get(count), i32(2 * width))),
-        ...cursor.map(index => m.local.set(index, m.i32.add(get(index), i32(2 * bytes)))),
+    const fast = m.loop(body, m.if(m.i32.ge_u(get(count), i32(group)), m.block(null, [
+        ...groupInputs, ...transposeStates(), m.local.set(round, i32(0)), pair, ...transposeStates(), ...groupOutputs,
+        m.local.set(count, m.i32.sub(get(count), i32(group))),
+        ...cursor.map(index => m.local.set(index, m.i32.add(get(index), i32(blocks * bytes)))),
         m.br(body),
     ])));
     const get64 = (index) => m.local.get(index, b.i64);
@@ -232,17 +309,20 @@ function match(m, fn, allowOtherWidths) {
         m.local.set(outputEnd, m.i64.add(wide(get(dst)), get64(span))),
         m.if(m.i32.and(inBounds, aliasSafe), fast),
     ]);
-    raw._BinaryenFunctionSetBody(fn, m.block(null, [m.if(m.i32.ge_u(get(count), i32(2 * width)), preflight), f.body]));
+    const tail = keepTwoBlockTail && match(m, fn, allowOtherWidths, 2, 1, false)
+        ? b.getFunctionInfo(fn).body : f.body;
+    raw._BinaryenFunctionSetBody(fn, m.block(null, [m.if(m.i32.ge_u(get(count), i32(group)), preflight), tail]));
     return true;
 }
-export function interleaveRoundBlocks(m, allowOtherWidths) {
+export function interleaveRoundBlocks(m, allowOtherWidths, blocks = 2, roundPairs = 1, transpose = false, keepTwoBlockTail = false) {
     const rewrites = new Set();
     if (!m.hasMemory() || m.getMemoryInfo().shared ||
         (m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.SharedEverything)))
         return rewrites;
     for (let i = 0; i < m.getNumFunctions(); i++) {
         const fn = m.getFunctionByIndex(i);
-        if (match(m, fn, allowOtherWidths))
+        if (match(m, fn, allowOtherWidths, blocks, roundPairs, transpose, keepTwoBlockTail) ||
+            (keepTwoBlockTail && match(m, fn, allowOtherWidths, 2, 1, false)))
             rewrites.add(fn);
     }
     return rewrites;

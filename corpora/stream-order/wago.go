@@ -90,7 +90,7 @@ func main() {
 		os.Args[5] == "map-statistics" || os.Args[5] == "map-statistics-packed")
 	mapMasks := len(os.Args) == 6 && (os.Args[5] == "map-masked" || os.Args[5] == "map-word-uniform")
 	chachaSwizzle := len(os.Args) == 6 &&
-		(os.Args[5] == "arm64-chacha" || os.Args[5] == "chacha-rounds" || os.Args[5] == "chacha-interleave")
+		(os.Args[5] == "arm64-chacha" || strings.HasPrefix(os.Args[5], "chacha-"))
 	bitwiseGroups := len(os.Args) == 6 &&
 		(os.Args[5] == "bitwise-groups" || os.Args[5] == "native-bitwise" || os.Args[5] == "bitwise-preset" || os.Args[5] == "packed-nibble-lookup" || os.Args[5] == "native-nibble-lookup" ||
 			os.Args[5] == "bitwise-sparse" || os.Args[5] == "bitwise-adaptive" || os.Args[5] == "bitwise-resume" ||
@@ -621,6 +621,12 @@ func main() {
 			kernels = []string{"chachaBlocks"}
 		case "chacha-interleave":
 			profiles = []string{"plain", "control", "two", "interleave"}
+			kernels = []string{"chachaBlocks"}
+		case "chacha-widths":
+			profiles = []string{"plain", "interleave", "blocks3", "blocks4", "blocks2x2", "blocks4x2", "transpose", "transpose2", "hand4", "hand4x2"}
+			kernels = []string{"chachaBlocks"}
+		case "chacha-transpose":
+			profiles = []string{"plain", "interleave", "hand", "preferred"}
 			kernels = []string{"chachaBlocks"}
 		case "map-reduction", "map-reduction4":
 			profiles = []string{"plain", "hand", "control", "auto"}

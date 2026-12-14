@@ -460,15 +460,20 @@ export default class AsSimdTransform extends Transform {
     // forwarding locals, then run the domain-specific rules bottom-up.
     const decimalFolds = foldDecimalDigits(module);
     if (debug && decimalFolds) console.error(`[as-simd] rewrote ${decimalFolds} decimal digit folds and calls`);
-    const interleaveRounds = process.env["AS_SIMD_INTERLEAVE_ROUNDS"];
     const roundEngine = process.env["AS_SIMD_ENGINE"];
     const measuredRounds = simdTarget() === "arm64" &&
       (roundEngine === "v8" || roundEngine === "jsc" || roundEngine === "wago");
+    const roundDefault = measuredRounds ? (roundEngine === "jsc" ? "transpose-tail" : "transpose2-tail") : "";
+    const interleaveRounds = process.env["AS_SIMD_INTERLEAVE_ROUNDS"] ?? roundDefault;
+    const sameWidth = /^([234])(?:x(2))?$/.exec(interleaveRounds);
+    const transposeRounds = /^transpose(2)?(-tail)?$/.exec(interleaveRounds);
     let interleaved: Set<number> | undefined;
-    if (speedBuild && (interleaveRounds === "1" || (interleaveRounds === undefined && measuredRounds)) &&
+    if (speedBuild && (transposeRounds || sameWidth || interleaveRounds === "1") &&
         (module.getFeatures() & binaryen.Features.SIMD128)) {
       module.runPasses(["inlining", "remove-unused-brs", "merge-blocks", "vacuum"]);
-      interleaved = interleaveRoundBlocks(module, interleaveRounds === "1");
+      interleaved = interleaveRoundBlocks(module, interleaveRounds === "1",
+        transposeRounds ? 4 : Number(sameWidth?.[1] ?? 2),
+        Number(transposeRounds?.[1] ?? sameWidth?.[2] ?? 1), !!transposeRounds, !!transposeRounds?.[2]);
       module.runPasses(["simplify-locals", "vacuum"]);
     } else {
       module.runPasses(EXPOSE_PASSES);

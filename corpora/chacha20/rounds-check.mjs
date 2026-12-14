@@ -14,7 +14,7 @@ const input = Uint8Array.from({ length: 65536 }, (_, i) => (i * 27 + (i >> 4)) %
 for (const [src, dst] of [
   [33, 33], [33, 37], [37, 33], [33, 2001], [65471, 3], [3, 65471], [65472, 65472],
   [65344, 77], [77, 65344],
-]) for (const vectors of [0, 3, 4, 7, 8, 9, 12, 16, 65, 0x10000000, 0xffffffff]) {
+]) for (const vectors of [0, 3, 4, 7, 8, 9, 11, 12, 13, 15, 16, 17, 23, 24, 25, 65, 0x10000000, 0xffffffff]) {
   let expected;
   for (const { api, file, page } of profiles) {
     page.set(input);

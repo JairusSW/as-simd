@@ -14,6 +14,8 @@ const suiteProfiles = {
   "horizontal-extrema-swar": ["plain", "simd", "control", "hand", "packed", "banks", "scalar32", "direct", "direct32"],
   "chacha-rounds": ["plain", "control", "auto", "hand", "two"],
   "chacha-interleave": ["plain", "control", "two", "interleave"],
+  "chacha-widths": ["plain", "interleave", "blocks3", "blocks4", "blocks2x2", "blocks4x2", "transpose", "transpose2", "hand4", "hand4x2"],
+  "chacha-transpose": ["plain", "interleave", "hand", "preferred"],
   "affine-counts": ["plain", "control", "hand", "auto2", "auto4", "auto8", "wide4"],
   "affine-counts-preset": ["plain", "control", "handwide", "selected"],
   "buffer-addressing-auto": ["plain", "control", "end", "auto4", "auto8"],
@@ -167,7 +169,7 @@ const preparedComparisons = new Map([
 ]);
 let pairs = 0;
 for (const file of readdirSync(receipts)) {
-  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline|-tile(?:-preset)?)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch|bulk-copy|indexed-copy)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|horizontal-extrema(?:-swar)?|wide-sign-counts|word-sign-loop|equal-input-maps|word-(?:scratch-cohort|unary-stream)|word-midpoints|word-residuals|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all|-crc(?:-mixed|-copy(?:-schedule|-split|-entry)?)?)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|word-predicate-counters|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
+  const match = /^(x64|arm64)-(chacha-(?:rounds|interleave|widths|transpose)|affine-counts(?:-preset)?|buffer-addressing(?:-auto|-preset|-pairs(?:-preset)?)?|(?:byte|lane)-alignment|alignment-(?:anchor|in-place|selected|unary|width)|stream-pairs|stream-ternary(?:-preset|-pipeline|-tile(?:-preset)?)?|stream-outlined|mixed-two-source(?:-inputs)?|stream-pipeline(?:-compact)?|stream-tiles|stream-tile-preset|batch-single(?:-refine|-misses)?|word-captures|word-capture-stages|word-lane-algebra|adler-(?:groups|pairwise|pair-weights|scan|word-locals|bounded-dot|word-group|word-batch|bulk-copy|indexed-copy)|zlib-forward|signed-byte-dots|native-byte-differences|word-popcount-(?:loads|shuffle)|horizontal-extrema(?:-swar)?|wide-sign-counts|word-sign-loop|equal-input-maps|word-(?:scratch-cohort|unary-stream)|word-midpoints|word-residuals|word-shifts|word-gain|word-widened-gain|range-shifts|wrapping-shifts|saturating-gain|bitmap-map-count(?:-word|-byte)?|stereo-(?:byte|halfword)-stores|native-stereo-shuffles|native-channel-interleave|native-quad-channels|native-magnitude(?:-compose)?|map-fingerprint-rotations|word-stride4-gather|channel-shuffle|word-map-scratch|word-(?:grouped|wide)-popcount|word-wide-popcount-schedule|(?:word-)?constant-byte-pairs|constant-byte-dot-scratch|(?:(?:adler|strict|guarded|constant)-)?byte-dots|(?:constant|biased)-halfword-dots|(?:shifted-)?narrow-words|q15-(?:words|stereo)|weighted-average|flac-pack(?:12|-even|-words|-all|-crc(?:-mixed|-copy(?:-schedule|-split|-entry)?)?)|flac-word-reduce|widened-(?:arithmetic|paired-products|words)|signed-uniform-saturation|uniform-clamp-levels|word-predicate-counters|reverse-(?:word-)?bulk|(?:word-)?pattern-fill)-(?:([a-z0-9-]+)-(node|bun)|(wago))-forward-(\d+)\.jsonl(?:\.gz)?$/.exec(file);
   if (!match) continue;
   pairs++;
   const [, arch, suite, profile, js, wago, bytes] = match;
@@ -255,13 +257,14 @@ for (const file of readdirSync(receipts)) {
   assert.equal(forward.length, kernels * (wago ? profiles.length : 1));
   assert.equal(forward.length, reverse.length);
   if (wago) {
-    if (mixed) {
+    if (mixed || suite === "chacha-widths" || suite === "chacha-transpose") {
       for (const order of ["forward", "reverse"]) {
         const snapshot = JSON.parse(readFileSync(join(receipts, `${arch}-${suite}-wago-${order}-${size}-host.json`), "utf8"));
         assert.ok(snapshot.cpu && Number.isFinite(Date.parse(snapshot.started)));
       }
     }
     const key = row => `${row.kernel}/${row.name}`;
+    const sampleCalls = suite.startsWith("chacha-") ? Math.min(calls, 32768) : calls;
     for (const rows of [forward, reverse]) assert.equal(new Set(rows.map(key)).size, rows.length);
     const hashes = new Map(profiles.map(p => [p, moduleHash(p)]));
     for (const a of forward) {
@@ -279,26 +282,32 @@ for (const file of readdirSync(receipts)) {
         assert.ok(hashes.has(row.name));
         assert.equal(row.sha256, hashes.get(row.name));
         assert.equal(row.size, size);
-        assert.equal(row.calls, calls);
+        assert.equal(row.calls, sampleCalls);
         assert.equal(row.medianNS, median(row.samplesNS));
       }
       emit({ arch, suite, engine, size, profile: a.name, kernel: a.kernel,
         inputPhase: phased ? expectedPhase : undefined, outputPhase, inputAlias,
-        rate: throughput(size, calls, 1e9, a.medianNS, b.medianNS) });
+        rate: throughput(size, sampleCalls, 1e9, a.medianNS, b.medianNS) });
     }
   } else {
     const pairPreset = suite === "stream-pairs" && arch === "arm64" && engine === "v8";
     const ternaryPreset = suite === "stream-ternary-preset" ||
       (suite === "stream-ternary" && arch === "arm64" && engine === "v8");
     const signHand = suite === "word-sign-loop" && ["lanes-hand", "end-hand"].includes(profile);
-    const mixedPair = mixed ? comparisons.get(profile) :
+    const chachaPair = suite === "chacha-widths" ? {
+      "blocks4-hand": ["hand4", "blocks4"],
+      "blocks4x2-hand": ["hand4x2", "blocks4x2"],
+    }[profile] ?? ["interleave", profile] :
+      suite === "chacha-transpose" ? (profile === "preferred-hand" ? ["hand", "preferred"] : ["interleave", profile]) :
+        undefined;
+    const mixedPair = chachaPair ?? (mixed ? comparisons.get(profile) :
       suite === "stream-ternary-tile-preset" && profile === "auto-plain" ? ["plain", "auto"] :
       (rotatedFingerprint || wordUnary) && ["auto-plain", "auto-hand"].includes(profile) ? [profile.slice(5), "auto"] :
       predicateCounters && profile === "auto-plain" ? ["plain", "auto"] :
       suite === "horizontal-extrema" && ["four-hand", "four-plain"].includes(profile)
         ? [profile.slice("four-".length), "four"] :
         suite === "horizontal-extrema-swar" && ["direct32-plain", "direct32-hand", "direct32-simd"].includes(profile)
-          ? [profile.slice("direct32-".length), "direct32"] : undefined;
+          ? [profile.slice("direct32-".length), "direct32"] : undefined);
     assert.ok(mixedPair || (profiles.includes(profile) && profile !== "control") || signHand ||
       ((suite === "equal-input-maps" || suite === "word-midpoints" || residuals || byteDotScratch || wrappingShifts || rangeShifts || saturatingGain) && profile === "auto-hand") ||
       ((suite === "word-constant-byte-pairs" || byteDotScratch || suite === "bitmap-map-count-word") && profile === "private") ||
