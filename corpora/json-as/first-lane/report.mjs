@@ -9,10 +9,12 @@ const root = process.env.AS_SIMD_CLASSIC_DIR ?? "build/json-classic";
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const orders = ["forward", "reverse"];
 const eventMode = process.env.AS_SIMD_JSON_STRING_EVENTS_CORPUS;
-const escapeMode = eventMode === "escape";
+const ownedMode = eventMode === "escape-owned";
+const escapeMode = eventMode === "escape" || ownedMode;
 const stringEvents = eventMode === "1" || eventMode === "long" || escapeMode;
-const profiles = escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
-const pairs = [["native", "control"], ...profiles.flatMap(profile =>
+const control = ownedMode ? "1" : "control";
+const profiles = ownedMode ? ["owned"] : escapeMode ? ["1"] : eventMode === "long" ? ["long", "long-gp"] : stringEvents ? ["pair", "tail", "both"] : ["branch", "packed"];
+const pairs = ownedMode ? [[control, "owned"], ["native", "owned"]] : [["native", control], ...profiles.flatMap(profile =>
   eventMode === "1" ? [["control", profile], ["native", profile]] : [["control", profile]])];
 const fixtures = eventMode === "long" ? JSON.parse(readFileSync(join(root, "upstream/bench/simdjson/workloads.json"), "utf8"))
   .corpora.flatMap(({ name, layouts }) => layouts.map(layout => `${name}.${layout}`)) :
@@ -67,7 +69,7 @@ for (const fixture of fixtures) {
   }
   const runs = files.map(records);
   assert.ok(runs.every(rows => rows.length === (2 + profiles.length) * phases.length));
-  for (const profile of ["native", "wago-control", ...profiles.map(profile => `wago-${profile}`)]) {
+  for (const profile of ["native", `wago-${control}`, ...profiles.map(profile => `wago-${profile}`)]) {
     for (const phase of phases) {
       const speeds = runs.map((rows, i) => {
         const row = rows.find(item => item.profile === profile && item.phase === phase);

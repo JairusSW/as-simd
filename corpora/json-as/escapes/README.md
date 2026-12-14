@@ -73,3 +73,54 @@ python3 ~/benchmark-lock.py --wait --owner 'as-simd: JSON escape throughput' -- 
   ' sh "$out" "$wago/wago" "$revision"
 node corpora/json-as/first-lane/report.mjs "$out" "$revision"
 ```
+
+## Batched owned decoding
+
+`AS_SIMD_JSON_ESCAPES=owned` enables a second schedule for materialized
+strings. After the first escape, the decoder consumes adjacent escapes
+directly, writes into scratch capacity that is already reserved, and
+publishes the new scratch offset once for the run. The loop stops when
+it encounters plain text, an invalid or incomplete escape, or a write
+that would require growth. The original path handles those events.
+The transform checks the scratch reservation code before eliding calls
+to it. It limits the fast path to in-bounds input and scratch writes,
+and only batches writes that stay behind or beyond unread input.
+
+The owned fixture also checks aliasing in both directions, unusual
+scratch offsets, and growth during a run.
+
+On Apple M4 Max, batching improved owned decoding of the generated
+adjacent-escape fixture from 320 to 2,243 MiB/s on V8 (7.06×) and from
+305 to 2,368 MiB/s on JavaScriptCore (7.73×), compared with the first
+packed schedule. The mixed text and Unicode-escape fixture improved
+from 502 to 1,009 MiB/s on V8 (2.03×) and from 513 to 1,072 MiB/s on
+JavaScriptCore (2.10×). The path fixture with short escapes regressed
+to 0.92× on V8 and 0.98× on JavaScriptCore.
+
+| Runtime | Classic owned parse vs first packed schedule | Classic owned parse vs upstream SIMD |
+| --- | ---: | ---: |
+| V8 | 0.996× | 0.994× |
+| JavaScriptCore | 1.007× | 1.010× |
+| Wago | 1.041× | 1.021× |
+
+These are geometric means over the four minified Classic layouts.
+On GSOC 2018, Wago owned parsing reached 2,312 MiB/s, up 9.7% from
+the first packed schedule and 7.1% from upstream SIMD. The schedule
+remains opt-in given the spread across inputs.
+[Raw samples and per-layout rates](arm64-owned-samples.tar.gz).
+
+```sh
+export AS_SIMD_JSON_STRING_EVENTS_CORPUS=escape-owned
+export AS_SIMD_JSON_ESCAPE_CHECK=build/json-escape-owned-check
+AS_SIMD_JSON_OWNED_CHECK=1 node corpora/json-as/escapes/check.mjs
+AS_SIMD_FIRST_LANE_JOBS=3 sh corpora/json-as/first-lane/run.sh build
+out=build/json-classic/string-escapes/results-owned
+python3 ~/benchmark-lock.py --wait --owner 'as-simd: owned JSON escape throughput' -- \
+  sh -ec '
+    mkdir -p "$1"
+    node corpora/json-as/escapes/measure.mjs "$AS_SIMD_JSON_ESCAPE_CHECK" 1 owned > "$1/paths-v8.jsonl"
+    bun corpora/json-as/escapes/measure.mjs "$AS_SIMD_JSON_ESCAPE_CHECK" 1 owned > "$1/paths-jsc.jsonl"
+    sh corpora/json-as/first-lane/run.sh measure "$1" "$2" "$3"
+  ' sh "$out" "$wago/wago" "$revision"
+node corpora/json-as/first-lane/report.mjs "$out" "$revision"
+```

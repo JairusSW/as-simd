@@ -5,8 +5,10 @@ import { performance } from "node:perf_hooks";
 import { hostSnapshot } from "../../host-snapshot.mjs";
 
 const root = process.argv[2] ?? "build/json-escape-check";
+const profiles = process.argv.length > 3 ? process.argv.slice(3) : ["0", "1"];
+assert.equal(profiles.length, 2);
 const digest = input => createHash("sha256").update(input).digest("hex");
-const binaries = ["0", "1"].map(name => readFileSync(root + "/" + name + ".wasm"));
+const binaries = profiles.map(name => readFileSync(root + "/" + name + ".wasm"));
 const variants = await Promise.all(binaries.map(async wasm => {
   const { instance: { exports: api } } = await WebAssembly.instantiate(wasm, {
     env: { abort() { throw Error("AssemblyScript abort"); } },
@@ -19,6 +21,7 @@ const documents = {
   unicode: String.raw`name\u003a\t\u03bb, \u00b5\n`.repeat(2048),
   clean: "Unescaped text is still scanned in vector blocks. ".repeat(2048),
 };
+if (profiles.includes("owned")) documents.adjacent = String.raw`\t\n\r\u03BB\u0000\t\\`.repeat(2048);
 for (const [fixture, text] of Object.entries(documents)) {
   const quoted = '"' + text + '"';
   const input = Buffer.from(quoted, "utf16le");
@@ -47,7 +50,7 @@ for (const [fixture, text] of Object.entries(documents)) {
     const median = values => values.toSorted((a, b) => a - b)[5];
     const sourceBytes = Buffer.byteLength(quoted);
     const mibps = i => sourceBytes * calls * 1000 / (1048576 * median(samples.map(pair => pair[i])));
-    console.log(JSON.stringify({ fixture, method, ...hostSnapshot(), calls, sourceBytes, inputSha256: digest(input),
+    console.log(JSON.stringify({ fixture, method, ...hostSnapshot(), calls, sourceBytes, inputSha256: digest(input), profiles,
       moduleSha256: binaries.map(digest), baselineMiBps: mibps(0), packedMiBps: mibps(1),
       pairedRatio: median(samples.map(([oldMs, newMs]) => oldMs / newMs)), samples }));
   }

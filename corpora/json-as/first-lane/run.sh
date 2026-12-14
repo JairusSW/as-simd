@@ -10,6 +10,7 @@ workloads="citm_catalog github_events poet twitter"
 layouts="citm_catalog.min github_events.min poet.min twitter.min twitter.pretty"
 setting=AS_SIMD_FIRST_LANE_WORDS
 profiles="branch packed"
+control=control
 rebuild_native=0
 events=${AS_SIMD_JSON_STRING_EVENTS_CORPUS:-0}
 if [ "$events" = 1 ] || [ "$events" = long ]; then
@@ -21,7 +22,7 @@ if [ "$events" = 1 ] || [ "$events" = long ]; then
   layouts="github_events.min poet.min twitter.min twitter.pretty"
   rebuild_native=1
 fi
-if [ "$events" = escape ]; then
+if [ "$events" = escape ] || [ "$events" = escape-owned ]; then
   out="$root/string-escapes"
   mkdir -p "$out"
   setting=AS_SIMD_JSON_ESCAPES
@@ -29,6 +30,10 @@ if [ "$events" = escape ]; then
   rebuild_native=1
   workloads="github_events gsoc-2018 poet twitter"
   layouts="github_events.min gsoc-2018.min poet.min twitter.min"
+fi
+if [ "$events" = escape-owned ]; then
+  control=1
+  profiles="owned"
 fi
 if [ "$events" = long ]; then
   out="$root/string-events-long"
@@ -59,7 +64,7 @@ build() {
     return 1
   fi
   if [ "$rebuild_native" = 1 ] && [ "$mode" != control ]; then
-    rg -q "scheduled exact JSON cursor string events|packed JSON cursor escape decoding" "$out/$model-$variant.build.log"
+    rg -q "scheduled exact JSON cursor string events|(packed|batched owned) JSON cursor escape decoding" "$out/$model-$variant.build.log"
   fi
   wasm-opt "$path.tmp" -o "$path" -O4 -tnh -iit -ifwl -s 0 --enable-simd \
     --enable-bulk-memory --enable-nontrapping-float-to-int --enable-tail-call \
@@ -81,7 +86,7 @@ case "${1:-}" in
           cp "$models/$model-native.wasm" "$out/$model-native.wasm"
         fi
         for engine in v8 jsc wago; do
-          for mode in ${AS_SIMD_FIRST_LANE_BUILD_MODES:-control $profiles}; do
+          for mode in ${AS_SIMD_FIRST_LANE_BUILD_MODES:-$control $profiles}; do
             printf '%s %s %s %s\n' "$model" "$engine-$mode" "$mode" "$engine"
           done
         done
@@ -98,10 +103,11 @@ case "${1:-}" in
     }
     snapshot > "$results/host-start.json"
     pairs="native:control"
-    wago_profiles="native wago-control"
+    wago_profiles="native wago-$control"
+    if [ "$events" = escape-owned ]; then pairs=""; fi
     for mode in $profiles; do
-      pairs="$pairs control:$mode"
-      if [ "$events" = 1 ]; then pairs="$pairs native:$mode"; fi
+      pairs="$pairs $control:$mode"
+      if [ "$events" = 1 ] || [ "$events" = escape-owned ]; then pairs="$pairs native:$mode"; fi
       wago_profiles="$wago_profiles wago-$mode"
     done
     for fixture in $layouts; do

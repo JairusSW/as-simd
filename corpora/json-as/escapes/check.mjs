@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 const checkout = resolve(process.env.JSON_AS_DIR ?? "../json-as");
 const revision = process.env.AS_SIMD_JSON_EVENTS_REVISION ?? "05a114f0f7223ee59513ea6c56a856933496fa58";
 const out = resolve(process.env.AS_SIMD_JSON_ESCAPE_CHECK ?? "build/json-escape-check");
+const checkOwnedRuns = process.env.AS_SIMD_JSON_OWNED_CHECK === "1";
 mkdirSync(out, { recursive: true });
 const files = execFileSync("git", ["-C", checkout, "ls-tree", "--name-only", revision + ":assembly"], { encoding: "utf8" })
   .trim().split("\n").filter(name => !name.startsWith("__")).map(name => "assembly/" + name);
@@ -21,11 +22,21 @@ export function escape(start: usize, end: usize): usize { return skipCursorStrin
 export function skip(start: usize, end: usize): usize { return skipCursorString(start, end); }
 export function vector(start: usize, end: usize): usize { return skipCursorString<i32, bool>(start, end); }
 export function table(start: usize, end: usize): usize { return skipCursorString<bool>(start, end); }
+${checkOwnedRuns ? `
+export function scratch(size: usize, remaining: usize): usize {
+  bs.reset();
+  bs.ensureSize(u32(size));
+  if (remaining) bs.offset += bs.bufferSize - remaining;
+  return bs.buffer;
+}
+export function scratchOffset(): usize { return bs.offset - bs.buffer; }
+` : ""}
 `);
-writeFileSync(out + "/entry.ts", 'export { escape, skip, vector, table, readCursorRootString as owned } from "./assembly/deserialize/cursor";\n');
+const scratchExports = checkOwnedRuns ? ", scratch, scratchOffset" : "";
+writeFileSync(out + "/entry.ts", `export { escape, skip, vector, table, readCursorRootString as owned${scratchExports} } from "./assembly/deserialize/cursor";\n`);
 
 const modules = [];
-for (const mode of ["0", "1"]) {
+for (const mode of checkOwnedRuns ? ["0", "1", "owned"] : ["0", "1"]) {
   const file = out + "/" + mode + ".wasm";
   const build = spawnSync("node_modules/.bin/asc", [out + "/entry.ts", "--config", "none", "--enable", "simd",
     "--transform", out + "/transform", "--transform", "./transform", "-O3", "-o", file],
@@ -34,6 +45,7 @@ for (const mode of ["0", "1"]) {
     encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
   assert.equal(build.status, 0, build.stderr);
   if (mode === "1") assert.match(build.stderr, /packed JSON cursor escape decoding/);
+  if (mode === "owned") assert.match(build.stderr, /batched owned JSON cursor escape decoding/);
   const bytes = readFileSync(file);
   const { instance: { exports: api } } = await WebAssembly.instantiate(bytes, {
     env: { abort() { throw Error("AssemblyScript abort"); } },
@@ -41,7 +53,7 @@ for (const mode of ["0", "1"]) {
   const base = api.memory.grow(1) * 65536;
   modules.push({ api, base, bytes });
 }
-assert.notDeepEqual(modules[0].bytes, modules[1].bytes);
+assert.equal(new Set(modules.map(({ bytes }) => bytes.toString("base64"))).size, modules.length);
 
 function decoded(api, pointer) {
   if (!pointer) return null;
@@ -109,7 +121,33 @@ for (let available = 1; available <= 48; ++available) {
             return "trap";
           }
         });
-        assert.equal(results[1], results[0], method + " at " + available + " available bytes, span " + size);
+        for (const result of results.slice(1))
+          assert.equal(result, results[0], method + " at " + available + " available bytes, span " + size);
+      }
+    }
+  }
+}
+if (checkOwnedRuns) {
+  const run = String.raw`"prefix\t\n\u03BB\\\r\u0000\f\t\n"`;
+  const longer = '"' + String.raw`\u0000\t\uD83D\uDCA5\n`.repeat(161) + '"';
+  for (const text of [run, longer, run.replace(String.raw`\r`, String.raw`\u2D2Q`), run.slice(0, -3)]) {
+    for (const remaining of [0, 1, 2, 7, 32, 64]) {
+      for (const alias of [-32, 0, 14, 32, null]) {
+        // Keep aliases inside the backing allocation. Other cases put
+        // the input in separate memory and cross scratch growth.
+        if (alias !== null && remaining) continue;
+        const results = modules.map(({ api, base }) => {
+          const buffer = api.scratch(8192, remaining || 8160);
+          const offset = api.scratchOffset();
+          const ptr = alias === null ? base + 1 : buffer + offset + alias;
+          const view = new DataView(api.memory.buffer);
+          for (let i = 0; i < text.length; ++i) view.setUint16(ptr + i * 2, text.charCodeAt(i), true);
+          const result = decoded(api, api.owned(ptr, ptr + text.length * 2));
+          const endingOffset = api.scratchOffset();
+          return [result, endingOffset - offset];
+        });
+        for (const result of results.slice(1)) assert.deepEqual(result, results[0],
+          "owned scratch alias " + alias + " remaining " + remaining);
       }
     }
   }

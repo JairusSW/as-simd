@@ -160,9 +160,11 @@ export default class AsSimdTransform extends Transform {
         if (canSpecialize && (jsonSpaceExit === "mask" || jsonSpaceExit === "word") &&
             scheduleJsonSpaceExit(parser, jsonSpaceExit) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
             console.error("[as-simd] located JSON indentation ends from existing loads");
-        if (canSpecialize && process.env["AS_SIMD_JSON_ESCAPES"] === "1" &&
-            scheduleJsonEscapes(parser) && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-            console.error("[as-simd] packed JSON cursor escape decoding");
+        const jsonEscapes = process.env["AS_SIMD_JSON_ESCAPES"];
+        if (canSpecialize && (jsonEscapes === "1" || jsonEscapes === "owned") &&
+            scheduleJsonEscapes(parser, jsonEscapes === "owned") && process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
+            console.error(jsonEscapes === "owned"
+                ? "[as-simd] batched owned JSON cursor escape decoding" : "[as-simd] packed JSON cursor escape decoding");
         const jsonStringEvents = process.env["AS_SIMD_JSON_STRING_EVENTS"];
         if (canSpecialize && (jsonStringEvents === "pair" || jsonStringEvents === "tail" || jsonStringEvents === "both" ||
             jsonStringEvents === "long" || jsonStringEvents === "long-gp") &&
