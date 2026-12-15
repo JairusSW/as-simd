@@ -5,7 +5,7 @@ arch=$1
 action=$2
 suite=${AS_SIMD_EQUAL_INPUT_SUITE:-equal-input-maps}
 case "$suite" in
-  equal-input-maps|equal-indexed-maps|equal-indexed-cursors|equal-indexed-selected)
+  equal-input-maps|equal-indexed-maps|equal-indexed-cursors|equal-indexed-selected|equal-indexed-swar)
     source=corpora/bulk-memory/equal-inputs.ts
     if [ "$suite" != equal-input-maps ]; then source=corpora/bulk-memory/equal-indexed.ts; fi
     hand=corpora/bulk-memory/equal-inputs-hand.ts
@@ -25,6 +25,8 @@ case "$action" in
         entry=$source
         enabled=0
         indexed=
+        multi=
+        feature=--enable
         case "$profile" in
           hand) entry=$hand; set -- ;;
           plain) set -- ;;
@@ -35,9 +37,17 @@ case "$action" in
         if [ "$suite" = equal-indexed-selected ]; then
           case "$profile" in control) indexed=0 ;; auto) enabled=0 ;; esac
         fi
+        if [ "$suite" = equal-indexed-swar ]; then
+          case "$profile" in
+            control) feature=--disable; multi=0 ;;
+            auto) feature=--disable ;;
+          esac
+        fi
         env AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$flag=$enabled" ${indexed:+AS_SIMD_NATIVE_INDEXED_STREAMS=$indexed} \
-          node_modules/.bin/asc "$entry" --config none --enable simd --enable bulk-memory --exportRuntime \
+          ${multi:+AS_SIMD_WORD_INDEXED_MULTI=$multi} \
+          node_modules/.bin/asc "$entry" --config none "$feature" simd --enable bulk-memory --exportRuntime \
           -O3 "$@" -o "$dir/$profile.wasm" -t "$dir/$profile.wat"
+        if [ "$feature" = --disable ]; then wasm-tools validate --features all,-simd,-relaxed-simd "$dir/$profile.wasm"; fi
       done
       fill_count=$(awk '$1 == "memory.fill" { ++n } END { print n+0 }' "$dir/control.wat")
       copy_count=$(awk '$1 == "memory.copy" { ++n } END { print n+0 }' "$dir/control.wat")
@@ -45,6 +55,9 @@ case "$action" in
         test "$(rg -c '^ +memory.fill$' "$dir/auto.wat")" -gt "$fill_count"
         test "$(rg -c '^ +memory.copy$' "$dir/auto.wat")" -gt "$copy_count"
         node corpora/bulk-memory/check-equal-bitwise.mjs "$dir/plain.wasm" "$dir/control.wasm" "$dir/hand.wasm" "$dir/auto.wasm"
+      elif [ "$suite" = equal-indexed-swar ]; then
+        test "$(rg -c '^ *(block .*MultiWordStream[0-9]+([|$]|$)|\(func .*MultiWordStream[0-9]+ \(param)' "$dir/auto.wat")" = 2
+        if rg -q 'MultiWordStream[0-9]+' "$dir/control.wat"; then exit 1; fi
       elif [ "$suite" = equal-indexed-selected ]; then
         test "$(rg -c '^ +memory.fill$' "$dir/auto.wat")" -eq "$fill_count"
         node corpora/stream-order/traps.mjs --large-groups --equal-inputs \
@@ -58,7 +71,7 @@ case "$action" in
     done
     ;;
   verify-default)
-    test "$suite" != equal-indexed-cursors
+    case "$suite" in equal-indexed-cursors|equal-indexed-swar) exit 2 ;; esac
     test "$arch" = arm64
     for engine in $engines; do
       dir="$root/$arch/$engine"
@@ -75,7 +88,7 @@ case "$action" in
     export AS_SIMD_BUFFER_PHASE=0
     if [ "$suite" = equal-bitwise-maps ]; then
       sizes="65536 1048576"; round=8388608; pairs="auto auto-plain auto-hand"
-    elif [ "$suite" = equal-indexed-maps ] || [ "$suite" = equal-indexed-cursors ] || [ "$suite" = equal-indexed-selected ]; then
+    elif [ "$suite" != equal-input-maps ]; then
       sizes="65536 1048576"; round=33554432; pairs="auto auto-plain auto-hand"
     else
       sizes="1024 65536 1048576"; round=33554432; pairs="plain hand auto auto-hand"

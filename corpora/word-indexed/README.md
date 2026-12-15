@@ -262,6 +262,40 @@ and append `ranges` to the measurement command above. For replay,
 set `AS_SIMD_UNARY_MODULES="$root/ranges"` and use the directory
 containing the extracted samples.
 
+### SIMD-free wrapping arithmetic and rounded averages
+
+The ARM64 profiles recognize ordinary indexed loops that combine two
+or three vector streams with wrapping integer add and subtract, rounded
+unsigned byte and halfword averages, or bitwise operations around those
+results. The generated loop reuses the `v64` packed arithmetic. The
+ordered tail reads each full input vector before writing and preserves
+the original loop's behavior for overlapping spans and memory traps.
+
+The subrange fixture covers 8-, 16-, 32-, and 64-bit lanes, named and
+inline loads, and repeated use of one stream. It compares the ordered
+and default lowerings against the native SIMD reference and validates
+the generated Wasm with both SIMD features disabled.
+
+```sh
+npm run build:transform
+sh corpora/word-indexed/build.sh arm64 ranges
+export AS_SIMD_EQUAL_INPUT_SUITE=equal-indexed-swar
+sh corpora/bulk-memory/equal-inputs.sh arm64 build
+atock -t bench -d 'as-simd: indexed PCM residual and luma blend' -- \
+  sh corpora/bulk-memory/equal-inputs.sh arm64 measure build/twitter.min.json "$WAGO_STREAM_RUNNER"
+for layout in separate equal; do
+  if [ "$layout" = equal ]; then export AS_SIMD_INPUT_ALIAS=equal
+  else unset AS_SIMD_INPUT_ALIAS; fi
+  AS_SIMD_BUFFER_PHASE=0 node corpora/stream-cursors/report-tiles.mjs \
+    build/twitter.min.json "build/equal-indexed-swar/results/arm64/$layout"
+done
+```
+
+The benchmark builds the same indexed PCM residual and luma blend with
+plain SIMD, the previous SIMD-free lowering, and the optimized SIMD-free
+lowering. It also includes handwritten SIMD and an unchanged bitwise map
+as controls.
+
 ### SIMD-free indexed loops with named values
 
 The SIMD-free transform also recognizes named immutable values in an
