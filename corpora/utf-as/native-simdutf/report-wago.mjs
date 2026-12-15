@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { twoByteProfiles } from "./two-byte-profiles.mjs";
+import { bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const [arch, receipts, reference] = process.argv.slice(2);
 const gates = process.argv.includes("--decoder-gates");
@@ -20,18 +21,20 @@ const resumed = process.argv.includes("--encode-entry-resume");
 const wrapped = process.argv.includes("--encode-entry-wrap");
 const leading = sampled || coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
+const bmpStores = process.argv.includes("--encode-bmp-stores");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
 const highMasks = process.argv.includes("--encode-high-masks");
 const two = twoByteProfiles(process.argv);
-const bmp = two || probes || fields || highMasks || encodeMasks || process.argv.includes("--encode-bmp");
+const bmp = two || probes || fields || highMasks || encodeMasks || bmpStores || process.argv.includes("--encode-bmp");
 const split = process.argv.includes("--decoder-group-split");
 const groups = split || process.argv.includes("--decoder-groups");
 assert.ok([fullMasks, gates, groups, scalar, bmp, hybrid, leading].filter(Boolean).length <= 1);
 assert.ok(arch === "arm64" || arch === "x64");
 const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
 const profiles = fullMasks ? ["full-mask-stock", "full-mask-0-wago", "full-mask-1-wago"] :
+  bmpStores ? ["stock", "bmp-store-control-wago", ...bmpStoreProfiles.map(([, width, mode]) => bmpStoreFile(width, mode, "wago"))] :
   groups ? ["stock", "group-single-wago", "group-pair-wago"] :
   gates ? ["stock", "default-wago", "gate-mask-wago", "gate-entry-wago", "gate-probe-wago"] :
   swarBmp ? ["stock", "scalar-control", "scalar-packed", "scalar-bmp"] :
@@ -67,7 +70,7 @@ for (const row of read(reference, "v8-forward")) {
   assert.equal(row.arch, arch);
   if (row.name === "stock utf-as") expected.set(key(row.direction, row.fixture), row);
 }
-assert.equal(expected.size, fullMasks ? 5 : swarBmpHeading ? 24 : swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : encodeMasks || fields || probes || highMasks ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
+assert.equal(expected.size, fullMasks ? 5 : swarBmpHeading ? 24 : swarBmpEntry ? 22 : swarBmp ? 20 : two ? 10 : bmpStores ? 8 : encodeMasks || fields || probes || highMasks ? 7 : bmp ? 6 : scalar ? 16 : gates || groups || hybrid || leading ? 8 : 10);
 if (fullMasks) {
   // The Wago encode suite also runs the dense three-byte BMP fixture.
   const fixture = "Three-byte BMP", direction = "UTF-16 to UTF-8";

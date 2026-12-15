@@ -27,6 +27,8 @@ case "$mode" in
   --encode-masks) batch=encode-masks; set -- "$@" bmp-mask-hand bmp-mask-wago bmp-mask-pack-wago ;;
   --encode-bmp-groups) batch=encode-masks; set -- "$@" bmp-mask-hand bmp-mask-wago bmp-mask-pack-wago \
     bmp-shipping-wago bmp-pair-wago bmp-quad-wago ;;
+  --encode-bmp-stores) batch=encode-bmp-stores; set -- stock bmp-store-control-wago bmp-store-pair-overlap-wago \
+    bmp-store-pair-split-wago bmp-store-pair-tile-wago bmp-store-quad-tile-wago bmp-store-pair-tile-resume-wago ;;
   --encode-fields) batch=encode-masks; set -- stock bmp-fields-control-wago bmp-fields-hand bmp-fields-auto-wago ;;
   --encode-probes) batch=encode-masks; set -- stock encode-probes-control-wago encode-probes-lazy-wago encode-probes-reuse-wago ;;
   --encode-high-masks) batch=encode-masks; set -- stock encode-high-control-wago encode-high-compare-wago encode-high-shift-wago ;;
@@ -57,7 +59,7 @@ case "$mode" in
 esac
 for order in forward reverse; do
   node corpora/utf-as/native-simdutf/compare.mjs "$order" "$mode" > "$out/v8-$order.jsonl"
-  bun corpora/utf-as/native-simdutf/compare.mjs "$order" "$mode" > "$out/jsc-$order.jsonl"
+  "${AS_SIMD_BUN:-bun}" corpora/utf-as/native-simdutf/compare.mjs "$order" "$mode" > "$out/jsc-$order.jsonl"
   node --input-type=module -e 'import {hostSnapshot} from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()))' \
     > "$out/wago-$order-host.json"
   UTF_BENCH_NATIVE_BATCH="$batch" UTF_BENCH_WIKIPEDIA="$utf/assembly/__benches__/fixtures/simdutf" \

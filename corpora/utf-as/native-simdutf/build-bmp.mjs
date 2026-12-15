@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const [arch, ...options] = process.argv.slice(2);
 assert.ok(arch === "arm64" || arch === "x64");
@@ -11,6 +12,7 @@ const swarBmp = swarBmpEntry || options.includes("--swar-bmp");
 const tunedBmpEntry = swarBmpEntry && options.includes("--tuned-wago");
 assert.ok(!tunedBmpEntry || arch === "arm64");
 const groups = options.includes("--bmp-groups");
+const stores = options.includes("--bmp-stores");
 const fields = options.includes("--fields");
 const probes = options.includes("--probes");
 const highMasks = options.includes("--high-masks");
@@ -23,7 +25,7 @@ const inline = options.includes("--two-inline");
 const publicEntry = options.includes("--two-public");
 const short = two || compact || prefix || padding || wide || inline || publicEntry;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";
@@ -69,12 +71,26 @@ const build = (dir, profile, flags = {}, entry = "batch.ts") => execFileSync(asc
   "-o", root + "/" + profile + ".wasm",
 ], { cwd: dir, env: {
   ...env,
-  ...(!probes && !short && !highMasks && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
-  ...(!fields && !probes && !short && !highMasks && { AS_SIMD_LANE_FIELDS: "0" }),
-  ...(!highMasks && { AS_SIMD_VECTOR_HIGH_MASK: "0" }),
+  ...(!probes && !short && !highMasks && !stores && { AS_SIMD_UTF_ENCODE_PROBES: "0" }),
+  ...(!fields && !probes && !short && !highMasks && !stores && { AS_SIMD_LANE_FIELDS: "0" }),
+  ...(!highMasks && !stores && { AS_SIMD_VECTOR_HIGH_MASK: "0" }),
   ...flags,
 }, stdio: "inherit" });
 build(root, "stock", {}, entry);
+if (stores) {
+  for (const engine of engines) {
+    assert.ok(["v8", "jsc", "wago"].includes(engine));
+    const flags = { AS_SIMD_TARGET: arch, AS_SIMD_ENGINE: engine };
+    build(root, `bmp-store-control-${engine}`, flags);
+    for (const [, width, mode] of bmpStoreProfiles) build(root, bmpStoreFile(width, mode, engine), {
+      ...flags, AS_SIMD_UTF_ENCODE_BMP: width, AS_SIMD_UTF_BMP_STORES: mode,
+    });
+    const modules = bmpStoreProfiles.map(([, width, mode]) =>
+      readFileSync(`${root}/${bmpStoreFile(width, mode, engine)}.wasm`).toString("base64"));
+    assert.equal(new Set(modules).size, modules.length, engine);
+  }
+  process.exit(0);
+}
 if (highMasks) {
   for (const engine of engines) {
     assert.ok(["v8", "jsc", "wago"].includes(engine));

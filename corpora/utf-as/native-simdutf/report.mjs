@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { twoByteProfiles } from "./two-byte-profiles.mjs";
+import { bmpStoreProfiles, bmpStoreFile } from "./bmp-store-profiles.mjs";
 
 const directory = process.argv[2] ?? "build/utf-as-v-simdutf";
 const includeEntry = process.argv.includes("--encode-entry");
@@ -14,12 +15,13 @@ const wrapped = process.argv.includes("--encode-entry-wrap");
 const leading = sampled || coldResume || resumed || wrapped || process.argv.includes("--encode-entry-split");
 const hybrid = process.argv.includes("--encode-hybrid");
 const bmpGroups = process.argv.includes("--encode-bmp-groups");
+const bmpStores = process.argv.includes("--encode-bmp-stores");
 const encodeMasks = bmpGroups || process.argv.includes("--encode-masks");
 const fields = process.argv.includes("--encode-fields");
 const probes = process.argv.includes("--encode-probes");
 const highMasks = process.argv.includes("--encode-high-masks");
 const two = twoByteProfiles(process.argv);
-const bmp = two || probes || fields || highMasks || encodeMasks || process.argv.includes("--encode-bmp");
+const bmp = two || probes || fields || highMasks || encodeMasks || bmpStores || process.argv.includes("--encode-bmp");
 const fullMasks = process.argv.includes("--full-masks");
 const encodeOnly = fullMasks || bmp || hybrid || includeEntry || leading || process.argv.includes("--encode");
 const supplementary = process.argv.includes("--supplementary");
@@ -37,7 +39,8 @@ if (scalar) names.push("Packed SWAR");
 if (swarBmp) names.push("Packed BMP");
 if (swarBmpEntry) names.push("Packed BMP entry");
 if (swarBmpHeading) names.push("Packed BMP heading");
-if (two) names.push(...two.modes);
+if (bmpStores) names.push(...bmpStoreProfiles.map(([name]) => name));
+else if (two) names.push(...two.modes);
 else if (highMasks) names.push("Unsigned range", "High-bit shift");
 else if (probes) names.push("Lazy surrogate mask", "Reused ASCII mask");
 else if (fields) names.push("Handwritten fields", "Automatic fields");
@@ -61,9 +64,10 @@ const orders = ["forward", "reverse"];
 const fixtures = ["ASCII", "Supplementary", "Canada JSON", "Twitter JSON", "Chinese HTML"];
 if (decodeOnly || scalar || hybrid || leading) fixtures.push("after-ascii", "after-bmp", "repeated-runs");
 if (bmp || swarBmp) fixtures.push("Three-byte BMP");
+if (bmpStores) fixtures.push("Three-byte after short ASCII");
 if (swarBmpEntry) fixtures.push("Three-byte after ASCII");
 if (swarBmpHeading) fixtures.push("Three-byte after short ASCII");
-if (encodeMasks || fields || probes || highMasks || two || swarBmp) fixtures.push("Mixed BMP widths");
+if (encodeMasks || fields || probes || highMasks || two || swarBmp || bmpStores) fixtures.push("Mixed BMP widths");
 if (two) fixtures.push("Two-byte text", "Two-byte after ASCII", "Russian HTML");
 const directions = decodeOnly ? ["UTF-8 to UTF-16"] : encodeOnly ? ["UTF-16 to UTF-8"] : ["UTF-8 to UTF-16", "UTF-16 to UTF-8"];
 function read(engine, order) {
@@ -80,8 +84,8 @@ function read(engine, order) {
   if (hybrid) assert.ok(rows.every(row => row.profile === "encode-hybrid" && /^[0-9a-f]{64}$/.test(row.hybridSha256) &&
     /^[0-9a-f]{64}$/.test(row.hybridMultiplySha256)));
   if (bmp) assert.ok(rows.every(row =>
-    row.profile === (two ? two.name : highMasks ? "encode-high-masks" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
-      row.bmpSha256?.length === (two ? two.modes.length : bmpGroups ? 8 : encodeMasks ? 5 : 2)));
+    row.profile === (bmpStores ? "encode-bmp-stores" : two ? two.name : highMasks ? "encode-high-masks" : probes ? "encode-probes" : fields ? "encode-fields" : bmpGroups ? "encode-bmp-groups" : encodeMasks ? "encode-masks" : "encode-bmp") &&
+      row.bmpSha256?.length === (bmpStores ? bmpStoreProfiles.length : two ? two.modes.length : bmpGroups ? 8 : encodeMasks ? 5 : 2)));
   return rows;
 }
 const median = values => {
@@ -92,9 +96,10 @@ const median = values => {
 const fixturesByDirection = new Map();
 for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
   const data = orders.map(order => read(engine, order));
-  if (fullMasks || swarBmp || hybrid || two || probes || highMasks || leading) {
+  if (fullMasks || swarBmp || hybrid || two || probes || highMasks || leading || bmpStores) {
     const modules = process.env.UTF_WASM_DIR ?? "build/utf-as-v-simdutf";
-    const files = fullMasks ? { stockSha256: "full-mask-stock", optimizedSha256: `full-mask-0-${engine}`,
+    const files = bmpStores ? { stockSha256: "stock", optimizedSha256: `bmp-store-control-${engine}` } :
+      fullMasks ? { stockSha256: "full-mask-stock", optimizedSha256: `full-mask-0-${engine}`,
       fullMaskSha256: `full-mask-1-${engine}` } : swarBmp ? { stockSha256: "stock", optimizedSha256: "scalar-control", packedSwarSha256: "scalar-packed",
       packedBmpSha256: "scalar-bmp", ...(swarBmpEntry && { packedBmpEntrySha256: "scalar-bmp-entry" }),
       ...(swarBmpHeading && { packedBmpHeadingSha256: "scalar-bmp-heading" }) } :
@@ -110,6 +115,11 @@ for (const [engine, runtime] of [["v8", "V8"], ["jsc", "JavaScriptCore"]]) {
       const family = two ? "encode-two" : highMasks ? "encode-high" : "encode-probes";
       const hashes = (two ? two.modes : highMasks ? ["compare", "shift"] : ["lazy", "reuse"]).map(mode => createHash("sha256")
         .update(readFileSync(join(modules, `${family}-${mode}-${engine}.wasm`))).digest("hex"));
+      for (const rows of data) for (const row of rows) assert.deepEqual(row.bmpSha256, hashes);
+    }
+    if (bmpStores) {
+      const hashes = bmpStoreProfiles.map(([, width, mode]) => createHash("sha256")
+        .update(readFileSync(join(modules, bmpStoreFile(width, mode, engine) + ".wasm"))).digest("hex"));
       for (const rows of data) for (const row of rows) assert.deepEqual(row.bmpSha256, hashes);
     }
     if (leading) {
