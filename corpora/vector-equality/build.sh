@@ -34,7 +34,16 @@ case "${1:-}" in
   set -- "$out/plain.wasm" "$out/native-auto.wasm" "$out/swar-auto.wasm" "$out/$reference.wasm"
   for schedule in $schedules; do set -- "$@" "$out/$schedule.wasm"; done
   node corpora/check.mjs "$@"
-  if [ "$suite" = sampled-adaptive ]; then node corpora/vector-equality/check-sampled-ranges.mjs "$out"; fi
+  if [ "$suite" = sampled-adaptive ]; then
+    node corpora/vector-equality/check-sampled-ranges.mjs "$out"
+    if [ "$target" = arm64 ]; then
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
+        --config none --enable simd -O3 --use HAND=0 --exportRuntime --transform ./transform -o "$out/selected.wasm"
+      selected=shuffle4
+      if [ "$engine" = wago ]; then selected=field-adaptive; fi
+      cmp "$out/$selected.wasm" "$out/selected.wasm"
+    fi
+  fi
   exit
   ;;
   --sampled-mixed)
@@ -76,15 +85,19 @@ NODE
   out="$out/$suite-$target-$engine"
   mkdir -p "$out"
   for profile in plain control auto native-auto hand; do
-    simd=--disable; sampled=0; hand=0
+    simd=--disable; sampled=0; hand=0; nativeCount=0
     set -- --transform ./transform
     case "$profile" in
       plain) simd=--enable; set -- ;;
       auto) sampled=1 ;;
-      native-auto) simd=--enable; sampled=1 ;;
+      native-auto)
+        simd=--enable; sampled=1
+        if [ "$target" = arm64 ]; then nativeCount=narrow4; fi
+        ;;
       hand) hand=1; set -- ;;
     esac
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_FULL_MASKS=1 AS_SIMD_WHOLE_EQUALITY=1 \
+      AS_SIMD_NATIVE_RECORD_COUNT="$nativeCount" \
       AS_SIMD_CROSS_WIDTH_EQUALITY="$sampled" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
       --config none "$simd" simd -O3 --use HAND="$hand" --exportRuntime "$@" \
       -o "$out/$profile.wasm" -t "$out/$profile.wat"
@@ -104,9 +117,6 @@ for (const kernel of ["alpha", "depth", "timestamp", "codeUnitPage"]) {
 NODE
   fi
   if [ "$target" = arm64 ]; then
-    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
-      --config none --enable simd -O3 --use HAND=0 --exportRuntime --transform ./transform -o "$out/native-selected.wasm"
-    cmp "$out/native-auto.wasm" "$out/native-selected.wasm"
     if [ "$suite" = sampled-helpers ]; then
       AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
         --config none --disable simd -O3 --use HAND=0 --exportRuntime --transform ./transform -o "$out/selected.wasm"

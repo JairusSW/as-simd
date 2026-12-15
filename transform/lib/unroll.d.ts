@@ -24,6 +24,7 @@ export declare class VectorLoopUnroller {
     private readonly outlineTail;
     private readonly recordCount?;
     private readonly mixedRecordRange?;
+    private readonly shuffleSampledRecords;
     private readonly deltaCount?;
     private readonly resultPipeline;
     private readonly resultPipelineFallbacks;

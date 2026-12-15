@@ -2,7 +2,7 @@ import { deferHorizontalSum, sumPackedByteLanes } from "./horizontal-sum.js";
 import { deferHorizontalExtrema } from "./horizontal-extrema.js";
 import { widenWordPermutation } from "./word-permutation.js";
 import { affineBatchSize, batchMaskCounts } from "./batched-counts.js";
-import { simdTarget } from "./target.js";
+import { sampledEqualityEnabled, simdTarget } from "./target.js";
 import { commonBytePredicates } from "./loop-constants.js";
 import b from "assemblyscript/binaryen";
 import { preserveFunctions } from "./no-inline.js";
@@ -466,6 +466,7 @@ export class VectorLoopUnroller {
     outlineTail;
     recordCount;
     mixedRecordRange;
+    shuffleSampledRecords;
     deltaCount;
     resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
     resultPipelineFallbacks = new Set();
@@ -475,7 +476,11 @@ export class VectorLoopUnroller {
         this.boxWindow = boxWindow;
         const engine = process.env["AS_SIMD_ENGINE"];
         const arm64 = simdTarget() === "arm64";
-        const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
+        const recordCountSetting = process.env["AS_SIMD_NATIVE_RECORD_COUNT"];
+        const sampledRecords = recordCountSetting === undefined && arm64 && sampledEqualityEnabled(speedBuild);
+        const recordCount = recordCountSetting ?? (sampledRecords && engine === "wago" ? "field-adaptive" :
+            speedBuild && arm64 ? "narrow4" : "");
+        this.shuffleSampledRecords = sampledRecords && (engine === "v8" || engine === "jsc");
         if (recordCount === "field-adaptive") {
             this.recordCount = "narrow4";
             this.mixedRecordRange = { minimum: 4096, maximum: engine === "wago" ? undefined : 8192 };
@@ -728,6 +733,11 @@ export class VectorLoopUnroller {
         }
         if (this.speedBuild && header && grouped && !tail && this.recordCount) {
             const label = loop.name + "-as-simd-native-record-count";
+            if (this.shuffleSampledRecords) {
+                const packed = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, "shuffle4");
+                if (packed)
+                    return this.module.block(null, [packed, expr]);
+            }
             const mixed = this.mixedRecordRange && batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label + "-mixed", "mixed8", this.mixedRecordRange);
             const fast = batchNativeRecordCount(this.module, func, body, counterIndex, savedIndex, label, this.recordCount);
             if (mixed || fast)
