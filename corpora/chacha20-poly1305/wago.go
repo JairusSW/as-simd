@@ -99,6 +99,9 @@ func main() {
 	if len(os.Args) == 6 && os.Args[5] == "groups-x64" {
 		profiles = []string{"stock", "simd4", "words4", "auto-both", "aead-serial", "groups-legacy", "groups-split", "groups-pair", "groups-row2"}
 	}
+	if len(os.Args) == 6 && os.Args[5] == "groups-x64-tuned" {
+		profiles = []string{"stock", "simd4", "aead-serial", "groups-split", "groups-row2", "groups-selected"}
+	}
 	if len(os.Args) == 6 && os.Args[5] == "groups-tuned" {
 		profiles = []string{"groups-legacy", "groups-selected"}
 	}

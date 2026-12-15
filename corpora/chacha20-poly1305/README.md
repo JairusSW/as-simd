@@ -355,6 +355,14 @@ include the 128-byte and 256-byte cipher boundaries, all 256 AEAD tail
 lengths, segmented messages, staging buffers, and writes before a
 counter-overflow trap.
 
+The AMD64 speed profiles enable packed Poly1305 and the two-block
+cipher tail automatically. With SIMD and bulk memory enabled, V8 and
+Wago use split four-block rounds for the fused groups. JavaScriptCore
+uses the two-block row layout. The AMD64 comparison uses Wago revision
+`40aa8e2f4d6be40040bc2dca142cf85482c389a0`. Set
+`AS_SIMD_CHACHA20_STREAM=0` and `AS_SIMD_POLY1305_WORDS=0` to restore the
+prior AMD64 profile.
+
 ```sh
 revision=40aa8e2f4d6be40040bc2dca142cf85482c389a0
 atock -t build -- sh -eu -c '
@@ -376,3 +384,7 @@ atock -a codex -t bench -d 'as-simd: AMD64 ChaCha20-Poly1305 group schedules' -e
 node corpora/chacha20-poly1305/report.mjs x64 build/aead-results \
   40aa8e2f4d6be40040bc2dca142cf85482c389a0 groups-x64
 ```
+
+Use `groups-x64-tuned` for the build, measurement, and report to confirm
+the defaults. The build checks that each default matches the explicit
+schedule byte for byte.

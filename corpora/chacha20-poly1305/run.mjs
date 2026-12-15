@@ -126,7 +126,7 @@ if (mode === "check") {
     }
   }
   for (const length of [0, 127, 128, 129, 191, 192, 193, 255, 256, 257, 319, 320, 321, 512, 513]) {
-    for (const counter of [0, 0x7fffffff, 0xfffffffa, 0xfffffffb, 0xfffffffc, 0xffffffff]) {
+    for (const counter of [0, 0x7fffffff, 0xfffffffa, 0xfffffffb, 0xfffffffc, 0xfffffffd, 0xfffffffe, 0xffffffff]) {
       const results = variants.map(v => {
         const value = data(16, 17);
         value.writeUInt32LE(counter);
