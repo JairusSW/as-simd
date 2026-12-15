@@ -7,7 +7,8 @@ const x64Pipeline = suite === "quarter-x64-pipeline";
 const pipeline = suite === "quarter-pipeline" || x64Pipeline;
 const v8Tile = suite === "quarter-v8-tile";
 const quarter = suite === "quarter-swar" || pipeline || v8Tile;
-const boxQualified = suite === "box-rolling-qualified";
+const boxX64 = suite === "box-rolling-x64";
+const boxQualified = suite === "box-rolling-qualified" || boxX64;
 const boxRolling = suite === "box-rolling" || boxQualified;
 const phase = v8Tile || x64Pipeline || boxRolling ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : 0;
 assert.ok(Number.isInteger(phase) && phase >= 0 && phase < 64);
@@ -29,6 +30,7 @@ const profiles = v8Tile ? ["plain", "native", "selected"] :
   ["plain", "native", "polyfill", "control", "hand", "auto"];
 if (quarter && !pipeline && !v8Tile) profiles.push("multiply");
 if (x64Pipeline) profiles.push("previous");
+if (boxX64) profiles.push("baseline");
 const kernels = box ? ["boxBlur8", "boxBlur16"] : quarter ? ["lumaBlendQuarter", "lumaBlendQuarter16"] :
   ["pcmMix", "pcmSubtractClipped", "overlayLuma", "subtractLuma"];
 const pairs = v8Tile ? [["plain-selected", "plain", "selected"], ["native-selected", "native", "selected"]] :
@@ -44,6 +46,8 @@ const pairs = v8Tile ? [["plain-selected", "plain", "selected"], ["native-select
 ];
 if (x64Pipeline) pairs.push(["previous", "previous", "native"], ["plain-tile", "plain", "simd"],
   ["previous-tile", "previous", "simd"]);
+if (boxX64) pairs.push(["baseline-auto", "baseline", "auto"], ["baseline-roll2", "baseline", "roll2"],
+  ["baseline-roll4", "baseline", "roll4"], ["plain-roll2", "plain", "roll2"], ["simd-roll2", "simd", "roll2"]);
 const orders = ["forward", "reverse"];
 const sizes = x64Pipeline || boxQualified ? [1024, 65536, 1048576] : [65536, 1048576];
 const read = (name, order, size) =>

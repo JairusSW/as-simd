@@ -617,3 +617,38 @@ atock -t bench -d 'as-simd: rolling four-tap windows' -e 30m -- sh -eu -c '
   done
 '
 ```
+
+### Ryzen four-tap comparison
+
+The AMD64 suite pairs both tile widths against the untransformed
+source, handwritten SIMD, and the previous as-simd default. It also
+compares both tiles with the narrower arithmetic rewrite on its own.
+The capture uses 1 KiB, 64 KiB, and 1 MiB per input row, with aligned
+buffers and with a one-byte offset. Wago rotates all six modules.
+
+```sh
+export AS_SIMD_BOX_ROLLING=1 AS_SIMD_BOX_QUALIFY=1 AS_SIMD_BOX_ROOT=build/box-ryzen
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  sh corpora/widened-arithmetic/box-average.sh x64 build
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+    sh corpora/json-as/digit-runs/build-wago.sh build/box-ryzen-wago
+'
+```
+
+Stage the modules, payload, and harness on the AMD64 host, and place
+the Linux runner at `./wago` in the benchmark directory. Submit the
+capture from a working directory that exists on both machines.
+
+```sh
+atock --on remote -bg -t bench -d 'as-simd: Ryzen four-tap filters' -e 30m -- sh -eu -c '
+  cd "$1"
+  export AS_SIMD_BOX_ROLLING=1 AS_SIMD_BOX_QUALIFY=1 AS_SIMD_BOX_ROOT=build/box-ryzen
+  for phase in 0 1; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    sh corpora/widened-arithmetic/box-average.sh x64 measure build/twitter.min.json ./wago
+    out="$AS_SIMD_BOX_ROOT/results/x64/phase-$phase"
+    node corpora/saturating-mix/word-widened-mix-report.mjs x64 build/twitter.min.json "$out" box-rolling-x64 > "$out/summary.jsonl"
+  done
+' sh "$REMOTE_BENCH_DIR"
+```

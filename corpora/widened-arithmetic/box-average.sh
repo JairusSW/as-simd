@@ -9,6 +9,11 @@ minimum=64
 if [ "$qualify" = 1 ]; then minimum=4096; fi
 suite=box-average
 if [ "$rolling" = 1 ]; then suite=box-rolling; fi
+x64rolling=0
+if [ "$arch:$rolling" = x64:1 ]; then
+  x64rolling=1
+  suite=box-rolling-x64
+fi
 root=${AS_SIMD_BOX_ROOT:-build/$suite}
 case "$action" in
   build)
@@ -17,6 +22,7 @@ case "$action" in
       mkdir -p "$dir"
       modes="plain simd word mixed control auto"
       if [ "$rolling" = 1 ]; then modes="plain simd auto roll2 roll4"; fi
+      if [ "$x64rolling" = 1 ]; then modes="$modes baseline"; fi
       for mode in $modes; do
         feature=--enable
         fold=0
@@ -27,7 +33,7 @@ case "$action" in
           simd) schedule=1 ;;
           word) schedule=2; feature=--disable ;;
           mixed) schedule=3 ;;
-          control) schedule=0; set -- --transform ./transform ;;
+          control|baseline) schedule=0; set -- --transform ./transform ;;
           auto) schedule=0; fold=1; set -- --transform ./transform ;;
           roll2|roll4) schedule=0; fold=1; window=${mode#roll}; set -- --transform ./transform ;;
         esac
@@ -60,6 +66,7 @@ JS
               -O3 --exportRuntime --use BOX_SCHEDULE=0 --transform ./transform -o "$dir/default.wasm"
             selected=auto
             if [ "$arch" = arm64 ] && [ "$engine" != jsc ]; then selected=roll4; fi
+            if [ "$x64rolling" = 1 ]; then selected=baseline; fi
             cmp "$dir/default.wasm" "$dir/$selected.wasm"
           )
         fi
@@ -104,6 +111,9 @@ JS
           dir="$root/$arch/$engine"
           profiles="simd word mixed control auto"
           if [ "$rolling" = 1 ]; then profiles="plain-auto roll2 roll4 simd-roll4 plain-roll4"; fi
+          if [ "$x64rolling" = 1 ]; then
+            profiles="$profiles baseline-auto baseline-roll2 baseline-roll4 plain-roll2 simd-roll2"
+          fi
           for profile in $profiles; do
             set -- plain "$profile"
             case "$profile" in
@@ -112,6 +122,9 @@ JS
               roll2|roll4) set -- auto "$profile" ;;
               simd-roll4) set -- simd roll4 ;;
               plain-roll4) set -- plain roll4 ;;
+              baseline-auto|baseline-roll2|baseline-roll4) set -- baseline "${profile#baseline-}" ;;
+              plain-roll2) set -- plain roll2 ;;
+              simd-roll2) set -- simd roll2 ;;
             esac
             if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
             "$runtime" corpora/applications/run.mjs "$dir/$1.wasm" "$dir/$2.wasm" "$input" "$size" 33554432 \
