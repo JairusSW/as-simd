@@ -15,7 +15,8 @@ type WordStream = {
   aliases: ReadonlyMap<string, Expression>;
 };
 type IndexedWordStream = Omit<WordStream, "loop" | "cursors" | "aliases"> & {
-  loop: ForStatement; index: string; first: string | undefined; pointer: (expr: Expression) => string | undefined;
+  loop: ForStatement; index: string; first: string | undefined; type: "i32" | "u32";
+  pointer: (expr: Expression) => string | undefined;
   locals: readonly { name: string; initializer: Expression; statement: VariableStatement }[];
 };
 export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
@@ -141,7 +142,7 @@ export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false,
       return undefined;
     };
     const dst = pointer(call.args[0]);
-    if (dst) result.push({ loop, index: form.i, first: form.first, call, dst, blocks: form.blocks, pointer, locals });
+    if (dst) result.push({ loop, index: form.i, first: form.first, type: form.type, call, dst, blocks: form.blocks, pointer, locals });
   }
   return result;
 }
@@ -179,15 +180,22 @@ export function indexedWordLocals({ call, locals }: IndexedWordStream): ((expr: 
   };
 }
 
-export function wordIndexedSetup({ loop, index, dst, blocks }: IndexedWordStream, sources: readonly string[],
+export function wordRangeCount(first: string | undefined, end: string): string {
+  // Compare using the original index type before taking the unsigned distance.
+  return first === undefined ? end : `(${first} < ${end} ? u32(${end}) - u32(${first}) : 0)`;
+}
+
+export function wordIndexedSetup({ loop, index, dst, blocks, first, type }: IndexedWordStream, sources: readonly string[],
   helper: string, statement: (text: string) => Statement, ordered?: string): WordStreamSetup {
-  const args = [dst, ...sources, blocks].join(", ");
+  const start = first === undefined ? "" : ` + (usize(${first}) << 4)`;
+  const args = [[dst, ...sources].map(pointer => pointer + start).join(", "), wordRangeCount(first, blocks)].join(", ");
   if (ordered) {
     const setup = statement(`if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else ${ordered}(${args});`) as IfStatement;
     setup.ifTrue = loop;
     return { loop, setup, replace: true };
   }
-  const setup = statement(`for (let ${index}: u32 = ${helper}(${args});
+  const resume = first === undefined ? `${helper}(${args})` : `${type}(u32(${first}) + ${helper}(${args}))`;
+  const setup = statement(`for (let ${index}: ${type} = ${resume};
     ${index} < ${blocks}; ++${index}) {}`) as ForStatement;
   setup.body = loop.body;
   return { loop, setup, replace: true };

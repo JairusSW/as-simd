@@ -10,6 +10,7 @@ case "$ordered" in
   1) root="$root/ordered" ;;
   locals) root="$root/locals"; fixture=swar-locals; ordered=1 ;;
   multi) root="$root/multi"; fixture=native-locals; ordered=1; namedMulti=1 ;;
+  ranges) root="$root/ranges"; fixture=native-ranges; ordered=1; namedMulti=1 ;;
   0) ;;
   *) exit 2 ;;
 esac
@@ -34,6 +35,7 @@ for engine in v8 jsc wago; do
       control)
         indexed="$ordered"
         if [ "$fixture" = swar-locals ]; then indexed=0; fi
+        if [ "$fixture" = native-ranges ]; then indexed=0; fi
         if [ "$namedMulti" = 1 ]; then tail=1; fi
         ;;
       auto) indexed=1; tail="$ordered" ;;
@@ -71,4 +73,16 @@ for engine in v8 jsc wago; do
     if [ "$arch" = arm64 ]; then cmp "$out/auto.wasm" "$out/default.wasm"; fi
   fi
   node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered" "$arch" "$fixture"
+  if [ "$fixture" = native-ranges ]; then
+    source=corpora/word-indexed/native-range-kernels.ts
+    node_modules/.bin/asc "$source" --config none --enable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
+      -O3 -o "$out/range-plain.wasm"
+    for tail in 0 1; do
+      AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_WORD_INDEXED_STREAMS=1 AS_SIMD_WORD_INDEXED_TAIL="$tail" \
+        node_modules/.bin/asc "$source" --config none --disable simd --runtime stub --initialMemory 8 --maximumMemory 8 \
+          -O3 --transform ./transform -o "$out/range-swar-$tail.wasm"
+      wasm-tools validate --features all,-simd,-relaxed-simd "$out/range-swar-$tail.wasm"
+      node corpora/word-indexed/check-ranges.mjs "$out/range-plain.wasm" "$out/range-swar-$tail.wasm"
+    done
+  fi
 done

@@ -4,7 +4,7 @@ import {
   ParenthesizedExpression, PropertyAccessExpression, Source, Statement, Token, UnaryPrefixExpression, WhileStatement,
 } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
-import { wordIndexedStreams } from "./word-stream-loop.js";
+import { wordIndexedStreams, wordRangeCount } from "./word-stream-loop.js";
 
 const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
 const reserved = new Set(["v128", "u32", "usize", ...lanes]);
@@ -114,9 +114,7 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       const bases = new Set([dst, ...reads.map(({ base }) => base)]);
       const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
       const count = `${prefix}Remaining`;
-      // The unsigned distance is exact once the original signed or unsigned
-      // comparison passes, including a signed range that crosses zero.
-      const remaining = first === undefined ? blocks : `${first} < ${blocks} ? u32(${blocks}) - u32(${first}) : 0`;
+      const remaining = wordRangeCount(first, blocks);
       const displacement = first === undefined ? "" : ` + (usize(${first}) << 4)`;
       const setup = statement(`{
         let ${count} = ${remaining};

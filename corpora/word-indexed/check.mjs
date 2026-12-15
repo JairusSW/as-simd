@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 const [dir, engine, ordered, arch = "arm64", fixture = "native"] = process.argv.slice(2);
 const native = engine === "native";
-const multi = !native && fixture === "native-locals";
+const multi = !native && (fixture === "native-locals" || fixture === "native-ranges");
 const profiles = ["plain", "control", "auto", "default"];
 const modules = profiles.map(profile => ({ profile,
   wasm: new WebAssembly.Module(readFileSync(`${dir}/${profile}.wasm`)) }));
@@ -83,7 +83,7 @@ if (native) {
 if (engine && !native) {
   function allocates(profile, name) {
     const text = readFileSync(`${dir}/${profile}.wat`, "utf8");
-    const source = fixture === "swar-locals" || multi ? "native-locals" : "index";
+    const source = fixture === "native-ranges" ? fixture : fixture === "swar-locals" || multi ? "native-locals" : "index";
     const body = text.split(/^ \(func /m).find(part => part.startsWith(`$corpora/word-indexed/${source}/${name} `));
     assert.ok(body, `${profile}/${name} must have a compiled body`);
     return /call \$[^\s]*\/__new\b/.test(body);

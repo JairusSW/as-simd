@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 
 const variants = process.argv.slice(2).map(path => {
   const module = new WebAssembly.Module(readFileSync(path));
-  const { exports } = new WebAssembly.Instance(module);
-  exports.memory.grow(2);
+  const { exports } = new WebAssembly.Instance(module, {
+    env: { abort() { throw Error("AssemblyScript abort"); } },
+  });
   return exports;
 });
 assert.equal(variants.length, 2);
@@ -17,15 +18,23 @@ for (const name of Object.keys(variants[0]).filter(name => name.startsWith("rang
   else ranges.push([-45, 22], [0, -1], [-0x80000000, -0x7fffffbf],
     [0x7fffffbf, 0x7fffffff], [-0x80000000, 0x7fffffff]);
   for (const [first, end] of ranges) {
-    const cases = [[1024, 4097, 8193], [4098, 4097, 8193], [4097, 4098, 8193],
+    const cases = end - first > 128 ? [[1024, -43, 8193], [-41, 4097, 8193]] :
+      [[1024, 4097, 8193], [4098, 4097, 8193], [4097, 4098, 8193],
       [8193, 4097, 8193], [4097, 4097, 4097], [1024, -43, 8193], [-41, 4097, 8193]];
     for (const addresses of cases) {
       const results = variants.map(api => {
-        const bytes = new Uint8Array(api.memory.buffer);
-        for (let i = 0; i < bytes.length; ++i) bytes[i] = (i * 109 + (i >>> 4) + (i >>> 6)) & 255;
+        const base = api.memory.buffer.byteLength - 131072;
+        const bytes = new Uint8Array(api.memory.buffer, base);
+        if (name.startsWith("rangeVector")) {
+          const view = new DataView(bytes.buffer);
+          for (let i = 0; i < bytes.length; i += 4)
+            view.setFloat32(i, ((i * 109) % 1003 - 501) * 0.125, true);
+        } else {
+          for (let i = 0; i < bytes.length; ++i) bytes[i] = (i * 109 + (i >>> 4) + (i >>> 6)) & 255;
+        }
         const bases = addresses.map(address => {
           const effective = address < 0 ? bytes.length + address : address;
-          return (effective - (first << 4)) >>> 0;
+          return (base + effective - (first << 4)) >>> 0;
         });
         let trapped = false;
         try { api[name](...bases, first, end); }

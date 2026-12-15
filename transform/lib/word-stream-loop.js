@@ -149,7 +149,7 @@ export function wordIndexedStreams(fn, allowLocals = false, allowRange = false) 
         };
         const dst = pointer(call.args[0]);
         if (dst)
-            result.push({ loop, index: form.i, first: form.first, call, dst, blocks: form.blocks, pointer, locals });
+            result.push({ loop, index: form.i, first: form.first, type: form.type, call, dst, blocks: form.blocks, pointer, locals });
     }
     return result;
 }
@@ -193,14 +193,19 @@ export function indexedWordLocals({ call, locals }) {
         }
     };
 }
-export function wordIndexedSetup({ loop, index, dst, blocks }, sources, helper, statement, ordered) {
-    const args = [dst, ...sources, blocks].join(", ");
+export function wordRangeCount(first, end) {
+    return first === undefined ? end : `(${first} < ${end} ? u32(${end}) - u32(${first}) : 0)`;
+}
+export function wordIndexedSetup({ loop, index, dst, blocks, first, type }, sources, helper, statement, ordered) {
+    const start = first === undefined ? "" : ` + (usize(${first}) << 4)`;
+    const args = [[dst, ...sources].map(pointer => pointer + start).join(", "), wordRangeCount(first, blocks)].join(", ");
     if (ordered) {
         const setup = statement(`if (ASC_FEATURE_THREADS || sizeof<usize>() != 4) {} else ${ordered}(${args});`);
         setup.ifTrue = loop;
         return { loop, setup, replace: true };
     }
-    const setup = statement(`for (let ${index}: u32 = ${helper}(${args});
+    const resume = first === undefined ? `${helper}(${args})` : `${type}(u32(${first}) + ${helper}(${args}))`;
+    const setup = statement(`for (let ${index}: ${type} = ${resume};
     ${index} < ${blocks}; ++${index}) {}`);
     setup.body = loop.body;
     return { loop, setup, replace: true };

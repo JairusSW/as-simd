@@ -155,7 +155,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
     const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
     if (binaryWidth)
         loops.push(...wordStreamLoops(fn, 3));
-    for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true) : [])]) {
+    for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true, true) : [])]) {
         if (vector(stream.call) !== "store" || stream.call.typeArguments?.length)
             continue;
         const forLoop = "pointer" in stream ? stream : undefined;

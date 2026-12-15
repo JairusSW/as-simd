@@ -23,7 +23,7 @@ export declare function wordFor(loop: Statement, allowSingleStore?: boolean, all
     i: string;
     blocks: string;
     first: string | undefined;
-    type: string;
+    type: "i32" | "u32";
     statements: Statement[];
 } | undefined;
 type LaneCount = {

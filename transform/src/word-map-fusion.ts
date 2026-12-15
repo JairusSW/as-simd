@@ -67,7 +67,7 @@ export function wordFor(loop: Statement, allowSingleStore = false, allowRange = 
   const index = oneDeclaration(loop.initializer);
   if (!index || !(index.flags & CommonFlags.Let)) return;
   const first = allowRange ? name(index.initializer) : undefined;
-  const type = simpleType(index.type ?? undefined, "u32") ? "u32" :
+  const type: "u32" | "i32" | undefined = simpleType(index.type ?? undefined, "u32") ? "u32" :
     first && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
   if (!type || first === undefined && !literal(index.initializer, 0)) return;
   const i = index.name.text;

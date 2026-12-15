@@ -1,6 +1,6 @@
 import { BlockStatement, CallExpression, DeclarationStatement, FloatLiteralExpression, FunctionDeclaration, IdentifierExpression, ImportStatement, IntegerLiteralExpression, Node, ParameterNode, ParenthesizedExpression, PropertyAccessExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { walk } from "./source-tree.js";
-import { wordIndexedStreams } from "./word-stream-loop.js";
+import { wordIndexedStreams, wordRangeCount } from "./word-stream-loop.js";
 const lanes = new Set(["i8x16", "i16x8", "i32x4", "i64x2", "f32x4", "f64x2"]);
 const reserved = new Set(["v128", "u32", "usize", ...lanes]);
 const bitwise = new Set(["and", "andnot", "or", "xor", "not", "bitselect"]);
@@ -124,7 +124,7 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             const bases = new Set([dst, ...reads.map(({ base }) => base)]);
             const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
             const count = `${prefix}Remaining`;
-            const remaining = first === undefined ? blocks : `${first} < ${blocks} ? u32(${blocks}) - u32(${first}) : 0`;
+            const remaining = wordRangeCount(first, blocks);
             const displacement = first === undefined ? "" : ` + (usize(${first}) << 4)`;
             const setup = statement(`{
         let ${count} = ${remaining};
