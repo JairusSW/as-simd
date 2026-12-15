@@ -5,12 +5,15 @@ arch=${1:-arm64}
 root=build/word-indexed-stream
 ordered=${2:-0}
 fixture=index
+namedMulti=0
 case "$ordered" in
   1) root="$root/ordered" ;;
   locals) root="$root/locals"; fixture=swar-locals; ordered=1 ;;
+  multi) root="$root/multi"; fixture=native-locals; ordered=1; namedMulti=1 ;;
   0) ;;
   *) exit 2 ;;
 esac
+if [ "$namedMulti" = 1 ]; then unset AS_SIMD_WORD_INDEXED_MULTI; fi
 for engine in v8 jsc wago; do
   out="$root/$arch/$engine"
   mkdir -p "$out"
@@ -22,10 +25,16 @@ for engine in v8 jsc wago; do
     set -- --transform ./transform
     case "$profile" in
       plain) feature=--enable; set -- ;;
-      hand) source=corpora/word-indexed/hand.ts; feature=--enable; set -- ;;
+      hand)
+        source=corpora/word-indexed/hand.ts
+        if [ "$namedMulti" = 1 ]; then source=corpora/word-indexed/native-hand.ts; fi
+        feature=--enable
+        set --
+        ;;
       control)
         indexed="$ordered"
         if [ "$fixture" = swar-locals ]; then indexed=0; fi
+        if [ "$namedMulti" = 1 ]; then tail=1; fi
         ;;
       auto) indexed=1; tail="$ordered" ;;
       default) indexed=; tail= ;;
@@ -41,6 +50,9 @@ for engine in v8 jsc wago; do
     else
       unset AS_SIMD_WORD_INDEXED_TAIL
     fi
+    if [ "$namedMulti" = 1 ] && [ "$profile" = control ]; then
+      set -- env AS_SIMD_WORD_INDEXED_MULTI=0 "$@"
+    fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
       "$@" "$source" --config none "$feature" simd --exportRuntime -O3 \
       -o "$out/$profile.wasm" -t "$out/$profile.wat"
@@ -49,9 +61,13 @@ for engine in v8 jsc wago; do
   test "$(rg -c '^ *(block .*UnaryStream[0-9]+\||\(func .*UnaryStream[0-9]+ \(param)' "$out/auto.wat")" = 3
   test "$(rg -c '^ *(block .*FloatStream[0-9]+\||\(func .*FloatStream[0-9]+ \(param)' "$out/auto.wat")" = 2
   magnitude=2
-  if [ "$engine" = v8 ] || [ "$fixture" = swar-locals ]; then magnitude=3; fi
+  if [ "$engine" = v8 ] || [ "$fixture" != index ]; then magnitude=3; fi
   test "$(rg -c '^ *(block .*UnaryStream[0-9]+\||\(func .*UnaryStream[0-9]+ \(param)' "$out/default.wat")" = "$magnitude"
   test "$(rg -c '^ *(block .*FloatStream[0-9]+\||\(func .*FloatStream[0-9]+ \(param)' "$out/default.wat")" = 2
   if [ "$fixture" = swar-locals ] && [ "$arch" = arm64 ]; then cmp "$out/auto.wasm" "$out/default.wasm"; fi
+  if [ "$namedMulti" = 1 ]; then
+    test "$(rg -c '^ *(block .*MultiWordStream[0-9]+\||\(func .*MultiWordStream[0-9]+ \(param)' "$out/auto.wat")" = 3
+    if rg -q 'MultiWordStream[0-9]+' "$out/control.wat"; then exit 1; fi
+  fi
   node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered" "$arch" "$fixture"
 done

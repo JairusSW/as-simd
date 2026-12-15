@@ -1,6 +1,7 @@
 import { CallExpression, IntegerLiteralExpression, UnaryPrefixExpression, } from "assemblyscript/dist/assemblyscript.js";
 import { indexedWordLocals, wordIndexedSetup, wordIndexedStreams, wordStreamLoops, wordStreamName, wordStreamSetup, } from "./word-stream-loop.js";
 import { floatStreamLiteral, floatStreamMap } from "./word-float-stream.js";
+import { indexedMultiWordMap } from "./word-multi-stream.js";
 function integer(expr) {
     if (expr instanceof IntegerLiteralExpression)
         return i64_to_f64(expr.value);
@@ -148,6 +149,8 @@ function emitScale(prefix, apply, { shift, sign }, width) {
 export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, vector, lane, resolveHelper, definitions, statement) {
     const result = [];
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
+    const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
+    const tryMulti = multiSetting === "1" || multiSetting === undefined && indexed === "all";
     const loops = wordWidth || floatWidth ? wordStreamLoops(fn, 2) : [];
     if (binaryWidth)
         loops.push(...wordStreamLoops(fn, 3));
@@ -162,8 +165,10 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         const expr = resolve(stream.call.args[1]);
         if (!(expr instanceof CallExpression))
             continue;
+        const pointer = forLoop?.pointer ?? wordStreamName;
+        const multi = forLoop && wordWidth && tryMulti ? indexedMultiWordMap(expr, prefix, vector, lane, pointer, resolve) : undefined;
         const method = forLoop ? lane(expr) : undefined;
-        if (forLoop && indexed !== "all") {
+        if (forLoop && indexed !== "all" && !multi) {
             const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
             const magnitude = (indexed === "v8" || named) && method === "abs<i16>";
             const floatMap = (method === "add<f32>" || method === "mul<f32>") &&
@@ -171,11 +176,10 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
             if (!byteMap && !magnitude && !floatMap)
                 continue;
         }
-        const pointer = forLoop?.pointer ?? wordStreamName;
-        const binary = binaryWidth && (forLoop ? indexed === "all" && !named :
+        const binary = !multi && binaryWidth && (forLoop ? indexed === "all" && !named :
             "cursors" in stream && stream.cursors.length !== 2)
             ? floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer) : undefined;
-        const single = !binary && (forLoop || "cursors" in stream && stream.cursors.length === 2);
+        const single = !multi && !binary && (forLoop || "cursors" in stream && stream.cursors.length === 2);
         if (binary && binaryPreset) {
             const ops = binary.operations;
             const pseudoBounds = binary.type === "f32" && ops.length === 2 && ops.includes("pmin") && ops.includes("pmax");
@@ -185,14 +189,15 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         }
         const float = single && floatWidth ? floatMap(expr, vector, lane, pointer, resolve) : undefined;
         const unary = float ?? (single && wordWidth ? unaryMap(expr, prefix, vector, lane, pointer, resolve) : undefined);
-        const sources = binary?.sources ?? (unary ? [unary.src] : []);
-        if (!sources.length || sources.some(src => src === stream.dst || "cursors" in stream && !stream.cursors.includes(src)))
+        const sources = multi?.sources ?? binary?.sources ?? (unary ? [unary.src] : []);
+        if (!sources.length || sources.some(src => (!multi && src === stream.dst) ||
+            "cursors" in stream && !stream.cursors.includes(src)))
             continue;
         const width = binary ? binaryWidth : float ? floatWidth : wordWidth;
         const type = binary?.type ?? float?.type ?? "u64";
         const stride = type === "f32" ? 4 : 8;
-        const name = `${prefix}${binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
-        const params = binary ? ["src", "mix"] : ["src"];
+        const name = `${prefix}${multi ? "MultiWord" : binary ? "FloatBinary" : float ? "Float" : "Unary"}Stream${definitions.length}`;
+        const params = ["src", "mix", "mask"].slice(0, sources.length);
         const signature = `dst: usize, ${params.map(src => `${src}: usize`).join(", ")}, blocks: u32`;
         const packed = (binary ? pairBinaryMemory : pairFloatMemory) && type === "f32";
         const scale = float && scaleSchedule && float.packed?.shift
@@ -201,7 +206,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
         function emit(inputs, dst, bytes, backwards) {
             const computes = [];
             const stores = [];
-            const apply = (args, temp) => binary ? binary.emit(args, temp, computes) : unary.apply(args[0]);
+            const apply = (args, temp) => multi ? multi.emit(args) : binary ? binary.emit(args, temp, computes) : unary.apply(args[0]);
             for (let offset = 0; offset < bytes; offset += packed || sign ? 8 : stride) {
                 const lane = `${name}Lane${offset}`;
                 if (sign) {
@@ -222,7 +227,7 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
                 else {
                     const values = inputs.map((src, i) => {
                         const load = `load<${type}>(${src}, ${offset})`;
-                        if (!binary)
+                        if (!binary && !multi)
                             return load;
                         const local = `${lane}Input${i}`;
                         computes.push(`const ${local} = ${load};`);
@@ -282,9 +287,9 @@ export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemo
       }
     `);
         if ("pointer" in stream) {
-            const defaultTail = named || method === "add_sat<u8>" || method === "add<f32>" ||
+            const defaultTail = multi || named || method === "add_sat<u8>" || method === "add<f32>" ||
                 method === "gt<u8>" && indexed !== "jsc";
-            const ordered = indexedTail === "1" || indexedTail === undefined && indexed !== "all" && defaultTail
+            const ordered = indexedTail === "1" || indexedTail === undefined && (multi || indexed !== "all" && defaultTail)
                 ? `${name}Ordered` : undefined;
             if (ordered) {
                 const cursors = ["dst", ...params];

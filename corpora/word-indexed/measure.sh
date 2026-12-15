@@ -9,6 +9,7 @@ sizes='65536 1048576'
 case "${4:-0}" in
   1) root="$root/ordered"; sizes='128 1008 1048576' ;;
   locals) root="$root/locals"; sizes='128 65536 1048576' ;;
+  multi) root="$root/multi"; sizes='128 65536 1048576'; export AS_SIMD_INDEXED_NATIVE=1 ;;
   native|native-locals) root="$root/$4"; export AS_SIMD_INDEXED_NATIVE=1 ;;
 esac
 out="$root/results/$arch"

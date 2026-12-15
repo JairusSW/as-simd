@@ -859,7 +859,7 @@ export namespace FloatOps {
   return result;
 }
 
-@inline function splitSignedSaturationWord<T, Subtract>(a: u64, b: u64): u64 {
+@inline export function splitSignedSaturationWord<T, Subtract>(a: u64, b: u64): u64 {
   const top = laneTop<T>();
   const shift = sizeof<T>() * 8 - 1;
   const raw = isBoolean<Subtract>() ? (a | top) - (b & ~top) : (a & ~top) + (b & ~top);

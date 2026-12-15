@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 const [dir, engine, ordered, arch = "arm64", fixture = "native"] = process.argv.slice(2);
 const native = engine === "native";
+const multi = !native && fixture === "native-locals";
 const profiles = ["plain", "control", "auto", "default"];
 const modules = profiles.map(profile => ({ profile,
   wasm: new WebAssembly.Module(readFileSync(`${dir}/${profile}.wasm`)) }));
@@ -16,13 +17,13 @@ function instantiate({ wasm }, pages = 1) {
 }
 
 const names = ["pcmMagnitude", "lumaBrightness", "thresholdImage", "vectorGain", "vectorBias"];
-if (native) names.push("pcmMix", "bitmapDifference", "raidParity");
+if (native || multi) names.push("pcmMix", "bitmapDifference", "raidParity");
 for (const name of names) {
   const floating = name.startsWith("vector");
-  for (const blocks of [0, 1, 15, 16, 17, 31, 64, 67, ...(native ? [4096, 4097] : [])]) {
+  for (const blocks of [0, 1, 15, 16, 17, 31, 64, 67, ...(native || multi ? [4096, 4097] : [])]) {
     const large = blocks >= 4096;
     const cases = [[-3, "none"], [0, "none"], [1, "none"], [4097, "none"], [4097, "input"], [4097, "output"]];
-    if (native) cases.push([1, "second"], [-1, "second"], [4097, "second-input"]);
+    if (native || multi) cases.push([0, "second"], [1, "second"], [-1, "second"], [4097, "second-input"]);
     if (large) cases.push([196096, "none"]);
     for (const [offset, boundary] of cases) {
       const expected = modules.map(module => {
@@ -82,12 +83,12 @@ if (native) {
 if (engine && !native) {
   function allocates(profile, name) {
     const text = readFileSync(`${dir}/${profile}.wat`, "utf8");
-    const source = fixture === "swar-locals" ? "native-locals" : "index";
+    const source = fixture === "swar-locals" || multi ? "native-locals" : "index";
     const body = text.split(/^ \(func /m).find(part => part.startsWith(`$corpora/word-indexed/${source}/${name} `));
     assert.ok(body, `${profile}/${name} must have a compiled body`);
     return /call \$[^\s]*\/__new\b/.test(body);
   }
-  if (fixture === "swar-locals") {
+  if (fixture === "swar-locals" || multi) {
     for (const name of names) assert.equal(allocates("auto", name), false, `auto/${name} allocation`);
   } else {
     for (const name of ["lumaBrightness", "thresholdImage", "vectorBias"]) {
