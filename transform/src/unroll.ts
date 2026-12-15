@@ -549,7 +549,7 @@ export class VectorLoopUnroller {
     const fallback = this.rewriteLoop(expr, func);
     let result = fallback;
     if (alias) {
-      if (this.equalInputSchedule === "early" || useHelper) {
+      if (this.equalInputSchedule === "early" || alias.usesHelper) {
         const label = (b.getExpressionInfo(expr) as b.LoopInfo).name + "-as-simd-equal-exit";
         result = this.module.block(label, [
           this.module.if(alias.condition, this.module.block(null, [alias.fast, this.module.br(label)])),

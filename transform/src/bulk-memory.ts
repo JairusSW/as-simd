@@ -100,7 +100,7 @@ function equalInputBulkHelper(m: b.Module, kind: EqualInputBulkKind, helpers: Eq
 /** Replace eligible maps with a bulk operation when input pointers coincide. */
 export function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolean, bitwiseMaps: boolean,
   helpers?: EqualInputBulkHelpers):
-  { condition: number; fast: number } | undefined {
+  { condition: number; fast: number; usesHelper: boolean } | undefined {
   const loop = node<b.LoopInfo>(expr, b.LoopId);
   if (!loop || loop.type !== b.none || !m.hasMemory() ||
       !(m.getFeatures() & b.Features.BulkMemory) ||
@@ -245,7 +245,7 @@ export function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolea
     write = operation === "copy" ? copy(left!) : m.memory.fill(getPointer(dst), int(operation!), bytes());
   }
   const fast = m.block(null, [write, ...updates]);
-  return { condition, fast };
+  return { condition, fast, usesHelper: !!helpers && !ternary };
 }
 
 function recordScale(expr: number, index: number): boolean {

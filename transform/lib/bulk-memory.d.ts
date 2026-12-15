@@ -7,6 +7,7 @@ type EqualInputBulkHelpers = {
 export declare function bulkEqualInputLoop(m: b.Module, expr: number, binaryMaps: boolean, bitwiseMaps: boolean, helpers?: EqualInputBulkHelpers): {
     condition: number;
     fast: number;
+    usesHelper: boolean;
 } | undefined;
 export declare function bulkVectorMemory(m: b.Module, body: number[], strides: Map<number, number>, counter: number, originalLoop: number, range?: Pick<b.BinaryInfo, "op" | "left" | "right">, byteIndex?: boolean, pattern?: {
     func?: number;

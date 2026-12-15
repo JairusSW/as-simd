@@ -328,6 +328,28 @@ the equal-input gains with near-parity separate-input throughput.
 [Inlined samples](equal-native-layout-results/inlined-arm64.tar.gz) ·
 [Outlined samples](equal-native-layout-results/outlined-arm64.tar.gz).
 
+The full 24-program Wago cohort confirmed that the inlined layout
+changes only PCM residual, luma blend, and bitmap difference. At
+aligned 1 MiB, those three reached **37,395**, **37,757**, and
+**36,172 MiB/s**, or **1.69×**, **1.60×**, and **1.54×** plain SIMD.
+At 64 KiB with all buffers one byte off alignment, PCM residual ran
+at 0.70× the Wago default and the other two ran at 0.94×. The native
+layout remains opt-in. [Cohort timings and build manifest](equal-native-layout-results/cohort-arm64.tar.gz).
+
+```sh
+export AS_SIMD_COHORT_DIR=build/equal-native-cohort/arm64
+atock -t test -- node corpora/cohort/build-unary-pipeline.mjs alias-layout
+export AS_SIMD_COHORT_ALTERNATIVES=alias-layout-wago AS_SIMD_COHORT_ROUND_BYTES=8388608
+atock -t bench -d 'as-simd: native Wago alias layout cohort' -- sh -eu -c '
+  for phase in 0 1; do
+    export AS_SIMD_BUFFER_PHASE="$phase"
+    dir=build/equal-native-cohort/results/phase-$phase
+    sh corpora/cohort/measure.sh arm64 build/twitter.min.json "$dir" wago "$1"
+    node corpora/cohort/report.mjs arm64 build/twitter.min.json "$dir" wago > "$dir/summary.jsonl"
+  done
+' sh "$WAGO_STREAM_RUNNER"
+```
+
 ## Equal inputs in three-stream bitwise maps
 
 `AS_SIMD_BULK_EQUAL_BITWISE=1` at `-O3` checks the eight possible bit

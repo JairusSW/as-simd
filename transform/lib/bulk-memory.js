@@ -245,7 +245,7 @@ export function bulkEqualInputLoop(m, expr, binaryMaps, bitwiseMaps, helpers) {
         write = operation === "copy" ? copy(left) : m.memory.fill(getPointer(dst), int(operation), bytes());
     }
     const fast = m.block(null, [write, ...updates]);
-    return { condition, fast };
+    return { condition, fast, usesHelper: !!helpers && !ternary };
 }
 function recordScale(expr, index) {
     const op = node(expr, b.BinaryId);

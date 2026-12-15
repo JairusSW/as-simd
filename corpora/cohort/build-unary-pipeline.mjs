@@ -8,25 +8,28 @@ const out = process.env.AS_SIMD_COHORT_DIR ?? "build/unary-pipeline/arm64";
 const [suite = "sweep"] = process.argv.slice(2);
 assert.ok(["sweep", "selected", "peeled", "shifted", "shifted-selected", "shifted-binary", "shifted-binary-selected",
   "shifted-binary-late", "shifted-binary-peeled", "shifted-binary-peel-selected",
-  "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "parity-stream", "parity-stream-selected", "result-pipeline"].includes(suite));
+  "shifted-binary-peeled-js", "shifted-binary-peel-js-selected", "parity-stream", "parity-stream-selected",
+  "result-pipeline", "alias-layout"].includes(suite));
 const binaryPeelSelected = suite === "shifted-binary-peel-selected";
 const jsPeel = suite === "shifted-binary-peeled-js";
 const paritySelected = suite === "parity-stream-selected";
 const parityStream = suite.startsWith("parity-stream");
 const resultPipeline = suite === "result-pipeline";
+const aliasLayout = suite === "alias-layout";
+const useDefaults = resultPipeline || aliasLayout;
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AS_SIMD_")));
 const run = (command, args, settings = {}) => execFileSync(command, args, {
   env: { ...env, ...settings }, stdio: "inherit",
 });
 run(process.execPath, ["corpora/cohort/build.mjs", "arm64"], {
   AS_SIMD_COHORT_DIR: out,
-  ...(resultPipeline || parityStream || binaryPeelSelected || ["shifted-selected", "shifted-binary", "shifted-binary-selected", "shifted-binary-late",
+  ...(useDefaults || parityStream || binaryPeelSelected || ["shifted-selected", "shifted-binary", "shifted-binary-selected", "shifted-binary-late",
     "shifted-binary-peeled"].includes(suite)
     ? {} : { AS_SIMD_UNARY_SHIFTED_STREAM: "0" }),
-  ...(resultPipeline || parityStream || binaryPeelSelected || ["shifted-binary-selected", "shifted-binary-peeled"].includes(suite)
+  ...(useDefaults || parityStream || binaryPeelSelected || ["shifted-binary-selected", "shifted-binary-peeled"].includes(suite)
     ? {} : { AS_SIMD_BINARY_SHIFTED_STREAM: "0" }),
-  ...(resultPipeline || parityStream || binaryPeelSelected ? {} : { AS_SIMD_BINARY_PEEL: "0" }),
-  ...(resultPipeline || paritySelected ? {} : { AS_SIMD_TERNARY_PARITY_STREAM: "0" }),
+  ...(useDefaults || parityStream || binaryPeelSelected ? {} : { AS_SIMD_BINARY_PEEL: "0" }),
+  ...(useDefaults || paritySelected ? {} : { AS_SIMD_TERNARY_PARITY_STREAM: "0" }),
 });
 const manifestPath = `${out}/manifest.json`;
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -102,8 +105,15 @@ function peeledInterior(functions, name) {
 }
 
 const wat = file => readFileSync(file.replace(/\.wasm$/, ".wat"), "utf8").split(/^ \(func /m);
-const wagoControl = resultPipeline || suite.startsWith("shifted") || parityStream ? undefined : variant("wago", "0", "unary-control-wago");
-if (resultPipeline) {
+const wagoControl = useDefaults || suite.startsWith("shifted") || parityStream ? undefined : variant("wago", "0", "unary-control-wago");
+if (aliasLayout) {
+  const candidate = variant("wago", undefined, "alias-layout-wago", {
+    AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
+    AS_SIMD_BINARY_PEEL: undefined, AS_SIMD_TERNARY_PARITY_STREAM: undefined,
+    AS_SIMD_BULK_EQUAL_INPUTS: "1", AS_SIMD_NATIVE_ALIAS_SCHEDULE: "layout",
+  });
+  verify(`${out}/wago.wasm`, [candidate], new Set(["pcmResidual", "lumaBlend", "bitmapDifference"]));
+} else if (resultPipeline) {
   const expected = new Set(["pcmMix", "pcmResidual", "lumaBlend", "bitmapDifference"]);
   const settings = {
     AS_SIMD_UNARY_SHIFTED_STREAM: undefined, AS_SIMD_BINARY_SHIFTED_STREAM: undefined,
