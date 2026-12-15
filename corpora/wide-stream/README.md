@@ -73,3 +73,30 @@ paid those costs inside the loop.
 [Raw samples](results/ryzen-5950x-samples.tar.gz) ·
 [Toolchain and build hashes](results/ryzen-5950x.json) ·
 [Compatibility checks](results/qualification.json)
+
+## Whole-span results on Ryzen 9 5950X
+
+The AVX2 span schedule beat the existing transform and the handwritten SIMD
+control in all 28 cases. It reached 1.50× stock SIMD in 27 cases. The exception
+was aligned 1 MiB PCM mix at 1.40×. All five baseline modules were byte-identical
+to the earlier per-tile experiment.
+
+At 1 MiB, each cell gives the span throughput and its speedup over stock SIMD.
+
+| Kernel | Aligned | Offset by one byte |
+|---|---:|---:|
+| PCM mix | 24,096 MiB/s · 1.40× | 18,764 MiB/s · 2.05× |
+| PCM residual | 24,830 MiB/s · 1.64× | 19,220 MiB/s · 2.13× |
+| PCM magnitude | 40,430 MiB/s · 1.89× | 30,336 MiB/s · 2.96× |
+| Luma blend | 29,061 MiB/s · 1.77× | 19,919 MiB/s · 2.30× |
+| Horizontal morphology | 36,802 MiB/s · 2.49× | 29,603 MiB/s · 3.41× |
+| Bitmap difference | 28,664 MiB/s · 1.63× | 20,957 MiB/s · 2.24× |
+| RAID parity | 22,303 MiB/s · 1.63× | 19,195 MiB/s · 2.38× |
+
+RAID parity at a one-byte offset improved 1.62× over the existing transform.
+Horizontal morphology at the same offset improved 1.72× over the handwritten
+control.
+
+[All span comparisons](results/ryzen-5950x-span.md) ·
+[Raw span samples](results/ryzen-5950x-span-samples.tar.gz) ·
+[Span build and verification record](results/ryzen-5950x-span.json)
