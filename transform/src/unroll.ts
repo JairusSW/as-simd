@@ -825,7 +825,7 @@ export class VectorLoopUnroller {
     if (range?.op === b.GeUInt32) return expr;
     const engine = process.env["AS_SIMD_ENGINE"];
     const target = simdTarget();
-    if (this.speedBuild && header && grouped && !tail && target === "x64" && engine === "wago" &&
+    if (this.speedBuild && header && grouped && !tail && (target === "x64" || target === "arm64") && engine === "wago" &&
         wagoPluginEnabled("span-stream")) {
       const fast = wagoSpan(this.module, func, body, counterIndex, savedIndex);
       if (fast) return this.module.block(null, [fast, expr]);

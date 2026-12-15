@@ -3,7 +3,7 @@
 This experiment uses the ordinary AssemblyScript SIMD code in
 [`applications/buffers.ts`](../applications/buffers.ts). It compares stock
 SIMD, handwritten unrolled SIMD, the standard as-simd transform, and the
-32-byte and 64-byte Wide schedules, plus a whole-span AVX2 schedule. The corpus covers PCM mix, residual and
+32-byte and 64-byte Wide schedules, plus whole-span AVX2 and NEON schedules. The corpus covers PCM mix, residual and
 magnitude, luma blend, horizontal morphology, bitmap difference and RAID parity.
 
 The optimizer widens adjacent iterations of a single-store loop after proving
@@ -19,7 +19,8 @@ The whole-span schedule calls one optional Wago instruction for the largest
 128-byte-aligned prefix of an eligible loop. The plugin checks the length and
 endpoints itself before writing any memory, including when the guest calls the
 import directly. Its AMD64 lowering carries one byte index across the complete
-prefix. The original AssemblyScript loop still handles the remainder and
+prefix. ARM64 advances the base pointers once per group and uses paired
+NEON loads and stores. The original AssemblyScript loop handles the remainder and
 preserves ordered writes before a trap.
 
 ```sh
@@ -39,11 +40,30 @@ checks exact memory contents and trap prefixes against stock SIMD before
 measuring both execution orders and buffer phases at 64 KiB and 1 MiB.
 The experimental 32-byte and 64-byte schedules require `WAGO_PLUGINS=wide`,
 `AS_SIMD_WIDE_STREAM=32` or `64`, and the AMD64 Wago target profile.
-The separate `span` profile uses `WAGO_PLUGINS=span-stream` with the same
-AMD64 Wago target. The local provider in [`span.go`](span.go) registers this
+The separate `span` profile uses `WAGO_PLUGINS=span-stream` with either
+the AMD64 or ARM64 Wago target. The local provider in [`span.go`](span.go) registers this
 experimental ABI. Plain AssemblyScript source and plugin-free builds need
 no provider. The runner checks direct span calls under both Wago bounds
 strategies before sampling.
+
+## Reproduce ARM64
+
+```sh
+export AS_SIMD_WIDE_STREAM_TARGET=arm64
+export AS_SIMD_WIDE_STREAM_DIR=build/wide-stream-arm64
+atock -t build -- npm run build:transform
+atock -t build -- sh corpora/wide-stream/run.sh build
+atock -t test -- sh corpora/wide-stream/run.sh check
+atock -t bench -d 'as-simd: paired NEON spans' -e 3m -- sh corpora/wide-stream/run.sh measure
+node corpora/wide-stream/report.mjs "$AS_SIMD_WIDE_STREAM_DIR/results"
+```
+
+The `span` profile issues 128-byte groups. On ARM64, `span-memory256`
+uses 256-byte NEON groups with a 128-byte remainder. `span-memory` uses
+GP registers for selected bitmap and parity blocks alongside NEON and
+loads the horizontal-maximum window's two lookahead bytes into a GP
+register. The ARM64 checks require native lowering in Wago and compare
+all output bytes and the prefix written before a trap.
 
 ## Ryzen 9 5950X results
 

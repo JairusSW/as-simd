@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const [dir] = process.argv.slice(2);
-const profiles = ["plain", "hand", "control", "width32", "width64"];
+const profiles = ["plain", "hand", "control"];
 const kernels = [
   "pcmMix",
   "pcmResidual",
@@ -22,7 +22,7 @@ const firstRun = readFileSync(`${dir}/wago-0-65536-forward.jsonl`, "utf8")
   .trim()
   .split("\n")
   .map(JSON.parse);
-for (const profile of ["span", "span-memory", "span-memory256"]) {
+for (const profile of ["width32", "width64", "span", "span-memory", "span-memory256"]) {
   if (firstRun.some((row) => row.name === profile)) profiles.push(profile);
 }
 const compareSpan = profiles.includes("span-memory");

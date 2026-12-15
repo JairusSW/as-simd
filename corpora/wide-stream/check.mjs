@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import b from "assemblyscript/binaryen";
 import { ExpressionRewriter } from "../../transform/lib/visitor.js";
 
-const [dir] = process.argv.slice(2);
+const [dir, arch = "x64"] = process.argv.slice(2);
 const kernels = [
   "pcmMix",
   "pcmResidual",
@@ -17,8 +17,7 @@ for (const [profile, bits] of [
   ["plain", 0],
   ["hand", 0],
   ["control", 0],
-  ["width32", 256],
-  ["width64", 512],
+  ...(arch === "x64" ? [["width32", 256], ["width64", 512]] : []),
 ]) {
   const bytes = readFileSync(`${dir}/${profile}.wasm`);
   assert.ok(WebAssembly.validate(bytes), profile);

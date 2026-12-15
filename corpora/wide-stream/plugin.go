@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -93,6 +94,42 @@ func checkSpanContract(rt *wago.Runtime, path string) {
 			data, ok := instance.Read(0, uint32(len(initial)))
 			if !ok || !bytes.Equal(data, initial) {
 				panic(fmt.Errorf("span ABI %v modified memory", tc.args))
+			}
+		}
+	}
+
+	// A 384-byte length uses a full 256-byte tile and the 128-byte tail.
+	// Include an exact memory endpoint and a direct, forward-overlapping
+	// span to verify the plugin's original 32-byte read-before-write contract.
+	for _, tc := range []struct {
+		dst, a, b, length int
+	}{
+		{65536 - 384, 3, 103, 384},
+		{257, 251, 399, 256},
+	} {
+		expected := bytes.Clone(initial)
+		for i := 0; i < tc.length; i += 32 {
+			var block [32]byte
+			for j := 0; j < len(block); j += 2 {
+				left := binary.LittleEndian.Uint16(expected[tc.a+i+j:])
+				right := binary.LittleEndian.Uint16(expected[tc.b+i+j:])
+				binary.LittleEndian.PutUint16(block[j:], left-right)
+			}
+			copy(expected[tc.dst+i:], block[:])
+		}
+		distance := tc.length - 32
+		args := []uint64{uint64(tc.dst + distance), uint64(tc.a + distance), uint64(tc.b + distance), uint64(tc.length)}
+		for _, probe := range []string{"probe0", "probe1", "probe2"} {
+			if !instance.Write(0, initial) {
+				panic("cannot prepare span ABI fixture")
+			}
+			result, err := instance.Invoke(probe, args...)
+			if err != nil || len(result) != 1 || result[0] != 1 {
+				panic(fmt.Errorf("span ABI %s %v: expected success, got %v %v", probe, args, result, err))
+			}
+			data, ok := instance.Read(0, uint32(len(initial)))
+			if !ok || !bytes.Equal(data, expected) {
+				panic(fmt.Errorf("span ABI %s %v differs from the ordered oracle", probe, args))
 			}
 		}
 	}
