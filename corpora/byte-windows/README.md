@@ -1147,6 +1147,13 @@ It carries the last loaded vector into the next group and loads one
 new vector per output. Two shuffles select the shifted taps. The
 full-span guard includes the lane-width-dependent source halo and keeps
 the ordered loop for forward overlap and potential traps.
+Window loads can start at a constant offset from the cursor, as in a
+cropped image row. Bounds and overlap checks include that displacement.
+
+The ARM64 V8 and Wago speed profiles select this loop for halfword
+and word extrema starting at 64 KiB. Set `AS_SIMD_NATIVE_LANE_WINDOWS=0`
+to compare with the preceding defaults. Byte extrema and the JavaScriptCore
+profile retain their existing schedules.
 
 The experiment uses three existing fixtures with live cursors. They
 compute an unsigned byte maximum, a signed PCM16 minimum, and an
@@ -1155,6 +1162,20 @@ return values before timing. The Wago driver also checks each kernel
 against an independent scalar implementation. Captures compare the
 candidate with plain SIMD, the current runtime profile, and four-vector
 pair reuse at 64 KiB and 1 MiB in both module orders.
+
+| Runtime | Size | PCM16 prior → rolling (MiB/s) | Depth prior → rolling (MiB/s) | Rolling vs plain SIMD, PCM16 / depth |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 42,857 → 54,801 | 43,423 → 54,874 | 1.26× / 1.26× |
+| V8 | 1 MiB | 42,078 → 47,868 | 42,338 → 47,402 | 1.11× / 1.14× |
+| JavaScriptCore | 64 KiB | 52,951 → 57,075 | 53,366 → 57,143 | 1.38× / 1.39× |
+| JavaScriptCore | 1 MiB | 48,089 → 56,402 | 49,363 → 55,479 | 1.30× / 1.31× |
+| Wago | 64 KiB | 18,668 → 31,134 | 18,953 → 31,950 | 2.62× / 2.60× |
+| Wago | 1 MiB | 20,732 → 35,956 | 20,867 → 36,129 | 2.87× / 2.89× |
+
+Compared with four-vector pair reuse, rolling reached 1.07–1.18× on V8
+and 1.58–1.69× on Wago across the two wider kernels. On JavaScriptCore
+it reached 0.83–0.85× at 64 KiB, and 1.00–1.05× at 1 MiB.
+[Recorded Wasm, timings, and summaries](streamed-results/arm64-three-tap-lanes.tar.gz).
 
 ```sh
 atock -t build -d 'as-simd: rolling lane windows' -- sh -eu -c '
@@ -1165,6 +1186,9 @@ atock -t bench -d 'as-simd: rolling lane windows' -e 4m -- env AS_SIMD_BUN="$(co
   sh corpora/byte-windows/three-tap-lanes.sh measure arm64 build/twitter.min.json
 node corpora/byte-windows/report-three-tap-lanes.mjs arm64 build/twitter.min.json
 ```
+
+To replay, extract the archive and pass the extracted directory as the
+reporter's third argument.
 
 In the complete 24-program M4 JavaScriptCore module, horizontal maximum
 reached 71,770 MiB/s from 45,105 MiB/s with plain SIMD at 64 KiB. In the

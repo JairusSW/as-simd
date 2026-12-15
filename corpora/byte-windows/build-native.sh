@@ -30,7 +30,10 @@ for profile in native roll2 roll8 reload8 overlap zero; do
   set --
   if [ "$profile" != native ]; then set -- --transform ./transform; fi
   AS_SIMD_TARGET=x64 AS_SIMD_NATIVE_WINDOWS="$profile" "$asc" "$fixture/live-native.ts" \
-    --config none --enable simd -O3 "$@" -o "$dir/live-$profile.wasm"
+    --config none --enable simd -O3 "$@" -o "$dir/live-$profile.wasm" -t "$dir/live-$profile.wat"
+  if [ "$profile" != native ]; then
+    test "$(rg -c 'loop .*as-simd-native-windows' "$dir/live-$profile.wat")" -eq 2
+  fi
 done
 node "$fixture/check-native.mjs" "$dir/native.wasm" "$dir/0.wasm" "$dir/1.wasm" "$dir/2.wasm" "$dir/3.wasm" "$dir/4.wasm" \
   "$dir/roll2.wasm" "$dir/roll4.wasm" "$dir/roll8.wasm" "$dir/reload4.wasm" "$dir/reload8.wasm" \

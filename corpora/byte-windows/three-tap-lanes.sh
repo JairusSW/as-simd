@@ -16,12 +16,14 @@ if [ "$mode" = build ]; then
   for engine in v8 jsc wago; do
     dir="$out/$engine"
     mkdir -p "$dir"
-    for schedule in current pairs4 roll-lanes-stream4-index; do
+    for schedule in current pairs4 roll-lanes-stream4-index selected; do
       (
-        unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS
-        if [ "$schedule" != current ]; then
-          export AS_SIMD_NATIVE_WINDOWS="$schedule" AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64
-        fi
+        unset AS_SIMD_NATIVE_WINDOWS AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS AS_SIMD_NATIVE_LANE_WINDOWS
+        case "$schedule" in
+          current) export AS_SIMD_NATIVE_LANE_WINDOWS=0 ;;
+          selected) ;;
+          *) export AS_SIMD_NATIVE_WINDOWS="$schedule" AS_SIMD_NATIVE_WINDOWS_MIN_BLOCKS=64 ;;
+        esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" "$asc" "$source" \
           --config none --enable simd -O3 --exportRuntime --transform ./transform \
           -o "$dir/$schedule.wasm" -t "$dir/$schedule.wat"
@@ -29,8 +31,34 @@ if [ "$mode" = build ]; then
     done
     # Byte, signed halfword, and unsigned word loops must all acquire a window body.
     test "$(rg -c 'loop .*as-simd-native-windows' "$dir/roll-lanes-stream4-index.wat")" -eq 3
-    node corpora/byte-windows/check-native.mjs "$out/plain.wasm" "$dir/current.wasm" \
-      "$dir/pairs4.wasm" "$dir/roll-lanes-stream4-index.wasm"
+    node corpora/byte-windows/check-native.mjs --large "$out/plain.wasm" "$dir/current.wasm" \
+      "$dir/pairs4.wasm" "$dir/roll-lanes-stream4-index.wasm" "$dir/selected.wasm"
+    node --input-type=module - "$arch" "$engine" "$dir" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import b from "assemblyscript/binaryen";
+
+const [arch, engine, dir] = process.argv.slice(2);
+const modules = ["current", "roll-lanes-stream4-index", "selected"].map(name =>
+  b.readBinary(readFileSync(`${dir}/${name}.wasm`)));
+const capture = (m, name) => {
+  const exp = b.getExportInfo(m.getExport(name));
+  return b.emitText(b.getFunctionInfo(m.getFunction(exp.value)).body);
+};
+const enabled = arch === "arm64" && (engine === "v8" || engine === "wago");
+for (const name of ["byte", "pcm", "depth"]) {
+  const [previous, rolling, selected] = modules.map(m => capture(m, name));
+  if (enabled && name !== "byte") {
+    const measuredGuard = /\(i32\.ge_u\s+\(local\.get \$2\)\s+\(i32\.const 64\)/;
+    assert.match(rolling, measuredGuard);
+    assert.equal(selected, rolling.replace(measuredGuard, match => match.replace("const 64", "const 4096")),
+      `${engine}/${name}, apart from the large-span cutoff`);
+  } else {
+    assert.equal(selected, previous, `${engine}/${name}`);
+  }
+}
+modules.forEach(m => m.dispose());
+NODE
     plain=$(cd "$out" && pwd)/plain.wasm
     ln -sf "$plain" "$dir/plain.wasm"
   done

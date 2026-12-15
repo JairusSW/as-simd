@@ -9,6 +9,7 @@ export declare function nativeWindowSchedule(speedBuild: boolean): {
         taps: number;
         minimum: number;
     } | undefined;
+    laneWindowMinimum: number | undefined;
     rowLayouts: string[];
     rowMinimum: number;
 } | undefined;
