@@ -12,7 +12,6 @@ import { scheduleJsonSpaceExit } from "./json-space-exit.js";
 import { scheduleJsonEscapes } from "./json-escapes.js";
 import { scheduleJsonStringEvents } from "./json-string-events.js";
 import { scheduleJsonCloseRuns } from "./json-close-runs.js";
-import { scheduleJsonSourceRanges } from "./json-source-ranges.js";
 import { fuseFlacCopyCrc } from "./flac-copy-crc.js";
 import { preserveFunctions } from "./no-inline.js";
 import { specializeXjbDecimalCarry } from "./xjb-decimal-carry.js";
@@ -206,11 +205,6 @@ export default class AsSimdTransform extends Transform {
             process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1") {
             console.error("[as-simd] packed bounds-checked JSON string copies");
         }
-        const rawRanges = process.env["AS_SIMD_JSON_RAW_RANGES"];
-        if (canSpecialize && (rawRanges === "1" || rawRanges === "fast" || rawRanges === "signed") &&
-            scheduleJsonSourceRanges(parser, rawRanges) &&
-            process.env["AS_SIMD_OPTIMIZE_DEBUG"] === "1")
-            console.error("[as-simd] batched retained JSON source ranges");
         let utfLengthPreset = "0";
         if (speedProfile) {
             if (armJs || (simdTarget() === "arm64" && engine === "wago"))

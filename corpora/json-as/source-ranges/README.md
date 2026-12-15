@@ -6,8 +6,9 @@ typed Classic OTFCC model instead stores its sections as `JSON.Raw`
 and copies them verbatim. Classic's separate untouched `JSON.Obj`
 forwarding benchmark exercises the retained-source scanner.
 
-With `AS_SIMD_JSON_RAW_RANGES=1`, as-simd checks 16 UTF-16 units at a time
-for quotes, minus signs, decimal points, and exponent markers. It advances
+With `AS_SIMD_JSON_RAW_RANGES=1`, the [corpus transform](transform.mjs)
+checks 16 UTF-16 units at a time for quotes, minus signs, decimal points,
+and exponent markers. It advances
 through the last separator ahead of the first marker. Trailing digits
 stay with the original reader, including when the next window starts
 with a decimal point or exponent. `AS_SIMD_JSON_RAW_RANGES=fast` adds an
@@ -46,10 +47,25 @@ measured throughput therefore do not measure this optimization. The
 reporter checks those identities against the builds.
 [Coverage receipts and summary](results/arm64-typed-coverage.tar.gz).
 
-The separate `JSON.Obj` test calls public `JSON.parse` and
-`JSON.stringify` and checks that the parsed object retained source. The
-full-document build below also checks that each candidate changes the
-compiled Wasm. Timing results for this forwarding path are pending.
+The [`JSON.Obj` fixture](forward.ts) calls public `JSON.parse` and
+`JSON.stringify` and checks that the parsed object retained source. Each
+candidate changed the compiled Wasm and produced the same serialized
+bytes as upstream on the complete 63 MiB minified OTFCC document.
+
+All three variants slowed the complete serializer on M4 Max. Rates are
+MiB/s of UTF-8 input. Each candidate ratio is against its matched as-simd
+control. The last column compares the signed variant with upstream in a
+direct pair or, on Wago, the same rotated run.
+
+| Runtime | SIMD scan | Fast exit | Signed scan | Signed scan vs. upstream |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 408 (0.56×) | 413 (0.56×) | 393 (0.55×) | 0.54× |
+| JavaScriptCore | 422 (0.49×) | 419 (0.50×) | 398 (0.47×) | 0.47× |
+| Wago | 398 (0.64×) | 396 (0.63×) | 376 (0.60×) | 0.59× |
+
+Both process orders showed the slowdown. The host was on AC power with
+background VM and desktop activity. The scan schedules now live in the
+corpus transform. [Raw samples and verified summary](results/arm64-obj-forwarding.tar.gz).
 
 ```sh
 npm run build:transform

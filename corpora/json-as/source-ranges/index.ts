@@ -1,6 +1,6 @@
 import { serializeSourceRange } from "../upstream/assembly/serialize/index/source-range";
-import { JSON } from "../upstream/assembly/index";
 import { bs } from "../upstream/lib/as-bs";
+import { parse, serialize } from "./forward";
 
 export function emit(start: usize, end: usize): string {
   bs.reset();
@@ -9,7 +9,5 @@ export function emit(start: usize, end: usize): string {
 }
 
 export function forward(text: string): string {
-  const object = JSON.parse<JSON.Obj>(text);
-  if (!object._rawStart || object._rawEnd <= object._rawStart) throw new Error("expected retained JSON source");
-  return JSON.stringify(object);
+  return serialize(parse(text));
 }

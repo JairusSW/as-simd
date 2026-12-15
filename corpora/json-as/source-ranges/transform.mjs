@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { ASTBuilder, BlockStatement, FunctionDeclaration, Parser, Source, SourceKind, Tokenizer }
+import { ASTBuilder, BlockStatement, Feature, FunctionDeclaration, Source, SourceKind, Tokenizer }
   from "assemblyscript/dist/assemblyscript.js";
+import { Transform } from "assemblyscript/dist/transform.js";
 
 const rangeSourceHash = "916d11f8f3c6b8bab2c91f12f70b79380d27995e0e15f18f6bb21effad9411fb";
 const looseRangeSourceHash = "f3f07beeb0e2db683cfe83c473e7433bdc5d66acc1d9fc7ab287dcff9b87a16f";
@@ -8,11 +9,10 @@ const digitSourceHash = "9cc936b09c2e5a6a3d37c6e343df99b11ef606e59b8e3c9b0e4b98a
 const spaceSourceHash = "216f69d48fcda6922eb29c2845f54723e31fccaaffcecf611aa198a1ce4c39ca";
 const rangePath = "/assembly/serialize/index/source-range.ts";
 const scanDigitsPath = "/assembly/util/scanDigits.ts";
-const hash = (source: Source) => createHash("sha256").update(source.text).digest("hex");
+const hash = (source) => createHash("sha256").update(source.text).digest("hex");
 const loopStart = "  while (ptr < end) {";
-export type SourceRangeSchedule = "1" | "fast" | "signed";
 
-function vectorPrefix(schedule: SourceRangeSchedule, loose: boolean): string {
+function vectorPrefix(schedule, loose) {
   const signed = schedule === "signed";
   const digits = "const digits = i8x16.lt_u(i8x16.sub(bytes, i8x16.splat(48)), i8x16.splat(10));";
   return `
@@ -69,7 +69,7 @@ function vectorPrefix(schedule: SourceRangeSchedule, loose: boolean): string {
 }
 
 /** Batch the no-rewrite prefix of a retained JSON source slice. */
-export function scheduleJsonSourceRanges(parser: Parser, schedule: SourceRangeSchedule): boolean {
+function scheduleJsonSourceRanges(parser, schedule) {
   let changed = false;
   for (const owner of parser.sources) {
     if (!owner.normalizedPath.endsWith(rangePath)) continue;
@@ -100,4 +100,18 @@ export function scheduleJsonSourceRanges(parser: Parser, schedule: SourceRangeSc
     }
   }
   return changed;
+}
+
+export default class RetainedSourceExperiment extends Transform {
+  afterParse(parser) {
+    const schedule = process.env.AS_SIMD_JSON_RAW_RANGES;
+    if (schedule !== "1" && schedule !== "fast" && schedule !== "signed") return;
+    const { options } = this.program;
+    const safeMemory = !options.isWasm64 && !options.sharedMemory && !options.globalAliases?.size &&
+      !options.hasFeature(Feature.Memory64) && !options.hasFeature(Feature.Threads) &&
+      !options.hasFeature(Feature.SharedEverything);
+    if (safeMemory && options.hasFeature(Feature.Simd) && scheduleJsonSourceRanges(parser, schedule) &&
+        process.env.AS_SIMD_OPTIMIZE_DEBUG === "1")
+      console.error("[as-simd] batched retained JSON source ranges");
+  }
 }

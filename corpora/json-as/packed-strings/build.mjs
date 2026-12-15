@@ -55,15 +55,7 @@ execFileSync(process.execPath, ["corpora/json-as/build-models.mjs", ...modelsToB
   stdio: "inherit",
 });
 if (objectForwarding) for (const name of modelsToBuild) {
-  writeFileSync(`${models}/${name}.ts`, `
-import { JSON } from "../upstream/assembly/index";
-export function parse(text: string): JSON.Obj {
-  const value = JSON.parse<JSON.Obj>(text);
-  if (!value._rawStart || value._rawEnd <= value._rawStart) throw new Error("expected retained JSON source");
-  return value;
-}
-export function serialize(value: JSON.Obj): string { return JSON.stringify<JSON.Obj>(value); }
-`);
+  copyFileSync("corpora/json-as/source-ranges/forward.ts", `${models}/${name}.ts`);
   writeFileSync(`${models}/${name}.schema.json`, JSON.stringify({ root: "JSON.Raw", classes: {} }));
 }
 const fixture = models + "/raw.ts";
@@ -110,6 +102,7 @@ for (const mode of modes) {
         "--transform", upstream + "/transform",
         ...(handMode ? ["--transform", resolve("corpora/json-as/packed-strings/patch.mjs")] : []),
         ...(mode === "plain" ? [] : ["--transform", "./transform"]),
+        ...(sourceRanges && mode !== "plain" ? ["--transform", "./corpora/json-as/source-ranges/transform.mjs"] : []),
         ...(handMode ? ["--use", "PACKED_STRING_MODE=" + handMode] : []),
         "-o", output(engine)];
       await compile(args, { ...profile, AS_SIMD_ENGINE: engine, AS_SIMD_TARGET: arch,
