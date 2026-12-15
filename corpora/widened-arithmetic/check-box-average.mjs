@@ -5,7 +5,7 @@ for (const file of process.argv.slice(2)) {
   const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(file), {
     env: { abort() { throw Error("AssemblyScript abort"); } },
   });
-  const base = api.memory.grow(2) * 65536;
+  const base = api.memory.grow(4) * 65536;
   const memory = new Uint8Array(api.memory.buffer, base);
   const end = base + memory.length;
   let state = 1;
@@ -25,8 +25,10 @@ for (const file of process.argv.slice(2)) {
       [9, 1, 4099, 65],
       [1, 5, 4099, 129],
       [4099, 1, 4099, 129],
+      ...[4095, 4096, 4097].map(blocks => [143367, 4099, 73731, blocks]),
     ]) {
-      for (let i = 0; i < 16384; i++) memory[i] = random() >>> 24;
+      const span = Math.max(16384, Math.max(dst, a, b) + blocks * 16 + width);
+      for (let i = 0; i < span; i++) memory[i] = random() >>> 24;
       if (blocks === 44) {
         for (let i = 0; i < blocks * 16 + width; i++) {
           memory[a + i] = (i >> (i & 3)) & 3;
@@ -43,7 +45,7 @@ for (const file of process.argv.slice(2)) {
           set(b + (2 * i + 1) * width, i >> 6);
         }
       }
-      const expected = memory.slice(0, 16384);
+      const expected = memory.slice(0, span);
       const view = new DataView(expected.buffer);
       const get = offset => width === 1 ? view.getUint8(offset) : view.getUint16(offset, true);
       for (let block = 0; block < blocks; block++) {
@@ -59,7 +61,7 @@ for (const file of process.argv.slice(2)) {
         });
       }
       filter(base + dst, base + a, base + b, blocks);
-      assert.deepEqual(memory.slice(0, 16384), expected, file);
+      assert.deepEqual(memory.slice(0, span), expected, file);
     }
     memory.fill(0x55, 0, 64);
     memory.fill(28, 256, 320);

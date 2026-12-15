@@ -68,10 +68,10 @@ export function preservesLocal(expr: number, index: number): boolean {
   }
 }
 
-// A saturated narrowing after widening arithmetic can often be performed at
-// the original lane width. The low and high halves must read the same inputs.
 export type BoxAverageInputs = { bytes: 1 | 2; inputs: readonly number[] };
 
+// A saturated narrowing after widening arithmetic can often be performed at
+// the original lane width. The low and high halves must read the same inputs.
 export function fusePackedArithmetic(m: b.Module, expr: number, func = 0, speedBuild = false,
   boxInputs?: Map<number, BoxAverageInputs>): number {
   const sub = b.getExpressionInfo(expr) as b.BinaryInfo;

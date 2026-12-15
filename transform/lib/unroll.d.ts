@@ -12,8 +12,7 @@ export declare class RecordEqualityBatches extends ExpressionRewriter {
 export declare class VectorLoopUnroller {
     private readonly module;
     private readonly speedBuild;
-    private readonly boxWindows?;
-    private readonly boxWindowWidth;
+    private readonly boxWindow?;
     private readonly reverseBulk;
     private readonly forwardPatterns;
     private readonly reversePatterns;
@@ -27,7 +26,11 @@ export declare class VectorLoopUnroller {
     private readonly deltaCount?;
     private readonly resultPipeline;
     private readonly resultPipelineFallbacks;
-    constructor(module: b.Module, speedBuild?: boolean, boxWindows?: ReadonlyMap<number, BoxAverageInputs> | undefined, boxWindowWidth?: number);
+    constructor(module: b.Module, speedBuild?: boolean, boxWindow?: {
+        inputs: ReadonlyMap<number, BoxAverageInputs>;
+        width: number;
+        minimum: number;
+    } | undefined);
     rewrite(expr: number, func: number): number;
     private isolateAliasFallback;
     private singleLoopBody;

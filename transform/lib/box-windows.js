@@ -2,7 +2,7 @@ import b from "assemblyscript/binaryen";
 const raw = b;
 const local = (expr) => b.getExpressionId(expr) === b.LocalGetId
     ? b.getExpressionInfo(expr).index : undefined;
-export function reuseBoxRows(m, func, body, storeIndex, box, count, saved, name, width) {
+export function reuseBoxRows(m, func, body, storeIndex, box, count, saved, name, width, minimum) {
     if ((width !== 2 && width !== 4) || !m.hasMemory() || m.getMemoryInfo().shared || body.length - storeIndex !== 4 ||
         m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes))
         return 0;
@@ -92,7 +92,7 @@ export function reuseBoxRows(m, func, body, storeIndex, box, count, saved, name,
     }
     const label = name + "-as-simd-box-rows";
     const groups = i.shr_u(i.sub(addr(count), i.const(1)), i.const(Math.log2(width)));
-    return m.if(i.ge_u(addr(count), i.const(64)), m.block(null, [
+    return m.if(i.ge_u(addr(count), i.const(minimum)), m.block(null, [
         m.local.set(span, l.shl(wide(count), l.const(4))),
         m.local.set(limit, l.shl(l.extend_u(m.memory.size()), l.const(16))),
         m.if(valid, m.block(null, [

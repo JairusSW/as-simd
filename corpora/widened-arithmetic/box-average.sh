@@ -4,6 +4,9 @@ cd "$(dirname "$0")/../.."
 arch=${1:?target architecture}
 action=${2:?build or measure}
 rolling=${AS_SIMD_BOX_ROLLING:-0}
+qualify=${AS_SIMD_BOX_QUALIFY:-0}
+minimum=64
+if [ "$qualify" = 1 ]; then minimum=4096; fi
 suite=box-average
 if [ "$rolling" = 1 ]; then suite=box-rolling; fi
 root=${AS_SIMD_BOX_ROOT:-build/$suite}
@@ -29,6 +32,7 @@ case "$action" in
           roll2|roll4) schedule=0; fold=1; window=${mode#roll}; set -- --transform ./transform ;;
         esac
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_BOX_AVERAGE="$fold" AS_SIMD_BOX_WINDOWS="$window" \
+          AS_SIMD_BOX_WINDOWS_MIN_BLOCKS="$minimum" \
           node_modules/.bin/asc corpora/widened-arithmetic/box-average.ts --config none "$feature" simd \
           -O3 --exportRuntime --use BOX_SCHEDULE="$schedule" "$@" \
           -o "$dir/$mode.wasm" -t "$dir/$mode.wat"
@@ -48,6 +52,17 @@ for (const [, , body] of loops)
   assert.equal([...body.matchAll(/\bv128\.load\b/g)].length, 2 * Number(width), file);
 JS
         done
+        if [ "$qualify" = 1 ]; then
+          (
+            unset AS_SIMD_BOX_WINDOWS AS_SIMD_BOX_WINDOWS_MIN_BLOCKS AS_SIMD_BOX_AVERAGE
+            AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+              node_modules/.bin/asc corpora/widened-arithmetic/box-average.ts --config none --enable simd \
+              -O3 --exportRuntime --use BOX_SCHEDULE=0 --transform ./transform -o "$dir/default.wasm"
+            selected=auto
+            if [ "$arch" = arm64 ] && [ "$engine" != jsc ]; then selected=roll4; fi
+            cmp "$dir/default.wasm" "$dir/$selected.wasm"
+          )
+        fi
         node corpora/widened-arithmetic/check-box-average.mjs "$dir"/*.wasm
         continue
       fi
@@ -55,6 +70,7 @@ JS
       (
         unset AS_SIMD_BOX_AVERAGE
         AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
+          AS_SIMD_BOX_WINDOWS=0 \
           node_modules/.bin/asc corpora/widened-arithmetic/box-average.ts --config none --enable simd \
           -O3 --exportRuntime --use BOX_SCHEDULE=0 --transform ./transform -o "$dir/default.wasm"
         if [ "$arch" = arm64 ]; then
@@ -79,7 +95,9 @@ JS
     mkdir -p "$results"
     node --input-type=module -e 'import { hostSnapshot } from "./corpora/host-snapshot.mjs"; console.log(JSON.stringify(hostSnapshot()));' \
       > "$results/host.json"
-    for size in 65536 1048576; do
+    sizes="65536 1048576"
+    if [ "$qualify" = 1 ]; then sizes="1024 $sizes"; fi
+    for size in $sizes; do
       for order in forward reverse; do
         for runtime in node bun; do
           case "$runtime" in node) engine=v8 ;; bun) engine=jsc ;; esac

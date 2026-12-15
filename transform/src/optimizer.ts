@@ -85,12 +85,19 @@ export class VectorOptimizer extends ExpressionRewriter {
     private readonly popcountLoads?: "all" | "single" | "expose",
     private readonly interleaved?: Set<number>) {
     super(module);
-    const boxWindowWidth = Number(process.env["AS_SIMD_BOX_WINDOWS"]);
-    if (speedBuild && (boxWindowWidth === 2 || boxWindowWidth === 4))
-      this.boxWindows = new Map();
-    this.loops = new VectorLoopUnroller(module, speedBuild, this.boxWindows, boxWindowWidth);
     const target = simdTarget();
     const engine = process.env["AS_SIMD_ENGINE"];
+    const boxWindow = process.env["AS_SIMD_BOX_WINDOWS"];
+    const tunedBoxWindow = boxWindow === undefined && target === "arm64" &&
+      (engine === "v8" || engine === "wago") && process.env["AS_SIMD_UNROLL_FACTOR"] === undefined;
+    const boxWindowWidth = Number(boxWindow ?? (tunedBoxWindow ? 4 : 0));
+    if (speedBuild && (boxWindowWidth === 2 || boxWindowWidth === 4))
+      this.boxWindows = new Map();
+    const configuredMinimum = Number(process.env["AS_SIMD_BOX_WINDOWS_MIN_BLOCKS"]);
+    const minimum = configuredMinimum === 64 || configuredMinimum === 4096
+      ? configuredMinimum : tunedBoxWindow ? 4096 : 64;
+    this.loops = new VectorLoopUnroller(module, speedBuild, this.boxWindows &&
+      { inputs: this.boxWindows, width: boxWindowWidth, minimum });
     this.bytes = new ByteSetRewriter(module, speedBuild && target === "arm64" && (engine === "v8" || engine === "jsc"));
     const lateMaskCounts = process.env["AS_SIMD_LATE_MASK_COUNTS"];
     this.lateMaskCounts = lateMaskCounts === "1" || lateMaskCounts === undefined && speedBuild &&

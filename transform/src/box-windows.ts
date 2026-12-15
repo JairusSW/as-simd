@@ -8,7 +8,7 @@ const local = (expr: number) => b.getExpressionId(expr) === b.LocalGetId
 
 /** Carry the vertical average and its rounding bit into the next horizontal window. */
 export function reuseBoxRows(m: b.Module, func: number, body: readonly number[], storeIndex: number, box: BoxAverageInputs,
-  count: number, saved: number, name: string, width: number): number {
+  count: number, saved: number, name: string, width: number, minimum: number): number {
   if ((width !== 2 && width !== 4) || !m.hasMemory() || m.getMemoryInfo().shared || body.length - storeIndex !== 4 ||
       m.getFeatures() & (b.Features.Memory64 | b.Features.MultiMemory | b.Features.CustomPageSizes)) return 0;
   const store = b.getExpressionInfo(body[storeIndex]) as b.StoreInfo;
@@ -93,7 +93,7 @@ export function reuseBoxRows(m: b.Module, func: number, body: readonly number[],
   // Leave at least one complete original iteration. The lookahead then
   // reads at most the last vector in the span and the tail refreshes
   // the vector locals, even if they are live after the original loop.
-  return m.if(i.ge_u(addr(count), i.const(64)), m.block(null, [
+  return m.if(i.ge_u(addr(count), i.const(minimum)), m.block(null, [
     m.local.set(span, l.shl(wide(count), l.const(4))),
     m.local.set(limit, l.shl(l.extend_u(m.memory.size()), l.const(16))),
     m.if(valid, m.block(null, [

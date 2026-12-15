@@ -7,7 +7,8 @@ const x64Pipeline = suite === "quarter-x64-pipeline";
 const pipeline = suite === "quarter-pipeline" || x64Pipeline;
 const v8Tile = suite === "quarter-v8-tile";
 const quarter = suite === "quarter-swar" || pipeline || v8Tile;
-const boxRolling = suite === "box-rolling";
+const boxQualified = suite === "box-rolling-qualified";
+const boxRolling = suite === "box-rolling" || boxQualified;
 const phase = v8Tile || x64Pipeline || boxRolling ? Number(process.env.AS_SIMD_BUFFER_PHASE ?? 0) : 0;
 assert.ok(Number.isInteger(phase) && phase >= 0 && phase < 64);
 const box = suite === "box-average" || boxRolling;
@@ -44,7 +45,7 @@ const pairs = v8Tile ? [["plain-selected", "plain", "selected"], ["native-select
 if (x64Pipeline) pairs.push(["previous", "previous", "native"], ["plain-tile", "plain", "simd"],
   ["previous-tile", "previous", "simd"]);
 const orders = ["forward", "reverse"];
-const sizes = x64Pipeline ? [1024, 65536, 1048576] : [65536, 1048576];
+const sizes = x64Pipeline || boxQualified ? [1024, 65536, 1048576] : [65536, 1048576];
 const read = (name, order, size) =>
   readFileSync(`${receipts}/${name}-${order}-${size}.jsonl`, "utf8").trim().split("\n").map(JSON.parse);
 for (const engine of v8Tile ? ["v8"] : ["v8", "jsc", "wago"]) {

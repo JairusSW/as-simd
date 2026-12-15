@@ -442,8 +442,7 @@ export class RecordEqualityBatches extends ExpressionRewriter {
 export class VectorLoopUnroller {
     module;
     speedBuild;
-    boxWindows;
-    boxWindowWidth;
+    boxWindow;
     reverseBulk;
     forwardPatterns;
     reversePatterns;
@@ -457,11 +456,10 @@ export class VectorLoopUnroller {
     deltaCount;
     resultPipeline = /^(loads)?(4|8)$/.exec(process.env["AS_SIMD_BINARY_RESULT_PIPELINE"] ?? "");
     resultPipelineFallbacks = new Set();
-    constructor(module, speedBuild = false, boxWindows, boxWindowWidth = 0) {
+    constructor(module, speedBuild = false, boxWindow) {
         this.module = module;
         this.speedBuild = speedBuild;
-        this.boxWindows = boxWindows;
-        this.boxWindowWidth = boxWindowWidth;
+        this.boxWindow = boxWindow;
         const engine = process.env["AS_SIMD_ENGINE"];
         const arm64 = simdTarget() === "arm64";
         const recordCount = process.env["AS_SIMD_NATIVE_RECORD_COUNT"] ?? (speedBuild && arm64 ? "narrow4" : "");
@@ -684,13 +682,13 @@ export class VectorLoopUnroller {
         if (!jump || jump.name !== loop.name || jump.condition || jump.value)
             return expr;
         const body = work.children.slice(0, -1);
-        if (header && grouped && !tail && this.boxWindows?.size && body.length) {
+        if (header && grouped && !tail && this.boxWindow?.inputs.size && body.length) {
             for (let index = 0; index < body.length; index++) {
                 const store = node(body[index], b.StoreId);
-                const box = store && this.boxWindows.get(store.value);
+                const box = store && this.boxWindow.inputs.get(store.value);
                 if (!box)
                     continue;
-                const fast = reuseBoxRows(this.module, func, body, index, box, counterIndex, savedIndex, loop.name, this.boxWindowWidth);
+                const fast = reuseBoxRows(this.module, func, body, index, box, counterIndex, savedIndex, loop.name, this.boxWindow.width, this.boxWindow.minimum);
                 if (fast)
                     return this.module.block(null, [fast, expr]);
             }
