@@ -270,14 +270,44 @@ AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root" \
   node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
 ```
 
-For a SIMD-free build, set `AS_SIMD_WORD_BYTE_STRIDE=1` to try the packed
-integer and scalar float loops on the same byte ranges. The checked
-ordered tail and the option that resumes the original loop both use
-the byte stride. Run `sh corpora/word-indexed/build.sh arm64 bytes` to
-build the comparison and validate it with Wasm SIMD disabled. The
-range check compares memory and trap behavior with the original SIMD
-source, including negative signed starts and casts written as
-`<usize>offset` or `offset as usize`.
+#### Byte offsets without SIMD
+
+The ARM64 speed profiles lower the same byte ranges to packed integer
+or scalar floating-point loops when Wasm SIMD is disabled. Set
+`AS_SIMD_WORD_BYTE_STRIDE=0` to restore the previous SIMD-free lowering.
+Both the checked ordered tail and the option that resumes the original
+loop retain the byte stride. The range check compares output memory and
+trap behavior against the original SIMD source, including negative
+signed starts and casts written as `<usize>offset` or `offset as usize`.
+
+These M4 Max rates are geometric means across the eight maps. MiB/s
+comes from the plain SIMD pair, and the previous SIMD-free comparison
+has its own control and timings on the JavaScript engines.
+
+| Runtime | Input | MiB/s | vs. previous SIMD-free | vs. plain SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 64 KiB | 21,202 | 65.27× | 0.44× |
+| V8 | 1 MiB | 21,162 | 65.12× | 0.47× |
+| JavaScriptCore | 64 KiB | 22,019 | 56.64× | 0.48× |
+| JavaScriptCore | 1 MiB | 21,931 | 55.34× | 0.50× |
+| Wago | 64 KiB | 10,867 | 42.17× | 0.39× |
+| Wago | 1 MiB | 11,209 | 41.49× | 0.38× |
+
+The shipped defaults match the archived `auto.wasm` files byte for byte.
+[Archived Wasm and raw timing receipts](results/swar-bytes/arm64.tar.gz),
+[hashes](results/swar-bytes/sha256.txt), [summary](results/swar-bytes/summary.jsonl).
+
+```sh
+atock -t test -- sh -eu -c '
+  npm run build:transform
+  sh corpora/word-indexed/build.sh arm64 bytes
+'
+atock -t bench -d 'as-simd: SIMD-free byte-offset maps' -e 4m -- \
+  sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$WAGO_RUNNER" swar-bytes
+root=build/word-indexed-stream/swar-bytes
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_INDEXED_NATIVE=1 AS_SIMD_UNARY_MODULES="$root" \
+  node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/results/arm64"
+```
 
 ### SIMD-free buffer subranges
 

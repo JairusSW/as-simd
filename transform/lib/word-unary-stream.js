@@ -151,7 +151,8 @@ function emitScale(prefix, apply, { shift, sign }, width) {
 export function streamWordUnary(fn, prefix, wordWidth, floatWidth, pairFloatMemory, binaryWidth, pairBinaryMemory, binaryPreset, scaleSchedule, indexed, specializeEqual, vector, lane, resolveHelper, definitions, statement, saturationSchedule) {
     const result = [];
     const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
-    const byteStride = process.env["AS_SIMD_WORD_BYTE_STRIDE"] === "1";
+    const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
+    const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
     const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
     const cursorSetting = process.env["AS_SIMD_WORD_CURSOR_ARITHMETIC"];
     const cursorAll = cursorSetting === "all";

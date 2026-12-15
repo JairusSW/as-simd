@@ -57,11 +57,11 @@ for engine in v8 jsc wago; do
       set -- env AS_SIMD_WORD_INDEXED_MULTI=0 "$@"
     fi
     if [ "$fixture" = native-bytes ]; then
-      if [ "$profile" = auto ]; then
-        set -- env AS_SIMD_WORD_BYTE_STRIDE=1 "$@"
-      else
-        set -- env AS_SIMD_WORD_BYTE_STRIDE=0 "$@"
-      fi
+      case "$profile" in
+        auto) set -- env AS_SIMD_WORD_BYTE_STRIDE=1 "$@" ;;
+        default) unset AS_SIMD_WORD_BYTE_STRIDE ;;
+        *) set -- env AS_SIMD_WORD_BYTE_STRIDE=0 "$@" ;;
+      esac
     fi
     AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" \
       "$@" "$source" --config none "$feature" simd --exportRuntime -O3 \
@@ -80,7 +80,7 @@ for engine in v8 jsc wago; do
   if [ "$namedMulti" = 1 ]; then
     test "$(rg -c '^ *(block .*MultiWordStream[0-9]+\||\(func .*MultiWordStream[0-9]+ \(param)' "$out/auto.wat")" = 3
     if rg -q 'MultiWordStream[0-9]+' "$out/control.wat"; then exit 1; fi
-    if [ "$arch" = arm64 ] && [ "$fixture" != native-bytes ]; then cmp "$out/auto.wasm" "$out/default.wasm"; fi
+    if [ "$arch" = arm64 ]; then cmp "$out/auto.wasm" "$out/default.wasm"; fi
   fi
   node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered" "$arch" "$fixture"
   if [ "$fixture" = native-ranges ] || [ "$fixture" = native-bytes ]; then

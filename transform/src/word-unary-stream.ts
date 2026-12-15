@@ -172,7 +172,8 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   saturationSchedule?: (sat: Saturation) => SaturationSchedule): WordStreamSetup[] {
   const result: WordStreamSetup[] = [];
   const indexedTail = process.env["AS_SIMD_WORD_INDEXED_TAIL"];
-  const byteStride = process.env["AS_SIMD_WORD_BYTE_STRIDE"] === "1";
+  const byteStrideMode = process.env["AS_SIMD_WORD_BYTE_STRIDE"];
+  const byteStride = byteStrideMode === "1" || byteStrideMode === undefined && indexed !== "all";
   const multiSetting = process.env["AS_SIMD_WORD_INDEXED_MULTI"];
   const cursorSetting = process.env["AS_SIMD_WORD_CURSOR_ARITHMETIC"];
   const cursorAll = cursorSetting === "all";
