@@ -269,3 +269,52 @@ done
 ```
 
 Set `AS_SIMD_WORD_SAT_ADAPTIVE=0` to restore the previous Wago loop.
+
+### Saturation in indexed buffer ranges
+
+The SIMD-free indexed pass now routes a signed byte or halfword add or
+subtract over two input streams through the grouped saturation kernel.
+V8 and JavaScriptCore sample halfword overflow after the span and
+overlap checks. The indexed Wago path clamps one packed word at a time.
+Grouping live inputs on Wago exceeded the GP register budget in this
+fixture. The existing ordered SWAR loop handles the tail and spans
+that could trap or forward earlier stores into later loads.
+
+At 1 MiB on M4 Max, these are input MiB/s for signed 16-bit mixing.
+Parentheses compare with the previous allocation-free indexed schedule.
+
+| Runtime | Quiet tone | Loud tone | Full-range noise |
+| --- | ---: | ---: | ---: |
+| V8 | 16,578 (1.98×) | 16,001 (1.90×) | 10,713 (1.31×) |
+| JavaScriptCore | 17,149 (1.88×) | 16,952 (1.84×) | 11,466 (1.26×) |
+| Wago | 8,309 (1.14×) | 8,324 (1.13×) | 8,289 (1.14×) |
+
+Across both sizes, all four operations, and all three inputs, gains
+ranged from 1.18–2.00× on V8, 1.16–1.94× on JavaScriptCore, and
+1.05–1.14× on Wago. Plain SIMD retained higher throughput. For full-range
+16-bit mixing at 1 MiB, optimized SWAR reached 0.30–0.31× plain SIMD. The capture ran on AC with
+background indexing and desktop activity.
+
+The builds check all 65,536 signed byte pairs and 128,000 signed
+halfword pairs against a scalar oracle. They also compare overlapping
+buffers and writes before a trap, and validate the SIMD-free Wasm.
+The defaults at `08887ddc` match the measured modules at `fc3aa46e`
+byte for byte. Set `AS_SIMD_WORD_INDEXED_SATURATION=0` to restore the
+previous indexed schedule.
+[Indexed AssemblyScript](indexed.ts) ·
+[Raw timings and verified summaries](stream-results/indexed/arm64.tar.gz) ·
+[Experiment hashes](stream-results/indexed/experiment-sha256.txt) ·
+[Default hashes](stream-results/indexed/default-sha256.txt).
+
+```sh
+npm run build:transform
+root=build/packed-saturation-stream-indexed
+export AS_SIMD_SAT_EXPERIMENT=indexed
+sh corpora/saturating-mix/packed/stream.sh arm64 build
+sh corpora/json-as/digit-runs/build-wago.sh "$root/wago-build"
+python3 ~/benchmark-lock.py --wait --planned-minutes 4 --owner 'as-simd: indexed PCM saturation' -- \
+  sh corpora/saturating-mix/packed/stream.sh arm64 measure "$root/wago-build/wago"
+for size in 65536 1048576; do
+  node corpora/saturating-mix/packed/report.mjs arm64 "$root/pcm" "$root/results-$size" '' wago "$size" indexed
+done
+```
