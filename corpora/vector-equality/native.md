@@ -146,3 +146,31 @@ To replay the archive, pass its extracted directory as
 For the allocation-free capture, use `sampled-helpers` as the profile,
 pass the second archive directory as `AS_SIMD_EQUALITY_MODULES`, and use
 the original archive's two inputs.
+
+### Matched SIMD, GP, and mixed record loops
+
+The handwritten `sampled-mixed` comparison processes four records
+per iteration. The controls use four SIMD comparisons or four packed
+GP comparisons. The mixed loop alternates two of each. All three use
+the same range guard, scalar count, and SIMD tail. The build checks that
+the group has the expected number of vector and word loads. The capture
+also includes the automatic native and SWAR profiles.
+
+```sh
+root=build/corpora/vector-equality
+atock -t build -d 'as-simd: mixed field-count loops' -- sh -eu -c '
+  for engine in v8 jsc wago; do
+    sh corpora/vector-equality/build.sh --sampled-helpers arm64 "$engine"
+    sh corpora/vector-equality/build.sh --sampled-mixed arm64 "$engine"
+  done
+  sh corpora/json-as/digit-runs/build-wago.sh "$1/full-wago-runner" corpora/stream-order/wago.go
+' sh "$root"
+atock -t bench -d 'as-simd: mixed field-count loops' -e 4m -- env AS_SIMD_BUN="$(command -v bun)" sh -eu -c '
+  for size in 65536 1048576; do
+    fixture="$1/sample-inputs/$size.bin"
+    out="$1/sampled-mixed-arm64-results/$size"
+    sh corpora/vector-equality/measure-full.sh arm64 "$fixture" "$out" "$size" sampled-mixed
+    node corpora/vector-equality/report-full.mjs arm64 "$fixture" "$out" sampled-mixed > "$out/summary.jsonl"
+  done
+' sh "$root"
+```

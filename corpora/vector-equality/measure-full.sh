@@ -8,10 +8,16 @@ profile_set=${5:-full}
 root=build/corpora/vector-equality
 mkdir -p "$out"
 controls="plain direct control hand"
+candidate=auto
 suite=full-equality
 if [ "$profile_set" = sampled ] || [ "$profile_set" = sampled-helpers ]; then
   controls="plain control hand native-auto"
   suite=sampled-equality
+fi
+if [ "$profile_set" = sampled-mixed ]; then
+  controls="plain native-auto swar-auto vector4 gp4"
+  candidate=mixed4
+  suite=sampled-equality-mixed
 fi
 for order in forward reverse; do
   for engine in v8 jsc; do
@@ -19,7 +25,7 @@ for order in forward reverse; do
     if [ "$engine" = jsc ]; then runner=${AS_SIMD_BUN:-bun}; fi
     modules="$root/$profile_set-$target-$engine"
     for control in $controls; do
-      set -- "$modules/$control.wasm" "$modules/auto.wasm"
+      set -- "$modules/$control.wasm" "$modules/$candidate.wasm"
       if [ "$order" = reverse ]; then set -- "$2" "$1"; fi
       "$runner" corpora/applications/run.mjs "$@" "$fixture" "$length" 4194304 \
         > "$out/$engine-$control-$order.jsonl"

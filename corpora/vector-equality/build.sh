@@ -5,6 +5,38 @@ out=build/corpora/vector-equality
 mkdir -p "$out"
 for key in $(env | sed -n 's/^\(AS_SIMD_[A-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 case "${1:-}" in
+  --sampled-mixed)
+  target=${2:?pass target architecture}
+  engine=${3:?pass v8, jsc or wago}
+  controls="$out/sampled-helpers-$target-$engine"
+  out="$out/sampled-mixed-$target-$engine"
+  mkdir -p "$out"
+  cp "$controls/plain.wasm" "$controls/native-auto.wasm" "$out/"
+  cp "$controls/auto.wasm" "$out/swar-auto.wasm"
+  schedule=0
+  for profile in vector4 gp4 mixed4; do
+    node_modules/.bin/asc corpora/vector-equality/sampled-mixed.ts --config none --enable simd -O3 \
+      --use SCHEDULE="$schedule" --exportRuntime -o "$out/$profile.wasm" -t "$out/$profile.wat"
+    schedule=$((schedule + 1))
+  done
+  node corpora/check.mjs "$out/plain.wasm" "$out/native-auto.wasm" "$out/swar-auto.wasm" \
+    "$out/vector4.wasm" "$out/gp4.wasm" "$out/mixed4.wasm"
+  node --input-type=module - "$out" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+for (const [profile, vectorLoads, wordLoads] of [["vector4", 8, 0], ["gp4", 0, 16], ["mixed4", 4, 8]]) {
+  const wat = readFileSync(`${process.argv[2]}/${profile}.wat`, "utf8");
+  for (const kernel of ["alpha", "depth", "timestamp", "codeUnitPage"]) {
+    const body = wat.split(/^ \(func /m).find(text => text.split(" ", 1)[0].endsWith("/" + kernel));
+    const group = /^( +)loop [^\n]+\n([\s\S]*?)^\1end$/m.exec(body)?.[2];
+    assert.ok(group, `${profile}/${kernel}`);
+    assert.deepEqual([group.match(/v128\.load/g)?.length ?? 0, group.match(/i64\.load/g)?.length ?? 0],
+      [vectorLoads, wordLoads], `${profile}/${kernel}`);
+  }
+}
+NODE
+  exit
+  ;;
   --sampled|--sampled-helpers)
   target=${2:?pass target architecture}
   engine=${3:?pass v8, jsc or wago}

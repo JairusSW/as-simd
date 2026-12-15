@@ -7,13 +7,16 @@ const [target, fixture, directory, profileSet = "full"] = process.argv.slice(2);
 const input = readFileSync(fixture);
 const size = (input.length - 16) / 2;
 const calls = Math.floor(4194304 / size);
-const sampled = profileSet === "sampled" || profileSet === "sampled-helpers";
+const mixed = profileSet === "sampled-mixed";
+const sampled = mixed || profileSet === "sampled" || profileSet === "sampled-helpers";
 const kernels = sampled ? ["alpha", "depth", "timestamp", "codeUnitPage"] :
   ["bytes", "words", "pixels", "ids", "surrogateGroups"];
-const controls = sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
-const profiles = [...controls, "auto"];
-const comparisons = controls.map(baseline => ({ baseline, candidate: "auto", capture: baseline }));
-if (sampled) comparisons.push({ baseline: "plain", candidate: "native-auto", capture: "native-plain" });
+const controls = mixed ? ["plain", "native-auto", "swar-auto", "vector4", "gp4"] :
+  sampled ? ["plain", "control", "hand", "native-auto"] : ["plain", "direct", "control", "hand"];
+const selected = mixed ? "mixed4" : "auto";
+const profiles = [...controls, selected];
+const comparisons = controls.map(baseline => ({ baseline, candidate: selected, capture: baseline }));
+if (sampled && !mixed) comparisons.push({ baseline: "plain", candidate: "native-auto", capture: "native-plain" });
 const orders = ["forward", "reverse"];
 const hash = data => createHash("sha256").update(data).digest("hex");
 const read = name => readFileSync(join(directory, `${name}.jsonl`), "utf8").trim().split("\n").map(JSON.parse);

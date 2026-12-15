@@ -156,7 +156,7 @@ func main() {
 	jsonStructural := len(os.Args) == 6 && strings.HasPrefix(os.Args[5], "json-structural")
 	jsonChildren := jsonStructural && strings.HasSuffix(os.Args[2], "_children.bin")
 	signScan := len(os.Args) == 6 && os.Args[5] == "sign-scan"
-	sampledEquality := len(os.Args) == 6 && os.Args[5] == "sampled-equality"
+	sampledEquality := len(os.Args) == 6 && (os.Args[5] == "sampled-equality" || os.Args[5] == "sampled-equality-mixed")
 	fullEquality := sampledEquality || len(os.Args) == 6 && os.Args[5] == "full-equality"
 	deltaCount := len(os.Args) == 6 && (os.Args[5] == "delta-count" || os.Args[5] == "delta-count-mixed")
 	adlerGroups := len(os.Args) == 6 &&
@@ -284,6 +284,9 @@ func main() {
 			scalar = []string{"surrogateGroups"}
 		case "sampled-equality":
 			profiles = []string{"plain", "control", "auto", "native-auto", "hand"}
+			kernels = []string{"alpha", "depth", "timestamp", "codeUnitPage"}
+		case "sampled-equality-mixed":
+			profiles = []string{"plain", "native-auto", "swar-auto", "vector4", "gp4", "mixed4"}
 			kernels = []string{"alpha", "depth", "timestamp", "codeUnitPage"}
 		case "flac-pack12":
 			profiles = []string{"plain", "control", "auto", "hand"}
