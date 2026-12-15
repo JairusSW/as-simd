@@ -24,9 +24,12 @@ case "${1:-}" in
     reference=mixed4
   fi
   for schedule in $schedules; do
-    AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_RECORD_COUNT="$schedule" \
-      node_modules/.bin/asc corpora/vector-equality/sampled.ts --config none --enable simd -O3 \
-        --use HAND=0 --exportRuntime --transform ./transform -o "$out/$schedule.wasm" -t "$out/$schedule.wat"
+    (
+      if [ "$target" = x64 ]; then export AS_SIMD_CROSS_WIDTH_EQUALITY=1; fi
+      AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_RECORD_COUNT="$schedule" \
+        node_modules/.bin/asc corpora/vector-equality/sampled.ts --config none --enable simd -O3 \
+          --use HAND=0 --exportRuntime --transform ./transform -o "$out/$schedule.wasm" -t "$out/$schedule.wat"
+    )
     loops=4
     if [ "$schedule" = field-adaptive ]; then loops=8; fi
     test "$(rg -c '^ *loop .*as-simd-native-record-count' "$out/$schedule.wat")" -eq "$loops"
@@ -85,19 +88,19 @@ NODE
   out="$out/$suite-$target-$engine"
   mkdir -p "$out"
   for profile in plain control auto native-auto hand; do
-    simd=--disable; sampled=0; hand=0; nativeCount=0
+    simd=--disable; sampled=0; hand=0; nativeCount=0; wordBatch=0; wordHelpers=0
     set -- --transform ./transform
     case "$profile" in
       plain) simd=--enable; set -- ;;
-      auto) sampled=1 ;;
+      auto) sampled=1; wordBatch=8; wordHelpers=1 ;;
       native-auto)
-        simd=--enable; sampled=1
-        if [ "$target" = arm64 ]; then nativeCount=narrow4; fi
+        simd=--enable; sampled=1; nativeCount=narrow4
         ;;
       hand) hand=1; set -- ;;
     esac
     AS_SIMD_TARGET="$target" AS_SIMD_ENGINE="$engine" AS_SIMD_FULL_MASKS=1 AS_SIMD_WHOLE_EQUALITY=1 \
-      AS_SIMD_NATIVE_RECORD_COUNT="$nativeCount" \
+      AS_SIMD_NATIVE_RECORD_COUNT="$nativeCount" AS_SIMD_WORD_EQUALITY_BATCH="$wordBatch" \
+      AS_SIMD_WORD_EQUALITY_HELPERS="$wordHelpers" \
       AS_SIMD_CROSS_WIDTH_EQUALITY="$sampled" node_modules/.bin/asc corpora/vector-equality/sampled.ts \
       --config none "$simd" simd -O3 --use HAND="$hand" --exportRuntime "$@" \
       -o "$out/$profile.wasm" -t "$out/$profile.wat"
