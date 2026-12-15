@@ -54,8 +54,8 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
 
   for (const fn of source.statements) {
     if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement)) continue;
-    for (const stream of wordIndexedStreams(fn, true)) {
-      const { loop, call, dst, blocks, pointer, locals } = stream;
+    for (const stream of wordIndexedStreams(fn, true, true)) {
+      const { loop, call, dst, blocks, first, pointer, locals } = stream;
       const op = intrinsic(call);
       if (op?.[0] !== "v128" || op[1] !== "store") continue;
       const loads = new Map<CallExpression, IndexedLoad>();
@@ -114,9 +114,13 @@ export function lowerNativeIndexedStreams(source: Source, profile: NativeIndexed
       const bases = new Set([dst, ...reads.map(({ base }) => base)]);
       const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
       const count = `${prefix}Remaining`;
+      // The unsigned distance is exact once the original signed or unsigned
+      // comparison passes, including a signed range that crosses zero.
+      const remaining = first === undefined ? blocks : `${first} < ${blocks} ? u32(${blocks}) - u32(${first}) : 0`;
+      const displacement = first === undefined ? "" : ` + (usize(${first}) << 4)`;
       const setup = statement(`{
-        let ${count} = ${blocks};
-        ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base};`).join("\n")}
+        let ${count} = ${remaining};
+        ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base}${displacement};`).join("\n")}
         while (${count}--) {
           ${[...cursors.values()].map(cursor => `${cursor} += 16;`).join("\n")}
         }

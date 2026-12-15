@@ -51,8 +51,8 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
     for (const fn of source.statements) {
         if (!(fn instanceof FunctionDeclaration) || !(fn.body instanceof BlockStatement))
             continue;
-        for (const stream of wordIndexedStreams(fn, true)) {
-            const { loop, call, dst, blocks, pointer, locals } = stream;
+        for (const stream of wordIndexedStreams(fn, true, true)) {
+            const { loop, call, dst, blocks, first, pointer, locals } = stream;
             const op = intrinsic(call);
             if (op?.[0] !== "v128" || op[1] !== "store")
                 continue;
@@ -124,9 +124,11 @@ export function lowerNativeIndexedStreams(source, profile, statement) {
             const bases = new Set([dst, ...reads.map(({ base }) => base)]);
             const cursors = new Map([...bases].map((base, i) => [base, `${prefix}Ptr${i}`]));
             const count = `${prefix}Remaining`;
+            const remaining = first === undefined ? blocks : `${first} < ${blocks} ? u32(${blocks}) - u32(${first}) : 0`;
+            const displacement = first === undefined ? "" : ` + (usize(${first}) << 4)`;
             const setup = statement(`{
-        let ${count} = ${blocks};
-        ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base};`).join("\n")}
+        let ${count} = ${remaining};
+        ${[...cursors].map(([base, cursor]) => `let ${cursor} = ${base}${displacement};`).join("\n")}
         while (${count}--) {
           ${[...cursors.values()].map(cursor => `${cursor} += 16;`).join("\n")}
         }

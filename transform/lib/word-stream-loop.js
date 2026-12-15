@@ -71,7 +71,7 @@ export function wordStreamSetup({ loop, dst, blocks }, sources, helper, statemen
     setup.ifFalse = advance;
     return { loop, setup, replace: true };
 }
-export function wordIndexedStreams(fn, allowLocals = false) {
+export function wordIndexedStreams(fn, allowLocals = false, allowRange = false) {
     if (!(fn.body instanceof BlockStatement))
         return [];
     const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
@@ -84,8 +84,9 @@ export function wordIndexedStreams(fn, allowLocals = false) {
     for (const loop of fn.body.statements) {
         if (!(loop instanceof ForStatement))
             continue;
-        const form = wordFor(loop, true);
-        if (!form || !simpleType(params.get(form.blocks), "u32") || params.has(form.i) ||
+        const form = wordFor(loop, true, allowRange);
+        if (!form || !simpleType(params.get(form.blocks), form.type) || params.has(form.i) ||
+            (form.first !== undefined && !simpleType(params.get(form.first), form.type)) ||
             form.statements.length < 1 || form.statements.length > (allowLocals ? 9 : 2))
             continue;
         const index = (expr) => {
@@ -148,7 +149,7 @@ export function wordIndexedStreams(fn, allowLocals = false) {
         };
         const dst = pointer(call.args[0]);
         if (dst)
-            result.push({ loop, index: form.i, call, dst, blocks: form.blocks, pointer, locals });
+            result.push({ loop, index: form.i, first: form.first, call, dst, blocks: form.blocks, pointer, locals });
     }
     return result;
 }

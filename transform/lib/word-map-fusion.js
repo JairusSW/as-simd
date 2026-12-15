@@ -39,13 +39,17 @@ function shiftedPointer(expr, index, shift, pointers, offset) {
     }
     return undefined;
 }
-export function wordFor(loop, allowSingleStore = false) {
+export function wordFor(loop, allowSingleStore = false, allowRange = false) {
     if (!(loop instanceof ForStatement) || !(loop.body instanceof BlockStatement ||
         allowSingleStore && loop.body instanceof ExpressionStatement))
         return;
     const index = oneDeclaration(loop.initializer);
-    if (!index || !(index.flags & 16) ||
-        !simpleType(index.type ?? undefined, "u32") || !literal(index.initializer, 0))
+    if (!index || !(index.flags & 16))
+        return;
+    const first = allowRange ? name(index.initializer) : undefined;
+    const type = simpleType(index.type ?? undefined, "u32") ? "u32" :
+        first && simpleType(index.type ?? undefined, "i32") ? "i32" : undefined;
+    if (!type || first === undefined && !literal(index.initializer, 0))
         return;
     const i = index.name.text;
     const { condition, incrementor } = loop;
@@ -56,7 +60,8 @@ export function wordFor(loop, allowSingleStore = false) {
     const blocks = name(condition.right);
     if (blocks === undefined)
         return;
-    return { i, blocks, statements: loop.body instanceof BlockStatement ? loop.body.statements : [loop.body] };
+    return { i, blocks, first, type,
+        statements: loop.body instanceof BlockStatement ? loop.body.statements : [loop.body] };
 }
 function mapLoop(loop, pointers, bounds, stores, packedBounds = bounds) {
     const form = wordFor(loop);

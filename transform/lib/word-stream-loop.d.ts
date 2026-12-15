@@ -11,6 +11,7 @@ type WordStream = {
 type IndexedWordStream = Omit<WordStream, "loop" | "cursors" | "aliases"> & {
     loop: ForStatement;
     index: string;
+    first: string | undefined;
     pointer: (expr: Expression) => string | undefined;
     locals: readonly {
         name: string;
@@ -26,7 +27,7 @@ export type WordStreamSetup = {
 };
 export declare function wordStreamLoops(fn: FunctionDeclaration, count: number, allowAliases?: boolean): WordStream[];
 export declare function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement, complete?: boolean): WordStreamSetup;
-export declare function wordIndexedStreams(fn: FunctionDeclaration, allowLocals?: boolean): IndexedWordStream[];
+export declare function wordIndexedStreams(fn: FunctionDeclaration, allowLocals?: boolean, allowRange?: boolean): IndexedWordStream[];
 export declare function indexedWordLocals({ call, locals }: IndexedWordStream): ((expr: Expression) => Expression) | undefined;
 export declare function wordIndexedSetup({ loop, index, dst, blocks }: IndexedWordStream, sources: readonly string[], helper: string, statement: (text: string) => Statement, ordered?: string): WordStreamSetup;
 export {};

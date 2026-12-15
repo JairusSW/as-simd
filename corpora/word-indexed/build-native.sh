@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 arch=${1:-arm64}
 fixture=${2:-native}
-case "$fixture" in native|native-locals) ;; *) exit 2 ;; esac
+case "$fixture" in native|native-locals|native-ranges) ;; *) exit 2 ;; esac
 for engine in v8 jsc wago; do
   out="build/word-indexed-stream/$fixture/$arch/$engine"
   mkdir -p "$out"
@@ -28,4 +28,11 @@ for engine in v8 jsc wago; do
       -o "$out/$profile.wasm" -t "$out/$profile.wat"
   done
   node corpora/word-indexed/check.mjs "$out" native "$engine" "$arch" "$fixture"
+  if [ "$fixture" = native-ranges ]; then
+    source=corpora/word-indexed/native-range-kernels.ts
+    node_modules/.bin/asc "$source" --config none --enable simd -O3 -o "$out/range-plain.wasm"
+    AS_SIMD_TARGET="$arch" AS_SIMD_ENGINE="$engine" AS_SIMD_NATIVE_INDEXED_STREAMS=1 \
+      node_modules/.bin/asc "$source" --config none --enable simd -O3 --transform ./transform -o "$out/range-auto.wasm"
+    node corpora/word-indexed/check-ranges.mjs "$out/range-plain.wasm" "$out/range-auto.wasm"
+  fi
 done

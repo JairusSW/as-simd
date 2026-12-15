@@ -15,7 +15,7 @@ type WordStream = {
   aliases: ReadonlyMap<string, Expression>;
 };
 type IndexedWordStream = Omit<WordStream, "loop" | "cursors" | "aliases"> & {
-  loop: ForStatement; index: string; pointer: (expr: Expression) => string | undefined;
+  loop: ForStatement; index: string; first: string | undefined; pointer: (expr: Expression) => string | undefined;
   locals: readonly { name: string; initializer: Expression; statement: VariableStatement }[];
 };
 export type WordStreamSetup = { loop: WhileStatement | ForStatement; setup: Statement; parent?: BlockStatement; replace?: boolean };
@@ -79,7 +79,7 @@ export function wordStreamSetup({ loop, dst, blocks }: WordStream, sources: read
   return { loop, setup, replace: true };
 }
 
-export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false): IndexedWordStream[] {
+export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false, allowRange = false): IndexedWordStream[] {
   if (!(fn.body instanceof BlockStatement)) return [];
   const params = new Map(fn.signature.parameters.map(param => [param.name.text, param.type]));
   const result: IndexedWordStream[] = [];
@@ -89,8 +89,9 @@ export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false)
   };
   for (const loop of fn.body.statements) {
     if (!(loop instanceof ForStatement)) continue;
-    const form = wordFor(loop, true);
-    if (!form || !simpleType(params.get(form.blocks), "u32") || params.has(form.i) ||
+    const form = wordFor(loop, true, allowRange);
+    if (!form || !simpleType(params.get(form.blocks), form.type) || params.has(form.i) ||
+        (form.first !== undefined && !simpleType(params.get(form.first), form.type)) ||
         form.statements.length < 1 || form.statements.length > (allowLocals ? 9 : 2)) continue;
     const index = (expr: Expression) => {
       const value = unwrap(expr);
@@ -140,7 +141,7 @@ export function wordIndexedStreams(fn: FunctionDeclaration, allowLocals = false)
       return undefined;
     };
     const dst = pointer(call.args[0]);
-    if (dst) result.push({ loop, index: form.i, call, dst, blocks: form.blocks, pointer, locals });
+    if (dst) result.push({ loop, index: form.i, first: form.first, call, dst, blocks: form.blocks, pointer, locals });
   }
   return result;
 }
