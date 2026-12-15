@@ -29,7 +29,7 @@ const inline = options.includes("--two-inline");
 const publicEntry = options.includes("--two-public");
 const short = two || compact || prefix || padding || wide || inline || publicEntry;
 const masks = groups || options.includes("--masks");
-const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--bmp-probe", "--bmp-entry-probe", "--bmp-tail-probe", "--bmp-public", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
+const requested = options.filter(option => !["--masks", "--bmp-groups", "--bmp-stores", "--bmp-probe", "--bmp-entry-probe", "--bmp-tail-probe", "--bmp-isolated-tail", "--bmp-public", "--fields", "--probes", "--high-masks", "--two", "--two-compact", "--two-prefix", "--two-padding", "--two-wide", "--two-inline", "--two-public", "--swar-bmp", "--swar-bmp-entry", "--swar-bmp-heading", "--tuned-wago"].includes(option));
 const engines = requested.length ? requested : ["v8", "jsc", "wago"];
 const utf = resolve(process.env.UTF_AS_DIR ?? "../utf-as");
 const utfRevision = "ed2a0b277ac90850c644b6d5f99c4f6c139a0345";

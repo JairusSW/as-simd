@@ -36,6 +36,8 @@ case "$mode" in
     bmp-store-pair-public-overlap-wago bmp-store-pair-public-entry-wago ;;
   --encode-bmp-public-tail) batch=encode-bmp-stores; set -- stock bmp-store-control-wago \
     bmp-store-pair-public-entry-wago bmp-store-pair-public-tail-wago ;;
+  --encode-bmp-isolated-tail) batch=encode-bmp-stores; set -- stock bmp-store-control-wago \
+    bmp-store-pair-public-tail-wago bmp-store-pair-public-tail-isolated-wago ;;
   --encode-fields) batch=encode-masks; set -- stock bmp-fields-control-wago bmp-fields-hand bmp-fields-auto-wago ;;
   --encode-probes) batch=encode-masks; set -- stock encode-probes-control-wago encode-probes-lazy-wago encode-probes-reuse-wago ;;
   --encode-high-masks) batch=encode-masks; set -- stock encode-high-control-wago encode-high-compare-wago encode-high-shift-wago ;;

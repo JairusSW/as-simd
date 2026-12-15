@@ -18,12 +18,13 @@ const bmpFallback = "__asSimdEncodeAfterBmpPrefix";
 const publicBmpProbe = "__asSimdProbePublicBmpPrefix";
 const publicBmpFallback = "__asSimdEncodeUnsafeAfterBmpPrefix";
 const publicBmpTail = "__asSimdBmpBeforeScalarEncode";
+const publicBmpRun = "__asSimdBmpRunPublic";
 const encoderName = "utf16le_to_utf8";
 
 /** Keep the cold loop out of the ordinary encoder, including during final emission. */
 export function preserveUtfLeadingHelper(module: b.Module): void {
   preserveFunctions(module, [leadingHelper, ordinaryEncoder, surrogateHelper, denseEncoder,
-    prefixFallback, prefixRun, bmpFallback, publicBmpProbe, publicBmpTail]
+    prefixFallback, prefixRun, bmpFallback, publicBmpProbe, publicBmpTail, publicBmpRun]
     .map(name => "~lib/utf-as/assembly/utf/utf8/" + name));
   preserveFunctions(module, ["~lib/utf-as/assembly/utf/utf8/UTF8." + publicBmpFallback]);
 }
@@ -538,12 +539,28 @@ function __asSimdBmpResume(): void {
 
 /** Dispatch long BMP runs without growing the ordinary encoder loop. Run
  * the suffix from the same eight-unit boundary as the ordinary encoder. */
-export function wrapUtfBmpPrefix(parser: Parser, owner: Source, publicMode?: "fallback" | "entry" | "tail"): boolean {
+export function wrapUtfBmpPrefix(parser: Parser, owner: Source,
+  publicMode?: "fallback" | "entry" | "tail" | "isolated-tail"): boolean {
   const publicOnly = publicMode !== undefined;
+  const tailDispatch = publicMode === "tail" || publicMode === "isolated-tail";
+  const separateRun = publicMode === "isolated-tail";
   const encoder = owner.statements.find((stmt): stmt is FunctionDeclaration =>
     stmt instanceof FunctionDeclaration && stmt.name.text === encoderName);
-  if (!encoder || !owner.statements.some(stmt =>
-    stmt instanceof FunctionDeclaration && stmt.name.text === "__asSimdBmpRun")) return false;
+  const grouped = owner.statements.find((stmt): stmt is FunctionDeclaration =>
+    stmt instanceof FunctionDeclaration && stmt.name.text === "__asSimdBmpRun");
+  if (!encoder || !grouped) return false;
+  const runName = separateRun ? publicBmpRun : grouped.name.text;
+  // A second caller can change how the ordinary BMP helper is inlined in
+  // the transcoder. Give the public fallback its own run and pack helpers.
+  let separateHelpers = "";
+  if (separateRun) {
+    const pack = owner.statements.find((stmt): stmt is FunctionDeclaration =>
+      stmt instanceof FunctionDeclaration && stmt.name.text === "__asSimdStoreBmp");
+    if (!pack) return false;
+    const publicPack = "__asSimdStorePublicBmp";
+    separateHelpers = ASTBuilder.build(pack).replaceAll(pack.name.text, publicPack) + "\n" +
+      ASTBuilder.build(grouped).replaceAll(grouped.name.text, runName).replaceAll(pack.name.text, publicPack);
+  }
   const namespace = owner.statements.find((stmt): stmt is NamespaceDeclaration =>
     stmt instanceof NamespaceDeclaration && stmt.name.text === "UTF8");
   const publicEncoder = namespace?.members.find((stmt): stmt is FunctionDeclaration =>
@@ -557,6 +574,7 @@ export function wrapUtfBmpPrefix(parser: Parser, owner: Source, publicMode?: "fa
       scalarFallback.value.expression.text !== "scalarEncode") return false;
   const probeName = publicOnly ? publicBmpProbe : "__asSimdProbeBmpPrefix";
   const source = new Source(SourceKind.User, owner.normalizedPath, `
+${separateHelpers}
 function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32 {
   const sourceEnd = <u64>src + <u64>len * 2;
   const outputEnd = <u64>dst + <u64>len * 3;
@@ -572,7 +590,7 @@ function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32
     if (tag == 0 || tag == 0xd800) return 0;
   }
   const warmBytes = ascii + (warm - ascii) * 3;
-  const units = __asSimdBmpRun(src + (<usize>warm << 1), len - warm, dst + <usize>warmBytes, 12);
+  const units = ${runName}(src + (<usize>warm << 1), len - warm, dst + <usize>warmBytes, 12);
   if (units == 0) return 0;
   for (let i = 0; i < ascii; ++i) store<u8>(dst + <usize>i, <u8>load<u16>(src + (<usize>i << 1)));
   let out = dst + <usize>ascii;
@@ -585,7 +603,7 @@ function __asSimdTryBmpPrefix(src: usize, len: i32, dst: usize, first: u16): i32
   }
   const bytes = warmBytes + units * 3;
   const converted = warm + units;
-  ${publicMode === "entry" || publicMode === "tail" ? `
+  ${publicMode === "entry" || tailDispatch ? `
   return bytes + <i32>scalarEncode(src + (<usize>converted << 1), len - converted,
     dst + <usize>bytes, false, UTF8.ErrorMode.WTF8);
   ` : `
@@ -638,7 +656,7 @@ ${publicMode === "entry" ? `
   return ${publicBmpFallback}(str, len, buf, nullTerminated, errorMode);
 }
 ` : ""}
-${publicMode === "tail" ? `
+${tailDispatch ? `
 function ${publicBmpTail}(str: usize, len: i32, buf: usize, nullTerminated: bool, errorMode: UTF8.ErrorMode): usize {
   if (!nullTerminated && errorMode == UTF8.ErrorMode.WTF8) {
     const bytes = ${probeName}(str, len, buf);
@@ -652,18 +670,33 @@ function ${publicBmpTail}(str: usize, len: i32, buf: usize, nullTerminated: bool
   parser.currentSource = owner;
   try {
     const tokenizer = new Tokenizer(source);
+    const extraHelpers: FunctionDeclaration[] = [];
+    if (separateRun) {
+      for (let i = 0; i < 2; ++i) {
+        const helper = parser.parseTopLevelStatement(tokenizer);
+        if (!(helper instanceof FunctionDeclaration)) return false;
+        extraHelpers.push(helper);
+      }
+      const run = extraHelpers[1].body;
+      const remaining = run instanceof BlockStatement ? run.statements[0] : undefined;
+      if (!(remaining instanceof VariableStatement) || remaining.declarations[0]?.name.text !== "remaining") return false;
+      // Keep one more group for the public scalar tail so later identical
+      // function folding cannot merge this run back into the transcoder.
+      const declaration = remaining.declarations[0];
+      declaration.initializer = Node.createIntegerLiteralExpression(i64_new(52), declaration.range);
+    }
     const prefix = parser.parseTopLevelStatement(tokenizer);
     const probe = parser.parseTopLevelStatement(tokenizer);
     const entry = publicOnly ? undefined : parser.parseTopLevelStatement(tokenizer);
     const publicFallback = parser.parseTopLevelStatement(tokenizer);
     const publicEntry = publicMode === "entry" ? parser.parseTopLevelStatement(tokenizer) : undefined;
-    const publicTail = publicMode === "tail" ? parser.parseTopLevelStatement(tokenizer) : undefined;
+    const publicTail = tailDispatch ? parser.parseTopLevelStatement(tokenizer) : undefined;
     if (!(prefix instanceof FunctionDeclaration) || !(probe instanceof FunctionDeclaration) ||
         (!publicOnly && !(entry instanceof FunctionDeclaration)) || !(publicFallback instanceof FunctionDeclaration) ||
         !(publicFallback.body instanceof BlockStatement) ||
         (publicMode === "entry" && !(publicEntry instanceof FunctionDeclaration)) ||
-        (publicMode === "tail" && !(publicTail instanceof FunctionDeclaration))) return false;
-    owner.statements.push(prefix, probe);
+        (tailDispatch && !(publicTail instanceof FunctionDeclaration))) return false;
+    owner.statements.push(...extraHelpers, prefix, probe);
     if (entry) {
       encoder.name = Node.createIdentifierExpression(bmpFallback, encoder.name.range);
       encoder.flags &= ~CommonFlags.Export;

@@ -8,7 +8,7 @@ export declare function scheduleUtfSupplementaryEncode(parser: Parser, owner: So
 export declare function scheduleUtfSampledEncoder(parser: Parser, owner: Source): boolean;
 export type UtfBmpSchedule = "single" | "pair" | "quad";
 export declare function scheduleUtfBmpEncode(parser: Parser, owner: Source, schedule: UtfBmpSchedule, single: boolean, storeSetting?: string): boolean;
-export declare function wrapUtfBmpPrefix(parser: Parser, owner: Source, publicMode?: "fallback" | "entry" | "tail"): boolean;
+export declare function wrapUtfBmpPrefix(parser: Parser, owner: Source, publicMode?: "fallback" | "entry" | "tail" | "isolated-tail"): boolean;
 export declare function scheduleUtfEncodeMasks(parser: Parser, owner: Source, expose: boolean): boolean;
 export declare function scheduleUtfTwoByteEncode(parser: Parser, owner: Source, schedule: UtfTwoByteEncode): boolean;
 export declare function scheduleUtfEncodeProbes(parser: Parser, owner: Source, mode: UtfEncodeProbes): boolean;

@@ -606,8 +606,8 @@ export function scheduleSupplementaryUtf(
   const prefix = wrappedPrefix && scheduleUtfTwoByteEncode(parser, owner, twoByteEncode);
   if (bmp && bmpEncode !== "single" &&
       (bmpStores === "cold-tile" || bmpStores === "cold-overlap" || bmpStores === "public-overlap" ||
-        bmpStores === "public-entry" || bmpStores === "public-tail"))
-    wrapUtfBmpPrefix(parser, owner, bmpStores === "public-tail" ? "tail" :
+        bmpStores === "public-entry" || bmpStores === "public-tail" || bmpStores === "public-tail-isolated"))
+    wrapUtfBmpPrefix(parser, owner, bmpStores === "public-tail-isolated" ? "isolated-tail" : bmpStores === "public-tail" ? "tail" :
       bmpStores === "public-entry" ? "entry" : bmpStores === "public-overlap" ? "fallback" : undefined);
   if (placement === "off" && !fixedWidth && !continuation) {
     const pairedDecode = decodeDispatch !== undefined && scheduleUtfDecodeDispatch(parser, owner, decodeDispatch);
