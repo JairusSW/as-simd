@@ -172,20 +172,21 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
   for (const stream of [...loops, ...(indexed ? wordIndexedStreams(fn, true) : [])]) {
     if (vector(stream.call) !== "store" || stream.call.typeArguments?.length) continue;
     const forLoop = "pointer" in stream ? stream : undefined;
-    const resolve = forLoop?.locals.length ? indexedWordLocals(forLoop) : identity;
+    const named = !!forLoop?.locals.length;
+    const resolve = forLoop && named ? indexedWordLocals(forLoop) : identity;
     if (!resolve) continue;
     const expr = resolve(stream.call.args[1]);
     if (!(expr instanceof CallExpression)) continue;
     const method = forLoop ? lane(expr) : undefined;
     if (forLoop && indexed !== "all") {
       const byteMap = method === "add_sat<u8>" || method === "gt<u8>";
-      const magnitude = indexed === "v8" && method === "abs<i16>";
+      const magnitude = (indexed === "v8" || named) && method === "abs<i16>";
       const floatMap = (method === "add<f32>" || method === "mul<f32>") &&
         expr.args.map(resolve).every(arg => arg instanceof CallExpression && (vector(arg) === "load" || lane(arg) === "splat<f32>"));
       if (!byteMap && !magnitude && !floatMap) continue;
     }
     const pointer = forLoop?.pointer ?? wordStreamName;
-    const binary = binaryWidth && (forLoop ? indexed === "all" && !forLoop.locals.length :
+    const binary = binaryWidth && (forLoop ? indexed === "all" && !named :
       "cursors" in stream && stream.cursors.length !== 2)
       ? floatStreamMap(expr, prefix, vector, lane, resolveHelper, pointer) : undefined;
     const single = !binary && (forLoop || "cursors" in stream && stream.cursors.length === 2);
@@ -291,8 +292,10 @@ export function streamWordUnary(fn: FunctionDeclaration, prefix: string, wordWid
       }
     `);
     if ("pointer" in stream) {
-      // The byte threshold lost throughput on large JavaScriptCore inputs.
-      const defaultTail = method === "add_sat<u8>" || method === "add<f32>" || method === "gt<u8>" && indexed !== "jsc";
+      // Named values previously allocated in the ordered path. For inlined
+      // byte thresholds, JavaScriptCore still favors its existing tail.
+      const defaultTail = named || method === "add_sat<u8>" || method === "add<f32>" ||
+        method === "gt<u8>" && indexed !== "jsc";
       const ordered = indexedTail === "1" || indexedTail === undefined && indexed !== "all" && defaultTail
         ? `${name}Ordered` : undefined;
       if (ordered) {

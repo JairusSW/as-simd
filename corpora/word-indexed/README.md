@@ -178,3 +178,47 @@ floating-point special values.
 Append `native-locals` to the native build and measurement commands
 above. For replay, set `AS_SIMD_UNARY_MODULES="$root/native-locals"`
 and pass `"$root/native-locals/results/arm64"` to the reporter.
+
+### SIMD-free indexed loops with named values
+
+The SIMD-free transform also recognizes named immutable values in an
+indexed single-input map. Each temporary must be used once in the
+matched expression. An unused initializer may contain a trapping load,
+so that case keeps the original loop. The packed helper reads and
+writes Wasm integer or floating-point scalars and keeps the ordered
+fallback for inputs whose spans might trap or overlap unsafely.
+
+The [five-kernel SIMD-free fixture](swar-locals.ts) reuses the same
+AssemblyScript sources as the native fixture. The build checks that
+the explicit ordered path allocates no vector objects and that all
+SIMD-free binaries validate with both SIMD features disabled.
+
+At 1 MiB on M4 Max, the geometric means across the five kernels were:
+
+| Runtime | Optimized SIMD-free MiB/s | vs. previous SIMD-free profile | vs. same-source native SIMD |
+| --- | ---: | ---: | ---: |
+| V8 | 22,721 | 73.53× | 0.49× |
+| JavaScriptCore | 23,862 | 62.48× | 0.49× |
+| Wago | 13,457 | 53.44× | 0.49× |
+
+The throughput column comes from the native SIMD comparison. The
+geometric means against the previous SIMD-free profile at 128 bytes
+were 23.41×, 15.45×, and 2.81× respectively. Every kernel improved
+at all three tested sizes. The host ran on AC with background VM and
+compilation activity.
+
+The ARM64 defaults for these named-value patterns emit the measured
+allocation-free binaries byte for byte. Set
+`AS_SIMD_WORD_INDEXED_STREAMS=0` to restore the previous path.
+[Raw samples and replay summary](results/arm64-swar-locals.tar.gz).
+
+```sh
+npm run build:transform
+sh corpora/word-indexed/build.sh arm64 locals
+root=build/word-indexed-stream
+sh corpora/json-as/digit-runs/build-wago.sh "$root/runner" corpora/stream-order/wago.go
+python3 ~/benchmark-lock.py --wait --planned-minutes 3 --owner 'as-simd: indexed SWAR with named values' -- \
+  sh corpora/word-indexed/measure.sh arm64 build/twitter.min.json "$root/runner/wago" locals
+AS_SIMD_BUFFER_PHASE=0 AS_SIMD_UNARY_MODULES="$root/locals" \
+  node corpora/stream-cursors/report-tiles.mjs build/twitter.min.json "$root/locals/results/arm64"
+```

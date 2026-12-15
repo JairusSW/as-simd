@@ -49,8 +49,9 @@ for engine in v8 jsc wago; do
   test "$(rg -c '^ *(block .*UnaryStream[0-9]+\||\(func .*UnaryStream[0-9]+ \(param)' "$out/auto.wat")" = 3
   test "$(rg -c '^ *(block .*FloatStream[0-9]+\||\(func .*FloatStream[0-9]+ \(param)' "$out/auto.wat")" = 2
   magnitude=2
-  if [ "$engine" = v8 ]; then magnitude=3; fi
+  if [ "$engine" = v8 ] || [ "$fixture" = swar-locals ]; then magnitude=3; fi
   test "$(rg -c '^ *(block .*UnaryStream[0-9]+\||\(func .*UnaryStream[0-9]+ \(param)' "$out/default.wat")" = "$magnitude"
   test "$(rg -c '^ *(block .*FloatStream[0-9]+\||\(func .*FloatStream[0-9]+ \(param)' "$out/default.wat")" = 2
+  if [ "$fixture" = swar-locals ] && [ "$arch" = arm64 ]; then cmp "$out/auto.wasm" "$out/default.wasm"; fi
   node corpora/word-indexed/check.mjs "$out" "$engine" "$ordered" "$arch" "$fixture"
 done
